@@ -151,6 +151,8 @@ Mac packages carry a background helper for standalone `serve`. It stays staged a
 
 When the standalone engine has an active Mac host, it sends `macComputer` in the welcome to a paired device with `manage`. That device can answer a bot’s request for Mac access, change its access, open the waiting privacy pane, watch the display and pause the bot. Only the Mac can confirm a privacy grant. Frames go straight to the requesting view and stay out of the record. The device keeps its existing scopes. The app checks the offer again on every connection.
 
+Take control pauses bot input across the Mac. Only one paired view can hold control. Each click, drag, scroll or keystroke must refer to a recent full picture sent to that view on that connection. The engine checks the task and the Mac again and drops stale or overlapping input. It never replays a gesture. Watching, closing or hiding the view, losing the connection or locking the Mac hands it back. A viewer that stops refreshing also loses control. The bot needs a new screenshot before it can act again.
+
 ### In the desktop app
 
 The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.

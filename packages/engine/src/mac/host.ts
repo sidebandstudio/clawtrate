@@ -59,6 +59,7 @@ export function macComputer(
   check: () => Promise<Availability>,
   start: (signal: AbortSignal) => Promise<Driver>,
   open?: (permission: "recording" | "accessibility") => Promise<void>,
+  viewer = false,
 ): ComputerHost {
   let driver: Driver | undefined;
   let picture: Picture | undefined;
@@ -91,10 +92,10 @@ export function macComputer(
           return { status: "failed" };
         }
         driver = session;
-        if ("x" in action) {
+        if ("x" in action || (viewer && action.action !== "screenshot")) {
           if (
             !picture ||
-            !inside(action, picture) ||
+            ("x" in action && !inside(action, picture)) ||
             (action.action === "drag" && !inside(action.to, picture))
           )
             return { status: "stale" };

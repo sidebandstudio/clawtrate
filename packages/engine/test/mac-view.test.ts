@@ -1,0 +1,205 @@
+import { expect, it, onTestFinished, vi } from "vitest";
+import type { ComputerHost, ComputerSession, ComputerResult } from "../src/computer.ts";
+import { computerView } from "../src/tools/computer-view.ts";
+import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+
+const caller = { deviceId: "manager", host: "desk" };
+const denied = { refused: expect.any(String) };
+const click = { action: "click", x: 0.3, y: 0.9 };
+
+function setup() {
+  const record = testRecord();
+  const taskId = taskIdOf(createTask(record));
+  const peer = new AbortController();
+  const place = { taskId, view: "window" };
+  const perform = vi.fn<ComputerSession["perform"]>(async (a) =>
+    a.action === "screenshot"
+      ? { status: "picture", png: "private", width: 800, height: 600 }
+      : { status: "confirmed" },
+  );
+  const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({
+    status: "frame",
+    jpeg: "live",
+  }));
+  const close = vi.fn();
+  const host: ComputerHost = {
+    perform: vi.fn(),
+    close: vi.fn(),
+    controller: () => ({ perform, close }),
+    preview,
+  };
+  const pause = vi.fn<() => Promise<ComputerResult> | undefined>();
+  const view = computerView(host, pause);
+  onTestFinished(() => view.release());
+  const calls = view.callers(record, () => true);
+  const read = async (full = true, socket = peer.signal) => {
+    const result = await calls["computer.view"]({ ...place, full }, socket, caller);
+    if ("refused" in result) throw new Error(result.refused);
+    return result.value as { control: boolean; occupied?: boolean; frameId?: string };
+  };
+  const set = (take: boolean, socket = peer.signal) =>
+    calls["computer.control"]({ ...place, take }, socket, caller);
+  const take = async () => {
+    expect((await read()).frameId).toBeUndefined();
+    expect(await set(true)).toEqual({ value: true });
+    const frame = await read();
+    expect(frame).toMatchObject({ control: true, frameId: expect.any(String) });
+    return frame.frameId;
+  };
+  const input = (frameId: unknown, data: unknown = click, socket = peer.signal) =>
+    calls["computer.input"]({ ...place, frameId, input: data }, socket, caller);
+  return {
+    peer,
+    place,
+    record,
+    view,
+    calls,
+    host,
+    perform,
+    preview,
+    close,
+    pause,
+    read,
+    set,
+    take,
+    input,
+  };
+}
+
+it("#3348: one paired view can act only on its own fresh full picture", async () => {
+  const { perform, host, record, read, take, set, calls, place, peer, input } = setup();
+  const other = new AbortController();
+  expect(await set(true)).toEqual(denied);
+  await read(false);
+  expect(await set(true)).toEqual(denied);
+  const frameId = await take();
+  expect(await read(false)).not.toHaveProperty("frameId");
+  expect(await read(true, other.signal)).toMatchObject({ occupied: true, control: true });
+  expect(await set(true, other.signal)).toEqual(denied);
+  expect(await set(false, other.signal)).toEqual(denied);
+  expect(await input(frameId, click, other.signal)).toEqual(denied);
+  for (const wrong of [{ view: "other" }, { taskId: "gone" }, { frameId: "old" }]) {
+    expect(
+      await calls["computer.input"](
+        { ...place, frameId, input: click, ...wrong },
+        peer.signal,
+        caller,
+      ),
+    ).toEqual(denied);
+  }
+  expect(await calls["computer.input"]({ ...place, frameId, input: click }, peer.signal)).toEqual(
+    denied,
+  );
+  expect(await input(frameId)).toEqual({ value: true });
+  expect(perform).toHaveBeenLastCalledWith(
+    { action: "click", x: 240, y: 540 },
+    expect.any(AbortSignal),
+  );
+  expect(await input(frameId)).toEqual(denied);
+  expect(
+    await input((await read()).frameId, { action: "drag", x: 0, y: 0, to_x: 0.99999, to_y: 0.5 }),
+  ).toEqual({ value: true });
+  expect(perform).toHaveBeenLastCalledWith(
+    { action: "drag", x: 0, y: 0, to: { x: 799, y: 300 } },
+    expect.any(AbortSignal),
+  );
+  expect(await input((await read()).frameId, { action: "type", text: "private letter" })).toEqual({
+    value: true,
+  });
+  expect(host.perform).not.toHaveBeenCalled();
+  expect(JSON.stringify(record.eventsAfter(0))).not.toMatch(/private|live|window/);
+  expect(await set(false)).toEqual({ value: false });
+  expect(await input(frameId)).toEqual(denied);
+});
+
+it("#3348: malformed, stale or concurrent input never waits for a later frame", async () => {
+  const { perform, take, input, read, view } = setup();
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const first = await take();
+  for (const data of [
+    { action: "settings" },
+    { action: "screenshot" },
+    { action: "check" },
+    { ...click, x: -1 },
+    { ...click, y: 1 },
+    { ...click, x: NaN },
+    { ...click, command: "other" },
+    { action: "key", keys: "anything+x" },
+    { action: "type", text: "a".repeat(33) },
+    { action: "scroll", x: 0, y: 0, amount: 1000 },
+  ]) {
+    expect(await input(first, data)).toEqual(denied);
+  }
+  vi.advanceTimersByTime(1250);
+  expect(await input(first)).toEqual(denied);
+  expect(perform).toHaveBeenCalledTimes(1);
+  const gate = Promise.withResolvers<ComputerResult>();
+  perform.mockReturnValueOnce(gate.promise);
+  const pending = input((await read()).frameId, { action: "key", keys: "cmd+s" });
+  expect(perform).toHaveBeenLastCalledWith(
+    { action: "key", key: "s", modifiers: ["cmd"] },
+    expect.any(AbortSignal),
+  );
+  const next = (await read()).frameId;
+  expect(next).toBeUndefined();
+  expect(await input(next)).toEqual(denied);
+  gate.resolve({ status: "confirmed" });
+  expect(await pending).toEqual({ value: true });
+  expect(await input(next)).toEqual(denied);
+  expect(perform).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(4100);
+  expect(view.held()).toBeUndefined();
+  expect(await input(next)).toEqual(denied);
+});
+
+it.each(["locked", "display", "recording", "failed"] as const)(
+  "#3348: %s ends control without a handback press",
+  async (status) => {
+    const { take, preview, read, view, input, close } = setup();
+    const frame = await take();
+    preview.mockResolvedValueOnce({ status });
+    expect(await read()).toMatchObject({ control: false, status });
+    expect(view.held()).toBeUndefined();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(await input(frame)).toEqual(denied);
+  },
+);
+
+it("#3348: a Mac check failure, view close or lost socket stops input immediately", async () => {
+  const { take, perform, input, view, set, peer, close } = setup();
+  const first = await take();
+  perform.mockResolvedValueOnce({ status: "accessibility" });
+  expect(await input(first)).toEqual(denied);
+  expect(view.held()).toBeUndefined();
+  const second = await take();
+  expect(await set(false)).toEqual({ value: false });
+  expect(await input(second)).toEqual(denied);
+  const third = await take();
+  const gate = Promise.withResolvers<ComputerResult>();
+  perform.mockReturnValueOnce(gate.promise);
+  const pending = input(third);
+  const signal = perform.mock.calls.at(-1)![1];
+  peer.abort();
+  expect(signal.aborted).toBe(true);
+  expect(view.held()).toBeUndefined();
+  gate.resolve({ status: "confirmed" });
+  expect(await pending).toEqual(denied);
+  expect(close).toHaveBeenCalledTimes(3);
+});
+
+it("#3348: leaving during a bot action cancels takeover before the viewer driver starts", async () => {
+  const { peer, view, read, set, pause, perform } = setup();
+  const gate = Promise.withResolvers<ComputerResult>();
+  pause.mockReturnValueOnce(gate.promise);
+  await read();
+  const taking = set(true);
+  expect(view.held()).toBeDefined();
+  peer.abort();
+  expect(view.held()).toBeUndefined();
+  gate.resolve({ status: "sent" });
+  expect(await taking).toEqual(denied);
+  expect(perform).not.toHaveBeenCalled();
+});
