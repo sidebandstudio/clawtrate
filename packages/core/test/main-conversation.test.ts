@@ -76,7 +76,7 @@ describe("F-726: a make_bot call that failed outside its bot's main chat", () =>
   const state = { bots: [otto], tasksByBot: { otto: [main, other] } };
   const failed = { engineTool: "make_bot", status: "failed" as const };
 
-  it("points to the bot's main chat for a call the engine's record says was its make_bot", () => {
+  it("#3190: points to the bot's main chat for a call the engine's record says was its make_bot", () => {
     expect(makeBotMainChat(failed, "task-2", state)).toEqual({ bot: otto, key: "main-1" });
   });
 

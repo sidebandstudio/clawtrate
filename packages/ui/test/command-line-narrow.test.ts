@@ -141,31 +141,39 @@ describe("the engine's own tool rows", () => {
     ["computer", "use the computer", "Using the computer", "Used the computer"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;
-  it.each(tools)("names %s from its recorded code in each state", (name, base, running, done) => {
-    // Whatever spelling the program gave the tool's name, the record names the tool.
-    for (const [prefix, status, isError, label] of [
-      ["clawtrate: ", "running", false, running],
-      ["mcp__clawtrate__", "returned", false, done],
-      ["clawtrate_", "returned", true, `Couldn't ${base}`],
-      ["@clawtrate/", "stopped", false, `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`],
-    ] as const) {
-      const row = drawn(
-        {
-          ...own(name, name, prefix + name),
-          status,
-          isError,
-          text: "Creating a different bot",
-          startedAt: null,
-        },
-        engine,
-      );
-      expect(marks(row)).toHaveLength(1);
-      expect(classed(row, "action-object")[0]!.children).toEqual([label]);
-      expect(row.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toContain(
-        `${label} · Clawtrate`,
-      );
-    }
-  });
+  it.each(tools)(
+    "#3190: names %s from its recorded code in each state",
+    (name, base, running, done) => {
+      // Whatever spelling the program gave the tool's name, the record names the tool.
+      for (const [prefix, status, isError, label] of [
+        ["clawtrate: ", "running", false, running],
+        ["mcp__clawtrate__", "returned", false, done],
+        ["clawtrate_", "returned", true, `Couldn't ${base}`],
+        [
+          "@clawtrate/",
+          "stopped",
+          false,
+          `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`,
+        ],
+      ] as const) {
+        const row = drawn(
+          {
+            ...own(name, name, prefix + name),
+            status,
+            isError,
+            text: "Creating a different bot",
+            startedAt: null,
+          },
+          engine,
+        );
+        expect(marks(row)).toHaveLength(1);
+        expect(classed(row, "action-object")[0]!.children).toEqual([label]);
+        expect(row.findAll((node) => node.type === "summary")[0]!.props["aria-label"]).toContain(
+          `${label} · Clawtrate`,
+        );
+      }
+    },
+  );
 
   it.each(["failed", "stopped"] as const)(
     "only an ordinary tool repeats %s in a badge",
@@ -203,7 +211,7 @@ describe("the engine's own tool rows", () => {
     expect(classed(row, "action-object")[0]!.children).toEqual([label]);
   });
 
-  it("a tool with no row of its own says the title the engine's record kept for the call", () => {
+  it("#3190: a tool with no row of its own says the title the engine's record kept for the call", () => {
     const label = (name: string, change: Partial<ActionCall>) =>
       classed(drawn({ ...own("t", name), ...change }, engine), "action-object")[0]!.children;
     const titled = { engineTitle: "Tide tables" };
@@ -243,7 +251,7 @@ describe("the engine's own tool rows", () => {
     expect(classed(row, "action-object")[0]!.children).toEqual(["Couldn't read a task"]);
   });
 
-  it("leaves calls outside the engine's record alone, whatever they are called", () => {
+  it("#3190: leaves calls outside the engine's record alone, whatever they are called", () => {
     for (const name of [
       // The engine's own spellings, from an import or another server under its name.
       "mcp__clawtrate__make_bot",

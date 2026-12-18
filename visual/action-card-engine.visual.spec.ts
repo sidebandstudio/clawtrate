@@ -626,7 +626,7 @@ test.describe("Calls the engine's record does not hold as its own", () => {
       "dark",
     ),
   );
-  test("have no mark and no Clawtrate words, whatever they are called", async ({ page }) => {
+  test("#3190: have no mark and no Clawtrate words, whatever they are called", async ({ page }) => {
     await onTurn(page, unrecordedCalls(), "show", "dark");
     const summary = (id: string) => transcript(page).locator(`[data-call="${id}"] > summary`);
     // The engine's own read folds the run's actions under its line.

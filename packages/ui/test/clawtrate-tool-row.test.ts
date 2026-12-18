@@ -141,11 +141,6 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
       step("mcp__other__render_page", { title: "Tide tables" }),
       "Using tools",
     ],
-    [
-      "a tool of the engine's name the engine never took",
-      step("mcp__clawtrate__render_page", { title: "Tide tables" }),
-      "Using tools",
-    ],
   ])(
     "%s keeps its own line, with the bot at its desk, where a Clawtrate tool gets its row",
     (_, each, phrase) => {
@@ -162,13 +157,26 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
     },
   );
 
+  it("#3190: a call named as the engine's tool that its record does not hold keeps its own line", () => {
+    const named = step("mcp__clawtrate__render_page", { title: "Tide tables" });
+    const view = viewOf([named], { quiet: true });
+    expect(view.tool).toBeUndefined();
+    expect(view.phrase).toBe("Using tools");
+    expect(drawn(view, 1)).toContain('class="presence"');
+    expect(drawn(view, 1)).not.toContain("clawtrate-mark");
+    // The same call, recorded as the engine's: the row.
+    const recorded = viewOf([{ ...named, engineTool: "render_page" }], { quiet: true });
+    expect(recorded.tool).toBe("clawtrate");
+    expect(drawn(recorded, 1)).toContain('class="clawtrate-mark"');
+  });
+
   it("the same tool on a gateway connection keeps its own line", () => {
     const render = [own("render_page", "Tide tables")];
     expect(viewOf(render, { engine: false }).tool).toBeUndefined();
     expect(viewOf(render).tool).toBe("clawtrate");
   });
 
-  it("the mark follows the engine's record alone, never a name or words that name it", () => {
+  it("#3190: the mark follows the engine's record alone, never a name or words that name it", () => {
     // Whatever the program called it, the record says which tool the engine took.
     for (const name of ["mcp__clawtrate__render_page", "clawtrate_render_page", "render_page"])
       expect(engineToolOf({ name, engineTool: "render_page" } as never), name).toBe("render_page");
@@ -212,7 +220,7 @@ describe("a Clawtrate tool row's title", () => {
       true,
     );
 
-  it("comes from the engine's record of the call", () => {
+  it("#3190: comes from the engine's record of the call", () => {
     expect(row("render_page", "Tide tables")).toMatchObject({
       running: "Rendering “Tide tables”",
       done: "Rendered “Tide tables”",
@@ -232,7 +240,7 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
-  it("is never read from the call's arguments or result", () => {
+  it("#3190: is never read from the call's arguments or result", () => {
     const args = { title: "Tide tables" };
     expect(row("render_page", undefined, { args })?.running).toBe("Rendering an HTML page");
     const text = JSON.stringify({ id: "t-1", title: "Harbour notes", status: "idle" });
@@ -242,7 +250,7 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
-  it("is left out when the record has none, keeping the verb and object", () => {
+  it("#3190: is left out when the record has none, keeping the verb and object", () => {
     expect(row("render_page")).toMatchObject({
       running: "Rendering an HTML page",
       done: "Rendered an HTML page",
