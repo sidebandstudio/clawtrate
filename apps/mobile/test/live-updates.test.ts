@@ -1452,9 +1452,9 @@ describe("#652: the iPhone strip for VoiceOver and at large text sizes", () => {
       expect(toggle.width! / toggle.height!).toBeCloseTo(
         DETAIL_TOGGLE.width / DETAIL_TOGGLE.height,
       );
-      expect(chevron).toBeCloseTo(14 * fontScale);
-      // The chevron stays inside its button.
-      expect(chevron as number).toBeLessThan(toggle.height!);
+      // The icon grows with the text itself (`icons.tsx`), and stays inside its button.
+      expect(chevron).toBe(14);
+      expect(14 * Math.min(fontScale, 2)).toBeLessThan(toggle.height!);
     }
   });
 });
