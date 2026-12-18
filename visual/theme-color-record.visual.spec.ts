@@ -135,6 +135,25 @@ test.describe("the color record's reading of the page", () => {
     ),
   );
 
+  test("#3457: an outside list marker occupies the first line's gutter only while visible", async ({
+    page,
+  }) => {
+    await page.setContent(`<style>
+      :root { --text-faint: #888; }
+      ol { padding-left: 32px; line-height: 24px; }
+      li::marker { color: var(--text-faint); }
+    </style><ol><li>One<br>Two</li></ol>`);
+    await withRecord(page);
+    const item = page.locator("li");
+    const { block, box } = await usesOf(item, "--text-faint");
+    expect(box).toEqual({ x: block.x - 32, y: block.y, width: 32, height: 24 });
+    await item.evaluate((e) => (e.style.listStyleType = "none"));
+    expect((await usesOf(item, "--text-faint")).box).toBeNull();
+    await item.evaluate((e) => (e.style.cssText = "margin-left: -32px"));
+    await page.locator("ol").evaluate((e) => (e.style.overflow = "hidden"));
+    expect((await usesOf(item, "--text-faint")).box).toBeNull();
+  });
+
   test("#3362: counts a tab's underline only while it is painted: not at no opacity, nor hidden", async ({
     page,
   }) => {

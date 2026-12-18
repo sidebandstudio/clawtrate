@@ -32,7 +32,7 @@ async function finish(page: Page) {
 for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
   test.describe("Inspect " + size.name, () => {
     test.use(contextFor(size));
-    test("a part selects its row, rings hug visible text and the count agrees with the color record", async ({
+    test("#3457: a part selects its row, rings hug visible text and the count agrees with the color record", async ({
       page,
     }) => {
       await open(page);
@@ -96,7 +96,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
       await expect(editor(page)).toBeVisible();
     });
 
-    test("a button, a link, a message menu and the composer never get the press underneath Inspect", async ({
+    test("#3457: a button, a link, a message menu and the composer never get the press underneath Inspect", async ({
       page,
     }) => {
       await open(page, "message-actions");
@@ -155,7 +155,7 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440")) {
   });
 }
 
-test("a name opens the spotlight without Inspect and minimizing clears it without losing the draft", async ({
+test("#3457: a name opens the spotlight without Inspect and minimizing clears it without losing the draft", async ({
   page,
 }) => {
   await open(page);
@@ -190,7 +190,7 @@ test("a name opens the spotlight without Inspect and minimizing clears it withou
   await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
 });
 
-test("a see-through Code pick is named by the tag and chip until it becomes transparent", async ({
+test("#3457: a see-through Code pick is named by the tag and chip until it becomes transparent", async ({
   page,
 }) => {
   await open(page);
@@ -219,7 +219,7 @@ test("a see-through Code pick is named by the tag and chip until it becomes tran
   await expect(page.locator('.ti-tag [data-token="--bg-code"]')).toHaveCount(0);
 });
 
-test("an embedded picture and a literal color don't select a row", async ({ page }) => {
+test("#3457: an embedded picture and a literal color don't select a row", async ({ page }) => {
   await open(page);
   await page.evaluate(() => {
     const canvas = document.body.appendChild(document.createElement("canvas"));
@@ -243,7 +243,7 @@ test("an embedded picture and a literal color don't select a row", async ({ page
 });
 
 for (const rate of [6, 30]) {
-  test(`Escape reverses the spotlight partway through at ${rate}x and reduced motion draws at once`, async ({
+  test(`#3457: Escape reverses the spotlight partway through at ${rate}x and reduced motion draws at once`, async ({
     page,
   }) => {
     await open(page);

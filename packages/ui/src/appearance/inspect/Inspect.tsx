@@ -3,7 +3,8 @@ import type { Mode } from "../colour.ts";
 import type { PaintToken } from "../paint-tokens.ts";
 import { useAppearance } from "../store.ts";
 import type { ThemePalette } from "../theme-overrides.ts";
-import { inspector, spotlightColors, type Part } from "./parts.ts";
+import { spotlightColors } from "./family.ts";
+import { inspector, type Part } from "./parts.ts";
 import type { Box } from "./resolve.ts";
 import "./inspect.css";
 

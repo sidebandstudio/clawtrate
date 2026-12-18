@@ -1,26 +1,7 @@
-// The colors chosen in the panel, and the part under its inspection layer.
-import { editorColors } from "../editor-colors.ts";
-import { PAINT_TOKENS, paintToken, type PaintSide, type PaintToken } from "../paint-tokens.ts";
-import type { ThemePalette, TokenName } from "../theme-overrides.ts";
+import { paintToken, type PaintToken } from "../paint-tokens.ts";
 import { domElements } from "./elements.ts";
 import { readRecord } from "./record.ts";
 import { resolver, usesOf, type Box, type Paint } from "./resolve.ts";
-
-export function spotlightColors(
-  row: PaintToken,
-  advanced: boolean,
-  palette: ThemePalette,
-  side: PaintSide,
-) {
-  const colors = new Set<TokenName>([row.token]);
-  if (advanced) return colors;
-  const { inputs } = editorColors(palette, side);
-  const links = PAINT_TOKENS.map((each) => ({ token: each.token, from: inputs(each) }));
-  // Set iteration visits new members, including colors made from other derived colors.
-  for (const color of colors)
-    for (const { token, from } of links) if (from.includes(color)) colors.add(token);
-  return colors;
-}
 
 export type Part = { box: Box; colors: PaintToken[]; choice?: PaintToken; note?: string };
 const tokenOf = (paint?: Paint) => (paint?.kind === "token" ? paintToken(paint.token) : undefined);

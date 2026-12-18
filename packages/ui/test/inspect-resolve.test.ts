@@ -343,7 +343,25 @@ describe("#3362: aliases", () => {
   });
 });
 
-it("a color family counts a filled and labeled part once, ignoring invisible colors", () => {
+it("#3457: the marker uses its own bounds and disappears when clipped", () => {
+  const record = sheet(".item::marker { color: var(--text-faint) }");
+  const item = part("item", { matches: [".item"], pseudo: ["marker"], text: true });
+  const elements = page(part("root", {}, item));
+  const marker = { x: 1, y: 4, width: 16, height: 20 };
+  const visible = (box: typeof marker | null) =>
+    usesOf(
+      record,
+      {
+        ...elements,
+        box: (element, hug, pseudo) => (pseudo === "marker" ? box : elements.box(element, hug)),
+      },
+      "--text-faint",
+    );
+  expect(visible(marker).map((use) => use.box)).toEqual([marker]);
+  expect(visible(null)).toEqual([]);
+});
+
+it("#3457: a color family counts a filled and labeled part once, ignoring invisible colors", () => {
   const record = sheet(
     ".label { color: var(--text); background: var(--fill) } .app { --fill: var(--accent) }",
   );
