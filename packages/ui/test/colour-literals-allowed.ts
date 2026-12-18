@@ -36,8 +36,10 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
     paint: {
-      reason: "A theme's swatch: a gloss drawn over that theme's own colors, not the app's.",
+      reason:
+        "A theme's swatch, with a gloss drawn over that theme's own colors, and the import box, plain white in every light theme.",
       literals: {
+        "#ffffff": 2,
         "rgba(255, 255, 255, 0.13)": 1,
       },
     },
