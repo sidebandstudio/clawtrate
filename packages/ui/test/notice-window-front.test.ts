@@ -257,12 +257,15 @@ describe("Appearance's notice and its two holds", () => {
       expect(notice.shown()).toBe(false);
     });
 
-    it(`#3405: ${name} with both holds gone starts its whole time, and goes at it`, () => {
+    it(`#3405: ${name} with both holds gone starts its whole time from the last, and goes at it`, () => {
       const notice = drawn();
       notice.pointerIn();
       notice.focusIn();
       run(ms * 10);
       notice.pointerOut();
+      // Part of its time with the keyboard still in it counts for nothing.
+      run(Math.floor(ms / 2));
+      expect(notice.shown()).toBe(true);
       notice.focusOut();
       run(ms - 1);
       expect(notice.shown()).toBe(true);
