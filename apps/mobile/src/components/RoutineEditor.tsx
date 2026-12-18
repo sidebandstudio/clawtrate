@@ -509,6 +509,7 @@ export function RoutineEditor({
     if (!saving) setPresented(false);
   };
 
+  const rows = [listRowBackground(c["bg-bubble"])];
   const look = [scrollContentBackground("hidden"), background(c.bg), tint(c.accent)];
   const muted = [foregroundStyle(c["text-muted"])];
   const danger = [foregroundStyle(c.danger)];
@@ -656,6 +657,7 @@ export function RoutineEditor({
 
   const when = draft.locked ? (
     <Section
+      modifiers={rows}
       title="When"
       footer={
         <Text modifiers={muted}>
@@ -673,7 +675,7 @@ export function RoutineEditor({
       </Text>
     </Section>
   ) : (
-    <Section {...(whenFooter && { footer: whenFooter })}>
+    <Section modifiers={rows} {...(whenFooter && { footer: whenFooter })}>
       {draft.cron.trim() ? (
         <Text modifiers={muted}>Set by the cron expression under More.</Text>
       ) : (
@@ -766,6 +768,7 @@ export function RoutineEditor({
 
   const zone = showZone && (
     <Section
+      modifiers={rows}
       {...(draft.tz === "auto" && {
         footer: (
           <Text modifiers={muted}>
@@ -783,7 +786,7 @@ export function RoutineEditor({
   );
 
   const more = (
-    <Section>
+    <Section modifiers={rows}>
       <DisclosureGroup
         testID="routine-more"
         label="More"
@@ -839,7 +842,7 @@ export function RoutineEditor({
   );
 
   const yours = mine && (
-    <Section>
+    <Section modifiers={rows}>
       <DisclosureGroup
         testID="routine-your-version"
         label="Your version"
@@ -889,6 +892,7 @@ export function RoutineEditor({
             >
               {banners}
               <Section
+                modifiers={rows}
                 {...(mode.mode === "edit" && {
                   footer: (
                     <Text modifiers={muted}>To run it on another bot, make a new routine.</Text>
@@ -921,7 +925,7 @@ export function RoutineEditor({
                   </LabeledContent>
                 )}
               </Section>
-              <Section title="Name">
+              <Section modifiers={rows} title="Name">
                 <Field
                   key={`name-${written}`}
                   ref={nameRef}
@@ -946,7 +950,7 @@ export function RoutineEditor({
                   </Text>
                 )}
               </Section>
-              <Section title="Instruction">
+              <Section modifiers={rows} title="Instruction">
                 <Field
                   key={`text-${written}`}
                   ref={textRef}
@@ -1016,25 +1020,27 @@ export function RoutineEditor({
                 ...look,
               ]}
             >
-              <Picker
-                testID="routine-tz"
-                label="Time zone"
-                selection={draft.tz}
-                onSelectionChange={(tz) => {
-                  set({ tz, tzChosen: true });
-                  setPath([]);
-                }}
-                modifiers={[pickerStyle("inline"), ...off]}
-              >
-                <Text testID="routine-tz-auto" modifiers={[tag("auto")]}>
-                  {autoZone}
-                </Text>
-                {[...botZones, ...filteredZones].map((each) => (
-                  <Text key={each} testID={`routine-tz-${each}`} modifiers={[tag(each)]}>
-                    {zoneWords(each)}
+              <Section modifiers={rows}>
+                <Picker
+                  testID="routine-tz"
+                  label="Time zone"
+                  selection={draft.tz}
+                  onSelectionChange={(tz) => {
+                    set({ tz, tzChosen: true });
+                    setPath([]);
+                  }}
+                  modifiers={[pickerStyle("inline"), ...off]}
+                >
+                  <Text testID="routine-tz-auto" modifiers={[tag("auto")]}>
+                    {autoZone}
                   </Text>
-                ))}
-              </Picker>
+                  {[...botZones, ...filteredZones].map((each) => (
+                    <Text key={each} testID={`routine-tz-${each}`} modifiers={[tag(each)]}>
+                      {zoneWords(each)}
+                    </Text>
+                  ))}
+                </Picker>
+              </Section>
             </Form>
           </NavigationDestination>
         </NavigationStack>
