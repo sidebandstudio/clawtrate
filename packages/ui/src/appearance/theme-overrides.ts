@@ -3,6 +3,13 @@ import { themeTokens, type Bubbles } from "./paint.ts";
 import { CODE_BORROWS, paintToken, type PaintToken } from "./paint-tokens.ts";
 
 export type TokenName = PaintToken["token"];
+/** Each filled control or message and the text drawn over it. */
+export const FILL_LABELS = [
+  ["--bubble-user", "--bubble-user-text"],
+  ["--bg-inverse", "--text-inverse"],
+  ["--accent", "--accent-on"],
+] as const;
+
 type Overrides = Partial<Record<TokenName, string>>;
 export type ThemePalette = Palette & { tokens?: Overrides };
 
@@ -230,11 +237,7 @@ export function themeColors(
     // Replace only the last shadow's color. Keep the geometry and any inset rim.
     if (key.startsWith("--shadow-")) result[key] = result[key]!.replace(/#[0-9a-f]+$/, color);
   }
-  for (const [fill, label] of [
-    ["--bubble-user", "--bubble-user-text"],
-    ["--bg-inverse", "--text-inverse"],
-    ["--accent", "--accent-on"],
-  ] as const) {
+  for (const [fill, label] of FILL_LABELS) {
     if (
       picks[fill] &&
       (fill === "--bg-inverse" || (fill === "--bubble-user" && bubbles === "neutral"))

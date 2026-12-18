@@ -48,7 +48,14 @@ textarea {
   outline-offset: 2px;
 }
 
-::selection {
+/* Desktop inherits selection and highlight styles from the container. Bare
+   rules make every span in a document pay for every highlight, even with
+   Find closed. Restart at surfaces with their own palette. Keep the
+   descendant rules for browsers without inheritance. */
+:root::selection,
+.docx-sheet::selection,
+.computer-dark::selection,
+:where([data-host="web"]) ::selection {
   background: var(--accent-soft);
 }
 
@@ -323,6 +330,24 @@ textarea {
 
 /* Shell -------------------------------------------------------------------- */
 
+/* Only the grid, its handle and the Work pane need the changing widths. Inheriting
+   them through a long chat would restyle every message on every move. With no
+   initial value the live widths fall back to the saved ones on release. */
+@property --rail {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --rail-live {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --panel-width-live {
+  syntax: "*";
+  inherits: false;
+}
+
 /* Two columns: the rail and the main pane. The task list column is gone. */
 .shell {
   --rail: var(--rail-width);
@@ -337,6 +362,7 @@ textarea {
 /* The main pane holds the conversation and the Work pane, and is the
    container their layout responds to. */
 .main-pane {
+  --panel-width-live: inherit;
   position: relative;
   display: flex;
   min-width: 0;
@@ -1005,22 +1031,13 @@ textarea {
 
 /* The floor under a followed end (TranscriptView's pinAt): the scrollable
    area reaches at least the pinned scroll position plus the view's own height,
-   which tracks the view as the composer or shelf resizes it. Not inherited, so
-   moving the floor restyles the scroller alone, not every message in it (#3090). */
-@property --follow-floor {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-.transcript::after {
-  --follow-floor: inherit;
+   which tracks the view as the composer or shelf resizes it. */
+.transcript-floor {
   position: absolute;
   top: 0;
   width: 1px;
-  height: calc(var(--follow-floor) + 100%);
+  height: 100%;
   pointer-events: none;
-  content: "";
 }
 
 /* While the strip shows, text stays fully hidden through the strip's bottom
@@ -1061,18 +1078,53 @@ textarea {
 /* One transcript item: its bubbles and its folded work, in order. The shell's
    .turn, now only a wrapper. */
 .theme-exchange:not(:first-child),
-.theme-exchange + .turn,
-.turn + .turn {
+.theme-exchange + .turn {
   margin-top: var(--space-4);
-}
-
-.turn[data-role="assistant"] + .turn[data-role="assistant"],
-.turn[data-role="user"] + .turn[data-role="user"] {
-  margin-top: 4px;
 }
 
 .turn > :first-child {
   margin-top: 0;
+}
+
+/* Let the browser skip distant messages without taking them away from
+   Find, keyboard navigation or selection. It remembers each measured
+   height. The action bar can extend beyond the text on either side. */
+.history-section {
+  contain: layout style paint;
+  overflow-clip-margin: 160px;
+}
+
+/* Keep the start laid out. New history and a change to the first message
+   need to shift the reading line by their real height, even far above it. */
+.history-section + .history-section:not([data-jump]) {
+  content-visibility: auto;
+}
+
+/* Keep the same gap between messages across a section boundary. */
+.turn + .turn,
+.history-section:has(> .turn:last-child) + .history-section > .turn:first-child,
+.history-section:has(> .turn:last-child) + .turn {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
+.turn[data-role="assistant"] + .turn[data-role="assistant"],
+.turn[data-role="user"] + .turn[data-role="user"],
+.history-section:has(> .turn[data-role="assistant"]:last-child)
+  + .history-section
+  > .turn[data-role="assistant"]:first-child,
+.history-section:has(> .turn[data-role="assistant"]:last-child) + .turn[data-role="assistant"],
+.history-section:has(> .turn[data-role="user"]:last-child)
+  + .history-section
+  > .turn[data-role="user"]:first-child,
+.history-section:has(> .turn[data-role="user"]:last-child) + .turn[data-role="user"] {
+  margin-top: var(--chat-continuation-gap, 4px);
+}
+
+.history-section:has(> .card:last-child)
+  + .history-section
+  > .turn[data-role="assistant"]:first-child,
+.history-section:has(> .card:last-child) + .turn[data-role="assistant"] {
+  margin-top: 8px;
 }
 
 /* new: time is a centred stamp between blocks, never beside a message. */
@@ -1083,8 +1135,15 @@ textarea {
   color: var(--text-faint);
 }
 
-.task-line + .stamp {
+.task-line + .stamp,
+.task-line + .history-section > .stamp:first-child {
   margin-top: 0;
+}
+
+/* The section keeps the preceding label's 4px margin from collapsing. */
+.task-context + .history-section > .stamp:first-child,
+.started-by + .history-section > .stamp:first-child {
+  margin-top: 2px;
 }
 
 /* A time is never drawn with nothing under it (#1670): over a bot's item that draws nothing (each
@@ -1132,7 +1191,8 @@ textarea {
   white-space: pre-wrap;
 }
 
-.msg[data-role="user"] .bubble ::selection {
+.msg[data-role="user"] .bubble::selection,
+:where([data-host="web"]) .msg[data-role="user"] .bubble ::selection {
   background: color-mix(in srgb, var(--bubble-user-text) 28%, transparent);
 }
 
@@ -1908,6 +1968,7 @@ button.thread-link:hover {
 /* A drawer over the right edge until the main pane is wide enough to dock it
    and still leave the conversation 568px. */
 .work-panel {
+  --panel-width-live: inherit;
   position: absolute;
   top: 0;
   right: 0;
@@ -3326,11 +3387,13 @@ button.thread-link:hover {
 
 /* Matches darken or lighten the text's own surface, so they read on every
    bubble, yours included; the current one more strongly. */
-::highlight(clawtrate-find) {
+.transcript::highlight(clawtrate-find),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find) {
   background-color: color-mix(in srgb, currentColor 16%, transparent);
 }
 
-::highlight(clawtrate-find-current) {
+.transcript::highlight(clawtrate-find-current),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find-current) {
   background-color: color-mix(in srgb, currentColor 32%, transparent);
 }
 
@@ -3449,7 +3512,7 @@ button.thread-link:hover {
 }
 
 /* A section's rows: cards with room between them. */
-.settings-rows > * + * {
+.settings-rows > :where(:not(:first-child)) {
   margin-top: var(--space-4);
 }
 
@@ -4600,6 +4663,8 @@ button.settings-card-open:hover {
 }
 
 .rail-edge {
+  --rail: inherit;
+  --rail-live: inherit;
   position: absolute;
   z-index: 3;
   top: 0;
@@ -4676,25 +4741,17 @@ button.settings-card-open:hover {
   background: var(--accent-line);
 }
 
-/* While an edge is dragged: no text is selected, the cursor stays, the conversation and the Work
-   pane take no pointer events, and an overlay over the window keeps a framed page from taking the
-   pointer (the edge holds it anyway). */
+/* The edge captures the press and prevents selection. Keep the cursor and the
+   shield over framed pages on this overlay alone. Setting pointer-events,
+   cursor or user-select on the shell restyles every message on press and release. */
 .shell[data-resizing]::after {
   content: "";
   position: fixed;
   inset: 0;
   z-index: 40;
   cursor: col-resize;
-}
-
-.shell[data-resizing] {
-  cursor: col-resize;
   -webkit-user-select: none;
   user-select: none;
-}
-
-.shell[data-resizing] > .main-pane {
-  pointer-events: none;
 }
 
 .rail {
@@ -4933,8 +4990,26 @@ button.settings-card-open:hover {
   flex: 1;
 }
 
+/* Size the row's two boxes directly. Changing an inherited variable here
+   would restyle every part of every avatar each time the rail folds. */
 .rail:not([data-width="pictures"]) .bot {
-  --avatar-row: var(--bot-avatar);
+  grid-template-columns: var(--bot-avatar) minmax(0, 1fr);
+}
+
+.rail:not([data-width="pictures"]) .bot > .presence {
+  width: var(--bot-avatar);
+  height: var(--bot-avatar);
+}
+
+.rail .bot > .presence,
+.rail .bot > .presence > .avatar {
+  display: block;
+}
+
+/* The picture's box stays measurable for the fold. Only the visible
+   pictures and their travelling copies need to draw while dragging. */
+.shell[data-resizing] > .rail .rail-roster .presence:not([data-onscreen]) > .avatar {
+  content-visibility: hidden;
 }
 
 .bot-head:has(.bot-toggle) .bot {

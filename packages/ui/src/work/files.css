@@ -1533,10 +1533,18 @@
 .pdf-page {
   position: relative;
   flex: none;
+  /* The page box already has its final dimensions while its canvas and text arrive. */
+  contain: layout paint;
   overflow: hidden;
   border-radius: 4px;
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+/* Reuse the drawn pixels and text together while the divider moves. Release
+   the layer when the drag ends, and never promote the empty page boxes. */
+.shell[data-resizing] .pdf-page[data-drawn] {
+  will-change: transform;
 }
 
 .pdf-canvas {
@@ -1592,7 +1600,8 @@
   display: contents;
 }
 
-.pdf-text ::selection {
+.pdf-text::selection,
+:where([data-host="web"]) .pdf-text ::selection {
   background: color-mix(in srgb, var(--accent) 34%, transparent);
   color: transparent;
 }

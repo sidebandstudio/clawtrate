@@ -18,8 +18,9 @@ export const gatewayOf = (connection: PlaceGateway): PlaceGateway => ({
   gatewayId: connection.gatewayId,
 });
 
-/** The line or block at the top of the pane: its index, and how far into it, as a share of it. */
-export type Top = { at: number; within: number };
+/** The first visible block and how far into it the view begins. In a margin,
+ * keep the space above the block in pixels so the next page doesn't jump up. */
+export type Top = { at: number; within: number; gap?: number };
 
 /**
  * One file's place: for the content it was read in (`version`), the view last chosen and the top.
