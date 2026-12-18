@@ -11,7 +11,7 @@ import {
   type PaintToken,
 } from "./paint-tokens.ts";
 import { FILE_COLOURS } from "./theme-file.ts";
-import type { ThemePalette, TokenName } from "./theme-overrides.ts";
+import { opacity, themeColors, type ThemePalette, type TokenName } from "./theme-overrides.ts";
 
 const ROLES: Record<TokenName, PaintRole> = {
   "--bg": "canvas",
@@ -46,13 +46,18 @@ function sources(palette: ThemePalette, side: PaintSide) {
     )
       stored.add(token);
   }
-  return { derived, own, stored };
+  const flattened = new Set<string>();
+  const paint = palette.tokens
+    ? themeColors(palette, side.mode, side.bubbles, flattened)
+    : undefined;
+  return { derived, own, stored, flattened, paint };
 }
 
 export function editorColors(palette: ThemePalette, side: PaintSide, underlying = palette) {
   const { canvas, accent, second } = palette;
-  const { own, derived, stored } = sources(palette, side);
-  const before = underlying === palette ? { own } : sources(underlying, side);
+  const current = sources(palette, side);
+  const { own, derived, stored, paint } = current;
+  const before = underlying === palette ? current : sources(underlying, side);
   const roleOf = (token: TokenName) =>
     token === "--bubble-user" && side.bubbles === "neutral" ? undefined : ROLES[token];
 
@@ -62,9 +67,10 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     delete tokens[token];
     const { tokens: _old, ...roles } = palette;
     let next = roles;
-    // Cards and menus is a mix. Pick its final color, but Reset can also remove the
-    // raised input supplied by the theme. The secondary preview color is never derived here.
-    if (value && (!role || role === "raised")) tokens[token] = value;
+    // Pick the final Cards and menus color, preserving its underlying role for Reset.
+    // A picker keeps the alpha of an imported override. The roles themselves
+    // must stay six-digit colors so the saved theme can be read back.
+    if (value && (!role || role === "raised" || value.length === 9)) tokens[token] = value;
     else if (role && (value || !palette.tokens?.[token])) {
       if (role === "canvas" || role === "accent") {
         // A new base can happen to match a theme choice. Keep that choice when the
@@ -98,14 +104,19 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
       override !== previous || (role !== undefined && palette[role] !== (prior ?? derived[role]));
     // File overrides sit above the ten stored roles the table describes.
     const source = sourceLine(row, side, changed ? underlying : palette);
-    const saved = !seed && (changed ? previous : override);
-    const words = saved ? "Set by this theme" : source.words;
+    const suffix = (color: string | undefined, from: typeof current) =>
+      color && opacity(color) < 1 && from.flattened.has(key) ? " + Background" : "";
+    const priorMix = suffix(previous, before);
+    const base = seed && !priorMix;
+    const words = previous && !base ? "Set by this theme" + priorMix : source.words;
     const line = !changed
       ? words
-      : "Set here · was " +
-        (seed
+      : "Set here" +
+        suffix(override, current) +
+        " · was " +
+        (base
           ? (previous?.slice(0, 7) ?? prior)
-          : !saved && source.kind === "same"
+          : !previous && source.kind === "same"
             ? "the same in every theme"
             : words[0]!.toLowerCase() + words.slice(1));
     const chosen =
@@ -120,10 +131,14 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
       if (previous) next.tokens = { ...next.tokens, [key]: previous };
       return { palette: next, underlying };
     };
-    return { line, chosen, reset: changed || saved || source.kind === "theme" ? reset : undefined };
+    return {
+      line,
+      chosen,
+      reset: changed || (previous && !base) || source.kind === "theme" ? reset : undefined,
+    };
   }
 
-  return { extraCount: stored.size, edit, describe, roleOf };
+  return { extraCount: stored.size, edit, describe, roleOf, paint };
 }
 
 export function paintColor(value: string) {

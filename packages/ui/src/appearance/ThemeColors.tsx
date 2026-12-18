@@ -52,11 +52,15 @@ export function ThemeColors({
 }: Props) {
   const { bubbles } = useAppearance();
   const side = { mode, bubbles };
-  const paint = themeColors(palette, mode, bubbles);
+  const {
+    edit,
+    extraCount,
+    describe,
+    paint = themeColors(palette, mode, bubbles),
+  } = editorColors(palette, side, underlying);
   // A six-digit override on a tint is still an editable 100% opacity.
   const { tokens, ...roles } = palette;
   const base = advanced && tokens ? themeColors(roles, mode, bubbles) : paint;
-  const { edit, extraCount, describe } = editorColors(palette, side, underlying);
   const tools = useRef<HTMLDivElement>(null);
   const query = filter.trim().toLowerCase();
   const rows = PAINT_TOKENS.map((row) => {

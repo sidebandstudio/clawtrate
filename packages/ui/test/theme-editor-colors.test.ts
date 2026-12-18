@@ -593,3 +593,93 @@ it("#3438: every edited surface keeps text readable through each tint composed o
     }
   expect(failures.length, failures.slice(0, 8).join("\n")).toBe(0);
 });
+
+const iris = THEMES.find((item) => item.id === "iris")!;
+const darkSide = { mode: "dark", bubbles: "accent" } as const;
+const cards = paintToken("--bg-raised")!;
+const reopen = (dark: ThemePalette) =>
+  readSavedThemes(savedThemesText([{ ...theme, dark }], null))[0]!.dark;
+
+it("#3438: Iris dark Cards and menus #10101080 names Background before saving, on reopening and after changing RGB", () => {
+  const file = readThemeFile(
+    themeFileText(
+      { ...iris, dark: { ...iris.dark, tokens: { [cards.token]: "#10101080" } } },
+      "dark",
+    ),
+  );
+  if (!file.ok) throw Error(file.line);
+  const paint = (palette: ThemePalette) => themeColors(palette, "dark", "accent")[cards.token];
+  expect(paint(file.dark)).toBe("#16141c");
+  expect(paint({ ...file.dark, canvas: "#000000" })).toBe("#080808");
+  const line = (palette: ThemePalette, start = palette) =>
+    editorColors(palette, darkSide, start).describe(cards).line;
+  const was = "Set here + Background · was set by this theme + Background";
+  expect.soft(line(file.dark, iris.dark)).toBe(was);
+  const saved = reopen(file.dark);
+  expect.soft(line(saved)).toBe("Set by this theme + Background");
+  const changed = editorColors(saved, darkSide).edit(cards.token, "#34567880");
+  expect.soft(line(changed, saved)).toBe(was);
+  expect(reopen(changed)).toEqual(changed);
+});
+
+it("#3438: Cards and menus names Background for zero and partial opacity, never for solid picks", () => {
+  for (const [color, suffix] of [
+    ["#10101000", " + Background"],
+    ["#10101080", " + Background"],
+    ["#101010fe", " + Background"],
+    ["#101010ff", ""],
+    ["#101010", ""],
+  ] as const) {
+    const picked = editorColors(iris.dark, darkSide).edit(cards.token, color);
+    expect
+      .soft(editorColors(picked, darkSide, iris.dark).describe(cards).line, color)
+      .toBe("Set here" + suffix + " · was set by this theme + Background");
+    expect
+      .soft(editorColors(reopen(picked), darkSide).describe(cards).line, color)
+      .toBe("Set by this theme" + suffix);
+  }
+});
+
+it("#3438: one pick at a time, only see-through solids flattened on Background follow and name it", () => {
+  for (const mode of ["dark", "light"] as const)
+    for (const bubbles of ["accent", "neutral"] as const) {
+      const side = { mode, bubbles };
+      const original = iris[mode];
+      const base = themeColors(original, mode, bubbles);
+      const canvas = mode === "dark" ? "#000000" : "#ffffff";
+      const flattened = new Set<string>();
+      for (const row of PAINT_TOKENS) {
+        const key = row.token;
+        // Use high-contrast picks to isolate the mix from readability repairs.
+        const surface =
+          row.group === "Surfaces" ||
+          (row.group === "Buttons" && contrastOf(base[key]!, original.canvas) < 3);
+        const rgb = surface ? canvas : mode === "dark" ? "#ffffff" : "#000000";
+        for (const alpha of ["80", "00", "ff", ""]) {
+          const stored = { ...original, tokens: { [key]: rgb + alpha } };
+          const before = themeColors(stored, mode, bubbles, flattened);
+          const editor = editorColors(stored, side);
+          const line = editor.describe(row).line;
+          const context = [mode, bubbles, row.name, alpha, line].join(" ");
+          const transparent = alpha === "80" || alpha === "00";
+          const after = themeColors({ ...stored, canvas }, mode, bubbles);
+          const moves = before[key] !== after[key];
+          const names = line.endsWith(" + Background");
+          // The solid surfaces also give an independent check of the painter's trace.
+          if (row.group === "Surfaces" && key !== "--bg" && base[key]!.length === 7)
+            expect(names, context).toBe(moves);
+          expect(names, context).toBe(transparent && flattened.has(key));
+          if (!flattened.has(key)) continue;
+          expect(moves, context).toBe(transparent);
+          const edited = editor.edit(key, "#123456" + alpha);
+          const change = editorColors(edited, side, stored).describe(row);
+          expect(change.line.split(" · ")[0], context).toBe(
+            transparent ? "Set here + Background" : "Set here",
+          );
+          expect(reopen(edited), context).toEqual(edited);
+          expect(change.reset!().palette, context).toEqual(stored);
+        }
+      }
+      expect(flattened.size).toBe(22);
+    }
+});

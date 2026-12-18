@@ -85,24 +85,28 @@ export function themeColors(
   palette: ThemePalette,
   mode: Mode,
   bubbles: Bubbles,
+  onBackground?: Set<string>,
 ): Record<string, string> {
   const picks = palette.tokens;
   if (!picks) return themeTokens(palette, mode, bubbles);
-  // Let the painter propagate role changes through its own declared inputs.
-  // A derived override is applied to the finished color, never to its ingredients.
-  const pick = (key: TokenName, fallback: string, base = fallback) =>
-    picks[key] ? over(picks[key], base) : fallback;
-  const background = pick("--bg", palette.canvas);
+  // Record the solid picks flattened on Background at the point of use.
+  // The editor can then name their source without keeping a second list.
+  function overBackground(key: string, color: string, base: string) {
+    onBackground?.add(key);
+    return over(color, base);
+  }
+  const background = picks["--bg"] ? over(picks["--bg"], palette.canvas) : palette.canvas;
+  const role = (key: TokenName, fallback: string) =>
+    picks[key] ? overBackground(key, picks[key], background) : fallback;
   const roles = {
     ...palette,
     canvas: background,
-    text: pick("--text", palette.text, background),
-    muted: pick("--text-muted", palette.muted, background),
-    accent: pick("--accent", palette.accent, background),
-    warning: pick("--warn", palette.warning, background),
-    error: pick("--danger", palette.error, background),
-    message:
-      bubbles === "accent" ? pick("--bubble-user", palette.message, background) : palette.message,
+    text: role("--text", palette.text),
+    muted: role("--text-muted", palette.muted),
+    accent: role("--accent", palette.accent),
+    warning: role("--warn", palette.warning),
+    error: role("--danger", palette.error),
+    message: bubbles === "accent" ? role("--bubble-user", palette.message) : palette.message,
   };
   const dark = mode === "dark";
   const paper = dark ? "#050507" : "#ffffff";
@@ -164,7 +168,7 @@ export function themeColors(
   ] as const) {
     if (picks[key])
       result[key] = safeSurface(
-        over(picks[key], canvas),
+        overBackground(key, picks[key], canvas),
         paper,
         (color) => inBand(color, max, min) && readable(color) && throughTints(result, color),
       );
@@ -177,7 +181,7 @@ export function themeColors(
     result["--button-fill-hover"] = mix(result["--bg-raised"]!, text, 0.08);
   }
   for (const key of ["--button-fill", "--button-fill-hover"] as const) {
-    const fill = pick(key, result[key]!, canvas);
+    const fill = picks[key] ? overBackground(key, picks[key], canvas) : result[key]!;
     if (
       picks[key] ||
       picks["--bg"] ||
@@ -221,7 +225,8 @@ export function themeColors(
   }
   for (const [key, color] of Object.entries(picks)) {
     if (color === undefined) continue;
-    if (key.startsWith("--chart-")) result[key] = readableOn(over(color, canvas), canvas, 3);
+    if (key.startsWith("--chart-"))
+      result[key] = readableOn(overBackground(key, color, canvas), canvas, 3);
     // Replace only the last shadow's color. Keep the geometry and any inset rim.
     if (key.startsWith("--shadow-")) result[key] = result[key]!.replace(/#[0-9a-f]+$/, color);
   }
@@ -234,7 +239,7 @@ export function themeColors(
       picks[fill] &&
       (fill === "--bg-inverse" || (fill === "--bubble-user" && bubbles === "neutral"))
     ) {
-      const chosen = over(picks[fill], canvas);
+      const chosen = overBackground(fill, picks[fill], canvas);
       result[fill] = picks[label] ? chosen : readableOn(chosen, result[label]!, 4.5);
     }
     if (picks[label]) {

@@ -6,6 +6,7 @@
 // picking another theme. Pictures: dark and light at 1440, dark at phone width, each taken with the
 // panel's motion run to its end. Every behaviour check waits on a settled state, never on a time.
 import { contrastOf, mix, rgbOf } from "../packages/ui/src/appearance/colour.ts";
+import { themeFileText } from "../packages/ui/src/appearance/theme-file.ts";
 import { THEMES } from "../packages/ui/src/appearance/themes.ts";
 import { MIDNIGHT } from "./theme-helpers.ts";
 import { interfaceDesign } from "../packages/ui/test/studio-design.ts";
@@ -1506,4 +1507,56 @@ test.describe("one opacity step in a dark Clawtrate copy", () => {
       await expect.poll(colors).toEqual(before);
     });
   }
+});
+
+test.describe("imported color opacity", () => {
+  test.use(contextFor(WIDE, "dark"));
+  test("#3438: Iris keeps Background in the Cards and menus source through an RGB edit, save and Reset", async ({
+    page,
+  }) => {
+    const iris = THEMES.find((item) => item.id === "iris")!;
+    const file = themeFileText(
+      { ...iris, name: "Violet", dark: { ...iris.dark, tokens: { "--bg-raised": "#10101080" } } },
+      "dark",
+    );
+    await openFixture(page, SCENE, "dark");
+    const settings = await appearance(page);
+    await settings.getByRole("button", { name: "Import theme" }).click();
+    const dialog = page.getByRole("dialog", { name: "Import theme" });
+    await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(file);
+    await dialog.getByRole("button", { name: "Import and apply" }).click();
+    await expect(dialog).toHaveCount(0);
+    const editor = panel(page);
+    const row = editor.locator('[data-color="--bg-raised"]');
+    const source = row.locator("p").first();
+    const field = row.getByLabel("Cards and menus color", { exact: true });
+    const reset = row.getByRole("button", { name: "Reset Cards and menus" });
+    const open = async () => {
+      await shortcut(page);
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await editor.getByRole("searchbox").fill("Cards and menus");
+      await expect(source).toHaveText("Set by this theme + Background");
+    };
+    await open();
+    await expect(row.locator("code")).toHaveText("#16141c");
+    await field.fill("#202020");
+    await expect(source).toHaveText("Set here + Background · was set by this theme + Background");
+    await editor.getByRole("button", { name: "Save theme" }).click();
+    await expect(editor).toHaveCount(0);
+    expect(JSON.parse((await paintedChoice(page)).saved!)[0].dark.tokens["--bg-raised"]).toBe(
+      "#20202080",
+    );
+    await open();
+    await field.fill("#101010");
+    await expect(source).toHaveText("Set here + Background · was set by this theme + Background");
+    await expect(row.locator("code")).toHaveText("#16141c");
+    await reset.click();
+    await expect(field).toHaveValue("#202020");
+    await expect(source).toHaveText("Set by this theme + Background");
+    await reset.click();
+    await expect(source).toHaveText("Set by this theme + Background");
+    await reset.click();
+    await expect(source).toHaveText("From Background + Accent");
+    await expect(reset).toHaveCount(0);
+  });
 });
