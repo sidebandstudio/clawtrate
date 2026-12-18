@@ -165,6 +165,7 @@ const toMessage = (
   ordinal: Number(row.ordinal),
   ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
+  ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
   ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
 });
 

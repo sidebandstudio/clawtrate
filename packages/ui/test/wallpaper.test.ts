@@ -163,14 +163,12 @@ describe("wallpaper drawings", () => {
     for (const depth of LOOK.depth) {
       for (const finish of LOOK.finish) {
         const look = { ...DEFAULT_LOOK, depth, finish };
-        expect(preview.contrast(look, null, false)).toBe(
-          checkPixelsOverTheme({ ...theme, look }, pixels),
-        );
-        expect(preview.contrast(look, "sides", false)).toBe(
+        expect(preview.contrast(look, null)).toBe(checkPixelsOverTheme({ ...theme, look }, pixels));
+        expect(preview.contrast(look, "sides")).toBe(
           checkPixelsOverTheme({ ...theme, look, layout: DEFAULT_LAYOUT }, pixels),
         );
         for (const framing of ["sides", "full"] as const)
-          expect(preview.contrast(look, framing, true)).toBe(
+          expect(preview.contrast(look, framing)).toBe(
             checkPixelsOverTheme(
               {
                 ...theme,
@@ -184,7 +182,7 @@ describe("wallpaper drawings", () => {
               pixels,
             ),
           );
-        expect(preview.contrast(look, "full", false)).toBe(
+        expect(preview.contrast(look, "full")).toBe(
           checkPixelsOverTheme(
             { ...theme, look, layout: { ...DEFAULT_LAYOUT, frame: "full" } },
             pixels,

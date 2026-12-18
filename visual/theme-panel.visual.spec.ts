@@ -6,7 +6,7 @@
 // picking another theme. Pictures: dark and light at 1440, dark at phone width, each taken with the
 // panel's motion run to its end. Every behaviour check waits on a settled state, never on a time.
 import { contrastOf, mix, rgbOf } from "../packages/ui/src/appearance/colour.ts";
-import { themeFileText } from "../packages/ui/src/appearance/theme-file.ts";
+import { savedRecord, themeFileText } from "../packages/ui/src/appearance/theme-file.ts";
 import { THEMES } from "../packages/ui/src/appearance/themes.ts";
 import { MIDNIGHT } from "./theme-helpers.ts";
 import { interfaceDesign } from "../packages/ui/test/studio-design.ts";
@@ -1574,3 +1574,46 @@ for (const mode of ["dark", "light"] as const) {
     }
   });
 }
+
+test.describe("see-through label colors", () => {
+  test.use(contextFor(WIDE, "dark"));
+  for (const [key, name, fill] of [
+    ["--accent-on", "Text on accent", "Accent"],
+    ["--bubble-user-text", "Text in your messages", "Your messages"],
+    ["--text-inverse", "Text on main buttons", "Main buttons"],
+  ] as const) {
+    test(`#3452: ${name} names its fill while editing and after reopening`, async ({ page }) => {
+      const iris = THEMES.find((item) => item.id === "iris")!;
+      const record = savedRecord({
+        ...iris,
+        id: "custom-1234567890abcdef",
+        name: "Violet",
+        dark: { ...iris.dark, tokens: { [key]: "#10101080" } },
+      });
+      await page.addInitScript((theme) => {
+        localStorage.setItem("clawtrate.saved-themes", JSON.stringify([theme]));
+        localStorage.setItem(
+          "clawtrate.themes",
+          JSON.stringify({ dark: theme.id, light: theme.id }),
+        );
+      }, record);
+      await openFixture(page, SCENE, "dark");
+      const editor = panel(page);
+      const source = editor.locator(`[data-color="${key}"] p`).first();
+      const open = async () => {
+        await shortcut(page);
+        await editor.getByRole("radio", { name: "Advanced" }).click();
+        await editor.getByRole("searchbox").fill(name);
+        await expect(source).toHaveText("Set by this theme + " + fill);
+      };
+      await open();
+      const field = editor.getByLabel(name + " color", { exact: true });
+      await field.fill("#202020");
+      await expect(source).toHaveText(`Set here + ${fill} · was set by this theme + ${fill}`);
+      await editor.getByRole("button", { name: "Save theme" }).click();
+      await expect(editor).toHaveCount(0);
+      await open();
+      await expect(field).toHaveValue("#202020");
+    });
+  }
+});

@@ -24,7 +24,7 @@ import {
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome as homeChecked, homeChangedLine } from "../subscriptions/record.ts";
-import { guardMark, usableTimeZone, type Situation, type Told } from "../situation.ts";
+import { guardMark, SPOKEN_NOTE, usableTimeZone, type Situation, type Told } from "../situation.ts";
 import type {
   CommitResult,
   FailureKind,
@@ -1611,6 +1611,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               ? "Clawtrate delivers your final answer and the files you send here to the original chat automatically. Put the complete answer in your final reply."
               : "Give the result in this task.")
           : undefined;
+      // Words said on a call: the bot is told they were spoken and its reply will be read aloud.
+      const spoken = message.call !== undefined && !command ? SPOKEN_NOTE : undefined;
       const context = [
         owing ? history : undefined,
         assignment,
@@ -1618,6 +1620,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
+        spoken,
       ].filter((part) => part);
       await held.session.startTurn({
         turnId: turn.id,
@@ -1702,8 +1705,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
             const links = turnLinks(message?.links ?? []);
+            const words = guardMark(withQuotes(text, message?.quotes));
             const input = {
-              text: guardMark(withQuotes(text, message?.quotes)),
+              // A steer said on a call carries the same note its turn would.
+              text: message?.call === undefined ? words : `${SPOKEN_NOTE}\n\n${words}`,
               ...(steered.length > 0 && { files: steered }),
               ...(links.length > 0 && { links }),
             };

@@ -1022,6 +1022,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 58,
+    // How much of a bot's reply spoken on a call the person heard before its playback was cut
+    // (`call.heard`), in UTF-16 units of its text; null on every other message.
+    sql: "ALTER TABLE messages ADD COLUMN heard_up_to INTEGER;",
+  },
+  {
+    version: 59,
     // A brief routine's reply that `publish_brief` wrote keeps its structure beside its text, as
     // JSON: sections, rows, checked sources and the read summary. Null on every other message.
     // And what each brief routine's run was handed as its turn started: the ids of its sources and

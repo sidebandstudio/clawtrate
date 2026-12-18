@@ -407,11 +407,11 @@ const animationCount = (frame: Locator) =>
  * The CPU slowed `rate` times while `step` runs, and back to full speed after: only the holds and
  * moves a check proves are slowed, never a save, the scene's first draw, Settings or a navigation.
  */
-async function slowed(page: Page, rate: number, step: () => Promise<void>) {
+async function slowed<T>(page: Page, rate: number, step: () => Promise<T>): Promise<T> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate });
   try {
-    await step();
+    return await step();
   } finally {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     await cdp.detach();
@@ -706,6 +706,317 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowMoving(frame));
     });
   }
+
+  // Light and weather are masked to the room beside the column: none under the column, the message
+  // box or the header's controls. Read from the boxes and the mask's own edge, in one evaluation.
+  const besideTheColumn = (page: Page) =>
+    chat(page).evaluate((conversation) => {
+      const box = (selector: string) =>
+        conversation.querySelector(selector)!.getBoundingClientRect();
+      const frame = box(".scene-frame");
+      const sides = [...conversation.querySelectorAll(".scene-motion")].map((motion) =>
+        getComputedStyle(motion),
+      );
+      const clear = parseFloat(sides[0]!.getPropertyValue("--scene-clear"));
+      const top = parseFloat(sides[0]!.getPropertyValue("--scene-top"));
+      const text = [".transcript-inner", ".composer-inner", ".title-pill"].map(box);
+      const controls = [...conversation.querySelectorAll(".conversation-header button")]
+        .map((button) => button.getBoundingClientRect())
+        .filter((control) => control.width > 0);
+      return {
+        width: Math.round(frame.width),
+        clear: Math.round(clear),
+        // Each side's mask ends at that edge, measured from its own side of the chat.
+        edges: sides.map((side) => side.maskImage.includes(`rgba(0, 0, 0, 0) ${clear}px`)),
+        room: [
+          Math.round(Math.min(...text.map((each) => each.left)) - frame.left),
+          Math.round(frame.right - Math.max(...text.map((each) => each.right))),
+        ],
+        textClear: text.every(
+          (each) => each.left >= frame.left + clear && each.right <= frame.right - clear,
+        ),
+        controlsClear:
+          controls.length > 0 && controls.every((each) => each.bottom <= frame.top + top),
+      };
+    });
+  /** Snow and Glints saved on side crops, drawn and moving. */
+  const lit = async (page: Page) => {
+    await start(page);
+    await saveScene(page, [
+      ["Atmosphere", "Snow"],
+      ["Light", "Glints"],
+    ]);
+    await escapeSettings(page);
+    const frame = chat(page).locator(".scene-frame");
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    return frame;
+  };
+
+  for (const [size, clear, room] of [
+    // A 1160 px chat beside the 280 px sidebar: 200 px each side of the 760 px column.
+    [SIZES.find((each) => each.name === "1440")!, 175, 200],
+    // A 552 px chat around a 500 px column: 26 px each side, too little to show anything.
+    [SIZES.find((each) => each.name === "800")!, 1, 26],
+  ] as const)
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+      test("#3445: moves only beside the column, the message box and the header's controls", async ({
+        page,
+      }) => {
+        await lit(page);
+        const shape = await besideTheColumn(page);
+        expect(shape).toMatchObject({
+          clear,
+          edges: [true, true],
+          room: [room, room],
+          textClear: true,
+          controlsClear: true,
+        });
+        // Nothing is drawn nearer the column than 25 px (16 beside a classic scrollbar, which
+        // moves the column), and with less than the 24 px feather beyond that, nothing at all.
+        expect(shape.clear).toBe(room - 25);
+      });
+    });
+
+  for (const rate of [6, 30])
+    test.describe(`following the chat at ${rate}x`, () => {
+      test.use(contextFor(SIZES.find((each) => each.name === "1440")!));
+      test(`#3445: the mask follows the sidebar, the work pane and the window`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        const frame = await lit(page);
+        // Each change: wait in the page, with no limit but the test's own, for the chat to reach
+        // its new width and keep it for a frame (the sidebar's fold eases), then read the mask
+        // against the column's own boxes once, exactly.
+        const follows = (least: number, most: number) =>
+          slowed(page, rate, async () => {
+            await page.waitForFunction(
+              ([least, most]) =>
+                new Promise<boolean>((resolve) => {
+                  const width = () =>
+                    document.querySelector(".conversation .scene-frame")?.getBoundingClientRect()
+                      .width ?? 0;
+                  const before = width();
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => {
+                      const after = width();
+                      resolve(after === before && after >= least && after <= most);
+                    }),
+                  );
+                }),
+              [least, most] as const,
+            );
+            const shape = await besideTheColumn(page);
+            expect({
+              edges: shape.edges,
+              textClear: shape.textClear,
+              controlsClear: shape.controlsClear,
+              even: shape.room[0] === shape.room[1],
+              clear: shape.clear,
+            }).toEqual({
+              edges: [true, true],
+              textClear: true,
+              controlsClear: true,
+              even: true,
+              clear: Math.max(0, shape.room[0]! - 25),
+            });
+          });
+        await follows(1160, 1160);
+        await page.keyboard.press("ControlOrMeta+B");
+        await follows(1161, 1440);
+        await page.getByRole("button", { name: "Show work panel" }).click();
+        await follows(1, 1159);
+        await page.setViewportSize({ width: 1100, height: 800 });
+        await follows(1, 999);
+        await slowed(page, rate, async () => {
+          await page.waitForFunction(() => {
+            const element = document.querySelector(".conversation .scene-frame");
+            const animations = element?.getAnimations({ subtree: true }) ?? [];
+            return (
+              element?.getAttribute("data-moving") === "" &&
+              animations.length === 26 &&
+              animations.every((animation) => animation.playState === "running")
+            );
+          });
+          expect(await animationCount(frame)).toBe(26);
+        });
+      });
+    });
+
+  // What light and weather really paint, from pixels: under reduced motion they stand still, so one
+  // capture with the moving layer shown and one with it hidden differ only by what it paints.
+  // Counted, as pixels where any channel differs by 10 or more, in the outer 15% of each side
+  // (leaving out a 12 px rim) and over each text surface or control, where it must paint nothing.
+  type Area = { x: number; y: number; width: number; height: number };
+  const paintOf = async (page: Page, area: Locator, covered: string[]) => {
+    const box = (await area.boundingBox())!;
+    const shown = await area.screenshot();
+    const hide = await page.addStyleTag({ content: ".scene-motion { visibility: hidden }" });
+    const hidden = await area.screenshot();
+    await hide.evaluate((tag) => (tag as HTMLStyleElement).remove());
+    const under = await page.evaluate(
+      (covered) =>
+        covered
+          .flatMap((selector) => [...document.querySelectorAll(selector)])
+          .map((each) => each.getBoundingClientRect())
+          .filter((each) => each.width > 0 && each.height > 0)
+          .map((each) => ({ x: each.x, y: each.y, width: each.width, height: each.height })),
+      covered,
+    );
+    const inside = (each: Area): Area => {
+      const x = Math.max(0, Math.floor(each.x - box.x));
+      const y = Math.max(0, Math.floor(each.y - box.y));
+      return {
+        x,
+        y,
+        width: Math.min(Math.ceil(box.width), Math.ceil(each.x - box.x + each.width)) - x,
+        height: Math.min(Math.ceil(box.height), Math.ceil(each.y - box.y + each.height)) - y,
+      };
+    };
+    const strip = Math.round(box.width * 0.15);
+    const height = Math.floor(box.height) - 24;
+    const regions = [
+      { x: 12, y: 12, width: strip - 12, height },
+      { x: Math.floor(box.width) - strip, y: 12, width: strip - 12, height },
+      ...under.map(inside).filter((each) => each.width > 0 && each.height > 0),
+    ];
+    const counts = await page.evaluate(
+      async ([shown, hidden, regions]) => {
+        const read = async (png: string) => {
+          const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+          const context = canvas.getContext("2d")!;
+          context.drawImage(bitmap, 0, 0);
+          return context.getImageData(0, 0, bitmap.width, bitmap.height);
+        };
+        const [a, b] = [await read(shown), await read(hidden)];
+        return regions.map(({ x, y, width, height }) => {
+          let count = 0;
+          for (let row = y; row < y + height; row++)
+            for (let column = x; column < x + width; column++) {
+              const i = (row * a.width + column) * 4;
+              if (
+                Math.abs(a.data[i]! - b.data[i]!) >= 10 ||
+                Math.abs(a.data[i + 1]! - b.data[i + 1]!) >= 10 ||
+                Math.abs(a.data[i + 2]! - b.data[i + 2]!) >= 10
+              )
+                count++;
+            }
+          return count;
+        });
+      },
+      [shown.toString("base64"), hidden.toString("base64"), regions] as const,
+    );
+    return { left: counts[0]!, right: counts[1]!, under: counts.slice(2) };
+  };
+  /** Waits in the page for the layer the page is marked with to stand drawn in `frame`. */
+  const standing = (page: Page, frame: string, effect: string, aura: string) =>
+    page.waitForFunction(
+      ([frame, effect, aura]) => {
+        const root = document.documentElement.dataset;
+        const element = document.querySelector(frame);
+        return (
+          root.sceneEffect === effect &&
+          root.sceneAura === aura &&
+          !!element?.querySelector(".scene-motion") &&
+          element.getAnimations({ subtree: true }).length === 0
+        );
+      },
+      [frame, effect, aura] as const,
+    );
+  const SAMPLE_TEXT = [
+    ".ap-sample strong",
+    ".ap-sample-reply",
+    ".ap-sample-sent",
+    ".ap-sample-box",
+  ];
+  const EACH: [row: "Light" | "Atmosphere", label: string, effect: string, aura: string][] = [
+    ["Light", "Warm", "none", "lantern"],
+    ["Light", "Aurora", "none", "northern"],
+    ["Light", "Glints", "none", "glints"],
+    ["Atmosphere", "Pollen", "pollen", "none"],
+    ["Atmosphere", "Embers", "embers", "none"],
+    ["Atmosphere", "Stars", "stars", "none"],
+    ["Atmosphere", "Snow", "snow", "none"],
+    ["Atmosphere", "Petals", "petals", "none"],
+    ["Atmosphere", "Rain", "rain", "none"],
+  ];
+
+  for (const size of [SIZES.find((each) => each.name === "1440")!, PHONE])
+    for (const rate of [6, 30])
+      test.describe(`painted in Adjust's preview at ${size.name}, ${rate}x`, () => {
+        test.use({ ...contextFor(size), reducedMotion: "reduce" });
+        test(`#3445: each light and each weather paints beside the sample's column, never under its text`, async ({
+          page,
+        }) => {
+          test.slow();
+          await start(page);
+          await press(page, "Scene");
+          const sample = sheet(page).locator(".ap-sample");
+          for (const [row, label, effect, aura] of EACH) {
+            if (row === "Atmosphere")
+              await sheet(page).getByRole("combobox", { name: row }).selectOption({ label });
+            else await choose(page, row, label);
+            const paint = await slowed(page, rate, async () => {
+              await standing(page, ".ap-sample .scene-frame", effect, aura);
+              return paintOf(page, sample, SAMPLE_TEXT);
+            });
+            expect({
+              label,
+              left: paint.left > 0,
+              right: paint.right > 0,
+              under: paint.under,
+            }).toEqual({
+              label,
+              left: true,
+              right: true,
+              under: [0, 0, 0, 0],
+            });
+            if (row === "Atmosphere")
+              await sheet(page)
+                .getByRole("combobox", { name: row })
+                .selectOption({ label: "None" });
+            else await choose(page, row, "None");
+          }
+        });
+      });
+
+  for (const rate of [6, 30])
+    test.describe(`painted in the chat at 1440, ${rate}x`, () => {
+      test.use({
+        ...contextFor(SIZES.find((each) => each.name === "1440")!),
+        reducedMotion: "reduce",
+      });
+      test(`#3445: snow and glints paint beside the column, never under its text or the header's controls`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await start(page);
+        await saveScene(page, [
+          ["Atmosphere", "Snow"],
+          ["Light", "Glints"],
+        ]);
+        await escapeSettings(page);
+        const frame = chat(page).locator(".scene-frame");
+        const covered = [
+          ".transcript-inner .bubble",
+          ".transcript-inner .msg",
+          ".composer-inner",
+          ".conversation-header button",
+        ];
+        const paint = await slowed(page, rate, async () => {
+          await standing(page, ".conversation .scene-frame", "snow", "glints");
+          await expect(frame).toHaveAttribute("data-moving", "");
+          return paintOf(page, chat(page).locator(".chat-landscape"), covered);
+        });
+        expect(paint.left).toBeGreaterThan(0);
+        expect(paint.right).toBeGreaterThan(0);
+        expect(paint.under.length).toBeGreaterThan(3);
+        expect(paint.under.every((count) => count === 0)).toBe(true);
+      });
+    });
 });
 
 test.describe("the message box glow", () => {

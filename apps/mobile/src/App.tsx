@@ -16,6 +16,7 @@ import {
   NavigationContainer,
   StackActions,
   useNavigationContainerRef,
+  usePreventRemove,
   type NavigationState,
   type PartialState,
 } from "@react-navigation/native";
@@ -89,6 +90,8 @@ import { keepSheetMotion, useReduceMotion } from "./components/motion.ts";
 import { ThreadLinksContext } from "./thread-links.ts";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, HoldStackBack, SwipeBack } from "./components/SwipeBack.tsx";
+import { NavBarScreen } from "./components/NavBar.tsx";
+import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import type { OpenTarget } from "./components/MessagedCard.tsx";
 import {
   back,
@@ -264,6 +267,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     work: workClient,
     engineSession,
     drafts,
+    redact,
     redactExcerpt,
     arrangements,
     taps,
@@ -969,16 +973,35 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       </ThreadLinksContext.Provider>
     );
   };
-  const screen = (render: (focused: boolean) => ReactNode, navigation: ScreenNavigation) => (
+  const screen = (
+    render: (focused: boolean) => ReactNode,
+    navigation: ScreenNavigation,
+    bar = false,
+  ) => (
     // A screen keeps its rail layout out of focus, so the one beneath a push or a swipe back doesn't reflow.
     <VerticalBarScope active={!settingsInline} owns={navigation.isFocused() && !listBarActive}>
       <StackBack navigation={navigation}>
-        <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
-          {render(navigation.isFocused())}
-        </View>
+        <NavBarHost navigation={navigation} shown={bar && !split}>
+          <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
+            {render(navigation.isFocused())}
+          </View>
+        </NavBarHost>
       </StackBack>
     </VerticalBarScope>
   );
+  // Folded and on iPhone, pushed pages show the system's navigation bar; the open Duo's panes don't.
+  const barOptions = (props: Parameters<typeof paneOptions>[0]): NativeStackNavigationOptions => ({
+    ...paneOptions(props),
+    headerShown: !split,
+  });
+  // The titles the system's Back shows from the page above.
+  const taskTitle = ({ route }: { route: { params: TaskRoute | NewRoute } }) => {
+    const task = routeTask(state, route.params);
+    const title = task?.isMain
+      ? state.bots.find((each) => each.id === task.botId)?.name
+      : task?.title;
+    return { title: title === undefined ? COMPOSER_WORDS.newTask : redact(title) };
+  };
   // The screen in front, for the task it visits; a sheet over it leaves it in front.
   const followShown = () => {
     const route = nav.getCurrentRoute();
@@ -1029,6 +1052,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     colors: {
       ...(theme.scheme === "dark" ? DarkTheme : DefaultTheme).colors,
       background: theme.c.bg,
+      card: theme.c.bg,
+      text: theme.c.text,
+      border: theme.c.border,
+      primary: theme.c.accent,
     },
   };
   const listContent = inRoutines ? (
@@ -1226,18 +1253,18 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           }}
         >
           <Stack.Navigator screenOptions={NO_HEADER} initialRouteName={split ? "none" : "home"}>
-            <Stack.Screen name="home">
+            <Stack.Screen name="home" options={{ title: "Home" }}>
               {({ navigation }) => screen((focused) => showHome(false, focused), navigation)}
             </Stack.Screen>
             <Stack.Screen name="none">
               {({ navigation }) => screen(() => <NoChat />, navigation)}
             </Stack.Screen>
-            <Stack.Screen name="all">
+            <Stack.Screen name="all" options={{ title: "All tasks" }}>
               {({ navigation }) =>
                 screen((focused) => (split ? <NoChat /> : showHome(true, focused)), navigation)
               }
             </Stack.Screen>
-            <Stack.Screen name="search">
+            <Stack.Screen name="search" options={{ title: SEARCH_SCREEN_WORDS.search }}>
               {({ navigation }) =>
                 screen(
                   (focused) => (
@@ -1265,7 +1292,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                 )
               }
             </Stack.Screen>
-            <Stack.Screen name="bot">
+            <Stack.Screen name="bot" options={{ headerShown: !split }}>
               {({ navigation, route }) => {
                 const listed = state.bots.find((each) => each.id === route.params.botId);
                 return screen(
@@ -1283,10 +1310,14 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                       })
                     ),
                   navigation,
+                  true,
                 );
               }}
             </Stack.Screen>
-            <Stack.Screen name="task" options={paneOptions}>
+            <Stack.Screen
+              name="task"
+              options={(props) => ({ ...paneOptions(props), ...taskTitle(props) })}
+            >
               {({ navigation, route }) => {
                 const bot = state.bots.find((each) => each.id === route.params.botId);
                 const task = routeTask(state, route.params);
@@ -1317,7 +1348,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                 );
               }}
             </Stack.Screen>
-            <Stack.Screen name="new" options={paneOptions}>
+            <Stack.Screen
+              name="new"
+              options={(props) => ({ ...paneOptions(props), ...taskTitle(props) })}
+            >
               {({ navigation, route }) => {
                 const params = route.params;
                 const bot = state.bots.find((each) => each.id === params.botId);
@@ -1378,7 +1412,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                 );
               }}
             </Stack.Screen>
-            <Stack.Screen name="profile" options={paneOptions}>
+            <Stack.Screen name="profile" options={barOptions}>
               {({ navigation, route }) => {
                 const profile = route.params;
                 const profileBot = state.bots.find((each) => each.id === profile.botId);
@@ -1453,10 +1487,11 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                       />
                     )),
                   navigation,
+                  true,
                 );
               }}
             </Stack.Screen>
-            <Stack.Screen name="routines" options={paneOptions}>
+            <Stack.Screen name="routines" options={barOptions}>
               {({ navigation, route }) => {
                 const place = route.params;
                 const routineBot =
@@ -1495,6 +1530,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                       )
                     ),
                   navigation,
+                  true,
                 );
               }}
             </Stack.Screen>
@@ -1647,6 +1683,31 @@ function StackBack({
     };
   }, [navigation]);
   return <HoldStackBack.Provider value={hold}>{children}</HoldStackBack.Provider>;
+}
+
+/** Lends a pushed page its screen's navigation bar, and the bar's Back while a page inside it is open. */
+function NavBarHost({
+  navigation,
+  shown,
+  children,
+}: {
+  navigation: Pick<ScreenNavigation, "setOptions">;
+  shown: boolean;
+  children: ReactNode;
+}) {
+  const [inner, setInner] = useState<{ back: () => void } | null>(null);
+  usePreventRemove(shown && inner !== null, () => inner?.back());
+  const bar = useMemo(
+    () =>
+      shown
+        ? {
+            setOptions: (options: NativeStackNavigationOptions) => navigation.setOptions(options),
+            holdBack: (back: (() => void) | null) => setInner(back && { back }),
+          }
+        : null,
+    [navigation, shown],
+  );
+  return <NavBarScreen.Provider value={bar}>{children}</NavBarScreen.Provider>;
 }
 
 /** A back label, or none: the screen then says its own. */

@@ -69,6 +69,7 @@ import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { useFoldedVerticalBar, useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { NavBar, useNavBar, type NavBarItem } from "../components/NavBar.tsx";
 import { barAction, barBack, type BarAction } from "../presentation/vertical-bar.ts";
 import { Name, PageTitle, RoundButton } from "../components/ui.tsx";
 import {
@@ -129,8 +130,9 @@ export function Routines({
   barActions?: BarAction[];
 }) {
   const { c, scheme } = useTheme();
-  const foldedBar = useFoldedVerticalBar(!covered);
-  const verticalBar = useVerticalBar(!covered);
+  const navBar = useNavBar();
+  const foldedBar = useFoldedVerticalBar(!covered && !navBar);
+  const verticalBar = useVerticalBar(!covered && !navBar);
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection, routines } = state;
   const scoped = bot !== null && routines.omitted > 0;
@@ -234,11 +236,24 @@ export function Routines({
     preview = false,
   ) => (
     <ScreenFrame
+      top={!navBar}
       rail={foldedBar || !!pane}
       pane={pane ?? (backSwipe?.left ? "detail" : undefined)}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"
     >
+      {navBar && !preview && (
+        <NavBar
+          title={title}
+          large={id === null}
+          items={[
+            ...(id === null && canCreate
+              ? [{ id: "new-routine", label: "New routine", symbol: "plus", onPress: openNew }]
+              : []),
+            ...(actions.nav ?? []),
+          ]}
+        />
+      )}
       {!preview && barShown && (
         <VerticalBar
           actions={[
@@ -257,13 +272,14 @@ export function Routines({
           alignItems: "center",
           gap: S["space-3"],
           padding: S["space-4"],
+          ...(navBar && { paddingTop: 0 }),
         }}
       >
-        {!foldedBar && pane !== "list" && (
+        {!foldedBar && !navBar && pane !== "list" && (
           <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
-          {id === null ? (
+          {navBar ? null : id === null ? (
             <PageTitle size={TOUCH.bodyText} weight="medium" testID="routines-title">
               Routines
             </PageTitle>
@@ -284,12 +300,12 @@ export function Routines({
             )}
           </Name>
         </View>
-        {!foldedBar && id === null && canCreate && (
+        {!foldedBar && !navBar && id === null && canCreate && (
           <RoundButton label="New routine" testID="new-routine" onPress={openNew}>
             <PlusIcon color={c.text} />
           </RoundButton>
         )}
-        {!barShown && actions.header}
+        {!barShown && !navBar && actions.header}
       </ClockRow>
       <Host key={id ?? "list"} style={{ flex: 1 }} colorScheme={scheme}>
         <List
@@ -298,8 +314,11 @@ export function Routines({
             scrollContentBackground("hidden"),
             background(c.bg),
             tint(c.accent),
-            // The panes already sit clear of the open Duo's bar; its inset would narrow the list again.
-            ignoreSafeArea({ regions: "container", edges: "horizontal" }),
+            // A page on the rail already sits clear of the vertical bar; its inset would narrow the
+            // list again. Under the system navigation bar the folded Duo's bar is that inset.
+            ...(foldedBar || pane
+              ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })]
+              : []),
           ]}
         >
           {(routines.schedulerOn === false || list.omitted || list.error) && (
@@ -477,7 +496,7 @@ export function Routines({
   );
 }
 
-type PageActions = { header?: ReactNode; bar?: BarAction[] };
+type PageActions = { header?: ReactNode; bar?: BarAction[]; nav?: NavBarItem[] };
 
 function useRoutineToggle(
   routine: Routine,
@@ -803,6 +822,30 @@ function RoutineDetail({
             },
             barAction("routine-edit", "pencil", "Edit", "pinned", onEdit),
             barAction("routine-delete", "trash", "Delete", "pinned", onDelete),
+          ],
+          nav: [
+            {
+              id: "routine-run-now",
+              label: runLabel,
+              symbol: "play",
+              disabled: run.starting,
+              onPress: () => void run.start(),
+            },
+            {
+              id: "routine-more",
+              label: "More",
+              symbol: "ellipsis.circle",
+              menu: [
+                { id: "routine-edit", label: "Edit", symbol: "pencil", onPress: onEdit },
+                {
+                  id: "routine-delete",
+                  label: "Delete",
+                  symbol: "trash",
+                  destructive: true,
+                  onPress: onDelete,
+                },
+              ],
+            },
           ],
         }
       : {};
