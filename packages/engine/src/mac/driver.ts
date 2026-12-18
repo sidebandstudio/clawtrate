@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { APP_ID } from "../identity.ts";
 
 export interface Driver {
   call(
@@ -52,7 +51,11 @@ async function socketReady(path: string): Promise<boolean> {
 }
 
 /** A direct child of the app owns the macOS grants. Its proxy only speaks to this private socket. */
-export async function startDriver(binary: string, signal: AbortSignal): Promise<Driver> {
+export async function startDriver(
+  binary: string,
+  signal: AbortSignal,
+  host: { appId: string } | { helper: string },
+): Promise<Driver> {
   signal.throwIfAborted();
   const home = mkdtempSync(join(tmpdir(), "ct-"));
   const socket = join(home, "driver.sock");
@@ -63,26 +66,32 @@ export async function startDriver(binary: string, signal: AbortSignal): Promise<
     CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
     CUA_DRIVER_RS_UPDATE_CHECK: "false",
   };
-  const child = spawn(
-    binary,
-    [
-      "serve",
-      "--embedded",
-      "--parent-liveness-stdio",
-      "--no-permissions-gate",
-      "--socket",
-      socket,
-      "--host-bundle-id",
-      APP_ID,
-      "--permission-mode",
-      "unrestricted",
-      "--dangerously-bypass-approvals",
-    ],
-    {
-      stdio: ["pipe", "ignore", "ignore"],
-      env: { ...env, CUA_DRIVER_EMBEDDED_HOST_PID: String(process.pid) },
-    },
-  );
+  const child =
+    "helper" in host
+      ? spawn(host.helper, ["driver", home], {
+          stdio: ["pipe", "ignore", "ignore"],
+          env: { PATH: "/usr/bin:/bin" },
+        })
+      : spawn(
+          binary,
+          [
+            "serve",
+            "--embedded",
+            "--parent-liveness-stdio",
+            "--no-permissions-gate",
+            "--socket",
+            socket,
+            "--host-bundle-id",
+            host.appId,
+            "--permission-mode",
+            "unrestricted",
+            "--dangerously-bypass-approvals",
+          ],
+          {
+            stdio: ["pipe", "ignore", "ignore"],
+            env: { ...env, CUA_DRIVER_EMBEDDED_HOST_PID: String(process.pid) },
+          },
+        );
   const client = new Client({ name: "clawtrate", version: "1" });
   const session = randomUUID();
   const ended = new AbortController();
@@ -93,6 +102,7 @@ export async function startDriver(binary: string, signal: AbortSignal): Promise<
     child.kill();
     void client.close().catch(() => {});
   };
+  child.stdin.once("error", close);
   child.once("error", close);
   child.once("close", () => {
     close();

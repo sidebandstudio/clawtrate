@@ -46,7 +46,9 @@ API_AVAILABLE(macos(13.0))
 // One byte from the app asks for the latest frame. Closing its pipe ends capture.
 API_AVAILABLE(macos(13.0))
 int watchDisplay(CGDirectDisplayID display, BOOL full) {
+#ifndef ENGINE_HOST
     pid_t parent = getppid();
+#endif
     Preview *output = [Preview new];
     output.ready = dispatch_semaphore_create(0);
     output.context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
@@ -59,7 +61,11 @@ int watchDisplay(CGDirectDisplayID display, BOOL full) {
         // Keep the viewer out of its own picture, even when it opens over the desktop.
         NSMutableArray *excluded = [NSMutableArray array];
         for (SCRunningApplication *app in content.applications)
+#ifdef ENGINE_HOST
+            if ([app.bundleIdentifier isEqualToString:@APP_ID]) [excluded addObject:app];
+#else
             if (app.processID == parent) [excluded addObject:app];
+#endif
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:screen
             excludingApplications:excluded exceptingWindows:@[]];
         SCStreamConfiguration *config = [SCStreamConfiguration new];

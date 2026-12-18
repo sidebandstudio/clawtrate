@@ -42,7 +42,7 @@ import {
   type HostClient,
 } from "@clawtrate/engine-client";
 import { COMPUTER_USE } from "@clawtrate/engine/computer";
-import { appComputer } from "./computer/mac.ts";
+import { appComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -72,7 +72,7 @@ import {
   windowBackgroundOf,
   writeWindowBackground,
 } from "./window-background.ts";
-import { windowsAppUserModelId } from "./identity.ts";
+import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
 import {
@@ -518,6 +518,7 @@ async function startOnEngine(): Promise<boolean> {
   const computerHost =
     COMPUTER_USE && process.platform === "darwin" && SETUP.kind === "production" && app.isPackaged
       ? appComputer(
+          APP_ID,
           join(process.resourcesPath, "..", "Helpers"),
           () => systemPreferences.isTrustedAccessibilityClient(false),
           (url) => shell.openExternal(url),

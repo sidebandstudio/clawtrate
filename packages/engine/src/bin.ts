@@ -19,6 +19,7 @@ import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import { askControl } from "./control.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
+import { packagedMac } from "./mac/packaged.ts";
 import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
 import {
@@ -234,6 +235,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     const { closed } = await runServe({
       argv,
       ...real,
+      ...packagedMac(platform, process.execPath, import.meta.filename),
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
       lan: realLan(platform),

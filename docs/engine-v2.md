@@ -145,6 +145,10 @@ A program that runs the engine in its own process calls `startEngine` (`start.ts
 
 It resolves with `{ port, engineId, close() }` once the socket listens.
 
+### On a standalone Mac
+
+Mac packages carry a background helper for standalone `serve`. It stays staged and inactive. The engine looks only beside its own program, under `lib/computer.noindex`. The helper checks the signed engine process, the `serve` command and a digest of this release’s engine script. A private, single-use socket passes the engine’s pipes to the background app after both ends check the other’s identity. The helper accepts only the permission probe, the two preview sizes and the bundled driver. Opening it by hand does nothing.
+
 ### In the desktop app
 
 The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.
