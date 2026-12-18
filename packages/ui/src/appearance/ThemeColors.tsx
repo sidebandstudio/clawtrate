@@ -1,7 +1,7 @@
-import { useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Mode } from "./colour.ts";
 import { editorColors, paintColor } from "./editor-colors.ts";
-import { PAINT_GROUPS, PAINT_TOKENS, paintToken } from "./paint-tokens.ts";
+import { PAINT_GROUPS, PAINT_TOKENS, paintToken, type PaintToken } from "./paint-tokens.ts";
 import { Segments } from "./Segments.tsx";
 import { useAppearance } from "./store.ts";
 import {
@@ -32,6 +32,8 @@ type Props = {
   palette: ThemePalette;
   underlying: ThemePalette;
   firstColor: RefObject<HTMLInputElement | null>;
+  selected: PaintToken | null;
+  pick: (row: PaintToken) => void;
   advanced: boolean;
   setAdvanced: (value: boolean) => void;
   filter: string;
@@ -44,6 +46,8 @@ export function ThemeColors({
   palette,
   underlying,
   firstColor,
+  selected,
+  pick,
   advanced,
   setAdvanced,
   filter,
@@ -62,13 +66,33 @@ export function ThemeColors({
   const { tokens, ...roles } = palette;
   const base = advanced && tokens ? themeColors(roles, mode, bubbles) : paint;
   const tools = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!selected) return;
+    const body = tools.current?.parentElement;
+    body
+      ?.querySelector(".tc-show[aria-pressed=true]")
+      ?.closest("[data-color]")
+      ?.scrollIntoView({ block: "center", behavior: "instant" });
+  }, [selected, advanced]);
+  const show = (row: PaintToken) => (
+    <button
+      className="tc-show"
+      type="button"
+      aria-label={"Show where " + row.name + " is used"}
+      aria-pressed={selected === row}
+      onClick={() => pick(row)}
+    >
+      {row.name}
+    </button>
+  );
   const query = filter.trim().toLowerCase();
   const rows = PAINT_TOKENS.map((row) => {
     const value = paintColor(paint[row.token]!);
-    const { line: source, chosen, reset } = describe(row);
+    const { line: source, derivedFrom, chosen, reset } = describe(row);
     return {
       row,
       source,
+      derivedFrom,
       value,
       chosen: chosen ?? value,
       reset: reset
@@ -80,9 +104,16 @@ export function ThemeColors({
       matches: [row.name, row.group, source].some((text) => text.toLowerCase().includes(query)),
     };
   });
+  // Follow worked-out rows only. For example, neutral messages follow Text
+  // only when Text itself comes from the two bases.
+  const derived = new Set<TokenName>(SIMPLE);
+  for (const key of derived)
+    for (const { row, derivedFrom } of rows)
+      if (derivedFrom.some((input) => input.token === key)) derived.add(row.token);
+  const chips = CHIPS.filter((key) => derived.has(key));
   const scrollToStart = () => {
     const body = tools.current?.parentElement;
-    if (body) body.scrollTop = 0;
+    body?.scrollTo({ top: 0, behavior: "instant" });
   };
   return (
     <>
@@ -128,31 +159,37 @@ export function ThemeColors({
                 palette.tokens?.[key]?.slice(0, 7) ??
                 (key === "--bg" ? palette.canvas : palette.accent);
               return (
-                <label key={key}>
-                  {name}
-                  <span>
-                    <input
-                      ref={key === "--bg" ? firstColor : undefined}
-                      type="color"
-                      aria-label={name + " color"}
-                      value={value}
-                      onChange={(event) => onChange(edit(key, event.target.value))}
-                    />
-                    <code>{value}</code>
-                  </span>
-                </label>
+                <div key={key} className="tc-base" data-color={key}>
+                  {show(paintToken(key)!)}
+                  <label>
+                    <span>
+                      <input
+                        ref={key === "--bg" ? firstColor : undefined}
+                        type="color"
+                        aria-label={name + " color"}
+                        value={value}
+                        onChange={(event) => onChange(edit(key, event.target.value))}
+                      />
+                      <code>{value}</code>
+                    </span>
+                  </label>
+                </div>
               );
             })}
           </div>
-          <p className="ap-dim">Worked out from these:</p>
-          <div className="tc-chips">
-            {CHIPS.map((key) => (
-              <span key={key}>
-                <i style={{ backgroundColor: paint[key] }} />
-                {paintToken(key)!.name}
-              </span>
-            ))}
-          </div>
+          {chips.length > 0 && (
+            <>
+              <p className="ap-dim">Worked out from these:</p>
+              <div className="tc-chips">
+                {chips.map((key) => (
+                  <span key={key}>
+                    <i style={{ backgroundColor: paint[key] }} />
+                    {paintToken(key)!.name}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
           {extraCount > 0 && (
             <p className="ap-dim">
               {extraCount} more {extraCount === 1 ? "color is" : "colors are"} set in Advanced.
@@ -175,6 +212,7 @@ export function ThemeColors({
                       token={row.token}
                       hasOpacity={paintColor(base[row.token]!).length === 9}
                       name={row.name}
+                      title={show(row)}
                       source={source}
                       chosen={chosen}
                       value={value}
@@ -201,6 +239,7 @@ function ColorRow({
   token,
   hasOpacity,
   name,
+  title,
   source,
   value,
   chosen,
@@ -210,6 +249,7 @@ function ColorRow({
   token: TokenName;
   hasOpacity: boolean;
   name: string;
+  title: React.ReactNode;
   source: string;
   value: string;
   chosen: string;
@@ -233,7 +273,7 @@ function ColorRow({
       }}
     >
       <div className="tc-info">
-        <span>{name}</span>
+        {title}
         <p>{source}</p>
         {adjusted && <p>Adjusted to stay readable</p>}
       </div>

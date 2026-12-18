@@ -390,7 +390,9 @@ describe("sending (F-075, F-106, F-287)", () => {
     try {
       const colors = (id: string, fill: string, ink: string) => {
         const bubble = one(drawn, id);
-        expect(bubble.props.style).toMatchObject({
+        // A held bubble's look is its menu's, which lifts it whole as the menu's preview.
+        const held = bubble.parent!.props.testID === "held-menu";
+        expect((held ? bubble.parent! : bubble).props.style).toMatchObject({
           backgroundColor: fill,
           borderRadius: S["radius-lg"],
           maxWidth: "78%",
@@ -412,7 +414,7 @@ describe("sending (F-075, F-106, F-287)", () => {
           colors("outgoing-accepted", fill, ink);
           colors("turn-user", fill, ink);
           expect(one(drawn, "outgoing").props.style.alignItems).toBe("flex-end");
-          expect(one(drawn, "turn-user").props.style.alignSelf).toBe("flex-end");
+          expect(one(drawn, "turn-user").parent!.props.style.alignSelf).toBe("flex-end");
         }
       }
     } finally {

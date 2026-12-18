@@ -135,6 +135,7 @@
   - banner:
     - heading "Customize a copy" [level=2]
     - paragraph: Clawtrate copy · Light
+    - button "Inspect"
     - button "Minimize"
     - button "Close"
   - text: Theme name
@@ -149,214 +150,214 @@
     - radio "Advanced" [checked]
   - searchbox "Filter colors"
   - heading "Surfaces 10" [level=3]
-  - text: Background
+  - button "Show where Background is used": Background
   - paragraph: Base color
   - code: "#ffffff"
   - textbox "Background color": "#ffffff"
-  - text: Chat and side panel
+  - button "Show where Chat and side panel is used": Chat and side panel
   - paragraph: From Background
   - code: "#ffffff"
   - textbox "Chat and side panel color": "#ffffff"
-  - text: Sidebar
+  - button "Show where Sidebar is used": Sidebar
   - paragraph: Set by this theme
   - code: "#f6f6f5"
   - textbox "Sidebar color": "#f6f6f5"
   - button "Reset Sidebar": Reset
-  - text: Cards and menus
+  - button "Show where Cards and menus is used": Cards and menus
   - paragraph: From Background + Accent
   - code: "#f2f5f4"
   - textbox "Cards and menus color": "#f2f5f4"
-  - text: Bot messages
+  - button "Show where Bot messages is used": Bot messages
   - paragraph: From Background
   - code: "#f1f1f1"
   - textbox "Bot messages color": "#f1f1f1"
-  - text: Fields
+  - button "Show where Fields is used": Fields
   - paragraph: From Background
   - code: "#eaeaea"
   - textbox "Fields color": "#eaeaea"
-  - text: Code
+  - button "Show where Code is used": Code
   - paragraph: Same in every theme
   - code: "#08090b"
   - button "Code opacity": · 7%
   - textbox "Code color": "#08090b"
-  - text: Hover
+  - button "Show where Hover is used": Hover
   - paragraph: Same in every theme
   - code: "#08090b"
   - button "Hover opacity": · 6%
   - textbox "Hover color": "#08090b"
-  - text: Selected
+  - button "Show where Selected is used": Selected
   - paragraph: Same in every theme
   - code: "#08090b"
   - button "Selected opacity": · 9%
   - textbox "Selected color": "#08090b"
-  - text: Backdrop
+  - button "Show where Backdrop is used": Backdrop
   - paragraph: From Text
   - code: "#111213"
   - button "Backdrop opacity": · 22%
   - textbox "Backdrop color": "#111213"
   - heading "Text 3" [level=3]
-  - text: Text
+  - button "Show where Text is used": Text
   - paragraph: Set by this theme
   - code: "#111213"
   - textbox "Text color": "#111213"
   - button "Reset Text": Reset
-  - text: Muted text
+  - button "Show where Muted text is used": Muted text
   - paragraph: From Background + Accent
   - code: "#5b6262"
   - textbox "Muted text color": "#5b6262"
-  - text: Faint text
+  - button "Show where Faint text is used": Faint text
   - paragraph: From Muted text
   - code: "#626969"
   - textbox "Faint text color": "#626969"
   - heading "Accent 5" [level=3]
-  - text: Accent
+  - button "Show where Accent is used": Accent
   - paragraph: Base color
   - code: "#0a6e5c"
   - textbox "Accent color": "#0a6e5c"
-  - text: Accent, pressed
+  - button "Show where Accent, pressed is used": Accent, pressed
   - paragraph: From Accent
   - code: "#0a5c4d"
   - textbox "Accent, pressed color": "#0a5c4d"
-  - text: Accent tint
+  - button "Show where Accent tint is used": Accent tint
   - paragraph: From Accent
   - code: "#0a6e5c"
   - button "Accent tint opacity": · 10%
   - textbox "Accent tint color": "#0a6e5c"
-  - text: Accent border
+  - button "Show where Accent border is used": Accent border
   - paragraph: From Accent
   - code: "#0a6e5c"
   - textbox "Accent border color": "#0a6e5c"
-  - text: Text on accent
+  - button "Show where Text on accent is used": Text on accent
   - paragraph: From Background
   - code: "#ffffff"
   - textbox "Text on accent color": "#ffffff"
   - heading "Your messages 2" [level=3]
-  - text: Your messages
+  - button "Show where Your messages is used": Your messages
   - paragraph: From Accent
   - code: "#0a6e5c"
   - textbox "Your messages color": "#0a6e5c"
-  - text: Text in your messages
+  - button "Show where Text in your messages is used": Text in your messages
   - paragraph: From Background
   - code: "#ffffff"
   - textbox "Text in your messages color": "#ffffff"
   - heading "Lines 2" [level=3]
-  - text: Border
+  - button "Show where Border is used": Border
   - paragraph: Same in every theme
   - code: "#08090b"
   - button "Border opacity": · 9%
   - textbox "Border color": "#08090b"
-  - text: Strong border
+  - button "Show where Strong border is used": Strong border
   - paragraph: Same in every theme
   - code: "#08090b"
   - button "Strong border opacity": · 18%
   - textbox "Strong border color": "#08090b"
   - heading "Buttons 5" [level=3]
-  - text: Button
+  - button "Show where Button is used": Button
   - paragraph: From Background + Cards and menus
   - code: "#f2f5f4"
   - textbox "Button color": "#f2f5f4"
-  - text: Button, hovered
+  - button "Show where Button, hovered is used": Button, hovered
   - paragraph: From Background + Cards and menus + Text
   - code: "#e0e3e2"
   - textbox "Button, hovered color": "#e0e3e2"
-  - text: Button outline
+  - button "Show where Button outline is used": Button outline
   - paragraph: Same in every theme
   - code: "#08090b"
   - button "Button outline opacity": · 18%
   - textbox "Button outline color": "#08090b"
-  - text: Main buttons
+  - button "Show where Main buttons is used": Main buttons
   - paragraph: From Text
   - code: "#111213"
   - textbox "Main buttons color": "#111213"
-  - text: Text on main buttons
+  - button "Show where Text on main buttons is used": Text on main buttons
   - paragraph: From Background
   - code: "#ffffff"
   - textbox "Text on main buttons color": "#ffffff"
   - heading "Status 6" [level=3]
-  - text: Needs you
+  - button "Show where Needs you is used": Needs you
   - paragraph: Same in every theme
   - code: "#975a00"
   - textbox "Needs you color": "#975a00"
-  - text: Needs you tint
+  - button "Show where Needs you tint is used": Needs you tint
   - paragraph: From Needs you
   - code: "#975a00"
   - button "Needs you tint opacity": · 10%
   - textbox "Needs you tint color": "#975a00"
-  - text: Needs you border
+  - button "Show where Needs you border is used": Needs you border
   - paragraph: From Needs you
   - code: "#975a00"
   - button "Needs you border opacity": · 32%
   - textbox "Needs you border color": "#975a00"
-  - text: Error
+  - button "Show where Error is used": Error
   - paragraph: Same in every theme
   - code: "#d30020"
   - textbox "Error color": "#d30020"
-  - text: Error tint
+  - button "Show where Error tint is used": Error tint
   - paragraph: From Error
   - code: "#d30020"
   - button "Error tint opacity": · 9%
   - textbox "Error tint color": "#d30020"
-  - text: Error border
+  - button "Show where Error border is used": Error border
   - paragraph: From Error
   - code: "#d30020"
   - button "Error border opacity": · 30%
   - textbox "Error border color": "#d30020"
   - heading "Changes 2" [level=3]
-  - text: Added lines
+  - button "Show where Added lines is used": Added lines
   - paragraph: From Accent
   - code: "#0a6e5c"
   - button "Added lines opacity": · 10%
   - textbox "Added lines color": "#0a6e5c"
-  - text: Removed lines
+  - button "Show where Removed lines is used": Removed lines
   - paragraph: From Error
   - code: "#d30020"
   - button "Removed lines opacity": · 10%
   - textbox "Removed lines color": "#d30020"
   - heading "Charts 8" [level=3]
-  - text: Chart 1
+  - button "Show where Chart 1 is used": Chart 1
   - paragraph: Same in every theme
   - code: "#2a6fc9"
   - textbox "Chart 1 color": "#2a6fc9"
-  - text: Chart 2
+  - button "Show where Chart 2 is used": Chart 2
   - paragraph: Same in every theme
   - code: "#c4561f"
   - textbox "Chart 2 color": "#c4561f"
-  - text: Chart 3
+  - button "Show where Chart 3 is used": Chart 3
   - paragraph: Same in every theme
   - code: "#0f8a5f"
   - textbox "Chart 3 color": "#0f8a5f"
-  - text: Chart 4
+  - button "Show where Chart 4 is used": Chart 4
   - paragraph: Same in every theme
   - code: "#9a6a00"
   - textbox "Chart 4 color": "#9a6a00"
-  - text: Chart 5
+  - button "Show where Chart 5 is used": Chart 5
   - paragraph: Same in every theme
   - code: "#174a8f"
   - textbox "Chart 5 color": "#174a8f"
-  - text: Chart 6
+  - button "Show where Chart 6 is used": Chart 6
   - paragraph: Same in every theme
   - code: "#8a3510"
   - textbox "Chart 6 color": "#8a3510"
-  - text: Chart 7
+  - button "Show where Chart 7 is used": Chart 7
   - paragraph: Same in every theme
   - code: "#0a5c3f"
   - textbox "Chart 7 color": "#0a5c3f"
-  - text: Chart 8
+  - button "Show where Chart 8 is used": Chart 8
   - paragraph: Same in every theme
   - code: "#664600"
   - textbox "Chart 8 color": "#664600"
   - heading "Shadows 3" [level=3]
-  - text: Button shadow
+  - button "Show where Button shadow is used": Button shadow
   - paragraph: From Text
   - code: "#111213"
   - button "Button shadow opacity": · 6%
   - textbox "Button shadow color": "#111213"
-  - text: Card shadow
+  - button "Show where Card shadow is used": Card shadow
   - paragraph: From Text
   - code: "#111213"
   - button "Card shadow opacity": · 8%
   - textbox "Card shadow color": "#111213"
-  - text: Menu shadow
+  - button "Show where Menu shadow is used": Menu shadow
   - paragraph: From Text
   - code: "#111213"
   - button "Menu shadow opacity": · 16%

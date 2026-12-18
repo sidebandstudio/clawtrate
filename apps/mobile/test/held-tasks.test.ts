@@ -19,6 +19,7 @@ import {
 } from "@clawtrate/core";
 import { createElement, Fragment, useState, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { grantingGateway, openTask } from "../../../packages/core/test/client-harness.ts";
 import { until as gatewayUntil } from "../../../packages/core/test/fake-gateway.ts";
@@ -424,23 +425,17 @@ async function settle(check: () => boolean) {
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 
-/** Touch and hold a row: the press-in, then iOS's long press. The sheet it opened, if any. */
-async function hold(drawn: Drawn, key: string): Promise<Sheet | undefined> {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = row(drawn, key);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  return native.sheets.length > before ? native.sheets.at(-1) : undefined;
-}
-/** Choose a sheet's option by its words. */
-const choose = (sheet: Sheet, words: string) =>
-  act(async () => {
-    const index = sheet.options.options.indexOf(words);
-    expect(index, words).toBeGreaterThanOrEqual(0);
-    sheet.choose(index);
-  });
+/** Touch and hold a row: the system's context menu it opens, if any. */
+const hold = async (drawn: Drawn, key: string) => heldMenu(row(drawn, key));
+/** Choose a sheet's option, or a menu's row, by its words. */
+const choose = (shown: HeldMenuShown | Sheet, words: string) =>
+  "titles" in shown
+    ? shown.choose(words)
+    : act(async () => {
+        const index = shown.options.options.indexOf(words);
+        expect(index, words).toBeGreaterThanOrEqual(0);
+        shown.choose(index);
+      });
 /** Answer the last alert with the button of these words. */
 const answer = (words: string) =>
   act(async () => {
@@ -468,26 +463,27 @@ const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
 const draftOf = (made: Phone, key: string) => draftKey(made.chat.me.client.state.connection, key);
 
 describe("touching and holding a task on iPhone", () => {
-  it("F-056 F-022 F-277 F-278 F-648 F-715: the sheet and VoiceOver actions offer Rename, Regenerate name, Pin, Mark as unread, Copy link, Archive and Delete", async () => {
+  it("F-056 F-022 F-277 F-278 F-648 F-715 #3417: the context menu and VoiceOver actions offer Rename, Regenerate name, Pin, Mark as unread, Copy link, Archive and Delete", async () => {
     const made = await phone();
     const drawn = await draw(made, { dark: true });
     const sheet = await hold(drawn, made.disk);
-    expect(sheet?.options).toEqual({
+    expect(sheet?.menu).toEqual({
+      offer: expect.any(Number),
       title: "Disk space",
-      message: "Archive: ends anything running in this task.",
-      options: [
-        "Rename",
-        "Regenerate name",
-        "Pin",
-        "Mark as unread",
-        "Copy link",
-        "Archive",
-        "Delete…",
-        "Cancel",
+      rows: [
+        { id: "task:rename", title: "Rename", symbol: "pencil" },
+        { id: "task:regenerate", title: "Regenerate name", symbol: "arrow.triangle.2.circlepath" },
+        { id: "task:pin", title: "Pin", symbol: "pin" },
+        { id: "task:mark", title: "Mark as unread", symbol: "message.badge" },
+        { id: "task:copy", title: "Copy link", symbol: "link" },
+        {
+          id: "task:archive",
+          title: "Archive",
+          symbol: "archivebox",
+          subtitle: "Ends anything running in this task.",
+        },
+        { id: "task:delete", title: "Delete…", symbol: "trash", destructive: true },
       ],
-      cancelButtonIndex: 7,
-      destructiveButtonIndex: 6,
-      userInterfaceStyle: "dark",
     });
     expect(row(drawn, made.disk).props.accessibilityActions).toEqual([
       { name: "rename", label: "Rename" },
@@ -500,8 +496,7 @@ describe("touching and holding a task on iPhone", () => {
     ]);
     // A row's target is the 44-point task row, as before.
     expect(row(drawn, made.disk).props.style({ pressed: false }).minHeight).toBe(44);
-    // Cancel does nothing.
-    await choose(sheet!, "Cancel");
+    // Holding sends nothing.
     expect(drawn.commands).toEqual([]);
   });
 
@@ -532,7 +527,7 @@ describe("touching and holding a task on iPhone", () => {
     expect(row(drawn, made.main).props.accessibilityLabel).toBe(
       `Otto, ${timeOf(drawn, made.main)}`,
     );
-    expect((await hold(drawn, made.main))?.options.options).toEqual(["Copy link", "Cancel"]);
+    expect((await hold(drawn, made.main))?.titles).toEqual(["Copy link"]);
     expect(row(drawn, made.main).props.accessibilityActions).toEqual([
       { name: "copy", label: "Copy link" },
     ]);
@@ -545,18 +540,6 @@ describe("touching and holding a task on iPhone", () => {
     await choose((await hold(drawn, made.disk))!, "Copy link");
     await settle(() => native.announced.includes("Couldn't copy."));
     expect(native.copied).toEqual([]);
-  });
-
-  it("a hold during which the list scrolled opens nothing", async () => {
-    const made = await phone();
-    const drawn = await draw(made);
-    await act(async () => {
-      const target = row(drawn, made.disk);
-      target.props.onPressIn({ nativeEvent: {} });
-      one(drawn, "bot-tasks-otto").props.onScroll();
-      target.props.onLongPress({ nativeEvent: {} });
-    });
-    expect(native.sheets).toEqual([]);
   });
 });
 
@@ -596,13 +579,12 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     const own = (await hold(await draw(made), made.backups))!;
     const drawn = await draw(made, { list: true, openKey: made.disk });
     const beside = (await hold(drawn, made.backups))!;
-    expect(beside.options).toEqual(own.options);
+    expect(beside.menu.rows).toEqual(own.menu.rows);
     expect(row(drawn, made.backups).props.accessibilityActions).toEqual(
       expect.arrayContaining([
         { name: "archive", label: "Archive: ends anything running in this task." },
       ]),
     );
-    await act(async () => beside.choose(beside.options.cancelButtonIndex!));
     await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
     await press(one(drawn, `swipe-archive-${made.disk}`));
     await settle(() => all(drawn, `pane-task-${made.disk}`).length === 0);
@@ -945,12 +927,11 @@ describe("bound to the screen and task it was opened for", () => {
     expect(notice(drawn)).toBe(CONNECTION);
   });
 
-  it("a choice made once the list has gone sends nothing, and leaving puts the sheet away", async () => {
+  it("a choice made once the list has gone sends nothing", async () => {
     const made = await phone();
     const drawn = await draw(made);
     const sheet = (await hold(drawn, made.disk))!;
     await act(async () => drawn.renderer.unmount());
-    expect(native.dismissed).toBe(1);
     await choose(sheet, "Archive");
     await act(() => sleep(50));
     expect(writes(made)).toEqual([]);
@@ -1063,17 +1044,6 @@ describe("acting only on the task as a choice saw it", () => {
     expect(all(drawn, "task-notice")).toHaveLength(0);
   });
 
-  it("a newer sheet puts the older one away, and nothing comes of the older", async () => {
-    const made = await phone();
-    const drawn = await draw(made);
-    const older = (await hold(drawn, made.disk))!;
-    await hold(drawn, made.backups);
-    expect(native.dismissed).toBe(1);
-    await choose(older, "Archive");
-    await act(() => sleep(50));
-    expect(writes(made)).toEqual([]);
-  });
-
   it("F-056: Save once the app is behind other apps keeps the words and says the connection changed", async () => {
     const made = await phone();
     const drawn = await draw(made);
@@ -1116,7 +1086,7 @@ describe("every word handed to the system is scrubbed", () => {
     });
     const drawn = await draw(made);
     const sheet = (await hold(drawn, made.disk))!;
-    expect(sheet.options.title).toBe(`Disk ${REDACTED}`);
+    expect(sheet.menu.title).toBe(`Disk ${REDACTED}`);
     expect(JSON.stringify(row(drawn, made.disk).props.accessibilityActions)).not.toContain(SECRET);
     await choose(sheet, "Delete…");
     await choose((await hold(drawn, made.backups))!, "Stop and archive…");
@@ -1194,14 +1164,6 @@ describe("nothing a person presses does nothing without saying so", () => {
     await settle(() => all(drawn, `task-${made.disk}`).length === 1);
     expect(made.chat.sent("task.restore")).toEqual([{ taskId: made.disk }]);
   });
-
-  it("a hold while the app is behind other apps says why, and opens nothing", async () => {
-    const made = await phone();
-    const drawn = await draw(made);
-    native.appState = "background";
-    expect(await hold(drawn, made.disk)).toBeUndefined();
-    expect(notice(drawn)).toBe(CONNECTION);
-  });
 });
 
 it("F-022: the open engine task stays unread through a reply and a re-render", async () => {
@@ -1214,7 +1176,7 @@ it("F-022: the open engine task stays unread through a reply and a re-render", a
   await settle(() => chat.task().status === "done");
   expect(chat.sent("task.mark")).toEqual([{ taskId: disk, unread: true }]);
   expect(chat.task().unread).toBe(true);
-  expect((await hold(drawn, disk))?.options.options).toContain("Mark as read");
+  expect((await hold(drawn, disk))?.titles).toContain("Mark as read");
 });
 
 it("F-022: leaving an engine task keeps it unread until the person opens it again", async () => {
@@ -1368,7 +1330,7 @@ describe("Mark as unread and as read (F-022), on a gateway", () => {
       `Disk space, unread, ${timeOf(drawn, DISK)}`,
     );
     const sheet = await hold(drawn, DISK);
-    expect(sheet?.options.options).toContain("Mark as read");
+    expect(sheet?.titles).toContain("Mark as read");
     await choose(sheet!, "Mark as read");
     await settle(() => client.state.tasksByBot.otto?.[0]?.unread === false);
     expect(gateway.calls("sessions.patch").at(-1)).toEqual({ key: DISK, unread: false });

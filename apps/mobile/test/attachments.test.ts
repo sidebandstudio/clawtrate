@@ -442,13 +442,14 @@ const type = (drawn: Drawn, text: string) =>
   act(async () => one(drawn, "composer-field").props.onChangeText(text));
 const settle = (check: () => boolean) => act(() => until(check));
 
+/** Choose an item in "+"'s system menu, as iOS sends it. */
+const pick = (drawn: Drawn, which: "photos" | "camera" | "files") =>
+  one(drawn, "attach").props.onChoose({ nativeEvent: { id: `attach:${which}`, offer: 0 } });
 /** Open "+" and choose its item `index` (Photos, Camera, Files), with what the picker gives. */
 async function choose(drawn: Drawn, which: "photos" | "camera" | "files", picked: Picked | Error) {
   drawn.pickers.next[which] = picked;
-  await press(one(drawn, "attach"));
-  const sheet = native.sheets.at(-1)!;
   await act(async () => {
-    sheet.pick(["photos", "camera", "files"].indexOf(which));
+    pick(drawn, which);
     await sleep(0);
   });
 }
@@ -818,26 +819,29 @@ async function onEngine(
 }
 
 describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
-  it('F-284: "+" at the left of the bar opens Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
+  it('F-284 #3417: "+" at the left of the bar opens a system menu of Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
     const { drawn } = await onEngine();
     // "+" comes first in the bar, a round 40-point button with a 44-point target.
     const bar = one(drawn, "composer");
     const first = bar.findAll(
       (node) => typeof node.type === "string" && node !== bar && node.props.testID,
     )[0]!;
+    // #3417: the system's menu button, its symbol "plus", with a 44-point target.
     expect(first.props).toMatchObject({
       testID: "attach",
-      accessibilityRole: "button",
-      accessibilityLabel: "Attach files",
-      hitSlop: 2,
+      symbol: "plus",
+      buttonLabel: "Attach files",
+      style: { width: 44, height: 44, margin: -2 },
     });
-    await press(one(drawn, "attach"));
-    expect(native.sheets.at(-1)!.options).toEqual({
-      options: ["Photos", "Camera", "Files", "Cancel"],
-      cancelButtonIndex: 3,
+    expect(first.props.menu).toEqual({
+      offer: 0,
+      rows: [
+        { id: "attach:photos", title: "Photos", symbol: "photo.on.rectangle" },
+        { id: "attach:camera", title: "Camera", symbol: "camera" },
+        { id: "attach:files", title: "Files", symbol: "folder" },
+      ],
     });
-    // Cancel adds nothing, and asks no picker.
-    await act(async () => native.sheets.at(-1)!.pick(3));
+    // Opening the menu asks no picker.
     expect(drawn.pickers.rooms).toEqual([]);
     expect(all(drawn, "attached")).toHaveLength(0);
     await choose(
@@ -1534,8 +1538,7 @@ describe("files follow their draft, on the engine", () => {
       chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
     const picked = deferred<Picked>();
     drawn.pickers.files = () => picked.promise;
-    await press(one(drawn, "attach"));
-    await act(async () => native.sheets.at(-1)!.pick(2));
+    await act(async () => pick(drawn, "files"));
     await drawn.update({ task: task(other) });
     await act(async () =>
       picked.resolve(files(chosen(drawn.pickers, "a.txt", "text/plain", NOTES))),

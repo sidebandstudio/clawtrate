@@ -47,7 +47,10 @@
   grid-template-columns: 1fr;
   gap: 8px;
 }
-.tc-simple .ap-fields label {
+.tc-simple .tc-base {
+  display: grid;
+  font-size: var(--text-sm);
+  gap: 6px;
   grid-template-columns: 1fr minmax(120px, 43%);
   align-items: center;
   color: var(--text);
