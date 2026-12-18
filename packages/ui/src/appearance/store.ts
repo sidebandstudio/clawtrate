@@ -91,9 +91,6 @@ const selection = ({ mode, light, dark, extendedChoice }: Selection): Selection 
   extendedChoice,
 });
 
-/** Each mode as the switch names it. */
-const MODE_WORDS: Record<ModeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
-
 /** The most picks Undo can step back through. */
 const PICK_LIMIT = 24;
 
@@ -424,7 +421,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     void collectPictures(() => {
       const used = new Set<string>();
       for (const theme of [...stored().saved, ...read().saved])
-        if (theme.wallpaper) used.add(theme.wallpaper);
+        for (const id of [theme.wallpaper, theme.wallpaperMotion]) if (id) used.add(id);
       return used;
     }).catch(() => {}); // Colours still work when this device cannot open picture storage.
   }
@@ -1044,18 +1041,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     /** The picks Undo can step back through, oldest first. */
     picks: () => picks,
     /**
-     * What undoing the last pick brings back, in words already on screen: the mode it returns to,
-     * or the name of the theme shown then. Undefined with no pick.
+     * The change undoing the last pick takes back, as Undo names it: "theme switch", "appearance
+     * change", "extended style" or "colors only", "theme edit" or "new theme" (#3376). Undefined
+     * with no pick.
      */
-    backTo(): string | undefined {
+    undoes(): string | undefined {
       const last = picks.at(-1);
       if (!last) return undefined;
       if (last.kind === "adjust") return last.previous ? "theme edit" : "new theme";
       if (last.kind === "extended") return read().extended ? "extended style" : "colors only";
-      if (last.kind === "mode") return MODE_WORDS[last.before.mode];
-      const side: Mode =
-        last.before.mode === "system" ? (host.systemLight() ? "light" : "dark") : last.before.mode;
-      return (find(read(), last.before[side]) ?? builtIn(DEFAULT_THEME_ID)!).name;
+      return last.kind === "mode" ? "appearance change" : "theme switch";
     },
     hasPick(id: number) {
       return picks.some((pick) => pick.id === id) || earlierModes.some((pick) => pick.id === id);
