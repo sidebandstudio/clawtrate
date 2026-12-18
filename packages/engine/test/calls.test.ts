@@ -12,11 +12,10 @@ import {
   CALL_VOICE,
   NO_CALL,
 } from "../src/calls/record.ts";
-import { SCHEMA_VERSION } from "../src/schema.ts";
 import { ARCHIVED } from "../src/turns/commands.ts";
 import { CALL_DROP_MS, MAX_CALL_VOICE_CHARS, MAX_PAGE_CALLS } from "../src/wire/frames.ts";
 import { COMMAND_SCOPES } from "../src/wire/scopes.ts";
-import { BEFORE_LAST_MIGRATION, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { BEFORE_CALLS, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 let n = 0;
@@ -560,9 +559,7 @@ describe("a record from before calls", () => {
     run(before, "message.send", { taskId, text: "Kept" });
     before.close();
     const db = new DatabaseSync(path);
-    db.exec(
-      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
-    );
+    db.exec(`${BEFORE_CALLS} UPDATE meta SET value = '55' WHERE key = 'schema_version';`);
     db.close();
     const record = testRecord(path, { newId: randomUUID });
     const snapshot = record.snapshot(taskId);
