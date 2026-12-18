@@ -136,6 +136,7 @@ export function useRoutineActions(
             text: enabled ? ROUTINE_SAID.resumed(routine.name) : ROUTINE_SAID.paused(routine.name),
             action: {
               label: UNDO,
+              undo: true,
               onSelect: () =>
                 void setRoutineEnabled({ ...routine, enabled }, !enabled, true, result.change),
             },

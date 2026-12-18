@@ -433,10 +433,11 @@ export async function startGapsEngine(options: GapsEngineOptions = {}): Promise<
       const server = input.toolServer;
       const token = server?.bearerToken ?? "";
       if (relay !== null && server !== undefined) relay.route(token, server.url);
+      // The engine's tickets go with the calls the relay passes on, so it marks them its own.
       const opened =
         relay === null || server === undefined
           ? input
-          : { ...input, toolServer: { url: relay.url, bearerToken: token } };
+          : { ...input, toolServer: { ...server, url: relay.url } };
       const session = await new ScriptedAgent({ turns: script, clock }).openSession(opened);
       return {
         subscribe: (listener) => session.subscribe(listener),

@@ -565,15 +565,18 @@ export type TurnEndedEvent =
     };
 
 /**
- * What the agent's program said of itself and not of a turn, in its own words: a warning, or that
- * a tool server of the session did not start. One said before anyone listened is given to the
- * first listener, at most `UNHEARD_NOTICES` of them.
+ * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
+ * tool server of the session did not start, or, for a session given the engine's `toolServer`,
+ * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
+ * server is the engine's is the engine's to know: it heard from the session, or it did not. One
+ * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
  */
 export interface NoticeEvent {
   readonly type: "notice";
   readonly notice:
     | { readonly kind: "warning"; readonly text: string }
-    | { readonly kind: "tool_server_failed"; readonly name: string };
+    | { readonly kind: "tool_server_failed"; readonly name: string }
+    | { readonly kind: "engine_tools_ready" };
 }
 
 /** At most this many notices are kept for a session's first listener. */

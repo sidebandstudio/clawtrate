@@ -37,9 +37,11 @@ function step(name: string, change: Partial<Step> = {}): Step {
   };
 }
 
-const READ = step("mcp__clawtrate__read_task");
+// The engine's own calls, as its record marks them (`engineTool`), not by their names.
+const READ = step("mcp__clawtrate__read_task", { engineTool: "read_task" });
 const failedRender = (result: string | null) =>
   step("mcp__clawtrate__render_page", {
+    engineTool: "render_page",
     status: "failed",
     result: result === null ? null : said(result),
   });

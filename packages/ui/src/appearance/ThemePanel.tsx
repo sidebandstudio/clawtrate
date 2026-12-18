@@ -137,11 +137,19 @@ function Editor({
   const { minimized, line, forward } = useThemePanel();
   const editing = view.kind === "edit" ? view.theme : null;
   const title = panelTitle(view);
-  const [first] = useState(() => start ?? startingDraft(view));
+  const [initial] = useState(() => startingDraft(view));
+  const first = start ?? initial;
   const [name, setName] = useState(first.name);
   const [side, setSide] = useState<Mode>(first.side);
   const [palettes, setPalettes] = useState(first.palettes);
-  const [changed, setChanged] = useState(first.changed);
+  // Reverting the name and all six fields on both sides leaves a clean edit again.
+  const changed =
+    name !== initial.name ||
+    (["light", "dark"] as const).some((mode) => {
+      const before = coloursOf(initial.palettes[mode]);
+      const after = coloursOf(palettes[mode]);
+      return FIELDS.some(([key]) => before[key] !== after[key]);
+    });
   const [error, setError] = useState("");
   const panel = useRef<HTMLElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
@@ -177,7 +185,6 @@ function Editor({
     // A color field gives `#rrggbb`; it is still read as one before it reaches the theme.
     const colour = colourOf(value);
     if (!colour) return;
-    setChanged(true);
     setError("");
     setPalettes((was) => ({ ...was, [side]: withColour(side, was[side], key, colour) }));
   };
@@ -373,7 +380,6 @@ function Editor({
                 value={name}
                 onChange={(event) => {
                   setName(event.target.value);
-                  setChanged(true);
                   setError("");
                 }}
               />
@@ -561,7 +567,7 @@ export function ThemePanelNotice() {
       notice={{
         text: notice.text,
         tone: "info",
-        ...(notice.undo ? { action: { label: "Undo", onSelect: notice.undo } } : {}),
+        ...(notice.undo ? { action: { label: "Undo", undo: true, onSelect: notice.undo } } : {}),
       }}
       dismiss={() => themePanel.dismiss(notice.at)}
       onHold={setHeld}

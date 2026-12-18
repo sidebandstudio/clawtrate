@@ -2,6 +2,7 @@
 // theme panel (ThemePanel.tsx).
 
 import { useEffect, useId, useRef, useState } from "react";
+import { useThemeEditor } from "./theme-choice.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { haptic } from "../haptics.ts";
 import { CloseIcon, UploadIcon } from "../icons.tsx";
@@ -25,6 +26,7 @@ export function ThemeDialog({
   const [json, setJson] = useState("");
 
   const pending = useRef<AbortController | null>(null);
+  const editor = useThemeEditor("your new theme", () => !!pending.current || !!json, onClose);
   const [busy, setBusy] = useState(false);
   useEffect(() => () => pending.current?.abort(), []);
   const save = async (job: AbortController) => {
@@ -120,6 +122,11 @@ export function ThemeDialog({
             }}
           />
         </div>
+        {editor.message && (
+          <p className="ap-dim" role="status">
+            {editor.message}
+          </p>
+        )}
         {error && (
           <p className="ap-error" role="alert">
             {error}

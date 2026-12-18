@@ -53,7 +53,7 @@ describe("Local theme commands", () => {
     expect(store.get().mode).toBe("light");
     mode.undo!.run();
     expect(store.shownTheme()).toBe(copy);
-    expect(store.backTo()).toBe("new theme");
+    expect(store.undoes()).toBe("new theme");
     store.undoPick();
     expect(store.get().saved).toEqual([]);
     expect(back.reply).toBe("Undid the new theme. Clawtrate is active.");
