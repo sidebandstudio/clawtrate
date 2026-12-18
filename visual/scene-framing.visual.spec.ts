@@ -681,6 +681,9 @@ test.describe("light and weather", () => {
       page,
     }) => {
       if (rate === 30) test.slow();
+      // Wide enough that the chat keeps room beside its column with the file's pane open beside it:
+      // at 1440 that pane leaves a 580 px chat, where nothing has room and the scene holds.
+      await page.setViewportSize({ width: 1920, height: 1080 });
       // A file shown in the whole window, over the same chat and its scene.
       const frame = await snowing(page, "artifact-pane");
       await page.locator(".bot-file-open").first().click();
@@ -739,8 +742,8 @@ test.describe("light and weather", () => {
           controls.length > 0 && controls.every((each) => each.bottom <= frame.top + top),
       };
     });
-  /** Snow and Glints saved on side crops, drawn and moving. */
-  const lit = async (page: Page) => {
+  /** Snow and Glints saved on side crops, drawn, and moving where they have room. */
+  const lit = async (page: Page, moving = true) => {
     await start(page);
     await saveScene(page, [
       ["Atmosphere", "Snow"],
@@ -748,14 +751,20 @@ test.describe("light and weather", () => {
     ]);
     await escapeSettings(page);
     const frame = chat(page).locator(".scene-frame");
-    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    if (moving) await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    else {
+      await expect(frame.locator(".scene-left .scene-motion")).toBeAttached(DRAWN);
+      await expect(frame).not.toHaveAttribute("data-moving");
+      expect(await animationCount(frame)).toBe(0);
+    }
     return frame;
   };
 
   for (const [size, clear, room] of [
     // A 1160 px chat beside the 280 px sidebar: 200 px each side of the 760 px column.
     [SIZES.find((each) => each.name === "1440")!, 175, 200],
-    // A 552 px chat around a 500 px column: 26 px each side, too little to show anything.
+    // A 552 px chat around a 500 px column: 26 px each side, too little to show anything, so
+    // nothing runs either.
     [SIZES.find((each) => each.name === "800")!, 1, 26],
   ] as const)
     test.describe(`at ${size.name}`, () => {
@@ -763,7 +772,7 @@ test.describe("light and weather", () => {
       test("#3445: moves only beside the column, the message box and the header's controls", async ({
         page,
       }) => {
-        await lit(page);
+        await lit(page, clear > 24);
         const shape = await besideTheColumn(page);
         expect(shape).toMatchObject({
           clear,
