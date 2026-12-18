@@ -221,6 +221,9 @@ test.describe("F-786: two windows on one device", () => {
     expect(await visibleArt.count()).toBeLessThan(40);
     const last = settings.getByRole("button", { name: "Use Sky 200", exact: true });
     await last.scrollIntoViewIfNeeded();
+    // Scrolled to, it is drawn with every card now in view, together: work that takes the runner's
+    // time. So it waits for the canvas the app marks once drawn, as long as the test may run.
+    await last.locator("canvas[data-scene]").waitFor();
     await expect(last.locator("canvas")).toHaveAttribute("data-scene", "aurora");
     expect(await visibleArt.count()).toBeLessThan(40);
     const card = page.getByRole("region", { name: "Studio", exact: true });
