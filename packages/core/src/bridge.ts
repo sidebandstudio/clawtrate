@@ -1798,6 +1798,11 @@ export type ClawtrateBridge = {
    * serious or critical. Absent where the host has none to give: the web preview and the iPhone app.
    */
   onThermalState?(listener: (state: ThermalState) => void): () => void;
+  /**
+   * Whether the Mac is in Low Power Mode, now and as it changes (#3406): a moving wallpaper and
+   * the scenes' motion hold while it is. Absent where the host has none to give.
+   */
+  onLowPower?(listener: (on: boolean) => void): () => void;
 };
 
 /** The Mac's thermal state, as the system reports it. */
@@ -1810,6 +1815,9 @@ const THERMAL_STATES: readonly ThermalState[] = [
   "serious",
   "critical",
 ];
+
+/** Low Power Mode from the host, checked: on only when it says exactly true. */
+export const lowPowerOf = (raw: unknown): boolean => raw === true;
 
 /** A thermal state from the host, checked: anything that isn't one is unknown. */
 export function thermalStateOf(raw: unknown): ThermalState {
