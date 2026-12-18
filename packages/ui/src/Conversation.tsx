@@ -440,24 +440,6 @@ export function wantsEarlier(
 }
 
 /**
- * Where the reader's place goes when what is drawn above it changes (#1670): rows added above,
- * or the line that says earlier messages are loading coming or going, with the last item the
- * same. The reader keeps their distance from the end, since every item is drawn anew (no element
- * of the old drawing can hold the place) and the line may go in a later drawing than the rows.
- * Otherwise null, and the place is held as before.
- */
-export function keptFromEnd(
-  before: { first: string; last: string; loading: boolean },
-  after: { first: string; last: string; loading: boolean },
-  fromEnd: number | null,
-  scrollHeight: number,
-): number | null {
-  if (fromEnd === null || before.last !== after.last) return null;
-  if (before.first === after.first && before.loading === after.loading) return null;
-  return Math.max(0, scrollHeight - fromEnd);
-}
-
-/**
  * The line over a conversation whose history begins inside a run, the message that started it not
  * read (`Transcript.startsInRun`): one line, in place of a time with nothing of the run under it.
  */
@@ -549,16 +531,30 @@ function readingLine(element: HTMLElement): number {
  * at the reading line, just under the protected band at the top, stays where
  * it was while the lines reflow around it: the exact character when the
  * engine can say which, or else the start of its paragraph, list item or row.
+ *
+ * The place is read from the last settled layout and kept until the next correction, which moves
+ * the view by what the layout moved it and no more: a scroll since then is the reader's own, even
+ * one that lands after rows are drawn and before the resize is seen (#3399).
  */
 function useHoldPlace(
   scroller: RefObject<HTMLDivElement | null>,
   following: RefObject<boolean>,
+  followTop: RefObject<number | null>,
   toEnd: () => void,
 ) {
+  const afterDrawing = useRef(() => {});
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    let place: { block: Element; caret: Caret | null; top: number } | null = null;
+    let place: {
+      block: Element;
+      caret: Caret | null;
+      top: number;
+      /** The message holding the place, by identity, and how far below its top the place is. */
+      item: string | null;
+      inItem: number;
+      scrollTop: number;
+    } | null = null;
 
     /** Where the reading line is, and where a held place is drawn, relative to the scroller. */
     const frame = () => {
@@ -567,17 +563,28 @@ function useHoldPlace(
       const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
       return { top: box.top, line: box.top + band };
     };
-    const drawnAt = (held: NonNullable<typeof place>) =>
-      (held.caret ? caretTop(held.caret) : null) ??
-      (held.block.isConnected ? held.block.getBoundingClientRect().top : null);
+    const drawnAt = (held: NonNullable<typeof place>): number | null => {
+      const at =
+        (held.caret ? caretTop(held.caret) : null) ??
+        (held.block.isConnected ? held.block.getBoundingClientRect().top : null);
+      if (at !== null || held.item === null) return at;
+      // Drawn anew, as every row is when earlier messages arrive and their ids name new places.
+      const turn = [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
+        (each) => itemIdentity(each.dataset.item) === held.item,
+      );
+      return turn?.checkVisibility() ? turn.getBoundingClientRect().top + held.inItem : null;
+    };
 
     const record = () => {
       const { top, line } = frame();
       // The finest block at or below the line that is drawn: the rows of a folded
-      // group are laid out but hidden, so they cannot hold a place.
+      // group are laid out but hidden, so they cannot hold a place. Nor can a line above
+      // every message, such as the task's title: earlier messages arrive under it.
+      const first = element.querySelector("[data-item]");
       const block = [...element.querySelectorAll(TEXT_BLOCKS)].find(
         (node) =>
           !node.querySelector(TEXT_BLOCKS) &&
+          !(first && node.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) &&
           node.checkVisibility() &&
           node.getBoundingClientRect().bottom > line + 1,
       );
@@ -588,30 +595,69 @@ function useHoldPlace(
       const rect = block.getBoundingClientRect();
       const found = caretAt(rect.left + 2, Math.max(line + 2, rect.top + 2));
       const caret = found && block.contains(found.node) ? found : null;
-      const held = { block, caret, top: 0 };
-      held.top = (drawnAt(held) ?? rect.top) - top;
-      place = held;
+      // A line between messages, such as a time, is held by the message under it.
+      const turn =
+        block.closest<HTMLElement>("[data-item]") ??
+        [...element.querySelectorAll<HTMLElement>("[data-item]")].find(
+          (node) => node.checkVisibility() && node.getBoundingClientRect().bottom > line + 1,
+        );
+      const held = { block, caret, top: 0, item: null, inItem: 0, scrollTop: element.scrollTop };
+      const at = drawnAt(held) ?? rect.top;
+      place = {
+        ...held,
+        top: at - top,
+        item: turn ? itemIdentity(turn.dataset.item) : null,
+        inItem: turn ? at - turn.getBoundingClientRect().top : 0,
+      };
+    };
+
+    /** Moves the view by how far the layout moved the place beyond the scroll since it was read. */
+    const restore = (least: number) => {
+      if (!place) return false;
+      const now = drawnAt(place);
+      if (now === null) return false;
+      const off = now - frame().top - place.top + element.scrollTop - place.scrollTop;
+      if (off === 0 || Math.abs(off) < least) return false;
+      element.scrollTop += off;
+      return true;
     };
 
     // Watching the content too covers late reflows, such as fonts arriving, and every
     // change of content: a step becoming a card, a card arriving or resolving above.
     const observer = new ResizeObserver(() => {
       if (following.current) toEnd();
-      else if (place) {
-        const now = drawnAt(place);
-        if (now !== null) element.scrollTop += now - frame().top - place.top;
-      }
+      else restore(0);
       record();
     });
+    // The view still at the end it follows is the end's to keep; any other scroll is checked
+    // against the place first, so rows drawn since the last layout don't take the scroll with them.
+    // The correction's own scroll then reads as no move at all.
+    const scrolled = () => {
+      const top = followTop.current;
+      if (!(following.current && top !== null && element.scrollTop >= top - 1)) {
+        const before = element.scrollTop;
+        // The end it followed moved with the rows: the reader's scroll is read against it there.
+        if (restore(1) && top !== null) followTop.current = top + element.scrollTop - before;
+      }
+      record();
+    };
+    // A drawing that leaves the content's size the same is seen by no observer.
+    afterDrawing.current = () => {
+      if (!following.current && restore(1)) record();
+    };
     record();
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
-    element.addEventListener("scroll", record, { passive: true });
+    element.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       observer.disconnect();
-      element.removeEventListener("scroll", record);
+      element.removeEventListener("scroll", scrolled);
+      afterDrawing.current = () => {};
     };
-  }, [scroller, following, toEnd]);
+  }, [scroller, following, followTop, toEnd]);
+  useLayoutEffect(() => {
+    afterDrawing.current();
+  });
 }
 
 /**
@@ -905,12 +951,7 @@ function TranscriptView({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const asking = useRef(false);
   const askedFor = useRef<string | null>(null);
-  // The reader's distance from the end, and the items shown at each end, so rows added above
-  // keep the reader's place.
-  const fromEnd = useRef<number | null>(null);
-  const shownEnds = useRef({ first: "", last: "", loading: false });
   const firstShown = itemIdentity(items[0]?.id);
-  const lastShown = itemIdentity(items.at(-1)?.id);
   const askEarlier = useCallback(
     (source: "scroll" | "auto" | "quote") => {
       const element = scroller.current;
@@ -936,14 +977,6 @@ function TranscriptView({
     },
     [send, task.key, transcript, firstShown, firstDrawn],
   );
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    const before = shownEnds.current;
-    shownEnds.current = { first: firstShown, last: lastShown, loading: loadingEarlier };
-    if (!element || following.current) return;
-    const top = keptFromEnd(before, shownEnds.current, fromEnd.current, element.scrollHeight);
-    if (top !== null) element.scrollTop = top;
-  }, [firstShown, lastShown, loadingEarlier]);
   useEffect(() => {
     if (!loadingEarlier) askEarlier("auto");
   }, [askEarlier, loadingEarlier]);
@@ -1017,7 +1050,6 @@ function TranscriptView({
     const element = scroller.current;
     if (!element) return;
     keepPlace();
-    fromEnd.current = element.scrollHeight - element.scrollTop;
     askEarlier("scroll");
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     const kept =
@@ -1090,7 +1122,7 @@ function TranscriptView({
       element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - opensAt.offset;
     pinAt(null);
   }, [opensAt, pinAt]);
-  useHoldPlace(scroller, following, follow);
+  useHoldPlace(scroller, following, followTop, follow);
 
   // A centred stamp before the first message, and wherever more than ten
   // minutes pass or the day changes.
