@@ -7,6 +7,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { haptic } from "../haptics.ts";
 import { CheckIcon, CloseIcon, EditIcon, UploadIcon } from "../icons.tsx";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
+import { useThemeEditor } from "./theme-choice.ts";
 import { previewStyle } from "./preview.ts";
 import { appearanceStore, coloursOf, NAME_LINE, SESSION_LINE, type ThemeColours } from "./store.ts";
 import { BUNDLE_LIMIT, unpackTheme, loadWallpaper, RENDER_ERROR } from "./wallpaper.ts";
@@ -77,6 +78,7 @@ export function ThemeDialog({
         : editing.name
       : "",
   );
+  const [initialName] = useState(name);
   const [side, setSide] = useState<Mode>(() => store.shownMode());
   const [palettes, setPalettes] = useState({ light: from.light, dark: from.dark });
   const [changed, setChanged] = useState(false);
@@ -108,6 +110,20 @@ export function ThemeDialog({
 
   const pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const editor = useThemeEditor(
+    draft().name,
+    () => {
+      if (pending.current || name !== initialName || json) return true;
+      return (["light", "dark"] as const).some((mode) => {
+        const before = coloursOf(from[mode]);
+        const after = coloursOf(palettes[mode]);
+        return FIELDS.some(([key]) => before[key] !== after[key]);
+      });
+    },
+    onClose,
+  );
+
   useEffect(() => () => pending.current?.abort(), []);
   const save = async (job: AbortController) => {
     if (tab === "import") {
@@ -181,6 +197,7 @@ export function ThemeDialog({
       <form
         className="ap-dialog"
         noValidate
+        onChange={editor.clear}
         onSubmit={(event) => {
           event.preventDefault();
           void run(save);
@@ -316,6 +333,11 @@ export function ThemeDialog({
             </div>
             <p className="ap-dim">Clawtrate adjusts contrast to keep text readable.</p>
           </div>
+        )}
+        {editor.message && (
+          <p className="ap-dim" role="status">
+            {editor.message}
+          </p>
         )}
         {error && (
           <p className="ap-error" role="alert">
