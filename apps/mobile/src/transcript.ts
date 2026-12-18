@@ -24,6 +24,7 @@
 import {
   activeRun,
   callFromBlock,
+  MAX_PICTURE_BYTES,
   cleanFileName,
   type Bot,
   foldLineOf,
@@ -414,15 +415,20 @@ function noteRow(item: TranscriptItem): ChatRow[] {
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
-/** The file list uses the same name for a picture as the transcript. */
-function pictureFile(picture: ChatPicture): BotAttachment {
+/**
+ * The file list uses the same name for a picture as the transcript. A picture this iPhone draws
+ * carries it (`picture`); one over 5 MB, which it doesn't draw, is the file it is, a row that
+ * saves it, as any other file the bot handed over.
+ */
+export function pictureFile(picture: ChatPicture): BotAttachment {
   const mimeType = picture.mimeType?.toLowerCase() ?? null;
   const name = cleanFileName(picture.alt ?? "Picture");
   const extension = /^image\/(png|jpeg|gif|webp|heic|heif|avif|tiff|bmp)$/.exec(
     mimeType ?? "",
   )?.[1];
+  const drawn = picture.sizeBytes === null || picture.sizeBytes <= MAX_PICTURE_BYTES;
   return {
-    picture,
+    ...(drawn ? { picture } : {}),
     artifactId: picture.artifactId,
     name:
       extension && !/\.[a-z0-9]+$/i.test(name)

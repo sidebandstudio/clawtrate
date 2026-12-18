@@ -2,11 +2,15 @@
 // then one `message.send` names them all. A picture sent is read back with `task.file`.
 import {
   type ReplyQuote,
+  chunkBytesFor,
   fromBase64,
+  isReducedPictureSize,
   isShownPictureType,
   type AttachmentStore,
+  matchesType,
   MAX_PICTURE_BYTES,
   ownPictureRead,
+  type PicturePiece,
   toBase64,
   type OutgoingAttachment,
   type SentPictureRead,
@@ -233,6 +237,55 @@ export async function readWhole(
   }
 }
 
+/**
+ * One piece of a picture read a piece at a time (`PicturePiece`), from `offset`: at most what one
+ * answer to a viewer carries (`maxChars`), so the host holds no more of the picture than that.
+ * `from` gives the bytes from `offset` on, as many as it has. The first piece must start as its
+ * type does, or it is no picture; anything else wrong with the read is null.
+ */
+export async function picturePiece(
+  picture: { mimeType: string; size: number; offset: number; maxChars: number | undefined },
+  from: (offset: number) => Promise<Uint8Array | null>,
+): Promise<PicturePiece | "not-a-picture" | null> {
+  const { size, offset } = picture;
+  const mimeType = picture.mimeType.toLowerCase();
+  if (offset >= size) return null;
+  const bytes = await from(offset);
+  if (bytes === null || bytes.length === 0) return null;
+  const piece = bytes.subarray(
+    0,
+    Math.min(bytes.length, chunkBytesFor(picture.maxChars), size - offset),
+  );
+  if (offset === 0 && !matchesType(mimeType, piece)) return "not-a-picture";
+  return {
+    status: "piece",
+    mimeType,
+    bytes: size,
+    offset,
+    data: toBase64(piece),
+    done: offset + piece.length >= size,
+  };
+}
+
+/** A file of the task's bytes from `offset`, as many as one `task.file` read gives; null if not. */
+export const taskFileFrom =
+  (client: EngineClient, taskId: string, fileId: string) =>
+  async (offset: number): Promise<Uint8Array | null> => {
+    const read = (await client.read("task.file", { taskId, fileId, offset })) as {
+      bytes: string;
+      offset: number;
+    };
+    return read.offset === offset ? fromBase64(read.bytes) : null;
+  };
+
+/** What a piece read answers a viewer: the piece, or why there is none. */
+const pieceAnswer = (piece: PicturePiece | "not-a-picture" | null): SentPictureRead =>
+  piece === null
+    ? { status: "failed", message: "The picture didn't load." }
+    : piece === "not-a-picture"
+      ? { status: "not-a-picture" }
+      : piece;
+
 export const FILE_COMMANDS = {
   async releaseAttachments(command, { client, policy, put: held, taken }) {
     policy.attachments?.release(command.attachmentIds);
@@ -254,9 +307,23 @@ export const FILE_COMMANDS = {
       const info = going.attachments[command.index];
       const from = going.files[command.index];
       if (info === undefined || from === undefined) return { status: "gone" };
-      if (!isShownPictureType(info.mimeType) || info.sizeBytes > MAX_PICTURE_BYTES) {
-        return { status: "not-a-picture" };
+      if (!isShownPictureType(info.mimeType)) return { status: "not-a-picture" };
+      if (isReducedPictureSize(info.sizeBytes)) {
+        const picture = {
+          mimeType: info.mimeType,
+          size: info.sizeBytes,
+          offset: command.offset ?? 0,
+          maxChars: policy.maxResultChars,
+        };
+        if ("content" in from) {
+          const whole = fromBase64(from.content);
+          return pieceAnswer(
+            await picturePiece(picture, async (at) => whole?.subarray(at) ?? null),
+          );
+        }
+        return pieceAnswer(await picturePiece(picture, taskFileFrom(client, key, from.fileId)));
       }
+      if (info.sizeBytes > MAX_PICTURE_BYTES) return { status: "not-a-picture" };
       const bytes =
         "content" in from ? null : await readWhole(client, key, from.fileId, info.sizeBytes);
       if (!("content" in from) && bytes === null) {
@@ -282,9 +349,17 @@ export const FILE_COMMANDS = {
       );
     const file = message?.files[command.index];
     if (file === undefined) return { status: "gone" };
-    if (!isShownPictureType(file.type) || file.size > MAX_PICTURE_BYTES) {
-      return { status: "not-a-picture" };
+    if (!isShownPictureType(file.type)) return { status: "not-a-picture" };
+    if (isReducedPictureSize(file.size)) {
+      const picture = {
+        mimeType: file.type,
+        size: file.size,
+        offset: command.offset ?? 0,
+        maxChars: policy.maxResultChars,
+      };
+      return pieceAnswer(await picturePiece(picture, taskFileFrom(client, key, file.id)));
     }
+    if (file.size > MAX_PICTURE_BYTES) return { status: "not-a-picture" };
     const bytes = await readWhole(client, key, file.id, file.size);
     if (bytes === null) return { status: "failed", message: "The picture didn't load." };
     return ownPictureRead({ mimeType: file.type, content: toBase64(bytes) }, (whole) =>

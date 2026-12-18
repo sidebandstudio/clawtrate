@@ -7,6 +7,7 @@
 import { chmodSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { bigPicture } from "../packages/core/test/big-picture-fixture.ts";
 import { solidPng } from "../packages/core/test/sent-attachments-rows.ts";
 import { botsRoot } from "./bot-folder.ts";
 import {
@@ -387,6 +388,68 @@ test("F-557 F-117: a picture you send shows on your message, opens larger, and i
     );
     await there.getByRole("button", { name: MINE }).click();
     await expect(other.getByRole("dialog", { name: MINE }).getByRole("img")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test("#3358: a 6.1 MiB picture you send draws on your message from a reduced copy, after a reload and on another viewer, and the engine keeps its own bytes", async ({
+  page,
+  browser,
+}) => {
+  const MINE = "Your picture: hike.png";
+  const WORDS = "here's the view from the hike";
+  const hike = bigPicture("large");
+  const yours = (on: Page) =>
+    on
+      .getByTestId("transcript")
+      .locator('[data-testid="transcript-turn"][data-role="user"]')
+      .filter({ hasText: WORDS });
+  const openBot = async (on: Page) => {
+    await on.goto(URL);
+    await on
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Meadowsweet(,|$)/ })
+      .click();
+  };
+  /** Drawn, from a copy 2048 pixels long (the picture is 2600 × 819), and no file row. */
+  const drawn = async (on: Page) => {
+    const turn = yours(on);
+    await expect(turn.getByTestId("sent-picture")).toHaveAttribute("data-state", "shown");
+    const img = turn.getByRole("img", { name: MINE });
+    await expect
+      .poll(() =>
+        img.evaluate((each: HTMLImageElement) =>
+          each.complete ? [each.naturalWidth, each.naturalHeight] : null,
+        ),
+      )
+      .toEqual([2048, 645]);
+    await expect(turn.getByTestId("sent-file")).toHaveCount(0);
+  };
+  await seedBot(URL, "Meadowsweet");
+  await openBot(page);
+  await page
+    .locator('.composer input[type="file"]')
+    .setInputFiles([{ name: "hike.png", mimeType: "image/png", buffer: Buffer.from(hike) }]);
+  await expect(page.locator(".composer .attachments .chip:not([aria-busy=true])")).toHaveCount(1);
+  await page.getByTestId("composer-input").fill(WORDS);
+  await page.getByTestId("composer-input").press("Enter");
+  await drawn(page);
+  await expect(yours(page).locator(".bubble")).toHaveText(WORDS);
+  // The engine keeps the picture's own bytes: what the bot is given is unchanged.
+  await expect.poll(() => storedBytes(hike)).toEqual(Buffer.from(hike));
+
+  // After a reload the page holds nothing of its own: it is read back from the engine and drawn.
+  await page.reload();
+  await openBot(page);
+  await drawn(page);
+
+  // Another viewer reads it back from the engine and draws it too.
+  const context = await browser.newContext();
+  try {
+    const other = await context.newPage();
+    await openBot(other);
+    await drawn(other);
   } finally {
     await context.close();
   }
