@@ -9,6 +9,13 @@ import {
   type UsagePeriod,
   type UsageReport,
 } from "@clawtrate/core";
+import { Gauge, Host, ProgressView } from "@expo/ui/swift-ui";
+import {
+  accessibilityHidden,
+  gaugeStyle,
+  progressViewStyle,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
 import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import {
@@ -88,23 +95,26 @@ function Note({ children, testID }: { children: string; testID?: string }) {
   );
 }
 
-function Bar({ width, limit, warning }: { width: number; limit?: boolean; warning?: boolean }) {
-  const { c } = useTheme();
+/** A limit is a capacity, as iOS draws one; a bot's share of the usage is progress along it. */
+export function Bar({
+  width,
+  limit,
+  warning,
+}: {
+  width: number;
+  limit?: boolean;
+  warning?: boolean;
+}) {
+  const { c, scheme } = useTheme();
+  const modifiers = [tint(warning ? c.warn : c["accent-line"]), accessibilityHidden(true)];
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{ backgroundColor: c["bg-inset"], borderRadius: 6, height: limit ? 10 : 6 }}
-    >
-      <View
-        style={{
-          width: `${width}%`,
-          height: "100%",
-          borderRadius: 6,
-          backgroundColor: warning ? c.warn : c["accent-line"],
-        }}
-      />
-    </View>
+    <Host matchContents={{ vertical: true }} colorScheme={scheme}>
+      {limit ? (
+        <Gauge value={width / 100} modifiers={[gaugeStyle("linearCapacity"), ...modifiers]} />
+      ) : (
+        <ProgressView value={width / 100} modifiers={[progressViewStyle("linear"), ...modifiers]} />
+      )}
+    </Host>
   );
 }
 
