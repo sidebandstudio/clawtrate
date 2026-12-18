@@ -400,25 +400,30 @@ export function NoticeLine({
   notice: Notice & { at: number };
   onDone: (at: number) => void;
 }) {
-  const [held, setHeld] = useState(false);
-  // Hovered or focused it stays, and it waits while its window isn't in front; let go or back, its
-  // whole time starts again.
+  // Three holds, each its own: the pointer over it, the keyboard in it, and its window not in front.
+  // Its whole time starts again only once the last of them ends.
+  const [pointer, setPointer] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
   const front = useWindowInFront();
+  const held = pointer || keyboard || !front;
   useEffect(() => {
-    if (held || !front) return;
+    if (held) return;
     const ms = notice.refused && notice.undo ? REFUSED_NOTICE_MS : NOTICE_MS;
     const timer = setTimeout(() => onDone(notice.at), ms);
     return () => clearTimeout(timer);
-  }, [notice, held, onDone, front]);
+  }, [notice, held, onDone]);
   return (
     <div
       className="ap-notice"
       data-refused={notice.refused || undefined}
       role="status"
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
+      onPointerEnter={() => setPointer(true)}
+      onPointerLeave={() => setPointer(false)}
+      onFocus={() => setKeyboard(true)}
+      onBlur={(event) => {
+        // Moving between its own buttons keeps the keyboard in it.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setKeyboard(false);
+      }}
     >
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>

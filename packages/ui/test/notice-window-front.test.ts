@@ -1,5 +1,6 @@
 // A notice waits while its window isn't in front, and starts its whole time again on return
-// (#3405): the sidebar's (and Routines') and Appearance's, the same rule. The window is a stand-in
+// (#3405): the sidebar's (and Routines') and Appearance's, the same rule. Appearance's also holds
+// on the pointer and on the keyboard each on its own, its time starting once the last hold ends. The window is a stand-in
 // whose focus and visibility the test sets, and the clock is the test's own.
 import { createRequire } from "node:module";
 import { createElement } from "react";
@@ -12,8 +13,13 @@ import { windowInFront } from "../src/window-front.ts";
 
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
-) as { create(element: unknown): { unmount(): void }; act(work: () => void): void };
+) as { create(element: unknown): { unmount(): void; root: Node }; act(work: () => void): void };
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type Node = {
+  props: Record<string, unknown>;
+  findAll(test: (node: Node) => boolean): Node[];
+};
 
 /** The window: whether it has the keyboard, whether it is shown, and its events. */
 const state = { focus: true, hidden: false };
@@ -189,6 +195,79 @@ describe("a notice and its window", () => {
       act(() => void win.dispatchEvent(new Event("blur")));
       run(timer.ms);
       expect(shown()).toBe(false);
+    });
+  }
+});
+
+describe("Appearance's notice and its two holds", () => {
+  for (const [name, ms, refused] of [
+    ["an ordinary notice", NOTICE_MS, false],
+    ["a refused Undo", REFUSED_NOTICE_MS, true],
+  ] as const) {
+    /** The notice drawn, and its element's handlers to fire as the pointer and keyboard move. */
+    const drawn = () => {
+      let shown = true;
+      let tree!: { root: Node };
+      act(() => {
+        tree = create(
+          createElement(NoticeLine, {
+            notice: { text: "Removed Harbour", undo: () => {}, at: 1, ...(refused && { refused }) },
+            onDone: () => (shown = false),
+          }),
+        );
+      });
+      const line = () => tree.root.findAll((node) => node.props.className === "ap-notice")[0]!;
+      const fire = (handler: string, event: object = {}) =>
+        act(() => (line().props[handler] as (event: object) => void)(event));
+      const outside = { currentTarget: { contains: () => false }, relatedTarget: null };
+      return {
+        shown: () => shown,
+        focusIn: () => fire("onFocus"),
+        focusOut: () => fire("onBlur", outside),
+        pointerIn: () => fire("onPointerEnter"),
+        pointerOut: () => fire("onPointerLeave"),
+      };
+    };
+
+    it(`#3405: ${name} focused, then hovered, then the pointer gone: it stays while focused`, () => {
+      const notice = drawn();
+      notice.focusIn();
+      notice.pointerIn();
+      notice.pointerOut();
+      run(ms * 10);
+      expect(notice.shown()).toBe(true);
+      notice.focusOut();
+      run(ms - 1);
+      expect(notice.shown()).toBe(true);
+      run(1);
+      expect(notice.shown()).toBe(false);
+    });
+
+    it(`#3405: ${name} hovered, then focused, then the keyboard gone: it stays while hovered`, () => {
+      const notice = drawn();
+      notice.pointerIn();
+      notice.focusIn();
+      notice.focusOut();
+      run(ms * 10);
+      expect(notice.shown()).toBe(true);
+      notice.pointerOut();
+      run(ms - 1);
+      expect(notice.shown()).toBe(true);
+      run(1);
+      expect(notice.shown()).toBe(false);
+    });
+
+    it(`#3405: ${name} with both holds gone starts its whole time, and goes at it`, () => {
+      const notice = drawn();
+      notice.pointerIn();
+      notice.focusIn();
+      run(ms * 10);
+      notice.pointerOut();
+      notice.focusOut();
+      run(ms - 1);
+      expect(notice.shown()).toBe(true);
+      run(1);
+      expect(notice.shown()).toBe(false);
     });
   }
 });

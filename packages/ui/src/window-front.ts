@@ -8,7 +8,8 @@ type Page = Pick<Document, "hasFocus" | "visibilityState"> &
 /** Read from the state, never from an event's name: focus moving into a frame of this window is
  * a `blur` on it, while the document still has focus. */
 export function windowInFront(page: Page | undefined = globalThis.document): boolean {
-  if (!page) return true;
+  // A page that can't say (a stand-in document) counts as in front.
+  if (typeof page?.hasFocus !== "function") return true;
   return page.visibilityState !== "hidden" && page.hasFocus();
 }
 
@@ -18,7 +19,8 @@ export function useWindowInFront(): boolean {
   useEffect(() => {
     const page = globalThis.document as Page | undefined;
     const win = (globalThis as { window?: EventTarget }).window;
-    if (!page || !win) return;
+    if (typeof page?.addEventListener !== "function" || typeof win?.addEventListener !== "function")
+      return;
     let later: ReturnType<typeof setTimeout> | undefined;
     const read = () => {
       setFront(windowInFront(page));
