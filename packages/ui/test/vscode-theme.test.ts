@@ -1,6 +1,6 @@
 // A VS Code color theme file read as one side of a theme. Every file here is synthetic, written for
 // these checks: colors and names made up, no real theme's file or colors.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { contrastOf, type Mode, type Palette } from "../src/appearance/colour.ts";
 import { PAINT_TOKENS } from "../src/appearance/paint-tokens.ts";
 import { readThemeFile } from "../src/appearance/theme-file.ts";
@@ -391,6 +391,26 @@ describe("#3454: what the reader accepts", () => {
     expect(ok(pad(256 * 1024)).ok).toBe(true);
     expect(refused(pad(256 * 1024 + 1))).toBe(LINES.tooLarge);
     expect(refused(base + "é".repeat(128 * 1024))).toBe(LINES.tooLarge);
+    // Multibyte characters count in bytes: a comment of é (two bytes each) up to the limit.
+    const wide = (bytes: number) => {
+      const head = `${base}/*${"é".repeat(1000)}*/`;
+      return head + " ".repeat(bytes - new TextEncoder().encode(head).length);
+    };
+    expect(wide(256 * 1024).length).toBeLessThan(256 * 1024 - 900);
+    expect(ok(wide(256 * 1024)).ok).toBe(true);
+    expect(refused(wide(256 * 1024 + 1))).toBe(LINES.tooLarge);
+    // More characters than the limit has bytes: refused before the text is measured.
+    const over = pad(256 * 1024 + 1);
+    const atLimit = pad(256 * 1024);
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+    try {
+      expect(refused(over)).toBe(LINES.tooLarge);
+      expect(encode).not.toHaveBeenCalled();
+      expect(ok(atLimit).ok).toBe(true);
+      expect(encode).toHaveBeenCalledTimes(1);
+    } finally {
+      encode.mockRestore();
+    }
     // Depth: the top object is the first level.
     const nested = (levels: number) =>
       dark({}, { deep: JSON.parse("[".repeat(levels) + "]".repeat(levels)) });
@@ -487,6 +507,10 @@ describe("#3454: what the reader accepts", () => {
         [b, a],
       ])
         expect(refused(file(first!, second!)), `${first} then ${second}`).toBe(LINES.twice);
+    // Long numbers with zeros inside that differ only in their last digit.
+    const long = (last: string) => `1${"0".repeat(2000)}1${"0".repeat(2000)}${last}`;
+    expect(refused(file(long("1"), long("2")))).toBe(LINES.twice);
+    expect(refused(file(`${long("1")}.5`, `${long("1")}.50001`))).toBe(LINES.twice);
     // The same number, however it is written, and an object whose keys come in another order.
     const plain = ok(file("1", "1"));
     for (const [a, b] of [
@@ -499,6 +523,12 @@ describe("#3454: what the reader accepts", () => {
       ["120", "1.2e+2"],
       ["0", "-0"],
       ["0", "0.0e99999"],
+      ["10000", "1e4"],
+      ["1.000", "1"],
+      ["1e+0400", "10e399"],
+      [`1${"0".repeat(4095)}`, "1e4095"],
+      [`1${"0".repeat(2000)}1`, `1${"0".repeat(2000)}1.000`],
+      [`0.${"0".repeat(1000)}1${"0".repeat(1000)}2`, `1.${"0".repeat(1000)}2e-1001`],
       ['"1"', '"1"'],
       ['{"a": true, "b": [null, 2]}', '{"b": [null, 2.0], "a": true}'],
     ])
@@ -659,10 +689,38 @@ describe("#3454: what the reader accepts", () => {
     ])
       expect(ok(text({ type, colors: light }))).toMatchObject({ side: "light", suggested: true });
     // No background: the app's own default side, as a suggestion.
-    expect(ok(text({ colors: { "textLink.foreground": "#3a78c0" } }))).toMatchObject({
+    const none = ok(text({ colors: { "textLink.foreground": "#3a78c0" } }));
+    expect(none).toMatchObject({ side: "dark", suggested: true });
+    // A background that shows nothing suggests nothing: the same as no background.
+    for (const background of ["#fff0", "#ffffff00", "#0000", "#00000000", "#fffe0000"]) {
+      const read = ok(
+        text({ colors: { "textLink.foreground": "#3a78c0", "editor.background": background } }),
+      );
+      expect(read, background).toMatchObject({ side: none.side, suggested: true });
+      expect(read.palette.canvas, background).toBe(none.palette.canvas);
+    }
+    // Opaque yellow ends in 00 too, as blue, not opacity; a half see-through one still counts.
+    for (const background of ["#ffff00", "#ff0", "#ffffff80", "#fff8"])
+      expect(ok(text({ colors: { "editor.background": background } })), background).toMatchObject({
+        side: "light",
+        suggested: true,
+      });
+    expect(ok(text({ colors: { "editor.background": "#00000080" } }))).toMatchObject({
       side: "dark",
       suggested: true,
     });
+    // A declared side stands over a background that shows nothing.
+    for (const [type, side] of [
+      ["light", "light"],
+      ["hcLight", "light"],
+      ["dark", "dark"],
+      ["hc-black", "dark"],
+    ] as const)
+      for (const background of ["#fff0", "#0000"])
+        expect(ok(text({ type, colors: { "editor.background": background } }))).toMatchObject({
+          side,
+          suggested: false,
+        });
   });
 });
 
