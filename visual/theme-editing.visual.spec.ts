@@ -148,9 +148,13 @@ for (const size of [WIDE, PHONE]) {
         await expect(card).toHaveCount(0);
         const removed = settings.getByRole("status").filter({ hasText: "Removed Harbour" });
         await expect(removed).toBeVisible();
-        // The card that had the keyboard is gone: it is on Undo, and back on the card after it.
-        await expect(removed.getByRole("button", { name: "Undo" })).toBeFocused();
-        await page.keyboard.press("Enter");
+        // The card that had the keyboard is gone: it is on the theme beside it, not the notice's
+        // Undo (#3360), and back on the card once Undo brings it back.
+        await expect(
+          settings.getByRole("button", { name: /^Options for / }).and(page.locator(":focus")),
+        ).toHaveCount(1);
+        await expect(removed.getByRole("button", { name: "Undo" })).not.toBeFocused();
+        await removed.getByRole("button", { name: "Undo" }).click();
         await expect(card.getByRole("img", { name: "Saved theme" })).toBeVisible();
         await expect(card.getByRole("button", { name: "Options for Harbour" })).toBeFocused();
       });

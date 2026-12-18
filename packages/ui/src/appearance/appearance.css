@@ -785,6 +785,17 @@
   resize: vertical;
 }
 
+/* Light: the box is plain white, whatever the light theme's ground (#3360). */
+:root[data-theme="light"] .ap-import textarea {
+  background: #ffffff;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .ap-import textarea {
+    background: #ffffff;
+  }
+}
+
 .ap-import textarea::placeholder {
   color: var(--text-faint);
 }
