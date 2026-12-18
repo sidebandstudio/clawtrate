@@ -55,7 +55,9 @@ import {
   settingsButtonValue,
   Top,
 } from "../components/Top.tsx";
-import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
+import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
 import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
@@ -705,7 +707,8 @@ export function Home({
   const { c } = useTheme();
   const refresh = useHomeRefresh<Entry>(active);
   const actions = useBotActions({ state, kept, onNewTask, onProfile, onDuplicate, active });
-  const vertical = useVerticalBar();
+  const navBar = useNavBar();
+  const vertical = useVerticalBar(!navBar);
   const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);
   // The engine has no Main Bot: there Home starts with the list, as the sample bots' Home does.
@@ -999,9 +1002,11 @@ export function Home({
       )}
     </>
   );
+  const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
   if (actions.orderEditor) return actions.orderEditor;
   return (
     <ScreenFrame
+      top={!navBar}
       rail={vertical}
       pane={besideChat ? "list" : undefined}
       bottom={!!work}
@@ -1038,8 +1043,80 @@ export function Home({
           ]}
         />
       )}
+      {navBar && (
+        <NavBar
+          title={all ? "All tasks" : "Home"}
+          titleShown={false}
+          leading={
+            all
+              ? []
+              : [
+                  {
+                    id: "settings-button",
+                    label: "Settings",
+                    symbol: "slider.horizontal.3",
+                    onPress: onSettings,
+                    ...(!sample && {
+                      spoken: [settingsButtonLabel(state), settingsValue]
+                        .filter(Boolean)
+                        .join(", "),
+                      // The system's badge in place of the round button's dot.
+                      badge: {
+                        value: " ",
+                        style: {
+                          backgroundColor: dotColor(c, dot === "disconnected" ? "off" : dot),
+                        },
+                      },
+                    }),
+                  },
+                ]
+          }
+          items={[
+            ...(!work && sort
+              ? [
+                  {
+                    id: "home-sort",
+                    label: "Sort",
+                    symbol: "line.3.horizontal.decrease",
+                    onPress: sort,
+                  },
+                ]
+              : []),
+            ...(!work && newBot
+              ? [
+                  {
+                    id: "new-bot-open",
+                    label: "New bot",
+                    symbol: "plus",
+                    onPress: () => onNewBot?.(),
+                  },
+                ]
+              : []),
+            ...(all
+              ? []
+              : [
+                  {
+                    id: "search-button",
+                    label: "Search",
+                    symbol: "magnifyingglass",
+                    onPress: onSearch,
+                  },
+                ]),
+            ...(start
+              ? [
+                  {
+                    id: "home-new-task",
+                    label: "New task",
+                    symbol: "square.and.pencil",
+                    onPress: start,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
       <Top
-        vertical={vertical}
+        vertical={vertical || navBar}
         state={state}
         showStatus={showStatus}
         left={

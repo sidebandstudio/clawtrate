@@ -254,6 +254,16 @@ export const openBotTasks = (botId: string): Step[] => [
 export const navBack = (title?: string): Step =>
   tap({ id: "BackButton", ...(title === undefined ? {} : { text: title }) });
 
+/**
+ * Home's items in the system navigation bar on iPhone and the folded Duo, which carry no test id.
+ * Settings' words name the connection after it.
+ */
+export const homeBar = {
+  settings: { text: "Settings(?:[.,] .*)?" },
+  search: { text: "Search" },
+  newTask: { text: "New task" },
+} as const;
+
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [
   navBack(),

@@ -1253,15 +1253,19 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           }}
         >
           <Stack.Navigator screenOptions={NO_HEADER} initialRouteName={split ? "none" : "home"}>
-            <Stack.Screen name="home" options={{ title: "Home" }}>
-              {({ navigation }) => screen((focused) => showHome(false, focused), navigation)}
+            <Stack.Screen name="home" options={{ title: "Home", headerShown: !split }}>
+              {({ navigation }) => screen((focused) => showHome(false, focused), navigation, true)}
             </Stack.Screen>
             <Stack.Screen name="none">
               {({ navigation }) => screen(() => <NoChat />, navigation)}
             </Stack.Screen>
-            <Stack.Screen name="all" options={{ title: "All tasks" }}>
+            <Stack.Screen name="all" options={{ title: "All tasks", headerShown: !split }}>
               {({ navigation }) =>
-                screen((focused) => (split ? <NoChat /> : showHome(true, focused)), navigation)
+                screen(
+                  (focused) => (split ? <NoChat /> : showHome(true, focused)),
+                  navigation,
+                  true,
+                )
               }
             </Stack.Screen>
             <Stack.Screen name="search" options={{ title: SEARCH_SCREEN_WORDS.search }}>
