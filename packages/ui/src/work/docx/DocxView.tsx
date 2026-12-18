@@ -574,18 +574,26 @@ function Frame({
 }
 
 /** The document, drawn as its pages; its notes at the end of the last. */
-export function DocxView({ doc }: { doc: DocxDocument }) {
+export function DocxView({
+  doc,
+  firstOnly = false,
+}: {
+  doc: DocxDocument;
+  /** Its first sheet alone, as a cover draws it; page numbers and counts still the whole file's. */
+  firstOnly?: boolean;
+}) {
   const pictures = useMemo(() => pictureAddresses(doc.pictures), [doc]);
   const sheets = useMemo(() => sheetsOf(doc), [doc]);
-  // One scale for the file: the pane's width over its widest page.
-  const widest = Math.max(...sheets.map((sheet) => sheet.layout.width));
+  const drawn = firstOnly ? sheets.slice(0, 1) : sheets;
+  // One scale for the file: the pane's width over its widest page drawn.
+  const widest = Math.max(...drawn.map((sheet) => sheet.layout.width));
   // A page number and count are the sheets' own only where the file breaks to pages: one sheet that
   // holds a whole file with no break may stand for many pages.
   const known = sheets.length > 1;
   return (
     <div className="md docx">
       <div className="docx-pages" style={{ "--docx-widest": widest } as CSSProperties}>
-        {sheets.map((sheet, index) => {
+        {drawn.map((sheet, index) => {
           const frames = doc.frames?.[sheet.section];
           const parts = sheetFrames(frames, sheet, index + 1, doc.evenAndOdd === true);
           const header = parts.header === undefined ? undefined : doc.parts?.[parts.header];

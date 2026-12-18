@@ -113,6 +113,8 @@ import { chartPicture, crewMark } from "./files.ts";
 // trail report in PDF and Word and a crew rota in Word alone. The engine recorded each guide's and
 // report's formats as one document (`ChatFile.document`); the rota, and the guide's and report's
 // names, say nothing of it.
+// `artifact-word-document` is `artifact-document` with a creek survey sent today in Word and
+// Markdown, whose one cover is its Word file's first page (#3063).
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
@@ -136,6 +138,7 @@ export const BOT_FILE_SCENES = [
   "artifact-compare-long",
   "artifact-earlier",
   "artifact-document",
+  "artifact-word-document",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -473,6 +476,8 @@ const DOC_REPORT_WORD = "artifact_managed_media_d0c0a002-1b2c-4d3e-8f40-5a6b7c8d
 const DOC_ROTA = "artifact_managed_media_d0c0a003-1b2c-4d3e-8f40-5a6b7c8d9e43";
 const DOC_GUIDE_PDF = "artifact_managed_media_d0c0a004-1b2c-4d3e-8f40-5a6b7c8d9e44";
 const DOC_GUIDE_WORD = "artifact_managed_media_d0c0a005-1b2c-4d3e-8f40-5a6b7c8d9e45";
+const DOC_SURVEY_WORD = "artifact_managed_media_d0c0a006-1b2c-4d3e-8f40-5a6b7c8d9e46";
+const DOC_SURVEY_NOTES = "artifact_managed_media_d0c0a007-1b2c-4d3e-8f40-5a6b7c8d9e47";
 
 /** The trail report as one Letter page, in the words of its Word copy (`reportDocx`). ASCII only. */
 function trailReportPdf(): string {
@@ -533,6 +538,13 @@ const documentFile = (id: string) => {
     [DOC_ROTA]: { data: reviewedDocx(), type: DOCX_TYPE },
     [DOC_GUIDE_PDF]: pdf(fieldGuidePdf()),
     [DOC_GUIDE_WORD]: { data: essayDocx(), type: DOCX_TYPE },
+    [DOC_SURVEY_WORD]: { data: layoutReportDocx(), type: DOCX_TYPE },
+    [DOC_SURVEY_NOTES]: {
+      data: new TextEncoder().encode(
+        "# Alder Creek water survey\n\nReadings from the footbridge, the orchard bend and the culvert, first week of July.\n",
+      ),
+      type: "text/markdown",
+    },
   };
   return documentFiles[id] ?? null;
 };
@@ -543,6 +555,8 @@ const DOCUMENTS: Record<string, { id: string; name: string }> = {
   [DOC_REPORT_WORD]: { id: "document-trail-report", name: "Trail report" },
   [DOC_GUIDE_PDF]: { id: "document-ridge-guide", name: "Ridge loop guide" },
   [DOC_GUIDE_WORD]: { id: "document-ridge-guide", name: "Ridge loop guide" },
+  [DOC_SURVEY_WORD]: { id: "document-creek-survey", name: "Creek survey" },
+  [DOC_SURVEY_NOTES]: { id: "document-creek-survey", name: "Creek survey" },
 };
 
 /** A made-up PDF of `count` small pages, each with one line naming it. */
@@ -1236,6 +1250,31 @@ function documentRows(earlier: number, start: number) {
   ];
 }
 
+/** The Word document scene's answer: a survey in Word and Markdown, so its cover is its Word file's. */
+function wordDocumentRows(start: number) {
+  const sent = (id: string, name: string) =>
+    attachment(id, name, documentFile(id)!.type, documentFile(id)!.data.length);
+  return [
+    {
+      role: "user",
+      content: "Send the creek survey to edit, and its notes.",
+      timestamp: start + 180 * SECOND,
+      __openclaw: { id: "row-11", seq: 11 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here is the survey in Word, with its notes." },
+        sent(DOC_SURVEY_WORD, "creek-survey.docx"),
+        sent(DOC_SURVEY_NOTES, "creek-survey.md"),
+      ],
+      timestamp: start + 182 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-12", seq: 12, runId: "run-files-5" },
+    },
+  ];
+}
+
 /** The document scene's reads: each file's bytes as the host hands them over. */
 function documentAnswer(artifactId: string): ChatFileRead | null {
   const file = documentFile(artifactId);
@@ -1257,8 +1296,17 @@ export function botFileScene(
   const start = now - 20 * 60 * SECOND;
   const earlier = now - 2 * 24 * 60 * 60 * SECOND;
   const history = [
-    ...rows(scene === "artifact-earlier" || scene === "artifact-document" ? earlier : start),
-    ...(scene === "artifact-document" ? documentRows(earlier, start) : []),
+    ...rows(
+      scene === "artifact-earlier" ||
+        scene === "artifact-document" ||
+        scene === "artifact-word-document"
+        ? earlier
+        : start,
+    ),
+    ...(scene === "artifact-document" || scene === "artifact-word-document"
+      ? documentRows(earlier, start)
+      : []),
+    ...(scene === "artifact-word-document" ? wordDocumentRows(start) : []),
     ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
     ...(scene === "artifact-chart" ? rotaRows(start, attachment) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
