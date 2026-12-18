@@ -22,7 +22,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import type { ShownStamp } from "./stamp.ts";
 import { rowTime } from "./format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, RestoreIcon } from "./icons.tsx";
-import { couldnt, NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
+import { couldnt, RAIL_NOTICE_MS, SETTLED_WORDS } from "./task-menu.ts";
 
 export { isActive, neighbour } from "./task-menu.ts";
 
@@ -481,18 +481,34 @@ export function RailNoticeLine({
   notice,
   dismiss,
   studio = false,
+  onHold,
 }: {
   notice: RailNotice;
   dismiss(): void;
   studio?: boolean;
+  /** Told whether the pointer is over the notice or the keyboard is in it, which holds its time. */
+  onHold?: (held: boolean) => void;
 }) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const held = hovered || focused;
+  useEffect(() => onHold?.(held), [held, onHold]);
+  // Gone while held (Dismiss pressed under the pointer): nothing holds the next notice.
+  useEffect(() => () => onHold?.(false), [onHold]);
   return (
     <div
       className="rail-notice"
       role={notice.tone === "danger" ? "alert" : "status"}
       data-tone={notice.tone === "info" ? "info" : undefined}
       data-studio={studio || undefined}
+      data-held={held || undefined}
       data-testid="rail-notice"
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+      }}
     >
       <span>{notice.text}</span>
       {[notice.action, notice.second].map(
@@ -516,7 +532,7 @@ export function RailNoticeLine({
         type="button"
         className="icon-button"
         data-variant="quiet"
-        aria-label="Dismiss"
+        aria-label="Dismiss notice"
         onClick={dismiss}
       >
         <CloseIcon />
@@ -528,16 +544,19 @@ export function RailNoticeLine({
 /** Run one action and report how it went: a refusal is announced and shown in the rail's notice. */
 export function useActionRunner(announce: (text: string) => void) {
   const [notice, setNotice] = useState<RailNotice | null>(null);
+  // Hovered or focused, the notice stays; let go, its whole time starts again.
+  const [held, hold] = useState(false);
   // Undo can show a confirmation in the same slot. Only close the notice
   // the person acted on, even when its timer fires after it was replaced.
   const dismiss = useCallback(() => {
     setNotice((current) => (current === notice ? null : current));
   }, [notice]);
   useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(dismiss, NOTICE_MS);
+    if (!notice || held) return;
+    const ms = notice.action || notice.second ? RAIL_NOTICE_MS.action : RAIL_NOTICE_MS.alone;
+    const timer = setTimeout(dismiss, ms);
     return () => clearTimeout(timer);
-  }, [notice, dismiss]);
+  }, [notice, dismiss, held]);
   const run = useCallback(
     async <T,>(what: string, action: () => Promise<T>): Promise<T | undefined> => {
       try {
@@ -561,5 +580,5 @@ export function useActionRunner(announce: (text: string) => void) {
   );
   /** Show a notice that is its own announcement: an ordinary one is a status, said once. */
   const show = useCallback((next: RailNotice) => setNotice(next), []);
-  return { notice, dismiss, run, tell, show };
+  return { notice, dismiss, run, tell, show, hold };
 }
