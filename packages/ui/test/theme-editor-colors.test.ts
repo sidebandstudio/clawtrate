@@ -517,3 +517,79 @@ it("#3438: a saved opaque Cards and menus choice replaces the mix until Reset", 
     );
   }
 });
+
+const quotePalette = {
+  canvas: "#000000",
+  sidebar: "#000000",
+  raised: "#000000",
+  muted: "#909090",
+  text: "#ffffff",
+  accent: "#ffffff",
+  second: "#ffffff",
+  warning: "#ffffff",
+  error: "#ffffff",
+  message: "#ffffff",
+};
+
+for (const code of [undefined, "#ffffff12"]) {
+  it(`#3438: muted inline code stays readable on edited Bot messages with ${code ? "a softer" : "the original"} Code tint`, () => {
+    const tokens = { "--bg-bubble": "#ffffff", ...(code ? { "--bg-code": code } : {}) };
+    const before = themeColors(quotePalette, "dark", "accent");
+    const after = themeColors({ ...quotePalette, tokens }, "dark", "accent");
+    const ratio = (t: Record<string, string>) =>
+      contrastOf(t["--text-muted"]!, over(t["--bg-code"]!, t["--bg-bubble"]!));
+    expect(ratio(before)).toBeGreaterThanOrEqual(4.5);
+    expect(after["--bg-code"]).toBe(code ?? before["--bg-code"]);
+    expect(after["--text-muted"]).toBe("#909090");
+    expect(ratio(after)).toBeGreaterThanOrEqual(4.5);
+  });
+}
+
+it("#3438: every edited surface keeps text readable through each tint composed over it", () => {
+  const failures: string[] = [];
+  for (const mode of ["dark", "light"] as const)
+    for (const bubbles of ["accent", "neutral"] as const) {
+      for (const theme of [...THEMES, { name: "Quote", dark: quotePalette, light: quotePalette }]) {
+        for (const surface of [
+          "--bg",
+          "--bg-pane",
+          "--bg-rail",
+          "--bg-raised",
+          "--bg-bubble",
+          "--bg-inset",
+        ]) {
+          const color = mode === "dark" ? "#ffffff" : "#000000";
+          const t = themeColors({ ...theme[mode], tokens: { [surface]: color } }, mode, bubbles);
+          // Check the whole cross product so new uses of any of the tints are covered too.
+          for (const tint of [
+            "--bg-code",
+            "--bg-hover",
+            "--bg-selected",
+            "--accent-soft",
+            "--warn-soft",
+            "--danger-soft",
+            "--diff-add",
+            "--diff-del",
+          ]) {
+            const fill = over(t[tint]!, t[surface]!);
+            for (const ink of [
+              "--text",
+              "--text-muted",
+              "--text-faint",
+              "--accent",
+              "--accent-strong",
+              "--warn",
+              "--danger",
+            ]) {
+              const ratio = contrastOf(t[ink]!, fill);
+              if (ratio < 4.5)
+                failures.push(
+                  `${theme.name} ${mode} ${bubbles}: ${ink} on ${tint} over ${surface} (${fill}) reads ${ratio}`,
+                );
+            }
+          }
+        }
+      }
+    }
+  expect(failures.length, failures.slice(0, 8).join("\n")).toBe(0);
+});

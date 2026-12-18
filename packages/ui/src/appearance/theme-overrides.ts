@@ -69,6 +69,18 @@ const floors = {
   "--danger": 4.6,
 } as const;
 
+const tints = [
+  "--bg-code",
+  "--bg-hover",
+  "--bg-selected",
+  "--accent-soft",
+  "--warn-soft",
+  "--danger-soft",
+  "--diff-add",
+  "--diff-del",
+] as const;
+const inks = Object.keys(floors);
+
 export function themeColors(
   palette: ThemePalette,
   mode: Mode,
@@ -76,7 +88,7 @@ export function themeColors(
 ): Record<string, string> {
   const picks = palette.tokens;
   if (!picks) return themeTokens(palette, mode, bubbles);
-  // Let the painter propagate role changes through its own declared inputs, once.
+  // Let the painter propagate role changes through its own declared inputs.
   // A derived override is applied to the finished color, never to its ingredients.
   const pick = (key: TokenName, fallback: string, base = fallback) =>
     picks[key] ? over(picks[key], base) : fallback;
@@ -84,7 +96,6 @@ export function themeColors(
   const roles = {
     ...palette,
     canvas: background,
-    sidebar: pick("--bg-rail", palette.sidebar, background),
     text: pick("--text", palette.text, background),
     muted: pick("--text-muted", palette.muted, background),
     accent: pick("--accent", palette.accent, background),
@@ -93,9 +104,39 @@ export function themeColors(
     message:
       bubbles === "accent" ? pick("--bubble-user", palette.message, background) : palette.message,
   };
-  const result = themeTokens(roles, mode, bubbles);
   const dark = mode === "dark";
   const paper = dark ? "#050507" : "#ffffff";
+  // Keep existing tints, including a softer choice of the same color. A new
+  // tint is limited separately once the surfaces it can cover are final.
+  function retainedTint(colors: Record<string, string>, key: (typeof tints)[number]) {
+    const base = colors[key]!;
+    const chosen = picks?.[key];
+    if (!chosen) return base;
+    return chosen.slice(0, 7) === base.slice(0, 7) && opacity(chosen) <= opacity(base)
+      ? chosen
+      : undefined;
+  }
+  // The bare surface has extra contrast headroom. Text on one composited
+  // layer still needs 4.5:1, without moving the ink or that layer.
+  function throughTints(colors: Record<string, string>, surface: string) {
+    return tints.every((key) => {
+      const tint = retainedTint(colors, key);
+      if (!tint) return true;
+      const fill = over(tint, surface);
+      return inks.every((ink) => contrastOf(colors[ink]!, fill) >= 4.5);
+    });
+  }
+  let result = themeTokens(roles, mode, bubbles);
+  // Background supplies the other paints. A constrained background must
+  // still go through the painter so its dependents use the same canvas.
+  if (picks["--bg"] && !throughTints(result, result["--bg"]!)) {
+    const withCanvas = (canvas: string) => themeTokens({ ...roles, canvas }, mode, bubbles);
+    result = withCanvas(
+      safeSurface(result["--bg"]!, dark ? "#000000" : paper, (color) =>
+        throughTints(withCanvas(color), color),
+      ),
+    );
+  }
   const canvas = result["--bg"]!;
   const surfaces = ["--bg", "--bg-pane", "--bg-rail", "--bg-raised", "--bg-bubble", "--bg-inset"];
   const hardest = [
@@ -115,6 +156,7 @@ export function themeColors(
   const inBand = (surface: string, max = 0.105, min = 0.63) =>
     dark ? luminanceOf(surface) <= max : luminanceOf(surface) >= min;
   for (const [key, max, min] of [
+    ["--bg-rail", 0.06, 0.73],
     ["--bg-pane", 0.06, 0.73],
     ["--bg-raised", 0.083, 0.68],
     ["--bg-bubble", 0.084, 0.67],
@@ -124,7 +166,7 @@ export function themeColors(
       result[key] = safeSurface(
         over(picks[key], canvas),
         paper,
-        (color) => inBand(color, max, min) && readable(color),
+        (color) => inBand(color, max, min) && readable(color) && throughTints(result, color),
       );
   }
   // Only light buttons take the final Cards and menus color. Check their label
@@ -149,29 +191,23 @@ export function themeColors(
       );
     }
   }
-  // Tints composite over the actual surfaces, not over a button.
-  for (const key of [
-    "--bg-code",
-    "--bg-hover",
-    "--bg-selected",
-    "--accent-soft",
-    "--warn-soft",
-    "--danger-soft",
-    "--diff-add",
-    "--diff-del",
-  ] as const) {
+  // Where a file customizes both a tint and a button fill, keep the tint
+  // safe on that fill too. It must never change the general text colors.
+  const underTint = [...surfaces];
+  for (const key of ["--button-fill", "--button-fill-hover"] as const) {
+    if (picks[key]) underTint.push(key);
+  }
+  for (const key of tints) {
     const tint = picks[key];
     if (!tint) continue;
-    const original = result[key]!;
-    const softer = tint.slice(0, 7) === original.slice(0, 7) && opacity(tint) <= opacity(original);
-    result[key] = softer
-      ? tint
-      : safeTint(tint, (color) =>
-          surfaces.every((name) => {
-            const composite = over(color, result[name]!);
-            return inBand(composite) && readable(composite);
-          }),
-        );
+    result[key] =
+      retainedTint(result, key) ??
+      safeTint(tint, (color) =>
+        underTint.every((name) => {
+          const composite = over(color, result[name]!);
+          return inBand(composite) && readable(composite);
+        }),
+      );
   }
   for (const key of [
     "--bg-scrim",
