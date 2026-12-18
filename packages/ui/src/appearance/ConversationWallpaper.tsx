@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { appearanceStore, useAppearance } from "./store.ts";
 import type { Theme } from "./themes.ts";
 import { artStrength, ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
@@ -25,6 +25,9 @@ const stronger = (a: ArtContrast, b: ArtContrast) =>
 /** A moving wallpaper's file and the address it plays from, read once while it is shown. */
 type Clip = { id: string; file: Blob; url: string; video: boolean };
 
+/** How far a moving file's video had played when it left the page. */
+type Position = { src: string; time: number };
+
 /** What is on screen: the still frame and its step, and the moving file once its loop's is known. */
 type Shown = { url: string; step: ArtContrast; clip?: Clip };
 
@@ -34,6 +37,8 @@ function LocalPicture({ theme }: { theme: Theme }) {
   // (#3413).
   const [shown, setShown] = useState<Shown>();
   const clips = useRef(new Map<string, Clip>());
+  // Where the video was when it last left the page, for the next one to go on from.
+  const at = useRef<Position>(undefined);
   useEffect(() => {
     let current = true;
     if (theme.wallpaper) {
@@ -104,7 +109,7 @@ function LocalPicture({ theme }: { theme: Theme }) {
       style={{ "--picture-strength": artStrength(theme.look, shown.step) } as CSSProperties}
     >
       {video && framing === null ? (
-        <MovingVideo src={video} still={shown.url} playing={playing} />
+        <MovingVideo src={video} still={shown.url} playing={playing} at={at} />
       ) : (
         <img alt="" src={animated ?? shown.url} />
       )}
@@ -112,7 +117,7 @@ function LocalPicture({ theme }: { theme: Theme }) {
         picture={animated ?? shown.url}
         motion={
           video && framing === "full" ? (
-            <MovingVideo src={video} still={shown.url} playing={playing} />
+            <MovingVideo src={video} still={shown.url} playing={playing} at={at} />
           ) : null
         }
       />
@@ -134,8 +139,28 @@ async function readClip(id: string, clips: Map<string, Clip>): Promise<Clip> {
 }
 
 /** A muted, looping video that plays while `playing` and otherwise holds the frame it is on. */
-function MovingVideo({ src, still, playing }: { src: string; still: string; playing: boolean }) {
+function MovingVideo({
+  src,
+  still,
+  playing,
+  at,
+}: {
+  src: string;
+  still: string;
+  playing: boolean;
+  at: RefObject<Position | undefined>;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
+  // A video drawn again, as after a side framing, goes on from where the last one of the same
+  // file was, not from its start (#3413).
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    if (at.current?.src === src) video.currentTime = at.current.time;
+    return () => {
+      at.current = { src, time: video.currentTime };
+    };
+  }, [at, src]);
   useEffect(() => {
     const video = ref.current;
     if (!video) return;

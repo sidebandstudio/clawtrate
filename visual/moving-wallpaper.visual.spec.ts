@@ -529,6 +529,30 @@ test.describe("moving wallpaper behaviour", () => {
       });
     });
 
+  for (const rate of [6, 30])
+    test(`#3413: back in Full framing after a side one, the video goes on from where it was, not from its start, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const html = page.locator("html");
+      await install(page, "loop.webm");
+      await slowed(page, rate, () => plays(page));
+      // Held, so neither video can move on by itself: the new one's place is only what it was given.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await slowed(page, rate, () => held(page));
+      const was = (await video(page)).time;
+      expect(was).toBeGreaterThan(0);
+      await adjustScene(page, "Framing", "Left");
+      await expect(html).toHaveAttribute("data-scene-frame", "left");
+      await expect(wall(page).locator("video")).toHaveCount(0);
+      await adjustScene(page, "Framing", "Full");
+      await expect(html).toHaveAttribute("data-scene-frame", "full");
+      await slowed(page, rate, async () => {
+        await held(page);
+        expect((await video(page)).time).toBeGreaterThanOrEqual(was);
+      });
+    });
+
   test("#3353: a moving wallpaper is still there after a reload, and plays", async ({ page }) => {
     await install(page, "loop.webm");
     await page.reload();
