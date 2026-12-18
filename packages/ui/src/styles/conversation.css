@@ -2123,6 +2123,10 @@ button.reaction {
   min-height: 0;
   padding: 4px 16px 16px;
   overflow-y: auto;
+  /* The thread scrolls on its own: past its edges, the chat under it stays put. */
+  overscroll-behavior: contain;
+  /* As in the transcript, the place is held in code (useHoldPlace), not corrected twice. */
+  overflow-anchor: none;
 }
 
 .thread-msg {
