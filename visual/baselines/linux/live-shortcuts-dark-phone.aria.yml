@@ -127,6 +127,8 @@
   - definition: New bot
   - term: ⌘,
   - definition: Settings
+  - term: ⇧⌘E
+  - definition: Edit the theme in use
   - term: ⌘/
   - definition: Show these shortcuts
   - paragraph: On Windows and Linux, Ctrl stands for ⌘ and Alt for ⌥.

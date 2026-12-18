@@ -143,6 +143,7 @@ export {
   STILL_READING,
   checkBots,
   createBotResolver,
+  recheckFolder,
   type DirectRequest,
 } from "./bots/work.ts";
 export { trashFolder, type FolderGone, type TrashPlace } from "./bots/trash.ts";

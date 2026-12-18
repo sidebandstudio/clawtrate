@@ -28,6 +28,7 @@
   - switch "Extended theme"
   - text: Colors only
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:
@@ -81,38 +82,41 @@
     - radio "Small"
     - radio "Medium" [checked]
     - radio "Large"
-  - dialog "Add theme":
+  - status
+- dialog "Add theme":
+  - banner:
     - heading "Add theme" [level=2]
+    - paragraph: Your new theme · Light
+    - button "Minimize"
     - button "Close"
-    - group "Add theme using":
-      - button "Custom colors" [pressed]
-      - button "Import JSON"
-    - text: Theme name
-    - textbox "Theme name":
-      - /placeholder: My theme
-    - group "Appearance to edit":
-      - button "Light" [pressed]
-      - button "Dark"
-    - text: Background
-    - textbox "Background color": "#ffffff"
-    - code: "#ffffff"
-    - text: Sidebar
-    - textbox "Sidebar color": "#f6f6f5"
-    - code: "#f6f6f5"
-    - text: Accent
-    - textbox "Accent color": "#0a6e5c"
-    - code: "#0a6e5c"
-    - text: Your messages
-    - textbox "Your messages color": "#0a6e5c"
-    - code: "#0a6e5c"
-    - text: Text
-    - textbox "Text color": "#111213"
-    - code: "#111213"
-    - text: Secondary
-    - textbox "Secondary color": "#29ddbd"
-    - code: "#29ddbd"
-    - paragraph: Clawtrate adjusts contrast to keep text readable.
+  - text: Theme name
+  - textbox "Theme name":
+    - /placeholder: My theme
+  - group "Appearance to edit":
+    - button "Light" [pressed]
+    - button "Dark"
+  - text: Background
+  - textbox "Background color": "#ffffff"
+  - code: "#ffffff"
+  - text: Sidebar
+  - textbox "Sidebar color": "#f6f6f5"
+  - code: "#f6f6f5"
+  - text: Accent
+  - textbox "Accent color": "#0a6e5c"
+  - code: "#0a6e5c"
+  - text: Your messages
+  - textbox "Your messages color": "#0a6e5c"
+  - code: "#0a6e5c"
+  - text: Text
+  - textbox "Text color": "#111213"
+  - code: "#111213"
+  - text: Secondary
+  - textbox "Secondary color": "#29ddbd"
+  - code: "#29ddbd"
+  - contentinfo:
+    - paragraph:
+      - text: Text stays readable.
+      - button "About Text stays readable"
     - button "Cancel"
     - button "Save theme"
-  - status
 - status

@@ -333,8 +333,13 @@ test("the focused message box keeps its ring under Etched and Luminous edges", a
   await press(page, "Save copy");
   await escapeSettings(page);
   const box = chat(page).locator(".composer-box");
+  const input = chat(page).locator(".composer-input");
+  // Settings, opened with nothing focused, gives focus to the message field as it closes (#3249).
+  await expect(input).toBeFocused();
+  await expect(box).toHaveCSS("box-shadow", /0px 0px 0px 2px inset/);
+  await input.blur();
   await expect(box).toHaveCSS("box-shadow", /0px 2px 23px/);
-  await chat(page).locator(".composer-input").focus();
+  await input.focus();
   await expect(box).toHaveCSS("box-shadow", /0px 0px 0px 2px inset/);
 });
 
@@ -397,6 +402,21 @@ const summary = (list: Awaited<ReturnType<typeof moving>>) => ({
 /** Count in the frame without reading every keyframe while the CPU is slowed. */
 const animationCount = (frame: Locator) =>
   frame.evaluate((element) => element.getAnimations({ subtree: true }).length);
+
+/**
+ * The CPU slowed `rate` times while `step` runs, and back to full speed after: only the holds and
+ * moves a check proves are slowed, never a save, the scene's first draw, Settings or a navigation.
+ */
+async function slowed(page: Page, rate: number, step: () => Promise<void>) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+  try {
+    await step();
+  } finally {
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await cdp.detach();
+  }
+}
 
 test.describe("light and weather", () => {
   test("rain keeps its own quick period and follows both paces", async ({ page }) => {
@@ -485,49 +505,67 @@ test.describe("light and weather", () => {
     }) => {
       // Drawing the scene itself takes many seconds at 30x.
       if (rate === 30) test.slow();
+      const frame = chat(page).locator(".scene-frame");
+      /** The saved scene's pace, kept with the rest of what was saved, and on the page. */
+      const paced = async (motion: string, mark: string) => {
+        expect(JSON.parse((await saved(page))!)[0].layout).toMatchObject({
+          frame: "left",
+          effect: "snow",
+          aura: "lantern",
+          motion,
+        });
+        await expect(html(page)).toHaveAttribute("data-scene-motion", mark);
+      };
+      /** The two breaths' durations, read under the slowed CPU with the scene drawn and moving. */
+      const breaths = (list: Awaited<ReturnType<typeof moving>>) =>
+        list.filter((each) => each.name === "scene-breathe").map((each) => each.duration);
+      // The saves and Settings run at full speed; only the scene drawn and moving is slowed.
       await start(page);
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await saveScene(page, [
         ["Framing", "Left"],
         ["Atmosphere", "Snow"],
         ["Light", "Warm"],
       ]);
       await escapeSettings(page);
-      const frame = chat(page).locator(".scene-frame");
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      await expect(frame.locator(".scene-weather i")).toHaveCount(24);
-      const gentle = await moving(page);
-      expect(summary(gentle)).toEqual({
-        count: 26,
-        names: ["scene-breathe", "scene-fall"],
-        properties: ["opacity", "transform"],
+      await paced("slow", "slow");
+      await slowed(page, rate, async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        await expect(frame.locator(".scene-weather i")).toHaveCount(24);
+        const gentle = await moving(page);
+        expect(summary(gentle)).toEqual({
+          count: 26,
+          names: ["scene-breathe", "scene-fall"],
+          properties: ["opacity", "transform"],
+        });
+        // Gentle is an eight-second breath; each flake keeps its own pace around it.
+        expect(breaths(gentle)).toEqual([8000, 8000]);
+        const flakes = gentle
+          .filter((each) => each.name === "scene-fall")
+          .map((each) => each.duration);
+        expect(Math.min(...flakes)).toBe(8000);
+        expect(Math.max(...flakes)).toBe(14720);
       });
-      // Gentle is an eight-second breath; each flake keeps its own pace around it.
-      expect(
-        gentle.filter((each) => each.name === "scene-breathe").map((each) => each.duration),
-      ).toEqual([8000, 8000]);
-      const flakes = gentle
-        .filter((each) => each.name === "scene-fall")
-        .map((each) => each.duration);
-      expect(Math.min(...flakes)).toBe(8000);
-      expect(Math.max(...flakes)).toBe(14720);
 
       await appearance(page);
       await adjust(page).click();
       await saveScene(page, [["Motion", "Lively"]], "Save");
       await escapeSettings(page);
-      const lively = await moving(page);
-      expect(
-        lively.filter((each) => each.name === "scene-breathe").map((each) => each.duration),
-      ).toEqual([4000, 4000]);
+      await paced("lively", "lively");
+      await slowed(page, rate, async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(breaths(await moving(page))).toEqual([4000, 4000]);
+      });
+
       await appearance(page);
       await adjust(page).click();
       await saveScene(page, [["Motion", "Off"]], "Save");
       await escapeSettings(page);
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await animationCount(frame)).toBe(0);
-      await expect(frame.locator(".scene-left .scene-light")).toBeVisible();
+      await paced("still", "still");
+      await slowed(page, rate, async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(await animationCount(frame)).toBe(0);
+        await expect(frame.locator(".scene-left .scene-light")).toBeVisible();
+      });
     });
 
   for (const rate of [6, 30])
@@ -536,9 +574,8 @@ test.describe("light and weather", () => {
     }) => {
       // Drawing the scene itself takes many seconds at 30x.
       if (rate === 30) test.slow();
+      // The save and Settings run at full speed; only the holds and moves are slowed.
       await start(page);
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await saveScene(page, [
         ["Framing", "Right"],
         ["Atmosphere", "Embers"],
@@ -546,46 +583,35 @@ test.describe("light and weather", () => {
       ]);
       const frame = chat(page).locator(".scene-frame");
       // Settings covers the chat: nothing of the frame moves while it is out of view.
-      await expect(chat(page).locator(".scene-frame[data-moving]")).toHaveCount(0);
+      await slowed(page, rate, () =>
+        expect(chat(page).locator(".scene-frame[data-moving]")).toHaveCount(0),
+      );
       await escapeSettings(page);
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await animationCount(frame)).toBe(26);
+      await slowed(page, rate, async () => {
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(await animationCount(frame)).toBe(26);
 
-      await page.evaluate(() => {
-        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
-      await expect(frame).not.toHaveAttribute("data-moving");
-      expect(await animationCount(frame)).toBe(0);
-      await page.evaluate(() => {
-        Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await animationCount(frame)).toBe(26);
+        await page.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await expect(frame).not.toHaveAttribute("data-moving");
+        expect(await animationCount(frame)).toBe(0);
+        await page.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(await animationCount(frame)).toBe(26);
 
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-      expect(await animationCount(frame)).toBe(0);
-      await expect(frame.locator(".scene-right .scene-light")).toBeVisible();
-      await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
-      await expect(frame).toBeHidden();
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+        expect(await animationCount(frame)).toBe(0);
+        await expect(frame.locator(".scene-right .scene-light")).toBeVisible();
+        await page.emulateMedia({ reducedMotion: "no-preference", contrast: "more" });
+        await expect(frame).toBeHidden();
+      });
     });
-
-  /**
-   * The CPU slowed `rate` times while `step` runs, and back to full speed after: only the holds and
-   * moves a check proves are slowed, never the scene's first draw, Settings or a navigation.
-   */
-  const slowed = async (page: Page, rate: number, step: () => Promise<void>) => {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-    try {
-      await step();
-    } finally {
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-      await cdp.detach();
-    }
-  };
 
   // Read the flag and animations together. A paused flake still counts in the total.
   const snowState = (frame: Locator) =>
@@ -680,9 +706,14 @@ test.describe("the message box glow", () => {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       const input = chat(page).locator(".composer-input");
-      const glow = () =>
-        page.evaluate(() =>
-          document.getAnimations().flatMap((animation) => {
+      /**
+       * The message box's glow animations, as the page has them now; with `focus`, the field is
+       * focused in the same step, so no round trip sits between the focus and the sample.
+       */
+      const glow = (focus = false) =>
+        input.evaluate((field, focus) => {
+          if (focus) (field as HTMLElement).focus();
+          return document.getAnimations().flatMap((animation) => {
             const effect = animation.effect as KeyframeEffect | null;
             if (effect?.pseudoElement !== "::after") return [];
             if (!effect.target?.classList.contains("composer-box")) return [];
@@ -694,10 +725,14 @@ test.describe("the message box glow", () => {
                 frames: effect.getKeyframes().map((frame) => Object.keys(frame).sort()),
               },
             ];
-          }),
-        );
-      await input.focus();
-      expect(await glow()).toEqual([
+          });
+        }, focus);
+      // Leaving Settings already gave the field focus (#3249), and its glow has faded in: start
+      // from a blurred field with no glow moving.
+      await expect(input).toBeFocused();
+      await input.blur();
+      await finishGlow(page);
+      expect(await glow(true)).toEqual([
         {
           property: "opacity",
           duration: 400,

@@ -1,6 +1,7 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
+import { CALL_DECIDERS } from "./calls/record.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
@@ -81,6 +82,7 @@ export const DECIDERS: Record<string, Decider> = {
   ...TOOL_DECIDERS,
   ...PUT_DECIDERS,
   ...CHECKIN_DECIDERS,
+  ...CALL_DECIDERS,
   ...subscriptionDeciders(),
   ...SETTINGS_DECIDERS,
 };
