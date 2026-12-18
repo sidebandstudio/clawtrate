@@ -45,7 +45,7 @@ import {
   placedParts,
   type ChatDocumentGroup,
 } from "./work/sent-in-chat.ts";
-import { isPdfName, SentPdfCover } from "./work/Thumb.tsx";
+import { coverFormat, SentCover } from "./work/Thumb.tsx";
 import "./work/sent-in-chat.css";
 
 export type Phase =
@@ -298,7 +298,8 @@ function BotDocument({
   }, [files, rowId, taskKey]);
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const first = files[0]!;
-  const pdf = files.find((file) => isPdfName(file.name));
+  // One cover: from its PDF, else its Word file.
+  const from = coverFormat(files);
   const icon = <SentIcon file={first} />;
   const show = (file: ChatFile) => open?.({ taskKey, file, sentAt, shown, rowId });
   return (
@@ -316,8 +317,8 @@ function BotDocument({
         aria-label={`Preview ${name}`}
         onClick={() => show(first)}
       >
-        {pdf ? (
-          <SentPdfCover bridge={bridge} taskKey={taskKey} file={pdf} fallback={icon} />
+        {from ? (
+          <SentCover bridge={bridge} taskKey={taskKey} file={from} fallback={icon} />
         ) : (
           <span className="file-cover">{icon}</span>
         )}

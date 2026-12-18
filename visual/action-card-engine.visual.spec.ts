@@ -291,16 +291,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(page.getByTestId("needs-you")).toHaveCount(0);
         await settle(page);
         await expect(page).toHaveScreenshot(`mac-${computer}-dark-${size.name}.png`);
-        await card.getByRole("button").first().press("Enter");
-        await expect
-          .poll(() =>
-            page.evaluate(() =>
-              (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
-                .filter((command) => command.type === "resolveApproval")
-                .at(-1),
-            ),
-          )
-          .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+        // Answering the local request also settles it for paired devices.
+        // Check every pending state before sending the answer.
         await pairedMac(page);
         await expect(card.getByRole("heading")).toHaveText(
           consent ? "Otto wants to use Studio Mac" : prompt,
@@ -313,12 +305,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             card.getByText("Use Screen Sharing if you’re away from Studio Mac."),
           ).toBeVisible();
         await picture(card, `mac-paired-${computer}-dark-${size.name}.png`);
-        await pairedMac(page, "manager", "A".repeat(100));
+        const longName = "A".repeat(100);
+        await pairedMac(page, "manager", longName);
+        await expect(card.getByRole(consent ? "heading" : "button")).toContainText(longName);
         await expect
           .poll(() => card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
           .toBe(true);
         await pairedMac(page, "read");
         await expect(card.getByRole("button")).toHaveCount(0);
+        await expect(card).toBeVisible();
         await page.evaluate(() => {
           const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
           fixture.setState((state) => ({
@@ -332,6 +327,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             },
           }));
         });
+        await card.getByRole("button").first().press("Enter");
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+                .filter((command) => command.type === "resolveApproval")
+                .at(-1),
+            ),
+          )
+          .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+        await expect(card).toHaveCount(0);
       }
     });
 
