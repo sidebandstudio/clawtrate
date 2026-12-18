@@ -33,9 +33,8 @@ const text = (command: Command, key: string): string | undefined => {
  * running when it opens again. A reply spoken on a call that ended meanwhile is cut once it is
  * whole, as when a whole message comes (`finishedCut`): each `turn.ended` among `events` is followed
  * by the `call.incomplete` it makes, once a call, with the text this same decision gave the reply.
- * A turn no call's words reached (`turnCall`) has no reply spoken on one: its end reads nothing.
  */
-export function withEndedCuts(state: StateView, events: readonly NewEvent[]): NewEvent[] {
+function withEndedCuts(state: StateView, events: readonly NewEvent[]): NewEvent[] {
   const texts = new Map<string, string>();
   const cut = new Set<string>();
   const out: NewEvent[] = [];
@@ -47,9 +46,9 @@ export function withEndedCuts(state: StateView, events: readonly NewEvent[]): Ne
     if (event.kind === "call.incomplete") cut.add(String(payload.callId));
     if (event.kind !== "turn.ended" || event.taskId === undefined) continue;
     const turnId = payload.turnId;
-    // A reply is the call's only when its turn's words came from one when it began (`turn.message`),
-    // and those words stay the turn's: a turn with none has nothing to cut.
-    if (typeof turnId !== "string" || state.turnCall(turnId) === undefined) continue;
+    // A spoken steer may since have been queued as its own turn. The reply keeps the call
+    // it had on its first piece even when the steer no longer belongs to this turn.
+    if (typeof turnId !== "string" || !state.hasStreamingCallReply(event.taskId, turnId)) continue;
     for (const message of state.messages(event.taskId)) {
       const callId = message.call?.id;
       if (message.turnId !== turnId || message.role !== "bot" || callId === undefined) continue;

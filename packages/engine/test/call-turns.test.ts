@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { ScriptedAgent, type NameTaskInput, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { HEARD_PART, NO_CALL, NOT_SPOKEN } from "../src/calls/record.ts";
-import { withEndedCuts } from "../src/commands.ts";
+import { DECIDERS } from "../src/commands.ts";
 import {
   createNamer,
   createTurnRunner,
@@ -16,7 +16,6 @@ import {
   type EngineRecord,
 } from "../src/index.ts";
 import { SPOKEN_NOTE } from "../src/situation.ts";
-import type { NewEvent, StateView } from "../src/types.ts";
 import { callSubjectFloor, MAX_CALL_SUBJECT_CHARS } from "../src/wire/frames.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
@@ -546,22 +545,6 @@ describe("#3340: a reply made whole by its turn's end, after its call ended", ()
 });
 
 describe("#3340: a turn's end, and the replies spoken on a call", () => {
-  /** `state`, counting what is asked of it: the task's messages, and a turn's call. */
-  function counting(state: StateView) {
-    const asked = { messages: 0, turnCall: 0 };
-    const spy = new Proxy(state, {
-      get(target, key, receiver) {
-        const value: unknown = Reflect.get(target, key, receiver);
-        if ((key !== "messages" && key !== "turnCall") || typeof value !== "function") return value;
-        return (...args: unknown[]) => {
-          asked[key] += 1;
-          return (value as (...given: unknown[]) => unknown).apply(target, args);
-        };
-      },
-    });
-    return { spy, asked };
-  }
-
   /** A typed turn that can steer, begun and handed to the agent. */
   function typedTurn(record: EngineRecord, taskId: string) {
     const typed = run(record, "message.send", { taskId, text: "Write the report" });
@@ -601,6 +584,34 @@ describe("#3340: a turn's end, and the replies spoken on a call", () => {
     });
   });
 
+  it("#3340: keeps a cut reply when the spoken steer gets its own turn after the reply starts", () => {
+    const record = testRecord(recordPath(), { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    const turnId = typedTurn(record, taskId);
+    const callId = startCall(record, taskId);
+    const steer = run(record, "message.send", { taskId, text: "Short", call: { id: callId } })
+      .events[0]?.payload;
+    expect(steer).toMatchObject({ status: "steered", turnId });
+    const messageId = String(steer?.messageId);
+    run(record, "message.hand", { messageId });
+    run(record, "turn.message", { turnId, messageId: "on-call", text: "Short it is." });
+    expect(record.snapshot(taskId).messages.find((m) => m.id === "on-call")?.call?.id).toBe(callId);
+    // While the program was deciding whether to take the steer, the reply began on the call.
+    // The program declined the steer, so the runner queued it separately.
+    expect(run(record, "message.requeue", { messageId }).events[0]?.kind).toBe("turn.queued");
+    expect(record.view((state) => state.turnCall(turnId))).toBeUndefined();
+    run(record, "call.heard", { callId, messageId: "on-call", upTo: 5 });
+    run(record, "call.end", { callId });
+    const ended = run(record, "turn.end", { turnId, status: "finished" }).events;
+    expect(record.snapshot(taskId).messages.find((m) => m.id === "on-call")).toMatchObject({
+      call: { id: callId },
+      status: "whole",
+      heardUpTo: 5,
+    });
+    expect(ended.filter((e) => e.kind === "call.incomplete")).toHaveLength(1);
+    expect(record.snapshot(taskId).calls[0]?.incomplete).toBe(true);
+  });
+
   it("#3340: ends a plain typed turn with no call work at all", () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     const taskId = taskIdOf(createTask(record));
@@ -616,41 +627,42 @@ describe("#3340: a turn's end, and the replies spoken on a call", () => {
     expect(record.snapshot(taskId).calls[0]).toMatchObject({ ended: null, incomplete: false });
   });
 
-  it("#3340: reads none of the task's messages at the end of a turn no call reached, and reads them for one a call did", () => {
+  it("#3340: reads the task history at turn end only for a streaming call reply", () => {
     const record = testRecord(recordPath(), { newId: randomUUID });
     const taskId = taskIdOf(createTask(record));
+    // Ask the actual decider before the end makes the reply whole.
+    const historyReads = (turnId: string) =>
+      record.view((state) => {
+        let reads = 0;
+        const decision = DECIDERS["turn.end"]!(
+          {
+            ...state,
+            messages(id) {
+              reads += 1;
+              return state.messages(id);
+            },
+          },
+          { id: randomUUID(), kind: "turn.end", payload: { turnId, status: "finished" }, at: 5000 },
+          randomUUID,
+        );
+        expect(decision).toMatchObject({ events: [{ kind: "turn.ended" }] });
+        return reads;
+      });
     const typed = typedTurn(record, taskId);
     run(record, "turn.message", { turnId: typed, messageId: "reply-typed", text: "Writing" });
-    // The events as the decision made them, before they were stored.
-    const made = (result: ReturnType<typeof run>): NewEvent[] =>
-      result.events.map(({ kind, taskId: task, payload }) => ({
-        kind,
-        ...(task === null ? {} : { taskId: task }),
-        payload,
-      }));
-    const typedEnd = made(run(record, "turn.end", { turnId: typed, status: "finished" }));
+    expect(historyReads(typed)).toBe(0);
     const callId = startCall(record, taskId);
+    expect(historyReads(typed)).toBe(0);
+    run(record, "turn.end", { turnId: typed, status: "finished" });
     const sent = run(record, "message.send", { taskId, text: "Hello", call: { id: callId } });
     const spoken = String(
       sent.events.find((each) => each.kind === "message.sent")?.payload.startsTurn,
     );
     run(record, "turn.begin", { turnId: spoken });
-    run(record, "turn.message", { turnId: spoken, messageId: "reply-spoken", text: "Hi" });
-    const spokenEnd = made(run(record, "turn.end", { turnId: spoken, status: "finished" }));
-
-    const plain = record.view((state) => {
-      const { spy, asked } = counting(state);
-      const out = withEndedCuts(spy, typedEnd);
-      return { out, asked };
-    });
-    expect(plain.asked).toEqual({ messages: 0, turnCall: 1 });
-    expect(plain.out).toEqual(typedEnd);
-
-    const said = record.view((state) => {
-      const { spy, asked } = counting(state);
-      withEndedCuts(spy, spokenEnd);
-      return asked;
-    });
-    expect(said).toEqual({ messages: 1, turnCall: 1 });
+    const reply = { turnId: spoken, messageId: "reply-spoken", text: "Hi" };
+    run(record, "turn.message", reply);
+    expect(historyReads(spoken)).toBe(1);
+    run(record, "turn.message", { ...reply, whole: true });
+    expect(historyReads(spoken)).toBe(0);
   });
 });
