@@ -206,8 +206,8 @@ type Style = {
   /** Its paragraph and run settings, read when a paragraph or run in it is. */
   pPr: XmlNode | undefined;
   rPr: XmlNode | undefined;
-  /** A table style's table settings: its borders. */
-  tblPr: XmlNode | undefined;
+  /** A table style's own borders, read once with the styles; its base's are merged per table. */
+  borders: TableBorders;
 };
 type Level = { format: string; text: string; start: number; indent?: ListIndent };
 
@@ -768,11 +768,12 @@ class Builder {
     this.previous = null;
     try {
       const table = this.rows(node, depth);
-      // Its borders: its style's, base first, then its own, where any gives one.
+      // Its borders: its style's, base first, then its own, where any gives one. Each style's own
+      // were read once, with the styles.
       const tblPr = child(node, "w:tblPr");
       const borders: TableBorders = {};
       for (const style of this.style(child(tblPr, "w:tblStyle")?.attrs["w:val"]).reverse())
-        setBorders(borders, child(style.tblPr, "w:tblBorders"));
+        Object.assign(borders, style.borders);
       setBorders(borders, child(tblPr, "w:tblBorders"));
       return Object.keys(borders).length ? { ...table, borders } : table;
     } finally {
@@ -1453,10 +1454,12 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     const numPr = child(pPr, "w:numPr");
     const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
     const pageBefore = child(pPr, "w:pageBreakBefore");
+    const borders: TableBorders = {};
+    setBorders(borders, child(child(style, "w:tblPr"), "w:tblBorders"));
     styles.set(style.attrs["w:styleId"] ?? "", {
       pPr,
       rPr: child(style, "w:rPr"),
-      tblPr: child(style, "w:tblPr"),
+      borders,
       pageBefore: pageBefore ? isOn(pageBefore) : null,
       name: child(style, "w:name")?.attrs["w:val"] ?? "",
       basedOn: child(style, "w:basedOn")?.attrs["w:val"] ?? null,

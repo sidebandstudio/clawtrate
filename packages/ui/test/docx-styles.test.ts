@@ -235,6 +235,31 @@ describe("#3343: table borders", () => {
     expect(styles[2]).toContain("border-top:max(1px, calc(2 * var(--docx-pt))) solid");
   });
 
+  /** The line two cells' sides draw where they meet, as collapsed borders decide it. */
+  const meeting = (style: string, upperSide: string, other: string, lowerSide: string) => {
+    const side = (css: string, name: string) =>
+      new RegExp(`border-${name}:([^;]+)`).exec(css)?.[1] ?? "none";
+    const [a, b] = [side(style, upperSide), side(other, lowerSide)];
+    if (a === "hidden" || b === "hidden") return "none";
+    return a === "none" ? b : a;
+  };
+
+  it("#3343: decides the line between rows per segment where cells span the grid differently", async () => {
+    // [2, 1] over [1, 2]: only the top right cell clears its bottom, only the bottom left its top.
+    const [wide, right, left, wideBelow] = await cellStyles(
+      cell("", 2) + cell('<w:bottom w:val="nil"/>'),
+      cell('<w:top w:val="nil"/>') + cell("", 2),
+    );
+    // Left: cleared by the bottom left cell's top.
+    expect(meeting(wide!, "bottom", left!, "top")).toBe("none");
+    // Middle: neither cell that meets there cleared it, so the table line stays.
+    expect(meeting(wide!, "bottom", wideBelow!, "top")).toBe(
+      "max(1px, calc(2 * var(--docx-pt))) solid var(--text)",
+    );
+    // Right: cleared by the top right cell's bottom.
+    expect(meeting(right!, "bottom", wideBelow!, "top")).toBe("none");
+  });
+
   it("#3343: draws a table's borders where its file gives them, and none where it gives none", async () => {
     const html = renderToStaticMarkup(
       createElement(DocxView, { doc: await readDocx(borderedTablesDocx()) }),
