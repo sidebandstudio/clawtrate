@@ -1458,11 +1458,10 @@ describe("the iOS app", () => {
         still,
         see({ text: lit(name) }),
         see({ id: "routine-active" }),
-        see({ id: "routine-run-now", text: "Run now" }),
-        see("Schedule"),
-        see("Every hour"),
-        see("Next run"),
-        see("Your time"),
+        see({ text: "Run now" }),
+        // A labelled row reads as one: its label, then its value.
+        see("Schedule, Every hour"),
+        see("Next run, .+, Your time"),
         scrollTo({ text: lit(instruction) }, "DOWN"),
         scrollTo({ text: "Run history" }, "DOWN"),
         waitFor(lit("No runs yet.")),
@@ -1603,9 +1602,10 @@ describe("the iOS app", () => {
           tap({ id: "routine-editor-save" }),
           waitGone({ id: "routine-editor" }, 30_000),
           waitFor({ text: lit(initialName) }, 60_000),
-          see({ id: "routine-edit", text: "Edit" }),
-          see({ id: "routine-delete", text: "Delete" }),
-          see("Every 15 minutes"),
+          // The navigation bar holds Run now and a menu of Edit and Delete; folded, at the side.
+          see({ text: "Run now" }),
+          see({ text: "More" }),
+          see("Schedule, Every 15 minutes"),
           scrollTo({ text: lit(instruction) }, "DOWN"),
           still,
         ]);
@@ -1627,8 +1627,8 @@ describe("the iOS app", () => {
         });
 
         await steps("engine-routine-edit", [
-          scrollTo({ id: "routine-edit" }, "UP"),
-          tap({ id: "routine-edit" }),
+          tap({ text: "More" }),
+          tap("Edit"),
           waitFor({ id: "routine-editor" }, 30_000),
           see({ id: "routine-editor-title", text: "Edit routine" }),
           see({ id: "routine-name", text: lit(initialName) }),
@@ -1666,8 +1666,8 @@ describe("the iOS app", () => {
 
         // Delete the routine with confirmation.
         await steps("engine-routine-delete-sheet", [
-          scrollTo({ id: "routine-delete" }, "UP"),
-          tap({ id: "routine-delete" }),
+          tap({ text: "More" }),
+          tap("Delete"),
           waitFor({ id: "routine-delete-sheet" }, 30_000),
           see({ id: "routine-delete-title", text: lit(`Delete ${editedName}?`) }),
           see({
@@ -1741,8 +1741,8 @@ describe("the iOS app", () => {
           tap({ text: "Routines" }),
           waitFor(routineRow, 60_000),
           tap(routineRow),
-          waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
-          tap({ id: "routine-run-now", text: "Run now" }),
+          waitFor({ text: "Run now" }, 60_000),
+          tap({ text: "Run now" }),
         ]);
         const done = await until(
           "the engine's record of the routine's run",
@@ -1944,7 +1944,7 @@ describe("the iOS app", () => {
       });
       await engineCommand(url, credential, "checkin.disable", { checkInId: id });
       const row = { id: `routine-${lit(id)}`, text: `${lit(name)}, Paused, .+` };
-      const run = { id: "routine-run-now", text: "Run once now", enabled: true };
+      const run = { text: "Run once now", enabled: true };
       launch({ fresh: true, engine: true });
       await steps("engine-routine-paused", [
         waitFor({ id: "home" }, 120_000),
@@ -2010,9 +2010,7 @@ describe("the iOS app", () => {
       }
       await steps("engine-routine-still-paused", [scrollTo(run, "UP")]);
       await engineCommand(url, credential, "checkin.enable", { checkInId: id });
-      await steps("engine-routine-now-active", [
-        waitFor({ id: "routine-run-now", text: "Run now" }, 60_000),
-      ]);
+      await steps("engine-routine-now-active", [waitFor({ text: "Run now" }, 60_000)]);
     },
   );
 

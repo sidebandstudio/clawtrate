@@ -14,7 +14,18 @@ export type NavBarScreenValue = {
 
 export const NavBarScreen = createContext<NavBarScreenValue | null>(null);
 
-export type NavBarItem = { id: string; label: string; symbol: string; onPress: () => void };
+type NavBarAction = {
+  id: string;
+  label: string;
+  symbol: string;
+  onPress: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
+};
+
+export type NavBarItem =
+  | NavBarAction
+  | { id: string; label: string; symbol: string; menu: NavBarAction[] };
 
 export function useNavBar(): boolean {
   return useContext(NavBarScreen) !== null;
@@ -36,7 +47,14 @@ export function NavBar({
   const latest = useRef({ items, inner });
   latest.current = { items, inner };
   const back = inner?.back;
-  const words = JSON.stringify(items.map(({ id, label, symbol }) => [id, label, symbol]));
+  // A press reads the page as it is now, not as it was when the bar was drawn.
+  const press = (id: string) => () =>
+    latest.current.items
+      .flatMap((item) => ("menu" in item ? item.menu : [item]))
+      .find((action) => action.id === id)
+      ?.onPress();
+  // Presses are left out: only what the bar shows redraws it.
+  const words = JSON.stringify(items);
   useLayoutEffect(() => {
     if (!screen) return;
     const shown = latest.current.items;
@@ -48,14 +66,33 @@ export function NavBar({
       // Blank, the system's Back shows the title of the page beneath.
       headerBackTitle: back ?? "",
       unstable_headerRightItems: () =>
-        shown.map(({ id, label, symbol }) => ({
-          type: "button",
-          label,
-          icon: { type: "sfSymbol", name: symbol as never },
-          identifier: id,
-          // The press reads the page as it is now: only the words redraw the bar.
-          onPress: () => latest.current.items.find((item) => item.id === id)?.onPress(),
-        })),
+        shown.map((item) =>
+          "menu" in item
+            ? {
+                type: "menu",
+                label: item.label,
+                icon: icon(item.symbol),
+                identifier: item.id,
+                menu: {
+                  items: item.menu.map((action) => ({
+                    type: "action",
+                    label: action.label,
+                    icon: icon(action.symbol),
+                    disabled: !!action.disabled,
+                    destructive: !!action.destructive,
+                    onPress: press(action.id),
+                  })),
+                },
+              }
+            : {
+                type: "button",
+                label: item.label,
+                icon: icon(item.symbol),
+                identifier: item.id,
+                disabled: !!item.disabled,
+                onPress: press(item.id),
+              },
+        ),
     });
   }, [screen, title, large, back, words]);
   const held = back !== undefined;
@@ -66,3 +103,5 @@ export function NavBar({
   }, [screen, held]);
   return null;
 }
+
+const icon = (symbol: string) => ({ type: "sfSymbol" as const, name: symbol as never });

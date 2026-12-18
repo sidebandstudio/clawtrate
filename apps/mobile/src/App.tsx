@@ -755,12 +755,14 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   const splitChat = split && show.chat === "task";
   const hidden =
     ((splitChat && !!shownTask) || (inRoutines && show.chat === "routines")) && listHidden;
-  // While the list owns the vertical bar, the chat pane's screens leave it alone.
+  // While the list owns the vertical bar, the chat pane's screens leave it alone. A routine's
+  // page holds it for its own actions.
   const listBarActive =
     split &&
     (!beside || !left.length) &&
     !settingsOpen &&
     show.chat !== "task" &&
+    !(inRoutines && show.chat === "routines") &&
     !(shown.name === "profile" && shown.page === "files");
   const profileUsesRail = verticalBar && listBarActive;
   const openBeside =
@@ -1228,11 +1230,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   };
   const screens = (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
-      {inRoutines && !settingsInline && (
-        <VerticalBar
-          actions={show.chat === "routines" ? [barListToggle({ hidden, toggle: toggleList })] : []}
-        />
-      )}
+      {inRoutines && !settingsInline && show.chat !== "routines" && <VerticalBar actions={[]} />}
       {listPane}
       {/* The navigator keeps its place in either posture, so its screens stay mounted. */}
       {split && stackName === "search" && (
@@ -1513,6 +1511,9 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                           onBack={() => navigation.goBack()}
                           {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
                           covered={!focused}
+                          {...(inRoutines && place.botId === null
+                            ? { barActions: [barListToggle({ hidden, toggle: toggleList })] }
+                            : {})}
                           onRoutine={(id, botId) =>
                             push({ ...place, id, ...(botId ? { botId } : {}) })
                           }

@@ -127,6 +127,8 @@ export function useReadPlace<V extends string | null>(
     const body = read ? bodyRef.current : null;
     const scroller = body && scrollerOf(body);
     if (!body || !scroller) return;
+    /** Where `settle` last scrolled to: the scroll it makes there is the pane's, not the person's. */
+    let settled = -1;
     /** Back to the place: the kept top, or the file's start once its content changed. */
     const settle = () => {
       if (!drawn(body)) return;
@@ -134,10 +136,15 @@ export function useReadPlace<V extends string | null>(
         restart.current = false;
         toStart(scroller);
       } else if (top.current) scrollToTop(body, scroller, top.current);
+      settled = scroller.scrollTop;
     };
     settle();
     let frame = 0;
     const onScroll = () => {
+      // Measured, settle's own scroll would hold back the next resize's settle, and a pane that
+      // goes on changing size (opening, closing) would keep the block its new layout put at the top.
+      if (scroller.scrollTop === settled) return;
+      settled = -1;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         frame = 0;
