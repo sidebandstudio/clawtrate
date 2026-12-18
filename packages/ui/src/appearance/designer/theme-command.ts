@@ -121,6 +121,7 @@ export function useThemeCommand() {
       const reply = localThemeReply(words, appearanceStore(), session);
       if (reply !== undefined) {
         begin()?.(reply);
+        if (reply.failed) return { failure: reply.reply, inChat: !!place };
         return { answered: true };
       }
       const askable = askableOf(accounts, listed);
@@ -141,6 +142,14 @@ export function useThemeCommand() {
       // Always a new theme: refining happens in Appearance.
       const finish = begin();
       const end = await session.ask(designerHost, choice, { words, fresh: true, fromChat: true });
+      if ("saved" in end && end.note) {
+        finish?.({
+          reply: end.note,
+          saved: true,
+          undo: savedUndo(appearanceStore(), session, end.turn, end.saved),
+        });
+        return { answered: true };
+      }
       if ("kept" in end) {
         const { name } = end.kept;
         finish?.({
