@@ -241,9 +241,13 @@ export const openBotTasks = (botId: string): Step[] => [
   ...chatTasks(),
 ];
 
+/** The system navigation bar's Back on a pushed page, titled with the page beneath. */
+export const navBack = (title?: string): Step =>
+  tap({ id: "BackButton", ...(title === undefined ? {} : { text: title }) });
+
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [
-  tap({ id: "back" }),
+  navBack(),
   waitFor({ id: "chat-more" }),
   tap({ id: "back", text: "Back to bots" }),
 ];

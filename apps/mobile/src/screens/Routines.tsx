@@ -42,6 +42,7 @@ import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { Button, EmptyPane, Name, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
 import {
@@ -99,7 +100,8 @@ export function Routines({
   covered?: boolean;
 }) {
   const { c } = useTheme();
-  const foldedBar = useFoldedVerticalBar(!covered);
+  const navBar = useNavBar();
+  const foldedBar = useFoldedVerticalBar(!covered && !navBar);
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
   const { connection, routines } = state;
   const scoped = bot !== null && routines.omitted > 0;
@@ -197,24 +199,37 @@ export function Routines({
     listBackLabel ?? (bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
   const page = (id: string | null, content: ReactNode) => (
     <ScreenFrame
+      top={!navBar}
       rail={foldedBar || !!pane}
       pane={pane ?? (backSwipe?.left ? "detail" : undefined)}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"
     >
+      {navBar && (
+        <NavBar
+          title={title}
+          large={id === null}
+          items={
+            id === null && canCreate
+              ? [{ id: "new-routine", label: "New routine", symbol: "plus", onPress: openNew }]
+              : []
+          }
+        />
+      )}
       <ClockRow
         style={{
           flexDirection: "row",
           alignItems: "center",
           gap: S["space-3"],
           padding: S["space-4"],
+          ...(navBar && { paddingTop: 0 }),
         }}
       >
-        {!foldedBar && pane !== "list" && (
+        {!foldedBar && !navBar && pane !== "list" && (
           <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
-          {id === null ? (
+          {navBar ? null : id === null ? (
             <PageTitle size={TOUCH.bodyText} weight="medium" testID="routines-title">
               Routines
             </PageTitle>
@@ -235,7 +250,7 @@ export function Routines({
             )}
           </Name>
         </View>
-        {!foldedBar && id === null && canCreate && (
+        {!foldedBar && !navBar && id === null && canCreate && (
           <RoundButton label="New routine" testID="new-routine" onPress={openNew}>
             <PlusIcon color={c.text} />
           </RoundButton>
