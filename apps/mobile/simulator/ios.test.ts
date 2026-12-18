@@ -1593,8 +1593,13 @@ describe("the iOS app", () => {
           tap({ id: "routine-editor-save" }),
           waitGone({ id: "routine-editor" }, 30_000),
           waitFor({ id: "routines-title", text: lit(initialName) }, 60_000),
-          see({ id: "routine-edit", text: "Edit" }),
-          see({ id: "routine-delete", text: "Delete" }),
+          // The folded Duo's vertical bar holds Edit and Delete; an iPhone's header menu does.
+          ...(duo
+            ? [
+                see({ id: "routine-edit", text: "Edit" }),
+                see({ id: "routine-delete", text: "Delete" }),
+              ]
+            : [see({ id: "routine-more" })]),
           see("Every 15 minutes"),
           scrollTo({ text: lit(instruction) }, "DOWN"),
           still,
@@ -1617,8 +1622,7 @@ describe("the iOS app", () => {
         });
 
         await steps("engine-routine-edit", [
-          scrollTo({ id: "routine-edit" }, "UP"),
-          tap({ id: "routine-edit" }),
+          ...(duo ? [tap({ id: "routine-edit" })] : [tap({ id: "routine-more" }), tap("Edit")]),
           waitFor({ id: "routine-editor" }, 30_000),
           see({ id: "routine-editor-title", text: "Edit routine" }),
           see({ id: "routine-name", text: lit(initialName) }),
@@ -1656,8 +1660,7 @@ describe("the iOS app", () => {
 
         // Delete the routine with confirmation.
         await steps("engine-routine-delete-sheet", [
-          scrollTo({ id: "routine-delete" }, "UP"),
-          tap({ id: "routine-delete" }),
+          ...(duo ? [tap({ id: "routine-delete" })] : [tap({ id: "routine-more" }), tap("Delete")]),
           waitFor({ id: "routine-delete-sheet" }, 30_000),
           see({ id: "routine-delete-title", text: lit(`Delete ${editedName}?`) }),
           see({
