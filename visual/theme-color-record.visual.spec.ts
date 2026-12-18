@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES, THEMES } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 /** The table, the record, the resolver and its DOM adapter, as one script for the page. */
 const SOURCE = ["paint-tokens.ts", "inspect/record.ts", "inspect/resolve.ts", "inspect/elements.ts"]
@@ -72,6 +73,22 @@ const usesOf = (part: Locator, token: string) =>
       block: { x, y, width, height },
     };
   }, token);
+
+/** For each of the parts, its ring box if it is a use of `token`, else null. */
+const usesAmong = (parts: Locator, token: string) =>
+  parts.evaluateAll((all, token) => {
+    const { record, elements, usesOf } = (window as unknown as { colorRecord: ColorRecord })
+      .colorRecord;
+    const uses = usesOf(record, elements, token);
+    return all.map((element) => uses.find((use) => use.element === element)?.box ?? null);
+  }, token);
+
+/** The part's box as the page lays it out. */
+const boxOf = (part: Locator) =>
+  part.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x, y, width, height };
+  });
 
 /** Whether the part is wholly inside the window. */
 async function inView(page: Page, part: Locator) {
@@ -145,3 +162,122 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   }
 }
+
+// The DOM adapter on a page of its own: what a pseudo-element and a field draw, state by state.
+test.describe("the color record's reading of the page", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("#3362: counts a tab's underline only while it is painted: not at no opacity, nor hidden", async ({
+    page,
+  }) => {
+    await page.setContent(`<style>
+      :root { --text: #f4f4f5; --text-faint: #8a8a90; }
+      button { position: relative; height: 40px; border: 0; background: none; color: var(--text-faint); }
+      button::after {
+        content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+        background: var(--text); opacity: 0;
+      }
+      button[aria-pressed="true"]::after { opacity: 1; }
+      button.hidden::after { opacity: 1; visibility: hidden; }
+    </style>
+    <button aria-pressed="true">Schedule</button><button aria-pressed="false">History</button>
+    <button aria-pressed="false" class="hidden">Calendar</button>`);
+    await withRecord(page);
+    const tabs = page.locator("button");
+    const pressed = async () => (await usesAmong(tabs, "--text")).map((box) => box !== null);
+    expect(await pressed()).toEqual([true, false, false]);
+    await tabs.evaluateAll(([first, second]) => {
+      first!.setAttribute("aria-pressed", "false");
+      second!.setAttribute("aria-pressed", "true");
+    });
+    expect(await pressed()).toEqual([false, true, false]);
+    // Their words are the faint text color in every state.
+    expect((await usesAmong(tabs, "--text-faint")).map((box) => box !== null)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  test("#3362: counts a filled field's value in the field's box, and its placeholder while empty", async ({
+    page,
+  }) => {
+    await page.setContent(`<style>
+      :root { --text: #f4f4f5; --text-faint: #8a8a90; }
+      .input { display: block; width: 300px; height: 40px; color: var(--text); }
+      .input::placeholder { color: var(--text-faint); }
+    </style>
+    <input class="input" placeholder="Address"><textarea class="input" placeholder="Note"></textarea>
+    <input class="input" type="checkbox" checked>`);
+    await withRecord(page);
+    const fields = page.locator(".input");
+    const [address, note] = [fields.nth(0), fields.nth(1)];
+    const state = async () => ({
+      text: await usesAmong(fields, "--text"),
+      faint: (await usesAmong(fields, "--text-faint")).map((box) => box !== null),
+    });
+    const empty = { text: [null, null, null], faint: [true, true, false] };
+    expect(await state()).toEqual(empty);
+    await address.fill("x");
+    expect(await state()).toEqual({
+      text: [await boxOf(address), null, null],
+      faint: [false, true, false],
+    });
+    await note.fill("y");
+    expect(await state()).toEqual({
+      text: [await boxOf(address), await boxOf(note), null],
+      faint: [false, false, false],
+    });
+    await address.fill("");
+    await note.fill("");
+    expect(await state()).toEqual(empty);
+  });
+});
+
+// The same, on the app's own screens.
+test.describe("the color record on the app's tabs and fields", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("#3362: counts only the pressed routines tab toward the text color", async ({ page }) => {
+    await openFixture(page, "scene=main&routines=on&others=show", "dark");
+    await onEngine(page);
+    await page.getByRole("button", { name: "Routines", exact: true }).click();
+    const tabs = page.getByRole("group", { name: "Routine views" }).getByRole("button");
+    await expect(tabs).toHaveCount(3);
+    await expect(tabs.and(page.locator('[aria-pressed="true"]'))).toHaveCount(1);
+    await withRecord(page);
+    const pressed = await tabs.evaluateAll((all) =>
+      all.map((each) => each.getAttribute("aria-pressed") === "true"),
+    );
+    expect((await usesAmong(tabs, "--text")).map((box) => box !== null)).toEqual(pressed);
+  });
+
+  test("#3362: counts the gateway address in the text color once it is filled, and its placeholder while empty", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=connect", "dark");
+    const address = page.getByRole("textbox", { name: "Gateway address" });
+    await expect(address).toBeVisible();
+    await address.fill("");
+    await withRecord(page);
+    const empty = async () => ({
+      text: (await usesAmong(address, "--text"))[0],
+      faint: (await usesAmong(address, "--text-faint"))[0] !== null,
+    });
+    expect(await empty()).toEqual({ text: null, faint: true });
+    await address.fill("gateway.example");
+    expect(await empty()).toEqual({ text: await boxOf(address), faint: false });
+    await address.fill("");
+    expect(await empty()).toEqual({ text: null, faint: true });
+  });
+});

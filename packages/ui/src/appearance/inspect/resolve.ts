@@ -95,6 +95,8 @@ export interface ShownElements<E> extends Elements<E> {
   box(element: E, hug: boolean): Box | null;
   /** The elements with an inline style, which no stylesheet selector finds. */
   styled?(): Iterable<E>;
+  /** The custom properties an element's inline style declares, which aliases may pass through. */
+  customs?(element: E): Iterable<string>;
   /** Whether a side, outline, shadow or decoration is drawn at all (a width, a style); true when absent. */
   drawn?(element: E, property: ColorProperty): boolean;
   /** Whether the part shows its pseudo-element now (content, an empty field); false when absent. */
@@ -446,13 +448,22 @@ export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
 
 /**
  * The custom properties that lead to `token` somewhere: those whose value names it, in a fallback
- * too, or names one that does. Where each applies is settled per part by the resolver.
+ * too, or names one that does, in the stylesheets or in an inline style (`inline`). Where each
+ * applies is settled per part by the resolver.
  */
-export function aliasesOf(record: StyleRecord, token: string): Set<string> {
+export function aliasesOf(
+  record: StyleRecord,
+  token: string,
+  inline: Iterable<{ property: string; value: string }> = [],
+): Set<string> {
   const names = new Set([token]);
-  const customs = [...record.byProperty.entries()].filter(([property]) =>
-    property.startsWith("--"),
-  );
+  const customs: [string, readonly { value: string }[]][] = [
+    ...[...record.byProperty.entries()].filter(([property]) => property.startsWith("--")),
+    ...[...inline].map(({ property, value }): [string, { value: string }[]] => [
+      property,
+      [{ value }],
+    ]),
+  ];
   for (let grew = true; grew;) {
     grew = false;
     for (const [property, declarations] of customs) {
@@ -491,7 +502,14 @@ export function usesOf<E>(
   elements.scan?.();
   if (elements.visible?.(token) === false) return [];
   const resolve = resolver(record, elements);
-  const names = aliasesOf(record, token);
+  // An inline `--swatch: var(--accent)` makes a rule's `var(--swatch)` lead to the accent.
+  const inline: { property: string; value: string }[] = [];
+  for (const element of elements.styled?.() ?? [])
+    for (const property of elements.customs?.(element) ?? []) {
+      const declared = elements.inline(element, property);
+      if (declared) inline.push({ property, value: declared.value });
+    }
+  const names = aliasesOf(record, token, inline);
   const uses = new Map<E, Use<E>>();
   const tried = new Set<string>();
   const draws = (element: E, property: string, pseudo = "") =>

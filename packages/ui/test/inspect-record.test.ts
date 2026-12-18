@@ -14,6 +14,7 @@ import {
   splitSelectors,
   type SheetLike,
 } from "../src/appearance/inspect/record.ts";
+import { seeThrough } from "../src/appearance/inspect/elements.ts";
 
 describe("#3362: specificity", () => {
   it.each([
@@ -236,5 +237,25 @@ describe("#3362: container queries", () => {
     ["(max-width: 20em)", { width: 100, height: 800 }, false],
   ])("#3362: %s at %j holds: %s", (query, size, holds) => {
     expect(containerQueryHolds(query, size)).toBe(holds);
+  });
+});
+
+describe("#3362: a color that draws nothing", () => {
+  it.each([
+    ["rgb(255, 0, 0)", false],
+    ["rgb(255 0 0)", false],
+    ["hsl(0, 0%, 0%)", false],
+    ["rgba(255, 0, 0, 0.5)", false],
+    ["rgb(255 0 0 / 0.5)", false],
+    ["oklch(0.5 0.1 0)", false],
+    ["rgba(255, 0, 0, 0)", true],
+    ["rgb(255 0 0 / 0)", true],
+    ["rgb(0 0 0 / 0%)", true],
+    ["color(srgb 1 0 0 / 0)", true],
+    ["transparent", true],
+    ["#ff000000", true],
+    ["#ff0000", false],
+  ])("#3362: %s draws nothing: %s", (value, nothing) => {
+    expect(seeThrough(value)).toBe(nothing);
   });
 });

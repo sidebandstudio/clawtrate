@@ -18,15 +18,39 @@ const clip = (a: Rect, b: Rect): Rect => ({
 /** Displays whose text belongs to the block around them. */
 const INLINE = new Set(["inline", "contents"]);
 
-/** Whether a color as the browser computes it draws nothing: transparent, or no opacity. */
+/**
+ * Whether a color as the browser computes it draws nothing: transparent, or no opacity. The
+ * opacity is what follows a slash (`rgb(0 0 0 / 0)`), or the fourth of four comma-separated parts
+ * (`rgba(0, 0, 0, 0)`); a color with neither is opaque.
+ */
 export function seeThrough(value: string): boolean {
   const text = value.trim().toLowerCase();
   if (text === "" || text === "transparent") return true;
   if (/^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$/.test(text)) return true;
-  const alpha =
-    /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(.*(?:,|\/)\s*(-?[\d.]+)(%?)\s*\)$/.exec(text);
-  return alpha !== null && Number(alpha[1]) <= 0;
+  const body = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((.*)\)$/.exec(text)?.[1];
+  if (body === undefined) return false;
+  const parts = body.split(",");
+  const alpha = body.includes("/")
+    ? body.slice(body.lastIndexOf("/") + 1)
+    : parts.length === 4
+      ? parts[3]!
+      : null;
+  const amount = alpha === null ? null : /^\s*(-?[\d.]+)%?\s*$/.exec(alpha);
+  return amount !== null && Number(amount[1]) <= 0;
 }
+
+/** The fields whose value is drawn as text in the field's own color. */
+const TEXT_FIELD =
+  "textarea, input:is(:not([type]), [type=''], [type=text], [type=search], [type=email], [type=url], [type=tel], [type=password], [type=number])";
+
+/**
+ * A text field holding a value, whose value the browser draws in its color. Only whether it is
+ * empty is looked at: what was typed is never read out or kept.
+ */
+const filledField = (element: Element) => {
+  if (!element.matches(TEXT_FIELD)) return false;
+  return (element as HTMLInputElement | HTMLTextAreaElement).value !== "";
+};
 
 /** A border side's own width and style properties. */
 const SIDE = /^border-(top|right|bottom|left)-color$/;
@@ -124,19 +148,26 @@ export function domElements(document: Document): ShownElements<Element> {
         yield element;
         return;
       }
+      if (filledField(element)) {
+        yield element;
+        return;
+      }
       const seen = new Set<Element>();
-      // An icon is one part: what is drawn inside it is not walked.
+      // An icon is one part: what is drawn inside it is not walked. A text area's own text nodes
+      // are its first value, not what it shows; its value is looked at as a field's.
       const walker = document.createTreeWalker(
         element,
         view.NodeFilter.SHOW_ELEMENT | view.NodeFilter.SHOW_TEXT,
         (node) =>
-          node.parentNode instanceof view.SVGElement
+          node.parentNode instanceof view.SVGElement ||
+          node.parentNode instanceof view.HTMLTextAreaElement
             ? view.NodeFilter.FILTER_REJECT
             : view.NodeFilter.FILTER_ACCEPT,
       );
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         let part: Element | null = null;
         if (node instanceof view.SVGSVGElement) part = node;
+        else if (node instanceof view.Element && filledField(node)) part = node;
         else if (node.nodeType === view.Node.TEXT_NODE && node.textContent?.trim())
           part = node.parentElement;
         if (part && !seen.has(part)) {
@@ -152,7 +183,8 @@ export function domElements(document: Document): ShownElements<Element> {
     },
     box(element, hug) {
       if (!shown(element)) return null;
-      if (!hug || element instanceof view.SVGElement)
+      // A filled field's value is drawn inside the field: its ring is the field.
+      if (!hug || element instanceof view.SVGElement || filledField(element))
         return clipped(element, element.getBoundingClientRect());
       // Only its own text: a child's text in another color, or hidden, is that child's.
       let around: Rect | null = null;
@@ -199,6 +231,9 @@ export function domElements(document: Document): ShownElements<Element> {
       return true;
     },
     showsPseudo(element, pseudo) {
+      const own = view.getComputedStyle(element, `::${pseudo}`);
+      // Painted at all: not hidden and not wholly transparent, whatever else it is.
+      if (own.visibility === "hidden" || parseFloat(own.opacity) <= 0) return false;
       if (pseudo === "placeholder") {
         try {
           return element.matches(":placeholder-shown");
@@ -208,8 +243,15 @@ export function domElements(document: Document): ShownElements<Element> {
       }
       if (pseudo === "marker") return style(element).display === "list-item";
       if (pseudo === "first-line" || pseudo === "first-letter") return true;
-      const own = view.getComputedStyle(element, `::${pseudo}`);
       return own.content !== "none" && own.content !== "normal" && own.display !== "none";
+    },
+    customs(element) {
+      const own = (element as HTMLElement).style;
+      if (!own) return [];
+      const names: string[] = [];
+      for (let index = 0; index < own.length; index += 1)
+        if (own[index]!.startsWith("--")) names.push(own[index]!);
+      return names;
     },
     visible(token) {
       return !seeThrough(view.getComputedStyle(document.documentElement).getPropertyValue(token));

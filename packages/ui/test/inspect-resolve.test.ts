@@ -100,6 +100,7 @@ function page(
           : (element.box ?? BLOCK),
     blockOf: (element) => element.block ?? element,
     styled: () => all.filter((each) => Object.keys(each.inline).length > 0),
+    customs: (element) => Object.keys(element.inline).filter((name) => name.startsWith("--")),
     drawn: (element, property) => !element.undrawn?.includes(property),
     showsPseudo: (element, pseudo) => element.pseudo?.includes(pseudo) ?? false,
     visible: (token) => !hidden.has(token),
@@ -608,5 +609,39 @@ describe("#3362: a scan", () => {
     line.box = BLOCK;
     expect(usesOf(record, counted, "--text").map(({ element }) => element.name)).toEqual(["line"]);
     expect(scans).toBe(2);
+  });
+});
+
+describe("#3362: an inline custom property feeding a rule", () => {
+  const record = sheet(`
+    .swatch { background-color: var(--swatch) }
+    .chip-dot { color: var(--dot) }
+  `);
+  const own = part("own", { matches: [".swatch"], inline: { "--swatch": "var(--accent)" } });
+  const dot = part("dot", { matches: [".chip-dot"], text: true });
+  const chip = part(
+    "chip",
+    { inline: { "--dot": "var(--swatch)", "--swatch": "var(--danger)" } },
+    dot,
+  );
+  const plain = part("plain", { matches: [".swatch"] });
+  const elements = page(part("root", {}, own, chip, plain));
+
+  it("#3362: counts a part whose rule names a custom property its inline style sets to a theme color", () => {
+    expect(resolver(record, elements).paintOf(own, "background-color")).toEqual(
+      token("--accent", ["--swatch"]),
+    );
+    expect(usesOf(record, elements, "--accent").map(({ element }) => element.name)).toEqual([
+      "own",
+    ]);
+  });
+
+  it("#3362: follows an inline chain set on an ancestor to the part that draws it", () => {
+    expect(usesOf(record, elements, "--danger").map(({ element }) => element.name)).toEqual([
+      "dot",
+    ]);
+    expect(usesOf(record, elements, "--accent").map(({ element }) => element.name)).not.toContain(
+      "plain",
+    );
   });
 });

@@ -4,11 +4,16 @@
 // nothing here looks at a computed color. Read once when Inspect opens, and again when a sheet is
 // added.
 //
-// Limits, none of which the app's own stylesheets meet: an `@import`ed sheet that can't be read
-// stops the reading (the app imports none); a layer block is read as plain rules (it has none); a
-// container query is judged by `containerQueryHolds`' forms only; and an unnamed container query
-// is answered by the nearest size container whatever axes it measures (the app's unnamed queries
-// ask only for a width, and its one height query names a container of both axes).
+// Limits:
+// - An `@import`ed sheet that can't be read stops the reading. The app imports none.
+// - A layer block is read as plain rules. The app has none.
+// - A container query is judged by `containerQueryHolds`' size forms only.
+// - An unnamed size query is answered by the nearest size container, whatever axes it measures.
+//   The app's unnamed size queries ask only for a width, and its one height query names a
+//   container of both axes.
+// - A scroll-state query never holds. The app has one, `@container scroll-state(stuck: bottom)` in
+//   setup/first-run.css, which draws the first-run footer's top border while the page scrolls
+//   under it; that border is never counted as a use.
 
 /** The properties a part is painted with, as longhands. */
 export const COLOR_PROPERTIES = [
