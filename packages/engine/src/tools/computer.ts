@@ -16,7 +16,10 @@ export const COMPUTER_RULES =
   "To use a Mac desktop or app, try the computer tool first. Use AppleScript or JXA from the " +
   "shell only if computer is unavailable or cannot do the job. Never use a fallback to bypass " +
   "a permission, a refusal, Stop or Take control. If the Mac is locked, has no display or has " +
-  "no one signed in, stop and say why in one line. Do not retry or ask anyone to unlock it.";
+  "no one signed in, stop and say why in one line. Do not retry or ask anyone to unlock it. " +
+  "If screen capture fails or needs confirmation, stop and tell the person why in one line. " +
+  "Do not retry or use a script or another tool to get around it. " +
+  "Only the person answers Mac permission dialogs. Never answer one yourself.";
 
 function resultOf(result: ComputerResult) {
   switch (result.status) {
@@ -101,13 +104,14 @@ export function computerTool(host: ComputerHost | null) {
         turnId: string;
         stop: AbortController;
         busy: boolean;
-        needsPicture: boolean;
+        needsPicture: "control" | "setup" | undefined;
+        stopReason?: string;
       }
     | undefined;
   let waiting: Waiting | undefined;
   let dispatch: Promise<ComputerResult> | undefined;
   const view = computerView(host, () => {
-    if (owner) owner.needsPicture = true;
+    if (owner) owner.needsPicture = "control";
     return dispatch;
   });
 
@@ -117,7 +121,7 @@ export function computerTool(host: ComputerHost | null) {
     turnId: string,
     permission: Permission,
     signal: AbortSignal,
-  ) {
+  ): Promise<ComputerResult> {
     const requestId = `computer-settings-${randomUUID()}`;
     const request = {
       turnId,
@@ -180,9 +184,10 @@ export function computerTool(host: ComputerHost | null) {
         turnId: turn.id,
         stop: new AbortController(),
         busy: false,
-        needsPicture: view.held() !== undefined,
+        needsPicture: view.held() ? "control" : undefined,
       });
       if (run.turnId !== turn.id || run.busy) return refuse("This Mac is already in use.");
+      if (run.stopReason) return run.stopReason;
       if (run.stop.signal.aborted) return refuse(stopped);
       run.busy = true;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
@@ -207,6 +212,7 @@ export function computerTool(host: ComputerHost | null) {
             return refuse(stopped);
           }
         }
+        let prepare: ComputerHost["prepareCapture"];
         let result: ComputerResult = { status: "ready" };
         while (!signal.aborted && allowed()) {
           if (result.status === "ready") {
@@ -219,20 +225,52 @@ export function computerTool(host: ComputerHost | null) {
               continue;
             }
             // Never play a queued click or keystroke into a window the person may have changed.
-            if (run.needsPicture && action.action !== "screenshot")
+            if (!prepare && run.needsPicture && action.action !== "screenshot") {
+              if (run.needsPicture === "setup") return "Take a fresh screenshot before continuing.";
               return refuse("Control returned. Take a fresh screenshot before continuing.");
-            const sent = (dispatch = host.perform(action, signal));
+            }
+            const sent: Promise<ComputerResult> = (dispatch = prepare
+              ? prepare(signal)
+              : host.perform(action, signal));
             try {
               result = await sent;
-              if (result.status === "picture" && !view.held()) run.needsPicture = false;
+              if (result.status === "picture" && !view.held()) run.needsPicture = undefined;
             } finally {
               if (dispatch === sent) dispatch = undefined;
             }
+            if (prepare) {
+              prepare = undefined;
+              if (result.status === "ready") {
+                // The setup frame can arrive while Apple's dialog still has keyboard focus.
+                run.needsPicture = "setup";
+                continue;
+              }
+              break;
+            }
           }
           if (result.status !== "accessibility" && result.status !== "recording") break;
-          result = await waitForGrant(context, turn.id, result.status, signal);
+          const permission: Permission = result.status;
+          result = await waitForGrant(context, turn.id, permission, signal);
+          // A permission poll alone must never take a picture. Only a live, approved
+          // request that just gained Screen Recording can prepare the Mac.
+          if (permission === "recording" && result.status === "ready")
+            prepare = host.prepareCapture?.bind(host);
         }
         if (signal.aborted) return refuse(stopped);
+        if (
+          result.status === "capture-failed" ||
+          result.status === "confirmation" ||
+          result.status === "dialog"
+        ) {
+          run.stopReason = {
+            "capture-failed": "Clawtrate couldn't capture this Mac's screen.",
+            confirmation: "Screen capture needs confirmation on this Mac.",
+            dialog: "A person needs to answer the dialog on this Mac.",
+          }[result.status];
+          run.stop.abort();
+          host.close();
+          return run.stopReason;
+        }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
         return resultOf(result);
       } finally {

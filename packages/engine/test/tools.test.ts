@@ -335,6 +335,11 @@ describe("tools for agents", () => {
         "Never use a fallback to bypass a permission, a refusal, Stop or Take control",
       );
       expect(words).toContain("Do not retry or ask anyone to unlock it");
+      expect(words).toContain("If screen capture fails or needs confirmation, stop");
+      expect(words).toContain("Do not retry or use a script or another tool to get around it");
+      expect(words).toContain(
+        "Only the person answers Mac permission dialogs. Never answer one yourself.",
+      );
     }
   });
 
@@ -367,20 +372,18 @@ describe("tools for agents", () => {
     },
   );
 
-  it.skipIf(process.platform === "win32")(
-    "#3348: a standalone Mac starts its packaged driver only after the task's approval",
-    async () => {
-      const lib = tempDir("packaged-engine-");
-      const node = join(lib, "node");
-      const entry = join(lib, "engine.mjs");
-      const bin = (name: string) => join(lib, name, "Clawtrate.app/Contents/MacOS");
-      const launched = join(lib, "launched");
-      const state = join(lib, "state");
-      const install = (name: string) => {
-        mkdirSync(bin(name), { recursive: true });
-        writeFileSync(
-          join(bin(name), "Clawtrate"),
-          `#!${process.execPath}
+  function standaloneMac(screenshotError?: string) {
+    const lib = tempDir("packaged-engine-");
+    const node = join(lib, "node");
+    const entry = join(lib, "engine.mjs");
+    const bin = (name: string) => join(lib, name, "Clawtrate.app/Contents/MacOS");
+    const launched = join(lib, "launched");
+    const state = join(lib, "state");
+    const install = (name: string) => {
+      mkdirSync(bin(name), { recursive: true });
+      writeFileSync(
+        join(bin(name), "Clawtrate"),
+        `#!${process.execPath}
 const fs = require("node:fs");
 const [role, home] = process.argv.slice(2);
 if (role === "driver") {
@@ -392,28 +395,188 @@ if (role === "driver") {
 } else {
   process.stdin.on("data", command => {
     const file = ${JSON.stringify(state)};
+    if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
     if (String(command) === "a") fs.writeFileSync(file, "ready");
+    if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
     console.log(role === "check" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
   });
 }`,
-          { mode: 0o700 },
-        );
-        writeFileSync(
-          join(bin(name), "cua-driver"),
-          `#!${process.execPath}
+        { mode: 0o700 },
+      );
+      writeFileSync(
+        join(bin(name), "cua-driver"),
+        `#!${process.execPath}
 if (process.argv[2] !== "mcp") process.exit(1);
 require("node:readline").createInterface({input:process.stdin}).on("line", line => {
   const {id,method,params} = JSON.parse(line);
   if (id === undefined) return;
-  const result = method === "tools/call" ? {
+  const failure = ${JSON.stringify(screenshotError ?? "")};
+  const result = failure && params?.name === "get_desktop_state"
+    ? {isError:true,content:[{type:"text",text:failure}]}
+    : method === "tools/call" ? {
     content:[{type:"image",mimeType:"image/png",data:"${PNG.toString("base64")}"}],
     structuredContent:{screenshot_width:160,screenshot_height:90,screen_width:160,screen_height:90,scale_factor:1}
   } : {protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:"test",version:"1"}};
   console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
 });`,
-          { mode: 0o700 },
-        );
+        { mode: 0o700 },
+      );
+    };
+    return { install, node, entry, state, launched };
+  }
+
+  it.skipIf(process.platform === "win32").each([
+    {
+      failure: "Desktop screenshot failed: direct_capture_consent_required: private detail",
+      text: "Screen capture needs confirmation on this Mac.",
+    },
+    {
+      failure: "Unknown error at /private/example/direct_capture_consent_required: private detail",
+      text: "Clawtrate couldn't capture this Mac's screen.",
+    },
+  ])(
+    "#3348: computer use stops for this turn and the bot hears “$text”",
+    async ({ failure, text }) => {
+      const { install, node, entry, state, launched } = standaloneMac(failure);
+      install("computer.noindex");
+      writeFileSync(state, "ready");
+      const { computerHost: host } = packagedMac("darwin", node, entry);
+      const perform = vi.spyOn(host!, "perform");
+      const e = await engine({ computerHost: host! });
+      const { token } = await e.working();
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { call, mcp } = await e.client(token);
+      const shot = { action: "screenshot" };
+      const reply = await mcp.callTool({ name: "computer", arguments: shot });
+      expect(reply.isError).not.toBe(true);
+      expect(reply.content).toEqual([{ type: "text", text }]);
+      expect(JSON.stringify(reply)).not.toContain("private detail");
+      const home = readFileSync(launched, "utf8");
+      await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 5000 });
+      expect(await call("computer", shot)).toEqual({ error: false, text });
+      expect(await call("computer", { action: "type", text: "never sent" })).toEqual({
+        error: false,
+        text,
+      });
+      expect(perform).toHaveBeenCalledTimes(1);
+      expect(existsSync(state + ".setup")).toBe(false);
+      expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain("private detail");
+    },
+    15000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "#3348: only a person can answer a Mac dialog, and no bot input retries that turn",
+    async () => {
+      const { install, node, entry, state, launched } = standaloneMac();
+      install("computer.noindex");
+      writeFileSync(state, "ready");
+      writeFileSync(state + ".dialog", "");
+      const { computerHost: host } = packagedMac("darwin", node, entry);
+      const e = await engine({ computerHost: host! });
+      const { token } = await e.working();
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { call } = await e.client(token);
+      expect((await call("computer", { action: "screenshot" })).text).toContain("Screenshot");
+      const home = readFileSync(launched, "utf8");
+      const stopped = { error: false, text: "A person needs to answer the dialog on this Mac." };
+      expect(await call("computer", { action: "key", keys: "enter" })).toEqual(stopped);
+      await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 5000 });
+      const perform = vi.spyOn(host!, "perform");
+      expect(await call("computer", { action: "click", x: 1, y: 1 })).toEqual(stopped);
+      expect(await call("computer", { action: "screenshot" })).toEqual(stopped);
+      expect(perform).not.toHaveBeenCalled();
+    },
+    15000,
+  );
+
+  it.each(["revoked", "interrupted", "failed", "ready"] as const)(
+    "#3348: the Mac takes at most one setup frame when Screen Recording is %s",
+    async (outcome) => {
+      let granted = false;
+      const actions: string[] = [];
+      const close = vi.fn();
+      const started = Promise.withResolvers<AbortSignal>();
+      const finish = Promise.withResolvers<void>();
+      const prepareCapture = vi.fn<NonNullable<ComputerHost["prepareCapture"]>>(async (signal) => {
+        actions.push("setup");
+        if (outcome === "interrupted") {
+          started.resolve(signal);
+          await finish.promise;
+        }
+        return { status: outcome === "failed" ? "capture-failed" : "ready" };
+      });
+      const host: ComputerHost = {
+        async perform(action) {
+          actions.push(action.action);
+          if (!granted) return { status: "recording" };
+          if (action.action === "check") return { status: "ready" };
+          if (action.action === "screenshot")
+            return { status: "picture", width: 160, height: 90, png: PNG.toString("base64") };
+          return { status: "confirmed" };
+        },
+        prepareCapture,
+        close,
       };
+      const e = await engine({ computerHost: host });
+      const { token, taskId } = await e.working();
+      const { call } = await e.client(token);
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const ask = until(
+        e.record,
+        (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
+      );
+      const pending = call("computer", { action: "key", keys: "enter" });
+      expect((await ask).payload.action).toMatchObject({ computer: "recording" });
+      await vi.waitFor(() => expect(actions).toContain("check"), { timeout: 3500 });
+      expect(prepareCapture).not.toHaveBeenCalled();
+      if (outcome === "revoked") {
+        e.commit("computer.permission", { botId: "ada", on: false });
+        expect((await pending).error).toBe(true);
+        expect(prepareCapture).not.toHaveBeenCalled();
+      } else {
+        granted = true;
+        if (outcome === "interrupted") {
+          const signal = await started.promise;
+          e.commit("computer.permission", { botId: "ada", on: false });
+          finish.resolve();
+          expect(signal.aborted).toBe(true);
+        }
+        const result = await pending;
+        expect(prepareCapture).toHaveBeenCalledTimes(1);
+        if (outcome === "interrupted") {
+          expect(result.error).toBe(true);
+          expect(actions.at(-1)).toBe("setup");
+        } else if (outcome === "failed") {
+          expect(result).toEqual({
+            error: false,
+            text: "Clawtrate couldn't capture this Mac's screen.",
+          });
+          expect(close).toHaveBeenCalled();
+          expect(await call("computer", { action: "screenshot" })).toEqual(result);
+          expect(actions.at(-1)).toBe("setup");
+        } else {
+          expect(result).toEqual({
+            error: false,
+            text: "Take a fresh screenshot before continuing.",
+          });
+          expect(await call("computer", { action: "click", x: 8, y: 8 })).toEqual(result);
+          expect(actions.at(-1)).toBe("setup");
+          expect((await call("computer", { action: "screenshot" })).text).toContain("Screenshot");
+          expect((await call("computer", { action: "type", text: "More" })).error).toBe(false);
+          expect(actions.slice(-3)).toEqual(["setup", "screenshot", "type"]);
+          expect(prepareCapture).toHaveBeenCalledTimes(1);
+        }
+      }
+      expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
+    },
+    10000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "#3348: a standalone Mac starts its packaged driver only after the task's approval",
+    async () => {
+      const { install, node, entry, state, launched } = standaloneMac();
       install("staged.noindex");
       expect(packagedMac("darwin", node, entry)).toEqual({});
       install("computer.noindex");
@@ -427,6 +590,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       expect(readFileSync(state, "utf8")).toBe("accessibility");
       await host!.perform({ action: "settings", permission: "accessibility" }, signal);
       expect(await host!.preview!(true)).toEqual({ status: "frame", jpeg: "/9j/full" });
+      writeFileSync(state, "recording");
       const e = await engine({ computerHost: host! });
       const { token } = await e.working();
       const { mcp, call } = await e.client(token);
@@ -434,16 +598,26 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       const picture = mcp.callTool({ name: "computer", arguments: { action: "screenshot" } });
       const { payload } = await approval;
       expect(existsSync(launched)).toBe(false);
+      expect(existsSync(state + ".setup")).toBe(false);
+      const recording = until(
+        e.record,
+        (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
+      );
       e.commit("request.answer", {
         turnId: payload.turnId,
         requestId: payload.requestId,
         answer: { optionId: "allow_once" },
       });
+      expect((await recording).payload.action).toMatchObject({ computer: "recording" });
+      expect(existsSync(state + ".setup")).toBe(false);
+      expect(existsSync(launched)).toBe(false);
+      writeFileSync(state, "ready");
       expect((await picture).content).toContainEqual({
         type: "image",
         mimeType: "image/png",
         data: PNG.toString("base64"),
       });
+      expect(readFileSync(state + ".setup", "utf8")).toBe("s");
       const home = readFileSync(launched, "utf8");
       writeFileSync(state, "locked");
       expect(await call("computer", { action: "key", keys: "enter" })).toEqual({
