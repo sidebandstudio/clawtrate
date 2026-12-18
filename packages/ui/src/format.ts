@@ -1,4 +1,4 @@
-import { loopbackHost } from "@clawtrate/core";
+import { loopbackHost, type ConnectionState } from "@clawtrate/core";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -79,6 +79,14 @@ export const engineMachine = (connection: {
   engine?: true | undefined;
   computer?: string | undefined;
 }): string | undefined => (connection.engine === true ? machineName(connection) : undefined);
+
+/** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
+export function availableMac(connection: ConnectionState): string | undefined {
+  if (connection.scopes.includes("owner")) return "this Mac";
+  if (connection.macComputer && connection.scopes.includes("manage"))
+    return machineName(connection);
+  return undefined;
+}
 
 export function gatewayLabel(url: string | null): string {
   if (!url) return "No gateway";
