@@ -14,6 +14,7 @@ import {
   RAIL_WIDEST,
   railDragStep,
   railLetGo,
+  railLetGoFlips,
   railWidthAfterKey,
   railWidthAt,
   railWidthDragged,
@@ -49,6 +50,8 @@ export type HeldMove = {
   settle: (asked: number, laid: number) => number;
   /** The drag ended keeping nothing: a move held ends at once. */
   drop: () => void;
+  /** Whether the pointer moved between these widths is felt as a step. */
+  felt: (asked: number, before: number) => boolean;
 };
 
 /**
@@ -161,6 +164,8 @@ export function DragEdge({
     if (!current || current.pointer !== event.pointerId) return;
     const moved = event.clientX - current.x;
     const asked = current.at + (side === "end" ? moved : -moved);
+    // A move held is felt where letting go would change what it does.
+    if (held?.felt(asked, current.asked)) haptic("align");
     current.asked = asked;
     const next = held ? held.follow(asked, current.now) : widthAt(asked);
     if (next === current.now) return;
@@ -168,7 +173,7 @@ export function DragEdge({
     current.now = next;
     // Across the line into or out of the rail of pictures: a fold, felt as one.
     if (crossed) {
-      haptic("align");
+      if (!held) haptic("align");
       onLive?.(next);
     }
     if (frame.current) return;
@@ -186,7 +191,11 @@ export function DragEdge({
     const move = heldRef.current;
     // A move held is let go where the pointer last was.
     if (move && keep) current.now = move.settle(current.asked, current.now);
-    else if (move && !keep) move.drop();
+    else if (move && !keep) {
+      move.drop();
+      // Put back across the line it crossed: felt too.
+      if (move.felt(current.at, current.asked)) haptic("align");
+    }
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     shellRef.current?.removeAttribute("data-resizing");
@@ -200,7 +209,7 @@ export function DragEdge({
     if (keep && current.now !== current.from) onChange(current.now);
     else {
       // Put back across the line it crossed: the fold undone is felt too.
-      if (crosses?.(current.from, current.now)) haptic("align");
+      if (!move && crosses?.(current.from, current.now)) haptic("align");
       onLive?.(null);
     }
     shellRef.current?.style.removeProperty(variable);
@@ -324,7 +333,8 @@ export function DragEdge({
  * width with names, the edge holds the fold the key and the fold button play, drawn under the
  * pointer, and letting go plays the rest of it, to the rail or back to that width; out of the rail
  * the unfold, the same way. Under reduced motion the drag goes from one to the other at once,
- * halfway between them, as the key folds at once.
+ * halfway between them, as the key folds at once. Either way the pointer crossing that halfway line,
+ * where letting go turns from one to the other, is felt as a step.
  */
 export function RailEdge({
   width,
@@ -390,6 +400,7 @@ export function RailEdge({
       return toward;
     },
     drop: () => fold.drop(),
+    felt: (asked, before) => railLetGoFlips(edgeAt(asked), edgeAt(before)),
   };
   return (
     <DragEdge

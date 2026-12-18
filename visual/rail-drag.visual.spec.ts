@@ -2,14 +2,18 @@
 // button play is held under the pointer, every pixel from 208 px down to the rail of pictures, and
 // nothing snaps while the pointer is down. Let go under 140 px it plays the rest of the fold to the
 // rail; between 140 and 208 px it turns round to 208 px; out of the rail it unfolds the same way.
-// Taken in hand again mid-way it is picked up where it is drawn. Under reduced motion it goes from
-// one to the other at once, as the key's fold does.
+// Taken in hand again mid-way it is picked up where it is drawn, and the release decides where it
+// lands. Crossing 140 px, where letting go turns, is felt as a step. Under reduced motion it goes
+// from one to the other at once, as the key's fold does.
 // Nothing here waits for a move to end on its own: each scripted move the drag lets go is held
 // where it was let go, and the test ends it, so the runner's speed decides nothing.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
+type Felt = { clawtrateHaptics: string[] };
+/** The steps handed to the host for the trackpad. */
+const felt = (page: Page) => page.evaluate(() => [...(window as unknown as Felt).clawtrateHaptics]);
 const edge = (page: Page) => page.getByRole("separator", { name: "Sidebar width" });
 const rail = (page: Page) => page.locator(".shell > .rail");
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem("clawtrate.railWidth"));
@@ -240,16 +244,40 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
     await ended(page);
     expect(await drawn(page)).toBe(72);
     expect(await kept(page)).toBe("72");
-    // A fold by the button, taken in hand part of the way, is picked up the same way.
+    // An unfold by the key, on its way back to 280 px, taken in hand part of the way, is picked
+    // up the same way; let go between 140 and 208 px, the release decides: 208, not 280.
     await page.keyboard.press("ControlOrMeta+b");
     await expect(rail(page)).toHaveAttribute("data-folding", "out");
     await heldAt(page, 90);
     const unfolding = await drawn(page);
     await grab(page);
     expect(Math.abs((await drawn(page)) - unfolding)).toBeLessThanOrEqual(1);
+    await to(page, 180);
+    expect(Math.abs((await drawn(page)) - 180)).toBeLessThanOrEqual(1);
     await page.mouse.up();
     await ended(page);
-    expect(await drawn(page)).toBe(280);
+    expect(await drawn(page)).toBe(208);
+    expect(await kept(page)).toBe("208");
+  });
+
+  test("the pointer crossing 140 px, where letting go turns, is felt as a step either way; where the fold begins, at 208, it is not", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => void (window as unknown as Felt).clawtrateHaptics.splice(0));
+    await grab(page);
+    for (const x of [230, 209, 207, 170, 141]) await to(page, x);
+    expect(await felt(page)).toEqual([]);
+    await to(page, 139);
+    expect(await felt(page)).toEqual(["align"]);
+    await to(page, 90);
+    expect(await felt(page)).toEqual(["align"]);
+    await to(page, 160);
+    expect(await felt(page)).toEqual(["align", "align"]);
+    await page.mouse.up();
+    await ended(page);
+    expect(await drawn(page)).toBe(208);
+    expect(await felt(page)).toEqual(["align", "align"]);
   });
 
   test("Escape mid-drag ends the fold held and keeps the width it had", async ({ page }) => {
@@ -273,10 +301,14 @@ test.describe("the sidebar's edge dragged under the narrowest width with names",
     }) => {
       await open(page);
       await grab(page);
+      await page.evaluate(() => void (window as unknown as Felt).clawtrateHaptics.splice(0));
       await to(page, 180);
       await expect.poll(() => drawn(page)).toBe(208);
+      expect(await felt(page)).toEqual([]);
       await to(page, 120);
       await expect.poll(() => drawn(page)).toBe(72);
+      // Felt where it goes over, at 140 px, as with motion.
+      expect(await felt(page)).toEqual(["align"]);
       await expect(rail(page)).toHaveAttribute("data-width", "pictures");
       await expect(page.locator(".rail-fold-stage, [data-folding]")).toHaveCount(0);
       await page.mouse.up();

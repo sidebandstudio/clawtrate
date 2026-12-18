@@ -14,6 +14,7 @@ import {
   railDragStep,
   railFoldToggled,
   railLetGo,
+  railLetGoFlips,
   railWidthAfterKey,
   railWidthAt,
   railWidthDragged,
@@ -154,6 +155,25 @@ describe("the sidebar's edge dragged, with motion", () => {
     expect(railLetGo(208, unfold)).toEqual({ kind: "release" });
     expect(railLetGo(139, unfold)).toEqual({ kind: "begin", toward: 72 });
     expect(railLetGo(73, unfold)).toEqual({ kind: "begin", toward: 72 });
+  });
+
+  it("a button's unfold taken in hand: the release decides, so let go between 140 and 208 px it lands at 208", () => {
+    const toKept = { from: RAIL_PICTURES, to: 280, folding: false };
+    expect(railLetGo(170, toKept)).toEqual({ kind: "begin", toward: 208 });
+    expect(railLetGo(140, toKept)).toEqual({ kind: "begin", toward: 208 });
+    expect(railLetGo(139, toKept)).toEqual({ kind: "begin", toward: 72 });
+    expect(railLetGo(250, toKept)).toEqual({ kind: "begin", toward: 250 });
+    expect(railLetGo(280, toKept)).toEqual({ kind: "release" });
+  });
+
+  it("is felt as a step where letting go turns, at 140 px, either way, and nowhere else", () => {
+    expect(railLetGoFlips(139, 140)).toBe(true);
+    expect(railLetGoFlips(140, 139)).toBe(true);
+    expect(railLetGoFlips(100, 300)).toBe(true);
+    // Not where the fold begins, at 208, nor anywhere else on either side.
+    expect(railLetGoFlips(207, 209)).toBe(false);
+    expect(railLetGoFlips(141, 400)).toBe(false);
+    expect(railLetGoFlips(72, 139)).toBe(false);
   });
 
   it("the edge's place is found on the fold's own curve: at its ends, and as far through as the curve has come", () => {

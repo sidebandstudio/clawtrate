@@ -72,16 +72,24 @@ export function railDragStep(edge: number, move: RailMove | null, laid: number):
 }
 
 /**
- * Let go at `edge` with `move` held: it plays on to its end (`release`), or turns round to the width
- * a drag let go there comes to rest at (`begin`).
+ * Let go at `edge` with `move` held: the release decides. Where it comes to rest is where the move
+ * ends, and it plays on (`release`); anywhere else, it turns to that width from where it is drawn
+ * (`begin`).
  */
 export function railLetGo(
   edge: number,
   move: RailMove,
 ): { kind: "release" } | { kind: "begin"; toward: number } {
   const rest = railWidthAt(edge);
-  const folds = rest === RAIL_PICTURES;
-  return folds === move.folding ? { kind: "release" } : { kind: "begin", toward: rest };
+  return rest === Math.round(move.to) ? { kind: "release" } : { kind: "begin", toward: rest };
+}
+
+/**
+ * Whether the pointer, moved from `before` to `edge`, crosses where letting go turns from the rail
+ * of pictures to a width with names: halfway between them, felt as a step either way.
+ */
+export function railLetGoFlips(edge: number, before: number): boolean {
+  return (railWidthAt(edge) === RAIL_PICTURES) !== (railWidthAt(before) === RAIL_PICTURES);
 }
 
 /** The width shown in a window this wide: the conversation keeps its room; the rail always fits. */
