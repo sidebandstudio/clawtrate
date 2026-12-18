@@ -7,6 +7,7 @@
 // has something to show.
 
 import type { Bot, ClawtrateState, ConnectionError, Task, ThreadLink } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
 import {
   CommonActions,
@@ -76,7 +77,14 @@ import { updateEnded } from "./presentation/engine-update.ts";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
-import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
+import { EmptyPane } from "./components/ui.tsx";
+import { barAction, barListToggle } from "./presentation/vertical-bar.ts";
+import {
+  BarSections,
+  VerticalBar,
+  VerticalBarScope,
+  useVerticalBar,
+} from "./components/VerticalBar.tsx";
 import { keepSheetMotion, useReduceMotion } from "./components/motion.ts";
 import { ThreadLinksContext } from "./thread-links.ts";
 import { Settings } from "./screens/Settings.tsx";
@@ -709,11 +717,40 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     shown.name === "task" || shown.name === "new" ? routeTask(state, shown) : undefined;
   const listBot = "botId" in shown ? state.bots.find((bot) => bot.id === shown.botId) : undefined;
   const searching = stackName === "search";
+  const sections = duo && verticalBar;
   const show = panesFor(shown, split, searching, workFirst ? left : undefined);
+  const inRoutines = sections && show.list === "routines";
+  const allRoutines: RoutinesRoute = {
+    name: "routines",
+    botId: null,
+    id: null,
+    target: connection.target,
+    gatewayId: connection.gatewayId,
+  };
+  const chooseSection = (routines: boolean) => {
+    if (routines === inRoutines) return;
+    void Haptics.selectionAsync().catch(() => {});
+    setListHidden(false);
+    setPaneSearching(false);
+    navigateLeft("home");
+    goTo(routines ? allRoutines : HOME);
+  };
+  const sectionActions =
+    sections && !settingsInline
+      ? [
+          barAction("section-bots", "person.2", "Bots", "bottom", () => chooseSection(false), {
+            selected: !inRoutines,
+          }),
+          barAction("section-routines", "clock", "Routines", "bottom", () => chooseSection(true), {
+            selected: inRoutines,
+          }),
+        ]
+      : [];
   const beside = duo && (show.chat === "task" || shown.name === "home") && !searching;
   const statusInList = statusPane(show) === "list";
   const splitChat = split && show.chat === "task";
-  const hidden = splitChat && !!shownTask && listHidden;
+  const hidden =
+    ((splitChat && !!shownTask) || (inRoutines && show.chat === "routines")) && listHidden;
   // While the list owns the vertical bar, the chat pane's screens leave it alone.
   const listBarActive =
     split &&
@@ -779,6 +816,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
             }
           : undefined
       }
+      onRoutines={workFirst && !sections && !all ? () => push(allRoutines) : undefined}
       onOpenBot={openBot}
       onDuplicate={setDuplicating}
       onOpenChat={(target) => selectTask(target, "home")}
@@ -975,10 +1013,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       onSearch={() => (split ? setPaneSearching(true) : nav.dispatch(StackActions.push("search")))}
       onNew={
         canWrite(state.connection) && state.bots.length
-          ? () =>
-              newForBot(
-                shown.name === "home" || shown.name === "all" ? state.bots[0]!.id : shown.botId,
-              )
+          ? () => newForBot(listBot?.id ?? state.bots[0]!.id)
           : undefined
       }
       onNewTask={newForBot}
@@ -994,7 +1029,22 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       background: theme.c.bg,
     },
   };
-  const listContent = (
+  const listContent = inRoutines ? (
+    <Routines
+      state={state}
+      bot={null}
+      id={null}
+      pane="list"
+      now={now}
+      onBack={() => chooseSection(false)}
+      onRoutine={(id) => {
+        setListHidden(false);
+        if (shown.name === "routines" && shown.id !== null)
+          nav.dispatch(StackActions.replace("routines", { ...allRoutines, id }));
+        else push({ ...allRoutines, id });
+      }}
+    />
+  ) : (
     <VerticalBarScope active={listBarActive && !settingsInline}>
       <BackLayer shown={!paneSearching && !searching}>
         <ThreadLinksContext.Provider value={threadLinks}>
@@ -1151,6 +1201,11 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   };
   const screens = (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
+      {inRoutines && !settingsInline && (
+        <VerticalBar
+          actions={show.chat === "routines" ? [barListToggle({ hidden, toggle: toggleList })] : []}
+        />
+      )}
       {listPane}
       {/* The navigator keeps its place in either posture, so its screens stay mounted. */}
       {split && stackName === "search" && (
@@ -1406,31 +1461,37 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
             <Stack.Screen name="routines" options={paneOptions}>
               {({ navigation, route }) => {
                 const place = route.params;
-                const routineBot = state.bots.find((each) => each.id === place.botId);
+                const routineBot =
+                  place.botId === null ? null : state.bots.find((each) => each.id === place.botId);
                 return screen(
                   (focused) =>
-                    routineBot && (
-                      <Routines
-                        state={state}
-                        bot={routineBot}
-                        id={place.id}
-                        now={now}
-                        onBack={() => navigation.goBack()}
-                        {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
-                        covered={!focused}
-                        onRoutine={(id, botId) =>
-                          push({ ...place, id, ...(botId ? { botId } : {}) })
-                        }
-                        onTask={(task) =>
-                          push({
-                            name: "task",
-                            botId: task.botId,
-                            key: task.key,
-                            from: "routines",
-                            routine: place,
-                          })
-                        }
-                      />
+                    sections && place.botId === null && place.id === null ? (
+                      <EmptyPane testID="no-routine" body="Pick a routine" />
+                    ) : (
+                      routineBot !== undefined && (
+                        <Routines
+                          pane={sections && place.botId === null ? "detail" : undefined}
+                          state={state}
+                          bot={routineBot}
+                          id={place.id}
+                          now={now}
+                          onBack={() => navigation.goBack()}
+                          {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
+                          covered={!focused}
+                          onRoutine={(id, botId) =>
+                            push({ ...place, id, ...(botId ? { botId } : {}) })
+                          }
+                          onTask={(task) =>
+                            push({
+                              name: "task",
+                              botId: task.botId,
+                              key: task.key,
+                              from: "routines",
+                              routine: place,
+                            })
+                          }
+                        />
+                      )
                     ),
                   navigation,
                 );
@@ -1559,7 +1620,11 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       )}
     </View>
   );
-  return <TaskVisit.Provider value={engine ? visit : null}>{screens}</TaskVisit.Provider>;
+  return (
+    <TaskVisit.Provider value={engine ? visit : null}>
+      <BarSections.Provider value={sectionActions}>{screens}</BarSections.Provider>
+    </TaskVisit.Provider>
+  );
 }
 
 type ScreenNavigation = NativeStackNavigationProp<StackParams>;

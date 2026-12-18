@@ -29,7 +29,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
-import { selectedTitles } from "../simulator/jobs.ts";
+import { engineCheck, selectedTitles } from "../simulator/jobs.ts";
 import { saveDevLogs } from "../simulator/harness.ts";
 import { bootDevice, installApp, within } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
@@ -471,7 +471,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const selected = new Set<string>(
       titles.map((title) => {
         if (title.startsWith("F-535:")) return "pictures";
-        if (title.startsWith("on the engine:")) return "engine";
+        if (engineCheck(title)) return "engine";
         return "ordinary";
       }),
     );
