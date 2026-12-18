@@ -8,6 +8,7 @@ import {
   type CSSProperties,
 } from "react";
 import { pictureUrl } from "./layout.ts";
+import { watchShown } from "./on-screen.ts";
 import "./scene-frame.css";
 
 const encoded = new WeakMap<HTMLCanvasElement, Promise<string | undefined>>();
@@ -97,23 +98,12 @@ export const SceneFrame = memo(function SceneFrame({ picture }: { picture: strin
     holder.style.setProperty("--scene-picture", url);
     return () => void holder.style.removeProperty("--scene-picture");
   }, [url]);
-  // Weather and light move only while the frame is on screen in a visible window.
+  // Weather and light move only while the frame is seen: in view, in a visible window, its chat
+  // not covered by Settings or a pane over the whole window.
   useEffect(() => {
     const frame = ref.current;
     if (!frame) return;
-    let inside = false;
-    const update = () => frame.toggleAttribute("data-moving", inside && !document.hidden);
-    // A batch can hold several changes for the frame; the last is where it is now.
-    const observer = new IntersectionObserver((entries) => {
-      inside = !!entries.at(-1)?.isIntersecting;
-      update();
-    });
-    observer.observe(frame);
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
-    };
+    return watchShown(frame, (shown) => frame.toggleAttribute("data-moving", shown));
   }, [url]);
   if (!url) return null;
   return (
