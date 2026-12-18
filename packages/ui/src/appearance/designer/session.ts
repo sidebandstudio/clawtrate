@@ -335,7 +335,10 @@ export function createDesignerSession(
   ): Promise<AskOutcome> {
     const typed = options.words === undefined;
     const refine = options.fresh !== true && refining(host);
-    const images = typed ? state.references.map((item) => item.wire) : [];
+    // A moving wallpaper's reference is only ever local: never sent.
+    const images = typed
+      ? state.references.filter((item) => !item.moving).map((item) => item.wire)
+      : [];
     const fallback = picturePrompt(refine, images.length);
     const text = (options.words ?? state.question).trim().slice(0, QUESTION_MAX_CHARS) || fallback;
     if (text === "") return { empty: true };

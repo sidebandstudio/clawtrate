@@ -686,9 +686,9 @@ test("Studio accepts a picked, pasted or dropped reference and names the recipie
   await sendFiles("paste", 1);
   await expect(card.getByText("2 references")).toBeVisible();
   await sendFiles("dragover", 2);
-  await expect(page.getByText("Drop image references")).toBeVisible();
+  await expect(page.getByText("Drop a picture or a short video")).toBeVisible();
   await sendFiles("drop", 2);
-  await expect(page.getByText("Drop image references")).toHaveCount(0);
+  await expect(page.getByText("Drop a picture or a short video")).toHaveCount(0);
   await expect(card.getByText("4 references")).toBeVisible();
   await expect(card.getByRole("button", { name: "Add another image" })).toHaveCount(0);
   await sendFiles("paste", 1);

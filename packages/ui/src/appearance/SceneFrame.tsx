@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { pictureUrl } from "./layout.ts";
 import { watchShown } from "./on-screen.ts";
@@ -87,7 +88,14 @@ function Side({ side }: { side: "left" | "right" }) {
  * same picture faintly behind them. Only the small light and weather layers move. It never takes a
  * click or a scroll. The chat around it gets the picture too, for a message box that shows it.
  */
-export const SceneFrame = memo(function SceneFrame({ picture }: { picture: string | undefined }) {
+export const SceneFrame = memo(function SceneFrame({
+  picture,
+  motion = null,
+}: {
+  picture: string | undefined;
+  /** A moving wallpaper's video, drawn where the picture shows in Full framing (#3353). */
+  motion?: ReactNode;
+}) {
   const url = pictureUrl(picture);
   const ref = useRef<HTMLDivElement>(null);
   const water = "scene-water" + useId().replace(/[^a-zA-Z0-9-]/g, "");
@@ -135,7 +143,7 @@ export const SceneFrame = memo(function SceneFrame({ picture }: { picture: strin
         </filter>
       </svg>
       <div className="scene-periphery" />
-      <div className="scene-horizon" />
+      <div className="scene-horizon">{motion}</div>
       <Side side="left" />
       <Side side="right" />
     </div>
