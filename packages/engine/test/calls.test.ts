@@ -12,7 +12,6 @@ import {
   CALL_VOICE,
   NO_CALL,
 } from "../src/calls/record.ts";
-import { SCHEMA_VERSION } from "../src/schema.ts";
 import { ARCHIVED } from "../src/turns/commands.ts";
 import { CALL_DROP_MS, MAX_CALL_VOICE_CHARS, MAX_PAGE_CALLS } from "../src/wire/frames.ts";
 import { COMMAND_SCOPES } from "../src/wire/scopes.ts";
