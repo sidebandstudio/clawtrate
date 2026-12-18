@@ -6,11 +6,15 @@
 //   &speech=speech-refused  the system refuses speech recognition
 //   &speech=failed          the microphone stops after the first words
 //   &speechstep=1           each step only when a check calls `clawtrateSpeech.step()`
+// After Done the recognizer settles 300 ms later on the words it was still hearing (the next piece);
+//   &speechfinal=never      it never settles
+//   &speechfinal=late       it settles after Done has stopped waiting
 import {
   dictationScript,
   failedScript,
   refusedScript,
   scriptedSpeech,
+  settledAfter,
   type ScriptedSpeech,
   type SpeechStep,
 } from "@clawtrate/core";
@@ -30,7 +34,16 @@ const SCRIPTS: Record<string, () => SpeechStep[]> = {
   failed: () => failedScript(DICTATED.slice(0, 2), "The microphone was disconnected."),
 };
 
+/** How long after Done the scripted recognizer settles: in time, after Done's wait, or never. */
+const SETTLE_MS: Record<string, number | null> = { never: null, late: 2_000 };
+
 export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
   const script = SCRIPTS[params.get("speech") ?? ""];
-  return script ? scriptedSpeech(script(), { stepped: params.get("speechstep") === "1" }) : null;
+  if (!script) return null;
+  const final = params.get("speechfinal") ?? "";
+  const settleMs = final in SETTLE_MS ? SETTLE_MS[final]! : 300;
+  return scriptedSpeech(script(), {
+    stepped: params.get("speechstep") === "1",
+    ...(settleMs === null ? {} : { onFinish: settledAfter(DICTATED, settleMs) }),
+  });
 }

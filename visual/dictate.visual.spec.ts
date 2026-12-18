@@ -24,22 +24,29 @@ const NARROW: Size = { name: "390", width: 390, height: 844 };
 
 const SCENE = `scene=composer&${OTTO_DISK}&panel=closed`;
 const SAID = "Clear the transcode cache and keep the old copy for a week.";
+/** The words heard 2.3 s in: the third piece. */
+const HEARD = "Clear the transcode cache and keep the old copy";
+/** How long Done waits for the settled words (FINAL_WAIT_MS), and how soon they come here. */
+const WAIT_MS = 1_000;
+const SETTLE_MS = 300;
 
 /** The scripted source as the check reads it back. */
 type Scripted = {
   listens: number;
-  releases: number;
+  finishes: number;
+  cancels: number;
   listening: boolean;
+  microphoneOn: boolean;
   settingsOpened: string | null;
 };
 
 /**
  * Open the composer with the page clock held, so nothing moves until the check runs it. `speech`
- * names the fixture's scripted source, or none.
+ * names the fixture's scripted source, or none; `extra` adds to the address.
  */
-async function open(page: Page, theme: Theme, speech: string | null = "words") {
+async function open(page: Page, theme: Theme, speech: string | null = "words", extra = "") {
   await page.clock.install({ time: NOW });
-  await page.goto(`/?${SCENE}${speech ? `&speech=${speech}` : ""}&theme=${theme}`);
+  await page.goto(`/?${SCENE}${speech ? `&speech=${speech}` : ""}${extra}&theme=${theme}`);
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expect
@@ -58,16 +65,24 @@ const discard = (page: Page) => bar(page).getByRole("button", { name: "Discard",
 const words = (page: Page) => page.getByTestId("dictation-words");
 const time = (page: Page) => page.getByTestId("dictation-time");
 const line = (page: Page) => page.getByTestId("dictation-line");
+const title = (page: Page) => page.locator(".title-pill");
 const scripted = (page: Page) =>
   page.evaluate(() => {
     const source = (window as unknown as { clawtrateSpeech: Scripted }).clawtrateSpeech;
     return {
       listens: source.listens,
-      releases: source.releases,
+      finishes: source.finishes,
+      cancels: source.cancels,
       listening: source.listening,
+      microphoneOn: source.microphoneOn,
       settingsOpened: source.settingsOpened,
     };
   });
+/** Finished or cancelled, in all. */
+const ends = async (page: Page) => {
+  const source = await scripted(page);
+  return source.finishes + source.cancels;
+};
 
 /** Run the page clock `ms` forward in steps of 50 ms, so every frame and step between runs. */
 async function run(page: Page, ms: number) {
@@ -91,7 +106,7 @@ async function dictating(page: Page) {
   await expect(bar(page)).toBeVisible();
   await expect(done(page)).toBeFocused();
   await run(page, 120 + 3 * 700 + 100);
-  await expect(words(page)).toHaveText("Clear the transcode cache and keep the old copy");
+  await expect(words(page)).toHaveText(HEARD);
   await expect(time(page)).toHaveText("0:02");
 }
 
@@ -102,6 +117,26 @@ async function pressAt(page: Page, draft: string, at: number) {
   await mic(page).click();
   await expect(bar(page)).toBeVisible();
 }
+
+/** Open another of Otto's tasks from the rail, and wait for it. */
+async function openTask(page: Page, name: RegExp, heading: string) {
+  await page.getByTestId("bot-list").getByRole("button", { name }).click();
+  await run(page, 200);
+  await expect(title(page)).toContainText(heading);
+  await expect(field(page)).toBeVisible();
+}
+const toBackup = (page: Page) => openTask(page, /^Weekly backup check/, "Weekly backup check");
+const toDisk = (page: Page) => openTask(page, /^Disk almost full/, "Disk almost full");
+
+/** The window hidden `times` times in a row, as the system says it, without a real hide. */
+const hide = (page: Page, times = 1) =>
+  page.evaluate((times) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    for (let each = 0; each < times; each += 1) {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("pagehide"));
+    }
+  }, times);
 
 test("with no speech source the composer has no microphone", async ({ page }) => {
   await open(page, "dark", null);
@@ -128,37 +163,76 @@ test("the microphone sits between the field and Send, with its own name and tool
   await expect(mic(page)).toBeFocused();
 });
 
-test("Done puts the words in an empty box, and focus with them; nothing is sent", async ({
+test("Done stops the microphone, waits for the settled words, and puts them in the box; nothing is sent", async ({
   page,
 }) => {
   await open(page, "dark");
   const before = await page.getByTestId("transcript").ariaSnapshot();
   await dictating(page);
-  // On to the settled words.
-  await run(page, 700);
   await done(page).click();
+  // The microphone is off at once; the bar holds while the recognizer settles.
+  expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0, microphoneOn: false });
+  await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+  await expect(done(page)).toHaveAttribute("aria-busy", "true");
+  await expect(field(page)).toHaveValue("");
+  // The settled words have one more piece than the last heard: they are what goes in.
+  await run(page, SETTLE_MS);
   await expect(bar(page)).toHaveCount(0);
   await expect(field(page)).toHaveValue(SAID);
   await expect(field(page)).toBeFocused();
   expect(await field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(
     SAID.length,
   );
-  expect(await scripted(page)).toMatchObject({ listens: 1, releases: 1, listening: false });
+  await run(page, WAIT_MS * 2);
+  await expect(field(page)).toHaveValue(SAID);
+  expect(await ends(page)).toBe(1);
   expect(await page.getByTestId("transcript").ariaSnapshot()).toBe(before);
+});
+
+test("Done with no settled words puts the last words heard in the box once, when the wait ends", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", "&speechfinal=never");
+  await dictating(page);
+  await done(page).click();
+  await run(page, WAIT_MS - 50);
+  await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+  await expect(field(page)).toHaveValue("");
+  await run(page, 50);
+  await expect(bar(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(HEARD);
+  await run(page, WAIT_MS * 3);
+  await expect(field(page)).toHaveValue(HEARD);
+  expect(await ends(page)).toBe(1);
+});
+
+test("settled words that come after Done stopped waiting are not inserted", async ({ page }) => {
+  await open(page, "dark", "words", "&speechfinal=late");
+  await dictating(page);
+  await done(page).click();
+  await run(page, WAIT_MS);
+  await expect(field(page)).toHaveValue(HEARD);
+  // The late words come at 2 s; the box keeps what it took.
+  await run(page, 2_000);
+  await expect(field(page)).toHaveValue(HEARD);
+  expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0, listening: false });
 });
 
 test("Done puts the words at the caret of a draft already there", async ({ page }) => {
   await open(page, "dark");
   await pressAt(page, "Thanks. then tell me", 8);
-  await run(page, 120 + 4 * 700 + 100);
+  await run(page, 120 + 3 * 700 + 100);
   await done(page).click();
+  await run(page, SETTLE_MS);
   await expect(field(page)).toHaveValue(`Thanks. ${SAID} then tell me`);
   expect(await field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(
     `Thanks. ${SAID}`.length,
   );
 });
 
-test("Discard drops the words and brings back the draft as it was", async ({ page }) => {
+test("Discard drops the words and brings back the draft as it was; nothing comes later", async ({
+  page,
+}) => {
   await open(page, "dark");
   await pressAt(page, "A draft already here", 7);
   await run(page, 120 + 2 * 700);
@@ -167,7 +241,9 @@ test("Discard drops the words and brings back the draft as it was", async ({ pag
   await expect(bar(page)).toHaveCount(0);
   await expect(field(page)).toHaveValue("A draft already here");
   await expect(field(page)).toBeFocused();
-  expect(await scripted(page)).toMatchObject({ listens: 1, releases: 1, listening: false });
+  await run(page, 5_000);
+  await expect(field(page)).toHaveValue("A draft already here");
+  expect(await scripted(page)).toMatchObject({ finishes: 0, cancels: 1, microphoneOn: false });
 });
 
 test("Esc part-way drops the words, and a second press listens again", async ({ page }) => {
@@ -178,22 +254,107 @@ test("Esc part-way drops the words, and a second press listens again", async ({ 
   await page.keyboard.press("Escape");
   await expect(bar(page)).toHaveCount(0);
   await expect(field(page)).toHaveValue("Draft");
-  expect(await scripted(page)).toMatchObject({ listens: 1, releases: 1, listening: false });
+  expect(await scripted(page)).toMatchObject({ listens: 1, cancels: 1, listening: false });
   // The scripted words of the first dictation are not carried into the next.
   await mic(page).click();
   await expect(bar(page)).toBeVisible();
   await expect(words(page)).toHaveText("");
-  expect(await scripted(page)).toMatchObject({ listens: 2, releases: 1, listening: true });
+  expect(await scripted(page)).toMatchObject({ listens: 2, cancels: 1, listening: true });
 });
 
-test("Done before the system answers puts nothing in the box and lets go", async ({ page }) => {
+test("Done before the system answers puts nothing in the box, and the later yes starts nothing", async ({
+  page,
+}) => {
   await open(page, "dark");
   await mic(page).click();
   await expect(bar(page)).toHaveAttribute("data-phase", "starting");
   await expect(bar(page)).toContainText("Starting…");
   await done(page).click();
+  await expect(bar(page)).toHaveCount(0);
+  await run(page, 3_000);
+  await expect(bar(page)).toHaveCount(0);
   await expect(field(page)).toHaveValue("");
-  expect(await scripted(page)).toMatchObject({ releases: 1, listening: false });
+  expect(await scripted(page)).toMatchObject({ cancels: 1, listening: false, microphoneOn: false });
+});
+
+test("Esc while the system is still asking: when the yes was due, no recording starts", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await mic(page).click();
+  await run(page, 50);
+  await page.keyboard.press("Escape");
+  await expect(bar(page)).toHaveCount(0);
+  // The scripted yes was due at 120 ms.
+  await run(page, 1_000);
+  await expect(bar(page)).toHaveCount(0);
+  expect(await scripted(page)).toMatchObject({
+    finishes: 0,
+    cancels: 1,
+    listening: false,
+    microphoneOn: false,
+  });
+});
+
+test("leaving for another task puts the words heard so far in this task's draft, and none in the other", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await pressAt(page, "Draft", 5);
+  await run(page, 120 + 2 * 700 + 100);
+  await expect(words(page)).toHaveText("Clear the transcode cache");
+  await toBackup(page);
+  expect(await scripted(page)).toMatchObject({ cancels: 1, finishes: 0, microphoneOn: false });
+  await expect(bar(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("");
+  // What the source would have said next goes nowhere.
+  await run(page, 5_000);
+  await expect(field(page)).toHaveValue("");
+  await toDisk(page);
+  await expect(field(page)).toHaveValue("Draft Clear the transcode cache");
+  expect(await ends(page)).toBe(1);
+});
+
+test("leaving while Done waits: this task's draft gets the words once, the other none, and the settled words change nothing", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await dictating(page);
+  await done(page).click();
+  await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+  await toBackup(page);
+  await expect(field(page)).toHaveValue("");
+  // The settled words were due 300 ms after Done, and the wait ends at 1 s.
+  await run(page, WAIT_MS * 2);
+  await expect(field(page)).toHaveValue("");
+  await toDisk(page);
+  await expect(field(page)).toHaveValue(HEARD);
+  expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0 });
+});
+
+test("a hidden window ends the dictation like Done, at once: the words heard so far, in the box", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  await pressAt(page, "Draft", 5);
+  await run(page, 120 + 700);
+  await hide(page);
+  await expect(bar(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Draft Clear the");
+  await run(page, 5_000);
+  await expect(field(page)).toHaveValue("Draft Clear the");
+  expect(await scripted(page)).toMatchObject({ cancels: 1, finishes: 0, microphoneOn: false });
+});
+
+test("several hide and close notices in a row put the words in once", async ({ page }) => {
+  await open(page, "dark");
+  await pressAt(page, "Draft", 5);
+  await run(page, 120 + 700);
+  await hide(page, 4);
+  await expect(field(page)).toHaveValue("Draft Clear the");
+  await run(page, 1_000);
+  await expect(field(page)).toHaveValue("Draft Clear the");
+  expect(await ends(page)).toBe(1);
 });
 
 test("a refused microphone leaves one line that opens System Settings", async ({ page }) => {
@@ -207,7 +368,7 @@ test("a refused microphone leaves one line that opens System Settings", async ({
   await expect(field(page)).toBeFocused();
   await line(page).getByRole("button", { name: "Turn it on in System Settings" }).click();
   expect(await scripted(page)).toMatchObject({
-    releases: 1,
+    cancels: 1,
     listening: false,
     settingsOpened: "microphone",
   });
@@ -236,20 +397,7 @@ test("a dictation that stops on its own says why and keeps the draft as it was",
   await expect(bar(page)).toHaveCount(0);
   await expect(line(page)).toHaveText("Dictation stopped. The microphone was disconnected.");
   await expect(field(page)).toHaveValue("Draft");
-  expect(await scripted(page)).toMatchObject({ releases: 1, listening: false });
-});
-
-test("a hidden window lets go of the microphone and drops the words", async ({ page }) => {
-  await open(page, "dark");
-  await pressAt(page, "Draft", 5);
-  await run(page, 120 + 700);
-  await page.evaluate(() => {
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect(bar(page)).toHaveCount(0);
-  await expect(field(page)).toHaveValue("Draft");
-  expect(await scripted(page)).toMatchObject({ releases: 1, listening: false });
+  expect(await scripted(page)).toMatchObject({ cancels: 1, listening: false });
 });
 
 /**
@@ -285,7 +433,8 @@ for (const rate of [6, 30]) {
       await expect(time(page)).toHaveText("0:02");
       expect(await levels(page)).not.toEqual(first);
       await done(page).click();
-      await expect(field(page)).toHaveValue("Clear the transcode cache and keep the old copy");
+      await run(page, SETTLE_MS);
+      await expect(field(page)).toHaveValue(SAID);
     });
   });
 }
@@ -341,8 +490,8 @@ for (const theme of THEMES)
       test(`after Done, ${theme}, ${size.name}`, async ({ page }) => {
         await open(page, theme);
         await dictating(page);
-        await run(page, 900);
         await done(page).click();
+        await run(page, SETTLE_MS);
         await expect(field(page)).toHaveValue(SAID);
         await page.mouse.move(0, 0);
         await settle(page);

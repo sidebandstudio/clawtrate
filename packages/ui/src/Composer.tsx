@@ -694,21 +694,62 @@ export function Composer({
     () => (speech ? createDictation(speech, setDictating) : null),
     [speech],
   );
-  // Another task or bot, or the conversation left: the words go and the microphone is let go.
-  useEffect(() => () => dictation?.discard(), [dictation]);
   const doneRef = useRef<HTMLButtonElement>(null);
   /** Where the caret was in the field when the microphone was pressed. */
   const dictatedAt = useRef({ start: 0, end: 0 });
-  const listening = dictating.phase !== "off";
-  // A window hidden or closed lets go of the microphone; one only behind another keeps listening.
+  /** The draft as last drawn, for words that come in after Done's wait. */
+  const textNow = useRef(text);
+  useLayoutEffect(() => {
+    textNow.current = text;
+  });
+  /** Words dictated into this task's draft, where the caret was: nothing is sent. */
+  const putWords = (words: string) => {
+    const placed = placeWords(
+      textNow.current,
+      dictatedAt.current.start,
+      dictatedAt.current.end,
+      words,
+    );
+    textNow.current = placed.text;
+    setText(placed.text);
+    caretAt.current = placed.caret;
+  };
+  // Another task or bot opened, or the conversation left: the words heard so far go into this
+  // task's draft, written as the composer goes, and the microphone is let go.
   useEffect(() => {
-    if (!listening || !dictation) return;
-    const hidden = () => {
-      if (document.visibilityState === "hidden") dictation.discard();
+    if (!dictation) return;
+    const at = dictatedAt;
+    return () => {
+      const words = dictation.leave();
+      if (words)
+        writeDraft(
+          draftKey,
+          placeWords(readDraft(draftKey), at.current.start, at.current.end, words).text,
+        );
     };
+  }, [dictation, draftKey]);
+  const listening = dictating.phase !== "off";
+  // A window hidden or closed does the same, into the box; one only behind another keeps listening.
+  const leaveRef = useRef(() => {});
+  useLayoutEffect(() => {
+    leaveRef.current = () => {
+      const words = dictation?.leave();
+      if (words) putWords(words);
+    };
+  });
+  useEffect(() => {
+    if (!listening) return;
+    const hidden = () => {
+      if (document.visibilityState === "hidden") leaveRef.current();
+    };
+    const closed = () => leaveRef.current();
     document.addEventListener("visibilitychange", hidden);
-    return () => document.removeEventListener("visibilitychange", hidden);
-  }, [listening, dictation]);
+    window.addEventListener("pagehide", closed);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", closed);
+    };
+  }, [listening]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
@@ -727,14 +768,7 @@ export function Composer({
     dictation.clearLine();
     dictation.start();
   };
-  const finishDictation = () => {
-    if (!dictation) return;
-    const words = dictation.done();
-    if (!words) return;
-    const placed = placeWords(text, dictatedAt.current.start, dictatedAt.current.end, words);
-    setText(placed.text);
-    caretAt.current = placed.caret;
-  };
+  const finishDictation = () => dictation?.done(putWords);
 
   const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
   const view: ComposerView = composerFor(transcript, {

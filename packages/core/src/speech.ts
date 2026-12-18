@@ -20,16 +20,27 @@ export type SpeechEvent =
   /** Listening stopped on its own; `message` says why, in a sentence. */
   | { kind: "failed"; message: string };
 
-/** One listening, from `listen` until `release`. */
+/**
+ * One listening, from `listen` until one of its two ways out, called exactly once: `finish` when
+ * the person is done, `cancel` for anything else.
+ */
 export type SpeechListening = {
-  /** Stop listening and let go of the microphone. Nothing is reported after it. */
-  release(): void;
+  /**
+   * The person pressed Done: stop taking audio and let go of the microphone at once. The source
+   * may still report the settled words (`final`), and then nothing more.
+   */
+  finish(): void;
+  /**
+   * Discard, Esc, or the person left: stop at once and let go of the microphone. Nothing is
+   * reported after it, and a permission answered after it starts nothing.
+   */
+  cancel(): void;
 };
 
 export type SpeechSource = {
   /**
    * Ask the system for the microphone and speech recognition, the first time only, then listen.
-   * Everything heard comes to `report`, until the listening is released.
+   * Everything heard comes to `report`, until the listening is finished or cancelled.
    */
   listen(report: (event: SpeechEvent) => void): SpeechListening;
   /** Open the system's privacy settings for what was refused. Absent where there are none. */
@@ -45,10 +56,14 @@ export type ScriptedSpeech = SpeechSource & {
   step(): boolean;
   /** How many times `listen` was called. */
   readonly listens: number;
-  /** How many times a listening was released. */
-  readonly releases: number;
-  /** Whether a listening is open now. */
+  /** How many times a listening was finished. */
+  readonly finishes: number;
+  /** How many times a listening was cancelled. */
+  readonly cancels: number;
+  /** Whether a listening may still report something. */
   readonly listening: boolean;
+  /** Whether the microphone is on: the system said yes, and the listening hasn't ended. */
+  readonly microphoneOn: boolean;
   /** What the latest `openSettings` opened, or null before any. */
   readonly settingsOpened: SpeechAccess | null;
 };
@@ -56,49 +71,79 @@ export type ScriptedSpeech = SpeechSource & {
 /**
  * A source that plays `script` to each listening. Timed (the default), each step waits its
  * `after` on the page's own timers, which a check's page clock drives; `stepped`, a step comes only
- * when `step()` is called. Releasing stops the script: nothing is reported after it.
+ * when `step()` is called. `finish` stops the script and plays what `onFinish` gives for the words
+ * heard so far (by default nothing: no settled words come); `cancel` stops everything.
  */
 export function scriptedSpeech(
   script: readonly SpeechStep[],
-  { stepped = false }: { stepped?: boolean } = {},
+  {
+    stepped = false,
+    onFinish = () => [],
+  }: { stepped?: boolean; onFinish?: (heard: string) => readonly SpeechStep[] } = {},
 ): ScriptedSpeech {
   let listens = 0;
-  let releases = 0;
-  let current: { report: (event: SpeechEvent) => void; next: number } | null = null;
+  let finishes = 0;
+  let cancels = 0;
+  let microphoneOn = false;
+  type Open = {
+    report: (event: SpeechEvent) => void;
+    steps: readonly SpeechStep[];
+    next: number;
+    heard: string;
+  };
+  let current: Open | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let settingsOpened: SpeechAccess | null = null;
 
+  const stopTimer = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
   const emit = (): boolean => {
     const open = current;
-    if (!open || open.next >= script.length) return false;
-    const { event } = script[open.next]!;
+    if (!open || open.next >= open.steps.length) return false;
+    const { event } = open.steps[open.next]!;
     open.next += 1;
+    if (event.kind === "ready") microphoneOn = true;
+    if (event.kind === "words") open.heard = event.text;
+    if (event.kind === "refused" || event.kind === "failed") microphoneOn = false;
     open.report(event);
     return true;
   };
   const schedule = () => {
     const open = current;
-    if (stepped || !open || open.next >= script.length) return;
+    if (stepped || !open || open.next >= open.steps.length) return;
     timer = setTimeout(() => {
       timer = null;
       if (current === open && emit()) schedule();
-    }, script[open.next]!.after);
+    }, open.steps[open.next]!.after);
   };
 
   return {
     listen(report) {
       listens += 1;
-      if (timer !== null) clearTimeout(timer);
-      const open = { report, next: 0 };
+      stopTimer();
+      microphoneOn = false;
+      const open: Open = { report, steps: script, next: 0, heard: "" };
       current = open;
       schedule();
       return {
-        release() {
-          releases += 1;
+        finish() {
+          finishes += 1;
+          if (current !== open) return;
+          stopTimer();
+          microphoneOn = false;
+          // Only the settled words are left to come.
+          open.steps = onFinish(open.heard).filter((step) => step.event.kind === "words");
+          open.next = 0;
+          schedule();
+        },
+        cancel() {
+          cancels += 1;
           if (current !== open) return;
           current = null;
-          if (timer !== null) clearTimeout(timer);
-          timer = null;
+          stopTimer();
+          microphoneOn = false;
         },
       };
     },
@@ -109,15 +154,36 @@ export function scriptedSpeech(
     get listens() {
       return listens;
     },
-    get releases() {
-      return releases;
+    get finishes() {
+      return finishes;
+    },
+    get cancels() {
+      return cancels;
     },
     get listening() {
-      return current !== null;
+      return current !== null && current.next < current.steps.length;
+    },
+    get microphoneOn() {
+      return microphoneOn;
     },
     get settingsOpened() {
       return settingsOpened;
     },
+  };
+}
+
+/**
+ * What a recognizer settles on after Done: `heard` with the words it was still hearing, the next
+ * of `pieces` after the one heard (or the same, when it was the last), `afterMs` later.
+ */
+export function settledAfter(
+  pieces: readonly string[],
+  afterMs: number,
+): (heard: string) => SpeechStep[] {
+  return (heard) => {
+    const at = pieces.indexOf(heard);
+    const text = at >= 0 && at + 1 < pieces.length ? pieces[at + 1]! : heard;
+    return text ? [{ after: afterMs, event: { kind: "words", text, final: true } }] : [];
   };
 }
 

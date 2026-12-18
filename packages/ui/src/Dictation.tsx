@@ -34,17 +34,21 @@ function bars(levels: readonly number[]): number[] {
   return [...Array<number>(LEVEL_BARS - shown.length).fill(REST), ...shown];
 }
 
-/** The time now, read every quarter second from `since` on, for the elapsed time; null before. */
-function useNow(since: number | null): number | null {
+/**
+ * The time now, read every quarter second while the microphone is on (from `since`, until
+ * `until`), for the elapsed time; null before it comes on.
+ */
+function useNow(since: number | null, until: number | null): number | null {
   const [now, setNow] = useState<number | null>(null);
+  const on = since !== null && until === null;
   useEffect(() => {
-    if (since === null) return;
+    if (!on) return;
     const read = () => setNow(Date.now());
     const timer = setInterval(read, 250);
     read();
     return () => clearInterval(timer);
-  }, [since]);
-  return since === null ? null : now;
+  }, [on]);
+  return since === null ? null : (until ?? now);
 }
 
 export function DictationBar({
@@ -58,7 +62,10 @@ export function DictationBar({
   onDone: () => void;
   onDiscard: () => void;
 }) {
-  const now = useNow(view.since);
+  const now = useNow(view.since, view.until);
+  // After Done the microphone is off: the level rests, the time stops, and the bar waits a moment
+  // for the settled words with nothing more to press.
+  const finishing = view.phase === "finishing";
   // The latest words stay in view: once they are longer than their room, the start goes under the
   // edge.
   const wordsRef = useRef<HTMLSpanElement>(null);
@@ -69,7 +76,7 @@ export function DictationBar({
     room.toggleAttribute("data-overflow", room.scrollWidth > room.clientWidth);
   }, [view.words]);
   const still = stillMotion();
-  const shown = still ? STILL : bars(view.levels);
+  const shown = still ? STILL : bars(finishing ? [] : view.levels);
   return (
     <div
       className="composer-row dictation"
@@ -81,7 +88,7 @@ export function DictationBar({
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
-        onDiscard();
+        if (!finishing) onDiscard();
       }}
     >
       <button
@@ -89,14 +96,15 @@ export function DictationBar({
         className="icon-button"
         data-variant="quiet"
         aria-label={DICTATION_WORDS.discard}
+        aria-disabled={finishing || undefined}
         title={`${DICTATION_WORDS.discard} (Esc)`}
-        onClick={onDiscard}
+        onClick={() => !finishing && onDiscard()}
       >
         <CloseIcon />
       </button>
       <span className="dictation-state">
         <span className="dictation-dot" aria-hidden="true" />
-        {view.phase === "listening" ? DICTATION_WORDS.dictating : DICTATION_WORDS.starting}
+        {view.phase === "starting" ? DICTATION_WORDS.starting : DICTATION_WORDS.dictating}
       </span>
       <span ref={wordsRef} className="dictation-words" data-testid="dictation-words">
         {view.words}
@@ -119,9 +127,11 @@ export function DictationBar({
         type="button"
         className="icon-button send-button"
         aria-label={DICTATION_WORDS.done}
+        aria-disabled={finishing || undefined}
+        aria-busy={finishing || undefined}
         title={DICTATION_WORDS.done}
         data-testid="dictation-done"
-        onClick={onDone}
+        onClick={() => !finishing && onDone()}
       >
         <CheckIcon />
       </button>

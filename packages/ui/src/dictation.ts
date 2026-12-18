@@ -1,10 +1,20 @@
-// The composer's Dictate: one dictation from the press of the microphone to Done or Discard, on
-// the host's speech source. Done hands back the words for the box; nothing is ever sent. Every way
-// out lets go of the microphone exactly once.
+// The composer's Dictate: one dictation from the press of the microphone to its way out, on the
+// host's speech source. Nothing is ever sent: words only go into the box. The ways out:
+//   Done      finish, then wait up to FINAL_WAIT_MS for the settled words; else the last heard.
+//   Leaving   (another task or bot, the window hidden or closed) the words heard so far, now; cancel.
+//   Discard   (and Esc) cancel; nothing goes in.
+// The source is finished or cancelled exactly once, and nothing it reports after a way out is used.
 import type { SpeechAccess, SpeechListening, SpeechSource } from "@clawtrate/core";
 
 /** How many of the latest levels the bar draws. */
 export const LEVEL_BARS = 40;
+
+/**
+ * How long Done waits for the settled words after the microphone stops. A recognizer on the device
+ * settles a short phrase within a few hundred milliseconds of the end of the audio; a second covers
+ * that with room, and is as long as the bar may stand after Done before the box takes the words.
+ */
+export const FINAL_WAIT_MS = 1_000;
 
 /** The line under the composer after a dictation that couldn't go on. */
 export type DictationLine =
@@ -14,23 +24,36 @@ export type DictationLine =
 export type DictationView =
   | { phase: "off"; line: DictationLine | null }
   | {
-      /** `starting` until the system says yes and the microphone is on. */
-      phase: "starting" | "listening";
+      /**
+       * `starting` until the system says yes and the microphone is on; `finishing` after Done,
+       * with the microphone off, until the settled words come or the wait ends.
+       */
+      phase: "starting" | "listening" | "finishing";
       /** All the words heard so far. */
       words: string;
       /** The latest levels, oldest first, at most `LEVEL_BARS`. */
       levels: readonly number[];
       /** When the microphone came on (`now()`), or null while starting. */
       since: number | null;
+      /** When the microphone went off (Done), or null while it is on. */
+      until: number | null;
     };
 
 export type Dictation = {
   view(): DictationView;
   /** Press the microphone: ask the source to listen. Nothing happens while one is open. */
   start(): void;
-  /** Done: let go of the microphone and hand back the words, trimmed ("" for none). */
-  done(): string;
-  /** Discard, Esc, or the composer leaving: let go of the microphone and drop the words. */
+  /**
+   * Done: stop the microphone, and give `insert` the settled words, trimmed, once they come, or
+   * the last words heard once the wait ends. `insert` is called at most once, and never with "".
+   */
+  done(insert: (words: string) => void): void;
+  /**
+   * The person left (another task or bot, the window hidden or closed): the words heard so far,
+   * trimmed, for that task's draft now ("" for none), and nothing more later.
+   */
+  leave(): string;
+  /** Discard or Esc: stop, and drop the words. */
   discard(): void;
   /** Forget the line under the composer. */
   clearLine(): void;
@@ -38,77 +61,130 @@ export type Dictation = {
 
 export const OFF: DictationView = { phase: "off", line: null };
 
+/** One dictation's ends: how its listening was ended, if it was, and a Done's wait. */
+type Current = {
+  listening: SpeechListening | null;
+  ended: "finish" | "cancel" | null;
+  /** Whether the latest words were already settled. */
+  settled: boolean;
+  insert: ((words: string) => void) | null;
+  timer: ReturnType<typeof setTimeout> | null;
+};
+
 export function createDictation(
   source: SpeechSource,
   onChange: (view: DictationView) => void,
-  now: () => number = Date.now,
+  {
+    now = Date.now,
+    finalWaitMs = FINAL_WAIT_MS,
+  }: { now?: () => number; finalWaitMs?: number } = {},
 ): Dictation {
   let view: DictationView = OFF;
-  let open: SpeechListening | null = null;
+  let current: Current | null = null;
   const set = (next: DictationView) => {
     view = next;
     onChange(next);
   };
-  /** Let go of the microphone, once: a second call finds nothing open. */
-  const release = () => {
-    const listening = open;
-    open = null;
-    listening?.release();
+  /** End the listening, once, the one way: a second end of either kind does nothing. */
+  const end = (how: "finish" | "cancel") => {
+    if (!current || current.ended) return;
+    current.ended = how;
+    current.listening?.[how]();
+  };
+  /** Forget the dictation: what its source reports from now on, and a Done's wait, go nowhere. */
+  const close = () => {
+    if (current?.timer) clearTimeout(current.timer);
+    current = null;
+  };
+  /** A Done's words, once: into the box, unless there are none. */
+  const settle = (words: string) => {
+    const insert = current?.insert ?? null;
+    close();
+    set(OFF);
+    const trimmed = words.trim();
+    if (trimmed) insert?.(trimmed);
   };
   return {
     view: () => view,
     start() {
       if (view.phase !== "off") return;
-      set({ phase: "starting", words: "", levels: [], since: null });
-      // The listening is this dictation's until it is let go; a report after that is ignored, and
-      // one that lets go while the source is still being asked (a refusal at once) is let go after.
-      let listening: SpeechListening | null = null;
-      let letGo = false;
-      const handle: SpeechListening = {
-        release() {
-          if (letGo) return;
-          letGo = true;
-          listening?.release();
-        },
+      set({ phase: "starting", words: "", levels: [], since: null, until: null });
+      const mine: Current = {
+        listening: null,
+        ended: null,
+        settled: false,
+        insert: null,
+        timer: null,
       };
-      open = handle;
-      listening = source.listen((event) => {
-        if (open !== handle || view.phase === "off") return;
+      current = mine;
+      const listening = source.listen((event) => {
+        if (current !== mine || view.phase === "off") return;
         switch (event.kind) {
           case "ready":
             if (view.phase === "starting") set({ ...view, phase: "listening", since: now() });
             return;
           case "words":
+            if (view.phase === "finishing") {
+              if (event.final) settle(event.text);
+              else set({ ...view, words: event.text });
+              return;
+            }
+            mine.settled = event.final;
             set({ ...view, phase: "listening", since: view.since ?? now(), words: event.text });
             return;
           case "level":
+            if (view.phase === "finishing") return;
             set({
               ...view,
               levels: [...view.levels, Math.min(1, Math.max(0, event.level))].slice(-LEVEL_BARS),
             });
             return;
           case "refused":
-            release();
+            end("cancel");
+            close();
             set({ phase: "off", line: { kind: "refused", what: event.what } });
             return;
           case "failed":
-            release();
+            // After Done the microphone is already off: what was heard still goes in.
+            if (view.phase === "finishing") return settle(view.words);
+            end("cancel");
+            close();
             set({ phase: "off", line: { kind: "failed", message: event.message } });
             return;
         }
       });
-      if (letGo) listening.release();
+      mine.listening = listening;
+      // Ended while the source was still being asked (a refusal at once): ended now, the same way.
+      if (mine.ended) listening[mine.ended]();
     },
-    done() {
+    done(insert) {
+      if (view.phase === "off" || view.phase === "finishing" || !current) return;
+      if (view.phase === "starting") {
+        // Nothing was heard: a yes that comes later starts nothing.
+        end("cancel");
+        close();
+        set(OFF);
+        return;
+      }
+      end("finish");
+      current.insert = insert;
+      if (current.settled) return settle(view.words);
+      set({ ...view, phase: "finishing", until: now() });
+      current.timer = setTimeout(() => settle(view.phase === "off" ? "" : view.words), finalWaitMs);
+    },
+    leave() {
       if (view.phase === "off") return "";
-      const words = view.words.trim();
-      release();
+      const words = view.phase === "starting" ? "" : view.words.trim();
+      // After Done the source was already finished: its settled words, if they come, go nowhere.
+      end("cancel");
+      close();
       set(OFF);
       return words;
     },
     discard() {
-      if (view.phase === "off" && open === null) return;
-      release();
+      if (view.phase === "off") return;
+      end("cancel");
+      close();
       set(OFF);
     },
     clearLine() {
