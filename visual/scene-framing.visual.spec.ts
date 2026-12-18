@@ -686,6 +686,121 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowMoving(frame));
     });
   }
+
+  // Light and weather are masked to the room beside the column: none under the column, the message
+  // box or the header's controls. Read from the boxes and the mask's own edge, in one evaluation.
+  const besideTheColumn = (page: Page) =>
+    chat(page).evaluate((conversation) => {
+      const box = (selector: string) =>
+        conversation.querySelector(selector)!.getBoundingClientRect();
+      const frame = box(".scene-frame");
+      const sides = [...conversation.querySelectorAll(".scene-motion")].map((motion) =>
+        getComputedStyle(motion),
+      );
+      const clear = parseFloat(sides[0]!.getPropertyValue("--scene-clear"));
+      const top = parseFloat(sides[0]!.getPropertyValue("--scene-top"));
+      const text = [".transcript-inner", ".composer-inner", ".title-pill"].map(box);
+      const controls = [...conversation.querySelectorAll(".conversation-header button")]
+        .map((button) => button.getBoundingClientRect())
+        .filter((control) => control.width > 0);
+      return {
+        width: Math.round(frame.width),
+        clear: Math.round(clear),
+        // Each side's mask ends at that edge, measured from its own side of the chat.
+        edges: sides.map((side) => side.maskImage.includes(`rgba(0, 0, 0, 0) ${clear}px`)),
+        room: [
+          Math.round(Math.min(...text.map((each) => each.left)) - frame.left),
+          Math.round(frame.right - Math.max(...text.map((each) => each.right))),
+        ],
+        textClear: text.every(
+          (each) => each.left >= frame.left + clear && each.right <= frame.right - clear,
+        ),
+        controlsClear:
+          controls.length > 0 && controls.every((each) => each.bottom <= frame.top + top),
+      };
+    });
+  /** Snow and Glints saved on side crops, drawn and moving. */
+  const lit = async (page: Page) => {
+    await start(page);
+    await saveScene(page, [
+      ["Atmosphere", "Snow"],
+      ["Light", "Glints"],
+    ]);
+    await escapeSettings(page);
+    const frame = chat(page).locator(".scene-frame");
+    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    return frame;
+  };
+
+  for (const [size, clear, room] of [
+    // A 1160 px chat beside the 280 px sidebar: 200 px each side of the 760 px column.
+    [SIZES.find((each) => each.name === "1440")!, 184, 200],
+    // A 552 px chat around a 500 px column: 26 px each side, too little to show anything.
+    [SIZES.find((each) => each.name === "800")!, 10, 26],
+  ] as const)
+    test.describe(`at ${size.name}`, () => {
+      test.use(contextFor(size));
+      test("moves only beside the column, the message box and the header's controls", async ({
+        page,
+      }) => {
+        await lit(page);
+        const shape = await besideTheColumn(page);
+        expect(shape).toMatchObject({
+          clear,
+          edges: [true, true],
+          room: [room, room],
+          textClear: true,
+          controlsClear: true,
+        });
+        // Nothing is drawn nearer the column than 16 px, and with less than the 24 px feather
+        // beyond that, nothing at all.
+        expect(shape.clear).toBe(room - 16);
+      });
+    });
+
+  for (const rate of [6, 30])
+    test.describe(`following the chat at ${rate}x`, () => {
+      test.use(contextFor(SIZES.find((each) => each.name === "1440")!));
+      test(`the mask follows the sidebar, the work pane and the window`, async ({ page }) => {
+        if (rate === 30) test.slow();
+        const frame = await lit(page);
+        // Each change, the mask's edge read against the column's own boxes until they agree.
+        const follows = (width: (chat: number) => boolean) =>
+          slowed(page, rate, async () => {
+            await expect
+              .poll(async () => {
+                const shape = await besideTheColumn(page);
+                return {
+                  width: width(shape.width),
+                  edges: shape.edges,
+                  textClear: shape.textClear,
+                  controlsClear: shape.controlsClear,
+                  even:
+                    shape.room[0] === shape.room[1] &&
+                    shape.clear === Math.max(0, shape.room[0]! - 16),
+                };
+              })
+              .toEqual({
+                width: true,
+                edges: [true, true],
+                textClear: true,
+                controlsClear: true,
+                even: true,
+              });
+          });
+        await follows((width) => width === 1160);
+        await page.keyboard.press("ControlOrMeta+B");
+        await follows((width) => width > 1160);
+        await page.getByRole("button", { name: "Show work panel" }).click();
+        await follows((width) => width < 1160);
+        await page.setViewportSize({ width: 1100, height: 800 });
+        await follows((width) => width < 1000);
+        await slowed(page, rate, async () => {
+          await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+          expect(await animationCount(frame)).toBe(26);
+        });
+      });
+    });
 });
 
 test.describe("the message box glow", () => {
