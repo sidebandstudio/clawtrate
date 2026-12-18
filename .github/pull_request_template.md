@@ -24,4 +24,4 @@ Closes #
 
 ## How it was checked
 
-<!-- The checks you ran and what they showed, and anything you could not check. Interface changes need before and after screenshots at desktop and phone width (uploaded to this pull request body, never committed to the repository). -->
+<!-- The checks you ran and what they showed, and anything you could not check. For an interface change, the visual records it updates under visual/baselines/ are its before and after. Screenshots at desktop and phone width are welcome too, uploaded to this pull request body and never committed to the repository. -->
