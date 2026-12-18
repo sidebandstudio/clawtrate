@@ -33,7 +33,7 @@ import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings } from "./settings-close.ts";
 import { GetHelp } from "./GetHelp.tsx";
 import { HelpProvider } from "./help-context.tsx";
-import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
+import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 
@@ -93,10 +93,13 @@ function ShellContexts({
 export function App({
   info,
   onUnreadCount,
+  windowMenu,
 }: {
   info: HostInfo;
   /** The host's dock or taskbar badge: called with the number of waiting or unread tasks. */
   onUnreadCount?: ((count: number) => void) | undefined;
+  /** The host's window menu, where it shows no menu bar (Windows): the title row opens it. */
+  windowMenu?: WindowMenu | undefined;
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
@@ -300,12 +303,14 @@ export function App({
           {/* Get help has no checks on the engine yet: it isn't offered there. */}
           <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
             <div className="app" data-connection={lost ? "lost" : undefined}>
-              {drawn === "shell" && (
+              {(drawn === "shell" || windowMenu) && (
                 <TitleBar
                   reading={updated}
                   waitingMessages={waitingMessages}
                   onOpenUpdates={openUpdates}
                   inert={helpOpen}
+                  windowMenu={windowMenu}
+                  bare={drawn !== "shell"}
                 />
               )}
               <UpdateAnnouncer reading={updated} />
