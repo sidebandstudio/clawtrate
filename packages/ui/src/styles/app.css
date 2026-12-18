@@ -4493,7 +4493,7 @@ button.settings-card-open:hover {
 /* The pane's code colours (`work/files.css`), on a reply's block. */
 .md .reply-code .hljs-comment,
 .md .reply-code .hljs-quote {
-  color: var(--text-faint);
+  color: var(--code-comment, var(--text-faint));
   font-style: italic;
 }
 
@@ -4502,7 +4502,7 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-built_in,
 .md .reply-code .hljs-meta,
 .md .reply-code .hljs-section {
-  color: var(--accent);
+  color: var(--code-keyword, var(--accent));
 }
 
 .md .reply-code .hljs-string,
@@ -4510,14 +4510,14 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-symbol,
 .md .reply-code .hljs-template-variable,
 .md .reply-code .hljs-addition {
-  color: var(--warn);
+  color: var(--code-string, var(--warn));
 }
 
 .md .reply-code .hljs-number,
 .md .reply-code .hljs-literal,
 .md .reply-code .hljs-deletion,
 .md .reply-code .hljs-variable {
-  color: var(--danger);
+  color: var(--code-literal, var(--danger));
 }
 
 .md .reply-code .hljs-title,
@@ -4526,7 +4526,7 @@ button.settings-card-open:hover {
 .md .reply-code .hljs-attribute,
 .md .reply-code .hljs-type,
 .md .reply-code .hljs-property {
-  color: var(--text);
+  color: var(--code-name, var(--text));
   font-weight: var(--weight-medium);
 }
 

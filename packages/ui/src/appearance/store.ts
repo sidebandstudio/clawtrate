@@ -21,8 +21,10 @@ import {
   themeColors,
   readOverrides,
   type ThemePalette,
+  type TokenName,
 } from "./theme-overrides.ts";
 import type { Bubbles } from "./paint.ts";
+import { CODE_BORROWS } from "./paint-tokens.ts";
 import {
   FILE_COLOURS,
   cleanName,
@@ -485,6 +487,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     if (theme.id === DEFAULT_THEME_ID) return {};
     const colors = themeColors(theme[side], side, at.bubbles);
     const picks = theme[side].tokens;
+    // Code the theme doesn't color itself takes the borrowed color where it is drawn (app.css).
+    for (const key of Object.keys(CODE_BORROWS)) if (!picks?.[key as TokenName]) delete colors[key];
     // Bot messages overrides the surface under a disabled label. Role edits
     // and themes without this override keep the normal Muted text label.
     if (picks?.["--bg-bubble"]) colors["--button-disabled-label"] = disabledLabel(colors);

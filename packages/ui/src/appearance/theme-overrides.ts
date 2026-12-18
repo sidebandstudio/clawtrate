@@ -1,6 +1,6 @@
 import { contrastOf, luminanceOf, mix, readableOn, type Mode, type Palette } from "./colour.ts";
 import { themeTokens, type Bubbles } from "./paint.ts";
-import { paintToken, type PaintToken } from "./paint-tokens.ts";
+import { CODE_BORROWS, paintToken, type PaintToken } from "./paint-tokens.ts";
 
 export type TokenName = PaintToken["token"];
 type Overrides = Partial<Record<TokenName, string>>;
@@ -246,6 +246,20 @@ export function themeColors(
       const bg = result[fill]!;
       result[label] = readableOn(flatten(label, picks[label], bg, fill), bg, 4.5);
     }
+  }
+  // Code is drawn on Chat and side panel (a reply's code) and on Bot messages (a file's code). A
+  // theme's own code color is made readable on both at the floor of the color it stands in for;
+  // one that can't be keeps the borrowed color, as does every code color a theme doesn't set.
+  const backs = [result["--bg-pane"]!, result["--bg-bubble"]!];
+  const back = backs.toSorted((a, b) => (dark ? -1 : 1) * (luminanceOf(a) - luminanceOf(b)))[0]!;
+  for (const [key, borrowed] of Object.entries(CODE_BORROWS)) {
+    const floor = floors[borrowed as keyof typeof floors];
+    const own =
+      picks[key as TokenName] && readableOn(over(picks[key as TokenName]!, back), back, floor);
+    result[key] =
+      own && backs.every((surface) => contrastOf(own, surface) >= floor - 0.01)
+        ? own
+        : result[borrowed]!;
   }
   return result;
 }

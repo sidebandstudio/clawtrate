@@ -21,6 +21,7 @@ export type PaintGroup =
   | "Buttons"
   | "Status"
   | "Changes"
+  | "Code"
   | "Charts"
   | "Shadows";
 
@@ -42,6 +43,7 @@ export const PAINT_GROUPS: readonly PaintGroup[] = [
   "Buttons",
   "Status",
   "Changes",
+  "Code",
   "Charts",
   "Shadows",
 ];
@@ -83,6 +85,11 @@ export const PAINT_TOKENS: readonly PaintToken[] = [
   { token: "--danger-line", name: "Error border", group: "Status" },
   { token: "--diff-add", name: "Added lines", group: "Changes" },
   { token: "--diff-del", name: "Removed lines", group: "Changes" },
+  { token: "--code-comment", name: "Comments", group: "Code" },
+  { token: "--code-keyword", name: "Keywords", group: "Code" },
+  { token: "--code-string", name: "Strings", group: "Code" },
+  { token: "--code-literal", name: "Numbers", group: "Code" },
+  { token: "--code-name", name: "Names", group: "Code" },
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): PaintToken => ({
     token: `--chart-${n}`,
     name: `Chart ${n}`,
@@ -98,6 +105,15 @@ const BY_TOKEN = new Map(PAINT_TOKENS.map((each) => [each.token, each]));
 /** The table's row for a custom property; undefined for one no theme sets. */
 export const paintToken = (token: string): PaintToken | undefined =>
   BY_TOKEN.get(token as `--${string}`);
+
+/** Each code color and the interface color it borrows while a theme sets none of its own. */
+export const CODE_BORROWS: Readonly<Record<`--code-${string}`, `--${string}`>> = {
+  "--code-comment": "--text-faint",
+  "--code-keyword": "--accent",
+  "--code-string": "--warn",
+  "--code-literal": "--danger",
+  "--code-name": "--text",
+};
 
 /** The row each of a theme's stored colors shows as. */
 const STORED: Readonly<Record<PaintRole, `--${string}`>> = {
@@ -159,6 +175,12 @@ export function sourceLine(
   side: PaintSide,
   stored: Palette,
 ): SourceLine & { words: string } {
+  const borrowed = CODE_BORROWS[token.token as `--code-${string}`];
+  // A code color follows the row it borrows, whatever that row is made from.
+  if (borrowed) {
+    const rows = [paintToken(borrowed)!];
+    return { kind: "from", rows, words: `From ${rows[0]!.name}` };
+  }
   const role = storedRole(token, side);
   if (role === "canvas" || role === "accent") return { kind: "base", words: WORDS.base };
   const base = paintInputs(token.token, side)!.base;

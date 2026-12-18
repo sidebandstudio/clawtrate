@@ -1618,7 +1618,7 @@
 /* Code colours, by the highlighter's classes; the text is the same either way. */
 .code-view .hljs-comment,
 .code-view .hljs-quote {
-  color: var(--text-faint);
+  color: var(--code-comment, var(--text-faint));
   font-style: italic;
 }
 
@@ -1627,7 +1627,7 @@
 .code-view .hljs-built_in,
 .code-view .hljs-meta,
 .code-view .hljs-section {
-  color: var(--accent);
+  color: var(--code-keyword, var(--accent));
 }
 
 .code-view .hljs-string,
@@ -1635,14 +1635,14 @@
 .code-view .hljs-symbol,
 .code-view .hljs-template-variable,
 .code-view .hljs-addition {
-  color: var(--warn);
+  color: var(--code-string, var(--warn));
 }
 
 .code-view .hljs-number,
 .code-view .hljs-literal,
 .code-view .hljs-deletion,
 .code-view .hljs-variable {
-  color: var(--danger);
+  color: var(--code-literal, var(--danger));
 }
 
 .code-view .hljs-title,
@@ -1651,7 +1651,7 @@
 .code-view .hljs-attribute,
 .code-view .hljs-type,
 .code-view .hljs-property {
-  color: var(--text);
+  color: var(--code-name, var(--text));
   font-weight: var(--weight-medium);
 }
 
