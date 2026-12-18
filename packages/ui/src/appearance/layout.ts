@@ -107,8 +107,8 @@ export function styleLayout(root: Marked, layout: Layout | null) {
   const { dataset, style } = root;
   for (const key of Object.keys(LAYOUT) as Choice[]) {
     const name = "scene" + key[0]!.toUpperCase() + key.slice(1);
-    if (layout) dataset[name] = layout[key];
-    else delete dataset[name];
+    if (!layout) delete dataset[name];
+    else if (dataset[name] !== layout[key]) dataset[name] = layout[key];
   }
   if (layout && layout.emblem !== "none") {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${EMBLEMS[layout.emblem]}" fill="none" stroke="black" stroke-linecap="round" stroke-width="1.6"/></svg>`;

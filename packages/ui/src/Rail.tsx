@@ -228,7 +228,15 @@ function StateMark({ state }: { state: RunState | null }) {
  */
 const OnscreenContext = createContext<((element: Element) => () => void) | null>(null);
 
-function Presence({ bot, state, primary }: { bot: Bot; state: RunState | null; primary: boolean }) {
+const Presence = memo(function Presence({
+  bot,
+  state,
+  primary,
+}: {
+  bot: Bot;
+  state: RunState | null;
+  primary: boolean;
+}) {
   const observe = useContext(OnscreenContext);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -253,7 +261,7 @@ function Presence({ bot, state, primary }: { bot: Bot; state: RunState | null; p
       )}
     </span>
   );
-}
+});
 
 type Tip = { text: string; top: number; left: number };
 

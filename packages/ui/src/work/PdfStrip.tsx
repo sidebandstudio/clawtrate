@@ -3,7 +3,15 @@
 // thumbnails near the strip's own view are drawn, all of them within `MAX_PDF_THUMB_PIXELS`; one
 // further away gives its pixels back. Hidden where there is no room for it (`stripShown`).
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { MAX_CANVAS_PIXELS, MAX_PDF_THUMB_PIXELS } from "@clawtrate/core";
 import type { PDFPageProxy } from "pdfjs-dist";
 import { drawPage, releasePage, screenRatio, type PdfFile } from "./pdf.ts";
@@ -27,8 +35,10 @@ export function PdfStrip({
   onGo: (page: number) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const widest = Math.max(0, ...sizes.map((size) => size.width));
-  const boxes = useMemo(() => sizes.map((size) => thumbBox(size, widest)), [sizes, widest]);
+  const boxes = useMemo(() => {
+    const widest = Math.max(0, ...sizes.map((size) => size.width));
+    return sizes.map((size) => thumbBox(size, widest));
+  }, [sizes]);
 
   // The thumbnails within one strip's height above and below what it shows.
   const [near, setNear] = useState<readonly number[]>([]);
@@ -132,7 +142,7 @@ export function PdfStrip({
 }
 
 /** One thumbnail: its page drawn small while it is near, its pixels given back once it isn't. */
-function PdfThumb({
+const PdfThumb = memo(function PdfThumb({
   file,
   number,
   width,
@@ -203,4 +213,4 @@ function PdfThumb({
       data-drawn={pixels > 0 || undefined}
     />
   );
-}
+});

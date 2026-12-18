@@ -26,6 +26,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
@@ -231,7 +232,7 @@ export function CardScope({
       );
       if (!element) return false;
       element.open = true;
-      element.scrollIntoView({ block: "center" });
+      scrollToMessage(element, "center");
       element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
       return true;
     };
@@ -262,7 +263,7 @@ export function CardScope({
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
         scroller.dispatchEvent(new Event("scroll"));
-      } else element.scrollIntoView({ block: "center" });
+      } else scrollToMessage(element, "center");
       const button = [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find(
         (each) => each.textContent?.startsWith("Open"),
       );
@@ -285,17 +286,19 @@ export function CardScope({
     return () => window.removeEventListener("keydown", onKey);
   }, [taskKey, openTask]);
 
+  const scope = useMemo(
+    () => ({
+      placement,
+      cards,
+      startedTasks,
+      lateQuestions,
+      sessionId: transcript.sessionId ?? null,
+      listed,
+    }),
+    [placement, cards, startedTasks, lateQuestions, transcript.sessionId, listed],
+  );
   return (
-    <ScopeContext.Provider
-      value={{
-        placement,
-        cards,
-        startedTasks,
-        lateQuestions,
-        sessionId: transcript.sessionId ?? null,
-        listed,
-      }}
-    >
+    <ScopeContext.Provider value={scope}>
       <CardEnvContext.Provider value={env}>
         <StepHandoverContext.Provider value={handover}>
           <Announcer>{children}</Announcer>
@@ -308,7 +311,7 @@ export function CardScope({
 export function focusPending(ref: CardRef): void {
   const element = document.getElementById(cardDomId(ref));
   if (!element) return;
-  element.scrollIntoView({ block: "start" });
+  scrollToMessage(element, "start");
   // An approval's first decision, Allow, once the whole request shows; while it is cut, the
   // request, so nobody allows what they haven't seen.
   const decision =

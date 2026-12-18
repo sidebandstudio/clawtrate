@@ -4,6 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
@@ -325,7 +326,7 @@ function reviewWork(run: Run, from: HTMLElement): void {
   for (let holder = found.parentElement; holder !== null; holder = holder.parentElement) {
     if (holder instanceof HTMLDetailsElement && !holder.open) holder.open = true;
   }
-  found.scrollIntoView({ block: "center" });
+  scrollToMessage(found, "center");
   found.dataset.flash = "true";
   found.addEventListener("animationend", () => delete found.dataset.flash, { once: true });
 }
