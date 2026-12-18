@@ -49,8 +49,8 @@ export type ScriptedSpeech = SpeechSource & {
   readonly releases: number;
   /** Whether a listening is open now. */
   readonly listening: boolean;
-  /** Each `openSettings`, in order. */
-  readonly settingsOpened: readonly SpeechAccess[];
+  /** What the latest `openSettings` opened, or null before any. */
+  readonly settingsOpened: SpeechAccess | null;
 };
 
 /**
@@ -66,7 +66,7 @@ export function scriptedSpeech(
   let releases = 0;
   let current: { report: (event: SpeechEvent) => void; next: number } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const settingsOpened: SpeechAccess[] = [];
+  let settingsOpened: SpeechAccess | null = null;
 
   const emit = (): boolean => {
     const open = current;
@@ -103,7 +103,7 @@ export function scriptedSpeech(
       };
     },
     openSettings(what) {
-      settingsOpened.push(what);
+      settingsOpened = what;
     },
     step: emit,
     get listens() {
@@ -115,7 +115,9 @@ export function scriptedSpeech(
     get listening() {
       return current !== null;
     },
-    settingsOpened,
+    get settingsOpened() {
+      return settingsOpened;
+    },
   };
 }
 

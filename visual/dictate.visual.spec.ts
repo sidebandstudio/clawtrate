@@ -30,7 +30,7 @@ type Scripted = {
   listens: number;
   releases: number;
   listening: boolean;
-  settingsOpened: string[];
+  settingsOpened: string | null;
 };
 
 /**
@@ -65,7 +65,7 @@ const scripted = (page: Page) =>
       listens: source.listens,
       releases: source.releases,
       listening: source.listening,
-      settingsOpened: [...source.settingsOpened],
+      settingsOpened: source.settingsOpened,
     };
   });
 
@@ -209,7 +209,7 @@ test("a refused microphone leaves one line that opens System Settings", async ({
   expect(await scripted(page)).toMatchObject({
     releases: 1,
     listening: false,
-    settingsOpened: ["microphone"],
+    settingsOpened: "microphone",
   });
   // The next press asks again, and the line goes.
   await mic(page).click();
@@ -224,7 +224,7 @@ test("a refused speech recognition says so, and opens its own settings", async (
     "Clawtrate can’t use speech recognition. Turn it on in System Settings",
   );
   await line(page).getByRole("button", { name: "Turn it on in System Settings" }).click();
-  expect(await scripted(page)).toMatchObject({ settingsOpened: ["speech"] });
+  expect(await scripted(page)).toMatchObject({ settingsOpened: "speech" });
 });
 
 test("a dictation that stops on its own says why and keeps the draft as it was", async ({
