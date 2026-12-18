@@ -9,19 +9,35 @@ const modifier =
 
 export const accessibilityElement = modifier("accessibilityElement");
 export const accessibilityLabel = modifier("accessibilityLabel");
+export const autocorrectionDisabled = modifier("autocorrectionDisabled");
 export const background = modifier("background");
+export const bold = modifier("bold");
 export const buttonStyle = modifier("buttonStyle");
 export const contentShape = modifier("contentShape");
 export const disabled = modifier("disabled");
+export const environment = modifier("environment");
 export const font = modifier("font");
 export const foregroundStyle = modifier("foregroundStyle");
 export const frame = modifier("frame");
 export const ignoreSafeArea = modifier("ignoreSafeArea");
-export const labelStyle = modifier("labelStyle");
+export const interactiveDismissDisabled = modifier("interactiveDismissDisabled");
+export const keyboardType = modifier("keyboardType");
 export const labelsHidden = modifier("labelsHidden");
+export const labelStyle = modifier("labelStyle");
+export const lineLimit = modifier("lineLimit");
 export const listRowBackground = modifier("listRowBackground");
 export const listStyle = modifier("listStyle");
+export const navigationBarTitleDisplayMode = modifier("navigationBarTitleDisplayMode");
+export const navigationTitle = modifier("navigationTitle");
+export const onSubmit = modifier("onSubmit");
+export const pickerStyle = modifier("pickerStyle");
+export const presentationBackground = modifier("presentationBackground");
 export const scrollContentBackground = modifier("scrollContentBackground");
+export const scrollDismissesKeyboard = modifier("scrollDismissesKeyboard");
+export const searchable = modifier("searchable");
+export const submitLabel = modifier("submitLabel");
+export const tag = modifier("tag");
+export const textInputAutocapitalization = modifier("textInputAutocapitalization");
 export const tint = modifier("tint");
 export const shapes = { rectangle: () => ({ shape: "rectangle" }) };
 
