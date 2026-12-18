@@ -19,8 +19,11 @@ import type {
 } from "../types.ts";
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, slotToFire, type Schedule } from "./schedule.ts";
 import {
+  BRIEF_READS,
   MAX_BOT_CHECKINS,
   REMOVED_KEEP_MS,
+  type BriefDelivery,
+  type BriefRead,
   type CheckIn,
   type CheckInRun,
   type CheckInTarget,
@@ -252,6 +255,78 @@ function fieldsOf(
   return out;
 }
 
+const PURPOSE_REFUSED = "A routine's purpose is a brief, or none.";
+const READS_REFUSED =
+  "A brief reads one or more of overnight, questions, routines and tasks, each once.";
+const DELIVER_REFUSED = "A brief goes to its bot's chat, and to the phone or not.";
+const NO_EMAIL = "A brief isn't sent by email.";
+const NOT_A_BRIEF = "Only a brief has reads and a delivery.";
+const BRIEF_NEEDS = "A brief needs what it reads and where it goes.";
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** `value` as a brief's reads, each kind once and nothing else, or undefined when it is not. */
+function readsOf(value: unknown): BriefRead[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const kinds = value.map((each) =>
+    isObject(each) && Object.keys(each).length === 1 && BRIEF_READS.includes(each.kind as never)
+      ? (each.kind as BriefRead["kind"])
+      : undefined,
+  );
+  if (kinds.includes(undefined) || new Set(kinds).size !== kinds.length) return undefined;
+  return kinds.map((kind) => ({ kind: kind! }));
+}
+
+/** `value` as a brief's delivery, or why it is not one. */
+function deliveryOf(value: unknown): BriefDelivery | string {
+  if (!isObject(value)) return DELIVER_REFUSED;
+  if ("email" in value) return NO_EMAIL;
+  const keys = Object.keys(value).sort().join(",");
+  if (keys !== "chat,phone" || value.chat !== true || typeof value.phone !== "boolean") {
+    return DELIVER_REFUSED;
+  }
+  return { chat: true, phone: value.phone };
+}
+
+type BriefFields = {
+  purpose?: "brief" | null;
+  reads?: BriefRead[] | null;
+  deliver?: BriefDelivery | null;
+};
+
+/**
+ * The brief fields a command's payload sets on `current` (none: a new routine), or why they are
+ * refused. A field not given keeps what `current` has. A brief has its reads and its delivery; a
+ * routine that is not one has neither, and one made a plain routine again loses both.
+ */
+function briefFields(payload: Payload, current?: CheckIn): BriefFields | string {
+  const out: BriefFields = {};
+  if ("purpose" in payload) {
+    const { purpose } = payload;
+    if (purpose !== null && purpose !== "brief") return PURPOSE_REFUSED;
+    out.purpose = purpose;
+  }
+  if ("reads" in payload) {
+    const reads = readsOf(payload.reads);
+    if (reads === undefined) return READS_REFUSED;
+    out.reads = reads;
+  }
+  if ("deliver" in payload) {
+    const deliver = deliveryOf(payload.deliver);
+    if (typeof deliver === "string") return deliver;
+    out.deliver = deliver;
+  }
+  const brief = (out.purpose === undefined ? current?.purpose : out.purpose) === "brief";
+  if (!brief) {
+    if (out.reads !== undefined || out.deliver !== undefined) return NOT_A_BRIEF;
+    return current?.purpose === "brief" ? { purpose: null, reads: null, deliver: null } : {};
+  }
+  if ((out.reads ?? current?.reads) === undefined) return BRIEF_NEEDS;
+  if ((out.deliver ?? current?.deliver) === undefined) return BRIEF_NEEDS;
+  return out;
+}
+
 /** The first run once it is turned on at `at`, or why it cannot be. */
 function firstRun(schedule: Schedule, at: number): number | string {
   return nextRun(schedule, at) ?? "That time has passed.";
@@ -304,6 +379,8 @@ export function createCheckIn(
   if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
   const fields = fieldsOf(payload, false);
   if (typeof fields === "string") return { refused: fields };
+  const brief = briefFields(payload);
+  if (typeof brief === "string") return { refused: brief };
   const sourceId = text(payload, "source") ?? null;
   // Importing the same schedule again makes nothing.
   if (sourceId !== null && state.checkInOfSource(sourceId) !== undefined) return NOTHING;
@@ -316,6 +393,7 @@ export function createCheckIn(
   if (typeof next === "string") return { refused: next };
   const checkIn = {
     ...fields,
+    ...(brief.purpose === "brief" ? brief : {}),
     id: newId(),
     botId,
     enabled: !imported,
@@ -345,13 +423,18 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (checkIn === undefined) return GONE;
     // One of a bot that can't run here is paused or removed, never changed.
     if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
-    const given = fieldsOf(command.payload, true);
-    if (typeof given === "string") return { refused: given };
+    const fieldsGiven = fieldsOf(command.payload, true);
+    if (typeof fieldsGiven === "string") return { refused: fieldsGiven };
+    // What a brief reads and where it goes are kept unless given, so an app that knows nothing of
+    // them, editing the time, leaves them as they were.
+    const brief = briefFields(command.payload, checkIn);
+    if (typeof brief === "string") return { refused: brief };
+    const given = { ...fieldsGiven, ...brief };
     if (Object.keys(given).length === 0) return NOTHING;
     // An edit is a change of its own: an Undo of an earlier pause, resume or delete does nothing.
     const fields: Payload = { ...given, changeId: null };
-    if (given.schedule !== undefined && checkIn.enabled) {
-      const next = firstRun(given.schedule, command.at);
+    if (fieldsGiven.schedule !== undefined && checkIn.enabled) {
+      const next = firstRun(fieldsGiven.schedule, command.at);
       if (typeof next === "string") return { refused: next };
       fields.nextRunAt = next;
     }

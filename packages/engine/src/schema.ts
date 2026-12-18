@@ -982,6 +982,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE requests ADD COLUMN closed_by_restart INTEGER;
     `,
   },
+  {
+    version: 56,
+    // A routine's purpose: `brief`, a routine whose runs write the person a brief, with what it
+    // reads (`reads_json`) and where it goes (`deliver_json`), as JSON. All three null on every
+    // routine before, and on any routine that is not a brief.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN purpose TEXT;
+      ALTER TABLE check_ins ADD COLUMN reads_json TEXT;
+      ALTER TABLE check_ins ADD COLUMN deliver_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

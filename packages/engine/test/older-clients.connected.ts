@@ -1127,3 +1127,56 @@ describe.each(ROWS)(
     });
   },
 );
+
+// A routine that writes a brief keeps what it reads and where it goes on the engine. An app from
+// before knows nothing of them: it reads the routine as any other, and its edit of the time sends
+// only the time, so the brief's reads and delivery stay.
+describe.each(ROWS)(
+  "$tag, editing a brief routine's time",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3365: reads it as an ordinary routine, and its new time keeps the brief's reads and delivery", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const brief = {
+        purpose: "brief",
+        reads: [{ kind: "overnight" }, { kind: "questions" }],
+        deliver: { chat: true, phone: true },
+      };
+      const made = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
+        ...brief,
+      }).events[0]?.payload.checkIn as { id: string };
+      const checkInId = made.id;
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const got = (await older.ask(
+        `retime ${JSON.stringify({ id: checkInId, expr: "0 8 * * 1-5" })}`,
+      )) as {
+        retimed: { status: string; routine?: Record<string, unknown> };
+        read: Record<string, unknown>;
+        thrown: string[];
+      };
+      expect(got.thrown).toEqual([]);
+      expect(got.read).toMatchObject({ id: checkInId, name: "Morning brief", delivery: "none" });
+      expect(got.retimed.status).toBe("saved");
+      expect(got.retimed.routine?.schedule).toMatchObject({ kind: "cron", expr: "0 8 * * 1-5" });
+
+      const read = e.record().readers()["checkin.get"]?.({ checkInId });
+      const kept = read !== undefined && "value" in read ? read.value : undefined;
+      expect(kept).toMatchObject({
+        schedule: { kind: "cron", expression: "0 8 * * 1-5", timeZone: "America/New_York" },
+        name: "Morning brief",
+        text: "Write my brief.",
+        ...brief,
+      });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);

@@ -1625,6 +1625,12 @@ export type ServerFrame =
        * once with Undo. An engine without it deletes for good, and an app confirms first.
        */
       routineRestore?: true;
+      /**
+       * `checkin.create` and `checkin.update` take a brief's `purpose`, `reads` and `deliver`, and
+       * routines carry them. An engine without it ignores them and makes a plain routine, so an app
+       * offers a brief only after this.
+       */
+      briefs?: true;
       /** A paired manager can watch this Mac and manage its computer use. */
       macComputer?: true;
       protocol: number;
