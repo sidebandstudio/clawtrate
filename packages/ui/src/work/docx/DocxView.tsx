@@ -11,17 +11,18 @@
 // address, except a link's address that `safeHref` let through, which opens as a Markdown link
 // does. What the file sets is drawn only as numbers the reader bounded and choices it named.
 //
-// The scale is layout, not a transform: every length is points times `--docx-pt`, the pane's width
-// over the file's widest page, one scale for every sheet, so type is the same size on each and a
-// narrower sheet sits centred. Text stays selectable and Find's marks, focus rings and scrolling
-// land where the text is, at any width and as the pane is resized.
+// Every length is points times `--docx-pt`, the pane's width over the file's widest page, one
+// scale for every sheet. While an edge is held, the sheets and their text scale together.
+// Releasing it lays the document out at its new size.
 
 import {
   createContext,
   Fragment,
   useContext,
   useId,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -534,6 +535,23 @@ export function DocxView({
 }) {
   const pictures = useMemo(() => pictureAddresses(doc.pictures), [doc]);
   const sheets = useMemo(() => sheetsOf(doc), [doc]);
+  const pages = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = pages.current;
+    const shell = list?.closest(".shell");
+    if (!list || !shell) return;
+    // One measurement at the press. The container keeps following the pane,
+    // without wrapping every paragraph at every intermediate width.
+    const holdWidth = () => {
+      const width = shell.hasAttribute("data-resizing") ? list.getBoundingClientRect().width : 0;
+      if (width) list.style.setProperty("--docx-held-width", `${width}px`);
+      else list.style.removeProperty("--docx-held-width");
+    };
+    const observer = new MutationObserver(holdWidth);
+    observer.observe(shell, { attributeFilter: ["data-resizing"] });
+    holdWidth();
+    return () => observer.disconnect();
+  }, []);
   const drawn = firstOnly ? sheets.slice(0, 1) : sheets;
   // One scale for the file: the pane's width over its widest page drawn.
   const widest = Math.max(...drawn.map((sheet) => sheet.layout.width));
@@ -542,7 +560,7 @@ export function DocxView({
   const known = sheets.length > 1;
   return (
     <div className="md docx">
-      <div className="docx-pages" style={{ "--docx-widest": widest } as CSSProperties}>
+      <div className="docx-pages" ref={pages} style={{ "--docx-widest": widest } as CSSProperties}>
         {drawn.map((sheet, index) => {
           const frames = doc.frames?.[sheet.section];
           const parts = sheetFrames(frames, sheet, index + 1, doc.evenAndOdd === true);
