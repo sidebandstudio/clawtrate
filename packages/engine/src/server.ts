@@ -14,7 +14,7 @@ import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
-import { viewEvent, viewTurns } from "./older-view.ts";
+import { viewEvent, viewHeld } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
 import {
   AGENTS,
@@ -42,6 +42,7 @@ import type {
   AskEndKind,
   BotPurged,
   DevicePaired,
+  Message,
   Sharing,
   ShellLan,
   ShellTunnel,
@@ -244,6 +245,12 @@ interface Connection {
    * left unknown is sent as an ordinary stop (`older-view.ts`). Fixed as `retries` is.
    */
   recovery: boolean;
+  /**
+   * It said it understands a message's passages (`connection.understands` with `quotes`), before
+   * anything of a task was sent to it; otherwise they are sent as text in the message
+   * (`older-view.ts`). Fixed as `retries` is.
+   */
+  quotes: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -596,6 +603,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.recovery !== undefined && typeof payload.recovery !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.quotes !== undefined && typeof payload.quotes !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -613,6 +623,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.recovery !== undefined) {
       connection.recovery = payload.recovery;
     }
+    if (!connection.delivered && payload.quotes !== undefined) {
+      connection.quotes = payload.quotes;
+    }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
       const kinds = new Set((named as string[]).filter(isKnown));
@@ -629,6 +642,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       value: {
         retries: connection.retries,
         ...(payload.recovery === undefined ? {} : { recovery: connection.recovery }),
+        ...(payload.quotes === undefined ? {} : { quotes: connection.quotes }),
         ...(named === undefined ? {} : { agents: [...connection.kinds] }),
       },
     };
@@ -691,7 +705,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     const { sequence, task, ...rest } = result.snapshot;
     connection.tasks.set(taskId, sequence);
-    const held = viewTurns(rest, connection);
+    const held = viewHeld(rest, connection);
     send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
   };
 
@@ -922,7 +936,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           );
         const viewed = (answer: ServerFrame): ServerFrame =>
           history && answer.t === "answer" && answer.ok
-            ? { ...answer, value: viewTurns(answer.value as { turns: Turn[] }, connection) }
+            ? {
+                ...answer,
+                value: viewHeld(answer.value as { turns: Turn[]; messages: Message[] }, connection),
+              }
             : listed && answer.t === "answer" && answer.ok
               ? {
                   ...answer,
@@ -977,6 +994,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       bufferedAtPing: 0,
       retries: false,
       recovery: false,
+      quotes: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -1264,7 +1282,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}`;
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}`;
       let text = texts.get(key);
       if (text === undefined) {
         text = JSON.stringify({ t: "task.events", taskId, events: [viewEvent(event, connection)] });
