@@ -360,6 +360,81 @@ describe("#3340: a reply still being written when the call ends", () => {
   });
 });
 
+describe("#3340: a reply still being written is not yet cut", () => {
+  /**
+   * A call whose reply has streamed "Hello world." when the person stops hearing it at 5, told
+   * before or after the call ends (by `end`); the reply then finishes as `whole` and its turn ends.
+   * Whether the call was incomplete before the reply was whole, the `call.incomplete` events the
+   * whole message and the turn's end wrote, and the record then and after a restart.
+   */
+  function heardEarly(end: "call.end" | "call.drop", told: "before" | "after", whole: string) {
+    const path = recordPath();
+    let record = testRecord(path, { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    const callId = startCall(record, taskId);
+    const sent = run(record, "message.send", { taskId, text: "Say hello", call: { id: callId } });
+    const turnId = String(
+      sent.events.find((each) => each.kind === "message.sent")?.payload.startsTurn,
+    );
+    run(record, "turn.begin", { turnId });
+    run(record, "turn.hand", { turnId, told: [] });
+    run(record, "turn.message", { turnId, messageId: "reply-early", text: "Hello world." });
+    const heard = () =>
+      expect(
+        refusal(run(record, "call.heard", { callId, messageId: "reply-early", upTo: 5 })),
+      ).toBe("accepted");
+    if (told === "before") heard();
+    record.commit({
+      id: end === "call.drop" ? `effect:call.drop:${callId}` : `person-${++n}`,
+      kind: end,
+      payload: { callId },
+      at: 6000,
+    });
+    if (told === "after") heard();
+    const early = record.snapshot(taskId).calls[0]?.incomplete;
+    const finished = [
+      run(record, "turn.message", { turnId, messageId: "reply-early", text: whole, whole: true }),
+      run(record, "turn.end", { turnId, status: "finished" }),
+    ].flatMap((result) => result.events.filter((event) => event.kind === "call.incomplete"));
+    const live = record.snapshot(taskId);
+    record.close();
+    record = testRecord(path, { newId: randomUUID });
+    const restarted = record.snapshot(taskId);
+    return { early, finished, live, restarted };
+  }
+
+  for (const end of ["call.end", "call.drop"] as const)
+    for (const told of ["before", "after"] as const) {
+      it(`#3340: leaves the call complete when what was heard, told ${told} ${end}, turns out to be the whole reply, live and after a restart`, () => {
+        const { early, finished, live, restarted } = heardEarly(end, told, "Hello");
+        expect(early).toBe(false);
+        expect(finished).toEqual([]);
+        for (const snapshot of [live, restarted]) {
+          expect(snapshot.messages.find((message) => message.id === "reply-early")).toMatchObject({
+            text: "Hello",
+            status: "whole",
+            heardUpTo: 5,
+          });
+          expect(snapshot.calls[0]?.incomplete).toBe(false);
+        }
+      });
+
+      it(`#3340: makes the call incomplete only once the reply, heard less than it is ${told} ${end}, is whole, live and after a restart`, () => {
+        const { early, finished, live, restarted } = heardEarly(end, told, "Hello world.");
+        expect(early).toBe(false);
+        expect(finished).toHaveLength(1);
+        for (const snapshot of [live, restarted]) {
+          expect(snapshot.messages.find((message) => message.id === "reply-early")).toMatchObject({
+            text: "Hello world.",
+            status: "whole",
+            heardUpTo: 5,
+          });
+          expect(snapshot.calls[0]?.incomplete).toBe(true);
+        }
+      });
+    }
+});
+
 describe("#3340: a call's subject counted as its cut counts it", () => {
   /** `count` whole characters, each an "e" with a combining acute accent: two code points apiece. */
   const accented = (count: number) => "é".repeat(count);
