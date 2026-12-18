@@ -219,9 +219,9 @@ export const paletteShape = (canvas: string, accent: string): PaletteShape => ({
 });
 
 type Worked = {
-  /** What its value is made from. */
+  /** What always shapes its value. */
   base(shape: PaletteShape): readonly WorkedFrom[];
-  /** What its readability step checks it against. */
+  /** What changes it only when a contrast check fails: none here today. */
   readable(shape: PaletteShape): readonly WorkedFrom[];
   make(
     base: (from: WorkedFrom) => string,
@@ -239,14 +239,16 @@ const hueOf = (base: (from: WorkedFrom) => string, shape: PaletteShape) =>
  * value is made from and `read` for what it is checked against.
  */
 const WORKED: { readonly [K in WorkedRole]: Worked } = {
+  // The accent's hue (the background's, for a grey accent), as light or as dark as 7:1 on the
+  // background takes: the background always sets its lightness.
   text: {
-    base: ({ grey }) => (grey ? ["canvas", "accent"] : ["accent"]),
-    readable: () => ["canvas"],
-    make: (base, read, shape) => {
+    base: () => ["canvas", "accent"],
+    readable: none,
+    make: (base, _, shape) => {
       const C = Math.min(0.035, oklchOf(base("accent")).C * 0.25);
       const start = { L: shape.dark ? 0.95 : 0.2, C, h: hueOf(base, shape) };
       const direction = shape.dark ? "lighter" : "darker";
-      return hexOf(rgbOfOklch(solveLightness(start, [rgbOf(read("canvas"))], 7, direction)));
+      return hexOf(rgbOfOklch(solveLightness(start, [rgbOf(base("canvas"))], 7, direction)));
     },
   },
   sidebar: {

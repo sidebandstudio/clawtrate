@@ -2,11 +2,14 @@
 // a value, so nothing is left at the default theme's when another is chosen. Text keeps its
 // contrast on every surface, whatever the palette's own colours are.
 //
-// Each colour states what it is made from, as data the code runs: `base`, the palette roles its
-// value is made from, and `readable`, the roles of the surfaces its readability step checks it
-// against. Its `make` reads the base roles through one door and does the readability step through
-// another; reading a role the colour hasn't stated, through either door, throws. The colour table
-// (paint-tokens.ts) reads the same statements for where each colour comes from.
+// Each colour states what it is made from, as data the code runs: `base`, the palette roles that
+// always shape its value, and `readable`, the roles that change it only when a contrast check
+// fails (what it is checked against, and what it is moved toward or swapped for then). Its `make`
+// reads the base roles through one door and the readable roles through another; reading a role the
+// colour hasn't stated, through either door, throws. Every step of the readable door gives back
+// the colour it was handed unchanged whenever its check passes, so a readable role can only change
+// a colour whose check fails. The colour table (paint-tokens.ts) reads the same statements for
+// where each colour comes from.
 
 import {
   contrastOf,
@@ -28,9 +31,9 @@ export type PaintSide = { mode: Mode; bubbles: Bubbles };
 
 /** What a colour is made from on one side. */
 export type PaintInputs = {
-  /** The roles its value is made from. */
+  /** The roles that always shape its value. */
   base: readonly PaintRole[];
-  /** The roles of the surfaces its readability step checks it against. */
+  /** The roles that change it only when a contrast check fails. */
   readable: readonly PaintRole[];
 };
 
@@ -97,7 +100,7 @@ function surfaces(role: Role, dark: boolean, memo: Memo) {
 /** The base door: the stated base roles, and the surfaces made from them. */
 type Base = ReturnType<typeof surfaces> & { role: Role; dark: boolean; ink: string };
 
-/** A colour only the readability step can read: what a text is drawn on. */
+/** A colour only the readable door can read: what a text is drawn on. */
 class Fill {
   readonly #value: string;
   constructor(value: string) {
@@ -108,7 +111,15 @@ class Fill {
   }
 }
 
-/** The readability door: steps that check a colour against the stated readable roles. */
+/** `color` when it passes its check; only when it fails, what `repair` makes. */
+const checked = (color: string, passes: boolean, repair: () => string) =>
+  passes ? color : repair();
+
+/**
+ * The readable door. Each step checks a colour against the stated readable roles and gives it back
+ * unchanged when it passes (`checked`); only a failed check brings those roles in. A role read for
+ * anything else goes through the base door.
+ */
 function readability(role: Role, dark: boolean, memo: Memo) {
   const at = surfaces(role, dark, memo);
   // The surface text has the least contrast on: the lightest in dark, the darkest in light.
@@ -116,32 +127,39 @@ function readability(role: Role, dark: boolean, memo: Memo) {
     [at.raised(), at.bubble(), at.inset(), at.selected(), at.sidebar(), at.canvas()].sort(
       (a, b) => (dark ? -1 : 1) * (luminanceOf(a) - luminanceOf(b)),
     )[0]!;
-  /** `color` moved in lightness until it reads on every surface text is drawn on. */
+  /** `color` as it is when it reads on every surface text is drawn on, else moved in lightness. */
   const legible = (color: string, min: number) => {
     const on = hardest();
     const canvas = at.canvas();
-    return once(memo, `legible ${color} ${min} ${on} ${canvas}`, () => {
-      const moved = readableOn(color, on, min);
-      return contrastOf(on, moved) >= min - 0.01 && contrastOf(canvas, moved) >= min - 0.01
-        ? moved
-        : ink(dark);
-    });
+    return once(memo, `legible ${color} ${min} ${on} ${canvas}`, () =>
+      checked(
+        color,
+        contrastOf(color, on) >= min && contrastOf(canvas, color) >= min - 0.01,
+        () => {
+          const moved = readableOn(color, on, min);
+          return contrastOf(on, moved) >= min - 0.01 && contrastOf(canvas, moved) >= min - 0.01
+            ? moved
+            : ink(dark);
+        },
+      ),
+    );
   };
-  /** Whether a fill is too near the background to tell apart. */
-  const tooNear = (color: string) => contrastOf(color, at.canvas()) < 1.6;
+  /** Your messages' fill as it is, or the accent when it is too near the background. */
+  const message = (fill: string) =>
+    checked(fill, contrastOf(fill, at.canvas()) >= 1.6, () => legible(role("accent"), 4.66));
   return {
     legible,
-    tooNear,
-    /** A chart's marks need 3:1 on the background; each series keeps its hue. */
-    chart: (color: string) => readableOn(color, at.canvas(), 3),
+    message,
+    /** A chart's marks as they are when they have 3:1 on the background; each keeps its hue. */
+    chart: (color: string) =>
+      checked(color, contrastOf(color, at.canvas()) >= 3, () => readableOn(color, at.canvas(), 3)),
     /** The stated role, made legible, as a fill. */
     fill: (name: PaintRole, min: number) => new Fill(legible(role(name), min)),
-    /** Your messages' fill: the palette's, or the accent when that fill is too near the background. */
-    messageFill: () =>
-      new Fill(tooNear(role("message")) ? legible(role("accent"), 4.66) : role("message")),
-    /** What reads on `fill`: `color` when it is clear enough on it, else black or white. */
+    /** Your messages' fill, as a fill. */
+    messageFill: () => new Fill(message(role("message"))),
+    /** `color` when it reads on `fill`, else black or white. */
     on: (fill: Fill, color: string) =>
-      contrastOf(Fill.of(fill), color) > 5 ? color : blackOrWhite(Fill.of(fill)),
+      checked(color, contrastOf(Fill.of(fill), color) > 5, () => blackOrWhite(Fill.of(fill))),
   };
 }
 
@@ -218,9 +236,12 @@ const PAINTS: Readonly<Record<`--${string}`, (side: PaintSide) => Paint>> = {
   "--bubble-user": ({ bubbles }) =>
     bubbles === "neutral"
       ? legibleFrom(["text"], text)
-      : legibleFrom(["message", "accent"], (b, r) =>
-          r.tooNear(b.role("message")) ? accent(b, r) : b.role("message"),
-        ),
+      : // The accent only when the message fill is too near the background.
+        {
+          base: ["message"],
+          readable: ["accent", ...SURFACES],
+          make: (b, r) => r.message(b.role("message")),
+        },
   "--bubble-user-text": ({ bubbles }) =>
     bubbles === "neutral"
       ? from(["canvas"], (b) => b.canvas())

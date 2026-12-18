@@ -315,12 +315,12 @@ describe("#3428: where each color comes from, for the side and the theme shown",
       paletteFrom(mode, { canvas: mode === "dark" ? "#101114" : "#fafafa", accent: "#3d8bff" });
     for (const side of SIDES) {
       const stored = made(side.mode);
-      expect(line("--text-muted", side, stored).words).toBe("From Background and Text");
-      expect(line("--bg-raised", side, stored).words).toBe("From Background and Accent");
-      // Text is lightened or darkened only to read on the background: the background is checked, not used.
-      expect(line("--text", side, stored).words).toBe("From Accent");
+      expect(line("--text-muted", side, stored).words).toBe("From Background + Text");
+      expect(line("--bg-raised", side, stored).words).toBe("From Background + Accent");
+      // The background always sets how light or dark the text is, so it is a source.
+      expect(line("--text", side, stored).words).toBe("From Background + Accent");
       expect(line("--bg-rail", side, stored).words).toBe(
-        side.mode === "dark" ? "From Background" : "From Background and Accent",
+        side.mode === "dark" ? "From Background" : "From Background + Accent",
       );
       expect(line("--warn", side, stored).words).toBe("Same in every theme");
       expect(line("--danger", side, stored).words).toBe("Same in every theme");
@@ -332,13 +332,13 @@ describe("#3428: where each color comes from, for the side and the theme shown",
     for (const side of SIDES) {
       expect(line("--text", side, clawtrate[side.mode]).words).toBe("Set by this theme");
       expect(line("--text-muted", side, clawtrate[side.mode]).words).toBe(
-        "From Background and Accent",
+        "From Background + Accent",
       );
     }
-    // An accent with too little color takes its hue from the background.
+    // An accent with too little color takes its hue from the background, which is a source anyway.
     const grey = paletteFrom("dark", { canvas: "#101114", accent: "#808080" });
     expect(line("--text", { mode: "dark", bubbles: "accent" }, grey).words).toBe(
-      "From Background and Accent",
+      "From Background + Accent",
     );
   });
 
@@ -355,11 +355,11 @@ describe("#3428: where each color comes from, for the side and the theme shown",
         for (const token of ["--accent-strong", "--accent-soft", "--accent-line", "--diff-add"])
           expect(words(token)).toBe("From Accent");
         if (side.mode === "light") {
-          expect(words("--button-fill")).toBe("From Background and Cards and menus");
-          expect(words("--button-fill-hover")).toBe("From Background and Cards and menus and Text");
+          expect(words("--button-fill")).toBe("From Background + Cards and menus");
+          expect(words("--button-fill-hover")).toBe("From Background + Cards and menus + Text");
         } else
           for (const token of ["--button-fill", "--button-fill-hover"])
-            expect(words(token)).toBe("From Background and Text");
+            expect(words(token)).toBe("From Background + Text");
       }
   });
 

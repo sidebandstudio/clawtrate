@@ -1,8 +1,9 @@
 // Every color a theme sets: the tokens `themeTokens` (paint.ts) gives a value, each with the name a
 // person reads and the group it is shown in. Where each comes from is read from what paint.ts and
 // `paletteFrom` (colour.ts) state each color is made from, for the side shown (the appearance and
-// the message style in use) and the theme shown: `sourceLine`. The surfaces a color is only checked
-// against for readability are kept apart, in `readableList`, and not said. Whether a value has an
+// the message style in use) and the theme shown: `sourceLine`, the colors that change it when they
+// change. Those that change it only when a contrast check fails are kept apart, in `readableList`,
+// and not said. Whether a value has an
 // opacity is the value's own: the editor shows one as a color and an opacity, never as eight-digit
 // hex. Words a person reads say "color".
 
@@ -151,7 +152,7 @@ const WORDS = { base: "Base color", same: "Same in every theme", theme: "Set by 
 
 /**
  * Where `token` comes from on `side`, for a theme whose stored colors are `stored`: as data, and as
- * the words a person reads ("From Background and Text", "Set by this theme").
+ * the words a person reads ("From Background + Text", "Set by this theme").
  */
 export function sourceLine(
   token: PaintToken,
@@ -167,12 +168,13 @@ export function sourceLine(
   );
   const rows = PAINT_TOKENS.filter((row) => [...roles].some((each) => STORED[each] === row.token));
   if (rows.length === 0) return { kind: "same", words: WORDS.same };
-  return { kind: "from", rows, words: `From ${rows.map((row) => row.name).join(" and ")}` };
+  return { kind: "from", rows, words: `From ${rows.map((row) => row.name).join(" + ")}` };
 }
 
 /**
- * The stored colors of the surfaces `token`'s readability step checks it against on `side`. Kept
- * for the checks; not said, since the editor says once that text stays readable.
+ * The stored colors that change `token` on `side` only when a contrast check fails: what it is
+ * checked against, and what it is swapped for then. Kept for the checks; not said, since the editor
+ * says once that text stays readable.
  */
 export const readableList = (token: PaintToken, side: PaintSide): readonly PaintRole[] =>
   paintInputs(token.token, side)!.readable;
