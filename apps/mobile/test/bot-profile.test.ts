@@ -33,6 +33,7 @@ import {
 } from "../src/profile-read.ts";
 
 import { BotProfile } from "../src/screens/BotProfile.tsx";
+import { NavBarScreen } from "../src/components/NavBar.tsx";
 import { themeFor, ThemeContext, TOUCH } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
@@ -1481,5 +1482,67 @@ it("F-717: a profile lists the bot's tasks first, main conversation and pinned o
   } finally {
     if (view) await act(async () => view!.unmount());
     client.stop();
+  }
+});
+
+it("#3418: in the system's navigation bar the profile is titled Profile, and a document opened in it takes the bar's Back to close it", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    runtime.mockReturnValue({ client, send: refuse, redact: String, redactExcerpt: String });
+    client.readProfileInstruction.mockResolvedValue({ text: "Plan carefully.", cut: false });
+    const setOptions = vi.fn();
+    let held: (() => void) | null = null;
+    const holdBack = vi.fn((back: (() => void) | null) => void (held = back));
+    const onBack = vi.fn();
+    await act(async () => {
+      view = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("light") },
+          createElement(
+            NavBarScreen.Provider,
+            { value: { setOptions, holdBack } },
+            createElement(BotProfile, {
+              bot: client.state.bots[0]!,
+              state: client.state,
+              stamp,
+              reader: createProfileReader(),
+              visible: true,
+              left: 0,
+              onBack,
+              onRoutines: vi.fn(),
+              onUsage: vi.fn(),
+              onFiles: vi.fn(),
+              onDelete: vi.fn(),
+            }),
+          ),
+        ),
+      );
+    });
+    const bar = () => setOptions.mock.lastCall![0];
+    expect(view!.root.findAll((node) => node.type === ("BackButton" as never))).toEqual([]);
+    expect(bar()).toMatchObject({ title: "Profile", headerBackTitle: "" });
+    expect(held).toBeNull();
+
+    await act(async () =>
+      view!.root
+        .find(
+          (node) =>
+            node.type === ("Pressable" as never) && node.props.testID === "profile-AGENTS.md",
+        )
+        .props.onPress({ nativeEvent: {} }),
+    );
+    expect(bar()).toMatchObject({ title: "How it works", headerBackTitle: "Profile" });
+    expect(view!.root.findAll((node) => node.props.testID === "profile-detail")).not.toEqual([]);
+
+    await act(async () => held!());
+    expect(bar()).toMatchObject({ title: "Profile", headerBackTitle: "" });
+    expect(held).toBeNull();
+    expect(view!.root.findAll((node) => node.props.testID === "profile-detail")).toEqual([]);
+    expect(onBack).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => view?.unmount());
   }
 });
