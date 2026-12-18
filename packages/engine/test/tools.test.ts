@@ -321,13 +321,30 @@ describe("tools for agents", () => {
     expect((await mcp.listTools()).tools.some((tool) => tool.name === "computer")).toBe(false);
   });
 
-  it("F-141 a standalone Mac asks for the app without opening a card or a driver", async () => {
+  it("#3348: the guide and tool both reserve shell automation for a fallback", async () => {
+    const e = await engine({ computerHost: null });
+    const { input, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const listing = (await mcp.listTools()).tools.find((tool) => tool.name === "computer");
+    for (const words of [input.instructions, listing?.description]) {
+      expect(words).toContain("try the computer tool first");
+      expect(words).toContain(
+        "AppleScript or JXA from the shell only if computer is unavailable or cannot do the job",
+      );
+      expect(words).toContain(
+        "Never use a fallback to bypass a permission, a refusal, Stop or Take control",
+      );
+      expect(words).toContain("Do not retry or ask anyone to unlock it");
+    }
+  });
+
+  it("F-141 a Mac without a host reports computer use unavailable without opening a card", async () => {
     const e = await engine({ computerHost: null });
     const { token } = await e.working();
     const { call } = await e.client(token);
     expect(await call("computer", { action: "screenshot" })).toEqual({
       error: true,
-      text: "Open Clawtrate on this Mac to let Ada use it.",
+      text: "Computer use is unavailable on this Mac.",
     });
     expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
   });

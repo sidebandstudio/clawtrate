@@ -10,6 +10,14 @@ import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
 
 const stopped = "Computer use stopped.";
 const unavailable = "This Mac couldn't carry out that action.";
+
+/** The session guide and the tool listing must give the same fallback rule. */
+export const COMPUTER_RULES =
+  "To use a Mac desktop or app, try the computer tool first. Use AppleScript or JXA from the " +
+  "shell only if computer is unavailable or cannot do the job. Never use a fallback to bypass " +
+  "a permission, a refusal, Stop or Take control. If the Mac is locked, has no display or has " +
+  "no one signed in, stop and say why in one line. Do not retry or ask anyone to unlock it.";
+
 function resultOf(result: ComputerResult) {
   switch (result.status) {
     case "picture":
@@ -154,10 +162,9 @@ export function computerTool(host: ComputerHost | null) {
   const tool: Tool = defineTool({
     name: "computer",
     description:
-      "See and use this Mac. Take a screenshot first. Use pixels from the latest screenshot for x,y " +
-      "and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type. " +
-      "Clawtrate asks for access. If the Mac is locked or unavailable, stop, say why in one line, " +
-      "and do not retry or ask anyone to unlock it.",
+      COMPUTER_RULES +
+      " Clawtrate asks for access. Take a screenshot first. Use pixels from the latest screenshot " +
+      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type.",
     input,
     async run(args, context) {
       const action = actionOf(args);
@@ -166,7 +173,7 @@ export function computerTool(host: ComputerHost | null) {
       if (!turn || turn.stopRequested || context.signal.aborted) return refuse(stopped);
       const bot = record.view((state) => state.bot(botId));
       if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
-      if (!host) return refuse(`Open Clawtrate on this Mac to let ${bot.name} use it.`);
+      if (!host) return refuse("Computer use is unavailable on this Mac.");
       const run = (owner ??= {
         botId,
         taskId,
