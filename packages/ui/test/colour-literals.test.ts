@@ -3,14 +3,24 @@
 
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { paletteFrom, shifted, type Palette } from "../src/appearance/colour.ts";
-import { themeTokens } from "../src/appearance/paint.ts";
 import {
-  fromWords,
+  paletteFrom,
+  paletteShape,
+  shifted,
+  workedFrom,
+  type Palette,
+  type WorkedFrom,
+  type WorkedRole,
+} from "../src/appearance/colour.ts";
+import { PAINTED, paintInputs, paintReads, themeTokens } from "../src/appearance/paint.ts";
+import {
   PAINT_GROUPS,
   PAINT_TOKENS,
   paintToken,
-  rolesOn,
+  readableList,
+  setByTheme,
+  sourceLine,
+  workedOut,
   type PaintRole,
   type PaintSide,
 } from "../src/appearance/paint-tokens.ts";
@@ -24,6 +34,7 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 const SIDES: readonly PaintSide[] = (["dark", "light"] as const).flatMap((mode) =>
   (["accent", "neutral"] as const).map((bubbles) => ({ mode, bubbles })),
 );
+const sideName = (side: PaintSide) => `${side.mode} ${side.bubbles}`;
 
 const ROLES = [
   "canvas",
@@ -49,150 +60,69 @@ const PROBES = [
   "#3a2050",
   "#f0e8ff",
   "#101820",
+  "#fafafa",
+  "#777777",
+  "#dcdcdc",
 ];
 
 /**
- * The palette roles that move each token on `side`: for every gallery theme, each role set to each
- * probe color, and moved a little three ways, one at a time, and the tokens whose value changed.
+ * Starting palettes with little contrast between their surfaces and their text, where a probe from
+ * a gallery theme doesn't reach: a pale gray page with mid-gray text, and a dark one.
  */
-function movedBy(side: PaintSide): Map<string, Set<PaintRole | "second">> {
-  const moved = new Map<string, Set<PaintRole | "second">>();
-  for (const theme of THEMES) {
-    const base: Palette = theme[side.mode];
-    const before = themeTokens(base, side.mode, side.bubbles);
+const LOW: readonly Palette[] = [
+  {
+    canvas: "#fafafa",
+    sidebar: "#fafafa",
+    raised: "#fafafa",
+    text: "#777777",
+    muted: "#777777",
+    accent: "#888888",
+    message: "#f0f0f0",
+    second: "#888888",
+    warning: "#ffd000",
+    error: "#ff8080",
+  },
+  {
+    canvas: "#1a1a1a",
+    sidebar: "#1a1a1a",
+    raised: "#1a1a1a",
+    text: "#777777",
+    muted: "#666666",
+    accent: "#555555",
+    message: "#222222",
+    second: "#555555",
+    warning: "#665500",
+    error: "#661111",
+  },
+];
+
+/** Every starting palette for `side`: each gallery theme's, and the low-contrast ones. */
+const starts = (side: PaintSide): Palette[] => [...THEMES.map((theme) => theme[side.mode]), ...LOW];
+
+/** Each starting palette with one role set to each probe, and moved a little three ways. */
+function* probed(side: PaintSide): Generator<[Palette, Palette, PaintRole | "second"]> {
+  for (const base of starts(side))
     for (const role of [...ROLES, "second"] as const) {
       const nudged = [
         shifted(base[role], 0.08, 1, 40),
         shifted(base[role], -0.08, 1.5, -60),
         shifted(base[role], 0, 0.3, 120),
       ];
-      for (const color of [...PROBES, ...nudged]) {
-        const after = themeTokens({ ...base, [role]: color }, side.mode, side.bubbles);
-        for (const [token, value] of Object.entries(before)) {
-          if (after[token] === value) continue;
-          if (!moved.has(token)) moved.set(token, new Set());
-          moved.get(token)!.add(role);
-        }
-      }
+      for (const color of [...PROBES, ...nudged]) yield [base, { ...base, [role]: color }, role];
     }
-  }
-  return moved;
 }
 
-/**
- * The lines the code moves by more (or fewer) roles than the table says: a token, the sides, and the
- * roles that move it there ("none": no role does). Most are colors kept readable on the surfaces
- * (Background, Sidebar, Raised). Each waits for its words; the check fails on any other difference.
- */
-const AWAITING: readonly (readonly [string, "all" | readonly string[], string])[] = [
-  ["--accent", "all", "accent canvas raised sidebar"],
-  ["--accent-line", "all", "accent canvas raised sidebar"],
-  ["--accent-on", "all", "canvas"],
-  ["--accent-soft", "all", "accent canvas raised sidebar"],
-  ["--accent-strong", "all", "accent canvas raised sidebar"],
-  ["--bg-inverse", ["dark accent", "dark neutral"], "canvas text"],
-  ["--bg-scrim", ["dark accent", "dark neutral"], "none"],
-  ["--bubble-user", ["dark accent", "light accent"], "accent canvas message raised sidebar"],
-  ["--bubble-user", ["dark neutral"], "canvas text"],
-  ["--bubble-user-text", ["dark accent", "light accent"], "canvas message"],
-  ["--button-fill", ["light accent", "light neutral"], "canvas raised"],
-  ["--button-fill-hover", ["light accent", "light neutral"], "canvas raised text"],
-  ["--chart-1", ["light accent", "light neutral"], "none"],
-  ["--chart-2", ["light accent", "light neutral"], "none"],
-  ["--chart-3", ["light accent", "light neutral"], "none"],
-  ["--chart-4", "all", "none"],
-  ["--chart-5", "all", "none"],
-  ["--chart-6", "all", "none"],
-  ["--chart-7", "all", "none"],
-  ["--chart-8", "all", "none"],
-  ["--danger", "all", "canvas error raised sidebar"],
-  ["--danger-line", "all", "canvas error raised sidebar"],
-  ["--danger-soft", "all", "canvas error raised sidebar"],
-  ["--diff-add", "all", "accent canvas raised sidebar"],
-  ["--diff-del", "all", "canvas error raised sidebar"],
-  ["--text", ["dark accent", "dark neutral"], "canvas text"],
-  ["--text-faint", "all", "canvas muted raised sidebar"],
-  ["--text-muted", "all", "canvas muted raised sidebar"],
-  ["--warn", "all", "canvas raised sidebar warning"],
-  ["--warn-line", "all", "canvas raised sidebar warning"],
-  ["--warn-soft", "all", "canvas raised sidebar warning"],
-];
-const AWAITING_WORDS = AWAITING.flatMap(([token, sides, code]) =>
-  (sides === "all" ? SIDES.map((side) => `${side.mode} ${side.bubbles}`) : sides).map(
-    (side) => `${side} ${token}: ${code}`,
-  ),
-).sort();
+const sorted = (roles: Iterable<string>) => [...roles].sort().join(" ");
 
-describe("#3362: the table of a theme's colors", () => {
-  it("#3362: names exactly the tokens a theme sets, each once, in both appearances", () => {
+describe("#3428: the table of a theme's colors", () => {
+  it("#3428: names exactly the colors themeTokens gives, each once, in its order of groups", () => {
     const table = PAINT_TOKENS.map((each) => each.token);
-    expect(new Set(table).size).toBe(table.length);
-    for (const mode of ["light", "dark"] as const) {
-      const palette = paletteFrom(mode, {
-        canvas: mode === "dark" ? "#101114" : "#fafafa",
-        accent: "#3d8bff",
-      });
-      for (const bubbles of ["accent", "neutral"] as const)
-        expect([...table].sort()).toEqual(Object.keys(themeTokens(palette, mode, bubbles)).sort());
-    }
-    expect(table).toHaveLength(46);
-  });
-
-  it("#3362: says color, never colour, and names where each shows, never a design term", () => {
-    for (const each of PAINT_TOKENS) {
-      for (const side of SIDES)
-        expect(`${each.name} ${fromWords(each, side)}`).not.toMatch(/colour/i);
-      expect(each.name).not.toMatch(/\b(wash|line|scrim|inverse|inset|pane)\b/i);
-      expect(PAINT_GROUPS).toContain(each.group);
-    }
-  });
-
-  it("#3362: says where each comes from, and which are the same in every theme", () => {
-    const dark: PaintSide = { mode: "dark", bubbles: "accent" };
-    expect(fromWords(paintToken("--bg-rail")!, dark)).toBe("From Sidebar");
-    expect(fromWords(paintToken("--accent-on")!, dark)).toBe("From Accent and Background");
-    for (const token of ["--bg-hover", "--bg-selected", "--bg-code", "--border"])
-      for (const side of SIDES)
-        expect(fromWords(paintToken(token)!, side)).toBe("Same in every theme");
-    expect(paintToken("--ring")).toBeUndefined();
-  });
-
-  it("#3362: says each line for the side shown: charts, shadows and your messages' neutral style", () => {
-    const words = (token: string, side: PaintSide) => fromWords(paintToken(token)!, side);
+    expect(new Set(table).size).toBe(46);
+    expect([...table].sort()).toEqual([...PAINTED].sort());
     for (const side of SIDES)
-      for (let n = 1; n <= 8; n += 1) expect(words(`--chart-${n}`, side)).toBe("From Background");
-    for (const token of ["--shadow-button", "--shadow-raised", "--shadow-pop"])
-      for (const bubbles of ["accent", "neutral"] as const) {
-        expect(words(token, { mode: "light", bubbles })).toBe("From Text");
-        expect(words(token, { mode: "dark", bubbles })).toBe("Same in every theme");
-      }
-    for (const mode of ["light", "dark"] as const) {
-      expect(words("--bubble-user", { mode, bubbles: "neutral" })).toBe("From Text");
-      expect(words("--bubble-user-text", { mode, bubbles: "neutral" })).toBe("From Background");
-      expect(words("--bubble-user", { mode, bubbles: "accent" })).toBe(
-        "From Your messages and Accent",
+      expect(Object.keys(themeTokens(THEMES[0]![side.mode], side.mode, side.bubbles))).toEqual(
+        PAINTED,
       );
-      expect(words("--bubble-user-text", { mode, bubbles: "accent" })).toBe("From Your messages");
-    }
-  });
-
-  it("#3362: holds each line to the roles that move it in themeTokens, side by side", () => {
-    const differ: string[] = [];
-    for (const side of SIDES) {
-      const moved = movedBy(side);
-      for (const each of PAINT_TOKENS) {
-        const code = [...(moved.get(each.token) ?? [])].sort().join(" ");
-        const table = [...rolesOn(each, side)].sort().join(" ");
-        if (code === table) continue;
-        differ.push(`${side.mode} ${side.bubbles} ${each.token}: ${code || "none"}`);
-      }
-    }
-    // Lines the code moves by more roles than the table says, kept here until their words are
-    // settled: a change to the code or the table that isn't one of these fails.
-    expect(differ.sort()).toEqual(AWAITING_WORDS);
-  });
-
-  it("#3362: lists each group's colors together, in the editor's order, main buttons with the buttons", () => {
     const order = PAINT_TOKENS.map((each) => each.group).filter(
       (group, at, all) => all[at - 1] !== group,
     );
@@ -206,6 +136,291 @@ describe("#3362: the table of a theme's colors", () => {
       "Main buttons",
       "Text on main buttons",
     ]);
+    expect(paintToken("--ring")).toBeUndefined();
+  });
+
+  it("#3428: says color, never colour, names where each shows, and only the names a person sees", () => {
+    for (const each of PAINT_TOKENS) {
+      expect(each.name).not.toMatch(/colour|\b(wash|line|scrim|inverse|inset|pane)\b/i);
+      for (const side of SIDES)
+        for (const theme of THEMES) {
+          const { words } = sourceLine(each, side, theme[side.mode]);
+          expect(words).toMatch(/^(Base color|Same in every theme|Set by this theme|From .+)$/);
+          // Muted, Warning and Raised are the code's names; a line names the rows a person sees.
+          expect(words.replace("Muted text", "")).not.toMatch(
+            /colour|Muted|Warning|Raised|Secondary/,
+          );
+        }
+    }
+  });
+});
+
+describe("#3428: each color states what it is made from, and runs only that", () => {
+  it("#3428: reads every role it states, through the door it states it for, on some palette", () => {
+    for (const side of SIDES) {
+      const read = new Map<string, { base: Set<PaintRole>; readable: Set<PaintRole> }>(
+        PAINTED.map((token) => [token, { base: new Set(), readable: new Set() }]),
+      );
+      for (const [, palette] of probed(side))
+        for (const [token, reads] of paintReads(palette, side)) {
+          for (const role of reads.base) read.get(token)!.base.add(role);
+          for (const role of reads.readable) read.get(token)!.readable.add(role);
+        }
+      for (const token of PAINTED) {
+        const stated = paintInputs(token, side)!;
+        const at = `${sideName(side)} ${token}`;
+        expect(sorted(read.get(token)!.base), at).toBe(sorted(stated.base));
+        expect(sorted(read.get(token)!.readable), at).toBe(sorted(stated.readable));
+      }
+    }
+  });
+
+  it("#3428: is moved by no role it doesn't state, from gallery and low-contrast palettes", () => {
+    const outside: string[] = [];
+    for (const side of SIDES) {
+      const before = new Map<Palette, Record<string, string>>();
+      for (const [base, palette, role] of probed(side)) {
+        if (!before.has(base)) before.set(base, themeTokens(base, side.mode, side.bubbles));
+        const was = before.get(base)!;
+        const now = themeTokens(palette, side.mode, side.bubbles);
+        for (const token of PAINTED) {
+          if (now[token] === was[token]) continue;
+          const stated = paintInputs(token, side)!;
+          if (role !== "second" && [...stated.base, ...stated.readable].includes(role)) continue;
+          outside.push(`${sideName(side)} ${token}: ${role}`);
+        }
+      }
+    }
+    expect([...new Set(outside)]).toEqual([]);
+  });
+
+  it("#3428: the low-contrast case: Sidebar alone moves Text, your messages and shadows in light", () => {
+    const side: PaintSide = { mode: "light", bubbles: "neutral" };
+    const before = themeTokens(LOW[0]!, "light", "neutral");
+    const after = themeTokens({ ...LOW[0]!, sidebar: "#dcdcdc" }, "light", "neutral");
+    for (const token of ["--text", "--bubble-user", "--shadow-pop"]) {
+      expect(after[token]).not.toBe(before[token]);
+      expect(readableList(paintToken(token)!, side)).toContain("sidebar");
+    }
+  });
+
+  it("#3428: each worked-out color reads every color it states, for each way a palette is read", () => {
+    const worked: WorkedRole[] = [
+      "sidebar",
+      "raised",
+      "text",
+      "muted",
+      "message",
+      "second",
+      "warning",
+      "error",
+    ];
+    // By role and by how the palette is read (a dark background, an accent with too little color).
+    const seen = new Map<
+      string,
+      { stated: ReturnType<typeof workedFrom>; base: Set<WorkedFrom>; readable: Set<WorkedFrom> }
+    >();
+    for (const mode of ["light", "dark"] as const)
+      for (const canvas of PROBES)
+        for (const accent of [...PROBES, "#3d8bff"]) {
+          const reads = new Map<WorkedRole, { base: Set<WorkedFrom>; readable: Set<WorkedFrom> }>();
+          paletteFrom(mode, { canvas, accent }, reads);
+          for (const role of worked) {
+            const at = `${role} ${JSON.stringify(paletteShape(canvas, accent))}`;
+            if (!seen.has(at))
+              seen.set(at, {
+                stated: workedFrom(role, canvas, accent),
+                base: new Set(),
+                readable: new Set(),
+              });
+            const kept = seen.get(at)!;
+            for (const from of reads.get(role)!.base) kept.base.add(from);
+            for (const from of reads.get(role)!.readable) kept.readable.add(from);
+          }
+        }
+    // All four ways of reading a palette were met.
+    expect(seen.size).toBe(worked.length * 4);
+    for (const [at, { stated, base, readable }] of seen) {
+      expect(sorted(base), at).toBe(sorted(stated.base));
+      expect(sorted(readable), at).toBe(sorted(stated.readable));
+    }
+  });
+});
+
+describe("#3428: where each color comes from, for the side and the theme shown", () => {
+  const line = (token: string, side: PaintSide, stored: Palette) =>
+    sourceLine(paintToken(token)!, side, stored);
+  const STORED = {
+    "--bg-rail": "sidebar",
+    "--bg-raised": "raised",
+    "--text": "text",
+    "--text-muted": "muted",
+    "--warn": "warning",
+    "--danger": "error",
+  } as const;
+
+  it("#3428: Background and Accent are base colors; a stored color is the theme's own only when it is", () => {
+    for (const theme of THEMES)
+      for (const side of SIDES) {
+        const stored = theme[side.mode];
+        expect(line("--bg", side, stored).words).toBe("Base color");
+        expect(line("--accent", side, stored).words).toBe("Base color");
+        const rows: [string, WorkedRole][] = [
+          ...Object.entries(STORED),
+          ...(side.bubbles === "accent"
+            ? [["--bubble-user", "message"] as [string, WorkedRole]]
+            : []),
+        ];
+        for (const [token, role] of rows) {
+          const own = stored[role] !== workedOut(side.mode, stored)[role];
+          expect(setByTheme(role, stored, side.mode)).toBe(own);
+          expect(
+            line(token, side, stored).kind === "theme",
+            `${theme.id} ${sideName(side)} ${token}`,
+          ).toBe(own);
+        }
+      }
+  });
+
+  it("#3428: Iris, Ocean, Grove, Ember and Blossom's own colors are set by the theme", () => {
+    const own = (id: string) => THEMES.find((theme) => theme.id === id)!;
+    for (const side of SIDES) {
+      for (const id of ["iris", "ocean", "grove", "ember", "blossom"])
+        for (const token of ["--bg-raised", "--text-muted"])
+          expect(line(token, side, own(id)[side.mode]).words).toBe("Set by this theme");
+      for (const token of ["--warn", "--danger"]) {
+        expect(line(token, side, own("blossom")[side.mode]).words).toBe("Set by this theme");
+        expect(line(token, side, own("iris")[side.mode]).words).toBe("Same in every theme");
+      }
+    }
+  });
+
+  it("#3428: a theme made from two colors has nothing set by the theme", () => {
+    for (const side of SIDES)
+      for (const [canvas, accent] of [
+        ...THEMES.map((theme) => [theme[side.mode].canvas, theme[side.mode].accent]),
+        ...PROBES.map((color) => [color, "#3d8bff"]),
+        ...PROBES.map((color) => [side.mode === "dark" ? "#101114" : "#fafafa", color]),
+      ]) {
+        const stored = paletteFrom(side.mode, { canvas: canvas!, accent: accent! });
+        for (const each of PAINT_TOKENS)
+          expect(sourceLine(each, side, stored).kind, `${canvas} ${accent} ${each.token}`).not.toBe(
+            "theme",
+          );
+      }
+  });
+
+  it("#3428: worked-out colors name the rows they are made from", () => {
+    const made = (mode: "light" | "dark") =>
+      paletteFrom(mode, { canvas: mode === "dark" ? "#101114" : "#fafafa", accent: "#3d8bff" });
+    for (const side of SIDES) {
+      const stored = made(side.mode);
+      expect(line("--text-muted", side, stored).words).toBe("From Background + Text");
+      expect(line("--bg-raised", side, stored).words).toBe("From Background + Accent");
+      // The background always sets how light or dark the text is, so it is a source.
+      expect(line("--text", side, stored).words).toBe("From Background + Accent");
+      expect(line("--bg-rail", side, stored).words).toBe(
+        side.mode === "dark" ? "From Background" : "From Background + Accent",
+      );
+      expect(line("--warn", side, stored).words).toBe("Same in every theme");
+      expect(line("--danger", side, stored).words).toBe("Same in every theme");
+      if (side.bubbles === "accent")
+        expect(line("--bubble-user", side, stored).words).toBe("From Accent");
+    }
+    // A theme's own Text isn't what its worked-out Muted text was made from: that Text's sources are named.
+    const clawtrate = THEMES.find((theme) => theme.id === "clawtrate")!;
+    for (const side of SIDES) {
+      expect(line("--text", side, clawtrate[side.mode]).words).toBe("Set by this theme");
+      expect(line("--text-muted", side, clawtrate[side.mode]).words).toBe(
+        "From Background + Accent",
+      );
+    }
+    // An accent with too little color takes its hue from the background, which is a source anyway.
+    const grey = paletteFrom("dark", { canvas: "#101114", accent: "#808080" });
+    expect(line("--text", { mode: "dark", bubbles: "accent" }, grey).words).toBe(
+      "From Background + Accent",
+    );
+  });
+
+  it("#3428: colors made from a row name it by its row's name", () => {
+    for (const theme of THEMES)
+      for (const side of SIDES) {
+        const stored = theme[side.mode];
+        const words = (token: string) => line(token, side, stored).words;
+        expect(words("--text-faint")).toBe("From Muted text");
+        for (const token of ["--warn-soft", "--warn-line"])
+          expect(words(token)).toBe("From Needs you");
+        for (const token of ["--danger-soft", "--danger-line", "--diff-del"])
+          expect(words(token)).toBe("From Error");
+        for (const token of ["--accent-strong", "--accent-soft", "--accent-line", "--diff-add"])
+          expect(words(token)).toBe("From Accent");
+        if (side.mode === "light") {
+          expect(words("--button-fill")).toBe("From Background + Cards and menus");
+          expect(words("--button-fill-hover")).toBe("From Background + Cards and menus + Text");
+        } else
+          for (const token of ["--button-fill", "--button-fill-hover"])
+            expect(words(token)).toBe("From Background + Text");
+      }
+  });
+
+  it("#3428: says the line for charts, backdrop, shadows, text on accent and your messages on every side", () => {
+    const stored = THEMES[0]!;
+    for (const side of SIDES) {
+      const words = (token: string) => line(token, side, stored[side.mode]).words;
+      const readable = (token: string) => readableList(paintToken(token)!, side);
+      for (let n = 1; n <= 8; n += 1) {
+        expect(words(`--chart-${n}`)).toBe("Same in every theme");
+        expect(readable(`--chart-${n}`)).toEqual(["canvas"]);
+      }
+      for (const token of ["--shadow-button", "--shadow-raised", "--shadow-pop", "--bg-scrim"])
+        expect(words(token)).toBe(side.mode === "light" ? "From Text" : "Same in every theme");
+      expect(words("--accent-on")).toBe("From Background");
+      expect(readable("--accent-on")).toContain("accent");
+      expect(words("--bubble-user-text")).toBe("From Background");
+      if (side.bubbles === "neutral") expect(words("--bubble-user")).toBe("From Text");
+      for (const token of [
+        "--bg-code",
+        "--bg-hover",
+        "--bg-selected",
+        "--border",
+        "--border-strong",
+        "--button-line",
+      ])
+        expect(words(token)).toBe("Same in every theme");
+      expect(words("--bg-pane")).toBe("From Background");
+      expect(words("--text-inverse")).toBe("From Background");
+      expect(words("--bg-inverse")).toBe("From Text");
+    }
+  });
+
+  it("#3428: keeps the readable group's surfaces in its hidden list, never in its line", () => {
+    const readableGroup = [
+      "--text-muted",
+      "--text-faint",
+      "--accent",
+      "--accent-strong",
+      "--accent-soft",
+      "--accent-line",
+      "--warn",
+      "--warn-soft",
+      "--warn-line",
+      "--danger",
+      "--danger-soft",
+      "--danger-line",
+      "--diff-add",
+      "--diff-del",
+      "--text",
+      "--bg-inverse",
+    ];
+    for (const side of SIDES)
+      for (const token of readableGroup) {
+        expect(sorted(readableList(paintToken(token)!, side))).toBe("canvas raised sidebar");
+        expect(paintInputs(token, side)!.base).not.toContain("sidebar");
+      }
+    // In dark neutral the background only checks your messages: the list, not the line.
+    const dn: PaintSide = { mode: "dark", bubbles: "neutral" };
+    expect(readableList(paintToken("--bubble-user")!, dn)).toContain("canvas");
+    expect(paintInputs("--bubble-user", dn)!.base).toEqual(["text"]);
   });
 });
 

@@ -630,14 +630,34 @@ test.describe("light and weather", () => {
       return { moving: element.getAttribute("data-moving"), total: animations.length, runningSnow };
     });
 
-  const snowHeld = async (frame: Locator) => {
-    await expect(frame).not.toHaveAttribute("data-moving");
-    await expect.poll(() => snowState(frame)).toEqual({ moving: null, total: 0, runningSnow: 0 });
+  /**
+   * Waits, in the page and with no limit but the test's own, until the chat's one frame is moving
+   * with its 24 flakes all running, or held with none: under a slowed CPU one read of it can take
+   * longer than an assertion's own limit while the scene stops or starts again. The frame is found
+   * afresh at each look, as a locator finds it. Then it is read once, exactly.
+   */
+  const snowSettles = async (frame: Locator, moving: boolean) => {
+    await frame.page().waitForFunction((moving) => {
+      const frames = document.querySelectorAll(".conversation .scene-frame");
+      if (frames.length !== 1) return false;
+      const element = frames[0]!;
+      const animations = element.getAnimations({ subtree: true });
+      if (!moving) return !element.hasAttribute("data-moving") && animations.length === 0;
+      return (
+        element.getAttribute("data-moving") === "" &&
+        animations.length === 24 &&
+        animations.every((animation) => animation.playState === "running")
+      );
+    }, moving);
+    expect(await snowState(frame)).toEqual(
+      moving
+        ? { moving: "", total: 24, runningSnow: 24 }
+        : { moving: null, total: 0, runningSnow: 0 },
+    );
   };
-  const snowMoving = async (frame: Locator) => {
-    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
-    await expect.poll(() => snowState(frame)).toEqual({ moving: "", total: 24, runningSnow: 24 });
-  };
+  // The flag is part of the state waited for and read: held, it is gone; moving, it is there.
+  const snowHeld = (frame: Locator) => snowSettles(frame, false);
+  const snowMoving = (frame: Locator) => snowSettles(frame, true);
 
   /** A saved scene with snow, drawn and moving behind the chat of `scene`. */
   const snowing = async (page: Page, scene = "") => {

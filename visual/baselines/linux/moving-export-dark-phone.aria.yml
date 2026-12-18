@@ -32,6 +32,7 @@
     - button "Adjust"
   - heading "Themes" [level=4]
   - button "Saved themes": 1 saved
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:

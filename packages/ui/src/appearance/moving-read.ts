@@ -11,6 +11,7 @@ import { ART_CONTRAST } from "./art-contrast.ts";
 import { encodeWallpaper, UNREADABLE } from "./designer/picture.ts";
 import { framingOf } from "./layout.ts";
 import {
+  fileFrames,
   movingKindOf,
   movingType,
   pictureRefusal,
@@ -184,14 +185,18 @@ async function readPicture(
 
 /**
  * A file read as a moving wallpaper, within its limits; null for a file that isn't one (a PNG, a
- * JPEG, a still WebP or GIF), which the still path reads. Throws `MovingRefused` with the line for
- * a file over a limit, and the usual error for one that can't be read.
+ * JPEG, a WebP or GIF of one frame), which the still path reads. Throws `MovingRefused` with the
+ * line for a file over a limit, and the usual error for one that can't be read.
  */
 export async function readMoving(file: Blob): Promise<MovingRead | null> {
   const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
   const kind = movingKindOf(head);
   if (!kind) return null;
   const clip = new Blob([file], { type: movingType(kind, head) });
+  // A GIF or WebP of one frame is a still picture, whatever it is called or claims to be: the
+  // still path reads it, within a still picture's limits and with its lines. Its frames are
+  // counted a window at a time, before either limit, so no file is read whole for that.
+  if (kind !== "video" && (await fileFrames(clip, kind, 2)) === 1) return null;
   const read = kind === "video" ? await readVideo(clip) : await readPicture(clip, clip.type);
   return read && { kind, clip, ...read };
 }

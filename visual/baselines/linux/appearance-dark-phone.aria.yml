@@ -10,6 +10,7 @@
   - button "Attach image"
   - switch "Extended theme"
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:

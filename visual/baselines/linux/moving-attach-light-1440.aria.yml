@@ -51,6 +51,7 @@
     - text: Wallpaper, chat and sidebars
     - button "Adjust"
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:
