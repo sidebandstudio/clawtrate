@@ -393,7 +393,7 @@ function ThemeCard({
 }
 
 /** The last thing done, at the foot of the page for a few seconds, with Undo where it applies. */
-function NoticeLine({
+export function NoticeLine({
   notice,
   onDone,
 }: {
