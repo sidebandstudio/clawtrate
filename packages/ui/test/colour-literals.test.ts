@@ -145,7 +145,9 @@ describe("#3428: the table of a theme's colors", () => {
       for (const side of SIDES)
         for (const theme of THEMES) {
           const { words } = sourceLine(each, side, theme[side.mode]);
-          expect(words).toMatch(/^(Base color|Same in every theme|Set by this theme|From .+)$/);
+          expect(words).toMatch(
+            /^(Base color|Same in every theme|Set by this theme(?: \+ Background)?|From .+)$/,
+          );
           // Muted, Warning and Raised are the code's names; a line names the rows a person sees.
           expect(words.replace("Muted text", "")).not.toMatch(
             /colour|Muted|Warning|Raised|Secondary/,
@@ -285,9 +287,15 @@ describe("#3428: where each color comes from, for the side and the theme shown",
   it("#3428: Iris, Ocean, Grove, Ember and Blossom's own colors are set by the theme", () => {
     const own = (id: string) => THEMES.find((theme) => theme.id === id)!;
     for (const side of SIDES) {
-      for (const id of ["iris", "ocean", "grove", "ember", "blossom"])
-        for (const token of ["--bg-raised", "--text-muted"])
-          expect(line(token, side, own(id)[side.mode]).words).toBe("Set by this theme");
+      for (const id of ["iris", "ocean", "grove", "ember", "blossom"]) {
+        const stored = own(id)[side.mode];
+        expect(line("--bg-raised", side, stored)).toEqual({
+          kind: "theme",
+          rows: [paintToken("--bg")!],
+          words: "Set by this theme + Background",
+        });
+        expect(line("--text-muted", side, stored).words).toBe("Set by this theme");
+      }
       for (const token of ["--warn", "--danger"]) {
         expect(line(token, side, own("blossom")[side.mode]).words).toBe("Set by this theme");
         expect(line(token, side, own("iris")[side.mode]).words).toBe("Same in every theme");

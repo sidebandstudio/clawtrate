@@ -5,6 +5,9 @@
 // brings the edit back. While an edit is open, Studio waits to send, and a changed edit blocks
 // picking another theme. Pictures: dark and light at 1440, dark at phone width, each taken with the
 // panel's motion run to its end. Every behaviour check waits on a settled state, never on a time.
+import { contrastOf, mix, rgbOf } from "../packages/ui/src/appearance/colour.ts";
+import { themeFileText } from "../packages/ui/src/appearance/theme-file.ts";
+import { THEMES } from "../packages/ui/src/appearance/themes.ts";
 import { MIDNIGHT } from "./theme-helpers.ts";
 import { interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Locator, type Page } from "@playwright/test";
@@ -129,14 +132,14 @@ for (const [size, theme] of [
   test.describe(`theme panel ${theme} ${size.name}`, () => {
     test.use(contextFor(size, theme));
 
-    test(`#3384: the seven unfocused fields have edges and the footer follows the last row in ${theme}`, async ({
+    test(`#3384: the unfocused Simple fields have edges and the footer follows the last row in ${theme}`, async ({
       page,
     }) => {
       await openFixture(page, SCENE, theme);
       await shortcut(page);
       await panel(page).getByRole("button", { name: "Minimize" }).focus();
       const fields = panel(page).locator(".ap-name input, .ap-fields label > span");
-      await expect(fields).toHaveCount(7);
+      await expect(fields).toHaveCount(3);
       const edges = await fields.evaluateAll((items) => {
         const sample = document.createElement("span");
         sample.style.cssText = "color:var(--border-strong);background:var(--bg-inset)";
@@ -153,7 +156,7 @@ for (const [size, theme] of [
           );
         });
       });
-      expect(edges).toEqual(Array(7).fill(true));
+      expect(edges).toEqual(Array(3).fill(true));
       const layout = await panel(page)
         .locator(".tp-body")
         .evaluate((body) => ({
@@ -218,6 +221,19 @@ for (const [size, theme] of [
       if (size.phone) await expect(panel(page)).toHaveAttribute("data-sheet", "");
       else await expect(panel(page)).not.toHaveAttribute("data-sheet");
       await picture(page, `theme-panel-chat-${theme}-${size.name}.png`);
+    });
+
+    test(`#3438: Advanced shows all 46 colors and their sources in ${theme}`, async ({ page }) => {
+      await openFixture(page, SCENE, theme);
+      await shortcut(page);
+      const editor = panel(page);
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await expect(editor.getByRole("searchbox", { name: "Filter colors" })).toBeVisible();
+      await expect(editor.locator("[data-color]")).toHaveCount(46);
+      await expect(editor.locator('[data-color="--text-muted"] p').first()).toHaveText(
+        "From Background + Accent",
+      );
+      await picture(page, `theme-panel-advanced-${theme}-${size.name}.png`);
     });
 
     test(`#3384: the panel over Settings, in ${theme}, matches its baseline`, async ({ page }) => {
@@ -771,6 +787,416 @@ test("#3384: Set wallpaper locally keeps an unfinished edit and its preview", as
   await expect(install).toBeEnabled();
 });
 
+for (const size of [WIDE, PHONE]) {
+  test.describe(`editing saved colors at ${size.name}`, () => {
+    test.use(contextFor(size));
+    const openTheme = async (page: Page, id: string) => {
+      await page.addInitScript(
+        (theme) =>
+          localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: theme, light: theme })),
+        id,
+      );
+      await openFixture(page, SCENE);
+      await shortcut(page);
+      return panel(page);
+    };
+    test("#3438: Iris resets Muted text first to its own value then to Background + Accent", async ({
+      page,
+    }) => {
+      const editor = await openTheme(page, "iris");
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await editor.getByRole("searchbox").fill("muted");
+      const row = editor.locator('[data-color="--text-muted"]');
+      const source = row.locator("p").first();
+      const field = row.getByLabel("Muted text color", { exact: true });
+      const reset = row.getByRole("button", { name: "Reset Muted text" });
+      await expect(source).toHaveText("Set by this theme");
+      const own = await field.inputValue();
+      await field.fill("#88ddea");
+      await expect(source).toHaveText("Set here · was set by this theme");
+      await reset.click();
+      await expect(source).toHaveText("Set by this theme");
+      await expect(field).toHaveValue(own);
+      await reset.click();
+      await expect(source).toHaveText("From Background + Accent");
+      await expect(field).not.toHaveValue(own);
+      await expect(reset).toHaveCount(0);
+    });
+    test("#3438: Blossom shows Needs you and keeps both hidden secondary colors when saved", async ({
+      page,
+    }) => {
+      const editor = await openTheme(page, "blossom");
+      const blossom = THEMES.find((theme) => theme.id === "blossom")!;
+      await expect(editor.getByLabel(/Secondary/)).toHaveCount(0);
+      await editor.getByLabel("Accent color", { exact: true }).fill("#89bbff");
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await expect(editor.getByLabel(/Secondary/)).toHaveCount(0);
+      await expect(editor.locator('[data-color="--accent"] p').first()).toHaveText(
+        "Set here · was " + blossom.dark.accent,
+      );
+      await expect(editor.locator('[data-color="--warn"] p').first()).toHaveText(
+        "Set by this theme",
+      );
+      await expect(editor.locator('[data-color="--warn-soft"] p').first()).toHaveText(
+        "From Needs you",
+      );
+      await editor.getByRole("button", { name: "Light", exact: true }).click();
+      await editor.getByRole("searchbox").fill("accent");
+      await editor.getByLabel("Accent color", { exact: true }).fill("#443377");
+      await editor.getByRole("button", { name: "Save theme" }).click();
+      await expect(editor).toHaveCount(0);
+      const saved = JSON.parse((await paintedChoice(page)).saved!)[0];
+      expect(saved.dark).toMatchObject({ accent: "#89bbff", secondary: blossom.dark.second });
+      expect(saved.light).toMatchObject({ accent: "#443377", secondary: blossom.light.second });
+    });
+  });
+  test.describe(`editing colors at ${size.name}`, () => {
+    test.use(contextFor(size));
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript(() =>
+        localStorage.setItem(
+          "clawtrate.themes",
+          JSON.stringify({ dark: "moonrise", light: "moonrise" }),
+        ),
+      );
+      await openFixture(page, SCENE);
+      await shortcut(page);
+    });
+    const painted = (page: Page, key: string) =>
+      page.evaluate(
+        (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(),
+        key,
+      );
+    test("#3438: Simple shows two rows of three swatch bars and preserves added colors across an accent edit", async ({
+      page,
+    }) => {
+      const editor = panel(page);
+      const chips = editor.locator(".tc-chips span");
+      await expect(editor.getByText("Worked out from these:", { exact: true })).toBeVisible();
+      await expect(chips).toHaveCount(6);
+      await expect(chips.first().locator("i")).toHaveCSS("height", "16px");
+      await expect(chips.first().locator("i")).toHaveCSS("border-radius", "4px");
+      const tops = await chips.evaluateAll((cells) =>
+        cells.map((cell) => {
+          const bar = cell.querySelector("i")!;
+          const bounds = bar.getBoundingClientRect();
+          const label = document.createRange();
+          label.selectNodeContents(cell.lastChild!);
+          return bounds.width === cell.getBoundingClientRect().width &&
+            bounds.width > bounds.height &&
+            bounds.bottom <= label.getBoundingClientRect().top &&
+            getComputedStyle(bar).boxShadow.includes("1px inset")
+            ? bounds.top
+            : null;
+        }),
+      );
+      expect(tops).not.toContain(null);
+      expect(tops).toEqual([tops[0], tops[0], tops[0], tops[3], tops[3], tops[3]]);
+      expect(tops[3]).toBeGreaterThan(tops[0]!);
+      expect(
+        await editor.locator(".ap-name").evaluate((label) => {
+          const text = document.createRange();
+          text.selectNodeContents(label.firstChild!);
+          const name = text.getBoundingClientRect();
+          const input = label.querySelector("input")!.getBoundingClientRect();
+          return name.right <= input.left && name.bottom > input.top && name.top < input.bottom;
+        }),
+      ).toBe(true);
+      await expect(chips).toHaveText([
+        "Sidebar",
+        "Cards and menus",
+        "Text",
+        "Muted text",
+        "Your messages",
+        "Border",
+      ]);
+      await expect(editor.getByText(/set in Advanced/)).toHaveCount(0);
+      await editor.getByLabel("Accent color").fill("#bbddff");
+      await expect.poll(() => painted(page, "--bubble-user")).toBe("#bbddff");
+      await expect(chips.nth(4).locator("i")).toHaveCSS("background-color", "rgb(187, 221, 255)");
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await editor.getByLabel("Sidebar color", { exact: true }).fill("#112233");
+      await editor.getByRole("radio", { name: "Simple" }).click();
+      await expect(editor.getByText("1 more color is set in Advanced.")).toBeVisible();
+      await editor.getByLabel("Background color").fill("#192833");
+      await expect.poll(() => painted(page, "--bg")).toBe("#192833");
+      expect(await painted(page, "--bg-rail")).toBe("#112233");
+      await editor.getByRole("button", { name: "Cancel" }).click();
+      await expect.poll(() => palette(page)).toBe("moonrise");
+    });
+
+    test("#3438: Advanced filters the table, adjusts faint text and resets a translucent override", async ({
+      page,
+    }) => {
+      const editor = panel(page);
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await expect(editor.locator(".tc-row")).toHaveCount(46);
+      await expect(editor.locator(".tc-groups h3")).toHaveText([
+        "Surfaces 10",
+        "Text 3",
+        "Accent 5",
+        "Your messages 2",
+        "Lines 2",
+        "Buttons 5",
+        "Status 6",
+        "Changes 2",
+        "Charts 8",
+        "Shadows 3",
+      ]);
+      const filter = editor.getByRole("searchbox", { name: "Filter colors" });
+      await filter.fill("lines");
+      await expect(editor.locator(".tc-groups h3")).toHaveText(["Lines 2", "Changes 2"]);
+      await filter.fill("same in every theme");
+      const hover = editor.locator('[data-color="--bg-hover"]');
+      await expect(hover).toContainText("Same in every theme");
+      await expect(hover).toContainText("#ffffff· 6%");
+      const original = await painted(page, "--bg-hover");
+      await hover.getByRole("button", { name: "Hover opacity" }).click();
+      const slider = hover.getByRole("slider");
+      await slider.press("ArrowLeft");
+      await expect.poll(() => painted(page, "--bg-hover")).toBe("#ffffff0d");
+      await expect(hover).toContainText("Set here · was the same in every theme");
+      await slider.press("Escape");
+      await expect(slider).toHaveCount(0);
+      await hover.getByRole("button", { name: "Reset Hover" }).click();
+      await expect.poll(() => painted(page, "--bg-hover")).toBe(original);
+      await filter.fill("faint");
+      const faint = editor.locator('[data-color="--text-faint"]');
+      await faint.getByLabel("Faint text color").fill("#11132b");
+      await expect(faint).toContainText("Set here · was from Muted text");
+      await expect(faint).toContainText("Adjusted to stay readable");
+      const adjusted = await painted(page, "--text-faint");
+      expect(adjusted).not.toBe("#11132b");
+      await expect(faint.locator("code")).toHaveText(adjusted);
+      await filter.press("Escape");
+      await expect(filter).toHaveValue("");
+      await editor.getByRole("button", { name: "Cancel" }).click();
+      await expect.poll(() => palette(page)).toBe("moonrise");
+      await notice(page).getByRole("button", { name: "Undo" }).click();
+      await expect(editor.getByRole("radio", { name: "Advanced" })).toBeChecked();
+      await expect.poll(() => painted(page, "--text-faint")).toBe(adjusted);
+      await editor.getByRole("button", { name: "Save theme" }).click();
+      await expect(editor).toHaveCount(0);
+      const saved = JSON.parse((await paintedChoice(page)).saved!)[0];
+      expect(saved.dark.tokens).toEqual({ "--text-faint": "#11132b" });
+      expect(saved.light.tokens).toBeUndefined();
+    });
+  });
+}
+
+test.describe("Advanced on a phone", () => {
+  test.use(contextFor(PHONE));
+  test("#3438: only the mode and filter stay pinned as the name and appearance scroll out", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    await shortcut(page);
+    const sheet = panel(page);
+    const mode = sheet.getByRole("radio", { name: "Advanced" });
+    await mode.click();
+    const filter = sheet.getByRole("searchbox");
+    await expect(filter).toBeInViewport();
+    await settled(page);
+    const height = async () => sheet.evaluate((el) => el.getBoundingClientRect().height);
+    const before = await height();
+    await sheet
+      .locator('[data-color="--bg-code"]')
+      .evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    await expect(sheet.getByLabel("Theme name")).not.toBeInViewport();
+    await expect(sheet.getByRole("group", { name: "Appearance to edit" })).not.toBeInViewport();
+    await expect(mode).toBeInViewport({ ratio: 1 });
+    await expect(filter).toBeInViewport({ ratio: 1 });
+    expect(await height()).toBe(before);
+    await filter.fill("Faint text");
+    await expect(sheet.locator(".tc-row")).toHaveCount(1);
+    expect(await height()).toBe(before);
+  });
+});
+
+// Exercise the panel's real button with the app's disabled rules. Read both the
+// resolved label and the composited fill before returning it to its normal state.
+const disabledButton = (editor: Locator) =>
+  editor
+    .getByRole("button", { name: "Cancel", exact: true })
+    .evaluate((element: HTMLButtonElement) => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      const hex = (color: string) => {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return (
+          "#" +
+          Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (c) =>
+            c.toString(16).padStart(2, "0"),
+          ).join("")
+        );
+      };
+      element.disabled = true;
+      try {
+        const style = getComputedStyle(element);
+        const token = (key: string) => style.getPropertyValue(key).trim();
+        return {
+          label: hex(style.color),
+          fill: hex(style.backgroundColor),
+          dedicated: token("--button-disabled-label"),
+          muted: token("--text-muted"),
+          bubble: token("--bg-bubble"),
+          text: token("--text"),
+        };
+      } finally {
+        element.disabled = false;
+      }
+    });
+
+for (const mode of ["dark", "light"] as const) {
+  test.describe(`Advanced sources and disabled buttons in ${mode}`, () => {
+    test.use(contextFor(WIDE, mode));
+    for (const id of ["iris", "ocean", "grove", "ember", "blossom"]) {
+      test(`#3438: Cards and menus names Background through an edit and two resets in ${id}`, async ({
+        page,
+      }) => {
+        await page.addInitScript(
+          (theme) =>
+            localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: theme, light: theme })),
+          id,
+        );
+        await openFixture(page, SCENE, mode);
+        await shortcut(page);
+        const editor = panel(page);
+        await editor.getByRole("radio", { name: "Advanced" }).click();
+        await editor.getByRole("searchbox").fill("Cards and menus");
+        const row = editor.locator('[data-color="--bg-raised"]');
+        const source = row.locator("p").first();
+        const reset = row.getByRole("button", { name: "Reset Cards and menus" });
+        await expect(source).toHaveText("Set by this theme + Background");
+        const original = await row.locator("code").innerText();
+        await row
+          .getByLabel("Cards and menus color", { exact: true })
+          .fill(mode === "dark" ? "#112233" : "#f0ecdf");
+        await expect(source).toHaveText("Set here · was set by this theme + Background");
+        await reset.click();
+        await expect(source).toHaveText("Set by this theme + Background");
+        await expect(row.locator("code")).toHaveText(original);
+        await reset.click();
+        await expect(source).toHaveText("From Background + Accent");
+        await expect(reset).toHaveCount(0);
+      });
+    }
+
+    test("#3438: only Bot messages gives a disabled button its own label, role edits keep Muted text", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE, mode);
+      await shortcut(page);
+      const editor = panel(page);
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      const before = await disabledButton(editor);
+      expect(before.dedicated).toBe("");
+      expect(before.label).toBe(before.muted);
+      for (const [name, color] of [
+        ["Background", mode === "dark" ? "#ffffff" : "#000000"],
+        ["Sidebar", "#345678"],
+        ["Text", "#000000"],
+        ["Text", "#ffffff"],
+        ["Muted text", "#000000"],
+        ["Accent", "#654321"],
+        ["Cards and menus", "#123456"],
+        ["Bot messages", mode === "dark" ? "#ffffff" : "#000000"],
+      ] as const) {
+        await editor.getByRole("searchbox").fill(name);
+        await editor.getByLabel(name + " color", { exact: true }).fill(color);
+        const reset = editor.getByRole("button", { name: "Reset " + name, exact: true });
+        await expect(editor.getByText(/^Set here/)).toHaveCount(1);
+        const painted = await disabledButton(editor);
+        const fill = rgbOf(painted.fill);
+        const expected = rgbOf(mix(painted.bubble, painted.text, 0.1));
+        // The browser can round a half channel either way when resolving color-mix.
+        for (const channel of ["r", "g", "b"] as const)
+          expect(Math.abs(fill[channel] - expected[channel]), name).toBeLessThanOrEqual(1);
+        if (name === "Bot messages") {
+          expect(painted.label).toBe(painted.dedicated);
+          expect(contrastOf(painted.label, painted.fill)).toBeGreaterThanOrEqual(4.5);
+        } else {
+          expect(painted.dedicated, name).toBe("");
+          expect(painted.label, name).toBe(painted.muted);
+        }
+        await reset.click();
+        await expect.poll(() => disabledButton(editor)).toEqual(before);
+      }
+    });
+  });
+}
+
+for (const mode of ["dark", "light"] as const) {
+  test.describe(`main button contrast in ${mode}`, () => {
+    test.use(contextFor(WIDE, mode));
+    for (const choice of ["fill", "label", "fill and label"] as const) {
+      test(`#3438: Save theme keeps its custom ${choice} readable at rest, focused, hovered and pressed`, async ({
+        page,
+      }) => {
+        await openFixture(page, SCENE, mode);
+        await shortcut(page);
+        const editor = panel(page);
+        await editor.getByRole("radio", { name: "Advanced" }).click();
+        await editor.getByRole("searchbox").fill("main buttons");
+        if (choice !== "label") {
+          await editor
+            .getByLabel("Main buttons color", { exact: true })
+            .fill(mode === "dark" ? "#767676" : "#737373");
+        }
+        if (choice !== "fill") {
+          await editor
+            .getByLabel("Text on main buttons color", { exact: true })
+            .fill(choice === "label" ? "#777777" : mode === "dark" ? "#000000" : "#ffffff");
+        }
+        const save = editor.getByRole("button", { name: "Save theme" });
+        await expect(save).toBeEnabled();
+        await expect.poll(() => palette(page)).toBe("preview");
+        await page.mouse.move(0, 0);
+        const check = async (state: string) => {
+          const result = await save.evaluate((button) => {
+            // Resolve computed color-mix() and rgb() to the same eight-bit sRGB channels.
+            const ctx = document.createElement("canvas").getContext("2d")!;
+            const luminance = (color: string) => {
+              ctx.fillStyle = color;
+              ctx.fillRect(0, 0, 1, 1);
+              const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (channel) => {
+                const c = channel / 255;
+                return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+              });
+              return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+            };
+            const { color, backgroundColor } = getComputedStyle(button);
+            const a = luminance(color);
+            const b = luminance(backgroundColor);
+            return {
+              color,
+              backgroundColor,
+              ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+              hover: button.matches(":hover"),
+              pressed: button.matches(":active"),
+            };
+          });
+          expect(result.hover).toBe(state === "hovered" || state === "pressed");
+          expect(result.pressed).toBe(state === "pressed");
+          expect
+            .soft(result.ratio, `${state}: ${result.color} on ${result.backgroundColor}`)
+            .toBeGreaterThanOrEqual(4.5);
+        };
+        await check("at rest");
+        await save.focus();
+        await expect(save).toBeFocused();
+        await check("focused");
+        await save.hover();
+        await check("hovered");
+        await page.mouse.down();
+        await check("pressed");
+        await page.mouse.move(0, 0);
+        await page.mouse.up();
+      });
+    }
+  });
+}
+
 const button = (where: Page | Locator, name: string) =>
   where.getByRole("button", { name, exact: true });
 const studio = (page: Page) => page.getByRole("region", { name: "Studio", exact: true });
@@ -991,7 +1417,12 @@ for (const size of [
           await openFixture(other, SCENE);
           const settings = await appearance(other);
           if (!minimized) await appearance(page);
-          await editTide(page, minimized);
+          await editTide(page, false);
+          const editor = panel(page);
+          await editor.getByRole("radio", { name: "Advanced" }).click();
+          await editor.getByRole("searchbox").fill("Fields");
+          await editor.getByLabel("Fields color", { exact: true }).fill("#152535");
+          if (minimized) await minimize(page);
           await button(settings, "Use Ocean").click();
           const ocean = await paintedChoice(other);
           await expect
@@ -1017,12 +1448,17 @@ for (const size of [
           if (minimized) {
             await button(panel(page), "Cancel").click();
             await notice(page).getByRole("button", { name: "Undo" }).click();
-            await expect(panel(page)).toBeVisible();
+            await expect(editor.getByRole("radio", { name: "Advanced" })).toBeChecked();
+            await expect(editor.getByRole("searchbox")).toHaveValue("Fields");
           }
           await savePanel(page);
           const { background, palette, selection, saved } = await paintedChoice(page);
           const [copy, ...rest] = JSON.parse(saved!);
-          expect(copy).toMatchObject({ name: "Tide copy", dark: { background: "#203040" } });
+          expect(copy).toMatchObject({
+            name: "Tide copy",
+            dark: { background: "#203040", tokens: { "--bg-inset": "#152535" } },
+          });
+          await expect(page.locator("html")).toHaveCSS("--bg-inset", "#152535");
           expect(rest).toEqual(JSON.parse(previous.saved ?? "[]"));
           expect(background).toBe("#203040");
           expect(palette).toBe(copy.id);
@@ -1038,4 +1474,103 @@ for (const size of [
       }
     });
   }
+}
+
+test.describe("one opacity step in a dark Clawtrate copy", () => {
+  test.use(contextFor(WIDE, "dark"));
+  for (const [name, key, value] of [
+    ["Border", "--border", "#ffffff1a"],
+    ["Button outline", "--button-line", "#00000003"],
+  ] as const) {
+    test(`#3438: increasing ${name} opacity changes only that color`, async ({ page }) => {
+      await openFixture(page, SCENE, "dark");
+      await shortcut(page);
+      const editor = panel(page);
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await editor.getByRole("searchbox").fill(name);
+      await editor.getByRole("button", { name: name + " opacity", exact: true }).click();
+      const colors = () =>
+        page.evaluate(() => {
+          const root = getComputedStyle(document.documentElement);
+          return Object.fromEntries(
+            Array.from(root)
+              .filter((name) => name.startsWith("--"))
+              .map((name) => [name, root.getPropertyValue(name).trim()]),
+          );
+        });
+      const before = await colors();
+      expect(before[key]).toBe(key === "--border" ? "#ffffff18" : "transparent");
+      await editor.getByRole("slider").press("ArrowRight");
+      await expect.poll(async () => (await colors())[key]).toBe(value);
+      expect(await colors()).toEqual({ ...before, [key]: value });
+      await editor.getByRole("button", { name: "Reset " + name, exact: true }).click();
+      await expect.poll(colors).toEqual(before);
+    });
+  }
+});
+
+for (const mode of ["dark", "light"] as const) {
+  test.describe(`imported color opacity in ${mode}`, () => {
+    test.use(contextFor(WIDE, mode));
+    for (const alpha of ["80", "00", "ff", ""]) {
+      test(`#3438: Iris Cards and menus #101010${alpha} keeps its source through an RGB edit, save and Reset`, async ({
+        page,
+      }) => {
+        const suffix = alpha === "80" || alpha === "00" ? " + Background" : "";
+        const saved = "Set by this theme" + suffix;
+        const changed = "Set here" + suffix + " · was set by this theme" + suffix;
+        const iris = THEMES.find((item) => item.id === "iris")!;
+        const file = themeFileText(
+          {
+            ...iris,
+            name: "Violet",
+            [mode]: { ...iris[mode], tokens: { "--bg-raised": "#101010" + alpha } },
+          },
+          mode,
+        );
+        await openFixture(page, SCENE, mode);
+        const settings = await appearance(page);
+        await settings.getByRole("button", { name: "Import theme" }).click();
+        const dialog = page.getByRole("dialog", { name: "Import theme" });
+        await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(file);
+        await dialog.getByRole("button", { name: "Import and apply" }).click();
+        await expect(dialog).toHaveCount(0);
+        const editor = panel(page);
+        const row = editor.locator('[data-color="--bg-raised"]');
+        const source = row.locator("p").first();
+        const field = row.getByLabel("Cards and menus color", { exact: true });
+        const reset = row.getByRole("button", { name: "Reset Cards and menus" });
+        const open = async () => {
+          await shortcut(page);
+          await editor.getByRole("radio", { name: "Advanced" }).click();
+          await editor.getByRole("searchbox").fill("Cards and menus");
+          await expect(source).toHaveText(saved);
+        };
+        await open();
+        if (mode === "dark" && alpha === "80")
+          await expect(row.locator("code")).toHaveText("#16141c");
+        await field.fill("#202020");
+        await expect(source).toHaveText(changed);
+        await editor.getByRole("button", { name: "Save theme" }).click();
+        await expect(editor).toHaveCount(0);
+        expect(JSON.parse((await paintedChoice(page)).saved!)[0][mode].tokens["--bg-raised"]).toBe(
+          "#202020" + alpha,
+        );
+        await open();
+        await expect(field).toHaveValue("#202020");
+        await field.fill("#101010");
+        await expect(source).toHaveText(changed);
+        if (mode === "dark" && alpha === "80")
+          await expect(row.locator("code")).toHaveText("#16141c");
+        await reset.click();
+        await expect(field).toHaveValue("#202020");
+        await expect(source).toHaveText(saved);
+        await reset.click();
+        await expect(source).toHaveText("Set by this theme + Background");
+        await reset.click();
+        await expect(source).toHaveText("From Background + Accent");
+        await expect(reset).toHaveCount(0);
+      });
+    }
+  });
 }
