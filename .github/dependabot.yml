@@ -12,6 +12,13 @@ updates:
     ignore:
       # Kept pinned for packages/engine/test/older-clients.connected.ts compatibility checks.
       - dependency-name: "@openclaw/*"
+      # They move together with an Expo SDK upgrade (expo's bundledNativeModules.json), never alone.
+      - dependency-name: "react-native"
+      - dependency-name: "react-native-gesture-handler"
+      - dependency-name: "react-native-keyboard-controller"
+      - dependency-name: "react-native-reanimated"
+      - dependency-name: "react-native-svg"
+      - dependency-name: "react-native-worklets"
     groups:
       production:
         dependency-type: production
