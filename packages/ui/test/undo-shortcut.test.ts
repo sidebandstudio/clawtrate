@@ -3,7 +3,16 @@
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { isUndoKey, keyKept, offerUndo, undoOnOffer, useUndoOffer } from "../src/undo-shortcut.ts";
+import {
+  isUndoKey,
+  keyKept,
+  leaveUndoKeyToMenu,
+  offerUndo,
+  onUndoKey,
+  runUndoOnOffer,
+  undoOnOffer,
+  useUndoOffer,
+} from "../src/undo-shortcut.ts";
 
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
@@ -103,5 +112,74 @@ describe("where Cmd/Ctrl+Z is left as it was", () => {
     expect(isUndoKey(key({ shiftKey: true }))).toBe(false);
     expect(isUndoKey(key({ altKey: true }))).toBe(false);
     expect(isUndoKey(key({ metaKey: false }))).toBe(false);
+  });
+});
+
+/** A page with the keyboard inside what `inside` names (or nothing), and a dialog open or not. */
+const page = (inside: string | null, dialog = false) =>
+  ({
+    activeElement: on(inside),
+    querySelector: () => (dialog ? {} : null),
+  }) as unknown as Pick<Document, "activeElement" | "querySelector">;
+
+/** A key event that records whether its default was prevented. */
+const pressed = (change: Partial<KeyboardEvent> = {}) => {
+  const event = { ...key(change), defaultPrevented: false, isComposing: false, repeat: false };
+  return Object.assign(event, {
+    preventDefault: vi.fn(() => (event.defaultPrevented = true)),
+  }) as unknown as KeyboardEvent & { preventDefault: ReturnType<typeof vi.fn> };
+};
+
+describe("the key, and its default", () => {
+  it("#3355: Cmd/Ctrl+Z with an Undo on offer runs it once and prevents the key's default", () => {
+    const run = vi.fn();
+    const take = offerUndo(run);
+    const event = pressed();
+    onUndoKey(event, page(null));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    take();
+  });
+
+  it("#3355: with nothing on offer, in a field or with a dialog open, the default is left alone", () => {
+    const quiet = pressed();
+    onUndoKey(quiet, page(null));
+    expect(quiet.preventDefault).not.toHaveBeenCalled();
+    const run = vi.fn();
+    const take = offerUndo(run);
+    for (const where of [page("textarea"), page(null, true)]) {
+      const event = pressed();
+      onUndoKey(event, where);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    }
+    const redo = pressed({ shiftKey: true });
+    onUndoKey(redo, page(null));
+    expect(redo.preventDefault).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    take();
+  });
+
+  it("#3355: Edit › Undo's question to the page: ran or not, by where the keyboard is", () => {
+    const run = vi.fn();
+    const take = offerUndo(run);
+    expect(runUndoOnOffer(page("input"))).toBe(false);
+    expect(runUndoOnOffer(page(null, true))).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    expect(runUndoOnOffer(page(null))).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+    take();
+    expect(runUndoOnOffer(page(null))).toBe(false);
+  });
+
+  // Last: it holds for the rest of the module, as in the desktop app.
+  it("#3355: in the desktop app the page leaves the key to Edit › Undo: it runs nothing itself", () => {
+    const run = vi.fn();
+    const take = offerUndo(run);
+    leaveUndoKeyToMenu();
+    const event = pressed();
+    onUndoKey(event, page(null));
+    expect(run).not.toHaveBeenCalled();
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    take();
   });
 });

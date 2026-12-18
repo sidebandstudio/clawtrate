@@ -52,17 +52,40 @@ export const isUndoKey = (event: KeyboardEvent): boolean =>
   !event.altKey &&
   event.key.toLowerCase() === "z";
 
+/** The page as the shortcut reads it: what has the keyboard, and whether a dialog is open. */
+type Page = Pick<Document, "activeElement" | "querySelector">;
+
+/**
+ * Runs the Undo on offer, unless the keyboard is in a text field, an editor or a dialog: those keep
+ * Cmd/Ctrl+Z. Whether it ran.
+ */
+export function runUndoOnOffer(page: Page = document): boolean {
+  if (keyKept(page.activeElement, page.querySelector("dialog[open]") !== null)) return false;
+  const run = undoOnOffer();
+  if (!run) return false;
+  run();
+  return true;
+}
+
+/**
+ * In the desktop app, Edit › Undo delivers Cmd/Ctrl+Z (its menu asks the window first, then undoes
+ * text): the page leaves the key to it, so the key runs an Undo once.
+ */
+let leftToMenu = false;
+export function leaveUndoKeyToMenu(): void {
+  leftToMenu = true;
+}
+
+/** Cmd/Ctrl+Z on the page: the Undo on offer, and the key's own default prevented only then. */
+export function onUndoKey(event: KeyboardEvent, page: Page = document): void {
+  if (leftToMenu || event.defaultPrevented || event.isComposing || event.repeat) return;
+  if (isUndoKey(event) && runUndoOnOffer(page)) event.preventDefault();
+}
+
 /** Listens for Cmd/Ctrl+Z on the window, for as long as the app is drawn. */
 export function useUndoShortcut(): void {
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.repeat || !isUndoKey(event)) return;
-      if (keyKept(event.target, document.querySelector("dialog[open]") !== null)) return;
-      const run = undoOnOffer();
-      if (!run) return;
-      event.preventDefault();
-      run();
-    };
+    const onKey = (event: KeyboardEvent) => onUndoKey(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
