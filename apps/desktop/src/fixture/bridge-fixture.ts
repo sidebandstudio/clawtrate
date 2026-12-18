@@ -138,6 +138,7 @@ import {
   withComputerRuns,
   type ComputerParams,
 } from "./computer.ts";
+import { callCommands } from "./calls.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
@@ -1216,6 +1217,7 @@ export function createFixtureBridge(
     save: null,
   };
   const checkInCommand = checkInCommands(checkInParams);
+  const callCommand = callCommands();
   if (state.bots.length > 0)
     state = {
       ...state,
@@ -1396,6 +1398,11 @@ export function createFixtureBridge(
     if (checkIn) {
       sent.push(command);
       return checkIn;
+    }
+    const called = callCommand(command, () => state, set);
+    if (called) {
+      sent.push(command);
+      return called;
     }
     // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
     if (command.type === "readBotJob") {

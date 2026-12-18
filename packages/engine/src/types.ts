@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
+import type { BriefView } from "./briefs/state.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ImportView } from "./import/record.ts";
@@ -113,7 +114,15 @@ export interface TurnAttempt {
 }
 
 export interface StateView
-  extends BotView, MakeView, CheckInView, CallView, ImportView, SubscriptionView, SettingsView {
+  extends
+    BotView,
+    BriefView,
+    MakeView,
+    CheckInView,
+    CallView,
+    ImportView,
+    SubscriptionView,
+    SettingsView {
   readonly engineId: string;
   task(id: string): Task | undefined;
   /** The bot's main task, if it has one. */

@@ -85,6 +85,7 @@ import {
   appLog,
   backInFront,
   backWhereItWas,
+  closeMenu,
   containerHits,
   countAttempts,
   displays,
@@ -2340,8 +2341,9 @@ describe("the iOS app", () => {
   async function tapFastSwitch(id: string) {
     const boxes = (await layout()).get(id);
     expect(boxes).toHaveLength(1);
-    const { x1, y1, x2, y2 } = boxes![0]!;
-    return tap({ point: `${Math.round((x1 + x2) / 2)},${Math.round((y1 + y2) / 2)}` });
+    const { x2, y1, y2 } = boxes![0]!;
+    // The switch ends its box: a switch's own box, or a system toggle's whole row.
+    return tap({ point: `${Math.round(x2 - 25)},${Math.round((y1 + y2) / 2)}` });
   }
 
   it(
@@ -3105,7 +3107,7 @@ describe("the iOS app", () => {
           },
         );
         await open("routines", [
-          tap({ id: "back" }),
+          navBack("Tasks"),
           waitFor({ id: `bot-tasks-${linnet}` }),
           tap({ text: "Routines" }),
           waitFor({ id: "routines-screen" }),
@@ -3355,7 +3357,7 @@ describe("the iOS app", () => {
             ]);
           },
         });
-        const effort = { id: "profile-effort-value" };
+        const effort = { id: "profile-effort" };
         await steps("value-bot-profile", [
           tap({ id: "back", text: "Back to chat" }),
           waitFor({ id: "title-pill", text: "Mallow" }),
@@ -3831,7 +3833,7 @@ describe("the iOS app", () => {
         ]);
         await open("new-task", [tap({ text: "New task" }), waitFor({ id: "new-task" })]);
         await open("bot-profile", [
-          tap({ id: "back" }),
+          navBack("Tasks"),
           waitFor(tasksPage),
           tap({ id: "bot-name" }),
           waitFor({ id: "bot-profile" }),
@@ -4541,7 +4543,8 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-task-held");
       await steps("engine-task-swiped", [
-        tap("Cancel"),
+        closeMenu,
+        waitGone("Rename", 10_000),
         { swipe: { from: row, direction: "LEFT" } },
         waitFor({ ...archive, text: "Archive" }, 10_000),
       ]);
@@ -4938,7 +4941,11 @@ describe("the iOS app", () => {
           see("Rename"),
         ]);
         await shoot("engine-duo-list-held");
-        await steps("engine-duo-list-held-cancel", [tap("Cancel"), waitFor(row)]);
+        await steps("engine-duo-list-held-cancel", [
+          closeMenu,
+          waitGone("Rename", 10_000),
+          waitFor(row),
+        ]);
       } finally {
         await duoPosture("folded");
       }
@@ -5043,9 +5050,11 @@ describe("the iOS app", () => {
           tap({ id: "home-new-task" }),
           waitFor({ id: "new-task" }),
           waitFor({ id: "composer-field" }),
-          tap({ id: "back" }),
-          waitFor({ id: "home" }),
         ]);
+        // New task's Back is the system navigation bar's, which iOS draws in the vertical bar.
+        await inBar("BackButton");
+        await shoot("engine-duo-bar-new-task");
+        await steps("engine-duo-bar-new-task-back", [navBack("Home"), waitFor({ id: "home" })]);
         await shoot("engine-duo-bar-home");
         await steps("engine-duo-bar-settings", [
           tap({ id: "settings-button" }),
@@ -5562,9 +5571,9 @@ describe("the iOS app", () => {
       const id = ids[0]!;
       const sheet = () => [
         ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-        see("This device only"),
-        see("Hide from sidebar"),
-        see("Move to…"),
+        see(".*This device only.*"),
+        see("Hide from sidebar.*"),
+        see("Move to….*"),
         notSee("Pin"),
         notSee("Unpin"),
       ];
@@ -5592,7 +5601,7 @@ describe("the iOS app", () => {
         await steps("engine-arrange-sheet", sheet());
         await shoot("engine-arrange-sheet", "dark");
         await steps("engine-arrange-hidden", [
-          tap("Hide from sidebar"),
+          tap("Hide from sidebar.*"),
           waitGone(row!, 10_000),
           scrollTo({ id: "hidden-toggle" }, "DOWN"),
           tap({ id: "hidden-toggle" }),
@@ -5606,13 +5615,18 @@ describe("the iOS app", () => {
         await shoot("engine-arrange-hidden-ax5", "dark");
         await steps("engine-arrange-sheet-ax5", [
           ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-          see("This device only"),
-          see("Unhide"),
+          see(".*This device only.*"),
+          see("Unhide.*"),
           notSee("Pin"),
         ]);
         await shoot("engine-arrange-sheet-ax5", "dark");
         await steps("engine-arrange-unhidden", [
-          tap("Unhide"),
+          // At this size Unhide is the menu's last row, below the screen: the menu scrolls to its
+          // end. Maestro counts a row the menu clips as visible, so no wait can tell when it's there.
+          ...Array.from({ length: 3 }, () => ({
+            swipe: { start: "50%,55%", end: "50%,25%", duration: 600 },
+          })),
+          tap(lit("Unhide, This device only")),
           waitGone({ id: "hidden-toggle" }, 10_000),
           // Back in the list, above where Hidden bots was.
           scrollTo(row!, "UP", LARGEST_TEXT_SCROLL_MS),
@@ -5909,18 +5923,17 @@ describe("the iOS app", () => {
         waitFor("Select Text", 10_000),
         see("React"),
         see("Copy"),
-        see("Cancel"),
       ]);
       await shoot("engine-held-menu");
 
       // Copy: the message's text, as it was written. A placeholder, read back first, makes a
       // Copy that did nothing fail the check.
-      await steps("engine-held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
+      await steps("engine-held-menu-close", [closeMenu, waitGone("Select Text", 10_000)]);
       await steps("engine-held-code", [
         ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
         { longPressOn: { text: lit(code) } },
         waitFor("Select Text", 10_000),
-        tap("Cancel"),
+        closeMenu,
         waitGone("Select Text", 10_000),
       ]);
       setPasteboard("engine-held-copy", "Clawtrate held message check: before Copy");
@@ -6339,7 +6352,7 @@ describe("the iOS app", () => {
         { longPressOn: { text: lit("Write to the team for a copy.") } },
         waitFor("Select Text", 10_000),
         notSee(lit(LINK_WORDS.outside)),
-        tap("Cancel"),
+        closeMenu,
         waitGone("Select Text", 10_000),
         see({ id: "transcript" }),
         scrollTo({ text: browserText }, "DOWN", TRANSCRIPT_SCROLL_MS),
@@ -6559,7 +6572,7 @@ describe("the iOS app", () => {
               see("Reply"),
               see("React"),
               see("Copy"),
-              tap("Cancel"),
+              closeMenu,
               waitGone("Select Text", 10_000),
             ]);
           await steps(`engine-hidden-task-${tag}`, [
@@ -6728,6 +6741,10 @@ describe("the iOS app", () => {
       try {
         launch({ fresh: true, engine: true });
         await steps("engine-send-open", card());
+        await steps("engine-attach-menu", [tap({ id: "attach" }), waitFor("Files", 10_000)]);
+        await shoot("engine-attach-menu");
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        await steps("engine-attach-menu-close", [closeMenu, waitGone("Files", 10_000)]);
         await steps("engine-send-picture", [
           ...fromFiles("garden"),
           // The row's name and size are its child's words.
@@ -7749,7 +7766,18 @@ describe("the iOS app", () => {
             notSee({ id: "reply-show-all" }),
             notSee({ id: "reply-ellipsis" }),
             { longPressOn: { text: lit(ENGINE_LONG_END) } },
-            waitFor("Select Text", 10_000),
+            waitFor("Reply", 10_000),
+          ]);
+          await shoot(`engine-profile-long-held-${tag}`, "dark");
+          await steps(`engine-profile-long-select-${tag}`, [
+            // At the largest size the menu's last rows are below the screen: the menu scrolls.
+            {
+              repeat: {
+                times: 4,
+                while: { notVisible: "Select Text" },
+                commands: [{ swipe: { start: "50%,92%", end: "50%,72%", duration: 600 } }],
+              },
+            },
             tap("Select Text"),
             waitFor({ id: "select-text-field" }, 20_000),
           ]);
@@ -7992,9 +8020,11 @@ describe("the iOS app", () => {
       expect(await kept()).toEqual({ model: "garden-large", effort: null, fast: false });
       const fast = { id: "bot-fast-mode" };
       const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
-      const value = (text: string) => ({ id: "profile-effort-value", text });
+      // The system's menu reads as one button: its name, then the level that is set.
+      const value = (text: string) => ({ id: "profile-effort", text: `Effort, ${text}` });
       const change = { id: "profile-effort" };
-      const high = { id: "profile-effort-choice", text: "High" };
+      // The menu's items carry no id: each is its level's word.
+      const high = "High";
       const openProfile: Step[] = [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${thyme}` }),
@@ -8016,7 +8046,7 @@ describe("the iOS app", () => {
           scrollTo(value("Medium"), "DOWN", SETTINGS_SCROLL_MS),
           waitFor(change, 30_000),
           tap(change),
-          { scrollUntilVisible: { element: high, direction: "DOWN", centerElement: true } },
+          waitFor(high),
           still,
         ]);
         await shoot("engine-effort-choices", "dark");
@@ -8106,11 +8136,10 @@ describe("the iOS app", () => {
           see("Rename"),
           see("Archive"),
           see(lit("Delete…")),
-          see("Cancel"),
         ]);
         await shoot("engine-task-actions-menu", "dark");
         await steps("engine-task-actions-menu-close", [
-          tap("Cancel"),
+          closeMenu,
           waitGone("Mark as unread", 10_000),
         ]);
 
@@ -8131,7 +8160,7 @@ describe("the iOS app", () => {
         await steps("engine-task-actions-read-offered", [
           { longPressOn: row },
           waitFor("Mark as read", 10_000),
-          tap("Cancel"),
+          closeMenu,
           waitGone("Mark as read", 10_000),
         ]);
 
@@ -8255,7 +8284,8 @@ describe("the iOS app", () => {
       // The task runs on its bot's: the agent's default, which runs fast.
       expect(await kept()).toEqual({ model: null, effort: null, fast: null });
       const toggle = { id: "task-fast-mode" };
-      const line = { id: "task-fast-mode-line", text: lit(`Set for this task. ${FAST_MODE_COST}`) };
+      // The switch's line is its section's footer, which carries no id: found by its words.
+      const line = { text: lit(`Set for this task. ${FAST_MODE_COST}`) };
       const small = { id: "task-model-choice", text: "Garden Small" };
       const toPicker: Step[] = [
         ...chatAction("Task details"),
@@ -8757,6 +8787,9 @@ describe("the iOS app", () => {
       // 110 messages: the first page is the newest 100, from "Note 6" on.
       await engineNotes(url, credential, main.key, 55);
       const missing = lit(CONVERSATION_WORDS.earlier);
+      // Held before the chat opens: the app may ask for the earlier page as soon as it opens.
+      const page = Promise.withResolvers<void>();
+      link.holdHistory = page.promise;
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launchThrough();
@@ -8766,14 +8799,19 @@ describe("the iOS app", () => {
           tap({ id: `bot-${yarrow}` }),
           waitFor({ text: "Noted: Note 55" }, 60_000),
         ]);
-        const page = Promise.withResolvers<void>();
-        link.holdHistory = page.promise;
         await steps("engine-earlier-loading", [
           scrollTo({ id: "earlier-loading" }, "UP", 2 * TRANSCRIPT_SCROLL_MS),
           still,
           see({ text: "Note 6" }),
         ]);
-        const noteTop = async () => (await layout("Note 6")).get("Note 6")![0]!.y1;
+        // A read of this long list can come back without the row Maestro has just seen: read again.
+        const noteTop = async () =>
+          (
+            await waitForLayout("Note 6 on screen", (at) => at.get("Note 6")?.[0], {
+              accessibleText: "Note 6",
+              ms: 20_000,
+            })
+          ).y1;
         const before = await noteTop();
         await shoot("engine-earlier-loading", "dark");
         await engineSend(url, credential, main.key, "Note 56");
@@ -8788,7 +8826,8 @@ describe("the iOS app", () => {
           still,
           see({ text: "Note 6" }),
         ]);
-        expect(await noteTop()).toBe(before);
+        expect(link.holdHistory).toBeNull();
+        expect(Math.abs((await noteTop()) - before)).toBeLessThanOrEqual(1);
         await shoot("engine-earlier-kept", "dark");
         await steps("engine-earlier-top", [
           scrollTo({ text: `Note 1|${missing}` }, "UP", TRANSCRIPT_SCROLL_MS),
@@ -8835,9 +8874,15 @@ describe("the iOS app", () => {
           notSee({ text: lit("Water every bed") }),
           notSee({ id: "jump-to-latest" }),
         ]);
-        await steps("engine-task-recent", [
+        const promptTop = async () =>
+          (await layout("Water every bed")).get("Water every bed")?.[0]?.y1;
+        await steps("engine-task-scrolled", [
           scrollTo({ text: lit("Water every bed") }, "UP", TRANSCRIPT_SCROLL_MS),
           still,
+        ]);
+        const before = await promptTop();
+        expect(before).toBeDefined();
+        await steps("engine-task-recent", [
           tap({ id: "back" }),
           ...backToBots(),
           waitFor({ id: `recent-${task}` }),
@@ -8846,6 +8891,8 @@ describe("the iOS app", () => {
           still,
           notSee({ text: lit(ENGINE_LONG_END) }),
         ]);
+        // The conversation loads after the chat opens: the prompt stays where the reader left it.
+        expect(Math.abs((await promptTop())! - before!)).toBeLessThanOrEqual(1);
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
@@ -9526,7 +9573,7 @@ describe("the iOS app", () => {
       ]);
       await keyboard();
       await steps("home-save", [
-        tap(back),
+        navBack("Home"),
         waitFor({ id: `recent-new:${ada}`, text: `.*Draft.*${words}.*` }),
       ]);
       expect(await engineTasks(url, credential, ada!)).toHaveLength(2);
@@ -9549,7 +9596,7 @@ describe("the iOS app", () => {
         waitFor(start),
         tap(start),
         waitFor({ id: "new-task-bot", text: ".*Ada.*" }),
-        tap(back),
+        navBack("Home"),
         waitFor(home),
         notSee({ id: `recent-new:${ada}` }),
         homeRow({ id: `bot-${ada}` }),
@@ -9560,7 +9607,7 @@ describe("the iOS app", () => {
         see("Copy link"),
       ]);
       await shoot("home-held", "dark");
-      await steps("home-close-menu", [tap({ point: "5%,10%" }), waitGone("Profile")]);
+      await steps("home-close-menu", [closeMenu, waitGone("Profile")]);
       if (shots) {
         textSize("accessibility-extra-extra-extra-large");
         try {
@@ -11199,7 +11246,6 @@ describe("the iOS app", () => {
           { longPressOn: olderRow },
           waitFor("Pin", 10_000),
           see("Rename"),
-          see("Cancel"),
         ]);
         await shoot("engine-task-pin-menu", "dark");
         await steps("engine-task-pin-pinned", [

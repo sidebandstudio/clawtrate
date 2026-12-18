@@ -115,11 +115,11 @@ export function styleLayout(root: Marked, layout: Layout | null, alive: Alive | 
   for (const key of Object.keys(LAYOUT) as Choice[]) {
     const name = "scene" + key[0]!.toUpperCase() + key.slice(1);
     const value = marks?.[key];
-    if (value) dataset[name] = value;
-    else delete dataset[name];
+    if (!value) delete dataset[name];
+    else if (dataset[name] !== value) dataset[name] = value;
   }
-  if (!layout && alive) dataset.sceneAlive = "";
-  else delete dataset.sceneAlive;
+  if (layout || !alive) delete dataset.sceneAlive;
+  else if (dataset.sceneAlive !== "") dataset.sceneAlive = "";
   if (layout && layout.emblem !== "none") {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${EMBLEMS[layout.emblem]}" fill="none" stroke="black" stroke-linecap="round" stroke-width="1.6"/></svg>`;
     style.setProperty("--scene-emblem", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);

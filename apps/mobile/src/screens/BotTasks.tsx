@@ -19,6 +19,7 @@ import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import { useTaskActions } from "../components/TaskActions.tsx";
+import { HeldMenu } from "../components/ChatMenuButton.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
@@ -158,9 +159,7 @@ export function BotTasks({
         keyboardShouldPersistTaps={besideChat ? "handled" : "never"}
         testID={`bot-tasks-${redact(bot.id)}`}
         accessibilityLabel={redact(`${bot.name}'s tasks`)}
-        onScroll={actions.scrolled}
         onScrollBeginDrag={() => setSwiped(null)}
-        scrollEventThrottle={100}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
       >
         <View style={{ alignItems: "center", gap: S["space-2"], paddingVertical: S["space-4"] }}>
@@ -259,101 +258,103 @@ export function BotTasks({
             />
           ) : null;
           const swipe = actions.swipe(row.task, () => setSwiped(null));
+          const { context, ...held } = actions.row(row.task, row.unread);
           const drawn = (
-            <Pressable
-              key={row.task.key}
-              testID={`task-${key}`}
-              accessibilityRole="button"
-              accessibilityLabel={redact(row.spoken)}
-              accessibilityState={{
-                selected: row.task.key === openKey,
-                busy: row.regenerating || actions.busy(row.task.key),
-              }}
-              {...actions.row(row.task, row.unread)}
-              onPress={() => {
-                if (swiped !== null) return setSwiped(null);
-                if (row.task.isMain) onOpenMain?.();
-                else onOpenTask(row.task.key);
-              }}
-              style={({ pressed }) => ({
-                minHeight: TOUCH.taskRow,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: S["space-3"],
-                paddingHorizontal: S["space-3"],
-                paddingVertical: stack || waiting ? S["space-2"] : 0,
-                borderRadius: S["radius-sm"],
-                backgroundColor: pressed
-                  ? c["bg-hover"]
-                  : row.task.key === openKey
-                    ? c["bg-selected"]
-                    : "transparent",
-              })}
-            >
-              {besideChat &&
-                index > 0 &&
-                row.task.key !== openKey &&
-                rows[index - 1]?.task.key !== openKey && (
-                  <View
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: S["space-3"],
-                      right: S["space-3"],
-                      height: StyleSheet.hairlineWidth,
-                      backgroundColor: c.border,
-                    }}
-                  />
-                )}
-              {row.task.isMain && <Avatar bot={bot} size={S["avatar-pill"]} />}
-              <View style={{ flex: 1, gap: 2 }}>
-                {waiting ? (
-                  <>
-                    {pin ? (
-                      <View
-                        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}
-                      >
-                        {pin}
-                        <View style={{ flex: 1 }}>{waitingRow}</View>
-                      </View>
-                    ) : (
-                      waitingRow
-                    )}
-                    {time}
-                  </>
-                ) : stack ? (
-                  <>
-                    {pin ? (
-                      <View
-                        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}
-                      >
-                        {pin}
-                        <View style={{ flex: 1 }}>{name}</View>
-                      </View>
-                    ) : (
-                      name
-                    )}
-                    {time}
-                  </>
-                ) : (
-                  <TaskTitleRow name={name} pin={pin} time={time} gap={S["space-3"]} />
-                )}
-                {row.draft && (
-                  <Txt color="text-muted" size={S["text-md"]} numberOfLines={1}>
-                    Draft {redact(row.draft.text)}
-                  </Txt>
-                )}
-              </View>
-              {!waiting && (
-                <View style={{ width: 12, alignItems: "center" }}>
-                  {row.state ? (
-                    <StateMark state={row.state} pulse={row.regenerating} />
-                  ) : row.unread ? (
-                    <UnreadDot />
-                  ) : null}
+            <HeldMenu key={row.task.key} context={context}>
+              <Pressable
+                testID={`task-${key}`}
+                accessibilityRole="button"
+                accessibilityLabel={redact(row.spoken)}
+                accessibilityState={{
+                  selected: row.task.key === openKey,
+                  busy: row.regenerating || actions.busy(row.task.key),
+                }}
+                {...held}
+                onPress={() => {
+                  if (swiped !== null) return setSwiped(null);
+                  if (row.task.isMain) onOpenMain?.();
+                  else onOpenTask(row.task.key);
+                }}
+                style={({ pressed }) => ({
+                  minHeight: TOUCH.taskRow,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: S["space-3"],
+                  paddingHorizontal: S["space-3"],
+                  paddingVertical: stack || waiting ? S["space-2"] : 0,
+                  borderRadius: S["radius-sm"],
+                  backgroundColor: pressed
+                    ? c["bg-hover"]
+                    : row.task.key === openKey
+                      ? c["bg-selected"]
+                      : "transparent",
+                })}
+              >
+                {besideChat &&
+                  index > 0 &&
+                  row.task.key !== openKey &&
+                  rows[index - 1]?.task.key !== openKey && (
+                    <View
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: S["space-3"],
+                        right: S["space-3"],
+                        height: StyleSheet.hairlineWidth,
+                        backgroundColor: c.border,
+                      }}
+                    />
+                  )}
+                {row.task.isMain && <Avatar bot={bot} size={S["avatar-pill"]} />}
+                <View style={{ flex: 1, gap: 2 }}>
+                  {waiting ? (
+                    <>
+                      {pin ? (
+                        <View
+                          style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}
+                        >
+                          {pin}
+                          <View style={{ flex: 1 }}>{waitingRow}</View>
+                        </View>
+                      ) : (
+                        waitingRow
+                      )}
+                      {time}
+                    </>
+                  ) : stack ? (
+                    <>
+                      {pin ? (
+                        <View
+                          style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}
+                        >
+                          {pin}
+                          <View style={{ flex: 1 }}>{name}</View>
+                        </View>
+                      ) : (
+                        name
+                      )}
+                      {time}
+                    </>
+                  ) : (
+                    <TaskTitleRow name={name} pin={pin} time={time} gap={S["space-3"]} />
+                  )}
+                  {row.draft && (
+                    <Txt color="text-muted" size={S["text-md"]} numberOfLines={1}>
+                      Draft {redact(row.draft.text)}
+                    </Txt>
+                  )}
                 </View>
-              )}
-            </Pressable>
+                {!waiting && (
+                  <View style={{ width: 12, alignItems: "center" }}>
+                    {row.state ? (
+                      <StateMark state={row.state} pulse={row.regenerating} />
+                    ) : row.unread ? (
+                      <UnreadDot />
+                    ) : null}
+                  </View>
+                )}
+              </Pressable>
+            </HeldMenu>
           );
           return swipe.length === 0 ? (
             drawn

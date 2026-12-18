@@ -138,6 +138,11 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
+  /**
+   * The engine keeps calls (its welcome's `calls`): a call can be started, said in and ended. False
+   * on a gateway and on an engine from before calls, which is sent nothing of one.
+   */
+  calls?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -742,6 +747,45 @@ export type TranscriptItem = {
    * takes the place of. The item's words are the answer alone, as the engine kept it.
    */
   answers?: AnsweredQuestion;
+  /**
+   * On the engine, the call it was said in (`TaskCall.id`): a person's words spoken on a call, or
+   * a bot's reply to them. Absent on every other message.
+   */
+  callId?: string;
+  /**
+   * On the engine, a bot's reply spoken on a call whose playback was cut: how much of its words
+   * the person heard, in UTF-16 units. The words stay whole; past this they were cut off.
+   */
+  heardUpTo?: number;
+};
+
+/**
+ * A call with a task's bot, as the engine keeps it: what the person said was turned into text on
+ * their device and sent as the task's messages (`TranscriptItem.callId`). No sound is kept. Its bot
+ * is the task's.
+ */
+export type TaskCall = {
+  id: string;
+  startedAt: number;
+  /** Null while the call is on. */
+  endedAt: number | null;
+  /** How it ended: hung up by a person, or its device's connection dropped. Null while on. */
+  ended: "hung-up" | "disconnected" | null;
+  /** It ended mid-sentence: the person's last words or the bot's last reply were cut off. */
+  incomplete: boolean;
+  /**
+   * A few words about the call, from its bot once it ends; null until then, and when none came.
+   * Whoever shows it shows the call's first words meanwhile (`callSubjectFloor`).
+   */
+  subject: string | null;
+  /** Where its speech ran: on the person's device. */
+  speech: "local";
+  /** The voice its replies were spoken in, by the device's name for it; null for the device's own. */
+  voice: string | null;
+  /** How fast its replies were spoken, 1 being the voice's own pace. */
+  pace: number;
+  /** Good call or Bad call, once given. */
+  feedback: "good" | "bad" | null;
 };
 
 /** The question a person's answer answers: its card's id and its words. */
@@ -1170,6 +1214,12 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * On the engine, the task's calls its messages were said in, any started among them and the one
+   * on, oldest first, at most `MAX_TASK_CALLS`, the newest. Absent when there are none, and on an
+   * engine from before calls.
+   */
+  calls?: TaskCall[];
   /**
    * On the engine, followed on this connection and its follow not answered yet: what it holds is
    * from before the connection came back. Absent once answered, and on a gateway.

@@ -20,6 +20,8 @@
 //   connection   the client's connection status, when it next tries, and any error its code threw
 //   tick <ms>    moves the client's own clock on, with `manual` as the fourth argument: then it
 //                dials without waiting to be let in, and every wait it has is on that clock
+//   words        each item its conversation draws: its role and the words of its text blocks, and
+//                any error its code threw
 //   retime <json>  the app's edit of a routine's time, as its editor saves it: `{ id, expr }`, the
 //                routine read whole, its cron schedule given `expr`, and every other field as read;
 //                answered with the save's outcome and the routine as the app read it first
@@ -197,6 +199,16 @@ for await (const line of createInterface({ input: process.stdin })) {
         attachmentIds: [],
       });
       out({ sent: sentMessage });
+    } else if (what === "words") {
+      const items = client.state.transcripts[taskId]?.items ?? [];
+      const words = items.map((item) => ({
+        role: item.role,
+        text: item.blocks
+          .filter((block) => block.kind === "text")
+          .map((block) => block.text)
+          .join("\n"),
+      }));
+      out({ words, thrown });
     } else if (what === "retime") {
       const { id, expr } = JSON.parse(line.slice("retime ".length));
       // Read only here: a release from before routines has none of it.

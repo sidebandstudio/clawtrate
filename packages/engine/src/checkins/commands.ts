@@ -204,7 +204,9 @@ function run(
     const sent = sendToTask(state, task(), checkIn.text, newId, { checkInId: checkIn.id, ...from });
     events.push(...sent.events);
     effects = sent.effects;
-    turnId = String(sent.events[0]?.payload.startsTurn);
+    // The turn its message starts, from that message: a retry cancelled ahead of it comes first.
+    const started = sent.events.find((event) => event.kind === "message.sent")?.payload.startsTurn;
+    turnId = typeof started === "string" ? started : null;
   }
   const fields: Payload = keep && taskId !== null ? { taskId } : {};
   if (next !== undefined) {

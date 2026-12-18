@@ -520,7 +520,7 @@ it("F-189: renders the Bot field as a tappable picker even with a single bot", a
   const picker = byId("routine-bot-picker");
   expect(picker.props.accessibilityRole).toBe("button");
   expect(picker.props.accessibilityLabel).toBe("Bot, Alder");
-  expect(picker.findAllByType(nativeType("Svg"))).toHaveLength(1);
+  expect(picker.findAllByType(nativeType("SymbolView"))).toHaveLength(1);
   await press("routine-bot-picker");
   expect(allById(`routine-bot-${alder.id}`)).toHaveLength(1);
 });

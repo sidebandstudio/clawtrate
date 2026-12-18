@@ -140,6 +140,8 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     };
     return {
       line,
+      // A choice can still mix in Background without being worked out from the bases.
+      derivedFrom: !changed && !override && source.kind === "from" ? source.rows : [],
       chosen,
       reset: changed || (previous && !base) || source.kind === "theme" ? reset : undefined,
     };
@@ -156,7 +158,12 @@ export function editorColors(palette: ThemePalette, side: PaintSide, underlying 
     return "rows" in source ? source.rows.map((input) => input.token) : [];
   }
 
-  return { extraCount: stored.size, edit, describe, roleOf, paint, inputs };
+  // A person can pick the exact worked-out value over a theme choice.
+  // It still says “Set here” until Reset, even though the values now match.
+  let extraCount = stored.size;
+  for (const key of before.stored)
+    if (!stored.has(key) && describe(paintToken(key)!).reset) extraCount++;
+  return { extraCount, edit, describe, roleOf, paint, inputs };
 }
 
 export function paintColor(value: string) {

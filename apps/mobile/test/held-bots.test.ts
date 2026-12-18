@@ -12,6 +12,7 @@ import "./row-gestures.ts";
 import { taskLinkMarkdown, type BridgeCommand } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -340,22 +341,16 @@ async function settle(check: () => boolean) {
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 
-/** Touch and hold a bot's row or tile: the sheet it opened, if any. */
-async function hold(drawn: Drawn, id: string): Promise<Sheet | undefined> {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(drawn, id);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  return native.sheets.length > before ? native.sheets.at(-1) : undefined;
-}
-const choose = (sheet: Sheet, words: string) =>
-  act(async () => {
-    const index = sheet.options.options.indexOf(words);
-    expect(index, words).toBeGreaterThanOrEqual(0);
-    sheet.choose(index);
-  });
+/** Touch and hold a bot's row or tile: the system's context menu it opened, if any. */
+const hold = async (drawn: Drawn, id: string) => heldMenu(one(drawn, id));
+const choose = (shown: HeldMenuShown | Sheet, words: string) =>
+  "titles" in shown
+    ? shown.choose(words)
+    : act(async () => {
+        const index = shown.options.options.indexOf(words);
+        expect(index, words).toBeGreaterThanOrEqual(0);
+        shown.choose(index);
+      });
 
 describe("a bot's job beside its name (F-017)", () => {
   it("F-017: a bot's job shows beside its name on Home only when it fits whole", async () => {
@@ -421,7 +416,7 @@ describe("holding a bot on Home", () => {
     const drawn = await draw(made);
     const main = made.chat.me.client.state.tasksByBot[made.otto]!.find((task) => task.isMain)!;
     const sheet = (await hold(drawn, "bot-otto"))!;
-    expect(sheet.options.options).toEqual([
+    expect(sheet.titles).toEqual([
       "New task",
       "Profile",
       "Move to…",
@@ -430,7 +425,6 @@ describe("holding a bot on Home", () => {
       "Duplicate…",
       "Share…",
       "Hide from sidebar",
-      "Cancel",
     ]);
     expect(one(drawn, "bot-otto").props.accessibilityActions).toContainEqual({
       name: "copy",
@@ -464,17 +458,6 @@ describe("holding a bot on Home", () => {
     await choose((await hold(drawn, "bot-pip"))!, "Profile");
     expect(drawn.profiles).toEqual(["pip"]);
     expect(drawn.commands).toEqual([]);
-  });
-
-  it("a hold Home scrolled during opens nothing", async () => {
-    const drawn = await draw(await phone());
-    await act(async () => {
-      const row = one(drawn, "bot-otto");
-      row.props.onPressIn({ nativeEvent: {} });
-      one(drawn, "home").props.onScrollBeginDrag();
-      row.props.onLongPress({ nativeEvent: {} });
-    });
-    expect(native.sheets).toEqual([]);
   });
 });
 

@@ -34,6 +34,7 @@ import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { botNamed, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { previewPage, renderPage } from "./page.ts";
+import { publishBrief } from "./publish-brief.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
@@ -64,6 +65,7 @@ export const TOOLS: readonly Tool[] = [
   readTask,
   scheduleCheckIn,
   makeBot,
+  publishBrief,
 ];
 
 export interface ToolEndpointOptions {
@@ -301,7 +303,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Between acceptance and the program reporting the completed call, a parallel
           // request on this session must not start the same work again.
           if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
-          const result: ToolResult = await tool.run(input as never, context);
+          // This call's own turn, so a tool can hold what it does to the turn that asked for it.
+          const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
+          const call = turnId === undefined ? context : { ...context, turnId };
+          const result: ToolResult = await tool.run(input as never, call);
           ({ text, startedTaskId, png, title } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
