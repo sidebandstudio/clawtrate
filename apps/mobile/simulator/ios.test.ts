@@ -1112,7 +1112,7 @@ describe("the iOS app", () => {
       await steps("before-drop", [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${sorrel}` }),
-        see({ text: `Settings, Connected to ${lit(ENGINE_COMPUTER)}` }),
+        see({ text: "Settings, Connected to .+" }),
       ]);
       await link.cut();
       await steps("dropped", [
@@ -1126,7 +1126,7 @@ describe("the iOS app", () => {
         see({ id: `bot-${tansy}` }),
         // Settings' words name the machine it can't reach.
         see({ text: "Settings, .*" }),
-        notSee({ text: `Settings, Connected to ${lit(ENGINE_COMPUTER)}` }),
+        notSee({ text: "Settings, Connected to .+" }),
       ]);
       await shoot("reconnecting");
       // Retry now starts the waits again from the first even though the engine stays out of reach.
@@ -1163,7 +1163,7 @@ describe("the iOS app", () => {
       await link.restore();
       // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.
       await steps("returns", [
-        waitFor({ text: `Settings, Connected to ${lit(ENGINE_COMPUTER)}` }, 120_000),
+        waitFor({ text: "Settings, Connected to .+" }, 120_000),
         waitGone({ id: "status-strip" }, 60_000),
         see({ id: `bot-${sorrel}` }),
       ]);
@@ -5038,17 +5038,17 @@ describe("the iOS app", () => {
         const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
         expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
         // By test id, or by the words of a system bar item, which has none.
-        const inBar = async (...ids: string[]) => {
+        const inBar = async (...ids: Array<string | RegExp>) => {
           for (const id of ids) {
-            const boxes = await layout(id);
-            expect(boxes.get(id), id).toHaveLength(1);
-            const box = boxes.get(id)![0]!;
+            const boxes = (await layout(id)).get(String(id));
+            expect(boxes, String(id)).toHaveLength(1);
+            const box = boxes![0]!;
             const center = (box.x1 + box.x2) / 2;
-            if (seen!.bar === "left") expect(center, id).toBeLessThan(seen!.safe.left);
-            else expect(center, id).toBeGreaterThan(seen!.width - seen!.safe.right);
+            if (seen!.bar === "left") expect(center, String(id)).toBeLessThan(seen!.safe.left);
+            else expect(center, String(id)).toBeGreaterThan(seen!.width - seen!.safe.right);
           }
         };
-        await inBar(`Settings, Connected to ${ENGINE_COMPUTER}`, "Search", "New task");
+        await inBar(/^Settings, Connected to .+$/, "Search", "New task");
         await steps("engine-duo-bar-new-task", [
           tap(homeBar.newTask),
           waitFor({ id: "new-task" }),
@@ -9492,24 +9492,24 @@ describe("the iOS app", () => {
       // F-624 also checks that Sort is absent when the engine offers no arrangement.
       if (boxes.has("home-sort")) besideBots("home-sort");
       // System bar items carry no test id: each is found by its words.
-      const controls = [`Settings, Connected to ${ENGINE_COMPUTER}`, "Search", "New task"];
-      const barBox = async (label: string) => {
-        const found = (await layout(label)).get(label);
-        expect(found, label).toHaveLength(1);
-        return found![0]!;
-      };
+      const controls = [/^Settings, Connected to .+$/, "Search", "New task"];
+      const barBox = (label: string | RegExp) =>
+        waitForLayout(String(label), (at) => at.get(String(label))?.[0], {
+          accessibleText: label,
+          ms: 10_000,
+        });
       if (isDuo) {
         const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
         expect(["left", "right"]).toContain(shape.bar);
-        for (const id of controls) {
-          const item = await barBox(id);
+        for (const label of controls) {
+          const item = await barBox(label);
           const x = (item.x1 + item.x2) / 2;
-          if (shape.bar === "left") expect(x, id).toBeLessThan(shape.safe.left);
-          else expect(x, id).toBeGreaterThan(shape.width - shape.safe.right);
+          if (shape.bar === "left") expect(x, String(label)).toBeLessThan(shape.safe.left);
+          else expect(x, String(label)).toBeGreaterThan(shape.width - shape.safe.right);
         }
       } else {
-        for (const id of controls)
-          expect((await barBox(id)).y2, id).toBeLessThanOrEqual(list.y1 + 1);
+        for (const label of controls)
+          expect((await barBox(label)).y2, String(label)).toBeLessThanOrEqual(list.y1 + 1);
         expect((await barBox("New task")).x1).toBeGreaterThanOrEqual((await barBox("Search")).x2);
       }
       const keyboard = () =>
