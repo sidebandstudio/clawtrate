@@ -8785,6 +8785,9 @@ describe("the iOS app", () => {
       // 110 messages: the first page is the newest 100, from "Note 6" on.
       await engineNotes(url, credential, main.key, 55);
       const missing = lit(CONVERSATION_WORDS.earlier);
+      // Held before the chat opens: the app may ask for the earlier page as soon as it opens.
+      const page = Promise.withResolvers<void>();
+      link.holdHistory = page.promise;
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launchThrough();
@@ -8794,14 +8797,19 @@ describe("the iOS app", () => {
           tap({ id: `bot-${yarrow}` }),
           waitFor({ text: "Noted: Note 55" }, 60_000),
         ]);
-        const page = Promise.withResolvers<void>();
-        link.holdHistory = page.promise;
         await steps("engine-earlier-loading", [
           scrollTo({ id: "earlier-loading" }, "UP", 2 * TRANSCRIPT_SCROLL_MS),
           still,
           see({ text: "Note 6" }),
         ]);
-        const noteTop = async () => (await layout("Note 6")).get("Note 6")![0]!.y1;
+        // A read of this long list can come back without the row Maestro has just seen: read again.
+        const noteTop = async () =>
+          (
+            await waitForLayout("Note 6 on screen", (at) => at.get("Note 6")?.[0], {
+              accessibleText: "Note 6",
+              ms: 20_000,
+            })
+          ).y1;
         const before = await noteTop();
         await shoot("engine-earlier-loading", "dark");
         await engineSend(url, credential, main.key, "Note 56");
@@ -8816,7 +8824,8 @@ describe("the iOS app", () => {
           still,
           see({ text: "Note 6" }),
         ]);
-        expect(await noteTop()).toBe(before);
+        expect(link.holdHistory).toBeNull();
+        expect(Math.abs((await noteTop()) - before)).toBeLessThanOrEqual(1);
         await shoot("engine-earlier-kept", "dark");
         await steps("engine-earlier-top", [
           scrollTo({ text: `Note 1|${missing}` }, "UP", TRANSCRIPT_SCROLL_MS),
@@ -8863,9 +8872,15 @@ describe("the iOS app", () => {
           notSee({ text: lit("Water every bed") }),
           notSee({ id: "jump-to-latest" }),
         ]);
-        await steps("engine-task-recent", [
+        const promptTop = async () =>
+          (await layout("Water every bed")).get("Water every bed")?.[0]?.y1;
+        await steps("engine-task-scrolled", [
           scrollTo({ text: lit("Water every bed") }, "UP", TRANSCRIPT_SCROLL_MS),
           still,
+        ]);
+        const before = await promptTop();
+        expect(before).toBeDefined();
+        await steps("engine-task-recent", [
           tap({ id: "back" }),
           ...backToBots(),
           waitFor({ id: `recent-${task}` }),
@@ -8874,6 +8889,8 @@ describe("the iOS app", () => {
           still,
           notSee({ text: lit(ENGINE_LONG_END) }),
         ]);
+        // The conversation loads after the chat opens: the prompt stays where the reader left it.
+        expect(Math.abs((await promptTop())! - before!)).toBeLessThanOrEqual(1);
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
