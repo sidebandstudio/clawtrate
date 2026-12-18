@@ -40,6 +40,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { TaskComputer } from "../components/TaskComputer.tsx";
 import { Button, Txt } from "../components/ui.tsx";
@@ -813,7 +814,8 @@ export function TaskInfo({
   // Null: a command with no time (the engine's, #2504) may have run since the check.
   const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
   const handedOver = transcript && handedOverEntries(transcript);
-  const vertical = useVerticalBar();
+  const navBar = useNavBar();
+  const vertical = useVerticalBar(!navBar);
   const fileKey = file?.source === "attachment" ? file.artifactId : file?.path;
 
   const page = (
@@ -842,10 +844,12 @@ export function TaskInfo({
       >
         {scrollComputerRow && computerRow}
         {computerSignIn}
-        <LevelTitle
-          text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-          active={!preview && !computerSignIn}
-        />
+        {!navBar && (
+          <LevelTitle
+            text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
+            active={!preview && !computerSignIn}
+          />
+        )}
         {file ? (
           <Reader
             scope={scope}
@@ -1023,11 +1027,12 @@ export function TaskInfo({
     );
     return (
       <ScreenFrame
+        top={!navBar}
         rail={vertical && !computerExpanded}
         pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
-        {!vertical && (
+        {!vertical && !navBar && (
           <ClockRow style={styles.header}>
             <BackButton label={redact(backLabel)} onPress={goBack} />
           </ClockRow>
@@ -1050,6 +1055,12 @@ export function TaskInfo({
       accessibilityViewIsModal={!besideChat}
       style={styles.overlay}
     >
+      {navBar && (
+        <NavBar
+          title={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
+          inner={start ? undefined : { back: redact(parent?.name ?? rootTitle), onBack: goBack }}
+        />
+      )}
       {vertical && !computerExpanded && (
         <VerticalBar
           actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
@@ -1076,6 +1087,7 @@ export function TaskInfo({
       >
         {pickingModel && task ? (
           <ScreenFrame
+            top={!navBar}
             rail={vertical && !computerExpanded}
             pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}

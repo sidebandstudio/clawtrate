@@ -20,8 +20,17 @@ const reader = (page: Page) => page.getByTestId("artifact-reader");
 const sheets = (page: Page) => reader(page).locator(".docx-sheet");
 
 /** Open `name` in the pane and wait for its sheets, with nothing hovered or focused. */
-async function show(page: Page, name: string, theme: "dark" | "light" = "dark") {
-  await openFixture(page, `scene=artifact-word-pages&${OTTO_DISK}&panel=closed`, theme);
+async function show(
+  page: Page,
+  name: string,
+  theme: "dark" | "light" = "dark",
+  host: "web" | "mac" = "web",
+) {
+  await openFixture(
+    page,
+    `scene=artifact-word-pages&${OTTO_DISK}&panel=closed&host=${host}`,
+    theme,
+  );
   const opener = page
     .getByTestId("bot-file")
     .filter({ has: page.getByText(name, { exact: true }) })
@@ -186,6 +195,73 @@ test.describe("word pages behaviour", () => {
         .first()
         .evaluate((sheet) => getComputedStyle(sheet).transform),
     ).toBe("none");
+  });
+
+  test("#3463: dragging between pages fits the sheet and keeps the space above the next line", async ({
+    page,
+  }) => {
+    await show(page, RAVINE);
+    const line = sheets(page).nth(1).locator(".docx-p").first();
+    await line.evaluate((row) => {
+      const view = row.closest(".work-sections")!;
+      view.scrollTop += row.getBoundingClientRect().top - view.getBoundingClientRect().top - 40;
+    });
+    await settle(page);
+    const gap = () =>
+      line.evaluate(
+        (row) =>
+          row.getBoundingClientRect().top -
+          row.closest(".work-sections")!.getBoundingClientRect().top,
+      );
+    const before = await fit(page);
+    const edge = (await page.getByTestId("panel-edge").boundingBox())!;
+    const x = edge.x + edge.width / 2;
+    const y = edge.y + edge.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const dx of [110, 32, 126]) {
+      await page.mouse.move(x + dx, y);
+      await settle(page);
+      const held = await fit(page);
+      expect(held.room).toBeCloseTo(before.room - dx, 0);
+      expect(held.widths[1]).toBeCloseTo(held.room, 0);
+      expect(Math.abs((await gap()) - 40)).toBeLessThan(2);
+    }
+    await page.mouse.up();
+    await settle(page);
+    expect(Math.abs((await gap()) - 40)).toBeLessThan(2);
+    const pages = reader(page).locator(".docx-pages");
+    await expect(pages).toHaveCSS("transform", "none");
+    expect((await fit(page)).widths[1]).toBeCloseTo(before.room - 126, 0);
+  });
+
+  test("#3463: on the Mac, Find and selection use the white sheet's colours in a dark window", async ({
+    page,
+  }) => {
+    await show(page, ESSAY, "dark", "mac");
+    await reader(page).getByRole("button", { name: "Find in this file" }).click();
+    await reader(page).locator(".reader-find input").fill("Northfield");
+    await expect(reader(page).locator(".reader-find")).toContainText("1 of 1");
+    const marks = await sheets(page)
+      .nth(1)
+      .locator("p", { hasText: "Northfield" })
+      .first()
+      .evaluate((words) => {
+        const current = getComputedStyle(words, "::highlight(clawtrate-reader-find-current)");
+        const other = getComputedStyle(words, "::highlight(clawtrate-reader-find)");
+        const selection = getComputedStyle(words, "::selection");
+        return {
+          current: [current.color, current.backgroundColor],
+          otherOnPaper:
+            other.backgroundColor !==
+            getComputedStyle(words.closest(".reader")!, "::highlight(clawtrate-reader-find)")
+              .backgroundColor,
+          selection: selection.backgroundColor,
+        };
+      });
+    expect(marks.current).toEqual(["rgb(255, 255, 255)", "rgb(10, 110, 92)"]);
+    expect(marks.otherOnPaper).toBe(true);
+    expect(marks.selection).toBe("rgba(10, 110, 92, 0.1)");
   });
 
   test("Find marks the words where the sheet draws them and scrolls the match into view, as the pane is resized", async ({

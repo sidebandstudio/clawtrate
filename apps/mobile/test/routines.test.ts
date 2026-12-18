@@ -26,6 +26,8 @@ import { Name } from "../src/components/ui.tsx";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
+import { NavBarScreen } from "../src/components/NavBar.tsx";
+import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { ThemeContext, themeFor, TOUCH } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK } from "../src/theme/tokens.ts";
@@ -1129,6 +1131,116 @@ it("#3369: a scoped All bots list keeps the engine rows and explains omissions w
     "2 more routines than Clawtrate keeps. Choose a bot to see all of its routines.",
   );
   expect(send).not.toHaveBeenCalled();
+});
+
+/** The page on a pushed screen: what it sets in the system's navigation bar. */
+function inNavBar(page: ReturnType<typeof createElement>) {
+  const setOptions = vi.fn<(options: NativeStackNavigationOptions) => void>();
+  const element = createElement(
+    ThemeContext.Provider,
+    { value: themeFor("light") },
+    createElement(NavBarScreen.Provider, { value: { setOptions, holdBack: vi.fn() } }, page),
+  );
+  const bar = () => setOptions.mock.lastCall![0];
+  type Action = {
+    label: string;
+    icon: { name: string };
+    disabled?: boolean;
+    destructive?: boolean;
+    onPress: () => void;
+  };
+  const items = () =>
+    (bar().unstable_headerRightItems?.({}) ?? []) as (Action & {
+      type: string;
+      menu?: { items: Action[] };
+    })[];
+  return { element, bar, items };
+}
+
+it("#3418: in the system's navigation bar a bot's tasks are titled Tasks, with New task and Routines as its buttons", async () => {
+  const onNewTask = vi.fn();
+  const onRoutines = vi.fn();
+  const onBack = vi.fn();
+  const { element, bar, items } = inNavBar(
+    createElement(BotTasks, {
+      state: { ...fixture(), tasksByBot: {} },
+      bot,
+      seen: {},
+      now: NOW,
+      onBack,
+      onProfile: () => {},
+      onOpenTask: vi.fn(),
+      onNewTask,
+      onRoutines,
+    }),
+  );
+  await act(async () => {
+    view = create(element);
+  });
+  expect(bar()).toMatchObject({ title: "Tasks", headerLargeTitleEnabled: true });
+  expect(items().map(({ label, icon }) => [label, icon.name])).toEqual([
+    ["New task", "square.and.pencil"],
+    ["Routines", "clock"],
+  ]);
+  // The page's own Back and buttons give way to the bar's.
+  expect(view!.root.findAll((node) => node.type === nativeType("BackButton"))).toEqual([]);
+  expect(
+    view!.root.findAll((node) =>
+      ["new-task-button", "bot-routines"].includes(node.props.testID as string),
+    ),
+  ).toEqual([]);
+  await act(async () => items().forEach((item) => item.onPress()));
+  expect(onNewTask).toHaveBeenCalledOnce();
+  expect(onRoutines).toHaveBeenCalledOnce();
+  expect(onBack).not.toHaveBeenCalled();
+});
+
+it("#3418: in the system's navigation bar Routines has a large title and New routine, and a routine is titled with its name, with Run now and a menu of Edit and Delete", async () => {
+  const state = fixture(true);
+  latest = state;
+  send.mockResolvedValue(EMPTY);
+  const page = (id: string | null) =>
+    inNavBar(
+      createElement(Routines, { state, bot, id, now: NOW, onRoutine, onTask, onBack: vi.fn() }),
+    );
+  const list = page(null);
+  await act(async () => {
+    view = create(list.element);
+  });
+  expect(list.bar()).toMatchObject({ title: "Routines", headerLargeTitleEnabled: true });
+  expect(list.items().map(({ label, icon }) => [label, icon.name])).toEqual([
+    ["New routine", "plus"],
+  ]);
+  expect(view!.root.findAll((node) => node.props.testID === "new-routine")).toEqual([]);
+  expect(view!.root.findAll((node) => node.type === nativeType("BackButton"))).toEqual([]);
+  expect(view!.root.findAll((node) => node.props.testID === "routines-title")).toEqual([]);
+  // The bot the routines belong to stays as the page's first line.
+  expect(tree()).toContain("Notes");
+
+  const detail = page(active.id);
+  await act(async () => view!.update(detail.element));
+  expect(detail.bar()).toMatchObject({ title: "Check notes", headerLargeTitleEnabled: false });
+  expect(detail.items().map(({ type, label, icon }) => [type, label, icon.name])).toEqual([
+    ["button", "Run now", "play"],
+    ["menu", "More", "ellipsis.circle"],
+  ]);
+  const menu = detail.items()[1]!.menu!.items;
+  expect(menu.map(({ label, icon, destructive }) => [label, icon.name, destructive])).toEqual([
+    ["Edit", "pencil", false],
+    ["Delete", "trash", true],
+  ]);
+  // The page's own Run now and menu give way to the bar's.
+  expect(view!.root.findAllByProps({ testID: "routine-run-now" })).toHaveLength(0);
+  expect(view!.root.findAllByProps({ testID: "routine-more" })).toHaveLength(0);
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await act(async () => detail.items()[0]!.onPress());
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "runRoutineNow" }));
+  expect(detail.items()[0]).toMatchObject({ label: "Starting…", disabled: true });
+  await act(async () => detail.items()[1]!.menu!.items[0]!.onPress());
+  expect(tree()).toContain("routine-editor");
 });
 
 const cellOf = (id: string) =>
