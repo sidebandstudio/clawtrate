@@ -681,14 +681,25 @@ async function lit(page: Page, code: Locator, spans: string) {
           ring.bottom > box.top &&
           ring.top < box.bottom,
       );
+    // Only text the page shows: in the window and not under the panel, as Inspect counts it.
+    const shown = (span: Element, rect: Rect) => {
+      const y = (rect.top + Math.min(rect.bottom, innerHeight)) / 2;
+      if (y >= innerHeight) return false;
+      const front = document
+        .elementsFromPoint((rect.left + rect.right) / 2, y)
+        .find((element) => !element.closest(".ti-layer"));
+      return !!front && (span.contains(front) || front.contains(span));
+    };
     const text = [...code.querySelectorAll(spans)].flatMap((span) =>
       [...span.childNodes]
         .filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())
         .map((node) => {
           const range = document.createRange();
           range.selectNodeContents(node);
-          return range.getBoundingClientRect();
-        }),
+          const { left, top, right, bottom } = range.getBoundingClientRect();
+          return { left, top, right, bottom: Math.min(bottom, innerHeight) };
+        })
+        .filter((rect) => shown(span, rect)),
     );
     return {
       rings: rings.length,
