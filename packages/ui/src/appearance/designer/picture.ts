@@ -1,3 +1,4 @@
+import type { MovingRead } from "../moving-read.ts";
 import { ASK_IMAGE_CHARS, ASK_IMAGE_COUNT } from "@clawtrate/core";
 
 export const LIMIT_LINE = "Use up to four pictures. Remove one to add another.";
@@ -93,7 +94,7 @@ export function drawPicture(picture: ImageBitmap, edge: number) {
   return canvas;
 }
 
-function preview(picture: ImageBitmap, limit: number) {
+export function preview(picture: ImageBitmap, limit: number) {
   for (let edge = 960; edge > 164; edge = Math.floor(edge * 0.8)) {
     const canvas = drawPicture(picture, edge);
     const url = canvas.toDataURL("image/png");
@@ -127,7 +128,16 @@ export function encodeWallpaper(picture: ImageBitmap): string {
 }
 
 /** The larger drawing is local only. The question takes just wire. */
-export type Reference = { preview: string; wire: string; wallpaper?: string };
+/**
+ * An attached picture: its preview, what goes on the wire, the wallpaper it would make. A moving
+ * one (#3353) carries its read loop too, and is never sent: it is only ever a local wallpaper.
+ */
+export type Reference = {
+  preview: string;
+  wire: string;
+  wallpaper?: string;
+  moving?: MovingRead;
+};
 
 /** Refit from the full local previews each time so removing one restores detail to the others. */
 export async function fitReferences(retained: Reference[], files: File[]): Promise<Reference[]> {

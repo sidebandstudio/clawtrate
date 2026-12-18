@@ -40,6 +40,8 @@ const STOPPED: AgentAskEnd = { refused: "The question was stopped." };
 export function withThemeDesigner(
   bridge: ClawtrateBridge & { setState(change: (state: ClawtrateState) => ClawtrateState): void },
   illustration: string | null = null,
+  /** `designerimages=off`: Claude Code's model takes words only, no pictures. */
+  images = true,
 ) {
   bridge.setState((state) => ({
     ...state,
@@ -70,7 +72,7 @@ export function withThemeDesigner(
         return answered({
           subscriptions: ["claude", "codex"],
           asks: {
-            claude: { effort: true, images: true },
+            claude: { effort: true, images },
             codex: {
               effort: true,
               images: true,
