@@ -1076,8 +1076,8 @@ export function numberedListDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
 
 /**
  * Tables drawn with their own borders: one in a grid style, one with only a thick top and bottom
- * and a line under its header row, one with no borders at all, and one with a double outside
- * border and dotted lines between its rows.
+ * and a line under its header row, one whose borders are all none, one with a double outside
+ * border and dotted lines between its rows, and one that gives no border settings at all.
  */
 export function borderedTablesDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
   const edge = (name: string, val: string, sz: number) =>
@@ -1127,6 +1127,8 @@ export function borderedTablesDocx(deflate?: (bytes: Uint8Array) => Uint8Array) 
       readings,
       `<w:tblBorders>${edge("top", "double", 6)}${edge("left", "double", 6)}${edge("bottom", "double", 6)}${edge("right", "double", 6)}${edge("insideH", "dotted", 4)}${edge("insideV", "nil", 0)}</w:tblBorders>`,
     ),
+    para(run("No border settings"), "Heading1"),
+    table(readings),
   ].join("");
   return zip(docxFiles({ body, styles, section: sectPr(12240, 15840, 1440), deflate }));
 }

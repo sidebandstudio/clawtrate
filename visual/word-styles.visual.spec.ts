@@ -61,7 +61,7 @@ for (const [size, theme] of [
       page,
     }) => {
       await show(page, TABLES, theme);
-      await expect(sheet(page).getByRole("table")).toHaveCount(4);
+      await expect(sheet(page).getByRole("table")).toHaveCount(5);
       await expect(page).toHaveScreenshot(`word-styles-tables-${theme}-${size.name}.png`);
     });
   });
@@ -158,5 +158,12 @@ test.describe("word styles behaviour", () => {
     // A double edge, dotted between rows, nothing between columns.
     expect(await sides(3, 0, 0)).toEqual(["double", "none", "dotted", "double"]);
     expect(await sides(3, 3, 2)).toEqual(["dotted", "double", "double", "none"]);
+    // No border settings at all: none, as Word shows it.
+    for (const [row, cell] of [
+      [0, 0],
+      [2, 1],
+      [3, 2],
+    ] as const)
+      expect(await sides(4, row, cell)).toEqual(["none", "none", "none", "none"]);
   });
 });

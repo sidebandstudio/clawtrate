@@ -410,7 +410,7 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
       case "page":
         return <hr key={index} className="docx-page" />;
       case "table": {
-        // Its own borders where the file gives any; the grid of thin lines where it gives none.
+        // Its own borders where the file gives any; none where it gives none, as in Word.
         const bordered =
           block.borders !== undefined ||
           block.rows.some((row) => row.cells.some((cell) => cell.borders));

@@ -134,7 +134,7 @@ export type Block =
   /** An empty `content`: an empty paragraph, drawn as one blank line. */
   | ({ kind: "paragraph"; content: Inline[] } & Split)
   | ListBlock
-  /** `borders` only where the table, its style or one of its cells gives any. */
+  /** `borders` only where the table or its style gives any; a table with none draws none. */
   | { kind: "table"; rows: Row[]; borders?: TableBorders }
   /** A new page; what follows it is on a page of `sections[section]`. */
   | { kind: "page"; section: number };

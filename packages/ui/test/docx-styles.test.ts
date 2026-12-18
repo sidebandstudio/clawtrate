@@ -1,6 +1,7 @@
 // A Word document's preview reads what its styles set (#3343): bold and italic from paragraph and
 // character styles, each list level's indents from its numbering, and each table's borders, all as
 // bounded numbers and named choices. The documents are made up (docx-fixtures.ts).
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -162,7 +163,7 @@ describe("#3343: table borders", () => {
     });
   });
 
-  it("#3343: draws a table's borders where its file gives them, and the plain grid where it gives none", async () => {
+  it("#3343: draws a table's borders where its file gives them, and none where it gives none", async () => {
     const html = renderToStaticMarkup(
       createElement(DocxView, { doc: await readDocx(borderedTablesDocx()) }),
     );
@@ -186,7 +187,17 @@ describe("#3343: table borders", () => {
         },
       }),
     );
+    // No border of its own, and the sheet's cells draw none: as Word shows it.
     expect(plain).toContain("<td></td>");
+    const css = readFileSync(new URL("../src/work/docx/docx.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.docx \.docx-sheet \.table-wrap :is\(td, th\) \{[^}]*border: none;/);
+    expect(css).not.toMatch(/\.table-wrap :is\(td, th\) \{[^}]*border: 1px/);
+    const tables = (await readDocx(borderedTablesDocx())).blocks.filter(
+      (block): block is Extract<Block, { kind: "table" }> => block.kind === "table",
+    );
+    expect(tables).toHaveLength(5);
+    expect(tables[4]!.borders).toBeUndefined();
+    expect(tables[4]!.rows.every((row) => row.cells.every((cell) => !cell.borders))).toBe(true);
   });
 
   it("#3343: reads a border's kind only from the kinds it knows and its width within twelve points", async () => {

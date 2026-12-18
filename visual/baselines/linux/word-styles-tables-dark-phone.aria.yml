@@ -48,7 +48,7 @@
     - button "work-list.docx, Word document, 6 KB. Open in the Work pane.": work-list.docx Word document · 6 KB
     - button "Save work-list.docx": Save
     - status
-    - button "readings-tables.docx, Word document, 10 KB. Open in the Work pane.": readings-tables.docx Word document · 10 KB
+    - button "readings-tables.docx, Word document, 11 KB. Open in the Work pane.": readings-tables.docx Word document · 11 KB
     - button "Save readings-tables.docx": Save
     - status
     - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
@@ -191,6 +191,40 @@
               - cell "2.1 mg/L":
                 - paragraph: 2.1 mg/L
         - heading "A double edge and dotted rows" [level=1]
+        - table:
+          - rowgroup:
+            - row "Site Temperature Nitrate":
+              - columnheader "Site":
+                - paragraph:
+                  - strong: Site
+              - columnheader "Temperature":
+                - paragraph:
+                  - strong: Temperature
+              - columnheader "Nitrate":
+                - paragraph:
+                  - strong: Nitrate
+            - row "Footbridge 14.2 °C 0.8 mg/L":
+              - cell "Footbridge":
+                - paragraph: Footbridge
+              - cell "14.2 °C":
+                - paragraph: 14.2 °C
+              - cell "0.8 mg/L":
+                - paragraph: 0.8 mg/L
+            - row "Orchard bend 12.9 °C 0.6 mg/L":
+              - cell "Orchard bend":
+                - paragraph: Orchard bend
+              - cell "12.9 °C":
+                - paragraph: 12.9 °C
+              - cell "0.6 mg/L":
+                - paragraph: 0.6 mg/L
+            - row "Culvert 16.4 °C 2.1 mg/L":
+              - cell "Culvert":
+                - paragraph: Culvert
+              - cell "16.4 °C":
+                - paragraph: 16.4 °C
+              - cell "2.1 mg/L":
+                - paragraph: 2.1 mg/L
+        - heading "No border settings" [level=1]
         - table:
           - rowgroup:
             - row "Site Temperature Nitrate":
