@@ -489,6 +489,10 @@ it("F-252: shows the scrubbed instruction, schedule and next run, and links only
   expect(tree()).toContain("Weekdays at 8:00 AM, New York");
   expect(tree()).toContain("Next run");
   expect(tree()).toContain("Nov 29");
+  expect(view!.root.findAllByType(nativeType("LabeledContent")).map(spoken)).toEqual([
+    "Schedule, Weekdays at 8:00 AM, New York",
+    expect.stringMatching(/^Next run, .*Nov 29/),
+  ]);
   expect(tree()).toContain(`Check notes.\\n${REDACTED}`);
   expect(tree()).not.toContain(secret);
   const [listed, unlisted] = routineRows();

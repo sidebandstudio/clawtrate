@@ -815,10 +815,24 @@ function RoutineDetail({
           />
         )}
         {target && toggle.note && <Words color="text-muted">{toggle.note}</Words>}
-        <LabeledContent label="Schedule">
+        <LabeledContent
+          label="Schedule"
+          modifiers={[
+            accessibilityElement("ignore"),
+            accessibilityLabel(`Schedule, ${words.schedule}`),
+          ]}
+        >
           <Words color="text-muted">{words.schedule}</Words>
         </LabeledContent>
-        <LabeledContent label="Next run">
+        <LabeledContent
+          label="Next run"
+          modifiers={[
+            accessibilityElement("ignore"),
+            accessibilityLabel(
+              `Next run, ${words.next}${words.nextZone ? `, ${words.nextZone}` : ""}`,
+            ),
+          ]}
+        >
           <VStack alignment="trailing">
             <Words color="text-muted">{words.next}</Words>
             {words.nextZone ? (

@@ -1451,10 +1451,9 @@ describe("the iOS app", () => {
         see({ id: "routines-title", text: lit(name) }),
         see({ id: "routine-active" }),
         see({ id: "routine-run-now", text: "Run now" }),
-        see("Schedule"),
-        see("Every hour"),
-        see("Next run"),
-        see("Your time"),
+        // A labelled row reads as one: its label, then its value.
+        see("Schedule, Every hour"),
+        see("Next run, .+, Your time"),
         scrollTo({ text: lit(instruction) }, "DOWN"),
         scrollTo({ text: "Run history" }, "DOWN"),
         waitFor(lit("No runs yet.")),
@@ -1600,7 +1599,7 @@ describe("the iOS app", () => {
                 see({ id: "routine-delete", text: "Delete" }),
               ]
             : [see({ id: "routine-more" })]),
-          see("Every 15 minutes"),
+          see("Schedule, Every 15 minutes"),
           scrollTo({ text: lit(instruction) }, "DOWN"),
           still,
         ]);
