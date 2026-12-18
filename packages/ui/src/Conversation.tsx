@@ -1963,6 +1963,8 @@ export function Conversation({
     setFinding(false);
     const opener = findOpener.current;
     findOpener.current = null;
+    // Find gives focus back itself, below: the recovery for a control that has gone leaves it be.
+    lastFocus.current = null;
     requestAnimationFrame(() => {
       // Focus that moved on meanwhile (into the file reader, say) stays where it went (#3433).
       const now = document.activeElement;
