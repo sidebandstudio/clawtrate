@@ -1,9 +1,9 @@
 // A GIF or WebP of one frame is a still picture (#3411): its own frames decide, never its name or
 // the type it claims. The files are the visual checks' own, made in visual/assets/moving/make.sh.
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { inspectPicture, readPicture, UNREADABLE } from "../src/appearance/designer/picture.ts";
-import { pictureFrames } from "../src/appearance/moving.ts";
+import { fileFrames, pictureFrames, READ_WINDOW } from "../src/appearance/moving.ts";
 import { readMoving } from "../src/appearance/moving-read.ts";
 import { RENDER_ERROR, photoFile } from "../src/appearance/wallpaper.ts";
 
@@ -103,5 +103,71 @@ describe("#3411: the still reader takes a GIF or WebP of one frame", () => {
       expect(photoFile(photo).type).toBe(type);
     }
     expect(() => photoFile("data:image/bmp;base64,AAAA")).toThrow(UNREADABLE);
+  });
+});
+
+describe("#3411: a file's frames are counted without reading it whole", () => {
+  const read = Blob.prototype.arrayBuffer;
+  afterEach(() => {
+    Blob.prototype.arrayBuffer = read;
+  });
+  /** The size of every read of a file's bytes from here on. */
+  const reads = () => {
+    const sizes: number[] = [];
+    Blob.prototype.arrayBuffer = function (this: Blob) {
+      sizes.push(this.size);
+      return read.call(this);
+    };
+    return sizes;
+  };
+  /** `name` with bytes after its end, `total` bytes in all, as the type it claims. */
+  const padded = (name: string, total: number, type: string) => {
+    const bytes = media(name);
+    return new Blob([buffer(bytes), new Uint8Array(total - bytes.length)], { type });
+  };
+  const LARGE = 13 * 1024 * 1024;
+
+  it("#3411: counts the same frames from a file a window at a time as from its bytes", async () => {
+    for (const [name, kind] of [
+      ["still.gif", "gif"],
+      ["still.webp", "webp"],
+      ["loop.gif", "gif"],
+      ["loop.webp", "webp"],
+      ["many.gif", "gif"],
+    ] as const) {
+      const file = new Blob([buffer(media(name))]);
+      expect(await fileFrames(file, kind)).toBe(pictureFrames(media(name), kind));
+      expect(await fileFrames(file, kind, 2)).toBe(pictureFrames(media(name), kind, 2));
+    }
+  });
+
+  it("#3411: reads an oversized still or animated file a window at a time, only as far as it needs", async () => {
+    for (const [name, type] of [
+      ["still.gif", "image/gif"],
+      ["still.webp", "image/webp"],
+      ["loop.gif", "image/gif"],
+      ["loop.webp", "image/webp"],
+    ] as const) {
+      const sizes = reads();
+      const moving = readMoving(padded(name, LARGE, type));
+      // A still one goes to the still reader; an animated one is read as moving, and only a page
+      // has its decoder.
+      if (name.startsWith("still")) expect(await moving).toBeNull();
+      else await expect(moving).rejects.toThrow(RENDER_ERROR);
+      expect(Math.max(...sizes), name).toBeLessThanOrEqual(READ_WINDOW);
+      expect(
+        sizes.reduce((sum, each) => sum + each, 0),
+        name,
+      ).toBeLessThanOrEqual(2 * READ_WINDOW + 16);
+    }
+  });
+
+  it("#3411: stops a WebP's walk at the end its own header gives", () => {
+    const loop = media("loop.webp");
+    const after = new Uint8Array(loop.length + 64);
+    after.set(loop);
+    // Chunks after the end, named as frames: never counted.
+    for (let at = loop.length; at + 8 <= after.length; at += 8) after.set(Buffer.from("ANMF"), at);
+    expect(pictureFrames(after, "webp")).toBe(pictureFrames(loop, "webp"));
   });
 });

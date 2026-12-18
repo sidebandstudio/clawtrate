@@ -569,6 +569,64 @@ test.describe("moving wallpaper behaviour", () => {
       expect(request).not.toHaveProperty("images");
     });
 
+  // A GIF or WebP is told still or moving a window at a time, before either limit, so a file over
+  // one is never read whole for that, and each gets its own line (#3411). The page records the size
+  // of every read of a file's bytes from the moment the file is chosen.
+  const MiB = 1024 * 1024;
+  const STILL_LARGE = "Choose an image under 12 MB.";
+  const MOVING_LARGE = "This picture is larger than 8 MB. Try another picture.";
+  const recordReads = () => {
+    const sizes: number[] = [];
+    const read = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function (this: Blob) {
+      sizes.push(this.size);
+      return read.call(this);
+    };
+    Object.assign(window, { reads: () => sizes.splice(0) });
+  };
+  const reads = (page: Page) =>
+    page.evaluate(() => (window as unknown as { reads(): number[] }).reads());
+  /** `name` with bytes after its end, `total` bytes in all. */
+  const padded = async (name: string, total: number) => {
+    const bytes = await (await import("node:fs/promises")).readFile(`${MEDIA}/${name}`);
+    return {
+      mimeType: `image/${name.split(".")[1]}`,
+      buffer: Buffer.concat([bytes, Buffer.alloc(total - bytes.length)]),
+    };
+  };
+  for (const [name, total, line] of [
+    ["still.gif", 13 * MiB, STILL_LARGE],
+    ["still.webp", 13 * MiB, STILL_LARGE],
+    ["loop.gif", 13 * MiB, MOVING_LARGE],
+    ["loop.webp", 13 * MiB, MOVING_LARGE],
+    ["loop.webp", 9 * MiB, MOVING_LARGE],
+  ] as const)
+    test(`#3411: ${name} made ${total / MiB} MB is refused with its own line, read only a window at a time`, async ({
+      page,
+    }) => {
+      await page.addInitScript(recordReads);
+      await openFixture(page, scene);
+      const file = await padded(name, total);
+      await appearance(page);
+      await reads(page);
+      const picker = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "Attach image" }).click();
+      await (await picker).setFiles({ name, ...file });
+      await expect(page.getByRole("alert")).toHaveText(line, READ);
+      const sizes = await reads(page);
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(64 * 1024);
+      expect(sizes.reduce((sum, each) => sum + each, 0)).toBeLessThanOrEqual(2 * 64 * 1024 + 16);
+    });
+
+  // Between the two limits a still one is a picture like any other: it isn't held to the moving
+  // picture's 8 MB.
+  test("#3411: a still GIF of 9 MB is offered as a picture", async ({ page }) => {
+    await openFixture(page, scene);
+    await attach(page, "still.gif", await padded("still.gif", 9 * MiB));
+    await offeredStill(page);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
   // The model that takes words only counts a still GIF or WebP as it counts a PNG (#3411):
   // nothing goes until the picture is removed.
   for (const [name, from] of [

@@ -45,46 +45,94 @@ export function movingKindOf(head: Uint8Array): MovingKind | null {
   return null;
 }
 
+/** The most a GIF's or WebP's frames are counted from at once, when read from its file. */
+export const READ_WINDOW = 64 * 1024;
+
 /**
- * How many frames a GIF or WebP holds, counted from its own structure without decoding any of
- * them, up to `upTo`: one is a still picture, more a moving one. A file that ends early counts
- * the frames it has; one with no frame found counts none.
+ * The walk that counts a GIF's or WebP's frames, up to `upTo`, from its own structure without
+ * decoding any of them: one is a still picture, more a moving one. It asks for each byte it reads by
+ * its offset in a file of `size` bytes, so one walk serves a file in memory and one read a window at
+ * a time. A file that ends early counts the frames it has; one with no frame found counts none.
  */
-export function pictureFrames(bytes: Uint8Array, kind: "gif" | "webp", upTo = Infinity): number {
+function* frameWalk(
+  size: number,
+  kind: "gif" | "webp",
+  upTo: number,
+): Generator<number, number, number> {
+  function* byte(at: number): Generator<number, number | undefined, number> {
+    return at < size ? yield at : undefined;
+  }
+  function* word(at: number): Generator<number, string, number> {
+    let text = "";
+    for (let i = 0; i < 4; i += 1) text += String.fromCharCode((yield* byte(at + i)) ?? 0);
+    return text;
+  }
+  function* uint32(at: number): Generator<number, number, number> {
+    let value = 0;
+    for (let i = 0; i < 4; i += 1) value += ((yield* byte(at + i)) ?? 0) * 2 ** (8 * i);
+    return value;
+  }
   let frames = 0;
   if (kind === "webp") {
     // A plain WebP is one frame. An extended one says whether it is animated, and holds one
-    // frame chunk for each frame.
-    if (bytes.length < 21 || ascii(bytes, 12, 16) !== "VP8X") return bytes.length < 16 ? 0 : 1;
-    if (!(bytes[20]! & 0x02)) return 1;
-    for (let at = 30; at + 8 <= bytes.length && frames < upTo;) {
-      const size =
-        (bytes[at + 4]! | (bytes[at + 5]! << 8) | (bytes[at + 6]! << 16)) +
-        bytes[at + 7]! * 2 ** 24;
-      if (ascii(bytes, at, at + 4) === "ANMF") frames++;
-      at += 8 + size + (size % 2);
+    // frame chunk for each frame, up to the end its RIFF header gives.
+    if (size < 21 || (yield* word(12)) !== "VP8X") return size < 16 ? 0 : 1;
+    if (!((yield* byte(20))! & 0x02)) return 1;
+    const end = Math.min(size, 8 + (yield* uint32(4)));
+    for (let at = 30; at + 8 <= end && frames < upTo;) {
+      if ((yield* word(at)) === "ANMF") frames++;
+      const length = yield* uint32(at + 4);
+      at += 8 + length + (length % 2);
     }
     return frames;
   }
   // A GIF: its header and screen, the global colour table, then blocks until the trailer. Each
   // image descriptor is one frame; extensions and image data are runs of sized sub-blocks.
-  if (bytes.length < 13) return 0;
+  if (size < 13) return 0;
   const table = (flags: number) => (flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0);
-  let at = 13 + table(bytes[10]!);
-  while (at < bytes.length && frames < upTo) {
-    const block = bytes[at];
+  let at = 13 + table((yield* byte(10))!);
+  while (at < size && frames < upTo) {
+    const block = yield* byte(at);
     if (block === 0x21) at += 2;
     else if (block === 0x2c) {
       frames++;
-      at += 10 + table(bytes[at + 9] ?? 0) + 1;
+      at += 10 + table((yield* byte(at + 9)) ?? 0) + 1;
     } else break;
-    while (at < bytes.length) {
-      const size = bytes[at]!;
-      at += 1 + size;
-      if (size === 0) break;
+    while (at < size) {
+      const length = (yield* byte(at))!;
+      at += 1 + length;
+      if (length === 0) break;
     }
   }
   return frames;
+}
+
+/** How many frames a GIF or WebP in memory holds, up to `upTo` (`frameWalk`). */
+export function pictureFrames(bytes: Uint8Array, kind: "gif" | "webp", upTo = Infinity): number {
+  const walk = frameWalk(bytes.length, kind, upTo);
+  let step = walk.next();
+  while (!step.done) step = walk.next(bytes[step.value]!);
+  return step.value;
+}
+
+/**
+ * How many frames a GIF or WebP file holds, up to `upTo` (`frameWalk`), read a window of at most
+ * `READ_WINDOW` bytes at a time and only as far as the walk goes: never the whole file at once.
+ */
+export async function fileFrames(file: Blob, kind: "gif" | "webp", upTo = Infinity) {
+  const walk = frameWalk(file.size, kind, upTo);
+  let window = new Uint8Array(0);
+  let from = 0;
+  let step = walk.next();
+  while (!step.done) {
+    const at = step.value;
+    if (at < from || at >= from + window.length) {
+      from = window.length === 0 ? 0 : at;
+      window = new Uint8Array(await file.slice(from, from + READ_WINDOW).arrayBuffer());
+    }
+    step = walk.next(window[at - from]!);
+  }
+  return step.value;
 }
 
 /** The type a clip of `kind` is kept and played as, from what its bytes are. */
