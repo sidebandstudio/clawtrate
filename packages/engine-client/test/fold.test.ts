@@ -799,7 +799,14 @@ describe("the shell and the connection", () => {
       hello: 1,
       pushKinds: false,
       routineRestore: false,
+      macComputer: false,
     });
+    const manager = welcomed(connection, { ...welcome, scopes: ["manage"], macComputer: true }, 10);
+    expect(manager.macComputer).toBe(true);
+    expect(welcomed(manager, { ...welcome, scopes: ["manage"] }, 11).macComputer).toBe(false);
+    expect(
+      welcomed(manager, { ...welcome, scopes: ["read"], macComputer: true }, 11).macComputer,
+    ).toBe(false);
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
     ).toBe(true);

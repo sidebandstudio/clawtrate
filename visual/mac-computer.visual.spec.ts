@@ -1,3 +1,4 @@
+import { pairedMac } from "./paired-mac.ts";
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
@@ -76,6 +77,31 @@ async function computer(page: Page) {
 for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
   test.describe(`The Mac view at ${size.name}`, () => {
     test.use(contextFor(size));
+    test("#3348: only an invited manager sees the engine Mac and its live view", async ({
+      page,
+    }) => {
+      await computer(page);
+      await pairedMac(page, "older");
+      const tab = page.getByRole("tab", { name: "Computer" });
+      await expect(tab).toHaveCount(0);
+      await picture(page, `mac-before-pairing-dark-${size.name}.png`);
+      await pairedMac(page, "read");
+      await expect(tab).toHaveCount(0);
+      await pairedMac(page);
+      await tab.click();
+      const open = page.getByRole("button", { name: "Open Studio Mac, Working" });
+      await expect(open.getByRole("img")).toBeVisible();
+      await picture(page, `mac-paired-row-dark-${size.name}.png`);
+      await open.click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      await expect(panel.getByRole("button", { name: "Watching" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await picture(panel, `mac-paired-view-dark-${size.name}.png`);
+      await panel.getByRole("button", { name: "Back" }).click();
+      await expect(open).toBeFocused();
+    });
     test("F-142 a live thumbnail opens to Watching and the person controls the handback", async ({
       page,
     }) => {

@@ -149,6 +149,8 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 Mac packages carry a background helper for standalone `serve`. It stays staged and inactive. The engine looks only beside its own program, under `lib/computer.noindex`. The helper checks the signed engine process, the `serve` command and a digest of this release’s engine script. A private, single-use socket passes the engine’s pipes to the background app after both ends check the other’s identity. The helper accepts only the permission probe, the two preview sizes and the bundled driver. Opening it by hand does nothing.
 
+When the standalone engine has an active Mac host, it sends `macComputer` in the welcome to a paired device with `manage`. That device can answer a bot’s request for Mac access, change its access, open the waiting privacy pane, watch the display and pause the bot. Only the Mac can confirm a privacy grant. Frames go straight to the requesting view and stay out of the record. The device keeps its existing scopes. The app checks the offer again on every connection.
+
 ### In the desktop app
 
 The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.

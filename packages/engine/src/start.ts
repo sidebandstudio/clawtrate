@@ -680,6 +680,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
+      // The packaged Mac helper is the only standalone host. An embedded app keeps its local path.
+      ...(options.control?.platform === "darwin" &&
+        options.computerHost?.preview &&
+        tools.computer && { macComputer: true as const }),
       readers: {
         ...botReaders({ record, botsRoot }),
         ...taskFileReaders({ record, botsRoot }),

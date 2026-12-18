@@ -114,6 +114,8 @@ export interface EngineServerOptions {
   port?: number;
   /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
   computer?: { host: string; os: string; arch: string };
+  /** Only a Mac host with the private viewer can offer this to paired managers. */
+  macComputer?: true;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -481,7 +483,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const permission = record.view(
             (state) => state.request(turnId, requestId)?.action?.computer,
           );
-          if (permission && (permission !== "consent" || !scopes.includes("owner")))
+          const mayGrant =
+            scopes.includes("owner") || (options.macComputer === true && scopes.includes("manage"));
+          if (permission && (permission !== "consent" || !mayGrant))
             return { t: "result", id, ok: false, reason: "not allowed" };
         }
       }
@@ -526,7 +530,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ): ServerFrame | Promise<ServerFrame> => {
     const { id, kind, payload } = frame;
     const [needs, table] =
-      frame.t === "read" ? [readScope(kind), readTable] : [callScope(kind), callers];
+      frame.t === "read"
+        ? [readScope(kind), readTable]
+        : [callScope(kind, options.macComputer), callers];
     // A session without the scope must get the same refusal with or without the feature.
     if (needs !== undefined && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
@@ -804,6 +810,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
+      ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
       ...welcomed,
       scopes: [...scopes],
       ...session,

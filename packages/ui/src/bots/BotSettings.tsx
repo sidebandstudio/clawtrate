@@ -40,7 +40,7 @@ import {
   providerName,
   stateWord,
 } from "./words.ts";
-import { engineMachine } from "../format.ts";
+import { availableMac, engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
 
 type View = "main" | "account" | "change" | "memory";
@@ -136,7 +136,7 @@ export function BotSettings({
   // An agent the engine can't hold to ask first: its bots show no such setting.
   const asksFirst =
     engineAgents?.find((each) => each.agent === binding?.provider)?.canAskFirst !== false;
-  const computerSwitch = bot.canUseMac !== undefined && connection.scopes.includes("owner");
+  const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
   const nameChangesKey = JSON.stringify([connection.gatewayId, connection.target, bot.id]);
 
@@ -491,8 +491,9 @@ export function BotSettings({
             }}
           />
         )}
-        {bot.canUseMac !== undefined && connection.scopes.includes("owner") && (
+        {bot.canUseMac !== undefined && computerSwitch && (
           <ComputerSwitch
+            name={computerSwitch}
             key={bot.id}
             on={bot.canUseMac}
             save={async (on) => {
@@ -732,14 +733,22 @@ export function BotSettings({
   );
 }
 
-function ComputerSwitch({ on, save }: { on: boolean; save: (on: boolean) => Promise<void> }) {
+function ComputerSwitch({
+  name,
+  on,
+  save,
+}: {
+  name: string;
+  on: boolean;
+  save: (on: boolean) => Promise<void>;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
     <FastSwitch
       id="bot-computer"
       testId="bot-computer"
-      label="Can use this Mac"
+      label={`Can use ${name}`}
       on={on}
       disabled={busy}
       line={error}
