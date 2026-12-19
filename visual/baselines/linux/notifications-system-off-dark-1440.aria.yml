@@ -142,6 +142,11 @@
     - button "About Notifications" [expanded]
     - switch "Notifications" [checked]
     - note: Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. Kept on this device.
+    - text: Messages from other bots Any of your other bots can message Otto.
+    - combobox "Messages from other bots" [disabled]:
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
     - button "About Duplicate"

@@ -65,7 +65,7 @@ export const ASKS_FIRST_TEXT =
   `first. ${OWN_SETTINGS_RULE}`;
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4200;
+export const SITUATION_MAX_BYTES = 4300;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -108,7 +108,7 @@ const value = (text: string): string => cutBytes(data(text), VALUE_MAX_BYTES);
 const firstLine = (text: string): string =>
   text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
 
-/** The other bots, one a line, or the one line that says there are none. */
+/** The other bots it may ask, one a line, or the one line that says there are none. */
 function othersText(others: readonly OtherBot[]): string {
   if (others.length === 0) return "There are no other bots here.";
   const lines = others.slice(0, OTHERS_SHOWN).map(({ name, job }) => {
@@ -117,7 +117,10 @@ function othersText(others: readonly OtherBot[]): string {
   });
   const more = others.length - OTHERS_SHOWN;
   if (more > 0) lines.push(`- and ${more} more.`);
-  return `The other bots here:\n${lines.join("\n")}`;
+  return (
+    "Other bots you can ask. For a question in one's job, ask that bot with message_bot and " +
+    `wait for its answer:\n${lines.join("\n")}`
+  );
 }
 
 /** Whether this task is the bot's main conversation, as one line; `now` once it has changed. */
