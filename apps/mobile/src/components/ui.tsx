@@ -340,7 +340,6 @@ export function EmptyPane({
 
 export type DotTone = "connected" | "connecting" | "error" | "off";
 
-/** The connection's dot: accent line when connected, warn while connecting, danger when unreachable. */
 export function Dot({ tone, size = 8, testID }: { tone: DotTone; size?: number; testID?: string }) {
   const { c } = useTheme();
   return (

@@ -237,10 +237,10 @@ export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 export const closeMenu: Step = tap({ point: "5%,10%" });
 
 /** Open a secondary action from the chat's menu. */
-export const chatAction = (action: Selector | string): Step[] => [
-  tap({ id: "chat-more" }),
-  tap(action),
-];
+/** The chat's More: a system bar item on iPhone and the folded Duo, found by its words. */
+export const chatMore = { text: "More chat actions" };
+
+export const chatAction = (action: Selector | string): Step[] => [tap(chatMore), tap(action)];
 
 export const chatTasks = (): Step[] => chatAction("Other tasks \\(\\d+\\)");
 
@@ -277,11 +277,7 @@ export const searchScope = (label: string): Selector => ({
 });
 
 /** Back from the list, through the bot's conversation, to Home. */
-export const backToBots = (): Step[] => [
-  navBack(),
-  waitFor({ id: "chat-more" }),
-  tap({ id: "back", text: "Back to bots" }),
-];
+export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
 export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { visible: selector, timeout: ms },
