@@ -734,6 +734,19 @@ describe("#3475: Home's top is the system's navigation bar", () => {
     expect(shown(root, "Home").props.work.allTasks).toBe(false);
   });
 
+  it("hidden on the folded Duo while Settings covers Home, so the vertical bar holds Settings' own", async () => {
+    native.shape = { ...duo, sizeClass: "compact", width: 466 };
+    const { root } = await engineHome();
+    const home = () =>
+      root.find((node) => (node.type as unknown) === "StackScreen" && node.props.name === "home")
+        .props.options;
+    expect(home().headerShown).toBe(true);
+    await press(shown(root, "Home"), "onSettings");
+    expect(home().headerShown).toBe(false);
+    await press(host(root, "Settings")[0]!, "onClose");
+    expect(home().headerShown).toBe(true);
+  });
+
   it("not on the open Duo, where Home sits beside the chat", async () => {
     native.shape = duo;
     const { root } = await engineHome();
