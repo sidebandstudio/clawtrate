@@ -1230,6 +1230,7 @@ describe("limits", () => {
       {
         ...window("primary", 12.5),
         token: secret,
+        lastKnownReset: "2026-12-08T12:00:00Z",
         recordedAt: 42,
         denominator: 100,
         reading: { unit: secret, value: 1, extra: secret },
@@ -1260,9 +1261,9 @@ describe("limits", () => {
     expect(JSON.stringify(record.shell(at))).not.toContain(secret);
   });
 
-  it("#3609: restart and replay leave old windows undated until each is reported again", () => {
+  function legacyRecord(windows: AgentLimits["windows"]) {
     const path = recordPath();
-    const legacy = { windows: [window("primary", 10), window("secondary", 40)], plan: "plus" };
+    const legacy = { windows, plan: "plus" };
     const original = testRecord(path, {
       deciders: {
         "legacy.report": () => ({
@@ -1278,11 +1279,134 @@ describe("limits", () => {
     });
     const [event] = commit(original, "legacy.report", {}, at).events;
     original.close();
-    const record = testRecord(path, { newId: randomUUID });
+    return { path, legacy, event: event!, record: testRecord(path, { newId: randomUUID }) };
+  }
+
+  it("#3609: an implausible legacy reset is hidden and cannot outrank a new period", () => {
+    const { record } = legacyRecord([
+      { ...window("primary", 95), resetsAt: "2099-12-07T20:00:00Z" },
+      window("secondary", 40),
+    ]);
+    expect.soft(storedOf(record)?.windows).toEqual([window("secondary", 40)]);
+    const resetsAt = "2026-12-08T00:00:00Z";
+    report(record, at + 1, { windows: [{ ...window("primary", 12), resetsAt }] });
+    expect(storedOf(record, at + 1)?.windows).toEqual([
+      { ...measured("primary", 12, at + 1), resetsAt },
+      window("secondary", 40),
+    ]);
+  });
+
+  it("#3609: an unknown reset hides the previous boundary but still rejects earlier periods after restart", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const later = "2026-12-07T21:00:00Z";
+    const earlier = "2026-12-07T20:00:00Z";
+    report(record, at, { windows: [{ ...window("primary", 35), resetsAt: later }] });
+    report(record, at + 60000, { windows: [window("primary", 36)] });
+    record.close();
+    const reopened = testRecord(path, { newId: randomUUID });
+    const expected = [measured("primary", 36, at + 60000)];
+    expect(storedOf(reopened, at + 60000)?.windows).toEqual(expected);
+    expect(
+      report(reopened, at + 120000, {
+        windows: [{ ...window("primary", 98), resetsAt: earlier }],
+      }),
+    ).toEqual([]);
+    expect(storedOf(reopened, Date.parse(earlier))?.windows).toEqual(expected);
+    const next = Date.parse(earlier) + 1;
+    report(reopened, next, { windows: [{ ...window("primary", 36), resetsAt: later }] });
+    expect(storedOf(reopened, next)?.windows).toEqual([
+      { ...measured("primary", 36, next), resetsAt: later },
+    ]);
+  });
+
+  it("#3609: rejecting a report leaves a mixed legacy row, event count and subscription time intact", () => {
+    const { path, record, legacy } = legacyRecord([
+      window("primary", 30),
+      window("secondary", 101),
+    ]);
+    expect(report(record, at + 600000, { windows: [window("primary", 102)] })).toEqual([]);
+    expect(seen(record)).toHaveLength(1);
+    expect(storedOf(record, at + 600000)).toEqual({
+      windows: [window("primary", 30)],
+      plan: "plus",
+      seenAt: at,
+    });
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      const row = db
+        .prepare("SELECT limits_json FROM subscription_state WHERE subscription_id = 'codex'")
+        .get();
+      expect(JSON.parse(String(row?.limits_json))).toEqual(legacy);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("#3609: a reset with another zone spelling is the same observation on the wire", async () => {
+    const record = testRecord();
+    const primary = { ...window("primary", 10), resetsAt: "2026-12-07T20:00:00Z" };
+    report(record, at, { windows: [primary, window("secondary", 40)] });
+    report(record, at + 100, { windows: [{ ...primary, usedPercent: 12.5 }] });
+    const repeat = report(record, at + 200, {
+      windows: [{ ...primary, usedPercent: 12.5, resetsAt: "2026-12-07T21:00:00+01:00" }],
+    });
+    const clock = manualClock();
+    clock.advance(at + 200);
+    const peer = await owner((await serve(record, { clock })).port);
+    peer.send({ t: "follow", stream: "shell" });
+    const shell = (await peer.next()) as unknown as Shell;
+    expect(shell.subscriptions.find((item) => item.id === "codex")?.limits).toEqual({
+      windows: [
+        { ...measured("primary", 12.5, at + 100), resetsAt: primary.resetsAt },
+        measured("secondary", 40, at),
+      ],
+      seenAt: at + 100,
+    });
+    expect(repeat).toEqual([]);
+  });
+
+  it("#3609: new program identifiers and plans survive while unsafe names stay out", () => {
+    const record = testRecord();
+    const plan = "studio_2";
+    const id = "rolling_12_hours";
+    report(record, at, { windows: [window(id, 45)], plan });
+    const expected = { windows: [measured(id, 45, at)], plan, seenAt: at };
+    expect(storedOf(record)).toEqual(expected);
+    for (const invalid of ["", "a".repeat(65), "X", "two words", "a-b", "a.b", "a/b", "a\n", "é"]) {
+      expect(report(record, at + 1, { windows: [window(invalid, 99)], plan: invalid })).toEqual([]);
+    }
+    expect(storedOf(record)).toEqual(expected);
+  });
+
+  it("#3609: a full subscription still accepts changes to known windows and frees space at reset", () => {
+    const record = testRecord();
+    const windows = Array.from({ length: 64 }, (_, i) => window(`period_${i}`, 10));
+    report(record, at, {
+      windows: [{ ...windows[0], resetsAt: "2026-12-07T20:00:00Z" }, ...windows.slice(1)],
+    });
+    expect(storedOf(record)?.windows).toHaveLength(64);
+    const extra = window("period_64", 50);
+    expect(report(record, at + 1, { windows: [extra] })).toEqual([]);
+    report(record, at + 2, { windows: [window("period_1", 20)] });
+    expect(storedOf(record, at + 2)?.windows).toContainEqual(measured("period_1", 20, at + 2));
+    const reset = Date.parse("2026-12-07T20:00:00Z");
+    report(record, reset, { windows: [extra] });
+    expect(storedOf(record, reset)?.windows).toContainEqual(measured("period_64", 50, reset));
+  });
+
+  it("#3609: restart and replay leave old windows undated until each is reported again", () => {
+    const { path, legacy, event, record } = legacyRecord([
+      window("primary", 10),
+      window("secondary", 40),
+    ]);
     expect(storedOf(record)).toEqual({ ...legacy, seenAt: at });
     const replay = new DatabaseSync(path);
     try {
-      SUBSCRIPTION_PROJECTORS["subscription.limits.seen"]!(replay, event!);
+      replay.exec("DELETE FROM subscription_state");
+      expect(storedOf(record)).toBeNull();
+      SUBSCRIPTION_PROJECTORS["subscription.limits.seen"]!(replay, event);
+      expect(storedOf(record)).toEqual({ ...legacy, seenAt: at });
     } finally {
       replay.close();
     }

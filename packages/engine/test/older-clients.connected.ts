@@ -425,13 +425,27 @@ describe.each(PINNED)("$tag, reading subscription limits", ({ tag, commit }) => 
     };
     const report = (windows: (typeof primary)[]) =>
       e.ok("subscription.limits", { subscriptionId: "codex", limits: { windows } }, clock.now());
+    const firstAt = clock.now();
     report([primary, secondary]);
     clock.advance(100);
+    const updatedAt = clock.now();
     report([{ ...primary, usedPercent: 12.5 }]);
+    clock.advance(100);
+    report([{ ...primary, usedPercent: 12.5, resetsAt: "2026-12-07T21:00:00+01:00" }]);
     const { port } = await serve(e.record(), { clock });
     const older = await app(dir, port, taskId);
     expect((await holding(older)).thrown).toEqual([]);
-    expect((await older.ask("limits")).providers).toContainEqual(
+    const { windows, providers } = await older.ask("limits");
+    expect(windows).toEqual([
+      {
+        ...primary,
+        usedPercent: 12.5,
+        recordedAt: updatedAt,
+        reading: { value: 12.5, unit: "percent" },
+      },
+      { ...secondary, recordedAt: firstAt, reading: { value: 40, unit: "percent" } },
+    ]);
+    expect(providers).toContainEqual(
       expect.objectContaining({
         account: "codex:codex",
         windows: [
