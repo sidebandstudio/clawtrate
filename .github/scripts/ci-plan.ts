@@ -259,6 +259,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/wire/frames.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
+  // The brief fixture works out a routine's next run as the engine does.
+  "packages/engine/src/checkins/schedule.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
   "packages/engine/pages/build.ts",
   "packages/engine/pages/display.js",
