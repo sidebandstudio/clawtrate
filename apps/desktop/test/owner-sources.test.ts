@@ -38,11 +38,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
   "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
-  "packages/core/src/memory-items.ts:USER_TEMPLATES":
-    "static, the two forms of the template OpenClaw writes as USER.md",
-  "packages/core/src/memory-items.ts:TEMPLATE": "static, the blocks of those two templates",
-  "packages/core/src/memory-items.ts:blocks>found":
-    "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/instructions.ts:SHORTEN_STEPS":
     "static, the five share steps for instructions over the save limit",

@@ -1,6 +1,7 @@
 import {
   INSTRUCTION_FILES,
   MAX_MARKDOWN_NESTING,
+  listedBots,
   ROOT_MEMORY,
   READ_SCOPE,
   formatModelRef,
@@ -45,6 +46,7 @@ import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx"
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
+import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
@@ -728,6 +730,15 @@ export function BotProfile({
               )}
               {engine && <AskFirst key={bot.id} bot={bot} name={name} shown={identityStamp} />}
               {runtime.push && <BotNotifications botId={bot.id} push={runtime.push} />}
+              {engine && (
+                <ProfileBotMessages
+                  key={`bot-messages-${bot.id}`}
+                  bot={bot}
+                  // The bots the lists show (F-562), by the same rule.
+                  others={listedBots(state).filter((each) => each.id !== bot.id)}
+                  shown={identityStamp}
+                />
+              )}
             </View>
             {at === null ? (
               <Txt color="text-muted">{notConnected(machine)}</Txt>

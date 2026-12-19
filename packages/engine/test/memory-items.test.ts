@@ -8,7 +8,7 @@ import {
   addMemoryItem,
   changeMemoryItem,
   memoryItems,
-} from "../src/memory-items.ts";
+} from "../src/memory/items.ts";
 
 const texts = (content: string) => memoryItems(content).map((item) => item.text);
 const [OLDER, NEWER] = USER_TEMPLATES;

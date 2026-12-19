@@ -84,6 +84,8 @@ export interface BotRow {
   fast: boolean;
   permissions: BotPermissions;
   canUseMac: boolean;
+  /** Whether the person's profile goes into its turns. */
+  usesProfile: boolean;
   /** The other bots it takes no new task from; null when everyone may message it. */
   closedTo: BotClosedTo | null;
   /** The subscription it runs on; its agent's default unless one is named. */
@@ -150,6 +152,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   effort: row.effort === null ? null : String(row.effort),
   fast: row.fast === 1,
   canUseMac: row.can_use_mac === 1,
+  usesProfile: row.uses_profile !== 0,
   permissions: String(row.permissions) as BotPermissions,
   closedTo:
     row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
@@ -170,7 +173,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
 const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
-  closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  uses_profile, closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
 /** Every bot, oldest first. */
@@ -196,6 +199,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     effort,
     fast,
     permissions,
+    usesProfile: row.usesProfile,
     ...withClosedTo(row.closedTo),
     subscription,
     createdAt,
@@ -840,6 +844,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("model" in payload) change.model = checkSetting(payload.model, "model");
       if ("effort" in payload) change.effort = checkSetting(payload.effort, "effort");
       if ("fast" in payload) change.fast = checkFast(payload.fast);
+      if ("usesProfile" in payload) {
+        if (typeof payload.usesProfile !== "boolean") {
+          throw new BotError("invalid", "usesProfile is true or false");
+        }
+        change.uses_profile = payload.usesProfile;
+      }
       if ("permissions" in payload) {
         change.permissions = checkOneOf(PERMISSIONS, payload.permissions, "permissions");
       }
@@ -1095,6 +1105,7 @@ const SETTING_COLUMNS: Record<string, (value: unknown) => string | number | null
   model: (value) => (value == null ? null : String(value)),
   effort: (value) => (value == null ? null : String(value)),
   fast: (value) => (value === true ? 1 : 0),
+  uses_profile: (value) => (value === true ? 1 : 0),
   permissions: String,
   subscription: String,
 };
