@@ -239,12 +239,29 @@ describe("#3365: the fixture's briefs", () => {
       target: "other",
       reads: [{ kind: "tasks" }],
       deliver: { chat: true, phone: true },
-      taskId: "otto-chat",
+      taskId: ASKING_TASK,
     };
     type Made = { status: string; routine: Record<string, unknown> };
-    const named = (await bridge(state).apply({ type: "createBriefRoutine", input, stamp })) as Made;
-    expect(named.routine.sharedSessionKey).toBe("otto-chat");
+    const view = bridge(state);
+    const named = (await view.apply({ type: "createBriefRoutine", input, stamp })) as Made;
+    expect(named.routine.sharedSessionKey).toBe(ASKING_TASK);
     expect(named.routine).not.toHaveProperty("taskId");
+    const saved = view.state.routines;
+    expect(await view.apply({ type: "createBriefRoutine", input, stamp })).toEqual({
+      status: "refused",
+      error: "That chat already has a brief routine.",
+    });
+    expect(
+      await view.apply({
+        type: "createBriefRoutine",
+        input: { ...input, target: "isolated" },
+        stamp,
+      }),
+    ).toEqual({
+      status: "refused",
+      error: "A routine that names its chat runs in that chat every time.",
+    });
+    expect(view.state.routines).toBe(saved);
     const older = { ...state, connection: { ...state.connection, briefRoutines: false } };
     const made = (await bridge(older).apply({ type: "createBriefRoutine", input, stamp })) as Made;
     expect(made.status).toBe("saved");

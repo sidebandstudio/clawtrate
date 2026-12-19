@@ -390,6 +390,22 @@ export function briefCommands() {
       const { sharedSessionKey: _, lastTurn: __, ...like } = fixtureBriefRoutine(Date.now());
       const { taskId, ...fields } = input;
       const chat = taskId !== undefined && state.connection.briefRoutines === true;
+      if (chat && input.target !== "other")
+        return Promise.resolve({
+          status: "refused",
+          error: "A routine that names its chat runs in that chat every time.",
+        });
+      if (
+        chat &&
+        routines.some(
+          (each) =>
+            each.purpose === "brief" && each.target === "other" && each.sharedSessionKey === taskId,
+        )
+      )
+        return Promise.resolve({
+          status: "refused",
+          error: "That chat already has a brief routine.",
+        });
       const routine: Routine = {
         ...like,
         ...fields,
