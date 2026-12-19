@@ -144,6 +144,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["remember", ["remember something", "Remembering", "Remembered"]],
   ["forget", ["forget something", "Forgetting", "Forgot"]],
   ["computer", ["use the computer", "Using the computer", "Used the computer"]],
+  ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
+  ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -206,7 +208,9 @@ export function clawtrateToolRow(
   const title = titled ? titleText(call.engineTitle) : null;
   if (!titled || title === null) return { action, running, done, title: null };
   const [now, then] = titled;
-  return { action, running: `${now} “${title}”`, done: `${then} “${title}”`, title };
+  // A save that found its item already there says so: the row made nothing.
+  const said = call.existed === true && code === "remember" ? "Already remembered" : then;
+  return { action, running: `${now} “${title}”`, done: `${said} “${title}”`, title };
 }
 
 /**
@@ -254,6 +258,8 @@ const TOOL_NOUNS: Record<string, string> = {
   make_bot: "A new bot",
   remember: "A memory",
   forget: "A memory",
+  start_brief: "Your brief",
+  publish_brief: "Your brief",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */

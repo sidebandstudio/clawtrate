@@ -30,7 +30,7 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
-import { handBrief } from "../src/briefs/state.ts";
+import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
 import { askControl } from "../src/control.ts";
@@ -55,9 +55,11 @@ const PINNED = (
     kindsOnly?: true;
     asks?: true;
     rowsOnly?: true;
+    /** Releases that keep structured briefs. Earlier clients keep only the reply's text. */
+    briefsOnly?: true;
   }[]
 ).map(({ name, ...each }) => ({ ...each, tag: each.tag ?? name ?? each.commit }));
-const BEFORE_RETRIES = PINNED.filter((each) => !each.asks && !each.rowsOnly);
+const BEFORE_RETRIES = PINNED.filter((each) => !each.asks && !each.rowsOnly && !each.briefsOnly);
 const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
 const DESIGNERS = PINNED.filter((each) => each.asks);
 /** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
@@ -1281,6 +1283,74 @@ describe.each(ROWS)(
   },
 );
 
+// A brief routine may name the chat its runs go to, and a skipped run keeps its kind. An app from
+// before reads it as an ordinary routine kept in that task, its last run skipped; its edit of the
+// time and its pause keep the chat and the brief's fields.
+describe.each(ROWS)(
+  "$tag, a brief routine that names its chat",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3537: reads, re-times and pauses it, and the chat, reads and delivery stay", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const chat = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const brief = {
+        purpose: "brief",
+        reads: [{ kind: "overnight" }],
+        deliver: { chat: true, phone: false },
+      };
+      const made = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
+        target: "one-task",
+        taskId: chat,
+        ...brief,
+      }).events[0]?.payload.checkIn as { id: string };
+      const checkInId = made.id;
+      // Its last run was missed while the engine was away.
+      const db = new DatabaseSync(e.path);
+      db.prepare(
+        "UPDATE check_ins SET last_status = 'skipped-missed', last_run_at = 900 WHERE id = ?",
+      ).run(checkInId);
+      db.close();
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, chat);
+      await holding(older);
+      const got = (await older.ask(
+        `retime ${JSON.stringify({ id: checkInId, expr: "0 8 * * 1-5" })}`,
+      )) as {
+        retimed: { status: string };
+        read: Record<string, unknown>;
+        thrown: string[];
+      };
+      expect(got.thrown).toEqual([]);
+      expect(got.read).toMatchObject({ id: checkInId, lastStatus: "skipped", target: "other" });
+      if ("sharedSessionKey" in got.read) expect(got.read.sharedSessionKey).toBe(chat);
+      expect(got.retimed.status).toBe("saved");
+      const paused = (await older.ask(`pause ${checkInId}`)) as {
+        paused: { status: string };
+        thrown: string[];
+      };
+      expect(paused.thrown).toEqual([]);
+      expect(paused.paused.status).toBe("saved");
+
+      const read = e.record().readers()["checkin.get"]?.({ checkInId });
+      const kept = read !== undefined && "value" in read ? read.value : undefined;
+      expect(kept).toMatchObject({
+        taskId: chat,
+        target: "one-task",
+        enabled: false,
+        schedule: { kind: "cron", expression: "0 8 * * 1-5", timeZone: "America/New_York" },
+        ...brief,
+      });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A brief routine's run publishes its brief as the bot's reply: its text a whole markdown brief,
 // its structure in `brief`. An app from before briefs drops `brief` and shows the text as any
 // bot reply, with nothing it can't read: a routine due today it cites is a numbered note there.
@@ -1471,6 +1541,114 @@ describe.each(ROWS)(
       expect(later.outbox).toEqual([]);
       const { state } = (await older.ask("state")) as { state: Held };
       expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A brief asked for in chat has no routine. Every client must keep the whole reply, including
+// when three full briefs exceed the 48 rows a client that understands briefs keeps in history.
+describe.each(PINNED)(
+  "$tag, reading a brief asked for in an ordinary turn",
+  { timeout: 120_000 },
+  ({ tag, commit, briefsOnly }) => {
+    it("#3539: keeps every brief without a routine as a whole reply, with at most the newest 48 rows", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const publish = (title: string) => {
+        // One new piece of work since the last brief, with two sources.
+        const planned = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+        e.ok("message.send", { taskId: planned, text: "Plan the week." });
+        const work = e.turns(planned)[0]!;
+        e.ok("turn.begin", { turnId: work.id, subscriptionId: "codex" });
+        e.ok("turn.hand", { turnId: work.id });
+        const replyId = randomUUID();
+        e.ok("turn.message", {
+          turnId: work.id,
+          messageId: replyId,
+          text: "Planned.",
+          whole: true,
+        });
+        e.ok("turn.end", { turnId: work.id, status: "finished" });
+
+        e.ok("message.send", { taskId, text: "Write me a brief." });
+        const turnId = e.turns(taskId).at(-1)!.id;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("turn.hand", { turnId });
+        const ids = { botId: "ada", taskId, turnId };
+        const read = e
+          .record()
+          .readers()
+          ["brief.material"]?.({ ...ids, askedIn: "UTC" });
+        if (!read || !("value" in read)) throw new Error("No brief material.");
+        const material = read.value as BriefMaterial;
+        e.ok("brief.hand", { ...handPayload(material, turnId), botId: "ada" });
+        const rows = Array.from({ length: 8 }, (_, i) => ({
+          text: `Plan ${i + 1}.`,
+          sources: [
+            { kind: "task", id: planned },
+            { kind: "message", id: replyId },
+          ],
+        }));
+        e.ok("brief.publish", {
+          ...ids,
+          title,
+          sections: { needsYou: rows, today: rows, overnight: rows },
+        });
+        e.ok("turn.end", { turnId, status: "finished" });
+        const message = e.record().snapshot(taskId).messages.at(-1)!;
+        expect(message.brief?.checkInId).toBeNull();
+        expect(message.text).toContain("## Overnight\n\n- Plan 1. [1, 2]");
+        expect(message.text).toContain("Read 1 bot's work since the last brief: 1 task.");
+        const kept = rows.map(({ text }) => ({
+          text,
+          sources: [
+            { kind: "task", taskId: planned, botId: "ada" },
+            { kind: "message", messageId: replyId, taskId: planned, botId: "ada" },
+          ],
+          answers: [],
+        }));
+        return {
+          words: { role: "assistant", text: message.text },
+          brief: {
+            routineId: "",
+            title,
+            needsYou: kept,
+            today: kept,
+            overnight: kept,
+            read: material.read,
+          },
+        };
+      };
+      const replies = ["First", "Second", "Third"].map(publish);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await vi.waitFor(
+        async () => {
+          const seen = (await older.ask("words")) as {
+            words: { role: string; text: string }[];
+            thrown: string[];
+          };
+          expect(seen.thrown).toEqual([]);
+          expect(seen.words.filter((item) => item.role === "assistant")).toEqual(
+            replies.map(({ words }) => words),
+          );
+        },
+        { timeout: 20_000, interval: 50 },
+      );
+      const kept = await older.ask("briefs");
+      expect(kept.thrown).toEqual([]);
+      expect(kept.briefs).toEqual(
+        replies.map(({ brief }, i) => {
+          if (!briefsOnly) return { brief: null, cut: [] };
+          if (i > 0) return { brief, cut: [] };
+          return {
+            brief: { ...brief, needsYou: [], today: [], overnight: [] },
+            cut: expect.arrayContaining(["routineBrief.needsYou[8<]"]),
+          };
+        }),
+      );
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },

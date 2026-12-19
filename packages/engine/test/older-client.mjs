@@ -22,9 +22,13 @@
 //                dials without waiting to be let in, and every wait it has is on that clock
 //   words        each item its conversation draws: its role and the words of its text blocks, and
 //                any error its code threw
+//   briefs       each bot reply's brief as the app keeps it beside its words (null for none, as an
+//                app from before briefs keeps none), with the paths its bounds cut there
 //   retime <json>  the app's edit of a routine's time, as its editor saves it: `{ id, expr }`, the
 //                routine read whole, its cron schedule given `expr`, and every other field as read;
 //                answered with the save's outcome and the routine as the app read it first
+//   pause <id>   the app's switch turning a routine off, as its list sends it; answered with the
+//                outcome and the routine as the app read it first
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -209,6 +213,15 @@ for await (const line of createInterface({ input: process.stdin })) {
           .join("\n"),
       }));
       out({ words, thrown });
+    } else if (what === "briefs") {
+      const items = client.state.transcripts[taskId]?.items ?? [];
+      const briefs = items
+        .filter((item) => item.role === "assistant")
+        .map((item) => ({
+          brief: item.routineBrief ?? null,
+          cut: (item.cut ?? []).filter((path) => path.startsWith("routineBrief")),
+        }));
+      out({ briefs, thrown });
     } else if (what === "retime") {
       const { id, expr } = JSON.parse(line.slice("retime ".length));
       // Read only here: a release from before routines has none of it.
@@ -225,6 +238,17 @@ for await (const line of createInterface({ input: process.stdin })) {
         expected: original,
       });
       out({ retimed: saved, read: routine, thrown });
+    } else if (what === "pause") {
+      const { gatewayStamp } = await import("@clawtrate/core");
+      const routine = await session.apply({ type: "readRoutine", id: arg });
+      const paused = await session.apply({
+        type: "setRoutineEnabled",
+        id: arg,
+        enabled: false,
+        listedOn: client.state.routines.listedOn,
+        stamp: gatewayStamp(client.state.connection),
+      });
+      out({ paused, read: routine, thrown });
     } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });

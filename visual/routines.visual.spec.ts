@@ -78,7 +78,7 @@ const SCENES: Scene[] = [
     query: "scene=main&routines=on&access=admin&others=show",
     ready: async (page, phone) => {
       await routines(page, phone);
-      await view(page).getByRole("button", { name: "Use the Morning briefing template" }).click();
+      await view(page).getByRole("button", { name: "Use the Reading roundup template" }).click();
       await expect(page.getByTestId("routine-editor")).toBeVisible();
     },
   },

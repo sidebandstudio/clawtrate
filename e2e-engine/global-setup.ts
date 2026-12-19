@@ -103,6 +103,8 @@ export default async function globalSetup() {
         "build",
         "--config",
         "vite.web.config.ts",
+        "--mode",
+        "engine-test",
         "--outDir",
         staticDir,
         "--emptyOutDir",

@@ -25,6 +25,8 @@ export interface MemoryRows {
   ): void;
   /** Who saved each item of `file` and when, by its text, as last looked at. */
   kept(file: string): Map<string, KeptItem>;
+  /** The key of every file looked at. */
+  files(): string[];
   /** Forgets every file whose key starts with `prefix`. */
   forget(prefix: string): void;
 }
@@ -72,6 +74,12 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
           },
         ]),
       );
+    },
+    files() {
+      return db
+        .prepare("SELECT file FROM memory_files")
+        .all()
+        .map((row) => String(row.file));
     },
     forget(prefix) {
       transaction(db, () => {

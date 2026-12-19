@@ -252,6 +252,8 @@ export interface EngineCall {
   readonly itemId: string;
   readonly tool: string;
   readonly title?: string;
+  /** The call found what it was to make already there, and made nothing (`remember`). */
+  readonly existed?: true;
 }
 
 /** What the session's grant is told and keeps of its calls of the engine's tools. */
@@ -574,7 +576,7 @@ interface Running {
    * The calls of the engine's own tools its handler took this turn, by item: the tool, and the
    * record's title once known. The first proof for an item holds; another tool's is not taken.
    */
-  readonly engine: Map<string, { tool: string; title?: string }>;
+  readonly engine: Map<string, { tool: string; title?: string; existed?: true }>;
   /** Each tool call's last report this turn, without its input: a proof that comes after it adds to it. */
   readonly reported: Map<string, Payload>;
   /** Set by the record, never by the program's account of a call. No more work on this turn. */
@@ -634,10 +636,16 @@ function newRunning(id: string, taskId: string): Running {
 export const MAX_ENGINE_CALLS_A_TURN = 256;
 
 /** An item's report's fields that say it is a call of the engine's own tool, and its title. */
-const engineFields = (call: { tool: string; title?: string } | undefined): Payload =>
+const engineFields = (
+  call: { tool: string; title?: string; existed?: true } | undefined,
+): Payload =>
   call === undefined
     ? {}
-    : { engineTool: call.tool, ...(call.title === undefined ? {} : { engineTitle: call.title }) };
+    : {
+        engineTool: call.tool,
+        ...(call.title === undefined ? {} : { engineTitle: call.title }),
+        ...(call.existed === true ? { engineExisted: true } : {}),
+      };
 
 /**
  * Runs each turn with the bot's agent, one open session a task, and commits what the agent reports
@@ -728,8 +736,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (known !== undefined && known.tool !== call.tool) return;
     if (known === undefined && turn.engine.size >= MAX_ENGINE_CALLS_A_TURN) return;
     const title = known?.title ?? call.title;
-    if (known !== undefined && known.title === title) return;
-    const kept = { tool: call.tool, ...(title === undefined ? {} : { title }) };
+    const existed = known?.existed ?? call.existed;
+    if (known !== undefined && known.title === title && known.existed === existed) return;
+    const kept = {
+      tool: call.tool,
+      ...(title === undefined ? {} : { title }),
+      ...(existed === true ? { existed } : {}),
+    };
     turn.engine.set(call.itemId, kept);
     const last = turn.reported.get(call.itemId);
     if (!again || last === undefined) return;

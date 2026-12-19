@@ -149,6 +149,13 @@ export type ConnectionState = {
    * is sent nothing of one.
    */
   briefs?: boolean;
+  /**
+   * The engine's brief routines can name the chat their runs go to and honour `deliver.phone`, and
+   * a brief can be written with no routine behind it (its welcome's `briefRoutines`). False on a
+   * gateway and on an engine from before, which is sent no chat for a brief routine and ignores a
+   * brief's phone setting: nothing may rely on turning the phone off there.
+   */
+  briefRoutines?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -875,8 +882,11 @@ export type BriefSummary = {
 
 /** A published brief: its routine, title, three sections in the order they are read, and summary. */
 export type RoutineBrief = {
-  /** The brief routine whose run published it (`Routine.id`). */
-  routineId: string;
+  /**
+   * The brief routine whose run published it (`Routine.id`); null for a brief its bot was asked for
+   * in an ordinary turn, which no routine is behind.
+   */
+  routineId: string | null;
   title: string;
   needsYou: BriefRow[];
   today: BriefRow[];
