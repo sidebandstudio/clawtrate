@@ -4632,6 +4632,9 @@ describe("the iOS app", () => {
     },
   );
 
+  // The menu's Settle row, read with the note under it.
+  const SETTLE_ROW = "Settle, .*";
+
   it(
     "on the engine: F-696: on iPhone, a left swipe on a task in a bot's Tasks list shows Archive, which archives it, the line after offers Restore, and the Archived group brings it back",
     { tags: ["engine"] },
@@ -4646,7 +4649,7 @@ describe("the iOS app", () => {
         ...openBotTasks(otto),
         waitFor({ id: `bot-tasks-${otto}` }, 20_000),
         { longPressOn: row },
-        waitFor("Settle", 10_000),
+        waitFor(SETTLE_ROW, 10_000),
       ]);
       await shoot("engine-task-held");
       await steps("engine-task-swiped", [
@@ -4713,15 +4716,28 @@ describe("the iOS app", () => {
             ...(shots ? [still] : []),
           ]);
           await shoot(`${name}-circles`, appearance);
-          await steps(`${name}-settled-${appearance}`, [
+          // One flow from the tap to Undo: a flow of its own takes longer to start than the line stays.
+          const flow = `${name}-settled-${appearance}`;
+          await steps(flow, [
             tap(circle),
             waitGone(recent, 20_000),
             waitFor(undo, 20_000),
             see({ id: "task-notice-text", text: lit("Settled “Backup check”") }),
-            see({ ...undo, text: "Undo" }),
+            // Shown as Undo, and read as what it does.
+            see({ ...undo, text: lit("Reopen Backup check") }),
+            // Maestro writes it only within the flow's own output folder.
+            ...(shots ? [{ takeScreenshot: "undo-line" }] : []),
+            tap(undo),
+            waitFor(recent, 20_000),
           ]);
-          await shoot(`${name}-undo`, appearance);
-          await steps(`${name}-undone-${appearance}`, [tap(undo), waitFor(recent, 20_000)]);
+          if (shots) {
+            const folder = join(import.meta.dirname, "../build/maestro", flow);
+            const taken = readdirSync(folder, { recursive: true, encoding: "utf8" }).find((file) =>
+              file.endsWith("undo-line.png"),
+            );
+            if (!taken) throw new Error(`No picture of the settle's line in ${folder}.`);
+            await shoot(`${name}-undo`, appearance, join(folder, taken));
+          }
         }
         if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
       };
@@ -5122,7 +5138,7 @@ describe("the iOS app", () => {
           tap(row),
           waitGone({ id: `swipe-settle-${backup}` }),
           { longPressOn: row },
-          waitFor("Settle", 10_000),
+          waitFor(SETTLE_ROW, 10_000),
           see("Rename"),
         ]);
         await shoot("engine-duo-list-held");
@@ -8526,7 +8542,7 @@ describe("the iOS app", () => {
           { longPressOn: row },
           waitFor("Mark as unread", 10_000),
           see("Rename"),
-          see("Settle"),
+          see(SETTLE_ROW),
           see(lit("Delete…")),
         ]);
         await shoot("engine-task-actions-menu", "dark");
@@ -8557,7 +8573,7 @@ describe("the iOS app", () => {
         ]);
 
         // Settle: the task leaves the list for the bot's Settled group; Reopen brings it back.
-        await holdTask("engine-task-actions-archive", "Settle");
+        await holdTask("engine-task-actions-archive", SETTLE_ROW);
         await steps("engine-task-actions-archived", [
           waitGone(row, 30_000),
           scrollTo({ id: "archived-toggle" }, "DOWN"),

@@ -153,8 +153,11 @@ export function SwipeRow({
             top: 0,
             bottom: 0,
             [edge === "leading" ? "left" : "right"]: 0,
-            // A full swipe's action fills the space the row leaves.
-            ...(full && { [edge === "leading" ? "right" : "left"]: 0 }),
+            // A full swipe's colour fills the space the row leaves; its button stays its own width.
+            ...(full && {
+              [edge === "leading" ? "right" : "left"]: 0,
+              backgroundColor: actions[0]?.tone === "accent" ? c.accent : c["bg-inverse"],
+            }),
             flexDirection: "row",
           }}
         >
@@ -167,9 +170,7 @@ export function SwipeRow({
               onPress={() => action.onPress()}
               style={{
                 width: SWIPE_ACTION_WIDTH,
-                ...(full && index === 0 && { flexGrow: 1 }),
-                alignItems: edge === "leading" && full && index === 0 ? "flex-start" : "center",
-                paddingHorizontal: full && index === 0 ? S["space-5"] : 0,
+                alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: action.tone === "accent" ? c.accent : c["bg-inverse"],
               }}
