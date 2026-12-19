@@ -51,6 +51,7 @@ interface Probe {
   opened?: (stat: fs.Stats) => void;
   read?: (stat: fs.Stats) => void;
   listed?: (dir: fs.Dir) => void;
+  beforeOpen?: (path: string) => void;
   beforeList?: () => void;
   afterStat?: (path: string) => void;
 }
@@ -72,6 +73,7 @@ vi.mock("node:fs", async (original) => {
       if (!check) return run(...args);
       if (check.refuseReference && /^\/(?:\.vol|proc\/self\/fd)\//.test(String(args[0])))
         throw new Error("No directory reference");
+      if (key === "openSync") check.beforeOpen?.(String(args[0]));
       if (key === "opendirSync") check.beforeList?.();
       const result = run(...args);
       const target = args[0] as number | string;
@@ -859,6 +861,51 @@ describe("skill metadata", () => {
     const identity = lstatSync(join(folder, "bot.json")).ino;
     expect(reads).toEqual([identity]);
     expect(opened).toEqual([identity]);
+  });
+
+  it("#3610: a group read bit does not make the owner's unreadable skill editable", async () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    const path = join(folder, "skills", "alpha", "SKILL.md");
+    const read = await reader(root, id);
+    chmodSync(path, 0o040);
+    onTestFinished(() => chmodSync(path, 0o600));
+    expect(await read()).toMatchObject({
+      partial: true,
+      bots: [{ scan: "partial" }],
+      skills: [{ name: "alpha", source: "unreadable", fileVersion: null, editable: false }],
+    });
+    chmodSync(path, 0o400);
+    expect(await read()).toMatchObject({
+      partial: false,
+      bots: [{ scan: "complete" }],
+      skills: [{ name: "alpha", source: "local", fileVersion: expect.any(String), editable: true }],
+    });
+  });
+
+  it("#3610: an inaccessible skill folder leaves its readable neighbors in the list", async () => {
+    const { root, id } = setUp(["alpha", "beta", "gamma"]);
+    const read = await reader(root, id);
+    let refused = false;
+    const page = await observe(read, {
+      beforeOpen(path) {
+        if (!path.endsWith("/beta")) return;
+        refused = true;
+        throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+      },
+    });
+    expect(refused).toBe(true);
+    expect(page).toMatchObject({
+      partial: true,
+      bots: [{ scan: "partial" }],
+      skills: ["alpha", "gamma"].map((name) => ({
+        name,
+        place: "skills",
+        source: "local",
+        editable: false,
+        reported: null,
+      })),
+    });
+    expect((await read()).skills.map((row) => row.name)).toEqual(["alpha", "beta", "gamma"]);
   });
 
   it("#3610: no verified directory reference means no fallback through a mutable path", async () => {

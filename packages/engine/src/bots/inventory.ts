@@ -115,17 +115,22 @@ function listRoot(held: string, budget: Budget): { names: string[]; partial: boo
 const metadataVersion = (stat: BigIntStats) =>
   "stat-" + hashText([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":"));
 
+/** The owner's mode takes precedence even when the owner is also in the file's group. */
+function hasReadBit(stat: BigIntStats): boolean {
+  const uid = process.geteuid?.();
+  if (uid === undefined) return false;
+  if (uid === Number(stat.uid)) return (stat.mode & 0o400n) !== 0n;
+  const gid = Number(stat.gid);
+  const group = gid === process.getegid?.() || process.getgroups?.().includes(gid);
+  return (stat.mode & (group ? 0o040n : 0o004n)) !== 0n;
+}
+
 /** Never open the skill, even to check a hard link. */
 function skillVersion(held: string): string | null | undefined {
   try {
     const stat = lstatSync(join(held, "SKILL.md"), { bigint: true, throwIfNoEntry: false });
     if (!stat) return undefined;
-    if (
-      !stat.isFile() ||
-      stat.nlink !== 1n ||
-      stat.size > BOT_FILE_MAX_BYTES ||
-      !(stat.mode & 0o444n)
-    )
+    if (!stat.isFile() || stat.nlink !== 1n || stat.size > BOT_FILE_MAX_BYTES || !hasReadBit(stat))
       return null;
     return metadataVersion(stat);
   } catch {
@@ -143,15 +148,20 @@ function scanRoot(held: string, parts: readonly string[], budget: Budget): Scan 
     result.occupied.set(key, (result.occupied.get(key) ?? 0) + 1);
     if (!isSkillName(name)) continue;
     const path = join(held, name);
-    const entry = entryAt(path);
-    if (!entry || entry.isSymbolicLink()) {
+    try {
+      const entry = entryAt(path);
+      if (!entry || entry.isSymbolicLink()) {
+        result.status = "partial";
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
+      const fileVersion = inDirectory(path, skillVersion);
+      if (fileVersion === null) result.status = "partial";
+      if (fileVersion !== undefined) result.files.push({ name, place, fileVersion });
+    } catch {
+      // The root is still held and checked after the scan. Omit only the uncertain child.
       result.status = "partial";
-      continue;
     }
-    if (!entry.isDirectory()) continue;
-    const fileVersion = inDirectory(path, skillVersion);
-    if (fileVersion === null) result.status = "partial";
-    if (fileVersion !== undefined) result.files.push({ name, place, fileVersion });
   }
   return result;
 }
