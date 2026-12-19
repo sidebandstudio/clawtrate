@@ -7,8 +7,10 @@
   - region "Needs you":
     - heading "Needs you 2" [level=3]
     - paragraph: Otto asks whether to keep two copies of last night's backup or one.
+    - button "Answer"
     - button "1 source"
     - paragraph: The DNS blocklist update failed twice and still shows failed.
+    - button "Open task"
     - button "1 source"
   - region "Today":
     - heading "Today" [level=3]
@@ -24,3 +26,4 @@
         - 'button "Otto finished last night''s backup check: 412 GB, in line with last week."'
       - listitem:
         - button "Juniper compared three library e-book apps; Pip planned the week around the library run."
+  - paragraph: "Marlow sends this brief weekdays at 7:30 AM New York. Next: Tomorrow."

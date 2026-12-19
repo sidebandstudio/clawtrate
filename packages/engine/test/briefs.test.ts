@@ -34,7 +34,7 @@ import { readLine } from "../src/briefs/commands.ts";
 import { handBrief } from "../src/briefs/state.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
-  BEFORE_LAST_MIGRATION,
+  BEFORE_HANDOFFS_WITHOUT_ROUTINE,
   BEFORE_PUBLISHED_BRIEFS,
   createTask,
   recordPath,
@@ -1070,7 +1070,7 @@ describe("publish_brief", () => {
     first.close();
     const db = new DatabaseSync(path);
     db.exec(
-      `${BEFORE_PUBLISHED_BRIEFS} UPDATE meta SET value = '${SCHEMA_VERSION - 5}' WHERE key = 'schema_version';`,
+      `${BEFORE_PUBLISHED_BRIEFS} UPDATE meta SET value = '${SCHEMA_VERSION - 7}' WHERE key = 'schema_version';`,
     );
     db.close();
     const again = testRecord(path);
@@ -2960,7 +2960,7 @@ describe("a brief asked for in an ordinary turn", () => {
     testRecord(path).close();
     const db = new DatabaseSync(path);
     db.exec(
-      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';
+      `${BEFORE_HANDOFFS_WITHOUT_ROUTINE} UPDATE meta SET value = '${SCHEMA_VERSION - 3}' WHERE key = 'schema_version';
        INSERT INTO brief_handoffs (turn_id, task_id, check_in_id, sources_json, read_json, created_at)
        VALUES ('turn-old', 'task-old', 'routine-old', '[{"kind":"task","id":"t1","from":["overnight"]}]',
          '{"since":5,"bots":1}', 7);`,

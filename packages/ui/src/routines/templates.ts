@@ -28,6 +28,15 @@ export const ROUTINE_TEMPLATES: readonly RoutineTemplate[] = [
     time: "17:00",
     days: [3],
   },
+  {
+    art: "sea",
+    title: "Weekly tidy-up",
+    caption: "Your bot cleans up its memory and skills.",
+    text: "Tidy up your memory and skills in this turn. Merge memories that say the same thing into one. Forget the ones that are stale or no longer true; forgetting keeps them in your archive. Then tighten your skills: cut steps that repeat or are out of date. Tell me what you changed.",
+    when: "weekly",
+    time: "18:00",
+    days: [0],
+  },
 ];
 
 /** A new routine's draft for `botId`, filled from the template; its zone is the bot's usual one. */

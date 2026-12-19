@@ -184,6 +184,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       "messages",
       "calls",
       "brief_handoffs",
+      "skill_changes",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }

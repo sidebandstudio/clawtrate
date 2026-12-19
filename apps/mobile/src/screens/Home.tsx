@@ -41,8 +41,8 @@ import {
   type ConversationRow,
   type MoreRow,
 } from "../presentation/conversation-list.ts";
-import { SwipeRow } from "../components/SwipeRow.tsx";
-import type { HeldRow } from "../components/TaskActions.tsx";
+import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
+import { SettleCircle, type Circle, type HeldRow } from "../components/TaskActions.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { ComposeIcon, PinIcon, PlusIcon, SortIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -66,6 +66,8 @@ import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bo
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
+
+type Swipe = { actions: SwipeAction[]; open: boolean; onOpenChange: (open: boolean) => void };
 
 type BotItem = { row: BotRow; onOpen: () => void; held: HeldBot; animate: boolean };
 
@@ -364,10 +366,15 @@ function InlineChat({
   chat,
   inset,
   onOpen,
+  circle,
+  swipe,
 }: {
   chat: ConversationRow;
   inset: number;
   onOpen: () => void;
+  /** The task's settle circle, at its left. */
+  circle: Circle | null;
+  swipe: Swipe | null;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -383,58 +390,74 @@ function InlineChat({
       <PinIcon size={14} color={c["text-faint"]} />
     </View>
   ) : null;
+  const row = (
+    <Pressable
+      testID={`home-chat-${redact(chat.key)}`}
+      accessibilityRole="button"
+      accessibilityLabel={redact(`${spoken}, ${chat.bot.name}`)}
+      accessibilityState={{ selected: chat.selected }}
+      onPress={() => onOpen()}
+      style={({ pressed }) => ({
+        flex: 1,
+        minHeight: TOUCH.taskRow,
+        flexDirection: "row",
+        alignItems: stack ? "flex-start" : "center",
+        gap: S["space-2"],
+        paddingHorizontal: S["space-2"],
+        ...(circle && { paddingLeft: TOUCH.taskRow }),
+        paddingVertical: stack ? S["space-2"] : 0,
+        borderRadius: S["radius-sm"],
+        backgroundColor: pressed ? c["bg-hover"] : chat.selected ? c["bg-selected"] : "transparent",
+      })}
+    >
+      {mark}
+      <Name
+        size={S["text-base"]}
+        weight={chat.selected || chat.unread ? "strong" : "medium"}
+        color={
+          main || chat.selected || chat.unread || chat.state === "working" ? "text" : "text-muted"
+        }
+        numberOfLines={stack ? undefined : 1}
+        style={{ flex: 1 }}
+      >
+        {title}
+      </Name>
+      {chat.state ? (
+        <StateMark state={chat.state} />
+      ) : chat.unread ? (
+        <UnreadDot />
+      ) : chat.time ? (
+        <Txt
+          size={S["text-xs"]}
+          color="text-faint"
+          numberOfLines={1}
+          style={{ fontVariant: ["tabular-nums"] }}
+        >
+          {chat.time}
+        </Txt>
+      ) : null}
+    </Pressable>
+  );
+  const cell = circle ? (
+    <View style={{ flex: 1 }}>
+      {row}
+      <SettleCircle circle={circle} id="home-settle" />
+    </View>
+  ) : (
+    row
+  );
   return (
     <View style={{ flexDirection: "row" }}>
       <GuideLine inset={inset} />
-      <Pressable
-        testID={`home-chat-${redact(chat.key)}`}
-        accessibilityRole="button"
-        accessibilityLabel={redact(`${spoken}, ${chat.bot.name}`)}
-        accessibilityState={{ selected: chat.selected }}
-        onPress={() => onOpen()}
-        style={({ pressed }) => ({
-          flex: 1,
-          minHeight: TOUCH.taskRow,
-          flexDirection: "row",
-          alignItems: stack ? "flex-start" : "center",
-          gap: S["space-2"],
-          paddingHorizontal: S["space-2"],
-          paddingVertical: stack ? S["space-2"] : 0,
-          borderRadius: S["radius-sm"],
-          backgroundColor: pressed
-            ? c["bg-hover"]
-            : chat.selected
-              ? c["bg-selected"]
-              : "transparent",
-        })}
-      >
-        {mark}
-        <Name
-          size={S["text-base"]}
-          weight={chat.selected || chat.unread ? "strong" : "medium"}
-          color={
-            main || chat.selected || chat.unread || chat.state === "working" ? "text" : "text-muted"
-          }
-          numberOfLines={stack ? undefined : 1}
-          style={{ flex: 1 }}
-        >
-          {title}
-        </Name>
-        {chat.state ? (
-          <StateMark state={chat.state} />
-        ) : chat.unread ? (
-          <UnreadDot />
-        ) : chat.time ? (
-          <Txt
-            size={S["text-xs"]}
-            color="text-faint"
-            numberOfLines={1}
-            style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {chat.time}
-          </Txt>
-        ) : null}
-      </Pressable>
+      {swipe && swipe.actions.length > 0 ? (
+        <View style={{ flex: 1 }}>
+          <SwipeRow edge="leading" full {...swipe}>
+            {cell}
+          </SwipeRow>
+        </View>
+      ) : (
+        cell
+      )}
     </View>
   );
 }
@@ -483,6 +506,7 @@ function WorkItem({
   group,
   now,
   held,
+  circle,
   onOpen,
   divided,
   selected,
@@ -491,6 +515,8 @@ function WorkItem({
   group: string;
   now: number;
   held: HeldRow;
+  /** The task's settle circle, at its left. */
+  circle: Circle | null;
   onOpen: () => void;
   divided: boolean;
   selected: boolean;
@@ -533,7 +559,7 @@ function WorkItem({
     </View>
   );
   const { context, ...press } = held;
-  return (
+  const menu = (
     <HeldMenu context={context}>
       <Pressable
         testID={`${group}-${redact(row.key)}`}
@@ -557,6 +583,7 @@ function WorkItem({
           minHeight: TOUCH.taskRow,
           justifyContent: "center",
           paddingHorizontal: S["space-3"],
+          ...(circle && { paddingLeft: TOUCH.taskRow }),
           borderRadius: S["radius-sm"],
           backgroundColor: pressed ? c["bg-hover"] : selected ? c["bg-selected"] : "transparent",
         })}
@@ -630,6 +657,14 @@ function WorkItem({
         </View>
       </Pressable>
     </HeldMenu>
+  );
+  return circle ? (
+    <View>
+      {menu}
+      <SettleCircle circle={circle} />
+    </View>
+  ) : (
+    menu
   );
 }
 
@@ -746,6 +781,8 @@ export function Home({
     ...model.sections.flatMap((section) => section.rows),
   ];
   if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
+  // The task row swiped open, apart from the bots': its entry's id.
+  const [swipedTask, setSwipedTask] = useState<string | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   // The section goes with its last bot, and comes back folded.
   if (hiddenOpen && model.hidden.length === 0) setHiddenOpen(false);
@@ -760,6 +797,7 @@ export function Home({
     ? actions.sort
     : null;
   const open = (botId: string) => {
+    if (swipedTask !== null) return setSwipedTask(null);
     if (swiped !== null) return setSwiped(null);
     onOpenBot(botId);
   };
@@ -807,6 +845,7 @@ export function Home({
     });
   };
   const openChat = (chat: ConversationRow) => {
+    if (swipedTask !== null) return setSwipedTask(null);
     if (swiped !== null) return setSwiped(null);
     if (!chat.selected) onOpenChat({ botId: chat.bot.id, key: chat.key });
   };
@@ -855,7 +894,10 @@ export function Home({
         key={id}
         actions={swipe}
         open={swiped === id}
-        onOpenChange={(opened) => setSwiped(opened ? id : null)}
+        onOpenChange={(opened) => {
+          setSwiped(opened ? id : null);
+          if (opened) setSwipedTask(null);
+        }}
       >
         {drawn()}
       </SwipeRow>
@@ -875,7 +917,6 @@ export function Home({
         ).preset
       : undefined;
   const start = work && preset ? () => work.start(preset.id) : null;
-  const hostsFor = new Set<string>();
   if (work) {
     const add = (group: string, rows: WorkRow[]) =>
       rows.forEach((row, i) => {
@@ -886,7 +927,6 @@ export function Home({
           group,
           divided: i !== 0 && row.key !== selectedKey && rows[i - 1]?.key !== selectedKey,
         });
-        if (row.task) hostsFor.add(row.bot.id);
       });
     if (all) {
       entries.push({ kind: "heading", id: "all-heading", name: "All tasks" });
@@ -962,6 +1002,7 @@ export function Home({
         addChats(row.bot);
       }
   }
+  if (swipedTask !== null && !entries.some((entry) => entry.id === swipedTask)) setSwipedTask(null);
   const hiddenToggle = (
     <View testID="hidden-section" style={{ marginTop: S["space-2"] }}>
       <Pressable
@@ -1208,21 +1249,19 @@ export function Home({
       ) : (
         roster()
       )}
-      {work &&
-        state.bots
-          .filter((bot) => hostsFor.has(bot.id))
-          .map((bot) => (
-            <BotTaskHost
-              key={bot.id}
-              hosts={hosts}
-              state={state}
-              bot={bot}
-              now={now}
-              openKey={selectedKey}
-              onTaskGone={onTaskGone}
-              onOpenBeside={onOpenBeside}
-            />
-          ))}
+      {/* Every bot's, not only those with rows: settling a bot's last row keeps its line with Undo. */}
+      {state.bots.map((bot) => (
+        <BotTaskHost
+          key={bot.id}
+          hosts={hosts}
+          state={state}
+          bot={bot}
+          now={now}
+          openKey={selectedKey}
+          onTaskGone={onTaskGone}
+          onOpenBeside={onOpenBeside}
+        />
+      ))}
       {actions.sectionSheet}
     </ScreenFrame>
   );
@@ -1242,7 +1281,10 @@ export function Home({
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           list.current?.scrollToOffset({ offset: index * averageItemLength })
         }
-        onScrollBeginDrag={() => setSwiped(null)}
+        onScrollBeginDrag={() => {
+          setSwiped(null);
+          setSwipedTask(null);
+        }}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
         {...refresh}
         ref={listRef}
@@ -1291,16 +1333,35 @@ export function Home({
             case "work": {
               const row = item.row;
               const host = taskActions.get(row.bot.id);
-              return (
+              const task = host && row.task;
+              const swipe = task ? host.swipe(task, () => setSwipedTask(null)) : [];
+              const drawn = (
                 <WorkItem
                   row={row}
                   now={now}
                   divided={item.divided}
                   selected={row.key === selectedKey}
                   group={item.group}
-                  held={row.task && host ? host.row(row.task, row.unread) : {}}
-                  onOpen={() => work?.open(row)}
+                  held={task ? host.row(task, row.unread) : {}}
+                  circle={task ? host.circle(task) : null}
+                  onOpen={() => (swipedTask !== null ? setSwipedTask(null) : work?.open(row))}
                 />
+              );
+              return swipe.length === 0 ? (
+                drawn
+              ) : (
+                <SwipeRow
+                  edge="leading"
+                  full
+                  actions={swipe}
+                  open={swipedTask === item.id}
+                  onOpenChange={(opened) => {
+                    setSwipedTask(opened ? item.id : null);
+                    if (opened) setSwiped(null);
+                  }}
+                >
+                  {drawn}
+                </SwipeRow>
               );
             }
             case "main":
@@ -1364,14 +1425,32 @@ export function Home({
                 </View>
               );
             }
-            case "chat":
+            case "chat": {
+              const host = taskActions.get(item.chat.bot.id);
+              const task = state.tasksByBot[item.chat.bot.id]?.find(
+                (each) => each.key === item.chat.key,
+              );
               return (
                 <InlineChat
                   chat={item.chat}
                   inset={chatsInset}
                   onOpen={() => openChat(item.chat)}
+                  circle={host && task ? host.circle(task) : null}
+                  swipe={
+                    host && task
+                      ? {
+                          actions: host.swipe(task, () => setSwipedTask(null)),
+                          open: swipedTask === item.id,
+                          onOpenChange: (opened) => {
+                            setSwipedTask(opened ? item.id : null);
+                            if (opened) setSwiped(null);
+                          },
+                        }
+                      : null
+                  }
                 />
               );
+            }
             case "chats-more":
               return (
                 <MoreChats

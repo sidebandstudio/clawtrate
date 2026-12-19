@@ -54,6 +54,14 @@ export const SettingsIcon = (props: IconProps) => (
 );
 export const EyeIcon = (props: IconProps) => <SystemIcon name="eye" {...props} />;
 export const StarIcon = (props: IconProps) => <SystemIcon name="star.fill" {...props} />;
+/** A task's settle circle: open, or filled with a check once settled. */
+export const SettleIcon = ({
+  checked = false,
+  size = 20,
+  ...props
+}: IconProps & { checked?: boolean }) => (
+  <SystemIcon name={checked ? "checkmark.circle.fill" : "circle"} size={size} {...props} />
+);
 
 const KIND_SYMBOLS: Record<ActionIcon, SymbolName> = {
   read: "doc.text",

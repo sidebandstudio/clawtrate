@@ -345,6 +345,9 @@ export const MAX_RECORD_CHARS = 2_048;
 export const MAX_AVATAR_CHARS = 32_768;
 /** A bot's rules and their status, as JSON; larger ones are not kept. */
 export const MAX_BOT_RULES_CHARS = 16_384;
+/** The tools a bot's agent said it has, and each one's name, as the engine keeps them. */
+export const MAX_BOT_TOOLS = 256;
+export const MAX_BOT_TOOL_CHARS = 512;
 /** A task's title or preview in the task list. */
 export const MAX_TASK_LINE_CHARS = 1_024;
 /** Connection and discovery messages, and the approve commands shown. */
@@ -962,6 +965,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     agent: ENUM,
   }),
+  // The engine cuts what was blocked and the rule to 200 characters each.
+  blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({
+    kind: ENUM,
+    what: NAME,
+    rule: NAME,
+  }),
   // A made bot's job is cut to 300 characters.
   "bot-made": object<Extract<EngineLine, { kind: "bot-made" }>>()({
     kind: ENUM,
@@ -978,6 +987,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     renameId: ID,
     from: NAME,
     to: NAME,
+    undone: FLAG,
+  }),
+  "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    name: NAME,
+    change: ENUM,
     undone: FLAG,
   }),
 });
@@ -1221,6 +1238,7 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   pushKinds: FLAG,
   routineRestore: FLAG,
+  routineGuards: FLAG,
   macComputer: FLAG,
   calls: FLAG,
   briefs: FLAG,
@@ -1312,6 +1330,7 @@ const bot = flagged<Bot>()({
   canUseMac: FLAG,
   usesProfile: FLAG,
   rules: json(MAX_BOT_RULES_CHARS),
+  tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
 });
 const nameLine = object<NameLine>()({
@@ -1446,6 +1465,7 @@ const task = flagged<Task>()({
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
+  startedByBot: ID,
   stillSettingUp: ID,
   filesRev: NUMBER,
 });
@@ -2165,6 +2185,7 @@ const routineSchedule = object<RoutineSchedule>()({
   name: NAME,
 });
 const routine = object<Routine>()({
+  change: ID,
   id: ID,
   botId: ID,
   name: NAME,

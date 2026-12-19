@@ -811,6 +811,19 @@
   color: var(--text-muted);
 }
 
+/* A learned skill's row (SkillLine.tsx): a finished tool row whose pill is its Undo. */
+.skill-line {
+  gap: 8px;
+  max-width: 100%;
+}
+
+.skill-line > .tool-pill {
+  padding: 0 10px;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
 .tool-pill {
   display: inline-flex;
   flex: none;

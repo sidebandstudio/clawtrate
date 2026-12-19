@@ -77,3 +77,16 @@ export function renameLineShows(
     undo: canChange && latest && !line.undone && !undoing && refused === null,
   };
 }
+
+type Learned = Extract<EngineLine, { kind: "skill-learned" }>;
+
+/**
+ * What a learned skill's row shows. `pressed` is this view's Undo of this line (its `changeId`'s),
+ * or null; `canChange` `canChangeBots`. Undo goes while it runs and once the record says it is
+ * undone; a refusal is said after the row, and Undo goes.
+ */
+export function skillLineShows(line: Learned, pressed: LineUndo | null, canChange: boolean) {
+  const undoing = !line.undone && pressed !== null && pressed.refused === null;
+  const refused = line.undone ? null : (pressed?.refused ?? null);
+  return { undoing, refused, undo: canChange && !line.undone && !undoing && refused === null };
+}

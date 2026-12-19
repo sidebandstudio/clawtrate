@@ -131,6 +131,9 @@ export function Routines({
 }) {
   const { c, scheme } = useTheme();
   const navBar = useNavBar();
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(!covered && !navBar);
   const verticalBar = useVerticalBar(!covered && !navBar);
   const { client, send, redact, redactExcerpt, engine } = useRuntime();
@@ -237,7 +240,7 @@ export function Routines({
   ) => (
     <ScreenFrame
       top={!navBar}
-      rail={foldedBar || !!pane}
+      rail={folded || !!pane}
       pane={pane ?? (backSwipe?.left ? "detail" : undefined)}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"

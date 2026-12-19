@@ -30,7 +30,6 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer" [selected]
   - tabpanel "Computer":

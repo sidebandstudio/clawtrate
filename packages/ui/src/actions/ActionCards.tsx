@@ -9,6 +9,9 @@ import {
   actionWords,
   botIdFromSessionKey,
   foldLineOf,
+  FORGOTTEN_PUT_BACK,
+  forgottenItem,
+  gatewayStamp,
   isOpenOutcome,
   lineOf,
   makeBotMainChat,
@@ -21,6 +24,7 @@ import {
   type ActionLine,
   type FoldLine,
   type FeedMember,
+  type MemoryEntry,
   type ReadingContext,
   type RunLine,
   type Step,
@@ -52,7 +56,14 @@ import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
-import { clawtrateToolName, clawtrateToolRow, elapsed, ownToolWords } from "../live.ts";
+import {
+  clawtrateToolName,
+  clawtrateToolRow,
+  elapsed,
+  engineToolOf,
+  ownToolWords,
+} from "../live.ts";
+import { rememberedItem } from "../memory/memory-groups.ts";
 import { useNow } from "../StatusLine.tsx";
 import { ClawtrateMark } from "./ClawtrateMark.tsx";
 import { KindIcon } from "./icons.tsx";
@@ -426,6 +437,121 @@ function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
   );
 }
 
+/** Undo on a bot's "Forgot" row: the item back from its archive, where it was (#3563). */
+function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const bridge = useBridgeIfAny();
+  const state = bridge?.getState?.();
+  const held = env.stepOf(call.id);
+  const item =
+    state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!bridge || !state || !item) return null;
+  const undo = () => {
+    setBusy(true);
+    bridge
+      .invoke({ type: "undoForgottenMemory", ...item, stamp: gatewayStamp(state.connection) })
+      .then(
+        () => setSaid(FORGOTTEN_PUT_BACK),
+        (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <p className="action-help">
+      {said === null ? (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-testid="undo-forget"
+          aria-label={`Undo: forgot ${item.text}`}
+          disabled={busy}
+          onClick={undo}
+        >
+          Undo
+        </button>
+      ) : (
+        <span role="status">{said}</span>
+      )}
+    </p>
+  );
+}
+
+/**
+ * A `remember` row's Forget, while the item it saved is still there: never on one that found its
+ * item already there (`existed`), whose item isn't the call's. Once pressed, the row says it forgot.
+ */
+function ForgetMemory({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const bridge = useBridgeIfAny();
+  const state = bridge?.getState?.();
+  const title = call.engineTitle;
+  const botId = Object.entries(state?.tasksByBot ?? {}).find(([, tasks]) =>
+    tasks.some((task) => task.key === env.taskKey),
+  )?.[0];
+  const offered =
+    env.on !== undefined &&
+    engineToolOf(call) === "remember" &&
+    call.existed !== true &&
+    call.status === "returned" &&
+    !call.isError &&
+    title !== undefined &&
+    botId !== undefined &&
+    state?.connection.canAdmin === true;
+  const [item, setItem] = useState<MemoryEntry | null>(null);
+  const [forgot, setForgot] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!offered || !bridge) return;
+    let active = true;
+    bridge.invoke({ type: "listMemoryItems", botId }).then(
+      ({ items }) => {
+        if (active) setItem(rememberedItem(items, title, env.taskKey));
+      },
+      // Not read: nothing is offered.
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [offered, bridge, botId, title, env.taskKey]);
+  if (forgot) return <p className="action-help" role="status">{`Forgot “${title}”.`}</p>;
+  if (!offered || !item || !bridge || !state) return null;
+  return (
+    <p className="action-help">
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        disabled={busy}
+        aria-label={`Forget “${title}”`}
+        onClick={() => {
+          setBusy(true);
+          setError(null);
+          bridge
+            .invoke({
+              type: "changeMemoryItem",
+              botId,
+              id: item.id,
+              text: null,
+              stamp: gatewayStamp(state.connection),
+            })
+            .then(
+              () => setForgot(true),
+              (failure: unknown) =>
+                setError(failure instanceof Error ? failure.message : String(failure)),
+            )
+            .finally(() => setBusy(false));
+        }}
+      >
+        Forget
+      </button>
+      {error && <span role="alert"> {error}</span>}
+    </p>
+  );
+}
+
 /** The Readable and Raw tabs of one call (8.6). One tab stop; the arrows move between them. */
 function ActionDetail({ call }: { call: ActionCall }) {
   const env = useActionEnv();
@@ -467,6 +593,8 @@ function ActionDetail({ call }: { call: ActionCall }) {
     return (
       <div className="step-body" data-view="readable">
         <MainChatButton call={call} env={env} />
+        <ForgotUndo call={call} env={env} />
+        <ForgetMemory call={call} env={env} />
         <StepFileLinks callId={call.id} />
         <Readable call={call} env={env} />
       </div>
@@ -488,6 +616,8 @@ function ActionDetail({ call }: { call: ActionCall }) {
   return (
     <div className="step-body">
       <MainChatButton call={call} env={env} />
+      <ForgotUndo call={call} env={env} />
+      <ForgetMemory call={call} env={env} />
       <div className="step-tools">
         <div className="seg" role="tablist" aria-label={RAW_WORDS.views} onKeyDown={onKey}>
           {tab("readable", RAW_WORDS.readable)}

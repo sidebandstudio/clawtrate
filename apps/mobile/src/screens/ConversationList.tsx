@@ -28,7 +28,12 @@ import { ChevronIcon, PinIcon, PlusIcon, SearchIcon } from "../components/icons.
 import { PriorityRow, TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
-import { useTaskActions, type HeldRow } from "../components/TaskActions.tsx";
+import {
+  SettleCircle,
+  useTaskActions,
+  type Circle,
+  type HeldRow,
+} from "../components/TaskActions.tsx";
 import { HeldMenu } from "../components/ChatMenuButton.tsx";
 import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { loadFolded, toggleFolded } from "../folded.ts";
@@ -70,6 +75,7 @@ const ConversationCell = memo(function ConversationCell({
   onFold,
   held: { context, ...held } = {},
   swipe,
+  circle,
 }: {
   item: ConversationRow;
   stack: boolean;
@@ -80,6 +86,8 @@ const ConversationCell = memo(function ConversationCell({
   /** A task's row: its touch and hold, and VoiceOver's actions. */
   held?: HeldRow;
   swipe?: Swipe | null;
+  /** A task's settle circle, at its left. */
+  circle?: Circle | null;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -128,6 +136,7 @@ const ConversationCell = memo(function ConversationCell({
           alignItems: stack ? "flex-start" : "center",
           gap: S["space-2"],
           paddingHorizontal: S["space-2"],
+          ...(circle && { paddingLeft: TOUCH.taskRow }),
           paddingVertical: item.nested ? S["space-1"] : S["space-2"],
           borderRadius: S["radius-sm"],
           backgroundColor: item.selected
@@ -207,19 +216,30 @@ const ConversationCell = memo(function ConversationCell({
       </Pressable>
     </HeldMenu>
   );
-  if (item.nested)
+  if (item.nested) {
+    const cell = circle ? (
+      <View style={{ flex: 1 }}>
+        {row}
+        <SettleCircle circle={circle} />
+      </View>
+    ) : (
+      row
+    );
     return (
       <View style={{ flexDirection: "row" }}>
         <TreeLine />
         {swipe && swipe.actions.length > 0 ? (
           <View style={{ flex: 1 }}>
-            <SwipeRow {...swipe}>{row}</SwipeRow>
+            <SwipeRow edge="leading" full {...swipe}>
+              {cell}
+            </SwipeRow>
           </View>
         ) : (
-          row
+          cell
         )}
       </View>
     );
+  }
   const bot =
     item.fold && onFold ? (
       <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -263,7 +283,7 @@ const ConversationCell = memo(function ConversationCell({
   );
 });
 
-/** A task's row with its bot's actions: held for its sheet, swiped for Archive. */
+/** A task's row with its bot's actions: held for its sheet, swiped or its circle tapped to settle. */
 function TaskCell({
   item,
   divided,
@@ -292,6 +312,7 @@ function TaskCell({
       {...(actions && task
         ? {
             held: actions.row(task, item.unread),
+            circle: actions.circle(task),
             swipe: {
               actions: actions.swipe(task, () => onSwiped(null)),
               open: swiped,

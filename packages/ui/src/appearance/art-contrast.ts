@@ -9,7 +9,7 @@ export function artStrength(look: Look | undefined, step: ArtContrast) {
   return look?.depth === "vivid" ? 1 : 0.87;
 }
 
-function artHaze(look: Look | undefined, step: ArtContrast) {
+export function artHaze(look: Look | undefined, step: ArtContrast) {
   if (step !== "original" || look?.depth === "quiet") return 0.095;
   return look?.depth === "vivid" ? 0.36 : 0.23;
 }

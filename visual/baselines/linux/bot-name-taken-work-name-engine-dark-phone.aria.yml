@@ -87,7 +87,6 @@
   - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
   - tabpanel "Library":
     - text: Checked 5:36 PM
