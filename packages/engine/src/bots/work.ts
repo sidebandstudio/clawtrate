@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import { basename, join } from "node:path";
+import { RULES_ENFORCED, ruleStatuses } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
@@ -552,12 +553,17 @@ export function botReaders(options: {
           : reported.commands
               .filter((entry) => entry.kind === "skill")
               .map(({ name, source }) => ({ name, source }));
+      const { agent, botRules } = seen.bot;
       const value: TurnContext = {
         taskId: task.id,
         parts: [...seen.parts],
         note: seen.note,
         loads,
         skills,
+        ...(botRules !== undefined && {
+          rules: botRules,
+          ruleStatus: ruleStatuses(botRules, RULES_ENFORCED[agent] ?? []),
+        }),
       };
       return { value };
     },

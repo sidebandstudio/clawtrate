@@ -1265,6 +1265,9 @@ export interface TurnContext {
   loads: { name: string; size: number }[];
   /** The skills the program said it loads at the bot's last turn; null before it said. */
   skills: { name: string; source: "bot" | "agent" }[] | null;
+  /** The bot's rules and whether its program holds each, as `ShellBot` has them; when set. */
+  rules?: BotRules;
+  ruleStatus?: RuleStatuses;
 }
 
 /** What the shell carries of a bot. */

@@ -126,6 +126,11 @@
     - definition: 11 bytes
     - term: AGENTS.md
     - definition: 2 KB
+    - heading "Rules" [level=4]
+    - term: No shell
+    - definition: Has a way around it
+    - term: No mcp__mail__send
+    - definition: Has a way around it
     - heading "Skills" [level=4]
     - term: release-notes
     - definition: Otto's own

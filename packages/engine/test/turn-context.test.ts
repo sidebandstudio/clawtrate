@@ -85,9 +85,14 @@ describe("previewing a task's next turn", () => {
     writeFileSync(join(folder, "MEMORY.md"), "- Keeps a weekly plan.\n");
     mkdirSync(join(folder, "memory", "tasks"), { recursive: true });
     writeFileSync(join(folder, "memory", "tasks", `${taskId}.md`), "- Draft the cover letter.\n");
+    await command(peer, "bot.update", { botId, rules: { deny: ["shell"] } });
 
     const context = (await read(peer, { botId, taskId })) as TurnContext;
     expect(agent.opened).toEqual([]);
+    expect(context).toMatchObject({
+      rules: { deny: ["shell"] },
+      ruleStatus: { deny: { shell: "bypassable" } },
+    });
     expect(context.parts.map(({ kind, scope }) => (scope ? `${kind}:${scope}` : kind))).toEqual([
       "job",
       "frame",
