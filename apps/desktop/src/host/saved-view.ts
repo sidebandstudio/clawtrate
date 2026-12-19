@@ -21,7 +21,17 @@ import {
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  unlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 /**
@@ -375,6 +385,25 @@ function all<T>(values: unknown, read: (value: unknown) => T | null): T[] | null
   return read$.every((value) => value !== null) ? (read$ as T[]) : null;
 }
 
+/** Only a missing entry counts as absent. In particular, a refused marker lookup blocks a read. */
+const entry = (path: string) =>
+  lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+
+/** Check the cache root and each pairing folder before using anything under them. */
+async function directory(path: string, create = false) {
+  const existing = await entry(path);
+  if (!existing) {
+    if (!create) return false;
+    await mkdir(path, { recursive: true, mode: 0o700 });
+  }
+  if (!(existing ?? (await lstat(path))).isDirectory())
+    throw new Error("Invalid saved view folder");
+  return true;
+}
+
 export type SavedViewsOptions = {
   writeMs?: number;
   totalBytes?: number;
@@ -383,7 +412,7 @@ export type SavedViewsOptions = {
 
 /**
  * The saved views, sealed by `box` in a folder of their own in the app's data folder, a folder per
- * pairing and a file per record. Without secure storage nothing is written or read.
+ * pairing and a file per record. Without secure storage no record is written or read.
  */
 export function savedViews(
   dir: string,
@@ -423,11 +452,39 @@ export function savedViews(
   const sidebarAt = new Map<string, number>();
   const from = new Map<string, string>();
 
-  const seal = async (path: string, record: Json) => {
-    const next = `${path}.next`;
-    await writeFile(next, await box!.encrypt(JSON.stringify(record)), { mode: 0o600 });
-    await rename(next, path);
+  // A held file can keep the old sidebar and chat intact across a restart. Mark the pairing
+  // outside its folder so even a partial removal leaves the mark until every record is gone.
+  const marker = (id: string) => join(dir, `${id}.discard`);
+  const readable = async (id: string) =>
+    (await directory(dir)) && !(await entry(marker(id))) && (await directory(join(dir, id)));
+
+  // If the disk refuses both changes, still require removal before this store can save again.
+  const discarding = new Set<string>();
+  const discard = async (id: string) => {
+    const path = marker(id);
+    if (discarding.has(id)) {
+      // Still try to erase the records if the marker already exists or cannot be created.
+      await writeFile(path, "", { flag: "wx", mode: 0o600 }).catch(() => {});
+    }
+    const mark = await entry(path);
+    if (!mark && !discarding.has(id)) return;
+    if (mark && (!mark.isFile() || mark.nlink !== 1 || mark.size !== 0))
+      throw new Error("Invalid saved view marker");
+    const folder = join(dir, id);
+    if (await directory(folder)) await rm(folder, { recursive: true, force: true });
+    if (mark) await unlink(path);
+    discarding.delete(id);
   };
+
+  const regular = async (path: string) => {
+    const file = await lstat(path);
+    return file.isFile() && file.nlink === 1;
+  };
+  const touch = async (path: string) => {
+    const at = new Date(now());
+    if (await regular(path)) await utimes(path, at, at);
+  };
+
   /** A record's fields, when it is this version's, this profile's and this pairing's; else null. */
   const unseal = async (
     path: string,
@@ -436,6 +493,7 @@ export function savedViews(
   ): Promise<Json | null | "missing"> => {
     let bytes: Buffer;
     try {
+      if (!(await regular(path))) return "missing";
       bytes = await readFile(path);
     } catch {
       return "missing";
@@ -466,11 +524,24 @@ export function savedViews(
     removed: number,
   ) => {
     const stale = () => gone.has(id) || (removals.get(id) ?? 0) !== removed;
-    if (stale() || !(await sealed())) return;
+    if (stale() || !(await sealed()) || stale()) return;
+    // Removal runs next in the queue. Don't publish a record or mark it written after a clear.
+    const seal = async (path: string, record: Json) => {
+      const next = `${path}.next`;
+      const bytes = await box!.encrypt(JSON.stringify(record));
+      if (stale()) return;
+      if (await entry(next)) await unlink(next);
+      await writeFile(next, bytes, { flag: "wx", mode: 0o600 });
+      if (!stale()) await rename(next, path);
+    };
     const { connection } = state;
     const engine = connection.gatewayId!;
     const folder = join(dir, id);
-    await mkdir(folder, { recursive: true, mode: 0o700 });
+    await directory(dir, true);
+    // Never reuse a folder that could still contain a chat from before a clear.
+    await discard(id);
+    if (stale()) return;
+    await directory(folder, true);
     const base = { v: SAVED_VERSION, profile, pairing: id, engine, at: now() };
     const listed = new Set(
       Object.values(state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
@@ -498,10 +569,11 @@ export function savedViews(
       const path = join(folder, name);
       if (written.get(path) === content) {
         // Opened again as it was: the last chat to go when room is needed.
-        if (key === opened) await utimes(path, new Date(now()), new Date(now())).catch(() => {});
+        if (key === opened) await touch(path).catch(() => {});
         continue;
       }
       await seal(path, { ...base, kind: "chat", task: key, items, place });
+      if (stale()) return;
       // Where the record begins, once it does.
       from.set(`${id}\n${key}`, items[0]!.id);
       written.set(path, content);
@@ -537,6 +609,7 @@ export function savedViews(
       // Kept by a build that keeps drafts per engine: never proof of whose an older build's draft
       // was (`withSaved`).
       await seal(path, { ...base, kind: SIDEBAR, ...sidebar(), drafts: PER_ENGINE });
+      if (stale()) return;
       written.set(path, content);
       sidebarAt.set(path, now());
     }
@@ -554,15 +627,28 @@ export function savedViews(
     if (stale()) await rm(folder, { recursive: true, force: true });
   };
 
+  let nextDiscard = 0;
   /** Past the total, the chats used least recently go first, then the oldest sidebars. */
   const evict = async () => {
     const entries: { path: string; folder: string; size: number; at: number; sidebar: boolean }[] =
       [];
-    for (const id of await readdir(dir).catch(() => [] as string[])) {
+    if (!(await directory(dir))) return;
+    const contents = await readdir(dir, { withFileTypes: true });
+    // A forgotten pairing might never be opened again. Retry one per batch, in turn.
+    const marked = contents.filter(
+      (item) => item.isFile() && /^[a-f0-9]{32}\.discard$/.test(item.name),
+    );
+    if (marked.length) {
+      const id = marked[nextDiscard++ % marked.length]!.name.slice(0, 32);
+      await discard(id).catch(() => {});
+    }
+    for (const item of contents) {
+      const id = item.name;
+      if (!item.isDirectory() || !/^[a-f0-9]{32}$/.test(id)) continue;
       const folder = join(dir, id);
       for (const name of await readdir(folder).catch(() => [] as string[])) {
         const path = join(folder, name);
-        const facts = await stat(path).catch(() => null);
+        const facts = await lstat(path).catch(() => null);
         if (facts?.isFile())
           entries.push({
             path,
@@ -603,17 +689,26 @@ export function savedViews(
     for (const path of [...written.keys()])
       if (path.startsWith(join(dir, id))) written.delete(path);
     for (const key of [...from.keys()]) if (key.startsWith(`${id}\n`)) from.delete(key);
-    return queue(() => rm(join(dir, id), { recursive: true, force: true }));
+    return queue(async () => {
+      discarding.add(id);
+      if (await directory(dir)) await discard(id);
+      else discarding.delete(id);
+    });
   };
 
   return {
     async load(pairing) {
-      if (!(await sealed())) return null;
       const id = pairingId(pairing);
-      if (gone.has(id)) return null;
       const folder = join(dir, id);
-      const kept = await unseal(join(folder, SIDEBAR), id, SIDEBAR);
-      if (kept === "missing") return null;
+      const sidebar = join(folder, SIDEBAR);
+      // Reads run outside the queue. A clear hides the old files immediately, even if removal
+      // is delayed or fails. Only a sidebar written since then can be read again.
+      const removed = removals.get(id);
+      const stale = () => removals.get(id) !== removed;
+      if (gone.has(id) || (removed !== undefined && !written.has(sidebar))) return null;
+      if (!(await sealed()) || !(await readable(id).catch(() => false)) || stale()) return null;
+      const kept = await unseal(sidebar, id, SIDEBAR);
+      if (stale() || kept === "missing") return null;
       const bots = kept && all(kept.bots, readBot);
       const tasks = kept && isObject(kept.tasksByBot) ? kept.tasksByBot : null;
       const tasksByBot: Record<string, Task[]> = {};
@@ -642,6 +737,7 @@ export function savedViews(
       if (selected !== null) {
         const path = join(folder, taskFile(selected));
         const record = await unseal(path, id, "chat");
+        if (stale()) return null;
         const items =
           record !== null &&
           record !== "missing" &&
@@ -658,10 +754,18 @@ export function savedViews(
               ? kept
               : { item: items[0]!.id, offset: 0 };
           // Opened: the last chat to go when room is needed.
-          const at = new Date(now());
-          await utimes(path, at, at).catch(() => {});
-        } else if (record !== "missing") await rm(path, { force: true });
+          await touch(path).catch(() => {});
+        } else if (record !== "missing") {
+          try {
+            await rm(path, { force: true });
+          } catch {
+            // A later sidebar could make a held chat from another engine look valid again.
+            if (!stale()) await remove(pairing, false).catch(() => {});
+            return null;
+          }
+        }
       }
+      if (stale()) return null;
       return {
         at: kept.at as number,
         engineId,

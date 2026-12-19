@@ -1,0 +1,13 @@
+- status
+- region "homelab":
+  - button "Back to Machines"
+  - heading "homelab" [level=3]
+  - text: This PC is no longer connected to homelab It was removed there, or went unused for 30 days.
+  - button "Remove Clawtrate from homelab…"
+  - alertdialog "Remove homelab from this PC?":
+    - heading "Remove homelab from this PC?" [level=2]
+    - button "Close"
+    - alert: Clawtrate was removed from homelab. Couldn't remove the connection on this PC.
+    - button "Try again"
+  - status
+- status

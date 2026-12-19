@@ -4,7 +4,7 @@
 // secure storage is touched.
 
 import type { SecretBox } from "@clawtrate/core/node";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { sealedMachineStore, type KeptMachine } from "../src/host/machines.ts";
@@ -98,6 +98,126 @@ describe.each(stores)("%s", (_, make, kept) => {
       }
     )(path, sealer);
 
+  it("#654: Forget removes a recognized pairing and its unfinished write even after storage becomes unavailable", async () => {
+    const path = join(tempDir("kept-"), "store");
+    let unlocked = true;
+    const { box: sealer, asked } = box(async () => {
+      if (!unlocked) throw new Error("unavailable");
+      return true;
+    });
+    await store(path, sealer).save(kept);
+    const running = store(path, sealer);
+    expect(await running.load()).toEqual(kept);
+    writeFileSync(`${path}.next`, readFileSync(path));
+    const count = asked.available;
+    unlocked = false;
+    await running.save(null);
+    expect(asked.available).toBe(count);
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(`${path}.next`)).toBe(false);
+    expect(await store(path, box().box).load()).toBeNull();
+  });
+
+  it("#654: a memory-only pairing never updates or forgets an unreadable profile when storage returns", async () => {
+    const path = join(tempDir("kept-"), "store");
+    await store(path, box().box).save(kept);
+    const saved = readFileSync(path);
+    let ready = false;
+    const running = store(path, box(async () => ready).box);
+    expect(await running.load()).toBeNull();
+    const temporary = { ...kept, device: { id: "other", token: "temporary" } };
+    await running.save(temporary);
+    ready = true;
+    const renamed = { ...temporary, name: "workshop", current: !kept.current };
+    await running.save(renamed);
+    expect(await running.load()).toEqual(renamed);
+    expect(readFileSync(path)).toEqual(saved);
+    await running.save(null);
+    expect(readFileSync(path)).toEqual(saved);
+    expect(await store(path, box().box).load()).toEqual(kept);
+  });
+
+  it("#654: a file this launch could not unseal survives Forget but an explicit new pairing can replace it", async () => {
+    const path = join(tempDir("kept-"), "store");
+    await store(path, box().box).save(kept);
+    const saved = readFileSync(path);
+    const running = store(path, box(async () => true, false).box);
+    expect(await running.load()).toBeNull();
+    await running.save(null);
+    expect(readFileSync(path)).toEqual(saved);
+    const fresh = { ...kept, device: { id: "replacement", token: "sealed-again" } };
+    await running.save(fresh);
+    expect(await store(path, box().box).load()).toEqual(fresh);
+    expect(existsSync(`${path}.next`)).toBe(false);
+  });
+
+  it("#654: an unavailable replacement retires the previous pairing this launch had opened", async () => {
+    const path = join(tempDir("kept-"), "store");
+    let ready = true;
+    const running = store(path, box(async () => ready).box);
+    await running.save(kept);
+    ready = false;
+    const temporary = { ...kept, device: { id: "replacement", token: "only-now" } };
+    await running.save(temporary);
+    expect(await running.load()).toEqual(temporary);
+    expect(await store(path, box().box).load()).toBeNull();
+  });
+
+  it("#654: Forget waits for a save in progress and reading waits for Forget", async () => {
+    const path = join(tempDir("kept-"), "store");
+    const gate = heldAnswer();
+    const { box: sealer, whenAsked } = box(gate.available);
+    const running = store(path, sealer);
+    const saving = running.save(kept);
+    await whenAsked;
+    const forgetting = running.save(null);
+    const reading = running.load();
+    gate.answer(true);
+    await Promise.all([saving, forgetting]);
+    expect(await reading).toBeNull();
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(`${path}.next`)).toBe(false);
+  });
+
+  it("#654: a blocked removal reports failure and the same store can retry", async () => {
+    const path = join(tempDir("kept-"), "store");
+    const running = store(path, box().box);
+    await running.save(kept);
+    mkdirSync(`${path}.next`);
+    await expect(running.save(null)).rejects.toThrow();
+    expect(await store(path, box().box).load()).toEqual(kept);
+    rmdirSync(`${path}.next`);
+    await running.save(null);
+    expect(await store(path, box().box).load()).toBeNull();
+  });
+
+  it("#654: an unrelated pairing written in place of this one survives stale updates and Forget", async () => {
+    const path = join(tempDir("kept-"), "store");
+    const running = store(path, box().box);
+    await running.save(kept);
+    const fresh = { ...kept, device: { id: "new-profile", token: "replacement" } };
+    await store(path, box().box).save(fresh);
+    expect(await running.load()).toBeNull();
+    await expect(running.save({ ...kept, current: !kept.current })).rejects.toThrow();
+    await expect(running.save(null)).rejects.toThrow();
+    expect(await store(path, box().box).load()).toEqual(fresh);
+  });
+
+  it("#654: only the expected fields go to disk and failed encryption leaves no plaintext", async () => {
+    const path = join(tempDir("kept-"), "store");
+    const sealer = box().box;
+    const running = store(path, sealer);
+    await running.save({ ...kept, extra: "ignore", device: { ...kept.device, extra: "unwanted" } });
+    const sealed = readFileSync(path);
+    expect(JSON.parse(await sealer.decrypt(sealed))).toEqual(kept);
+    sealer.encrypt = async () => {
+      throw new Error("storage failure");
+    };
+    await expect(running.save({ ...kept, current: !kept.current })).rejects.toThrow();
+    expect(readFileSync(path)).toEqual(sealed);
+    expect(existsSync(`${path}.next`)).toBe(false);
+  });
+
   it("reads nothing kept, and asks no secure storage, when no file is saved", async () => {
     const path = join(tempDir("kept-"), "store");
     const { box: waiting, asked, whenAsked } = box(never);
@@ -157,7 +277,12 @@ describe.each(stores)("%s", (_, make, kept) => {
     writeFileSync(join(folder, "not-a-folder"), "");
     const held = heldAnswer();
     const { box: waiting, asked, whenAsked } = box(held.available);
-    const load = store(join(folder, "not-a-folder", "store"), waiting).load();
+    // Windows reports ENOENT for a path through a file. A NUL provokes an actual path error there.
+    const unreadable =
+      process.platform === "win32"
+        ? join(folder, "bad\0name")
+        : join(folder, "not-a-folder", "store");
+    const load = store(unreadable, waiting).load();
     expect(await first(whenAsked, load)).toBe("asked");
     expect(await settlesWithin(load, STILL_WAITING_MS)).toBe(false);
     held.answer(true);

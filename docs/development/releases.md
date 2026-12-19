@@ -207,13 +207,13 @@ The same lists reach the app: the site also writes them to `whats-new.json` besi
 
 The download page lists what each of the newest betas added, in a section a visitor opens. It reads that from each release's page on GitHub: the last line reading `What's new:` and the `- ` lines after it, so the list goes at the end of the notes. `pnpm release:beta` does not write that list, so whoever publishes a beta adds it to the release's notes afterwards (one line per change a person would notice, ending with the pull request's number as `(#123)`; at most 30 lines of at most 200 characters are read), then runs `gh workflow run site.yml --ref main` so the page is assembled again. A release with no such list is left off the page.
 
-### Rolling back after the credentials move
+### Rolling back without losing connections
 
-The first release with secure storage moves each data folder's device key and tokens into `credentials.bin` ([decisions.md](../decisions.md), "Rolling back after the move"). From that release on, a rollback is a newer signed build that reads that record; never reinstall an earlier build over a person's data folder. To run an earlier build for comparison, give it a separate, disposable data folder.
+Use a newer signed build that understands the existing profile for a rollback. Never reinstall an earlier build over a person's data folder. Give an earlier build its own disposable profile for comparison. The desktop stores [remote engine connections and views](../decisions.md#pairing-and-tasks-across-an-update) separately from any earlier gateway credentials.
 
 ### What only a signed build shows
 
-The tests and the unsigned launch check show the release files, the redirect rule and that a newer build opens the same data folder, device key and saved connection. Two consecutive Developer ID beta builds are needed to show that Squirrel.Mac accepts the successor's designated requirement and hands the app over, and that the person's pairing and tasks are there after the real restart. That is the owner's trial.
+The packaged Mac check reopens a paired computer's saved chat with the same build. The Windows storage check uses isolated Electron processes. The owner must still try consecutive signed builds on each platform, check the update handoff and verify that the pairing and tasks survive the restart.
 
 ### Check that the previous release updates in place
 

@@ -96,7 +96,7 @@ async function open(
       const answers: Record<string, unknown> = {
         machinesFound: [],
         machineRemove: removal,
-        machineForget: undefined,
+        machineForget: { kind: "removed" },
         machineUse: undefined,
         machineAdd: undefined,
         machineConnectAgain: undefined,
@@ -126,15 +126,14 @@ async function open(
             50,
           );
         if (
-          command.type === "machineRemove" &&
-          (removal as { state?: string })?.state === "removed"
+          command.type === "machineForget" ||
+          (command.type === "machineRemove" && (removal as { state?: string })?.state === "removed")
         )
           gone();
         return Promise.resolve(answers[command.type]);
       };
       fixture.send = (command) => {
         if (!(command.type in answers)) return send(command);
-        if (command.type === "machineForget") gone();
         return Promise.resolve();
       };
       fixture.setState((state) => ({
@@ -353,6 +352,74 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("remove"));
       });
 
+      test("#654: after the remote uninstall, Try again finishes local cleanup even after reopening the sheet", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, onBox(), {
+          state: "removed",
+          lingering: "on",
+          lingerOffCommand: "loginctl disable-linger sam",
+        });
+        const calls = await page.evaluateHandle(() => {
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: { type: string }): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const invoke = fixture.invoke.bind(fixture);
+          const calls: string[] = [];
+          fixture.invoke = async (command) => {
+            if (command.type === "machineRemove" || command.type === "machineForget") {
+              calls.push(command.type);
+              if (calls.length === 1) {
+                const removal = { state: "remove-failed", at: "local" };
+                fixture.setState((state) => {
+                  const { otherComputer: _, ...connection } = state.connection;
+                  return {
+                    ...state,
+                    connection: {
+                      ...connection,
+                      computer: "this PC",
+                      machine: {
+                        kept: { name: "homelab", current: false, revoked: true, removal },
+                        run: null,
+                      },
+                    },
+                  };
+                });
+                return removal;
+              }
+            }
+            return invoke(command);
+          };
+          return calls;
+        });
+        await machinePage(page, settings, "ssh");
+        const show = () => removeSheet(page, settings, /^Remove Clawtrate from homelab/);
+        const sheet = await show();
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        const check = async () => {
+          await expect(sheet.getByRole("alert")).toHaveText(
+            "Clawtrate was removed from homelab. Couldn't remove the connection on this PC.",
+          );
+          await expect(sheet.getByRole("button", { name: /^Only remove/ })).toHaveCount(0);
+          await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();
+        };
+        await check();
+        await picture(page, name("local-cleanup"));
+        await sheet.getByRole("button", { name: "Close", exact: true }).click();
+        await show();
+        await check();
+        await sheet.getByRole("button", { name: "Try again" }).click();
+        await expect(sheet).toHaveCount(0);
+        const line = settings.getByTestId("machine-removed");
+        await expect(line).toContainText("Removed Clawtrate from homelab.");
+        await line.getByRole("button", { name: /^About/ }).click();
+        await expect(settings.getByText("loginctl disable-linger sam")).toBeVisible();
+        expect(await calls.jsonValue()).toEqual(["machineRemove", "machineRemove"]);
+      });
+
       for (const at of ["reach", "running"]) {
         test(`a removal that failed at ${at}`, async ({ page }) => {
           const settings = await open(page, theme, onBox(), { state: "remove-failed", at });
@@ -372,6 +439,76 @@ for (const theme of ["dark", "light"] as const) {
           ).toBeVisible();
           await picture(page, name(`remove-failed-${at}`));
         });
+      }
+
+      if (theme === "dark") {
+        for (const kind of ["code", "ssh"] as const) {
+          test(`#654: a failed local removal by ${kind} stays open and retries only here`, async ({
+            page,
+          }) => {
+            const ssh = kind === "ssh";
+            const here = ssh ? "this Mac" : "this PC";
+            const settings = await open(
+              page,
+              theme,
+              ssh ? onBox() : { ...onCode, otherComputer: { ...onCode.otherComputer!, here } },
+              { state: "remove-failed", at: "reach" },
+            );
+            const calls = await page.evaluateHandle(() => {
+              const { clawtrateFixture: fixture } = window as unknown as {
+                clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+              };
+              const invoke = fixture.invoke.bind(fixture);
+              const calls: string[] = [];
+              let attempts = 0;
+              fixture.invoke = async (command) => {
+                if (command.type === "machineRemove") calls.push(command.type);
+                if (command.type === "machineForget" || command.type === "otherComputerForget") {
+                  calls.push(command.type);
+                  attempts++;
+                  if (attempts === 1) return { kind: "failed" };
+                  if (attempts === 2) throw new Error("private host error");
+                }
+                return invoke(command);
+              };
+              return calls;
+            });
+            await machinePage(page, settings, kind);
+            const sheet = await removeSheet(
+              page,
+              settings,
+              ssh ? /^Remove Clawtrate from homelab/ : /^Remove studio from this PC/,
+            );
+            await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+            if (ssh)
+              await sheet
+                .getByRole("button", { name: "Only remove it from this Mac", exact: true })
+                .click();
+
+            const removed = settings.getByTestId("machine-removed");
+            for (let attempt = 0; attempt < 2; attempt++) {
+              await expect(sheet.getByRole("alert")).toHaveText(
+                `Couldn't remove the connection on ${here}.`,
+              );
+              await expect(sheet.getByRole("button", { name: /^Only remove/ })).toHaveCount(0);
+              await expect(removed).toHaveCount(0);
+              if (attempt === 0) await picture(page, name(`forget-failed-${kind}`));
+              await sheet.getByRole("button", { name: "Try again" }).click();
+            }
+            await expect(sheet).toHaveCount(0);
+            await expect(settings.getByTestId("machines")).toBeVisible();
+            await expect(settings.locator(`[data-machine="${kind}"]`)).toHaveCount(0);
+            if (ssh) await expect(removed).toHaveCount(0);
+            else await expect(removed).toHaveText("Removed studio from this PC.");
+            const forget = ssh ? "machineForget" : "otherComputerForget";
+            expect(await calls.jsonValue()).toEqual([
+              ...(ssh ? ["machineRemove"] : []),
+              forget,
+              forget,
+              forget,
+            ]);
+          });
+        }
       }
 
       test("removed: the line at the top of Machines, its i open", async ({ page }) => {

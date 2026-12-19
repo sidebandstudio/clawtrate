@@ -1,0 +1,31 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Providers"
+    - button "Usage"
+    - button "Machines"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "homelab":
+  - button "Back to Machines"
+  - heading "homelab" [level=3]
+  - text: This PC is no longer connected to homelab It was removed there, or went unused for 30 days.
+  - button "Remove Clawtrate from homelab…"
+  - alertdialog "Remove homelab from this PC?":
+    - heading "Remove homelab from this PC?" [level=2]
+    - button "Close"
+    - alert: Clawtrate was removed from homelab. Couldn't remove the connection on this PC.
+    - button "Try again"
+  - status
+- status

@@ -636,8 +636,8 @@ const lingerOf = (result: MachineResult) => {
 };
 
 /**
- * Remove, for a machine added over SSH: what it does, then Remove. A failure keeps
- * the sheet, with Try again and Only remove it from this computer. `removal`: the host's last.
+ * Remove a machine or just its connection here. After a local failure, Try again only
+ * retries the local step. `removal` is the last result of removing Clawtrate over SSH.
  */
 export function RemoveSheet({
   machine,
@@ -654,34 +654,47 @@ export function RemoveSheet({
 }) {
   const bridge = useBridge();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<MachineResult | null>(removal);
+  const [failed, setFailed] = useState<MachineResult | "local" | null>(removal);
   const infoId = useId();
   const { name } = machine;
   const ssh = machine.kind === "ssh";
-  const remove = () => {
+  // When uninstall succeeded the host keeps its answer, including any lingering
+  // command. Its retry finishes the local step and returns that first answer.
+  const uninstalled =
+    failed !== null &&
+    failed !== "local" &&
+    failed.state === "remove-failed" &&
+    "at" in failed &&
+    failed.at === "local";
+  const onlyHere = !ssh || failed === "local";
+  const local = onlyHere || uninstalled;
+  const remove = async (forget: boolean) => {
     if (busy) return;
     setBusy(true);
-    if (!ssh) {
-      void bridge
-        .send({ type: "otherComputerForget" })
-        .then(() => onRemoved({ line: W.removedCode(name, here), lingerOffCommand: null }))
-        .finally(() => setBusy(false));
-      return;
+    try {
+      if (forget) {
+        const answer = await bridge.invoke(
+          ssh ? { type: "machineForget" } : { type: "otherComputerForget" },
+        );
+        if (answer?.kind !== "removed") setFailed("local");
+        else if (ssh) onClose();
+        else onRemoved({ line: W.removedCode(name, here), lingerOffCommand: null });
+        return;
+      }
+      const result = await bridge.invoke({ type: "machineRemove" });
+      if (result.state === "removed")
+        onRemoved({ line: W.removedSsh(name), lingerOffCommand: lingerOf(result) });
+      else setFailed(result);
+    } catch {
+      if (!uninstalled)
+        setFailed(
+          forget ? "local" : ({ state: "remove-failed", at: "no-answer" } as MachineResult),
+        );
+    } finally {
+      setBusy(false);
     }
-    bridge.invoke({ type: "machineRemove" }).then(
-      (result) => {
-        setBusy(false);
-        if (result.state === "removed")
-          onRemoved({ line: W.removedSsh(name), lingerOffCommand: lingerOf(result) });
-        else setFailed(result);
-      },
-      () => {
-        setBusy(false);
-        setFailed({ state: "remove-failed", at: "no-answer" } as MachineResult);
-      },
-    );
   };
-  const forget = () => void bridge.send({ type: "machineForget" }).finally(onClose);
+  const confirm = () => void remove(onlyHere);
   return (
     <Dialog
       kind="confirm"
@@ -694,7 +707,7 @@ export function RemoveSheet({
       <div className="b-confirm">
         <div className="mh-remove-head">
           <h2 id="machine-remove-title" tabIndex={-1}>
-            {ssh ? W.removeSshTitle(name) : W.removeCodeTitle(name, here)}
+            {local ? W.removeCodeTitle(name, here) : W.removeSshTitle(name)}
           </h2>
           {failed && (
             <button
@@ -711,7 +724,9 @@ export function RemoveSheet({
         </div>
         {failed ? (
           <p id="machine-remove-line" className="form-error" role="alert">
-            {removeFailed(failed, name)}
+            {failed === "local" || uninstalled
+              ? W.connectionNotRemoved(here, uninstalled ? name : null)
+              : removeFailed(failed, name)}
           </p>
         ) : (
           <p id="machine-remove-line">
@@ -719,24 +734,30 @@ export function RemoveSheet({
           </p>
         )}
         {failed ? (
-          // Failed: Try again first, then only here, one under the other; the ✕ closes it.
           <div className="mh-failed-actions">
             <button
               type="button"
               className="button"
               data-variant="primary"
               aria-disabled={busy || undefined}
-              onClick={remove}
+              onClick={confirm}
             >
               {busy ? W.removing : W.tryAgain}
             </button>
-            <span className="mh-only">
-              <button type="button" className="button" disabled={busy} onClick={forget}>
-                {W.onlyHere(here)}
-              </button>
-              <InfoTip id={infoId} about={W.onlyHere(here)} />
-              <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
-            </span>
+            {!local && (
+              <span className="mh-only">
+                <button
+                  type="button"
+                  className="button"
+                  disabled={busy}
+                  onClick={() => void remove(true)}
+                >
+                  {W.onlyHere(here)}
+                </button>
+                <InfoTip id={infoId} about={W.onlyHere(here)} />
+                <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
+              </span>
+            )}
           </div>
         ) : (
           <div className="b-actions">
@@ -748,7 +769,7 @@ export function RemoveSheet({
               className="button"
               data-tone="danger"
               aria-disabled={busy || undefined}
-              onClick={remove}
+              onClick={confirm}
             >
               {busy ? W.removing : W.remove}
             </button>

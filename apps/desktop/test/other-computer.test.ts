@@ -31,6 +31,7 @@ import {
   sealedComputerStore,
   withOtherComputer,
   type ComputerStore,
+  type KeptComputer,
   type OtherComputerRuntime,
 } from "../src/host/other-computer.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
@@ -46,6 +47,29 @@ const fakeBox = (): SecretBox => ({
   decrypt: async (data) =>
     Buffer.from(Buffer.from(data).map((byte) => byte ^ 0x5a)).toString("utf8"),
 });
+
+/** An injected disk that can delay or refuse a write, with no queue of its own. */
+function computerStore(beforeSave: (next: KeptComputer | null) => Promise<void>): ComputerStore {
+  let saved: KeptComputer | null = null;
+  return {
+    load: async () => saved,
+    async save(next) {
+      await beforeSave(next);
+      saved = next;
+    },
+  };
+}
+
+function heldWrite() {
+  const saving = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  onTestFinished(() => release.resolve());
+  const pause = () => {
+    saving.resolve();
+    return release.promise;
+  };
+  return { saving, release, pause };
+}
 
 function until<T>(
   store: { get(): ClawtrateState; subscribe(listener: () => void): () => void },
@@ -603,6 +627,186 @@ describe("bots on another computer", () => {
     expect(await store.load()).toBeNull();
     expect(runtime.client.state.connection.otherComputer).toBeUndefined();
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+  });
+
+  it("#654: Forget reports a failed deletion, lets go of the session and retries only the local deletion", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    let attempts = 0;
+    const store = computerStore(async (next) => {
+      if (next === null && ++attempts < 3) throw new Error("EBUSY: private path");
+    });
+    const { runtime, dialled } = await app(local, store);
+    const window = runtime.session({});
+    onTestFinished(() => window.dispose());
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const client = runtime.devicesOn()!.client;
+    const forget = () =>
+      answerOtherComputerCommand({ type: "otherComputerForget" }, runtime, () => true);
+
+    expect(await forget()).toEqual({ kind: "failed" });
+    expect(await other.devices()).toEqual([]);
+    expect(await client.savedSettings()).toBeNull();
+    expect(await store.load()).not.toBeNull();
+    expect(runtime.client.state.connection.otherComputer).toMatchObject({
+      name: "studio",
+      host: other.host,
+      current: false,
+    });
+    // The saved view belongs to a pairing. A row left for Try again has none.
+    expect(runtime.paired()).toBeNull();
+    expect(runtime.devicesOn()).toEqual({ client: local.client, self: null });
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    const tries = dialled.length;
+    await runtime.use("other");
+    await window.apply({ type: "retry" });
+    expect(await runtime.phoneCode()).toEqual({ kind: "failed" });
+    expect(await forget()).toEqual({ kind: "failed" });
+    expect(await forget()).toEqual({ kind: "removed" });
+    expect(attempts).toBe(3);
+    expect(await store.load()).toBeNull();
+    expect(runtime.client.state.connection.otherComputer).toBeUndefined();
+    expect(dialled).toHaveLength(tries);
+  });
+
+  it("#654: a delayed name save finishes before Forget and cannot bring the computer back", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { saving, release, pause } = heldWrite();
+    const store = computerStore(async (next) => {
+      if (next?.name === "studio") await pause();
+    });
+    const { runtime } = await app(local, store);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await saving.promise;
+    const forgotten = runtime.forget();
+    expect(runtime.paired()).toBeNull();
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    release.resolve();
+    await forgotten;
+    expect(await other.devices()).toEqual([]);
+    expect(await store.load()).toBeNull();
+    expect(runtime.client.state.connection.otherComputer).toBeUndefined();
+  });
+
+  it("#654: Forget during a switch back revokes once even when the disk is unavailable", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { saving, release, pause } = heldWrite();
+    let paused = false;
+    let attempts = 0;
+    const store = computerStore(async (next) => {
+      if (paused && next?.current) await pause();
+      if (next === null && ++attempts === 1) throw new Error("Disk unavailable");
+    });
+    const { runtime, dialled } = await app(local, store);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await runtime.use("this");
+    const tries = dialled.length;
+    paused = true;
+    const switching = runtime.use("other");
+    await saving.promise;
+    const forget = () =>
+      answerOtherComputerCommand({ type: "otherComputerForget" }, runtime, () => true);
+    const forgetting = Promise.all([forget(), forget()]);
+    release.resolve();
+    await switching;
+    expect(await forgetting).toEqual([{ kind: "failed" }, { kind: "failed" }]);
+    expect(runtime.paired()).toBeNull();
+    expect(await other.devices()).toEqual([]);
+    expect(attempts).toBe(1);
+    expect(await forget()).toEqual({ kind: "removed" });
+    expect(await store.load()).toBeNull();
+    expect(dialled).toHaveLength(tries + 1);
+  });
+
+  it("#654: a failed switch or replacement keeps the working pairing and revokes the unsaved one", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const replacement = await otherComputer();
+    let locked = false;
+    const store = computerStore(async () => {
+      if (locked) throw new Error("Disk unavailable");
+    });
+    const { runtime, dialled } = await app(local, store);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const original = runtime.devicesOn()!;
+    locked = true;
+    await expect(runtime.use("this")).rejects.toThrow("Disk unavailable");
+    expect(await runtime.connect(await replacement.link())).toEqual({
+      kind: "failed",
+      name: "127.0.0.1",
+    });
+    expect(await replacement.devices()).toEqual([]);
+    expect(await other.devices()).toMatchObject([{ id: original.self, connected: true }]);
+    expect(runtime.devicesOn()!.client).toBe(original.client);
+    expect(runtime.client.state.connection.otherComputer?.current).toBe(true);
+    expect((await store.load())?.device.id).toBe(original.self);
+
+    locked = false;
+    await runtime.use("this");
+    const tries = dialled.length;
+    locked = true;
+    await expect(runtime.use("other")).rejects.toThrow("Disk unavailable");
+    expect(dialled).toHaveLength(tries);
+    expect(runtime.paired()?.current).toBe(false);
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    locked = false;
+    await runtime.use("other");
+    await connectedTo(runtime, "studio");
+    await runtime.forget();
+  });
+
+  it("#654: going back after the engine ended the session can retry a failed deletion without reconnecting", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    let locked = true;
+    const store = computerStore(async (next) => {
+      if (next === null && locked) throw new Error("EBUSY");
+    });
+    const { runtime, dialled } = await app(local, store);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await other.owner.call("device.revoke", { deviceId: runtime.paired()!.device });
+    await until(
+      runtime.client.store,
+      (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+    );
+    const tries = dialled.length;
+    await expect(runtime.use("this")).rejects.toThrow("EBUSY");
+    expect(runtime.client.state.connection.otherComputer?.current).toBe(false);
+    expect(runtime.paired()).toBeNull();
+    locked = false;
+    await runtime.forget();
+    expect(await store.load()).toBeNull();
+    expect(dialled).toHaveLength(tries);
+  });
+
+  it("#654: Forget cancels a replacement still saving and lets both engines go", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const replacement = await otherComputer();
+    const { saving, release, pause } = heldWrite();
+    const store = computerStore(async (next) => {
+      if (next?.host === replacement.host) await pause();
+    });
+    const { runtime } = await app(local, store);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const connecting = runtime.connect(await replacement.link());
+    await saving.promise;
+    expect(runtime.client.state.connection.otherComputer?.host).toBe(other.host);
+    const forgotten = runtime.forget();
+    release.resolve();
+    expect(await connecting).toEqual({ kind: "failed", name: "127.0.0.1" });
+    await forgotten;
+    expect(await other.devices()).toEqual([]);
+    expect(await replacement.devices()).toEqual([]);
+    expect(await store.load()).toBeNull();
+    expect(runtime.client.state.connection.otherComputer).toBeUndefined();
   });
 
   it("checks the kept computer's host again at start, as a new link's", async () => {

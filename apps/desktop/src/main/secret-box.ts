@@ -55,10 +55,9 @@ export function keychainCheckName(
 }
 
 /**
- * Whether this launch keeps credentials in secure storage: a person's app on macOS
- * (`production`), or a packaged launch check under its own Keychain name. A development
- * build and every other automated run keep their data folder's files and never touch
- * the Keychain; Windows' DPAPI is left to its own change. Such a host has no full access.
+ * Only the installed desktop app keeps its engine connections in secure storage.
+ * The one exception is a Mac launch check under its own Keychain name. A Windows
+ * launch marked for automation never uses a person's secure storage.
  */
 export function usesSecureStorage(
   launch: { kind: string },
@@ -69,6 +68,7 @@ export function usesSecureStorage(
   // Chromium's mock Keychain keeps its key in memory: a record sealed under it can't be
   // opened after exit, so nothing may move there.
   if (mockKeychain) return false;
+  if (platform === "win32") return launch.kind === "production" && keychainCheck === null;
   return platform === "darwin" && (launch.kind === "production" || keychainCheck !== null);
 }
 

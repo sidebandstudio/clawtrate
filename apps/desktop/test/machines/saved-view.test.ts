@@ -17,11 +17,14 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import type * as Fs from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { withSaved } from "../../src/host/machines.ts";
 import {
@@ -36,6 +39,28 @@ import {
   visibleItems,
   type Pairing,
 } from "../../src/host/saved-view.ts";
+
+// Refuse the whole removal before it can delete either the sidebar or the selected chat.
+const refused = vi.hoisted(() => ({ rm: new Set<string>(), lstat: "" }));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof Fs>();
+  return {
+    ...fs,
+    async rm(...args: Parameters<typeof fs.rm>) {
+      if (refused.rm.has(String(args[0])))
+        throw Object.assign(new Error("Held"), { code: "EBUSY" });
+      return fs.rm(...args);
+    },
+    async lstat(...args: Parameters<typeof fs.lstat>) {
+      if (args[0] === refused.lstat) throw Object.assign(new Error("Denied"), { code: "EACCES" });
+      return fs.lstat(...args);
+    },
+  };
+});
+afterEach(() => {
+  refused.rm.clear();
+  refused.lstat = "";
+});
 
 /** A stand-in for the system's secure storage: what it seals isn't the text. Counts its opens. */
 const testBox = (available = true) => {
@@ -57,6 +82,17 @@ const testBox = (available = true) => {
     },
   };
   return box satisfies SecretBox;
+};
+const pauseSeal = (box: ReturnType<typeof testBox>) => {
+  const sealing = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const encrypt = box.encrypt;
+  box.encrypt = async (value) => {
+    sealing.resolve();
+    await resume.promise;
+    return encrypt(value);
+  };
+  return { sealing: sealing.promise, resume: resume.resolve };
 };
 const unsealed = (path: string) =>
   JSON.parse(Buffer.from(readFileSync(path).map((byte) => byte ^ 0x5a)).toString("utf8")) as Record<
@@ -461,15 +497,248 @@ describe("the saved views on disk", () => {
     const views = savedViews(dir, testBox(), { writeMs: 5 });
     views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
     await views.flush();
-    chmodSync(dir, 0o500);
+    // Windows holds the working directory open. On POSIX, deny removal from its parent.
+    const cwd = process.cwd();
+    if (process.platform === "win32") process.chdir(folder(dir));
+    else chmodSync(dir, 0o500);
     try {
       await expect(views.forget(PAIRING)).rejects.toThrow();
     } finally {
-      chmodSync(dir, 0o700);
+      if (process.platform === "win32") process.chdir(cwd);
+      else chmodSync(dir, 0o700);
     }
     // Nothing of it is read again here, and the queue goes on.
     expect(await views.load(PAIRING)).toBeNull();
     await expect(views.clear(PAIRING)).resolves.toBeUndefined();
+  });
+
+  it("#654: a forgotten chat the disk held stays hidden when the app reopens", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox());
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+    const before = files(dir);
+    expect(before).toHaveLength(2);
+
+    refused.rm.add(folder(dir));
+    await expect(savedViews(dir, null).forget(PAIRING)).rejects.toMatchObject({ code: "EBUSY" });
+    expect(files(dir)).toEqual(before);
+    const box = testBox();
+    expect(await savedViews(dir, box).load(PAIRING)).toBeNull();
+    expect(box.opened).toBe(0);
+    expect(readFileSync(join(dir, pairingId(PAIRING) + ".discard"))).toHaveLength(0);
+
+    // A different pairing is still usable and gives the forgotten files another chance to go.
+    const other: Pairing = { kind: "computer", device: PAIRING.device };
+    refused.rm.clear();
+    const next = savedViews(dir, box);
+    next.keep(other, live({}), null);
+    await next.flush();
+    expect(readdirSync(dir)).toEqual([pairingId(other)]);
+    expect(await next.load(other)).not.toBeNull();
+  });
+
+  it("#654: a replacement sidebar cannot bring back a chat left behind by a failed clear", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox());
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+    refused.rm.add(folder(dir));
+    await expect(views.clear(PAIRING)).rejects.toMatchObject({ code: "EBUSY" });
+    expect(files(dir)).toHaveLength(2);
+    const fresh = savedViews(dir, testBox());
+    expect(await fresh.load(PAIRING)).toBeNull();
+
+    // A new engine answers while the old files are still held.
+    fresh.keep(PAIRING, live({}, ["a"], "engine-2"), "a");
+    await fresh.flush();
+    expect(unsealed(join(folder(dir), "sidebar")).engine).toBe(ENGINE);
+    expect(await savedViews(dir, testBox()).load(PAIRING)).toBeNull();
+
+    // Even when the same task and engine return, their old chat cannot accompany a new list.
+    refused.rm.clear();
+    fresh.keep(PAIRING, live({}, ["a"]), "a");
+    await fresh.flush();
+    expect(readdirSync(dir)).toEqual([pairingId(PAIRING)]);
+    expect(files(dir)).toEqual(["sidebar"]);
+    expect(await savedViews(dir, testBox()).load(PAIRING)).toMatchObject({
+      selected: "a",
+      chat: null,
+    });
+  });
+
+  it("#654: a held chat from another engine stays hidden if its engine returns", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox());
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+    // A sidebar and chat left by different engines. Neither the chat nor its folder can go.
+    views.keep(PAIRING, live({}, ["a"], "engine-2"), "a");
+    await views.flush();
+    refused.rm.add(
+      join(
+        folder(dir),
+        files(dir).find((name) => name.startsWith("t-"))!,
+      ),
+    );
+    refused.rm.add(folder(dir));
+    expect(await savedViews(dir, testBox()).load(PAIRING)).toBeNull();
+
+    const fresh = savedViews(dir, testBox());
+    fresh.keep(PAIRING, live({}, ["a"]), "a");
+    await fresh.flush();
+    const box = testBox();
+    expect(await savedViews(dir, box).load(PAIRING)).toBeNull();
+    expect(box.opened).toBe(0);
+  });
+
+  it("#654: an unreadable discard marker blocks both opening and replacing a saved chat", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox());
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+    refused.lstat = join(dir, pairingId(PAIRING) + ".discard");
+    const box = testBox();
+    const fresh = savedViews(dir, box);
+    expect(await fresh.load(PAIRING)).toBeNull();
+    expect(box.opened).toBe(0);
+    fresh.keep(PAIRING, live({}), null);
+    await fresh.flush();
+    refused.lstat = "";
+    expect((await fresh.load(PAIRING))?.chat?.sessionKey).toBe("a");
+  });
+
+  it("#654: a linked pairing folder cannot expose a chat or lead cleanup outside the cache", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox());
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+    const outside = join(tempDir("elsewhere-"), "copy");
+    renameSync(folder(dir), outside);
+    symlinkSync(outside, folder(dir), process.platform === "win32" ? "junction" : "dir");
+    const before = readdirSync(outside).map((name) => readFileSync(join(outside, name)));
+    const fresh = savedViews(dir, testBox(), { totalBytes: 0 });
+    expect(await fresh.load(PAIRING)).toBeNull();
+    await expect(fresh.clear(PAIRING)).rejects.toThrow();
+    fresh.keep(PAIRING, live({}), null);
+    await fresh.flush();
+    expect(readdirSync(outside).map((name) => readFileSync(join(outside, name)))).toEqual(before);
+  });
+
+  it("#654: a chat still opening when its pairing is forgotten is never returned", async () => {
+    const dir = tempDir("views-");
+    const box = testBox();
+    const views = savedViews(dir, box);
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const decrypt = box.decrypt;
+    box.decrypt = async (bytes) => {
+      const value = await decrypt(bytes);
+      if (box.opened === 2) {
+        opening.resolve();
+        await resume.promise;
+      }
+      return value;
+    };
+    const reading = views.load(PAIRING);
+    await opening.promise;
+    await views.forget(PAIRING);
+    resume.resolve();
+    expect(await reading).toBeNull();
+    expect(files(dir)).toEqual([]);
+  });
+
+  it("#654: a seal finishing after clear cannot suppress the next save of the same chat", async () => {
+    const dir = tempDir("views-");
+    const box = testBox();
+    const { sealing, resume } = pauseSeal(box);
+    const views = savedViews(dir, box);
+    const state = live({ a: chat("a", turns(2)) });
+    views.keep(PAIRING, state, "a");
+    const writing = views.flush();
+    await sealing;
+    const clearing = views.clear(PAIRING);
+    views.keep(PAIRING, state, "a");
+    resume();
+    await Promise.all([writing, clearing, views.flush()]);
+    expect((await savedViews(dir, testBox()).load(PAIRING))?.chat?.sessionKey).toBe("a");
+  });
+
+  it("#654: clear hides the old view even while another write delays its removal", async () => {
+    const dir = tempDir("views-");
+    const box = testBox();
+    const views = savedViews(dir, box);
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }), "a");
+    await views.flush();
+
+    const { sealing, resume } = pauseSeal(box);
+    views.keep({ kind: "computer", device: "other" }, live({}), null);
+    const writing = views.flush();
+    await sealing;
+    const clearing = views.clear(PAIRING);
+    try {
+      expect(await views.load(PAIRING)).toBeNull();
+    } finally {
+      resume();
+      await Promise.all([writing, clearing]);
+    }
+  });
+
+  it("#654: file names hide the pairing and task, and a chat copied from another profile stays hidden", async () => {
+    const mine = tempDir("views-");
+    const other = tempDir("views-");
+    const pairing: Pairing = { kind: "computer", device: "device:example" };
+    const key = "task:example/1";
+    for (const dir of [mine, other]) {
+      const views = savedViews(dir, testBox());
+      views.keep(pairing, live({ [key]: chat(key, turns(1)) }), key);
+      await views.flush();
+    }
+    const names = files(mine, pairing);
+    const name = names.find((each) => each !== "sidebar")!;
+    expect(readdirSync(mine)).toEqual([expect.stringMatching(/^[a-f0-9]{32}$/)]);
+    expect(name).toMatch(/^t-[a-f0-9]{32}$/);
+    for (const file of names) {
+      const bytes = readFileSync(join(folder(mine, pairing), file));
+      for (const value of [pairing.device, key, bot.name, "Question 0"])
+        expect(bytes.includes(value)).toBe(false);
+    }
+    // Same engine, task and pairing. Only the profile differs.
+    writeFileSync(
+      join(folder(mine, pairing), name),
+      readFileSync(join(folder(other, pairing), name)),
+    );
+    expect(await savedViews(mine, testBox()).load(pairing)).toMatchObject({
+      selected: key,
+      chat: null,
+    });
+    expect(files(mine, pairing)).toEqual(["sidebar"]);
+  });
+
+  it("#654: losing secure storage never opens an existing view or saves a plain replacement", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox());
+    views.keep(PAIRING, live({ a: chat("a", turns(1)) }), "a");
+    await views.flush();
+    const records = () => files(dir).map((name) => readFileSync(join(folder(dir), name)));
+    const before = records();
+    expect(before).toHaveLength(2);
+
+    const box = testBox(false);
+    const unavailable = savedViews(dir, box);
+    expect(await unavailable.load(PAIRING)).toBeNull();
+    expect(box.opened).toBe(0);
+    unavailable.keep(PAIRING, live({ b: chat("b", turns(2)) }), "b");
+    await unavailable.flush();
+    expect(records()).toEqual(before);
+
+    // Forget still removes the sealed files without asking for the lost key.
+    await unavailable.forget(PAIRING);
+    expect(existsSync(folder(dir))).toBe(false);
+    expect(await savedViews(dir, testBox()).load(PAIRING)).toBeNull();
   });
 
   it("F-104 reads only the sidebar and the chat it had open at launch", async () => {

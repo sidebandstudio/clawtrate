@@ -1445,6 +1445,9 @@ export type BridgeCommand =
       job: string;
     };
 
+/** Whether this computer removed its saved connection to a machine. */
+type ConnectionRemoval = { kind: "removed" } | { kind: "failed" };
+
 /**
  * What each command answers with, looked up by its `type`. A command whose answer depends on more
  * than its type (`refreshCheckIns`, `readPlacement`) keeps a small conditional in its own entry.
@@ -1465,7 +1468,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
   otherComputerUse: void;
-  otherComputerForget: void;
+  otherComputerForget: ConnectionRemoval;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
@@ -1476,7 +1479,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineAdd: void;
   machineConnectAgain: void;
   machineRemove: MachineResult;
-  machineForget: void;
+  machineForget: ConnectionRemoval;
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
   machineVerify: void;
