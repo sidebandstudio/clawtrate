@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { DECIDERS } from "./commands.ts";
-import { enqueueEffect } from "./effects.ts";
+import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { movedBefore } from "./bots/index.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import * as access from "./connections/log.ts";
@@ -36,7 +37,7 @@ import type {
   StateView,
   StoredEvent,
 } from "./types.ts";
-import { createWorker, type Worker, type WorkerOptions } from "./worker.ts";
+import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "./worker.ts";
 
 export interface RecordOptions {
   botsRoot?: string;
@@ -306,6 +307,33 @@ export class EngineRecord {
       access.pruneAccess(this.#db, now);
       return log.prune(this.#db, now);
     });
+  }
+
+  /** Finish moves before any other file work can mistake a removed folder for a missing one. */
+  recoverRemovals(root: string, at: number): void {
+    if (this.#worker) return;
+    const running = this.#db
+      .prepare(
+        "SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND status = 'running'",
+      )
+      .all();
+    for (const effect of running) {
+      const {
+        botId,
+        at: when,
+        removedBy,
+        makeId,
+      } = JSON.parse(String(effect.payload_json)) as Payload;
+      const bot = this.view((state) => state.bot(String(botId)));
+      if (!bot) continue;
+      const entry = movedBefore(root, bot.id, Number(when), bot.createdAt);
+      if (!entry) continue;
+      const id = String(effect.effect_id);
+      const payload = { botId, work: "remove", ok: true, entry, removedBy, makeId };
+      this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
+        settle(this.#db, id, "succeeded", at);
+      });
+    }
   }
 
   /** Starts the one worker that runs this record's effects. */

@@ -186,7 +186,8 @@ export function botEffectHandlers(
       const botId = text(payload, "botId");
       await closeBot(botId);
       try {
-        return { entry: removeBot(botsRoot, botId, payload.at as number) };
+        const { createdAt } = heldNow(botId);
+        return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt) };
       } catch (error) {
         // A failed bot is always removed: what its create left is cleared, anything else stays.
         if (payload.failed !== true) throw error;
@@ -224,6 +225,7 @@ export function botEffectHandlers(
  */
 export function checkBots(options: { record: EngineRecord; botsRoot: string; at?: number }): void {
   const { record, botsRoot, at = Date.now() } = options;
+  record.recoverRemovals(botsRoot, at);
   const { bots, notBots } = listBots(botsRoot);
   const present = [...bots.map((bot) => bot.id), ...notBots.map((entry) => entry.folder)];
   record.commit({
@@ -243,15 +245,18 @@ function folderChanged(record: EngineRecord, botId: string, missing: boolean): v
   });
 }
 
+function ownFolder(root: string, row: Pick<Bot, "id" | "createdAt">): boolean {
+  try {
+    return readBot(root, row.id).createdAt === row.createdAt;
+  } catch {
+    return false;
+  }
+}
+
 /** Marks a bot that was missing its folder ready again once its own folder is back at its path. */
 export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
   const row = record.view((state) => state.bot(botId));
-  if (row?.failure !== "missing") return;
-  try {
-    if (readBot(botsRoot, botId).createdAt === row.createdAt) folderChanged(record, botId, false);
-  } catch {
-    // Still gone, or not a bot: it stays missing.
-  }
+  if (row?.failure === "missing" && ownFolder(botsRoot, row)) folderChanged(record, botId, false);
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
@@ -330,7 +335,12 @@ export function createBotResolver(options: {
   const setupOf = (botId: string, taskId: string | undefined, look: boolean) => {
     const settings = current(botId);
     if (settings === undefined) return undefined;
-    const usesProfile = record.view((state) => state.bot(botId)?.usesProfile === true);
+    const row = record.view((state) => state.bot(botId));
+    if (!row) return undefined;
+    if (!ownFolder(botsRoot, row)) {
+      if (look) folderChanged(record, botId, true);
+      return undefined;
+    }
     let parts: ContextPart[];
     try {
       // What changed in its memory since the engine last looked is not this turn's.
@@ -340,7 +350,7 @@ export function createBotResolver(options: {
       parts = turnParts(botsRoot, botId, {
         agentsMd: !READS_OWN_INSTRUCTIONS.includes(settings.agent),
         ...(taskId !== undefined && { taskId }),
-        ...(usesProfile && profile !== undefined && { profile }),
+        ...(row.usesProfile && profile !== undefined && { profile }),
       });
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")

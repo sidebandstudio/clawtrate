@@ -671,6 +671,7 @@ function openBot(
   const kinds = how === "read" ? KNOWN_AGENTS : AGENTS;
   const bot = read === undefined ? undefined : parseBot(read.text, id, kinds);
   if (read === undefined || bot === undefined) throw new BotError("invalid", "not a bot");
+  confirmFolders(folders);
   if (repair && read.text !== botJson(bot)) writeFile(folders, "bot.json", botJson(bot));
   if (repair && entryAt(join(folder, "CLAUDE.md")) === undefined) {
     writeFile(folders, "CLAUDE.md", CLAUDE_MD);
@@ -1332,7 +1333,7 @@ export function turnParts(
   options: { agentsMd?: boolean; taskId?: string; profile?: string } = {},
 ): ContextPart[] {
   return guard(label(id), () => {
-    // Its settings are the record's: the turn needs only its folder, not its `bot.json`.
+    // The resolver already checked the folder's identity. Settings come from the record.
     const { folder } = botFolder(root, id);
     const read = (name: string, max: number, cut: boolean): ReadResult | undefined => {
       try {
@@ -1457,16 +1458,24 @@ export function removeTaskNotes(root: string, id: string, taskId: string): void 
 }
 
 /** Moves the bot's folder into `.removed`, so it can be put back. Returns the entry's name. */
-export function removeBot(root: string, id: string, at: number = Date.now()): string {
+export function removeBot(
+  root: string,
+  id: string,
+  at: number = Date.now(),
+  createdAt?: number,
+): string {
   return guard(label(id), () => {
     checkTime(at);
-    const { folder } = openBot(root, id);
     const removed = join(root, REMOVED);
-    if (seeFolder(removed) === undefined) mkdirSync(removed);
     const entry = `${id}-${at}`;
+    const { folder, folders, bot } = openBot(root, id);
+    if (createdAt !== undefined && bot.createdAt !== createdAt)
+      throw new BotError("not-found", "no such bot");
+    if (seeFolder(removed) === undefined) mkdirSync(removed);
     if (entryAt(join(removed, entry)) !== undefined) {
       throw new BotError("exists", "already removed at that time");
     }
+    confirmFolders(folders);
     renameSync(folder, join(removed, entry));
     return entry;
   });
@@ -1483,14 +1492,31 @@ function removedEntry(root: string, entry: string): { from: string; id: string }
   return { from, id };
 }
 
+function readRemoved(root: string, entry: string) {
+  const { from, id } = removedEntry(root, entry);
+  const folders = walk(from, [], false) as Folder[];
+  const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
+  const bot = read && parseBot(read.text, id);
+  if (!bot) throw new BotError("invalid", "not a removed bot");
+  confirmFolders(folders);
+  return { from, id, createdAt: bot.createdAt };
+}
+
+/** Only the original bot at the destination of this move can complete an interrupted removal. */
+export function movedBefore(root: string, id: string, at: number, createdAt: number) {
+  const entry = `${id}-${at}`;
+  try {
+    if (readRemoved(root, entry).createdAt === createdAt) return entry;
+  } catch (error) {
+    if (!(error instanceof BotError && error.code === "not-found")) throw error;
+  }
+  return undefined;
+}
+
 /** Puts a removed bot back in its folder. */
 export function restoreBot(root: string, entry: string): Bot {
   return guard("a removed bot", () => {
-    const { from, id } = removedEntry(root, entry);
-    const read = readFile(walk(from, [], false) as Folder[], "bot.json", BOT_JSON_MAX_BYTES);
-    if (read === undefined || parseBot(read.text, id) === undefined) {
-      throw new BotError("invalid", "not a removed bot");
-    }
+    const { from, id } = readRemoved(root, entry);
     if (entryAt(join(root, id)) !== undefined) {
       throw new BotError("exists", "another folder has the bot's name");
     }

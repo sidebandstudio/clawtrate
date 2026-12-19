@@ -614,9 +614,12 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   // or another bot's, the bot is missing its folder, as a read or a turn would record; written over
   // the bot's own `bot.json`, a bot that was missing it is ready again. Anything else leaves a
   // missing bot missing, so Check again works.
-  if (work === "change" && (row.status === "ready" || row.failure === "missing")) {
+  if (
+    (work === "change" || work === "remove") &&
+    (row.status === "ready" || row.failure === "missing")
+  ) {
     if (failed === "not-found") Object.assign(patch, { status: "failed", failure: "missing" });
-    else if (row.failure === "missing")
+    else if (work === "change" && row.failure === "missing")
       Object.assign(patch, ok && own === true ? { status: "ready" } : { failure: "missing" });
   }
   // The command the work was for, so what waits on it knows its own report.
@@ -1077,12 +1080,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         continue;
       }
       let patch: Payload = {};
-      if ((row.status === "creating" || row.status === "failed") && bot !== undefined) {
+      const own = bot !== undefined && bot.createdAt === row.createdAt;
+      // A folder we can't open may belong to an agent this build doesn't offer.
+      const unknownKind = !bot && !isOffered(row.agent) && present.has(row.id);
+      if ((row.status === "creating" || row.status === "failed") && own) {
         patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
-      } else if (row.status === "ready" && !present.has(row.id)) {
-        // Whatever its agent, even one this build doesn't offer: the folder really is gone.
+      } else if (row.status === "ready" && !own && !unknownKind) {
         patch = { status: "failed", failure: "missing" };
       }
       if (Object.keys(patch).length > 0 || row.pending > 0) {
@@ -1352,10 +1357,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const is = payload.status;
     if (is !== undefined && is !== was)
       db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
-    if (is === "removed" && was !== "removed") {
+    if (is === "removed" || payload.failure === "missing")
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
-      botChanged(db, id, "removed", event.occurredAt);
-    }
+    if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
   },
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */

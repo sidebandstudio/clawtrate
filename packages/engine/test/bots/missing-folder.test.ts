@@ -1,17 +1,22 @@
+import { randomUUID } from "node:crypto";
 import type * as fs from "node:fs";
 import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { claim, laneHeads, MAX_ATTEMPTS, recoverRunning } from "../../src/effects.ts";
 import {
   botEffectHandlers,
   botReaders,
+  checkBots,
   createBot,
+  createBotResolver,
   createCheckInScheduler,
   recheckFolder,
   type EngineRecord,
 } from "../../src/index.ts";
-import { recordPath, testRecord } from "../helpers.ts";
+import { recordPath, testConnection, testRecord } from "../helpers.ts";
 
 /** Runs once, just after the file at `file` is read and closed: a folder swapped in mid-read. */
 const afterRead = vi.hoisted(() => ({ file: "", fd: -1, run: () => {} }));
@@ -133,3 +138,112 @@ describe("a bot missing its folder", () => {
     expect(record.view((state) => state.bot(BOT_ID))).toMatchObject(row);
   });
 });
+
+it.each(["ready", "missing", "running", "mid-read"])(
+  "#3616: a replacement folder never runs with the original bot's grants (%s)",
+  async (when) => {
+    const path = recordPath();
+    const botsRoot = tempDir("bots-");
+    const options = { botsRoot, newId: randomUUID };
+    let record = testRecord(path, options);
+    putBack(botsRoot, true);
+    const { connectionId } = testConnection(record, BOT_ID);
+    const grant = {
+      botId: BOT_ID,
+      connectionId,
+      capability: "read",
+      mode: "allow",
+      reviewed: record.shell().sequence,
+    };
+    const aside = join(tempDir("aside-"), BOT_ID);
+    const replace = () => {
+      renameSync(join(botsRoot, BOT_ID), aside);
+      putBack(botsRoot, false);
+    };
+    if (when === "mid-read") {
+      afterRead.file = join(botsRoot, BOT_ID, "bot.json");
+      afterRead.run = replace;
+    } else if (when === "running") replace();
+    else {
+      if (when === "missing")
+        commit(record, "bot.folder", { botId: BOT_ID, missing: true }, "gone");
+      record.close();
+      replace();
+      record = testRecord(path, options);
+      checkBots({ record, botsRoot });
+      expect(record.view((s) => s.bot(BOT_ID)?.failure)).toBe("missing");
+      expect(record.shell().connections?.[0]?.grants).toEqual([]);
+    }
+    const resolve = createBotResolver({ record, botsRoot, rules: "" });
+    expect.soft(await resolve(BOT_ID)).toBeUndefined();
+    expect.soft(record.view((s) => s.bot(BOT_ID))).toMatchObject({ failure: "missing" });
+    expect.soft(record.shell().connections?.[0]?.grants).toEqual([]);
+    expect.soft(commit(record, "grant.set", grant, "late").receipt.status).toBe("refused");
+    renameSync(join(botsRoot, BOT_ID), join(tempDir("other-"), BOT_ID));
+    renameSync(aside, join(botsRoot, BOT_ID));
+    checkBots({ record, botsRoot });
+    expect(record.view((s) => s.bot(BOT_ID)?.status)).toBe("ready");
+    expect(commit(record, "grant.set", grant, "later").receipt.status).toBe("refused");
+    expect(record.shell().connections?.[0]?.grants).toEqual([]);
+  },
+);
+
+it.each([1, 2, MAX_ATTEMPTS])(
+  "#3616: after the removal move and %i interrupted attempts, recovery ends grants and logs the remover once",
+  async (attempts) => {
+    const path = recordPath();
+    const botsRoot = tempDir("bots-");
+    const options = { botsRoot, newId: randomUUID };
+    const first = testRecord(path, options);
+    putBack(botsRoot, true);
+    const { connectionId } = testConnection(first, BOT_ID);
+    const remove = {
+      id: "remove",
+      kind: "bot.remove",
+      deviceId: "phone",
+      at: T0,
+      payload: { botId: BOT_ID },
+    };
+    expect(first.commit(remove).receipt.status).toBe("accepted");
+    if (attempts === 2) commit(first, "bot.update", { botId: BOT_ID, model: "m-1" }, "edit");
+    const db = new DatabaseSync(path);
+    const id = laneHeads(db)[0]!.effectId;
+    for (let n = 1; n < attempts; n++) {
+      claim(db, id, T0);
+      recoverRunning(db, T0);
+    }
+    const effect = claim(db, id, T0)!;
+    db.close();
+    const moved = await botEffectHandlers(first, botsRoot)["bot.remove"]!(effect);
+    expect(moved?.payload).toMatchObject({ ok: true, entry: `${BOT_ID}-${T0}` });
+    // Stop between the rename and committing the worker's report.
+    first.close();
+    if (attempts === MAX_ATTEMPTS) {
+      const other = tempDir("other-");
+      putBack(other, false);
+      renameSync(join(other, BOT_ID), join(botsRoot, BOT_ID));
+    }
+    const record = testRecord(path, options);
+    checkBots({ record, botsRoot });
+    expect(record.view((s) => s.bot(BOT_ID)?.status)).toBe("removed");
+    expect(record.shell().connections?.[0]?.grants).toEqual([]);
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, botsRoot) });
+    await worker.drain();
+    expect(record.commit(remove).committed).toBe(false);
+    expect.soft(record.view((s) => s.bot(BOT_ID)?.status)).toBe("removed");
+    expect.soft(record.shell().connections?.[0]?.grants).toEqual([]);
+    expect(record.readers()["connection.log"]!({ connectionId })).toMatchObject({
+      value: {
+        entries: [{ botId: BOT_ID, capability: "bot.remove", removedBy: "phone", count: 1 }],
+      },
+    });
+    if (attempts === MAX_ATTEMPTS)
+      expect(record.shell().bots).toContainEqual(
+        expect.objectContaining({ name: "Other", status: "ready" }),
+      );
+    commit(record, "bot.restore", { botId: BOT_ID }, "restore");
+    await worker.drain();
+    expect(record.view((s) => s.bot(BOT_ID)?.status)).toBe("ready");
+    expect(record.shell().connections?.[0]?.grants).toEqual([]);
+  },
+);
