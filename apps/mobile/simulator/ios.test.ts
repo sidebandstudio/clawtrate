@@ -158,6 +158,7 @@ import {
 } from "./harness.ts";
 import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
 import { endInView, readSheet, sheetNumbers } from "./forget-sheet.ts";
+import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
@@ -4281,6 +4282,72 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #3599: on iPhone, a bot's profile has the Mac's settings sections in order, Instructions first, with each moved row once and in its own section",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juniper"]));
+      const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
+      // Notifications has its section only once iOS lets them. The Duo's iOS 27 Simulators don't
+      // start the notification service (#2868): there the profile has every other section.
+      const expected = isDuo
+        ? PROFILE_SECTION_IDS.filter((id) => id !== "bot-notifications")
+        : PROFILE_SECTION_IDS;
+      if (isDuo) launch({ fresh: true, engine: true });
+      else await allowFromSettings("3599-allow");
+      await steps("3599-profile", [
+        ...(isDuo ? [] : [tap({ id: "settings-close" })]),
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${juniper}` }),
+        ...openBotTasks(juniper!),
+        waitFor({ id: `bot-tasks-${juniper}` }, 20_000),
+        tap({ id: "bot-name", text: "Juniper" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo({ id: "profile-section-Instructions" }, "DOWN", SETTINGS_SCROLL_MS),
+        // Below the folded Duo's screen, and there once the instructions are read.
+        scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      await shoot("3599-sections-top");
+      // Screen by screen down the profile: each screen's marks and rows in order, each once.
+      const seen = new Set<string>();
+      for (let page = 0; page < 15 && seen.size < expected.length; page++) {
+        if (page > 0)
+          await steps(`3599-page-${page}`, [
+            { swipe: { start: "50%,70%", end: "50%,40%", duration: 500 } },
+            still,
+          ]);
+        const at = await layout();
+        expect(sectionOrderProblems(at), `screen ${page}`).toEqual([]);
+        for (const id of expected) if (at.has(id)) seen.add(id);
+      }
+      expect(expected.filter((id) => !seen.has(id))).toEqual([]);
+      await shoot("3599-sections-end");
+      if (!canUnfold) return;
+      // The open Duo draws the same profile, in the same order, on its inner display.
+      try {
+        await duoPosture("upright");
+        // Unfolding can move the scroll, so any two of the profile's marks and rows will do.
+        const open = await until("the profile on the Duo's inner display", async () => {
+          const { entries } = duoEntries(/^/);
+          const at = new Map(
+            PROFILE_SECTION_IDS.map((id) => [
+              id,
+              entries.filter((e) => e.uniqueId === id).map((e) => ({ y1: e.frame.y })),
+            ]),
+          );
+          return [...at.values()].filter((boxes) => boxes.length > 0).length >= 2 ? at : null;
+        });
+        expect(sectionOrderProblems(open)).toEqual([]);
+        await shoot("3599-sections-upright");
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
+  it(
     "on the engine: F-791: on iPhone, Settings offers Update engine when a newer engine is out, and an engine not installed from a release says why it didn't update",
     { tags: ["engine"] },
     async () => {
@@ -4557,7 +4624,8 @@ describe("the iOS app", () => {
           waitFor(row),
           see({ id: `profile-task-${lit(backup)}` }),
           see({ id: "profile-new-task", text: "New task for Otto" }),
-          see({ id: "profile-routines" }),
+          // The rows under the tasks start with Files.
+          see({ id: "profile-files" }),
           notSee({ id: "profile-all-tasks" }),
         ]);
         if (canUnfold) {
@@ -8140,7 +8208,8 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-profile-fast-${tag}`, "dark");
           await steps(`engine-profile-skills-${tag}`, [
-            scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
+            // Instructions is the profile's first section, above Model.
+            scrollTo({ id: "profile-AGENTS.md" }, "UP", SETTINGS_SCROLL_MS),
             see({ id: "profile-SOUL.md" }),
             // At the largest size on a folded Duo, scrolling to seed puts prune's centre under the header.
             {
@@ -8295,7 +8364,7 @@ describe("the iOS app", () => {
           await engineModel(url, credential, fern, "garden-small");
           await steps(`engine-fast-refused-ended-${tag}`, [
             scrollTo({ id: "profile-model-value", text: "Garden Small" }, "UP", SETTINGS_SCROLL_MS),
-            scrollTo({ text: "Instructions" }, "DOWN", SETTINGS_SCROLL_MS),
+            scrollTo({ id: "profile-routines" }, "DOWN", SETTINGS_SCROLL_MS),
             still,
           ]);
           await shoot(`engine-fast-refused-ended-${tag}`, "dark");
@@ -9158,7 +9227,6 @@ describe("the iOS app", () => {
           ...openProfile(otto!, "Otto"),
           waitFor({ id: "bot-job-value", text: lit(NOT_SET_YET) }, 30_000),
           see(JOB_ROW),
-          see({ id: "profile-routines" }),
           still,
         ]);
         await shoot("profile-tidy-no-job", "dark");
@@ -9183,13 +9251,16 @@ describe("the iOS app", () => {
           scrollTo(effort, "DOWN", SETTINGS_SCROLL_MS),
           notSee({ text: "Change effort" }),
           tap(effort),
-          waitFor({ id: "profile-effort-choice", text: "High" }, 30_000),
+          // A system menu over the form keeps the choices' words but not their ids.
+          waitFor("High", 30_000),
           still,
         ]);
         await shoot("profile-tidy-effort", "dark");
         await steps("profile-tidy-instruction", [
-          tap(effort),
-          notSee({ id: "profile-effort-choice" }),
+          closeMenu,
+          notSee("High"),
+          // Up to the job above it, so the row then comes in clear of the header.
+          scrollTo({ id: "bot-job" }, "UP", SETTINGS_SCROLL_MS),
           scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
           still,
           ...tapUntilShown(
@@ -9204,26 +9275,17 @@ describe("the iOS app", () => {
           see({ id: "profile-document", text: lit("Water the beds at dawn.") }),
         ]);
         await shoot("profile-tidy-instruction", "dark");
-        // A memory file goes by what it holds; its page names the file one level down.
+        // On an engine, memory is one row named for what the bot keeps, with no file's name.
         await steps("profile-tidy-memory", [
           navBack("Profile"),
           waitFor({ id: "bot-profile" }, 20_000),
-          scrollTo({ id: "profile-MEMORY.md" }, "DOWN", SETTINGS_SCROLL_MS),
-          see({ id: "profile-MEMORY.md", text: "What Pip remembers.*" }),
+          scrollTo({ id: "profile-memories" }, "DOWN", SETTINGS_SCROLL_MS),
+          see({ id: "profile-memories", text: "What Pip remembers.*" }),
+          notSee({ text: ".*MEMORY\\.md.*" }),
           notSee("No notes yet"),
           still,
         ]);
         await shoot("profile-tidy-memory", "dark");
-        await steps("profile-tidy-memory-page", [
-          ...tapUntilShown(
-            { id: "profile-MEMORY.md" },
-            { id: "profile-file-name" },
-            "Open What Pip remembers",
-          ),
-          see({ id: "profile-file-name", text: lit("Kept in the bot's workspace as MEMORY.md.") }),
-          see("What Pip remembers"),
-        ]);
-        await shoot("profile-tidy-memory-page", "dark");
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
@@ -10810,8 +10872,9 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${moss}` }, 20_000),
         tap({ id: "bot-name", text: "Moss" }),
         waitFor({ id: "bot-profile" }, 20_000),
-        scrollTo({ id: "profile-memories", text: "What Moss remembers, 1 memory" }, "DOWN"),
-        see({ ...usesProfile, checked: true }),
+        // The switch is under the row.
+        scrollTo({ ...usesProfile, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+        see({ id: "profile-memories", text: "What Moss remembers, 1 memory" }),
         ...openMemory.slice(1),
         see("About you"),
         see("Shared with every bot that uses your profile."),
