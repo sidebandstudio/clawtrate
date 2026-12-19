@@ -42,6 +42,7 @@ import { checkInText, fromBotText } from "../tools/record.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
 import { missingFolderLine } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
+import { learnedSkills, type SeenSkill } from "../bots/learned.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
@@ -241,6 +242,8 @@ export interface TurnRunnerOptions {
 /** What the runner asks of the bots' folders about their skills. */
 export interface BotSkills {
   link(botId: string): readonly LeftSkill[];
+  /** The bot's own skills now, as a turn begins and ends: one made or changed between is its. */
+  read?(botId: string): ReadonlyMap<string, SeenSkill>;
 }
 
 /**
@@ -566,6 +569,8 @@ interface Running {
   readonly asking: Set<string>;
   /** The lines about the bot's skills said so far this turn. */
   skillLines: number;
+  /** Its bot's own skills as it began, when they could be read. */
+  skillsBefore?: { botId: string; skills: ReadonlyMap<string, SeenSkill> };
   /** The program's warnings this turn: those said in a line, those only counted, and its agent. */
   warnings: { said: number; more: number; agent?: string };
   /** When each streaming message was last written to the record. */
@@ -786,6 +791,34 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
   };
 
+  const readSkills = (botId: string): ReadonlyMap<string, SeenSkill> | undefined => {
+    try {
+      return skills?.read?.(botId);
+    } catch {
+      return undefined; // The bot's folder could not be read now: this turn learns nothing.
+    }
+  };
+
+  /**
+   * Tells the turn's task of each skill of its bot's own the turn made or changed, by any tool.
+   * shortcut: a person's edit of a skill while the turn runs, or another task's of the same bot, is
+   * taken as this turn's; upgrade to a look before each write the app makes if that shows up.
+   */
+  const sayLearned = (turn: Running): void => {
+    const before = turn.skillsBefore;
+    if (before === undefined) return;
+    const after = readSkills(before.botId);
+    if (after === undefined) return;
+    for (const each of learnedSkills(before.skills, after)) {
+      commitAs(turn.taskId, `${turn.prefix}:learned:${each.name}`, "turn.skill.learned", {
+        taskId: turn.taskId,
+        turnId: turn.id,
+        botId: before.botId,
+        ...each,
+      });
+    }
+  };
+
   /** Makes the links the bot's skills need; the turn's task is told what was left as it was. */
   const linkFor = (turn: Running, botId: string): void => {
     let left: readonly LeftSkill[];
@@ -858,6 +891,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
     // A skill the agent wrote in one program's place gets its link in the other's.
     if (turn.session !== undefined) linkFor(turn, turn.session.botId);
+    sayLearned(turn);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on.
     if (failure?.kind === "usage_limit" && turn.session !== undefined) {
@@ -1530,6 +1564,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     if (began !== true) return;
     active.set(turn.taskId, turn);
+    const seen = readSkills(task.botId);
+    if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     watchLimits();
