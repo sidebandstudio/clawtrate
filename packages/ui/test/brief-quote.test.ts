@@ -85,7 +85,7 @@ function held(brief: Brief): RoutineBrief {
   const rows = (items: BriefItem[]) =>
     items.map((each) => ({ text: each.text, sources: [], answers: [] }));
   return {
-    routineId: brief.checkInId,
+    routineId: brief.checkInId ?? "",
     title: brief.title,
     needsYou: rows(brief.sections.needsYou),
     today: rows(brief.sections.today),
