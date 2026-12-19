@@ -308,6 +308,14 @@ const SETTLE_ID = /^import-settle:[0-9a-f]{32}$/;
 export const isSettleId = (id: unknown): id is string =>
   typeof id === "string" && SETTLE_ID.test(id);
 
+/** Only a call start with its own random id can be settled, under its one matching id. */
+export const isCallStartId = (id: unknown): id is string =>
+  typeof id === "string" && /^call-start:[0-9a-f]{32}$/.test(id);
+export const callSettleIdOf = (startId: string): string =>
+  `call-settle:${startId.slice("call-start:".length)}`;
+export const isCallSettleId = (id: unknown): id is string =>
+  typeof id === "string" && /^call-settle:[0-9a-f]{32}$/.test(id);
+
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
 export const ITEM_INPUT_MAX_BYTES = 64 * 1024;

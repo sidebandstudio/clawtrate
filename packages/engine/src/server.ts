@@ -19,6 +19,9 @@ import type { FollowResult, Payload, StoredEvent } from "./types.ts";
 import {
   AGENTS,
   CALL_DROP_MS,
+  callSettleIdOf,
+  isCallSettleId,
+  isCallStartId,
   isKnown,
   isSettleId,
   isStartId,
@@ -27,6 +30,7 @@ import {
   LINK_NOT_YOURS,
   settleIdOf,
 } from "./wire/frames.ts";
+import { CALL_NOT_SETTLEABLE } from "./calls/record.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
@@ -464,8 +468,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
-    // A start's own id is for an import.start alone, and a settle's for its import.settle.
-    if ((isStartId(id) && kind !== "import.start") || (isSettleId(id) && kind !== "import.settle"))
+    // Each start and settle id is reserved for its own kind.
+    if (
+      (isStartId(id) && kind !== "import.start") ||
+      (isSettleId(id) && kind !== "import.settle") ||
+      (isCallStartId(id) && kind !== "call.start") ||
+      (isCallSettleId(id) && kind !== "call.settle")
+    )
       return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
@@ -477,6 +486,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       !(isStartId(payload.commandId) && id === settleIdOf(payload.commandId))
     ) {
       return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
+    }
+    if (
+      kind === "call.settle" &&
+      !(isCallStartId(payload.commandId) && id === callSettleIdOf(payload.commandId))
+    ) {
+      return { t: "result", id, ok: false, reason: CALL_NOT_SETTLEABLE };
     }
     // Undo of a chat deletes a task, which takes `operate` besides the import's `manage`.
     if (kind === "import.undo.task" && !scopes.includes("operate"))
@@ -514,6 +529,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           receipt.kind !== "import.settled")
       ) {
         return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
+      }
+      if (
+        (kind === "call.settle" && receipt.kind !== "call.settle") ||
+        (kind === "call.start" &&
+          isCallStartId(id) &&
+          receipt.kind !== "call.start" &&
+          receipt.kind !== "call.settled")
+      ) {
+        return { t: "result", id, ok: false, reason: CALL_NOT_SETTLEABLE };
       }
       if (receipt.status === "refused") {
         const { refusedFor, refusedKind } = receipt;

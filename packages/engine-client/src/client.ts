@@ -197,7 +197,7 @@ export interface EngineClient extends HostClient {
    * no socket takes it now or a command under that id still waits. It is never sent again: when
    * its connection ends before the answer, on a drop, a silence, another engine or the end of the
    * client, it fails with `OutcomeUnknownError`, with the ids it made when only the shell was
-   * lost. Only bringing bots over's start and its settle use it.
+   * lost. Used for import starts and settles, and to avoid starting a call again on reconnect.
    */
   commandOnce(kind: string, payload: Payload, id: string): Promise<Committed>;
   call(kind: string, payload: Payload): Promise<unknown>;
