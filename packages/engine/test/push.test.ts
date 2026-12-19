@@ -396,15 +396,18 @@ describe("the ping", () => {
 
 describe("pushKindOf", () => {
   /** A routine's turn that started at 100 and finished, in a task holding `messages`. */
-  const routineEnd = (messages: Frame[]) => {
+  const routineEnd = (messages: Frame[], routine: Frame = {}, status = "finished") => {
     const turn = { id: "turn", taskId: "task", messageId: "start", startedAt: 100 };
     const start = { id: "start", role: "person", checkInId: "routine", turnId: null, file: null };
     const state = {
       turn: (id: string) => (id === turn.id ? turn : undefined),
       message: (id: string) => (id === start.id ? start : undefined),
       messages: () => [start, ...messages],
+      checkIn: (id: string) => (id === "routine" ? { id, ...routine } : undefined),
+      briefHandoff: () =>
+        routine.purpose === "brief" ? { turnId: turn.id, checkInId: start.checkInId } : undefined,
     } as unknown as StateView;
-    const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
+    const event = { kind: "turn.ended", payload: { turnId: "turn", status } };
     return pushKindOf(event as unknown as StoredEvent, state);
   };
   const file = { id: "file", name: "report.pdf", type: "application/pdf", size: 3 };
@@ -420,6 +423,16 @@ describe("pushKindOf", () => {
     // A file handed before the run started, or words of another turn, are not its own.
     expect(routineEnd([bot({ turnId: null, file, createdAt: 50 })])).toBeUndefined();
     expect(routineEnd([bot({ turnId: "earlier", text: "Done." })])).toBeUndefined();
+  });
+
+  it("#3537: a brief routine reaches the phone only when its delivery includes the phone", () => {
+    const reply = [bot({ turnId: "turn", text: "Monday brief" })];
+    const brief = (phone: boolean) => ({ purpose: "brief", deliver: { chat: true, phone } });
+    expect(routineEnd(reply, brief(true))).toBe("routine");
+    expect(routineEnd(reply, brief(false))).toBeUndefined();
+    // A failed run is its own kind and still says so; a plain routine is as before.
+    expect(routineEnd(reply, brief(false), "failed")).toBe("failed");
+    expect(routineEnd(reply, { deliver: { chat: true, phone: false } })).toBe("routine");
   });
 });
 

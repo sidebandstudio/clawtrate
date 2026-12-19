@@ -19,6 +19,8 @@ export const STEERED = "Steered: ";
 export const BRIEF_TRIED = "I tried to publish a brief.";
 /** The title of the brief a brief routine's run publishes when asked for this morning's brief. */
 export const BRIEF_TITLE = "Garden brief";
+/** The title of the brief a bot writes when the person asks it for one in an ordinary turn. */
+export const ASKED_BRIEF_TITLE = "Your brief";
 /** The overnight row of a brief written from its sources, which cites the first reply it is handed. */
 export const BRIEF_ROW = "The beds were watered overnight, and the shed door was left open.";
 /** What a bot says once it has saved something about the person. */
@@ -60,6 +62,18 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
       },
     ];
   }
+  // "write me a brief": the person asks for a brief in an ordinary turn. The bot starts one with
+  // `start_brief`, which hands the turn its list, then publishes a brief with nothing in it.
+  if (/\bwrite me a brief\b/i.test(text))
+    return [
+      { type: "tool", id: "start-brief", tool: "start_brief", input: {} },
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: ASKED_BRIEF_TITLE, needs_you: [], today: [], overnight: [] },
+      },
+    ];
   // "write this morning's brief": a brief routine's run that publishes its brief and says nothing
   // after, so the brief is the run's reply; "… and wait" keeps the run going after it, until Stop.
   if (/\bwrite this morning's brief\b/i.test(text))

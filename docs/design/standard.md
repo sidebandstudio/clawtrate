@@ -10,7 +10,7 @@ The one list every screen is built and checked against, on the desktop and the i
 4. Decoration runs edge to edge.
 5. No pane is left blank. A pane with nothing to show says what will appear there, centred in the pane.
 6. Inside a card text is left-aligned. A row's value or state sits at its right end on one line; a value that wraps goes under its name, left-aligned. Centred text belongs only to a screen or pane that is centred as a whole.
-7. A bot's name never gives way. In a row the tag shrinks and then drops, and then the time, before the name loses a letter. A task's name is cut at its end only when its row is full; its time stays.
+7. A bot's name never gives way. In a row the tag shrinks and then drops, and then the time, before the name loses a letter. A task's name is cut at its end only when its row is full; its time stays. A name that alone is wider than its place ends in "…" and keeps its whole name in its label and tooltip.
 
 ## Buttons
 

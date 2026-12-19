@@ -50,6 +50,12 @@ export interface Viewer {
   client: EngineClient;
   /** A renderer may disappear before its dialog gets a close event. */
   mac?: { key: string; view: string; leave(): void };
+  /** This viewer's call, from the moment the start goes to the engine. */
+  call?: {
+    key: string;
+    leave(): void;
+    end(id: string, incomplete?: boolean): Promise<void> | undefined;
+  };
   /** Only subscriptions that offered image input on this connection. */
   imageOffers: Map<string, { agent: string; illustration?: true; connectedAt: number | null }>;
   policy: BridgePolicy;
@@ -149,6 +155,7 @@ export function createEngineSession(
     },
     close(key) {
       if (!opened.delete(key)) return;
+      if (viewer.call?.key === key) viewer.call.leave();
       if (viewer.mac?.key === key) viewer.mac.leave();
       client.unfollow(key);
     },
@@ -195,6 +202,7 @@ export function createEngineSession(
     dispose() {
       if (disposed) return;
       disposed = true;
+      viewer.call?.leave();
       viewer.mac?.leave();
       for (const key of opened) client.unfollow(key);
       opened.clear();

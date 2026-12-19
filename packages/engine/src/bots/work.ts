@@ -244,7 +244,7 @@ export function recheckFolder(record: EngineRecord, botsRoot: string, botId: str
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
 export type BotSettings = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions"
+  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
 >;
 
 /**
@@ -265,6 +265,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
     ...(bot.effort === null ? {} : { effort: bot.effort }),
     fast: bot.fast,
     permissions: bot.permissions === "full" ? "full-access" : "ask",
+    ...(bot.rules === null ? {} : { botRules: bot.rules }),
   };
 }
 
@@ -621,6 +622,9 @@ export function botCallers(options: {
         throw new BotError("invalid", "the text is the item's new text, or null to remove it");
       }
       changeItem(options, botId, payloadText(payload, "id"), text, Date.now());
+      // As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it.
+      const id = `bot-file-written:${randomUUID()}`;
+      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};
     }),
   };

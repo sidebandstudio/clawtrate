@@ -24,6 +24,7 @@ import { Menu, type MenuEntry } from "../../Menu.tsx";
 import { CloseSettings, OpenSettings } from "../../settings-close.ts";
 import { useUndoOffer } from "../../undo-shortcut.ts";
 import { AdjustTheme } from "../AdjustTheme.tsx";
+import { ownPicture } from "../scene.ts";
 import {
   askableKey,
   askableOf,
@@ -305,6 +306,12 @@ function ExtendedSwitch({
 }) {
   const extended = host.extended ?? (() => false);
   const on = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, extended, extended);
+  // Adjust frames a picture, so a colors-only theme has nothing for it to adjust.
+  const pictured = () => {
+    const theme = host.source?.();
+    return !theme || ownPicture(theme);
+  };
+  const adjustable = useSyncExternalStore(host.subscribe ?? NO_SUBSCRIBE, pictured, pictured);
   const picks = usePicks(host);
   const [line, setLine] = useState("");
   // Standalone, the switch's own Undo of a layout pick, which Cmd/Ctrl+Z runs too (#3355).
@@ -334,7 +341,7 @@ function ExtendedSwitch({
         {controls ?? (
           <span id="td-extended-help">{on ? "Wallpaper, chat and sidebars" : "Colors only"}</span>
         )}
-        {on && !fresh && (
+        {on && adjustable && !fresh && (
           <button
             type="button"
             className="td-adjust"

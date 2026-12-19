@@ -11,10 +11,14 @@
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 //
-// This file imports only `NOT_ONE_LINE`, from the agents' text, which imports nothing: an app can
-// take the frames and what they carry without Node.
+// This file imports only `NOT_ONE_LINE`, from the agents' text, and the types of a bot's rules, from
+// the agents' rules; neither imports anything: an app can take the frames and what they carry
+// without Node.
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
+import type { BotRules, RuleStatuses } from "@clawtrate/agents/rules";
+
+export type { BotRules, RuleStatus, RuleStatuses } from "@clawtrate/agents/rules";
 
 export type Payload = Record<string, unknown>;
 
@@ -131,8 +135,9 @@ export interface Message {
    */
   heardUpTo?: number;
   /**
-   * On a brief routine's reply that `publish_brief` wrote: its sections, rows, checked sources and
-   * read summary. Absent on every other message. An app from before briefs reads only `text`.
+   * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
+   * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other
+   * message. An app from before briefs reads only `text`.
    */
   brief?: Brief;
 }
@@ -194,11 +199,15 @@ export interface BriefSummary {
 }
 
 /**
- * What a brief routine's run published with `publish_brief`, kept on its reply beside the text (a
+ * What a brief's run published with `publish_brief`, kept on its reply beside the text (a
  * complete markdown brief, which an app that reads no `brief` shows).
  */
 export interface Brief {
-  checkInId: string;
+  /**
+   * The brief routine whose run published it; null for a brief its bot was asked for in an
+   * ordinary turn (`start_brief`), which no routine is behind.
+   */
+  checkInId: string | null;
   title: string;
   sections: Record<BriefSection, BriefItem[]>;
   read: BriefSummary;
@@ -303,6 +312,14 @@ export const settleIdOf = (startId: string): string =>
 const SETTLE_ID = /^import-settle:[0-9a-f]{32}$/;
 export const isSettleId = (id: unknown): id is string =>
   typeof id === "string" && SETTLE_ID.test(id);
+
+/** Only a call start with its own random id can be settled, under its one matching id. */
+export const isCallStartId = (id: unknown): id is string =>
+  typeof id === "string" && /^call-start:[0-9a-f]{32}$/.test(id);
+export const callSettleIdOf = (startId: string): string =>
+  `call-settle:${startId.slice("call-start:".length)}`;
+export const isCallSettleId = (id: unknown): id is string =>
+  typeof id === "string" && /^call-settle:[0-9a-f]{32}$/.test(id);
 
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
@@ -591,6 +608,16 @@ export type TaskLine =
   | {
       kind: "tools-shadowed";
       agent: "claude" | "codex";
+    }
+  /**
+   * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
+   * and the `rule` that refused it, each one line cut to `LINE_BLOCKED_CHARS`. A row in the chat,
+   * never a card and never a question. The sentence is `blockedText`.
+   */
+  | {
+      kind: "blocked";
+      what: string;
+      rule: string;
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -603,6 +630,11 @@ export const LINE_WARNING_CHARS = 300;
 export const WARNING_LINES_A_TURN = 1;
 /** The most characters of a tool server's name a `tool-server-failed` line shows. */
 export const LINE_TOOL_SERVER_CHARS = 100;
+/** The most characters of what was blocked, and of the rule, a `blocked` line shows. */
+export const LINE_BLOCKED_CHARS = 200;
+/** A `blocked` line's sentence. */
+export const blockedText = (what: string, rule: string): string =>
+  `Blocked: ${what} — rule: ${rule}`;
 
 /**
  * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
@@ -957,6 +989,11 @@ export interface WorkItem {
    * Never one of the call's arguments. None on a failed call, or a tool without such a record.
    */
   engineTitle?: string;
+  /**
+   * With `engineTool`: the call found what it was to make already there and made nothing, as
+   * `remember` does for an item the file already holds. Nothing of it is the call's to undo.
+   */
+  existed?: true;
 }
 
 /**
@@ -1246,6 +1283,16 @@ export interface ShellBot {
   permissions: BotPermissions;
   /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
   closedTo?: BotClosedTo;
+  /**
+   * What the engine stops it from doing, as a person set it with `bot.update` (`rules: null`
+   * clears them); there only when set. Its own agent can't change them.
+   */
+  rules?: BotRules;
+  /**
+   * With `rules`: whether its agent's program holds each one now (`RULES_ENFORCED`). A turn of a
+   * bot with a rule `not-enforced` does not run.
+   */
+  ruleStatus?: RuleStatuses;
   /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
   subscription: string;
   /** When it was made, from its `bot.json`: a bot made again under the same id has another. */
@@ -1848,6 +1895,8 @@ export type ServerFrame =
        * offers a brief only after this.
        */
       briefs?: true;
+      /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
+      briefRoutines?: true;
       /** A paired manager can watch this Mac and manage its computer use. */
       macComputer?: true;
       protocol: number;

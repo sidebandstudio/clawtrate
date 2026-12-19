@@ -6,8 +6,11 @@ import { sep } from "node:path";
 import {
   cleanText,
   ProgramNotFoundError,
+  RULES_ENFORCED,
   SignInNeededError,
+  unenforced,
   type AgentAdapter,
+  type BotRules,
   type AgentEvent,
   type AgentSession,
   type MessageEvent,
@@ -50,6 +53,7 @@ import {
   signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
+  type BotAgent,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
 import { withQuotes } from "./quotes.ts";
@@ -110,6 +114,11 @@ export const MODEL_REFUSED_LINE =
 /** How many times a turn resolves its bot while the record keeps changing under it. */
 export const RESOLVE_TRIES = 3;
 
+/** Why a turn did not start: the program of `agent` can't hold the rules `cannot` names. */
+export const rulesNotHeldLine = (agent: string, cannot: readonly string[]): string =>
+  `This bot's rules are not enforced on ${AGENT_NAMES[agent as BotAgent] ?? agent}: ` +
+  `${cannot.join(", ")}. Change its rules or what it runs on.`;
+
 /** Why a turn did not start: its bot's settings kept changing as it was about to. */
 export const SETTINGS_CHANGED_LINE =
   "This bot's settings changed before it could start. Try again.";
@@ -126,7 +135,7 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
   if (row === undefined || task === undefined) return "";
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
-  const { agent, model, effort, fast, permissions, modelSubscription } = row;
+  const { agent, model, effort, fast, permissions, modelSubscription, rules } = row;
   return JSON.stringify([
     agent,
     subscription,
@@ -136,13 +145,14 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
     permissions,
     modelSubscription,
     task.model,
+    rules,
   ]);
 }
 
 /** The settings of a bot as the record has them now, as the engine's resolver answers them. */
 export type BotSettingsNow = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions"
+  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
 >;
 
 /** Whether a resolved setup runs on exactly the settings the record has now. */
@@ -155,7 +165,8 @@ function sameSettings(resolved: BotSetup, now: BotSettingsNow | undefined): bool
     resolved.model === now.model &&
     resolved.effort === now.effort &&
     (resolved.fast ?? false) === (now.fast ?? false) &&
-    resolved.permissions === now.permissions
+    resolved.permissions === now.permissions &&
+    JSON.stringify(resolved.botRules) === JSON.stringify(now.botRules)
   );
 }
 
@@ -173,6 +184,8 @@ export interface BotSetup {
   /** Its turns run in the agent's faster mode only when true. */
   readonly fast?: boolean;
   readonly permissions?: PermissionMode;
+  /** What the engine stops it from doing: its rules, held by its agent's adapter or not run. */
+  readonly botRules?: BotRules;
   /** The bot's own text. */
   readonly instructions: string;
   /** The engine's rules, which follow it. */
@@ -239,6 +252,8 @@ export interface EngineCall {
   readonly itemId: string;
   readonly tool: string;
   readonly title?: string;
+  /** The call found what it was to make already there, and made nothing (`remember`). */
+  readonly existed?: true;
 }
 
 /** What the session's grant is told and keeps of its calls of the engine's tools. */
@@ -561,7 +576,7 @@ interface Running {
    * The calls of the engine's own tools its handler took this turn, by item: the tool, and the
    * record's title once known. The first proof for an item holds; another tool's is not taken.
    */
-  readonly engine: Map<string, { tool: string; title?: string }>;
+  readonly engine: Map<string, { tool: string; title?: string; existed?: true }>;
   /** Each tool call's last report this turn, without its input: a proof that comes after it adds to it. */
   readonly reported: Map<string, Payload>;
   /** Set by the record, never by the program's account of a call. No more work on this turn. */
@@ -621,10 +636,16 @@ function newRunning(id: string, taskId: string): Running {
 export const MAX_ENGINE_CALLS_A_TURN = 256;
 
 /** An item's report's fields that say it is a call of the engine's own tool, and its title. */
-const engineFields = (call: { tool: string; title?: string } | undefined): Payload =>
+const engineFields = (
+  call: { tool: string; title?: string; existed?: true } | undefined,
+): Payload =>
   call === undefined
     ? {}
-    : { engineTool: call.tool, ...(call.title === undefined ? {} : { engineTitle: call.title }) };
+    : {
+        engineTool: call.tool,
+        ...(call.title === undefined ? {} : { engineTitle: call.title }),
+        ...(call.existed === true ? { engineExisted: true } : {}),
+      };
 
 /**
  * Runs each turn with the bot's agent, one open session a task, and commits what the agent reports
@@ -715,8 +736,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (known !== undefined && known.tool !== call.tool) return;
     if (known === undefined && turn.engine.size >= MAX_ENGINE_CALLS_A_TURN) return;
     const title = known?.title ?? call.title;
-    if (known !== undefined && known.title === title) return;
-    const kept = { tool: call.tool, ...(title === undefined ? {} : { title }) };
+    const existed = known?.existed ?? call.existed;
+    if (known !== undefined && known.title === title && known.existed === existed) return;
+    const kept = {
+      tool: call.tool,
+      ...(title === undefined ? {} : { title }),
+      ...(existed === true ? { existed } : {}),
+    };
     turn.engine.set(call.itemId, kept);
     const last = turn.reported.get(call.itemId);
     if (!again || last === undefined) return;
@@ -1201,6 +1227,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...shown,
           ...inputOf(turn, itemId, files ? undefined : event.input),
         });
+        // A call the bot's rules refused is a row in the chat: what, and the rule. Once an item.
+        if (event.blocked !== undefined && status === "failed") {
+          commitAs(turn.taskId, `${turn.prefix}:blocked:${itemId}`, "turn.notice", {
+            taskId: turn.taskId,
+            blocked: event.blocked.what,
+            rule: event.blocked.rule,
+          });
+        }
         if (turn.delegated) handedOff(turn);
         return;
       }
@@ -1304,6 +1338,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.permissions === undefined || ownPermissions
         ? {}
         : { permissionMode: bot.permissions }),
+      ...(bot.botRules === undefined ? {} : { rules: bot.botRules }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(granted?.card === undefined ? {} : { engineToolCard: granted.card }),
@@ -1449,6 +1484,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         kind: "other",
         message: `No agent "${bot.agent}" is set up.`,
       });
+    }
+    // A bot never runs without its rules: one its agent's program can't hold stops the turn.
+    const cannot = bot.botRules ? unenforced(bot.botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
+    if (cannot.length > 0) {
+      return finish(turn, "failed", { kind: "other" }, rulesNotHeldLine(bot.agent, cannot));
     }
     const { canSteer } = adapter.capabilities();
     const subscription = bot.subscription ?? bot.agent;

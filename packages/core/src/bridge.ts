@@ -134,6 +134,7 @@ import {
 import type {
   AgentAskEnd,
   AskableSubscriptions,
+  BotClosedTo,
   AgentInstallEnd,
   AgentSignInStart,
   EngineAgentKind,
@@ -675,7 +676,8 @@ export type BridgeCommand =
   | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
-   * `checkin.create` with its `purpose`, `reads` and `deliver`. Answered as a routine's write.
+   * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
+   * that takes one (`ConnectionState.briefRoutines`). Answered as a routine's write.
    */
   | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
   /**
@@ -1075,6 +1077,8 @@ export type BridgeCommand =
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
+  /** On the engine: which other bots may not message the bot; null opens it to every bot. */
+  | { type: "setBotClosedTo"; botId: string; closedTo: BotClosedTo | null; stamp: GatewayStamp }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
    * read them, onto the model list that refuses it, while the bot still runs on it.
@@ -1626,6 +1630,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotUsesProfile: void;
   setBotFastMode: void;
   setBotPermissions: void;
+  setBotClosedTo: void;
   allowBotModel: void;
   undoModelAllowed: void;
   undoBotName: void;
@@ -2261,6 +2266,13 @@ function count(value: unknown, max: number, what: string): number {
 function botId(value: unknown): string {
   if (typeof value !== "string" || !BOT_ID_PATTERN.test(value)) throw new Error("invalid bot id");
   return value;
+}
+
+/** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
+function closedTo(value: unknown): BotClosedTo | null {
+  if (value === null || value === "all") return value;
+  if (!Array.isArray(value) || value.length > 64) throw new Error("invalid closedTo");
+  return value.map(botId);
 }
 
 /** A home as the engine names one: its product and a hash of its folder. */
@@ -2918,6 +2930,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           botId: botId(input.botId),
           reads: briefReads(input.reads),
           deliver: briefDelivery(input.deliver),
+          ...(input.taskId === undefined ? {} : { taskId: id(input.taskId, "task") }),
         },
         stamp: gatewayStampOf(command.stamp),
       };
@@ -3343,6 +3356,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotPermissions",
         botId: botId(command.botId),
         permissions: command.permissions,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotClosedTo":
+      return {
+        type: "setBotClosedTo",
+        botId: botId(command.botId),
+        closedTo: closedTo(command.closedTo),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoModelAllowed":
@@ -5184,6 +5204,7 @@ class ViewerSession implements BridgeSession {
       case "inputMac":
       case "setBotComputer":
       case "setBotPermissions":
+      case "setBotClosedTo":
       case "setBotUsesProfile":
       case "listMemoryItems":
       case "changeMemoryItem":

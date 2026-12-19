@@ -227,6 +227,48 @@ describe("#3365: the fixture's briefs", () => {
     });
   });
 
+  it("#3558: send a brief routine's runs to the chat it names, only on an engine that takes one", async () => {
+    const state = withBriefs(base(), NOW);
+    expect(state.connection.briefRoutines).toBe(true);
+    const stamp = gatewayStamp(state.connection);
+    const input: NewBriefRoutine = {
+      botId: "otto",
+      name: "Evening brief",
+      text: "Write my evening brief.",
+      schedule: { kind: "cron", expr: "0 18 * * *", tz: null, everyMs: null, at: null, name: null },
+      target: "other",
+      reads: [{ kind: "tasks" }],
+      deliver: { chat: true, phone: true },
+      taskId: ASKING_TASK,
+    };
+    type Made = { status: string; routine: Record<string, unknown> };
+    const view = bridge(state);
+    const named = (await view.apply({ type: "createBriefRoutine", input, stamp })) as Made;
+    expect(named.routine.sharedSessionKey).toBe(ASKING_TASK);
+    expect(named.routine).not.toHaveProperty("taskId");
+    const saved = view.state.routines;
+    expect(await view.apply({ type: "createBriefRoutine", input, stamp })).toEqual({
+      status: "refused",
+      error: "That chat already has a brief routine.",
+    });
+    expect(
+      await view.apply({
+        type: "createBriefRoutine",
+        input: { ...input, target: "isolated" },
+        stamp,
+      }),
+    ).toEqual({
+      status: "refused",
+      error: "A routine that names its chat runs in that chat every time.",
+    });
+    expect(view.state.routines).toBe(saved);
+    const older = { ...state, connection: { ...state.connection, briefRoutines: false } };
+    const made = (await bridge(older).apply({ type: "createBriefRoutine", input, stamp })) as Made;
+    expect(made.status).toBe("saved");
+    expect(made.routine).not.toHaveProperty("sharedSessionKey");
+    expect(made.routine).not.toHaveProperty("taskId");
+  });
+
   it("#3365: refuse both brief routine commands as on an engine from before briefs, and change nothing", async () => {
     const state = base();
     const fixture = bridge(state);
