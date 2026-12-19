@@ -744,9 +744,11 @@ export function Settings({
     background(c.bg),
     tint(c.accent),
   ] satisfies ModifierConfig[];
-  // A page on the rail or the open Duo already sits clear of the bar; its inset would narrow it again.
+  // The bar's Close and Back take the label colour of the app's other bar items, while each Form tints
+  // its own controls with the accent. A page on the rail or the open Duo already sits clear of the
+  // bar; its inset would narrow it again.
   const stackLook = (onRail: boolean) => [
-    tint(c.accent),
+    tint(c.text),
     ...(onRail ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })] : []),
   ];
   const closeButton = (shown: boolean) =>

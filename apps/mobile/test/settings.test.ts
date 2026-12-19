@@ -2784,6 +2784,62 @@ describe("#3453: Settings as a system grouped list", () => {
     act(() => renderer.unmount());
   });
 
+  it("#3453: Settings' Close in the system bar takes the label colour of the app's other bar items in light and dark, and its switches keep the accent", () => {
+    for (const scheme of ["light", "dark"]) {
+      const theme = themeFor(scheme);
+      const send = () => Promise.resolve();
+      const redact = (text: string) => text;
+      const runtime = {
+        send,
+        redact,
+        saves: createSwitchSaves(send, redact),
+      } as unknown as Runtime;
+      let renderer!: ReactTestRenderer;
+      act(() => {
+        renderer = create(
+          createElement(
+            RuntimeContext.Provider,
+            { value: runtime },
+            createElement(
+              ThemeContext.Provider,
+              { value: theme },
+              createElement(Settings, {
+                appearance: {
+                  bubbles: "accent",
+                  chooseBubbles: () => {},
+                  recent: false,
+                  chooseRecent: () => {},
+                },
+                state: initialState,
+                now: 0,
+                visible: true,
+                fullScreen: false,
+                onClose: () => {},
+                onOpenBot: () => {},
+              }),
+            ),
+          ),
+        );
+      });
+      const tinted = (node: ReactTestInstance) => {
+        for (let at: ReactTestInstance | null = node; at; at = at.parent) {
+          const value = modifierOf(at.props, "tint");
+          if (value !== undefined) return value;
+        }
+      };
+      const close = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "settings-close",
+      );
+      const toggle = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "recent-on-home",
+      );
+      expect(tinted(close), scheme).toBe(theme.c.text);
+      expect(tinted(toggle), scheme).toBe(theme.c.accent);
+      expect(theme.c.text).not.toBe(theme.c.accent);
+      act(() => renderer.unmount());
+    }
+  });
+
   it("#3453: each row opens its page under a system title with Close, and the system's Back comes back to Settings", () => {
     const pages = (engine: boolean) => {
       const session = { computer: "Garden Mac", host: "garden.example", name: "", forget: vi.fn() };
