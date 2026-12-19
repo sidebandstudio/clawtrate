@@ -50,12 +50,13 @@
 .conversation:has(> .conversation-wallpaper) .composer-box {
   background: color-mix(in srgb, var(--bg-raised) 98%, transparent);
 }
-.conversation:has(> .conversation-wallpaper[data-contrast="opaque"])
+.conversation:has(> .conversation-wallpaper[data-contrast="opaque"], > .wallpaper-hold[data-solid])
   .msg[data-role="assistant"]
   .bubble {
   background: var(--bg-bubble);
 }
-.conversation:has(> .conversation-wallpaper[data-contrast="opaque"]) .composer-box {
+.conversation:has(> .conversation-wallpaper[data-contrast="opaque"], > .wallpaper-hold[data-solid])
+  .composer-box {
   background: var(--bg-raised);
 }
 .conversation:has(> .conversation-wallpaper)
@@ -81,7 +82,8 @@
   background-color: var(--bg-selected);
 }
 @media (forced-colors: active), (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .conversation-wallpaper {
+  .conversation-wallpaper,
+  .wallpaper-hold {
     display: none;
   }
 }
@@ -102,6 +104,11 @@
 }
 .conversation:has(> .wallpaper-hold:not(:empty)) {
   isolation: isolate;
+}
+/* Keep solid surfaces while either picture needs them. The one coming in has its own check. */
+.conversation:has(> .wallpaper-hold[data-solid]) {
+  --chat-reply: var(--bg-bubble);
+  --chat-box: var(--bg-raised);
 }
 @media (prefers-reduced-motion: no-preference) {
   .wallpaper-hold[data-fading] {

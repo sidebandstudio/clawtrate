@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { appearanceStore, useAppearance } from "./store.ts";
+import type { Mode } from "./colour.ts";
 import type { Theme } from "./themes.ts";
 import { artStrength, ART_CONTRAST, type ArtContrast } from "./art-contrast.ts";
 import { framingOf } from "./layout.ts";
@@ -15,8 +16,14 @@ import { usePlaying } from "./moving-play.ts";
 import { loadWallpaper } from "./wallpaper.ts";
 import { Wallpaper } from "./Wallpaper.tsx";
 import { SceneFrame } from "./SceneFrame.tsx";
-import { hasScene } from "./scene.ts";
-import { createHold, stillMotion, type Hold } from "./wallpaper-hold.ts";
+import { hasScene, wallpaperColours } from "./scene.ts";
+import {
+  createHold,
+  PLAIN_BACKGROUND,
+  stillMotion,
+  type Held,
+  type Hold,
+} from "./wallpaper-hold.ts";
 import "./wallpaper.css";
 
 export function ConversationWallpaper({ sceneAllowed }: { sceneAllowed: boolean }) {
@@ -30,8 +37,8 @@ export function ConversationWallpaper({ sceneAllowed }: { sceneAllowed: boolean 
         ? "scene"
         : null;
   // The picture leaving, held over the chat until the next one is drawn.
-  const holder = useRef<HTMLDivElement>(null);
-  const [hold] = useState(() => createHold(() => holder.current));
+  const [held, show] = useState<Held | null>(null);
+  const [hold] = useState(() => createHold(show));
   useEffect(() => () => hold.dispose(), [hold]);
   // With no picture coming, what is held fades at once.
   useLayoutEffect(() => {
@@ -46,10 +53,59 @@ export function ConversationWallpaper({ sceneAllowed }: { sceneAllowed: boolean 
   }
   return (
     <>
-      {kind === "photo" && <LocalPicture theme={theme} hold={hold} fadeIn={fadeIn} />}
+      {kind === "photo" && (
+        // A different file leaves under its own framing before the next one starts loading.
+        // An edit of the same file keeps its player and position (#3413).
+        <LocalPicture
+          key={theme.wallpaper}
+          holding={held !== null}
+          theme={theme}
+          mode={appearanceStore().shownMode()}
+          hold={hold}
+          fadeIn={fadeIn}
+        />
+      )}
       {kind === "scene" && <Wallpaper hold={hold} fadeIn={fadeIn} />}
-      <div ref={holder} className="wallpaper-hold" aria-hidden="true" onAnimationEnd={hold.ended} />
+      <Leaving held={held} hold={hold} />
     </>
+  );
+}
+
+/** A plain drawing can move here directly. A framed picture keeps its own still crops. */
+function Leaving({ held, hold }: { held: Held | null; hold: Hold }) {
+  const layer = useRef<HTMLDivElement>(null);
+  const still = held?.still;
+  const canvas = still?.kind === "scene" ? still.canvas : null;
+  useLayoutEffect(() => {
+    const target = layer.current;
+    if (!canvas || !target) return;
+    target.append(canvas);
+    return () => {
+      if (canvas.parentElement === target) canvas.remove();
+    };
+  }, [canvas]);
+  const style =
+    still?.kind === "scene"
+      ? { "--scene-tint": still.tint }
+      : still?.kind === "photo"
+        ? { "--picture-strength": still.strength }
+        : undefined;
+  return (
+    <div
+      ref={layer}
+      className="wallpaper-hold"
+      aria-hidden="true"
+      data-kind={still?.kind}
+      data-solid={still?.solid ? "" : undefined}
+      data-fading={held?.fading ? "" : undefined}
+      style={style as CSSProperties}
+      onAnimationEnd={hold.ended}
+    >
+      {still?.kind === "photo" && <img alt="" src={still.url} />}
+      {still?.kind === "frame" && (
+        <SceneFrame picture={still.url} layout={still.layout} still={still} />
+      )}
+    </div>
   );
 }
 
@@ -66,35 +122,39 @@ type Position = { src: string; time: number };
 /** What is on screen: the still frame and its step, and the moving file once its loop's is known. */
 type Shown = { url: string; step: ArtContrast; clip?: Clip };
 
-function LocalPicture({ theme, hold, fadeIn }: { theme: Theme; hold: Hold; fadeIn: boolean }) {
-  // Kept until the next one is ready, so a change that leaves the files as they are, such as a save
-  // in Adjust, never takes the wallpaper down to read it again, and a new file never leaves a gap
-  // (#3413).
-  const [shown, setShownState] = useState<Shown>();
+function LocalPicture({
+  holding,
+  theme,
+  mode,
+  hold,
+  fadeIn,
+}: {
+  holding: boolean;
+  theme: Theme;
+  mode: Mode;
+  hold: Hold;
+  fadeIn: boolean;
+}) {
+  const [shown, setShown] = useState<Shown>();
   const [holder, setHolder] = useState<HTMLDivElement | null>(null);
-  // What is on screen, for the still left behind when it changes or goes.
-  const now = useRef<{ shown?: Shown | undefined; holder: HTMLDivElement | null }>({
-    holder: null,
-  });
-  useLayoutEffect(() => {
-    now.current.holder = holder;
-  }, [holder]);
-  /** The picture on screen, held still over the chat until the next one is drawn. */
+  /** Only leave a still for a file that made it to the screen. */
   const leave = () => {
-    const { shown: was, holder: from } = now.current;
-    if (!was || !from) return;
-    const still = new Image();
-    still.alt = "";
-    still.src = was.url;
-    hold.leave(still, "photo", {
-      "--picture-strength": from.style.getPropertyValue("--picture-strength"),
-    });
-  };
-  const setShown = (next: Shown | undefined) => {
-    if (now.current.shown && now.current.shown.url !== next?.url) leave();
-    now.current.shown = next;
-    setShownState(next);
-    if (!next) hold.arrived();
+    if (!shown || !holder || matchMedia(PLAIN_BACKGROUND).matches) return;
+    const { url, step } = shown;
+    const solid = step === "opaque" || theme.look?.finish === "solid";
+    if (theme.layout) {
+      hold.leave({
+        kind: "frame",
+        url,
+        layout: theme.layout,
+        look: theme.look,
+        ink: wallpaperColours(theme, mode)[0],
+        step,
+        solid,
+      });
+    } else {
+      hold.leave({ kind: "photo", url, strength: artStrength(theme.look, step), solid });
+    }
   };
   // Coming where there was no picture: it fades in once it is shown.
   const arriving = useRef(fadeIn);
@@ -106,7 +166,7 @@ function LocalPicture({ theme, hold, fadeIn }: { theme: Theme; hold: Hold; fadeI
     }
     hold.arrived();
   };
-  // Gone, as for a scene or no picture next: what was on screen is held until the next is drawn.
+  // A file can be reframed without being replaced. Leave the last view of it when it goes.
   const leaving = useRef(leave);
   useLayoutEffect(() => {
     leaving.current = leave;
@@ -140,14 +200,17 @@ function LocalPicture({ theme, hold, fadeIn }: { theme: Theme; hold: Hold; fadeI
           }
         })
         // A missing asset always falls back to the theme's colours.
-        .catch(() => current && setShown(undefined));
+        .catch(() => {
+          if (!current) return;
+          leaving.current();
+          setShown(undefined);
+          hold.arrived();
+        });
     }
     return () => {
       current = false;
     };
-    // `setShown` reads only refs, `hold` and the state setter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [theme]);
+  }, [theme, hold]);
   // A file's address lasts while it is shown or still the theme's.
   const motion = theme.wallpaperMotion;
   useEffect(() => {
@@ -166,7 +229,8 @@ function LocalPicture({ theme, hold, fadeIn }: { theme: Theme; hold: Hold; fadeI
   }, []);
 
   const playing = usePlaying(holder);
-  if (!shown) return null;
+  // Keep the chat's surfaces and spacing while the replacement file is still being read.
+  if (!shown) return holding ? <div className="conversation-wallpaper" aria-hidden="true" /> : null;
   const moving = shown.clip;
   // A video moves with no framing and in Full; the side framings show its still frame.
   const framing = framingOf(theme.layout);
@@ -198,6 +262,7 @@ function LocalPicture({ theme, hold, fadeIn }: { theme: Theme; hold: Hold; fadeI
         <img alt="" src={animated ?? shown.url} onLoad={arrive} />
       )}
       <SceneFrame
+        layout={theme.layout}
         picture={animated ?? shown.url}
         motion={
           video && framing === "full" ? (

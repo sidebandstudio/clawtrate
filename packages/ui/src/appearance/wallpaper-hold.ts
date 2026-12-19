@@ -1,3 +1,6 @@
+import type { ArtContrast } from "./art-contrast.ts";
+import type { Layout, Look } from "./theme-settings.ts";
+
 // While the theme in use changes, the picture leaving the chat is held still over it until the
 // next one is drawn, then fades out over it: the chat is never left with no picture between two.
 // The still is the leaving picture itself, kept in a layer of its own beside the wallpaper, styled
@@ -9,9 +12,28 @@ export const HOLD_BOUND_MS = 1000;
 const FADE_MS = 240;
 const FADE_GIVE_UP_MS = FADE_MS + 200;
 
+/** The chat uses a plain background for any of these system preferences. */
+export const PLAIN_BACKGROUND =
+  "(prefers-contrast: more), (forced-colors: active), (prefers-reduced-transparency: reduce)";
+
+/** Only the still, with the framing and contrast that belonged to it. */
+export type Still = { solid: boolean } & (
+  | { kind: "scene"; canvas: HTMLCanvasElement; tint: string }
+  | { kind: "photo"; url: string; strength: number }
+  | {
+      kind: "frame";
+      url: string;
+      layout: Layout;
+      look: Look | undefined;
+      step: ArtContrast;
+      ink: string;
+    }
+);
+export type Held = { still: Still; fading: boolean };
+
 export type Hold = {
   /** The picture on screen is leaving: hold `still` until the next is drawn (`arrived`). */
-  leave(still: HTMLElement, kind: "scene" | "photo", style: Record<string, string>): void;
+  leave(still: Still): void;
   /** The next picture is drawn, or none is coming: the held picture fades out over it. */
   arrived(): void;
   /** Whether a picture is held or fading. */
@@ -27,47 +49,31 @@ export const stillMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true ||
   globalThis.document?.documentElement.dataset.motion === "reduce";
 
-export function createHold(layer: () => HTMLElement | null): Hold {
+export function createHold(show: (picture: Held | null) => void): Hold {
+  let held: Held | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const wait = (ms: number, then: () => void) => {
+  function put(picture: Held | null) {
     clearTimeout(timer);
-    timer = setTimeout(then, ms);
-  };
-  function empty() {
-    clearTimeout(timer);
-    timer = undefined;
-    const element = layer();
-    if (!element) return;
-    element.replaceChildren();
-    element.removeAttribute("style");
-    delete element.dataset.kind;
-    delete element.dataset.fading;
+    if (held === picture) return;
+    held = picture;
+    show(picture);
   }
+  const empty = () => put(null);
   function fade() {
-    const element = layer();
-    if (!element?.firstChild || stillMotion()) return empty();
-    element.dataset.fading = "";
-    wait(FADE_GIVE_UP_MS, empty);
+    if (!held || held.fading) return;
+    if (stillMotion()) return empty();
+    put({ still: held.still, fading: true });
+    timer = setTimeout(empty, FADE_GIVE_UP_MS);
   }
   return {
-    leave(still, kind, style) {
-      const element = layer();
-      if (!element) return;
-      // At most two pictures: one held picture, and the one coming.
-      empty();
-      element.dataset.kind = kind;
-      for (const [name, value] of Object.entries(style))
-        if (value) element.style.setProperty(name, value);
-      element.append(still);
-      wait(HOLD_BOUND_MS, fade);
+    leave(still) {
+      put({ still, fading: false });
+      timer = setTimeout(fade, HOLD_BOUND_MS);
     },
-    arrived() {
-      const element = layer();
-      if (element && element.dataset.fading === undefined) fade();
-    },
-    holding: () => !!layer()?.firstChild,
+    arrived: fade,
+    holding: () => held !== null,
     ended() {
-      if (layer()?.dataset.fading !== undefined) empty();
+      if (held?.fading) empty();
     },
     dispose: empty,
   };

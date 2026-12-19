@@ -25,7 +25,7 @@ const SCENE = `scene=main&${OTTO_DISK}&panel=closed&access=admin&engine=on&desig
 const gallery = (id: string) => THEMES.find((theme) => theme.id === id)!;
 const saved = (from: string, id: string, name: string, more: Partial<GalleryTheme> = {}) =>
   savedRecord({ ...gallery(from), id, name, saved: true, ...more });
-/** Saved themes: a pictured copy of Ocean, a colours-only one and a framed one. */
+/** Saved themes: a pictured copy of Ocean, a colours-only one and two framings. */
 const SAVED = [
   saved("ocean", "custom-0123456789abcdef", "Harbour copy", {
     scene: "alpine",
@@ -37,6 +37,18 @@ const SAVED = [
     scene: "isle",
     look: DEFAULT_LOOK,
     layout: { ...DEFAULT_LAYOUT, frame: "left" },
+  }),
+  saved("iris", "custom-00112233445566aa", "Wide", {
+    scene: "alpine",
+    look: { ...DEFAULT_LOOK, depth: "quiet" },
+    layout: {
+      ...DEFAULT_LAYOUT,
+      frame: "right",
+      shot: "wide",
+      leftFocus: 24,
+      rightFocus: 71,
+      heightFocus: 58,
+    },
   }),
 ];
 
@@ -58,6 +70,11 @@ async function open(page: Page, theme: string, mode = "dark") {
   await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
   await page.goto(`/?${SCENE}&theme=${mode}`);
   await page.locator(".app").waitFor();
+  await pauseFades(page);
+  await settled(page, pictured);
+}
+
+async function pauseFades(page: Page) {
   // CSS runs on the browser's clock. Under throttle a whole fade can pass between two reads
   // of the same page time. Pause just the wallpaper fades until finishFades advances them.
   await page.addStyleTag({
@@ -65,7 +82,6 @@ async function open(page: Page, theme: string, mode = "dark") {
       animation-play-state: paused !important;
     }`,
   });
-  await settled(page, pictured);
 }
 
 /** What the chat shows in this frame. */
@@ -306,26 +322,237 @@ for (const rate of [1, 6, 30]) {
   });
 }
 
-test("#3586: a photo wallpaper to a scene and back: a picture in every frame", async ({ page }) => {
+async function openPhoto(page: Page) {
   test.slow();
   await open(page, "ocean");
+  await setPhoto(page, "still.webp", "My wallpaper");
+}
+
+async function setPhoto(page: Page, file: string, name: string) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   const picker = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Attach image" }).click();
-  await (await picker).setFiles("visual/assets/moving/still.webp");
+  await (await picker).setFiles("visual/assets/moving/" + file);
   await page.getByRole("button", { name: "Set wallpaper locally" }).click({ timeout: 60_000 });
-  await expect(page.getByText("Saved My wallpaper on this device. No image was sent.")).toBeVisible(
-    { timeout: 60_000 },
-  );
+  await expect(page.getByText(`Saved ${name} on this device. No image was sent.`)).toBeVisible({
+    timeout: 60_000,
+  });
   await escapeSettings(page);
   await expect(page.locator(".conversation > .conversation-wallpaper")).toBeAttached({
     timeout: 60_000,
   });
   await settled(page, true);
+}
+
+test("#3586: a photo wallpaper to a scene and back: a picture in every frame", async ({ page }) => {
+  await openPhoto(page);
   pictured(await frames(page, () => pick(page, "Ocean")));
   pictured(await frames(page, () => pick(page, "My wallpaper")));
+});
+
+/** Inspect the first frame of a fade, before the outgoing picture is taken away. */
+async function startFade(page: Page, name: string) {
+  await pick(page, name);
+  await atFade(page);
+}
+
+async function atFade(page: Page) {
+  for (let step = 0; step < 200; step++) {
+    await page.clock.runFor(16);
+    if ((await look(page)).fadeAnimation) return;
+    await settle(page);
+  }
+  throw new Error("The picture didn't start fading.");
+}
+
+for (const [name, value] of [
+  ["forced-colors", "active"],
+  ["prefers-contrast", "more"],
+  ["prefers-reduced-transparency", "reduce"],
+] as const) {
+  test(`#3586: ${name} keeps a hidden photo out of the chat when it changes themes`, async ({
+    page,
+  }) => {
+    await openPhoto(page);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name, value }] });
+    await expect(page.locator(".conversation > .conversation-wallpaper")).toBeHidden();
+    await pick(page, "Plain");
+    await expect(page.locator(".conversation > .wallpaper-hold")).toBeHidden();
+  });
+}
+
+async function makeOpaque(page: Page, name: string) {
+  // A saved contrast step can be stricter than the still alone needs.
+  await page.evaluate((name) => {
+    for (const key of ["clawtrate.saved-themes", "clawtrate.theme-settings"]) {
+      const themes = JSON.parse(localStorage.getItem(key)!);
+      for (const theme of themes) {
+        if (!theme.wallpaper || theme.name !== name) continue;
+        theme.wallpaperContrast = "opaque";
+        if (theme.layout)
+          theme.layout = { ...theme.layout, frame: "left", shot: "wide", heightFocus: 61 };
+      }
+      localStorage.setItem(key, JSON.stringify(themes));
+    }
+  }, name);
+  await page.reload();
+  await pauseFades(page);
+  await expect(page.locator(".conversation > .conversation-wallpaper")).toHaveAttribute(
+    "data-contrast",
+    "opaque",
+  );
+  await settled(page, true);
+}
+const opacity = (page: Page) =>
+  page.evaluate(() => {
+    // Let the theme colours settle without finishing the wallpaper animation.
+    for (const animation of document.getAnimations())
+      if (animation instanceof CSSTransition) animation.finish();
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    return ['.msg[data-role="assistant"] .bubble', ".composer-box"].map((selector) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = getComputedStyle(
+        document.querySelector(".conversation " + selector)!,
+      ).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data[3]!;
+    });
+  });
+
+for (const name of ["Ocean", "Plain"])
+  test(`#3586: a photo that needs solid text surfaces keeps them over ${name} until it is gone`, async ({
+    page,
+  }) => {
+    await openPhoto(page);
+    await makeOpaque(page, "My wallpaper");
+    expect(await opacity(page)).toEqual([255, 255]);
+    await startFade(page, name);
+    expect(await opacity(page)).toEqual([255, 255]);
+    await finishFades(page);
+    await settled(page, name !== "Plain");
+    if (name === "Ocean") expect((await opacity(page)).every((value) => value < 255)).toBe(true);
+  });
+
+/** The still crops and wash as the browser paints them. No light or weather. */
+const composition = (page: Page, layer: string) =>
+  page.locator(".conversation > " + layer).evaluate((element) =>
+    [
+      ...element.querySelectorAll(
+        ".scene-horizon, .scene-periphery, .scene-portrait, .scene-ground, .scene-middle",
+      ),
+    ]
+      .filter((part) => part.checkVisibility())
+      .map((part) => {
+        const css = getComputedStyle(part);
+        const { x, y, width, height } = part.getBoundingClientRect();
+        return [
+          part.className,
+          x,
+          y,
+          width,
+          height,
+          css.backgroundSize,
+          css.backgroundPosition,
+          css.opacity,
+          css.maskImage,
+          css.backgroundImage.startsWith("url("),
+        ];
+      }),
+  );
+
+for (const width of [390, 1440])
+  for (const kind of ["scene", "photo"]) {
+    test(`#3586: a framed ${kind} at ${width} keeps its crops as it leaves`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      if (kind === "scene") await open(page, "custom-00112233445566ff");
+      else await openPhoto(page);
+      const before = await composition(
+        page,
+        kind === "scene" ? ".chat-landscape" : ".conversation-wallpaper",
+      );
+      expect(before.length).toBeGreaterThan(0);
+      await startFade(page, "Ocean");
+      expect(await composition(page, ".wallpaper-hold")).toEqual(before);
+      expect((await look(page)).leavingMoves).toBe(0);
+      await finishFades(page);
+      await settled(page, true);
+      await expect(page.locator(".conversation > .wallpaper-hold")).toBeEmpty();
+    });
+  }
+
+test("#3586: while another photo loads, the first keeps its framing and solid surfaces", async ({
+  page,
+}) => {
+  await openPhoto(page);
+  await setPhoto(page, "still.gif", "My wallpaper 2");
+  await makeOpaque(page, "My wallpaper 2");
+  const before = await composition(page, ".conversation-wallpaper");
+  expect(before.length).toBeGreaterThan(0);
+  // Keep the new file waiting at decode long enough to see what the old one shows.
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window);
+    const gate = new Promise<void>((resolve) =>
+      window.addEventListener("read-photo", () => resolve(), { once: true }),
+    );
+    window.createImageBitmap = new Proxy(decode, {
+      async apply(target, receiver, args) {
+        await gate;
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+  });
+  await pick(page, "My wallpaper");
+  await page.clock.runFor(48);
+  await settle(page);
+  const leaving = (await look(page)).held ? ".wallpaper-hold" : ".conversation-wallpaper";
+  expect(await composition(page, leaving)).toEqual(before);
+  expect(await opacity(page)).toEqual([255, 255]);
+  await page.evaluate(() => window.dispatchEvent(new Event("read-photo")));
+  await atFade(page);
+  expect(await composition(page, ".wallpaper-hold")).toEqual(before);
+  expect(await opacity(page)).toEqual([255, 255]);
+  await finishFades(page);
+  await settled(page, true);
+  expect((await opacity(page)).every((value) => value < 255)).toBe(true);
+});
+
+test("#3586: interrupting a framed fade midway keeps only the last outgoing crops", async ({
+  page,
+}) => {
+  await open(page, "custom-00112233445566ff");
+  const first = await composition(page, ".chat-landscape");
+  await startFade(page, "Wide");
+  expect(await composition(page, ".wallpaper-hold")).toEqual(first);
+  const second = await composition(page, ".chat-landscape");
+  expect(second.length).toBeGreaterThan(0);
+  expect(second).not.toEqual(first);
+  const opacity = await page.locator(".conversation > .wallpaper-hold").evaluate((layer) => {
+    const fade = layer.getAnimations()[0]!;
+    fade.currentTime = Number(fade.effect!.getTiming().duration) / 2;
+    return Number(getComputedStyle(layer).opacity);
+  });
+  expect(opacity).toBeGreaterThan(0);
+  expect(opacity).toBeLessThan(1);
+  await startFade(page, "Ocean");
+  expect(await composition(page, ".wallpaper-hold")).toEqual(second);
+  expect(await look(page)).toMatchObject({ pictures: 2, palette: "ocean", leavingMoves: 0 });
+  await finishFades(page);
+  await settled(page, true);
+  await expect(page.locator(".conversation > .wallpaper-hold")).toBeEmpty();
+});
+
+test("#3586: requesting more contrast during the fade hides the leaving photo immediately", async ({
+  page,
+}) => {
+  await openPhoto(page);
+  await startFade(page, "Ocean");
+  const hold = page.locator(".conversation > .wallpaper-hold");
+  await expect(hold).toBeVisible();
+  await page.emulateMedia({ contrast: "more" });
+  await expect(hold).toBeHidden();
 });
 
 test.describe("under reduced motion", () => {
@@ -333,6 +560,7 @@ test.describe("under reduced motion", () => {
   for (const [from, to] of [
     ["ocean", "Lagoon"],
     ["ocean", "Framed"],
+    ["custom-00112233445566ff", "Wide"],
   ] as const)
     test(`#3586: from ${from} to ${to} it swaps straight, with no fade and no frame without a picture`, async ({
       page,

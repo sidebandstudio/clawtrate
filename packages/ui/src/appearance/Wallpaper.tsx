@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { appearanceStore, useAppearance } from "./store.ts";
-import { renderWallpaper } from "./scene.ts";
+import { renderWallpaper, wallpaperColours, type Picture } from "./scene.ts";
 import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
-import { framingOf } from "./layout.ts";
-import { stillMotion, type Hold } from "./wallpaper-hold.ts";
+import { PLAIN_BACKGROUND, stillMotion, type Hold } from "./wallpaper-hold.ts";
 import type { Mode } from "./colour.ts";
 import type { Theme } from "./themes.ts";
 
@@ -24,7 +23,12 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
     drawn?.theme === theme && drawn.mode === mode ? drawn.canvas : undefined,
   );
   // With a layout the picture shows only through the frame: it is drawn once its picture is in.
-  const framed = framingOf(theme.layout) !== null;
+  const framed = !!theme.layout;
+  // Cleanup needs the picture actually shown, even when the next drawing isn't encoded yet.
+  const shownFrame = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    shownFrame.current = picture;
+  }, [picture]);
   const arriving = useRef(fadeIn);
   const arrive = () => {
     const layer = ref.current;
@@ -44,11 +48,10 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
     const at = ref.current;
     if (!at) return;
     const layer: HTMLDivElement = at;
-    const plain = matchMedia(
-      "(prefers-contrast: more), (forced-colors: active), (prefers-reduced-transparency: reduce)",
-    );
+    const plain = matchMedia(PLAIN_BACKGROUND);
     let active = true;
     let visible = false;
+    let rendered: Picture | undefined;
     let frame = 0;
     // The framed scene belongs to React; only the drawing itself comes and goes.
     const shown = () => layer.querySelector<HTMLCanvasElement>(":scope > canvas");
@@ -78,6 +81,7 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
         hold.arrived();
         return;
       }
+      rendered = picture;
       layer.toggleAttribute("data-solid", picture.solid);
       layer.dataset.contrast = picture.step;
       layer.style.setProperty("--scene-tint", picture.tint * 100 + "%");
@@ -105,11 +109,22 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
       plain.removeEventListener("change", show);
       // The picture on screen stays, held still, until the next one is drawn.
       const canvas = shown();
-      if (canvas && visible)
-        hold.leave(canvas, "scene", {
-          "--scene-tint": layer.style.getPropertyValue("--scene-tint"),
+      clear();
+      if (!canvas || !visible || plain.matches || !rendered) return;
+      const { solid, step, tint } = rendered;
+      if (!theme.layout) {
+        hold.leave({ kind: "scene", canvas, tint: tint * 100 + "%", solid });
+      } else if (shownFrame.current) {
+        hold.leave({
+          kind: "frame",
+          url: shownFrame.current,
+          layout: theme.layout,
+          look: theme.look,
+          ink: wallpaperColours(theme, mode)[0],
+          step,
+          solid,
         });
-      else clear();
+      }
     };
     // `framed` follows `theme`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -123,7 +138,7 @@ export function Wallpaper({ hold, fadeIn }: { hold: Hold; fadeIn: boolean }) {
         if (event.target === event.currentTarget) delete event.currentTarget.dataset.arriving;
       }}
     >
-      <SceneFrame picture={picture} />
+      <SceneFrame picture={picture} layout={theme.layout} />
     </div>
   );
 }
