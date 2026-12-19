@@ -4,7 +4,15 @@
 // Duo, keeps its own header.
 
 import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
-import { createContext, useContext, useLayoutEffect, useRef } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 export type NavBarScreenValue = {
   setOptions: (options: NativeStackNavigationOptions) => void;
@@ -33,11 +41,14 @@ export function useNavBar(): boolean {
 
 export function NavBar({
   title,
+  titleView,
   large = false,
   items = [],
   inner,
 }: {
   title: string;
+  /** Drawn in the title's place; `title` still names the page for the system's Back above it. */
+  titleView?: ReactNode;
   large?: boolean;
   items?: NavBarItem[];
   /** A page open inside the screen: Back says where it goes and closes that page. */
@@ -47,6 +58,10 @@ export function NavBar({
   const latest = useRef({ items, inner });
   latest.current = { items, inner };
   const back = inner?.back;
+  // The bar draws the title view once; the page's later draws reach it through this store.
+  const [view] = useState(viewStore);
+  useLayoutEffect(() => view.set(titleView));
+  const titled = titleView !== undefined;
   // A press reads the page as it is now, not as it was when the bar was drawn.
   const press = (id: string) => () =>
     latest.current.items
@@ -60,6 +75,7 @@ export function NavBar({
     const shown = latest.current.items;
     screen.setOptions({
       title,
+      headerTitle: titled ? () => <TitleView store={view} /> : title,
       headerLargeTitleEnabled: large,
       // A large title makes the bar see-through by default, and the page would start under it.
       headerTransparent: false,
@@ -94,7 +110,7 @@ export function NavBar({
               },
         ),
     });
-  }, [screen, title, large, back, words]);
+  }, [screen, title, titled, view, large, back, words]);
   const held = back !== undefined;
   useLayoutEffect(() => {
     if (!screen || !held) return;
@@ -102,6 +118,27 @@ export function NavBar({
     return () => screen.holdBack(null);
   }, [screen, held]);
   return null;
+}
+
+function viewStore() {
+  let node: ReactNode = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => node,
+    set: (next: ReactNode) => {
+      if (next === node) return;
+      node = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
+function TitleView({ store }: { store: ReturnType<typeof viewStore> }) {
+  return useSyncExternalStore(store.subscribe, store.get);
 }
 
 const icon = (symbol: string) => ({ type: "sfSymbol" as const, name: symbol as never });

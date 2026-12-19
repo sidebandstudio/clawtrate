@@ -110,7 +110,8 @@ import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { Composer, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
 import { useReduceMotion } from "../components/motion.ts";
-import { ChatHeader } from "../components/ChatHeader.tsx";
+import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
 import {
   chatReadingTop,
@@ -2137,7 +2138,8 @@ export function Chat({
 
   const listed = state.tasksByBot[bot.id] ?? [];
   const taskCount = onTasks && !obscured ? otherTaskCount(bot.id, listed, task.key) : null;
-  const vertical = useVerticalBar(!covered);
+  const navBar = useNavBar();
+  const vertical = useVerticalBar(!covered && !navBar);
   useEffect(() => {
     if (!focusMore) return;
     const frame = requestAnimationFrame(() => setFocusMore(false));
@@ -2205,6 +2207,7 @@ export function Chat({
   );
   const frame = (
     <ScreenFrame
+      top={!navBar}
       rail={vertical}
       pane={sidebar && !sidebar.hidden ? "detail" : undefined}
       pointerEvents={showingInfo ? "none" : "auto"}
@@ -2240,51 +2243,55 @@ export function Chat({
         >
           {!obscured && statusStrip(tightChat)}
         </ScrollView>
-        <View
-          testID={compactHeader ? "chat-header-compact" : "chat-header-overlay"}
-          pointerEvents="box-none"
-          onLayout={
-            compactHeader
-              ? undefined
-              : ({ nativeEvent }) => setHeaderHeight(nativeEvent.layout.height)
-          }
-          style={
-            compactHeader
-              ? undefined
-              : {
-                  position: "absolute",
-                  top: noticeHeight,
-                  left: 0,
-                  right: 0,
-                  zIndex: 1,
-                }
-          }
-        >
-          {!compactHeader && <ChatBackdrop />}
-          <ChatHeader
-            bot={bot}
-            pose={faceState}
-            reply={reply}
-            ending={faceEnding}
-            current={fresh.current && ready}
-            visible={!obscured}
-            vertical={vertical}
-            duo={duo}
-            compact={compactHeader}
-            back={back}
-            backMenu={backMenu}
-            onBack={onBack}
-            onProfile={canShowInfo ? onProfile : undefined}
-            more={{
-              menu,
-              buttonLabel: moreLabel,
-              focus: focusMore && !obscured,
-              onChoose: ({ nativeEvent }) => chooseMore(nativeEvent),
-            }}
-            sidebar={sidebar}
-            task={task.isMain ? undefined : task.title}
-          />
-        </View>
+        {/* Under the bar a main conversation with messages has nothing left of its header. */}
+        {!(navBar && compactHeader && task.isMain) && (
+          <View
+            testID={compactHeader ? "chat-header-compact" : "chat-header-overlay"}
+            pointerEvents="box-none"
+            onLayout={
+              compactHeader
+                ? undefined
+                : ({ nativeEvent }) => setHeaderHeight(nativeEvent.layout.height)
+            }
+            style={
+              compactHeader
+                ? undefined
+                : {
+                    position: "absolute",
+                    top: noticeHeight,
+                    left: 0,
+                    right: 0,
+                    zIndex: 1,
+                  }
+            }
+          >
+            {!compactHeader && <ChatBackdrop />}
+            <ChatHeader
+              bot={bot}
+              pose={faceState}
+              reply={reply}
+              ending={faceEnding}
+              current={fresh.current && ready}
+              visible={!obscured}
+              vertical={vertical}
+              inBar={navBar}
+              duo={duo}
+              compact={compactHeader}
+              back={back}
+              backMenu={backMenu}
+              onBack={onBack}
+              onProfile={canShowInfo ? onProfile : undefined}
+              more={{
+                menu,
+                buttonLabel: moreLabel,
+                focus: focusMore && !obscured,
+                onChoose: ({ nativeEvent }) => chooseMore(nativeEvent),
+              }}
+              sidebar={sidebar}
+              task={task.isMain ? undefined : task.title}
+            />
+          </View>
+        )}
         <KeyboardAwareLegendList
           ref={scroller}
           testID="transcript"
@@ -2657,6 +2664,41 @@ export function Chat({
 
   return (
     <View style={{ flex: 1 }}>
+      {navBar && !showingInfo && (
+        <NavBar
+          title={redact(task.isMain ? bot.name : task.title)}
+          titleView={
+            <TitlePill
+              bot={bot}
+              pose={faceState}
+              reply={reply}
+              ending={faceEnding}
+              current={fresh.current && ready}
+              visible={!obscured}
+              compact
+              onProfile={canShowInfo ? onProfile : undefined}
+            />
+          }
+          items={
+            menu.rows.length > 0
+              ? [
+                  {
+                    id: "chat-more",
+                    label: moreLabel,
+                    symbol: "ellipsis",
+                    // A row of an earlier offer is not this one's: its press finds nothing.
+                    menu: menu.rows.map((row) => ({
+                      id: `${menu.offer}:${row.id}`,
+                      label: row.title,
+                      symbol: row.symbol,
+                      onPress: () => chooseMore({ offer: menu.offer, id: row.id }),
+                    })),
+                  },
+                ]
+              : []
+          }
+        />
+      )}
       {vertical && !showingInfo && (
         <VerticalBar
           focusItem={focusMore ? "chat-more" : undefined}
