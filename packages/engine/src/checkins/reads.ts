@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
+import { MAX_MESSAGE_COMMAND_ID_CHARS } from "../wire/frames.ts";
 import {
   REMOVED_KEEP_MS,
   toCheckIn,
@@ -103,6 +104,21 @@ function withTurns<T extends CheckInRun>(
 }
 
 export const CHECKIN_READERS: Record<string, Reader> = {
+  /** The routine made by this create alone. Missing or refused commands prove nothing. */
+  "checkin.created"(db, payload) {
+    const commandId = text(payload, "commandId");
+    if (!commandId || commandId.length > MAX_MESSAGE_COMMAND_ID_CHARS)
+      return { refused: "Bad read." };
+    const row = db
+      .prepare(
+        "SELECT made_json FROM receipts WHERE command_id = ? AND kind = 'checkin.create' AND status = 'accepted'",
+      )
+      .get(commandId);
+    if (!row) return { value: null };
+    const [id] = JSON.parse(String(row.made_json)) as string[];
+    return { value: id ?? null };
+  },
+
   /**
    * A page of the check-ins, or of one bot's, oldest first, each with its text cut to a preview;
    * `next` is the cursor of the page after, or null.

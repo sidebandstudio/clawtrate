@@ -1945,6 +1945,8 @@ export type ServerFrame =
        * once with Undo. An engine without it deletes for good, and an app confirms first.
        */
       routineRestore?: true;
+      /** Create receipts can be read and updates and removals honour ifChange. */
+      routineGuards?: true;
       /**
        * It keeps calls: `call.start`, `call.end`, `call.heard` and `call.feedback`, and `call` on
        * `message.send`. An app offers a call only after this welcome.

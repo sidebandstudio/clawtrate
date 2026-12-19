@@ -103,6 +103,8 @@ export type RoutineSchedule = {
 };
 
 export type Routine = {
+  /** Last change recorded by the engine, for Undo. */
+  change?: string;
   id: string;
   botId: string;
   name: string;
@@ -650,9 +652,8 @@ export type RoutineRevision = RoutineFields & { updatedAt: number | null };
 /** How a write ended. Only `saved` says the gateway shows the change. */
 export type RoutineWrite =
   /**
-   * `change`, from a pause or resume on an engine that marks a routine's changes (its welcome's
-   * `routineRestore`): the id of this change, which its Undo names (`setRoutineEnabled.ifChange`),
-   * or null when it changed nothing. Absent elsewhere: a gateway, or an engine from before.
+   * The change this write made, as its Undo must name it, or null if it changed nothing.
+   * Absent on a gateway or an engine without the corresponding guard.
    */
   | { status: "saved"; routine: Routine; change?: string | null }
   /**
