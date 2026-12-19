@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   FRAME_MS,
+  inspectInstallation,
   macTime,
   type ComputerHost,
   type ComputerPreview,
@@ -179,6 +180,17 @@ export function computerView(
       if (!local(taskId)) return { refused: "This task isn't on this Mac." };
       const current = session;
       if (!current || stoppedTurns.has(taskId)) return ended;
+      // Starting a view must never wake a missing app or retire a waiting Allow card.
+      // An active host already checks each frame itself.
+      if (host.installation && !activity?.active()) {
+        const status = await inspectInstallation(host.installation, socket);
+        if (socket.aborted || !local(taskId)) return refused;
+        if (session !== current || stoppedTurns.has(taskId)) return ended;
+        if (status !== "ready") {
+          if (status !== "locked" && status !== "display") return ended;
+          return { value: { status, control: false, working: false } };
+        }
+      }
       const { live, displaced } = current;
       activity?.watch(socket, caller?.deviceName, IDLE_MS, () => {
         // Watching can precede the bot's first computer call. Stop covers the turn on view too.

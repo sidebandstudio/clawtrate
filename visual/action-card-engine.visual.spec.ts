@@ -239,6 +239,80 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
+    test("#3348: the first Mac Allow discloses where the app will be installed", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      held.requests = [
+        {
+          id: "install",
+          taskId: TASK,
+          turnId: "turn-1",
+          kind: "approval",
+          status: "open",
+          createdAt: AT,
+          prompt: "Otto wants to use this Mac",
+          answer: null,
+          action: { kind: "access", computer: "consent", installClawtrate: true },
+          options: [
+            { id: "allow_once", label: "Allow for this task" },
+            { id: "always_allow", label: "Always allow" },
+          ],
+        },
+      ];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+      });
+      const card = transcript(page).getByTestId("approval-card");
+      const info = card.getByRole("button", { name: "About installing Clawtrate" });
+      for (const mac of ["this Mac", "Studio Mac"]) {
+        const where = mac === "this Mac" ? "local" : "paired";
+        if (where === "paired") await pairedMac(page);
+        await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
+        await expect(card.getByRole("note")).toHaveCount(0);
+        await picture(card, `mac-${where}-install-dark-${size.name}.png`);
+        await info.click();
+        await expect(card.getByRole("note")).toHaveText(
+          `Allowing access also installs Clawtrate on ${mac}. It runs without opening a window.`,
+        );
+        await picture(card, `mac-${where}-install-info-dark-${size.name}.png`);
+        await page.keyboard.press("Escape");
+        await expect(card.getByRole("note")).toHaveCount(0);
+      }
+      await pairedMac(page, "read");
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await pairedMac(page, "manager", "A".repeat(100));
+      await info.click();
+      await expect(card.getByRole("note")).toContainText("A".repeat(100));
+      expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await page.keyboard.press("Escape");
+      await pairedMac(page);
+      await card.getByRole("button", { name: "Allow for this task" }).click();
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+              .filter((c) => c.type === "resolveApproval")
+              .at(-1),
+          ),
+        )
+        .toMatchObject({
+          approvalId: "turn-1:install",
+          decision: "allow-once",
+          installClawtrate: true,
+        });
+      await expect(card).toHaveCount(0);
+    });
+
     test("F-721 the Mac asks once in the chat and offers the missing permission", async ({
       page,
     }) => {

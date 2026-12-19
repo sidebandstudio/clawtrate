@@ -6,10 +6,16 @@ import type { DirectRequest } from "../bots/work.ts";
 import { input, actionOf } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
-import type { ComputerAction, ComputerHost, ComputerResult } from "../computer.ts";
+import {
+  inspectInstallation,
+  type ComputerAction,
+  type ComputerHost,
+  type ComputerResult,
+} from "../computer.ts";
 import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
 
 const stopped = "Computer use stopped.";
+const noHost = "Computer use is unavailable on this Mac.";
 const unavailable = "This Mac couldn't carry out that action.";
 
 /** The session guide and the tool listing must give the same fallback rule. */
@@ -65,12 +71,18 @@ function openCard(
   };
 }
 
-async function ask(context: ToolContext, turnId: string, name: string, signal: AbortSignal) {
+async function ask(
+  context: ToolContext,
+  turnId: string,
+  name: string,
+  signal: AbortSignal,
+  install: boolean,
+) {
   const request = {
     turnId,
     requestId: `computer-${randomUUID()}`,
     kind: "approval",
-    action: { kind: "access", computer: "consent" },
+    action: { kind: "access", computer: "consent", ...(install && { installClawtrate: true }) },
     prompt: `${name} wants to use this Mac`,
     options: [
       { id: "allow_once", label: "Allow for this task" },
@@ -84,13 +96,51 @@ async function ask(context: ToolContext, turnId: string, name: string, signal: A
   if (signal.aborted || !answer) return false;
   if (!("optionId" in answer) || !["allow_once", "always_allow"].includes(answer.optionId))
     return false;
+  return answer.optionId;
+}
+
+function grant(context: ToolContext, optionId: string) {
   return (
     context.commit("computer.permission", {
       botId: context.botId,
       on: true,
-      ...(answer.optionId === "allow_once" && { taskId: context.taskId }),
+      ...(optionId === "allow_once" && { taskId: context.taskId }),
     }).events.length > 0
   );
+}
+
+async function inspect(
+  installation: NonNullable<ComputerHost["installation"]>,
+  signal: AbortSignal,
+  stop: AbortController,
+) {
+  const status = await inspectInstallation(installation, signal);
+  if (signal.aborted) return refuse(stopped);
+  if (status === "ready" || status === "missing") return status;
+  stop.abort();
+  if (status === "locked") return refuse("This Mac is locked.");
+  if (status === "display") return refuse("This Mac has no available display.");
+  return refuse(noHost);
+}
+
+async function installIfMissing(
+  installation: NonNullable<ComputerHost["installation"]>,
+  signal: AbortSignal,
+  stop: AbortController,
+) {
+  // The Mac may have locked or acquired the app while the card was open.
+  if ((await inspect(installation, signal, stop)) === "ready") return;
+  try {
+    await installation.install(signal);
+  } catch {
+    if (signal.aborted) return refuse(stopped);
+    stop.abort();
+    return refuse(noHost);
+  }
+  if ((await inspect(installation, signal, stop)) !== "ready") {
+    stop.abort();
+    return refuse(noHost);
+  }
 }
 
 type Permission = "accessibility" | "recording";
@@ -105,6 +155,7 @@ export function computerTool(host: ComputerHost | null) {
         turnId: string;
         stop: AbortController;
         busy: boolean;
+        inspected?: true;
         needsPicture: "control" | "setup" | undefined;
         stopReason?: string;
       }
@@ -189,7 +240,7 @@ export function computerTool(host: ComputerHost | null) {
       if (!turn || turn.stopRequested || context.signal.aborted) return refuse(stopped);
       const bot = record.view((state) => state.bot(botId));
       if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
-      if (!host) return refuse("Computer use is unavailable on this Mac.");
+      if (!host) return refuse(noHost);
       if (view.stopped(taskId, turn.id)) return refuse(stopped);
       if (!owner) {
         const stop = new AbortController();
@@ -215,8 +266,13 @@ export function computerTool(host: ComputerHost | null) {
         const allowed = () => record.view((state) => state.canUseMac(botId, taskId));
         let missing: Permission | undefined;
         let result: ComputerResult = { status: "ready" };
-        if (!allowed()) {
-          const state = await host.perform({ action: "check" }, signal);
+        const installation = !run.inspected ? host.installation : undefined;
+        const missingApp =
+          installation && (await inspect(installation, signal, run.stop)) === "missing";
+        if (missingApp || !allowed()) {
+          const state = installation
+            ? { status: "ready" as const }
+            : await host.perform({ action: "check" }, signal);
           if (signal.aborted) return refuse(stopped);
           if (
             state.status === "locked" ||
@@ -226,7 +282,16 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return resultOf(state);
           }
-          if (!(await ask(context, turn.id, bot.name, signal)) || signal.aborted) {
+          const answer = await ask(context, turn.id, bot.name, signal, !!missingApp);
+          if (!answer || signal.aborted) {
+            run.stop.abort();
+            return refuse(stopped);
+          }
+          if (missingApp) {
+            await installIfMissing(installation, signal, run.stop);
+            run.needsPicture = "setup";
+          }
+          if (signal.aborted || !grant(context, answer)) {
             run.stop.abort();
             return refuse(stopped);
           }
@@ -239,6 +304,7 @@ export function computerTool(host: ComputerHost | null) {
             result = await host.perform({ action: "check" }, signal);
           }
         }
+        run.inspected = true;
         if (activity && !signal.aborted && allowed()) {
           view.start();
           activity.bot(bot.name);

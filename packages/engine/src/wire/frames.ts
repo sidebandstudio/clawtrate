@@ -1016,6 +1016,8 @@ export interface WorkItem {
  */
 export interface RequestAction {
   computer?: "consent" | "accessibility" | "recording";
+  /** Only this consent card also asks to install the app on the engine's Mac. */
+  installClawtrate?: true;
   kind: "command" | "file_change" | "tool" | "access";
   command?: string;
   paths?: string[];

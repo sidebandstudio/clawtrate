@@ -31,6 +31,7 @@ import {
 } from "./parts.tsx";
 import { settlingRaw } from "./raw.ts";
 import { availableMac, engineMachine } from "../format.ts";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -235,6 +236,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const mac = availableMac(env.connection);
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
     const consent = card.action.computer === "consent";
+    const install = consent && card.action.installClawtrate === true && mac !== undefined;
     if (card.status !== "pending") {
       if (card.action.computer !== "consent") return null;
       return (
@@ -272,13 +274,19 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
               ? card.plugin?.title?.replace(/this Mac$/, () => remote)
               : card.plugin?.title}
           </h2>
+          {install && <InfoTip id={`${domId}-install`} about="installing Clawtrate" />}
         </header>
+        {install && (
+          <InfoCard id={`${domId}-install`}>
+            Allowing access also installs Clawtrate on {mac}. It runs without opening a window.
+          </InfoCard>
+        )}
         {remote && !consent && (
           <p className="request-summary mac-away">
             Use Screen Sharing if you’re away from {remote}.
           </p>
         )}
-        {mac && <ComputerActions card={card} remote={remote} />}
+        {mac && <ComputerActions card={card} remote={remote} install={install} />}
       </section>
     );
   }
@@ -336,7 +344,15 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   );
 }
 
-function ComputerActions({ card, remote }: { card: Approval; remote: string | undefined }) {
+function ComputerActions({
+  card,
+  remote,
+  install,
+}: {
+  card: Approval;
+  remote: string | undefined;
+  install: boolean;
+}) {
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -349,6 +365,7 @@ function ComputerActions({ card, remote }: { card: Approval; remote: string | un
         type: "resolveApproval",
         key: env.taskKey,
         approvalId: card.id,
+        ...(install && { installClawtrate: true as const }),
         decision,
         expiresInDays: null,
         shownDigest: null,
