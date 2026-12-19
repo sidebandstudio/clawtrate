@@ -184,6 +184,14 @@ test.describe("Call in the composer", () => {
     await expect(callButton(page)).not.toHaveAttribute("aria-description");
     await expect(callButton(page)).toHaveAttribute("title", "Call Otto");
     await callButton(page).click({ force: true });
+    // A row's Call again waits too, with no words.
+    await page.locator('[data-call="call-subject"] .call-row-toggle').click();
+    const again = page
+      .locator('[data-testid="call-row"][data-call="call-subject"]')
+      .getByRole("button", { name: "Call again" });
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    await expect(again).not.toHaveAttribute("title");
+    await again.click({ force: true });
     await run(page, 300);
     expect(await listener(page)).toMatchObject({ listens: 0 });
   });
