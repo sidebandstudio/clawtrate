@@ -20,6 +20,28 @@ import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
+/**
+ * Each spawn in `source`, a file of the launch check, that may start the packaged app, with the
+ * `span` lines from it: they call `packagedExecutable(` or name `exe`, the app's variable or the
+ * end of a name such as `Clawtrate.exe`. The taskbar reader in `windows.ts` starts
+ * `powershell.exe`, not the app, so that program alone is left out there; anything else its
+ * lines name still counts.
+ */
+function appLaunches(file: string, source: string, span: number) {
+  const lines = source.split("\n");
+  return lines.flatMap((line, index) => {
+    if (!/spawn\(|gatedSpawn\(/.test(line)) return [];
+    const call = lines.slice(index, index + span).join("\n");
+    const names = file === "windows.ts" ? call.replace(/spawn\(\s*"powershell\.exe"/, "") : call;
+    return /packagedExecutable\(|\bexe\b/.test(names) ? [{ line: index + 1, call }] : [];
+  });
+}
+
+/** What every launch carries within 8 lines of its spawn. */
+const SANDBOXED = /launchArgs\(|--clawtrate-setup-sandbox=/;
+/** And within 12, the run's own working folder and environment. */
+const PLACED = [/cwd: place\.cwd/, /env: place\.env/];
+
 describe("the packaged app's launches", () => {
   it("refuses a person's Clawtrate, or any bundle not built for the check, before touching preferences", () => {
     const use = vi.fn();
@@ -122,17 +144,46 @@ describe("the packaged app's launches", () => {
     const folder = join(ROOT, "e2e-packaged");
     const launches: string[] = [];
     for (const file of readdirSync(folder).filter((name) => name.endsWith(".ts"))) {
-      const lines = readFileSync(join(folder, file), "utf8").split("\n");
-      lines.forEach((line, index) => {
-        if (!/spawn\(|gatedSpawn\(/.test(line)) return;
-        const call = lines.slice(index, index + 8).join("\n");
-        if (!/packagedExecutable\(|\bexe\b/.test(call)) return;
-        launches.push(`${file}:${index + 1}`);
-        expect(call, `${file}:${index + 1}`).toMatch(/launchArgs\(|--clawtrate-setup-sandbox=/);
-      });
+      const source = readFileSync(join(folder, file), "utf8");
+      for (const { line, call } of appLaunches(file, source, 8)) {
+        launches.push(`${file}:${line}`);
+        expect(call, `${file}:${line}`).toMatch(SANDBOXED);
+      }
     }
     // The Mac and Windows launches, the second instance and the newer Mac build.
     expect(launches.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("takes Clawtrate.exe spawned by name for a launch, and leaves out the taskbar reader's PowerShell alone", () => {
+    // Stand-ins for spawns in the launch check's files; none of them runs.
+    const unguarded = 'const app = spawn("Clawtrate.exe", [], { stdio: "ignore" });';
+    const guarded = [
+      'const app = spawn("Clawtrate.exe", launchArgs(data, sandbox, checkout), {',
+      "  cwd: place.cwd,",
+      "  env: place.env,",
+      "});",
+    ].join("\n");
+    const unsafe: [file: string, source: string][] = [
+      ["launch.spec.ts", unguarded],
+      ["windows.ts", unguarded],
+      ["launch.spec.ts", "const app = spawn(exe, []);"],
+      ["windows.ts", 'spawn("powershell.exe", ["-Command", "Start-Process Clawtrate.exe"]);'],
+      ["global-setup.ts", 'spawn("powershell.exe", ["-Command", script]);'],
+    ];
+    const reader = readFileSync(join(ROOT, "e2e-packaged/windows.ts"), "utf8");
+    for (const span of [8, 12]) {
+      for (const [file, source] of unsafe) {
+        const launches = appLaunches(file, source, span);
+        expect(launches, `${file}: ${source}`).toEqual([{ line: 1, call: source }]);
+        expect(launches[0]!.call).not.toMatch(SANDBOXED);
+        for (const placed of PLACED) expect(launches[0]!.call).not.toMatch(placed);
+      }
+      const [launch, ...more] = appLaunches("launch.spec.ts", guarded, span);
+      expect(more).toEqual([]);
+      expect(launch!.call).toMatch(SANDBOXED);
+      for (const placed of PLACED) expect(launch!.call).toMatch(placed);
+      expect(appLaunches("windows.ts", reader, span)).toEqual([]);
+    }
   });
 
   it("every packaged launch, the second included, gets the run's own home, temporary folder and working folder", () => {
@@ -149,15 +200,11 @@ describe("the packaged app's launches", () => {
     const folder = join(ROOT, "e2e-packaged");
     let launches = 0;
     for (const file of readdirSync(folder).filter((name) => name.endsWith(".ts"))) {
-      const lines = readFileSync(join(folder, file), "utf8").split("\n");
-      lines.forEach((line, index) => {
-        if (!/spawn\(|gatedSpawn\(/.test(line)) return;
-        const call = lines.slice(index, index + 12).join("\n");
-        if (!/packagedExecutable\(|\bexe\b/.test(call)) return;
+      const source = readFileSync(join(folder, file), "utf8");
+      for (const { line, call } of appLaunches(file, source, 12)) {
         launches += 1;
-        expect(call, `${file}:${index + 1}`).toMatch(/cwd: place\.cwd/);
-        expect(call, `${file}:${index + 1}`).toMatch(/env: place\.env/);
-      });
+        for (const placed of PLACED) expect(call, `${file}:${line}`).toMatch(placed);
+      }
     }
     expect(launches).toBeGreaterThanOrEqual(4);
   });
