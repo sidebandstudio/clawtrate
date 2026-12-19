@@ -267,6 +267,9 @@ import {
   ENGINE_LOOKER,
   ENGINE_MAIN_ONLY,
   ENGINE_MAKER,
+  ENGINE_KEPT,
+  ENGINE_REMEMBERED,
+  ENGINE_REMEMBERER,
   ENGINE_FORGETTER,
   ENGINE_FORGOTTEN,
   ENGINE_LET_GO,
@@ -10616,6 +10619,196 @@ describe("the iOS app", () => {
         notSee(reply),
       ]);
       await shoot("make-bot-main-chat-opened", "dark");
+    },
+  );
+
+  it(
+    "on the engine: memory on iPhone: About you shows what another bot saved and who saved it; add, edit, and forget by swipe with Undo change the items; Uses your profile off hides About you; Forget on a Remembered row removes it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Fern", "Moss"]));
+      const [fern] = await engineBots(url, credential, ["Fern"], ENGINE_REMEMBERER);
+      const [moss] = await engineBots(url, credential, ["Moss"]);
+      // Fern's turn saves the news to the person's profile, which every bot that uses it gets.
+      const key = await engineTask(
+        url,
+        credential,
+        fern!,
+        "I accepted an internship",
+        "Career news",
+      );
+      await until("Fern's reply", async () => {
+        const tasks = await engineTasks(url, credential, fern!, 2);
+        return tasks.find((task) => task.key === key)?.status === "done" || null;
+      });
+      const saved = { text: `${lit(ENGINE_REMEMBERED)}, Fern in Career news · .+` };
+      const added = "Prefers short replies";
+      const edited = "Prefers short, plain replies";
+      const hidden = lit("Moss doesn't use your profile, so About you isn't shown here.");
+      const usesProfile = { id: "bot-uses-profile" };
+      const openMemory: Step[] = [
+        scrollTo({ id: "profile-memories" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "profile-memories" }),
+        waitFor({ id: "memory-list" }, 30_000),
+      ];
+      // Each posture of the open Duo shows the page too, with its first group.
+      const pictures = async (name: string, label: RegExp) => {
+        await shootPostures(name);
+        if (!canUnfold || !duoTouchTool) return;
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await waitForDuoLabels(label);
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      };
+      launch({ fresh: true, engine: true });
+      await steps("memory-groups", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${moss}` }),
+        ...openBotTasks(moss!),
+        waitFor({ id: `bot-tasks-${moss}` }, 20_000),
+        tap({ id: "bot-name", text: "Moss" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo({ id: "profile-memories", text: "What Moss remembers, 1 memory" }, "DOWN"),
+        see({ ...usesProfile, checked: true }),
+        ...openMemory.slice(1),
+        see("About you"),
+        see("Shared with every bot that uses your profile."),
+        see(saved),
+        see("Moss remembers"),
+        see("Only Moss sees these."),
+        see("Nothing saved yet."),
+      ]);
+      await pictures("memory-groups", /^About you$/);
+      await steps("memory-add", [
+        tap({ id: "memory-add-bot" }),
+        waitFor("Add something Moss remembers"),
+        { inputText: added },
+        // Return saves: the prompt's preferred action, which also holds on the folded Duo.
+        { pressKey: "Enter" },
+        waitFor({ text: `${lit(added)}, You · .+` }, 30_000),
+        notSee("Nothing saved yet."),
+      ]);
+      await steps("memory-edit", [
+        tap({ text: `${lit(added)}, You · .+` }),
+        waitFor("Edit"),
+        { eraseText: 40 },
+        { inputText: edited },
+        { pressKey: "Enter" },
+        waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
+        notSee({ text: `${lit(added)}, .+` }),
+      ]);
+      // Halfway across the row: a swipe to the screen's edge forgets at once on a narrow row, and
+      // the check is that Forget shows.
+      const editedRow = new RegExp(`^${lit(edited)}, You · `);
+      const swipeEdited = async (): Promise<Step> => {
+        const [row] = (await layout(editedRow)).get(String(editedRow)) ?? [];
+        if (!row) throw new Error("The edited item isn't on screen.");
+        const y = Math.round((row.y1 + row.y2) / 2);
+        return {
+          swipe: {
+            start: `${Math.round(row.x2 - 16)},${y}`,
+            end: `${Math.round((row.x1 + row.x2) / 2)},${y}`,
+            duration: 400,
+          },
+        };
+      };
+      // Undo puts a forgotten item back, as the person's.
+      await steps("memory-forget-undo", [
+        await swipeEdited(),
+        tap("Forget"),
+        waitFor({ text: `Forgot “${lit(edited)}”` }, 30_000),
+        notSee({ text: `${lit(edited)}, .+` }),
+        tap({ id: "memory-undo" }),
+        waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
+        notSee({ text: `Forgot “${lit(edited)}”` }),
+      ]);
+      await steps("memory-forget", [
+        await swipeEdited(),
+        tap("Forget"),
+        waitGone({ text: `${lit(edited)}, .+` }, 30_000),
+        see("Nothing saved yet."),
+        see(saved),
+      ]);
+      // Off, Moss no longer gets the profile: About you leaves its page, with a line saying why.
+      // The switch is tapped where it is once scrolled to, so each tap is a step of its own.
+      const toSwitch: Step[] = [
+        navBack(),
+        waitFor({ id: "bot-profile" }, 20_000),
+        // Centred, so the folded Duo's short screen doesn't leave it at the edge, out of reach.
+        {
+          scrollUntilVisible: {
+            element: usesProfile,
+            direction: "DOWN",
+            timeout: SETTINGS_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+      ];
+      await steps("memory-profile-to-switch", toSwitch);
+      await shoot("memory-profile-switch");
+      await steps("memory-profile-off", [
+        await tapFastSwitch(usesProfile.id),
+        waitFor({ ...usesProfile, checked: false }, 30_000),
+        ...openMemory,
+        see(hidden),
+        notSee("About you"),
+        notSee(saved),
+      ]);
+      await pictures("memory-profile-off", new RegExp(`^${hidden}$`));
+      await steps("memory-profile-to-switch-again", toSwitch);
+      await steps("memory-profile-on", [
+        await tapFastSwitch(usesProfile.id),
+        waitFor({ ...usesProfile, checked: true }, 30_000),
+        ...openMemory,
+        see(saved),
+        notSee(hidden),
+      ]);
+      // Fern's card says what it remembered; Forget removes it, and the card says so.
+      const remembered = {
+        id: "action-line",
+        text: `Remembered “${lit(ENGINE_REMEMBERED)}”.*`,
+      };
+      launch({ engine: true });
+      await steps("memory-forget-row", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${fern}` }),
+        ...openBotTasks(fern!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor(lit(ENGINE_KEPT), 120_000),
+        scrollTo({ id: "run-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        tap({ id: "run-line" }),
+        waitFor(remembered),
+        tap(remembered),
+        waitFor({ id: "forget-memory", text: "Forget" }, 30_000),
+      ]);
+      await pictures("memory-remembered-row", /^Forget$/);
+      await steps("memory-forgot-row", [
+        tap({ id: "forget-memory" }),
+        waitFor({ id: "action-line", text: `Forgot “${lit(ENGINE_REMEMBERED)}”.*` }, 30_000),
+        notSee({ id: "forget-memory" }),
+      ]);
+      await shootPostures("memory-forgot-row");
+      // Moss's page no longer has it.
+      launch({ engine: true });
+      await steps("memory-forgot-gone", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${moss}` }),
+        ...openBotTasks(moss!),
+        tap({ id: "bot-name", text: "Moss" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        ...openMemory,
+        see("About you"),
+        notSee(saved),
+      ]);
     },
   );
 

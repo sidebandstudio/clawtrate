@@ -18,6 +18,7 @@ import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
 import {
+  forgotLine,
   ABOUT_YOU,
   ABOUT_YOU_LINE,
   botGroupLine,
@@ -35,7 +36,6 @@ type Draft = { item: MemoryEntry; text: string } | { scope: "personal" | "bot"; 
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** An item as a notice names it: its first words. */
-const quoted = (text: string) => `“${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
 
 export function EngineMemory({
   botId,
@@ -146,7 +146,7 @@ export function EngineMemory({
     if (!(await write(() => change(item.id, null), "Memory forgotten"))) return;
     notices.tell({
       tone: "info",
-      text: `Forgot ${quoted(item.text)}`,
+      text: forgotLine(item.text),
       action: {
         label: "Undo",
         undo: true,

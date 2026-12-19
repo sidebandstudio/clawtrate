@@ -25,6 +25,7 @@ import {
   type ActionCall,
   type ConnectionState,
   type GatewayStamp,
+  type MemoryEntry,
   type ReadingContext,
   type Run,
   readingContextOf,
@@ -81,7 +82,8 @@ import {
   type ShownRaw,
   type ShownReadable,
 } from "../presentation/action-details.ts";
-import { elsewhere } from "../presentation/composer.ts";
+import { elsewhere, refusalWords } from "../presentation/composer.ts";
+import { forgetTarget, forgotKey, MEMORY_WORDS } from "../presentation/memory.ts";
 import { createKept, createLast, useCurrent } from "../presentation/kept.ts";
 import { generationOf } from "../host/secrets.ts";
 import { useMachine } from "../machine.ts";
@@ -114,6 +116,8 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   ask: (stepId: string, panel: RawPanel) => void;
   /** The panel no longer shows Raw: a read waiting its turn for it alone goes unasked. */
   release: (panel: RawPanel) => void;
+  /** On the engine, the task's bot and the gateway the chat was opened on: a memory is forgotten there. */
+  forgetIn: { botId: string; stamp: GatewayStamp } | null;
 };
 
 /** A whole read asked for: what it is kept under, and whether its answer came too late to take. */
@@ -167,6 +171,7 @@ export function useActionCards(
   opened: GatewayStamp,
   /** The chat's opening of its task has settled: a read of it may go. */
   taskOpen = true,
+  botId: string | null = null,
 ): ActionCards | null {
   const { send, redact, engine } = useRuntime();
   const [reads, setReads] = useState<ReadonlyMap<string, Read>>(NO_READS);
@@ -295,6 +300,7 @@ export function useActionCards(
               if (each === panel) early.current.delete(stepId);
           },
           taskKey,
+          forgetIn: engine && botId ? { botId, stamp: opened } : null,
           thoughtScope: JSON.stringify([opened.gatewayId, opened.target, taskKey]),
           sessionKey: transcript.sessionKey,
           ctx: readingContextOf(transcript),
@@ -543,7 +549,8 @@ export function ActionCard({
     (single ? setCardOpen : setFoldOpen)(!open);
   };
 
-  const line = cardLine(calls, ctx);
+  const [forgot] = useView<boolean>(taskKey, forgotKey(first), false);
+  const line = cardLine(calls, ctx, single && forgot);
   const result = single
     ? resultToCopy(
         readableShown(calls[0]!, ctx, cutByGateway(calls[0]!, cards.stepOf(first)?.step)),
@@ -604,7 +611,9 @@ export function ActionCard({
       <Pressable
         testID="action-line"
         accessibilityRole="button"
-        accessibilityLabel={open && line.uncut !== undefined ? undefined : row.spoken}
+        accessibilityLabel={
+          open && line.uncut !== undefined ? undefined : single && forgot ? line.spoken : row.spoken
+        }
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
         accessibilityActions={copyChoices.map(({ name, label }) => ({ name, label }))}
@@ -680,7 +689,8 @@ function FoldRow({
 }) {
   const { c } = useTheme();
   const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(call.id), false);
-  const line = callLine(call, cards.ctx);
+  const [forgot] = useView<boolean>(cards.taskKey, forgotKey(call.id), false);
+  const line = callLine(call, cards.ctx, forgot);
   const choices = commandChoice(line);
   const heldAt = useRef<number | null>(null);
   return (
@@ -723,6 +733,74 @@ function FoldRow({
         <LineView line={line} open={open} sentence={S["text-base"]} />
       </Pressable>
       {open && <ActionDetail call={call} cards={cards} />}
+    </View>
+  );
+}
+
+/**
+ * Forget on an opened "Remembered" card: offered once the bot's memory, read as the card opens,
+ * still holds what the call saved (`rememberedItem`). Forgotten, the card reads "Forgot".
+ */
+function ForgetMemory({
+  call,
+  taskKey,
+  botId,
+  stamp,
+}: {
+  call: ActionCall;
+  taskKey: string;
+  botId: string;
+  stamp: GatewayStamp;
+}) {
+  const { send, redactExcerpt } = useRuntime();
+  const [forgot, setForgot] = useView<boolean>(taskKey, forgotKey(call.id), false);
+  const [item, setItem] = useState<MemoryEntry | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const latest = useRef(call);
+  latest.current = call;
+  const settled = call.status === "returned";
+  useEffect(() => {
+    if (forgot || !settled) return;
+    let live = true;
+    send({ type: "listMemoryItems", botId }).then(
+      (list) => {
+        if (live) setItem(forgetTarget(latest.current, list.items, taskKey));
+      },
+      // An engine before memory items, or a read that failed: no Forget, as for an item gone.
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [send, botId, taskKey, forgot, settled]);
+  if (forgot || !item) return null;
+  const forget = async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await send({ type: "changeMemoryItem", botId, id: item.id, text: null, stamp });
+      setForgot(true);
+    } catch (error) {
+      setFailure(refusalWords(error, redactExcerpt));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
+      <Button
+        label={MEMORY_WORDS.forget}
+        small
+        disabled={busy}
+        testID="forget-memory"
+        onPress={() => void forget()}
+      />
+      {failure && (
+        <Txt accessibilityRole="alert" color="danger" size={S["text-md"]}>
+          {failure}
+        </Txt>
+      )}
     </View>
   );
 }
@@ -831,6 +909,9 @@ function ActionDetail({
   };
   return (
     <View style={{ gap: S["space-3"] }}>
+      {cards.forgetIn && call.engineTool === "remember" && (
+        <ForgetMemory call={call} taskKey={cards.taskKey} {...cards.forgetIn} />
+      )}
       {mainChat && (
         <Button
           label={openChatWith(mainChat.name)}
