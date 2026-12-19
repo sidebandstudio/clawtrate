@@ -78,7 +78,7 @@ export function rowPlaces(brief: RoutineBrief, words: string): Map<RowPlace, num
 export const AT_ATTRIBUTE = "data-quote-at";
 
 /** A brief drawn as a brief in place of its message's words. */
-export const DRAWN_BRIEF = '.msg-unit[data-message] > [data-testid="brief"]';
+export const DRAWN_BRIEF = ".msg-unit[data-message] > .rbrief";
 
 /** Each drawn brief's stored words, kept while it is drawn. */
 const stored = new WeakMap<Element, string>();

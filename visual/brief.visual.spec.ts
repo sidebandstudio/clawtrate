@@ -530,6 +530,81 @@ test.describe("#3523: a brief's sources", () => {
   });
 });
 
+test.describe("#3523: quotes sharing a task's hold", () => {
+  test("#3523: the next chip of the same task keeps reading it as the one before closes", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    await sources.getByRole("button", { name: /^Juniper in / }).click();
+    await run(page, 200);
+    await expect(quotes(page)).toContainText("rating at your coldest week");
+    // The file is in the same task: its quote takes over the hold as the message's closes.
+    await sources.getByRole("button", { name: /^File in / }).click();
+    await run(page, 400);
+    await expect(quotes(page)).toHaveCount(1);
+    await expect(quotes(page)).toContainText("installer-quote.pdf");
+    expect(await heatHolds(page)).toBe(1);
+    expect(await heatReads(page)).toBe(1);
+  });
+
+  test("#3523: two briefs' quotes of one task share its hold until the last closes", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    // The Sunday brief's second overnight row rests on the heat pump task's message too.
+    await page.evaluate(
+      ({ chat, key }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const items = state.transcripts[chat]!.items.map((item) => {
+            if (item.messageId !== "brief-sunday") return item;
+            const brief = structuredClone(item.routineBrief!);
+            brief.overnight[1]!.sources = [
+              {
+                kind: "message",
+                messageId: "msg-heat-pump-questions",
+                taskId: key,
+                botId: "clawtrate-main-bot",
+              },
+            ];
+            return { ...item, routineBrief: brief };
+          });
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [chat]: { ...state.transcripts[chat]!, items } },
+          };
+        });
+      },
+      { chat: CHAT, key: HEAT_TASK },
+    );
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    const monday = sources.getByRole("button", { name: /^Juniper in / });
+    await monday.click();
+    await run(page, 200);
+    const sunday = section(page, "Sunday brief", "Overnight");
+    await sunday.getByTestId("brief-row").nth(1).click();
+    await sunday.getByRole("button", { name: /^Juniper/ }).click();
+    await run(page, 200);
+    await expect(quotes(page)).toHaveCount(2);
+    expect(await heatHolds(page)).toBe(1);
+    // The Monday brief's quote closes; the Sunday brief's still reads the task.
+    await monday.click();
+    await run(page, 400);
+    await expect(sunday.getByTestId("brief-quote")).toContainText("rating at your coldest week");
+    expect(await heatHolds(page)).toBe(1);
+    expect(await heatReads(page)).toBe(1);
+    // The last closes: the hold goes.
+    await sunday.getByRole("button", { name: /^Juniper/ }).click();
+    await run(page, 400);
+    expect(await heatHolds(page)).toBe(0);
+  });
+});
+
 test.describe("#3523: quoting a drawn brief", () => {
   test("#3523: selected words of a card are quoted at their place in the stored words, and lit there again", async ({
     page,

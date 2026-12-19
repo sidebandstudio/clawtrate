@@ -143,26 +143,39 @@ function SourceIcon({ source }: { source: BriefSource }) {
 }
 
 /**
+ * The tasks quotes hold open in this window: how many quotes read each, and those whose last
+ * quote just let go, closed once the commit that let go has run unless a quote takes it again.
+ */
+const holding = new Map<string, number>();
+const lettingGo = new Set<string>();
+
+/**
  * The task a quote reads, held open to look at while its quote is open, as Search's preview holds
- * one; never a task this view already holds, which stays as it is. The hold ends once the commit
- * that ends it has run, and leaves the task open if the shell shows it by then: the person opened
- * it meanwhile, and it is theirs.
+ * one; never a task this view already holds, which stays as it is. Quotes reading one task share
+ * its hold: the first opens it and the last lets it go, once the commit that ends it has run, and
+ * not at all if the shell shows it by then: the person opened it meanwhile, and it is theirs.
  */
 function useHeldTask(taskId: string | null): Transcript | undefined {
   const bridge = useBridge();
   const state = useClawtrateState();
   const shell = useContext(BriefShellContext);
   const held = taskId === null ? undefined : state.transcripts[taskId];
-  const opened = useRef<string | null>(null);
   useEffect(() => {
-    if (taskId === null || state.transcripts[taskId] !== undefined) return;
-    opened.current = taskId;
-    void bridge.send({ type: "openSession", key: taskId, preview: true }).catch(() => undefined);
+    if (taskId === null) return;
+    const readers = holding.get(taskId) ?? 0;
+    const retaken = lettingGo.delete(taskId);
+    // A task this view holds without a quote is left as it is.
+    if (readers === 0 && !retaken && state.transcripts[taskId] !== undefined) return;
+    holding.set(taskId, readers + 1);
+    if (readers === 0 && !retaken)
+      void bridge.send({ type: "openSession", key: taskId, preview: true }).catch(() => undefined);
     return () => {
-      if (opened.current !== taskId) return;
-      opened.current = null;
+      const left = (holding.get(taskId) ?? 1) - 1;
+      if (left > 0) return void holding.set(taskId, left);
+      holding.delete(taskId);
+      lettingGo.add(taskId);
       queueMicrotask(() => {
-        if (shell?.shownTask() === taskId) return;
+        if (!lettingGo.delete(taskId) || shell?.shownTask() === taskId) return;
         void bridge.send({ type: "closeSession", key: taskId }).catch(() => undefined);
       });
     };
