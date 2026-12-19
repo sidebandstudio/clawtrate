@@ -193,7 +193,7 @@ function withPlainFile<T>(
   const path = join(lastOf(folders).path, name);
   const entry = entryAt(path);
   if (entry === undefined) return undefined;
-  if (!entry.isFile()) throw new BotError("invalid", "not a plain file");
+  if (!entry.isFile() || entry.nlink !== 1) throw new BotError("invalid", "not a plain file");
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -211,6 +211,19 @@ function withPlainFile<T>(
   } finally {
     closeSync(fd);
   }
+}
+
+/** Checks that the caller can open the file, without reading any bytes of its contents. */
+export function fileVersionHash(
+  folders: readonly Folder[],
+  name: string,
+  max: number,
+): string | undefined {
+  return withPlainFile(folders, name, (fd) => {
+    const stat = fstatSync(fd, { bigint: true });
+    if (stat.size > max) throw new BotError("too-large", "the file is too large");
+    return hashText([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":"));
+  });
 }
 
 /** Up to `length` bytes of the open file from `offset`. */

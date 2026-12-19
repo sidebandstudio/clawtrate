@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -33,9 +34,14 @@ import {
   writeBotFile,
   type SkillCalls,
 } from "../../src/index.ts";
-import { SKILL_LINES_A_TURN } from "../../src/wire/frames.ts";
+import * as files from "../../src/bots/files.ts";
+import {
+  BOT_FILE_MAX_BYTES,
+  SKILL_LINES_A_TURN,
+  type SkillInventory,
+} from "../../src/wire/frames.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
-import { manualClock } from "../socket.ts";
+import { manualClock, owner, serve, type Frame } from "../socket.ts";
 
 const PLACES = [".claude/skills", ".agents/skills"];
 const SYSTEM: SkillCalls = {
@@ -734,5 +740,90 @@ describe("the turn runner and a bot's skills", () => {
     expect(said?.text).toBe(
       ".claude/skills/Alpha x was left as it is: it is not a link to one of the bot's skills.",
     );
+  });
+});
+
+describe("skill metadata", () => {
+  async function reader(root: string, id: string) {
+    const path = join(tempDir("inventory-"), "record.sqlite");
+    const record = testRecord(path, { botsRoot: root });
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE bots SET id = ?, created_at = ? WHERE id = 'bot-1'").run(
+        id,
+        readBot(root, id).createdAt,
+      );
+    } finally {
+      db.close();
+    }
+    const peer = await owner((await serve(record)).port);
+    return async (payload: Frame = {}) => {
+      peer.send({ t: "read", kind: "skills.inventory", id: "page", payload });
+      const answer = await peer.next();
+      expect(answer.ok).toBe(true);
+      return answer.value as SkillInventory;
+    };
+  }
+
+  it("#3610: lists program folders once and reads no skill text or unrelated bot files", async () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    agentSkill(join(folder, ".agents/skills/native"));
+    linkBotSkills(root, id);
+    mkdirSync(join(folder, "memory"), { recursive: true });
+    writeFileSync(join(folder, "memory", "note.md"), "Private note");
+    const read = await reader(root, id);
+    const opened = vi.spyOn(files, "readFile");
+    const bytes = vi.spyOn(files, "readBytes");
+    try {
+      const page = await read();
+      expect(page.skills).toMatchObject([
+        { name: "alpha", place: "skills", source: "local", editable: true },
+        { name: "native", place: ".agents/skills", source: "local", editable: false },
+      ]);
+      expect(opened.mock.calls.map(([, name]) => name)).toEqual(["bot.json"]);
+      expect(bytes).not.toHaveBeenCalled();
+    } finally {
+      opened.mockRestore();
+      bytes.mockRestore();
+    }
+  });
+
+  it("#3610: blocks duplicate, case and Unicode clashes and refuses linked or oversized files", async () => {
+    const { root, id, folder, outside } = setUp(["alpha", "beta", "gamma"]);
+    const place = join(folder, ".agents/skills");
+    for (const name of ["alpha", "Beta", "ｇamma"]) agentSkill(join(place, name));
+    const skills = join(folder, "skills");
+    for (const name of ["hard", "soft", "large"]) mkdirSync(join(skills, name));
+    linkSync(join(outside, "alpha"), join(skills, "hard", "SKILL.md"));
+    symlinkSync(join(outside, "alpha"), join(skills, "soft", "SKILL.md"));
+    writeFileSync(join(skills, "large", "SKILL.md"), Buffer.alloc(BOT_FILE_MAX_BYTES + 1));
+    symlinkSync(outside, join(folder, ".claude"));
+    const read = await reader(root, id);
+    const page = await read();
+    expect(page.partial).toBe(true);
+    expect(
+      page.skills
+        .filter((s) => s.source === "conflict")
+        .map((s) => s.name)
+        .sort(),
+    ).toEqual(["Beta", "alpha", "alpha", "beta", "gamma"]);
+    expect(new Set(page.skills.map((s) => s.id)).size).toBe(8);
+    expect(page.skills.filter((s) => s.source === "unreadable")).toMatchObject([
+      { name: "hard", fileHash: null },
+      { name: "large", fileHash: null },
+      { name: "soft", fileHash: null },
+    ]);
+    expect(page.skills.every((s) => s.editable === false)).toBe(true);
+  });
+
+  it("#3610: an overfull skill root marks the scan partial and pages stay bounded", async () => {
+    const { root, id, folder } = setUp([]);
+    for (let i = 0; i <= PLACE_ENTRIES_MAX; i++) agentSkill(join(folder, "skills", "ink" + i));
+    const read = await reader(root, id);
+    const page = await read();
+    expect(page.partial).toBe(true);
+    expect(page.skills.length + page.bots.length).toBe(100);
+    expect(page.next).toEqual(expect.any(String));
+    expect(page.skills.every((s) => s.editable === false)).toBe(true);
   });
 });

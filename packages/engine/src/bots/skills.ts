@@ -63,7 +63,7 @@ export interface SkillCalls {
 }
 
 /** At most `max` names of the folder at `path`, read one at a time and no more. */
-function listUpTo(path: string, max: number): string[] {
+export function listUpTo(path: string, max: number): string[] {
   const names: string[] = [];
   const folder = opendirSync(path);
   try {
@@ -85,7 +85,7 @@ const SYSTEM_CALLS: SkillCalls = {
 export const isSkillName = (name: string): boolean => PLAIN_NAME.test(name) && !isDeviceName(name);
 
 /** A name as a file system that ignores case or normalises Unicode may take it. */
-const folded = (name: string): string => name.normalize("NFKC").toLowerCase();
+export const folded = (name: string): string => name.normalize("NFKC").toLowerCase();
 
 const keyOf = (entry: { dev: number; ino: number }): string => `${entry.dev}:${entry.ino}`;
 const last = (folders: readonly Folder[]): string => (folders.at(-1) as Folder).path;

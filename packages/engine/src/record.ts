@@ -4,6 +4,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
@@ -75,6 +76,11 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** Available only on a record opened with its own bots folder. */
+  readonly inventory?: (
+    payload: Payload,
+    access: InventoryAccess,
+  ) => ReturnType<typeof skillInventory>;
   readonly #db: DatabaseSync;
   readonly #botsRoot: string | undefined;
   readonly #deciders: Record<string, Decider>;
@@ -89,6 +95,15 @@ export class EngineRecord {
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
     this.#botsRoot = options.botsRoot;
+    const { botsRoot } = options;
+    if (botsRoot !== undefined) {
+      this.inventory = (payload, access) =>
+        transaction(
+          db,
+          () => skillInventory(db, botsRoot, this.engineId, payload, access),
+          "DEFERRED",
+        );
+    }
     this.#deciders = { ...DECIDERS, ...options.deciders };
     this.#projectors = { ...PROJECTORS, ...options.projectors };
     this.#newId = options.newId ?? randomUUID;
