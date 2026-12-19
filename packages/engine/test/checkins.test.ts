@@ -1693,3 +1693,153 @@ describe("#3365: a routine that writes a brief", () => {
     expect(["purpose", "reads", "deliver"].filter((key) => key in still)).toEqual([]);
   });
 });
+
+describe("#3537: a brief routine that names its chat", () => {
+  const WEEKDAYS = { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" };
+  const BRIEF = {
+    purpose: "brief",
+    reads: [{ kind: "overnight" }, { kind: "questions" }],
+    deliver: { chat: true, phone: false },
+    target: "one-task",
+  };
+  const newTask = (e: Engine, title = "Plan") =>
+    String(e.command("task.create", { botId: "bot-1", title }).events[0]?.taskId);
+  const make = (e: Engine, fields: Record<string, unknown>) =>
+    e.command("checkin.create", {
+      botId: "bot-1",
+      name: "Morning brief",
+      text: "Write my brief.",
+      schedule: WEEKDAYS,
+      ...BRIEF,
+      ...fields,
+    });
+  const madeId = (result: ReturnType<typeof make>) =>
+    (result.events[0]?.payload.checkIn as CheckIn).id;
+
+  it("#3537: its runs go to that chat, and a list and a read name it", () => {
+    const e = engine();
+    e.clock.set(Date.UTC(2026, 11, 7, 9, 0));
+    const chat = newTask(e);
+    const made = make(e, { taskId: chat });
+    expect(made.receipt.error).toBeNull();
+    const id = madeId(made);
+    expect(checkIn(e.record, id)).toMatchObject({ taskId: chat, target: "one-task" });
+    expect(list(e.record).find((each) => each.id === id)).toMatchObject({ taskId: chat });
+    const tasks = e.record.shell().tasks.length;
+    e.clock.set(Date.UTC(2026, 11, 7, 12, 30));
+    expect(e.scheduler.tick()).toBe(1);
+    // The run's message is in that chat; no task was made for it.
+    expect(sent(e.record, id).map((message) => message.taskId)).toEqual([chat]);
+    expect(e.record.shell().tasks.length).toBe(tasks);
+    expect(runs(e.record, id)[0]).toMatchObject({ taskId: chat, status: "sent" });
+  });
+
+  it("#3537: refuses every chat that isn't the person's own open chat of the same bot", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const db = new DatabaseSync(path);
+    db.exec(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+       VALUES ('bot-2', 'Other', 'null', 'codex', 'full', 0, 'ready')`,
+    );
+    const theirs = String(
+      e.command("task.create", { botId: "bot-2", title: "Theirs" }).events[0]?.taskId,
+    );
+    const archived = newTask(e, "Old");
+    expect(e.command("task.archive", { taskId: archived }).receipt.error).toBeNull();
+    const deleted = newTask(e, "Gone");
+    expect(e.command("task.delete", { taskId: deleted }).receipt.error).toBeNull();
+    const started = newTask(e, "Started by a bot");
+    db.prepare("UPDATE tasks SET started_by_bot = 'bot-2', started_by_task = ? WHERE id = ?").run(
+      theirs,
+      started,
+    );
+    db.close();
+    const open = newTask(e);
+    const cases: [Record<string, unknown>, string][] = [
+      [
+        { taskId: open, purpose: undefined, reads: undefined, deliver: undefined },
+        "Only a brief routine names the chat its runs go to.",
+      ],
+      [
+        { taskId: open, target: "new-task" },
+        "A routine that names its chat runs in that chat every time.",
+      ],
+      [
+        { taskId: open, target: undefined },
+        "A routine that names its chat runs in that chat every time.",
+      ],
+      [{ taskId: "no-such-task" }, "That chat no longer exists."],
+      [{ taskId: deleted }, "That chat no longer exists."],
+      [{ taskId: "" }, "That chat no longer exists."],
+      [{ taskId: 7 }, "That chat no longer exists."],
+      [{ taskId: null }, "That chat no longer exists."],
+      [{ taskId: theirs }, "That chat is another bot's."],
+      [{ taskId: archived }, "That chat is archived."],
+      [{ taskId: started }, "A bot started that chat. A brief goes to a chat of yours."],
+    ];
+    for (const [fields, error] of cases) {
+      const shown = Object.fromEntries(
+        Object.entries(fields).filter(([, value]) => value !== undefined),
+      );
+      const omitted = Object.keys(fields).filter((key) => fields[key] === undefined);
+      const payload = { ...BRIEF, ...shown };
+      for (const key of omitted) delete (payload as Record<string, unknown>)[key];
+      const result = e.command("checkin.create", {
+        botId: "bot-1",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: WEEKDAYS,
+        ...payload,
+      });
+      expect(result.receipt.error, JSON.stringify(fields)).toBe(error);
+    }
+    expect(list(e.record)).toEqual([]);
+    // The open chat itself is taken.
+    expect(make(e, { taskId: open }).receipt.error).toBeNull();
+  });
+
+  it("#3537: one brief routine a chat: the same create sent again is refused, and so is putting back a deleted one beside a newer", () => {
+    const e = engine();
+    const chat = newTask(e);
+    const first = madeId(make(e, { taskId: chat }));
+    // The same create again, as an app sends it after an answer that never came.
+    expect(make(e, { taskId: chat }).receipt.error).toBe("That chat already has a brief routine.");
+    expect(list(e.record).map((each) => each.id)).toEqual([first]);
+    // Paused, it still holds the chat.
+    expect(e.command("checkin.disable", { checkInId: first }).receipt.error).toBeNull();
+    expect(make(e, { taskId: chat }).receipt.error).toBe("That chat already has a brief routine.");
+    // Deleted, the chat is free; Undo of that delete is refused once another holds the chat.
+    expect(e.command("checkin.remove", { checkInId: first }).receipt.error).toBeNull();
+    const second = madeId(make(e, { taskId: chat }));
+    expect(e.command("checkin.restore", { checkInId: first }).receipt.error).toBe(
+      "That chat already has a brief routine.",
+    );
+    expect(list(e.record).map((each) => each.id)).toEqual([second]);
+    // A plain routine of its own, and a brief that names no chat, are as before.
+    expect(make(e, {}).receipt.error).toBeNull();
+  });
+
+  it("#3537: an edit never changes its chat; one whose chat was deleted moves to a new chat at its next run", () => {
+    const e = engine();
+    e.clock.set(Date.UTC(2026, 11, 7, 9, 0));
+    const chat = newTask(e);
+    const id = madeId(make(e, { taskId: chat }));
+    const other = newTask(e, "Other");
+    expect(e.command("checkin.update", { checkInId: id, taskId: other }).receipt.error).toBe(
+      "A routine's chat is chosen when it is made.",
+    );
+    expect(
+      e.command("checkin.update", { checkInId: id, name: "Brief", taskId: chat }).receipt.error,
+    ).toBe("A routine's chat is chosen when it is made.");
+    // An edit as an older app sends it keeps the chat.
+    expect(e.command("checkin.update", { checkInId: id, name: "Brief" }).receipt.error).toBeNull();
+    expect(checkIn(e.record, id)).toMatchObject({ taskId: chat, name: "Brief", purpose: "brief" });
+    expect(e.command("task.delete", { taskId: chat }).receipt.error).toBeNull();
+    e.clock.set(Date.UTC(2026, 11, 7, 12, 30));
+    expect(e.scheduler.tick()).toBe(1);
+    const moved = checkIn(e.record, id)!.taskId!;
+    expect(moved).not.toBe(chat);
+    expect(sent(e.record, id).map((message) => message.taskId)).toEqual([moved]);
+  });
+});

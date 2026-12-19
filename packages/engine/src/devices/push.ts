@@ -89,7 +89,8 @@ export function pushBody(address: string, moment: PushMoment, key: PushKey | nul
 /**
  * The kind of notification `event` is the moment of, or none: an open request is a question or an
  * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing. A
- * routine's own run that finished is `routine` when it left a reply, and nothing when it did not.
+ * routine's own run that finished is `routine` when it left a reply, and nothing when it did not,
+ * nor for a brief routine whose delivery leaves out the phone.
  */
 export function pushKindOf(event: StoredEvent, state: StateView): PushKind | undefined {
   const { kind, payload } = event;
@@ -105,6 +106,10 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
   const message = turn === undefined ? undefined : state.message(turn.messageId);
   if (turn === undefined || message?.checkInId == null) return "finished";
+  // A brief routine told not to reach the phone sends nothing for its brief. A failed run, a
+  // question or an approval in it still does, as their own kinds.
+  const checkIn = state.checkIn(message.checkInId);
+  if (checkIn?.purpose === "brief" && checkIn.deliver?.phone === false) return undefined;
   // A handed file's message names no turn; one turn of a task runs at a time, so a file handed
   // since this one started is its own.
   const replied = state
