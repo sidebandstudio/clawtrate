@@ -3,6 +3,7 @@ import {
   FRAME_MS,
   macTime,
   type ComputerHost,
+  type ComputerPreview,
   type ComputerResult,
   type ComputerSession,
 } from "../computer.ts";
@@ -30,6 +31,12 @@ type Remote = View & {
   frames: Frame[];
 };
 type Hold = { stop: AbortController; remote?: Remote; ready: boolean; transferring: boolean };
+type Capture = {
+  before: Hold | undefined;
+  capturedAfter: number | undefined;
+  until: number;
+  picture: Promise<ComputerPreview>;
+};
 const matches = (which: View, payload: Payload) =>
   which.taskId === payload.taskId && which.view === payload.view;
 
@@ -44,6 +51,7 @@ export function computerView(
   const views = () => ({
     live: new WeakMap<AbortSignal, View & { until: number }>(),
     displaced: new WeakMap<AbortSignal, View>(),
+    full: undefined as Capture | undefined,
   });
   let session: ReturnType<typeof views> | undefined = views();
   const stoppedTurns = new Map<string, string>();
@@ -178,11 +186,23 @@ export function computerView(
         if (turn) stoppedTurns.set(taskId, turn.id);
       });
       if (session !== current) return ended;
-      const before = held;
-      const capturedAfter =
-        before?.ready && !before.remote?.busy ? before.remote?.inputs : undefined;
-      const until = performance.now() + FRAME_MS;
-      const frame = await host.preview(full);
+      // The pipe and the app link can both share a pending full picture. A later viewer
+      // joins the original read, including the time and control state it started with.
+      const requested = performance.now();
+      const capture = (full && current.full) || {
+        before: held,
+        capturedAfter: held?.ready && !held.remote?.busy ? held.remote?.inputs : undefined,
+        until: requested + FRAME_MS,
+        picture: host.preview(full),
+      };
+      if (full) current.full = capture;
+      const { before, capturedAfter, until } = capture;
+      let frame: ComputerPreview;
+      try {
+        frame = await capture.picture;
+      } finally {
+        if (current.full === capture) current.full = undefined;
+      }
       if (socket.aborted || !local(taskId)) return refused;
       if (session !== current) return ended;
       if (before?.remote && before === held && frame.status !== "frame") release();
@@ -218,7 +238,8 @@ export function computerView(
           control: paused,
           ...(paused && (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
           ...(lost && full && matches(lost, payload) && { taken: true }),
-          ...(frameId && { frameId, validForMs: FRAME_MS }),
+          // The viewer counts from its own request, which can be later than capture start.
+          ...(frameId && { frameId, validForMs: Math.floor(until - requested) }),
         },
       };
     };
