@@ -47,7 +47,7 @@
     - group:
       - text: Worked 40 actions 1 failed
       - paragraph:
-        - text: scripted/dev-1 run-1
+        - text: scripted/dev-1
         - button "Copy run id"
     - status
   - region "Access":

@@ -25,6 +25,10 @@ Clawtrate may hold a Google sign-in. A routine can run with the app closed, so t
 
 Only the owner changes grants. Each new bot starts with everything Off on every account. The engine refuses a request unless Google gave Clawtrate the scope on that account and the owner gave that bot the grant for that action. It never tries another account. For every attempt, even a refusal, the access log records the time, bot, account, action and outcome. It holds no mail or event contents.
 
+For [Google sign-in](https://developers.google.com/identity/openid-connect/openid-connect), request `openid` and `email`. Match the account by Google’s stable subject (`sub`). Show the verified email address to the person. Do not request `profile` or read mail or events to establish identity. These identity scopes give a bot no access to Gmail or Calendar.
+
+On reconnect or a change to permissions, verify the same subject before replacing credentials or carrying over grants. The same account can change its address. A different account with the old address cannot inherit its grants. If the subject is missing or different, or Google has not verified the address, leave the existing connection and grants alone.
+
 Start with reading mail, listing calendar events and saving drafts. Ask for each scope only when needed.
 
 - For [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), use `gmail.readonly` to search and read mail and `gmail.compose` to save a draft. Google also permits sending under `gmail.compose`. The engine must check Send separately. Draft never sends.
@@ -195,6 +199,8 @@ When the standalone engine has an active Mac host, it sends `macComputer` in the
 Take control pauses bot input across the Mac. When a second device takes control, the first returns to Watching and the bot stays paused. Each click, drag, scroll or keystroke must refer to a recent full picture sent to the controlling view on its connection. The engine checks the task and the Mac again and drops stale or overlapping input. It never replays a gesture. Watching, closing or hiding the controlling view, losing its connection or locking the Mac hands it back. A viewer that stops refreshing also loses control. The bot needs a new screenshot before it can act again.
 
 A host with a local Stop action tracks the controlling device, the working bot or the watcher, in that order. Device names come from the pairing. A local Stop closes the driver and preview on that Mac first. The engine drops pending pictures and input, ends control and refuses further computer use for that turn. Refreshing a view or reconnecting cannot restart it. The bot’s access setting stays the same.
+
+Only tests connect a Mac session to the menu bar so far. With no visible window, the menu shows who is using the Mac and offers “Stop computer use” between screenshots. It keeps the usual actions and work count. When the window appears or the session ends, the extra lines go away. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
 
 ### In the desktop app
 

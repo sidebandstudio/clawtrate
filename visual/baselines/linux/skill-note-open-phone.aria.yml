@@ -26,7 +26,6 @@
       - 'button "Undo: Saved a skill: disk-check"': Undo
       - status
       - paragraph:
-        - text: run-1
         - button "Copy run id"
     - status
   - button "Attach files"

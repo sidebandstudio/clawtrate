@@ -244,8 +244,8 @@ function Editor({
       editing && !editing.saved
         ? store.saveCopy(editing, { ...next, name: clean }, side)
         : store.saveTheme(
-            conflict
-              ? { ...editing, ...next, id: "", name: copyStem(clean) }
+            conflict && editing
+              ? store.conflictCopy(editing, next, clean)
               : { ...next, name: clean },
             side,
           );
