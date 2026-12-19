@@ -21,6 +21,7 @@ import {
   type MemoryDocument,
   type MemoryItems,
   type MemoryList,
+  type TurnContext,
   type MemoryScope,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
@@ -583,6 +584,8 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  /** On the engine: what the bot gets when its next turn starts in its main task. */
+  | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
   | {
       type: "changeMemoryItem";
@@ -1520,6 +1523,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  readTurnContext: TurnContext;
   changeMemoryItem: void;
   addMemoryItem: void;
   readMemory: MemoryDocument;
@@ -4161,6 +4165,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "listMemory":
     case "listMemoryItems":
+    case "readTurnContext":
       return { type: command.type, botId: botId(command.botId) };
     case "changeMemoryItem": {
       const { text } = command;
@@ -5247,6 +5252,7 @@ class ViewerSession implements BridgeSession {
       case "setBotClosedTo":
       case "setBotUsesProfile":
       case "listMemoryItems":
+      case "readTurnContext":
       case "changeMemoryItem":
       case "addMemoryItem":
       case "undoLearnedSkill":

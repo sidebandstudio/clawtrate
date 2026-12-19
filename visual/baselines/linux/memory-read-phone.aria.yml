@@ -87,6 +87,8 @@
     - button "Back to settings"
     - heading "Otto's memory" [level=3]
     - button "About Otto's memory"
+    - paragraph:
+      - button "Preview context"
     - heading "About you" [level=4]
     - paragraph: Shared with every bot that uses your profile.
     - list:

@@ -747,6 +747,17 @@ Items are those of `memoryItems` in `memory/items.ts`, the one parser of memory 
 - `bot.memory.item` `{ botId, id, text }` (call, `manage`) changes the item to `text`, or removes it for null, as the person's, and marks a bot a bot made as changed by the person, as `bot.file.write` does. It is refused when no item has that id any more ("That memory changed since it was listed."), and for a bot on an agent this engine doesn't offer.
 - `bot.memory.add` `{ botId, scope, text, taskId? }` (call, `manage`) adds `text` as `remember` does, as the person's: to the profile, `MEMORY.md`, or for `task` the notes of `taskId`, which has to be one of the bot's tasks the record still has ("That conversation is gone."). The same item again is not added twice. It marks a bot a bot made as changed by the person, as `bot.memory.item` does.
 
+### Preview context
+
+`task.context` `{ botId, taskId? }` (read, `read`) answers what the bot gets when its next turn starts in the task, its main task when none is named, as a `TurnContext`:
+
+- `parts`: the text a session of the task opens with, in labelled parts whose texts, joined, are that text: `instructions` (`AGENTS.md`, for a program that doesn't load it itself), `job` (`SOUL.md`), `frame` (the words around the memory), `memory` (one file, with its `scope` and `file`, and `cut` when the size limit left its rest out), `left-out` (the line naming what was), and `situation` (where the bot is, with the engine's rules). A part longer than 32 KiB is shortened in the answer, with `fullSize`, its whole size in bytes; the session still gets all of it.
+- `note`: the note ahead of the turn's message, as it would be now. It follows the runner's choice of session: a kept session hears only what changed, and a conversation resumed after a restart hears everything again.
+- `loads`: the files of the bot's folder its program loads itself, by name and size: `CLAUDE.md` and `AGENTS.md` for Claude Code, `AGENTS.md` for Codex, Kiro and GitHub Copilot.
+- `skills`: the skills the program said it loads at the bot's last turn, each `bot` or `agent`; null before it said.
+
+A turn and the preview build the text with the same code: the resolver's `turnParts`, then `Situation.start`, through the runner's `startOf`. The preview resolves the bot without looking at its memory, so no memory provenance is recorded, and it opens no session, runs no program and asks no model. An untitled task takes its title from its next message, which the preview can't know, so the read is refused until the task has a name. The app's memory page links to it as Preview context (`readTurnContext`).
+
 ### A missing bot folder
 
 At start the engine checks the folders against its record. While it runs, a turn opening the bot's folder or a `bot.file` read that finds it gone records the same failure. The shell keeps the bot and its tasks, with `status: "failed"`, `failure: "missing"` and `missingFolder`, the expected path on that machine. A turn that discovers the loss ends before the agent starts. Further sends are refused with the same explanation.

@@ -2,11 +2,11 @@
 // start, what a turn needs to know of a bot, and the direct requests an app makes of a bot's own
 // files, which are answered at once and never stored in the record.
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { EngineRecord } from "../record.ts";
 import type { DirectCall } from "../server.ts";
-import type { BotSetup } from "../turns/runner.ts";
+import type { BotSetup, TurnRunner } from "../turns/runner.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload, StateView } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
@@ -16,8 +16,11 @@ import {
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
   type BotCommand,
+  type BotCommands,
+  type ContextPart,
   type FolderFilePiece,
   type TaskChangedFile,
+  type TurnContext,
 } from "../wire/frames.ts";
 import type { EffectHandler, EffectReport } from "../worker.ts";
 import type { Bot } from "./index.ts";
@@ -44,7 +47,8 @@ import {
   searchBotFolder,
   setPicture,
   shownName,
-  turnText,
+  joinParts,
+  turnParts,
   WORKSPACE_SEARCH_HITS,
   WORKSPACE_SEARCH_QUERY_MAX_CHARS,
   writeBot,
@@ -278,6 +282,14 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
  */
 const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro", "copilot"];
 
+/** The files of a bot's folder each of those programs loads itself, in the order it loads them. */
+const PROGRAM_LOADS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  READS_OWN_INSTRUCTIONS.map((agent) => [
+    agent,
+    agent === "claude" ? ["CLAUDE.md", "AGENTS.md"] : ["AGENTS.md"],
+  ]),
+);
+
 /**
  * A bot resolver, for a turn of the task `taskId` when given; with `current`, the record's settings
  * for a bot now, which a setup is held to.
@@ -287,6 +299,8 @@ export interface BotResolver {
   current?(botId: string): BotSettings | undefined;
   /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
   missing?(botId: string): string | undefined;
+  /** As it resolves for a turn of the task, with nothing recorded: no memory taken in. */
+  preview?(botId: string, taskId: string): Promise<BotSetup | undefined>;
 }
 
 /**
@@ -301,34 +315,41 @@ export function createBotResolver(options: {
   botsRoot: string;
   rules: string;
   profile?: string;
-}): BotResolver & Required<Pick<BotResolver, "current" | "missing">> {
+}): BotResolver & Required<Pick<BotResolver, "current" | "missing" | "preview">> {
   const { record, botsRoot, rules, profile } = options;
   const current = (botId: string) => record.view((state) => botSettingsOf(state, botId));
-  const resolve = async (botId: string, taskId?: string): Promise<BotSetup | undefined> => {
+  /** A preview (`look` false) changes nothing: it takes no memory in and marks no folder gone. */
+  const setupOf = (botId: string, taskId: string | undefined, look: boolean) => {
     const settings = current(botId);
     if (settings === undefined) return undefined;
     const usesProfile = record.view((state) => state.bot(botId)?.usesProfile === true);
-    let instructions: string;
+    let parts: ContextPart[];
     try {
       // What changed in its memory since the engine last looked is not this turn's.
-      seeMemory({ record, botsRoot, ...(profile !== undefined && { profile }) }, botId, taskId);
-      instructions = turnText(botsRoot, botId, {
+      if (look) {
+        seeMemory({ record, botsRoot, ...(profile !== undefined && { profile }) }, botId, taskId);
+      }
+      parts = turnParts(botsRoot, botId, {
         agentsMd: !READS_OWN_INSTRUCTIONS.includes(settings.agent),
         ...(taskId !== undefined && { taskId }),
         ...(usesProfile && profile !== undefined && { profile }),
       });
     } catch (error) {
-      if (error instanceof BotError && error.code === "not-found")
+      if (look && error instanceof BotError && error.code === "not-found")
         folderChanged(record, botId, true);
       return undefined;
     }
     return {
       folder: join(botsRoot, botId),
       ...settings,
-      instructions,
+      instructions: joinParts(parts),
+      parts,
       ...(rules === "" ? {} : { rules }),
     };
   };
+  const resolve = async (botId: string, taskId?: string): Promise<BotSetup | undefined> =>
+    setupOf(botId, taskId, true);
+  const preview = async (botId: string, taskId: string) => setupOf(botId, taskId, false);
   const missing = (botId: string) => {
     const row = record.view((state) => state.bot(botId));
     const folder = join(botsRoot, botId);
@@ -336,7 +357,7 @@ export function createBotResolver(options: {
     const { title, reason } = missingFolderWords(row.name, folder);
     return `${title} ${reason}`;
   };
-  return Object.assign(resolve, { current, missing });
+  return Object.assign(resolve, { current, missing, preview });
 }
 
 export const isReady = (record: EngineRecord, botId: string): boolean =>
@@ -386,6 +407,15 @@ const NOT_A_QUERY = `a search is one line of 1 to ${WORKSPACE_SEARCH_QUERY_MAX_C
 export const SEARCH_QUERY_REFUSED = sentence(NOT_A_QUERY);
 
 const BAD_READ = "Bad read.";
+const NO_SUCH_TASK = "No such task.";
+/** Why an untitled task has no preview, and what to do. */
+export const UNNAMED_TASK =
+  "This task gets its name from its next message, and the bot is told that name. Send a message or rename the task, then preview it again.";
+/**
+ * The most of one part's text `task.context` answers. Only the bot's own files can be longer: with
+ * the memory's limit and the situation's, the answer stays under the web host's result limit.
+ */
+export const CONTEXT_PART_MAX_CHARS = 32 * 1024;
 
 /** A whole number from `payload[key]`, at least `least`; `fallback` when it is not given. */
 function wholeNumber(payload: Payload, key: string, least: number, fallback: number): number {
@@ -442,6 +472,8 @@ export function botReaders(options: {
   record: EngineRecord;
   botsRoot: string;
   profile?: string;
+  /** The turn runner's preview of a task's next turn; without it `task.context` is refused. */
+  preview?: TurnRunner["preview"];
 }): Record<string, DirectRequest | DirectCall> {
   const { record, botsRoot } = options;
   /**
@@ -503,6 +535,52 @@ export function botReaders(options: {
       }
     },
     "bot.memory": aboutReadyBot(record, (botId) => listMemory(options, botId)),
+    // What the bot gets when its next turn starts in the task, its main one when none is named.
+    async "task.context"(payload: Payload) {
+      const { botId, taskId: asked } = payload;
+      if (typeof botId !== "string" || (asked !== undefined && typeof asked !== "string")) {
+        return { refused: BAD_READ };
+      }
+      if (!isReady(record, botId)) return { refused: NO_SUCH_BOT };
+      const task = record.view((state) =>
+        asked === undefined ? state.mainTask(botId) : state.task(asked),
+      );
+      if (task?.botId !== botId) return { refused: NO_SUCH_TASK };
+      // Its next message names it, and the bot is told that name: no preview can know it yet.
+      if (task.titleSource === null) return { refused: UNNAMED_TASK };
+      const seen = await options.preview?.(task.id);
+      if (seen === undefined) return { refused: NO_SUCH_BOT };
+      const folder = join(botsRoot, botId);
+      const loads = (PROGRAM_LOADS[seen.bot.agent] ?? []).flatMap((name) => {
+        const stat = lstatSync(join(folder, name), { throwIfNoEntry: false });
+        return stat?.isFile() === true ? [{ name, size: stat.size }] : [];
+      });
+      const listed = commands({ botId });
+      const reported = "value" in listed ? (listed.value as BotCommands) : undefined;
+      const skills =
+        reported?.at == null
+          ? null
+          : reported.commands
+              .filter((entry) => entry.kind === "skill")
+              .map(({ name, source }) => ({ name, source }));
+      const value: TurnContext = {
+        taskId: task.id,
+        // A part past `CONTEXT_PART_MAX_CHARS` is shortened, so the answer fits a viewer's.
+        parts: seen.parts.map((part) =>
+          part.text.length <= CONTEXT_PART_MAX_CHARS
+            ? part
+            : {
+                ...part,
+                text: part.text.slice(0, CONTEXT_PART_MAX_CHARS),
+                fullSize: Buffer.byteLength(part.text),
+              },
+        ),
+        note: seen.note,
+        loads,
+        skills,
+      };
+      return { value };
+    },
     "bot.commands": commands,
     // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
     "bot.skill": aboutReadyBot(record, (botId, payload) => {
