@@ -63,7 +63,7 @@
     - paragraph: Give a bot a task and choose when it repeats. Start with a template or write your own.
     - button "Use the Reading roundup template":
       - strong: Reading roundup
-      - text: Highlights from saved articles.
+      - text: This week's best writing on your work.
   - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

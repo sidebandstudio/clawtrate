@@ -41,7 +41,7 @@
     - heading "Start from a template" [level=2]
     - button "Use the Reading roundup template":
       - strong: Reading roundup
-      - text: Highlights from saved articles.
+      - text: This week's best writing on your work.
   - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

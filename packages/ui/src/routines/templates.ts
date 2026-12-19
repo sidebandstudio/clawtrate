@@ -22,7 +22,7 @@ export const ROUTINE_TEMPLATES: readonly RoutineTemplate[] = [
   {
     art: "city",
     title: "Reading roundup",
-    caption: "Highlights from saved articles.",
+    caption: "This week's best writing on your work.",
     text: "Find this week's best writing on what I'm working on. List five pieces, with a line on why each is worth reading.",
     when: "weekly",
     time: "17:00",
