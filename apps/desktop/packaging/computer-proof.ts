@@ -35,6 +35,16 @@ function refused(): never {
   throw new Error("The private Mac computer use trial does not match this build.");
 }
 
+function signedDesktop(env: Env, team: string): boolean {
+  const plan = signingPlan(env);
+  return (
+    env.CLAWTRATE_ENGINE_TEAM_ID === team &&
+    plan.mac === "developer-id" &&
+    plan.notarize !== null &&
+    signingProblems(env, "mac").length === 0
+  );
+}
+
 function privateOrigin(value: string | undefined): string {
   if (!value || !/^https:\/\/[a-z0-9.-]{1,253}$/.test(value)) return refused();
   const checked = checkFeedAddress(value);
@@ -84,16 +94,7 @@ export function checkComputerProof(build: ComputerBuild, env: Env, request: Buff
   )
     return refused();
   if (kind === "desktop") {
-    const plan = signingPlan(env);
-    if (
-      !macFeed ||
-      !engineFile ||
-      env.CLAWTRATE_ENGINE_TEAM_ID !== team ||
-      plan.mac !== "developer-id" ||
-      !plan.notarize ||
-      signingProblems(env, "mac").length
-    )
-      return refused();
+    if (!macFeed || !engineFile || !signedDesktop(env, team)) return refused();
   } else if (kind !== "engine-darwin" || build.sessionTeam !== team) return refused();
   const expected = { format: 1, mode: "computer-use-proof", kind, commit, version, origin };
   if (!request.equals(Buffer.from(JSON.stringify(expected) + "\n"))) return refused();
@@ -124,7 +125,7 @@ export function checkDesktopTrial(proof: ComputerProof, env: Env): void {
     env[PROOF_FLAG] !== "1" ||
     env[PROOF_ORIGIN] !== proof.origin ||
     env.CLAWTRATE_COMMIT !== proof.commit ||
-    env.CLAWTRATE_ENGINE_TEAM_ID !== proof.team ||
+    !signedDesktop(env, proof.team) ||
     env.CLAWTRATE_ENGINE_VERSION !== proof.version ||
     env.CLAWTRATE_ENGINE_FEED !== proof.engineFile ||
     env.CLAWTRATE_ENGINE_FEED_URL !== proof.origin + "/engine/feed.json" ||

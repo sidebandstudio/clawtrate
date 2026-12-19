@@ -13,7 +13,13 @@ import { MAX_DOWNLOAD_BYTES, MAX_FEED_BYTES } from "../src/main/update/engine.ts
 import type { FeedDocument } from "../packaging/feed.ts";
 import { feedText, makeFeed, type Written } from "../packaging/engine-package.ts";
 import { requireUnsignedEnvironment } from "../packaging/unsigned-environment.ts";
-import { engineDefines, enginePackage, updateDefines } from "../packaging/update-defines.ts";
+import {
+  ENGINE_FEED_LIMIT,
+  ENGINE_PACKAGE_LIMIT,
+  engineDefines,
+  enginePackage,
+  updateDefines,
+} from "../packaging/update-defines.ts";
 
 const version = "0.2.1-beta.20261219.2";
 const commit = "a".repeat(40);
@@ -268,6 +274,22 @@ it.runIf(process.platform !== "win32")(
   30000,
 );
 
+it("#3348: both Mac trial archives and their serialized feed fit the engine updater", () => {
+  const trial = checkComputerProof(engine, common, engineLine);
+  const selection = checkComputerProof(desktop, app, appLine);
+  const limit = files.map((entry) => ({ ...entry, size: ENGINE_PACKAGE_LIMIT }));
+  const text = feedText(makeFeed(version, now, limit, trial));
+  const full = text.padEnd(ENGINE_FEED_LIMIT);
+  expect(() => engineDefines(app, () => full, selection)).not.toThrow();
+  expect(() => engineDefines(app, () => full + "\n", selection)).toThrow("invalid engine feed");
+  for (const target of MAC_TARGETS) {
+    const large = limit.map((entry) =>
+      entry.target === target ? { ...entry, size: entry.size + 1 } : entry,
+    );
+    expect(() => makeFeed(version, now, large, trial)).toThrow("invalid engine feed");
+  }
+});
+
 it("#3348: both private Mac archives and both installers use exactly the approved version and origin", () => {
   const request = checkComputerProof(engine, common, engineLine);
   const selection = checkComputerProof(desktop, app, appLine);
@@ -316,6 +338,9 @@ it("#3348: both private Mac archives and both installers use exactly the approve
       engineDefines(app, () => JSON.stringify({ ...feed, files: invalid }), selection),
     ).toThrow();
   for (const overrides of [
+    { CSC_NAME: "" },
+    { APPLE_KEYCHAIN_PROFILE: "" },
+    { APPLE_API_KEY_ID: "partial" },
     { CLAWTRATE_ENGINE_VERSION: version + "1" },
     { CLAWTRATE_ENGINE_FEED: "/other/engine-feed.json" },
     { CLAWTRATE_MAC_PROOF_ORIGIN: "https://other.test" },
