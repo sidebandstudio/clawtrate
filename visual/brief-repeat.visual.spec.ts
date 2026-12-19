@@ -21,6 +21,7 @@ const SIZES = [
 ] as const;
 
 type Fixture = {
+  getState(): ClawtrateState;
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
   sent: BridgeCommand[];
 };
@@ -77,6 +78,10 @@ async function change(page: Page, kind: string, arg: unknown = null) {
                 each.purpose === "brief" ? { ...each, enabled: false, nextRunAt: null } : each,
               ),
             );
+          case "no-guards":
+            return { ...state, connection: { ...state.connection, routineGuards: false } };
+          case "another-engine":
+            return { ...state, connection: { ...state.connection, gatewayId: "another" } };
           case "flag-off":
             // An engine from before: its brief routines can't name their chat.
             return { ...state, connection: { ...state.connection, briefRoutines: false } };
@@ -411,6 +416,100 @@ test.describe("Repeat this brief", () => {
       await turnOn(page);
       expect(await pastEdge(page, "repeat")).toEqual([]);
     }
+  });
+
+  const creates = async (page: Page) =>
+    (await sentOf(page)).filter((each) => each.type === "createBriefRoutine");
+  const briefList = (page: Page) =>
+    page.evaluate(() =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture
+        .getState()
+        .routines.routines.filter((each) => each.purpose === "brief"),
+    );
+  const unanswered = async (page: Page, mode: string, older = false) => {
+    await open(page, "dark", SIZES[0], `&briefon=${mode}`);
+    await change(page, "no-routine");
+    if (older) await change(page, "no-guards");
+    await openCard(page);
+    await turnOn(page);
+    await expect(card(page).getByTestId("repeat-first")).toContainText("Not confirmed.");
+    expect(await writes(page)).toEqual(["createBriefRoutine"]);
+    const id = (await creates(page))[0]!.commandId;
+    expect(id).toBeTruthy();
+    return id;
+  };
+
+  for (const mode of ["lost", "lost-twice"])
+    test(`#3606: retrying Turn on after ${mode === "lost" ? "one lost request" : "two lost requests"} uses one id and the latest choices`, async ({
+      page,
+    }) => {
+      const id = await unanswered(page, mode);
+      if (mode === "lost-twice") {
+        await turnOn(page);
+        await expect(card(page).getByTestId("repeat-first")).toContainText("Not confirmed.");
+        expect((await creates(page)).map((each) => each.commandId)).toEqual([id, id]);
+      }
+      await card(page).getByLabel("Time", { exact: true }).fill("07:30");
+      await turnOn(page);
+      await expect(notice(page).getByRole("button", { name: "Undo" })).toBeVisible();
+      await expect(notice(page)).toContainText("Next brief tomorrow at 7:30 AM.");
+      const sent = await creates(page);
+      expect(sent.map((each) => each.commandId)).toEqual(mode === "lost" ? [id, id] : [id, id, id]);
+      expect(await writes(page)).toHaveLength(sent.length);
+      expect(await briefList(page)).toMatchObject([{ schedule: { expr: "30 7 * * 1-5" } }]);
+    });
+
+  test("#3606: retrying Turn on without receipt support recovers one routine without Undo", async ({
+    page,
+  }) => {
+    const id = await unanswered(page, "unlisted", true);
+    await run(page, 1_000);
+    await turnOn(page);
+    await expect(notice(page)).toContainText("Repeats weekdays.");
+    await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+    expect((await creates(page)).map((each) => each.commandId)).toEqual([id, id]);
+    expect(await briefList(page)).toHaveLength(1);
+  });
+
+  test("#3606: retrying Turn on after a refusal starts a new create", async ({ page }) => {
+    const id = await unanswered(page, "retry-refused");
+    await turnOn(page);
+    await expect(card(page).getByTestId("repeat-first")).toContainText(
+      "Couldn't turn it on: Marlow isn't ready yet.",
+    );
+    expect((await creates(page)).map((each) => each.commandId)).toEqual([id, id]);
+    await turnOn(page);
+    await expect(notice(page)).toContainText("Repeats weekdays.");
+    const sent = await creates(page);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]!.commandId).toBeTruthy();
+    expect(sent[2]!.commandId).not.toBe(id);
+  });
+
+  test("#3606: retrying Turn on after switching engines starts a new create", async ({ page }) => {
+    const id = await unanswered(page, "lost");
+    await change(page, "another-engine");
+    await expect(card(page)).toBeVisible();
+    await turnOn(page);
+    await expect(notice(page)).toContainText("Repeats weekdays.");
+    const sent = await creates(page);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.stamp.gatewayId).toBe("another");
+    expect(sent[1]!.commandId).toBeTruthy();
+    expect(sent[1]!.commandId).not.toBe(id);
+  });
+
+  test("#3606: Turn on reports a change already in the read back without Undo", async ({
+    page,
+  }) => {
+    await open(page, "dark", SIZES[0], "&briefon=changed");
+    await change(page, "no-routine");
+    await openCard(page);
+    await turnOn(page);
+    await expect(page.getByTestId("repeat-on")).toContainText("every day at 7:30 AM");
+    await expect(notice(page)).toHaveText("Repeats every day. Next brief tomorrow at 7:30 AM.");
+    await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+    expect(await writes(page)).toEqual(["createBriefRoutine"]);
   });
 
   test("Not confirmed reads again, and the one that landed is shown by the record, never made twice", async ({

@@ -638,19 +638,32 @@ function RepeatHere({
   const owner = (routine && env.bots.find((each) => each.id === routine.botId)) ?? bot;
   const stamp = () => gatewayStamp(env.connection);
   const listedOn = useRef(state.routines.listedOn);
-  const undoing = useRef<{ id: string; change: string; stamp: GatewayStamp } | null>(null);
+  const undoing = useRef<{
+    id: string;
+    change: string;
+    stamp: GatewayStamp;
+    beforeRevision: number | null;
+  } | null>(null);
   // A later edit can leave every visible field the same. Retire the keyboard shortcut too.
   useLayoutEffect(() => {
     // The receipt can arrive on a new connection to the same engine.
     listedOn.current = state.routines.listedOn;
     const last = undoing.current;
     if (!last || !runner.notice?.action?.undo) return;
-    if (
-      !sameStamp(last.stamp, stamp()) ||
-      env.connection.routineGuards !== true ||
-      routines.find((each) => each.id === last.id)?.change !== last.change
-    )
-      runner.dismiss();
+    if (!sameStamp(last.stamp, stamp()) || env.connection.routineGuards !== true)
+      return runner.dismiss();
+    // The host can deliver the answer before the list. The list from before the
+    // press, or the original create on its way to the edit, isn't a later change.
+    const current = routines.find((each) => each.id === last.id);
+    if (current?.change === last.change) {
+      last.beforeRevision = null;
+      return;
+    }
+    if (last.beforeRevision !== null) {
+      if (!current && state.routines.revision === last.beforeRevision) return;
+      if (current?.change === last.id) return;
+    }
+    runner.dismiss();
   });
 
   // This chat takes the brief's runs only if it is listed open and no bot started it: the engine
@@ -733,43 +746,48 @@ function RepeatHere({
     (await env.invoke({ type: "readBotRoutines", botId })).routines;
 
   /** On: the card gives way, and the notice says when, and where when it isn't this chat. */
-  const turnedOn = (
-    made: Routine,
-    there: boolean,
-    change: string | null | undefined,
-    back?: BriefRoutineEdit,
-  ) => {
+  const turnedOn = (made: Routine, change: string | null | undefined, back?: BriefRoutineEdit) => {
     doubt.current = null;
     close();
     const tz = made.schedule.tz ?? viewerZone();
     const days = cadenceWords(made).replace(/ at .*$/u, "");
-    const elsewhere = there ? "" : ` in ${bot.name}'s chat`;
+    const elsewhere = made.sharedSessionKey === env.taskKey ? "" : ` in ${bot.name}'s chat`;
     const text =
       made.nextRunAt === null
         ? `Repeats ${days}${elsewhere}.`
         : `Repeats ${days}. Next brief ${dayWords(made.nextRunAt, Date.now(), tz)} at ${clockIn(made.nextRunAt, tz)}${elsewhere}.`;
-    if (!change) return runner.tell({ tone: "info", text });
-    if (made.change !== change) return;
-    undoing.current = { id: made.id, change, stamp: stamp() };
+    if (!change || made.change !== change) return runner.tell({ tone: "info", text });
+    undoing.current = {
+      id: made.id,
+      change,
+      stamp: stamp(),
+      beforeRevision: state.routines.revision,
+    };
     const undo = () => (back ? void putBack(made.id, back, change) : void remove(made, change));
     runner.tell({ tone: "info", text, action: { label: UNDO, undo: true, onSelect: undo } });
   };
 
-  // A listing tells us what is there. Only the receipt says which one we made, and
-  // the create's id is its first change. Never adopt a later edit as our own.
-  const settle = async (asked: Doubt, listed: Routine[], choice: Choice, there: boolean) => {
-    const id = sameStamp(asked.stamp, stamp())
-      ? await env.invoke({ type: "readRoutineCreate", ...asked }).catch(() => null)
-      : null;
-    const made = listed.find((each) => each.id === id && each.purpose === "brief");
-    if (!made || made.change !== id) {
+  const receipt = (asked: Doubt) =>
+    env.invoke({ type: "readRoutineCreate", ...asked }).catch(() => null);
+
+  // A receipt and a replay both identify the original create. A later edit ends
+  // our claim to its choices, even when all the fields came back the same.
+  const settle = async (
+    asked: Doubt,
+    made: Routine | undefined,
+    choice: Choice,
+    readOnly = false,
+  ) => {
+    if (made?.purpose !== "brief" || made.change !== made.id) {
       await env.invoke({ type: "refreshRoutines" });
       return;
     }
     const edit = changesFrom(made, choice, Date.now());
-    if (Object.keys(edit).length === 0) {
+    const same = Object.keys(edit).length === 0;
+    if (same || readOnly) {
       await env.invoke({ type: "refreshRoutines" });
-      return turnedOn(made, there, made.change);
+      if (same) turnedOn(made, made.change);
+      return;
     }
     const back: BriefRoutineEdit = {
       ...(edit.schedule ? { schedule: made.schedule } : {}),
@@ -788,43 +806,62 @@ function RepeatHere({
       result = { status: "unknown", error: errorText(error) };
     }
     if (result.status !== "saved") return say(writeNote("turn it on", result)!);
-    if (there) await env.invoke({ type: "refreshRoutines" });
-    turnedOn(result.routine, there, result.change, back);
+    await env.invoke({ type: "refreshRoutines" });
+    turnedOn(result.routine, result.change, back);
   };
 
-  // Read first, as the Routines editor checks a save in doubt: a brief routine already going to
-  // this chat is shown, never made again, and a Turn on in doubt that landed is the one made. Then
-  // one write; with no answer that settles it, the routines are read again.
   const turnOn = async (choice: Choice) => {
-    const chat = ownChat ? env.taskKey : null;
-    const input = newRoutine(choice, bot.name, chat, Date.now());
-    const there = chat !== null;
+    const input = newRoutine(choice, bot.name, ownChat ? env.taskKey : null, Date.now());
     setBusy(true);
     setNote(null);
     try {
-      let before: Routine[];
-      try {
-        before = await readRoutines(bot.id);
-      } catch (error) {
-        return say(`Couldn't turn it on: ${errorText(error)}`);
-      }
+      if (!sameStamp(doubt.current?.stamp, stamp())) doubt.current = null;
       const asked = doubt.current;
-      if (asked) return await settle(asked, before, choice, there);
-      // The chat has one: listed, it takes the card's place.
-      if (goesThere(before, input)) return void (await env.invoke({ type: "refreshRoutines" }));
-      const attempt = { commandId: randomId(), stamp: stamp() };
+      const id = asked && (await receipt(asked));
+      if (!asked || id) {
+        let before: Routine[];
+        try {
+          before = await readRoutines(bot.id);
+        } catch (error) {
+          return say(`Couldn't turn it on: ${errorText(error)}`);
+        }
+        if (asked)
+          return await settle(
+            asked,
+            before.find((each) => each.id === id),
+            choice,
+          );
+        if (goesThere(before, input)) return void (await env.invoke({ type: "refreshRoutines" }));
+      }
+
+      // A press can repeat a create whose answer was lost. Only the original id
+      // lets the engine answer from its receipt if the first request did arrive.
+      const attempt = asked ?? { commandId: randomId(), stamp: stamp() };
       let result: RoutineWrite;
       try {
         result = await env.invoke({ type: "createBriefRoutine", input, ...attempt });
       } catch (error) {
         result = { status: "unknown", error: errorText(error) };
       }
-      if (result.status === "saved") return turnedOn(result.routine, there, result.change);
+      if (result.status === "saved") {
+        if (asked && env.connection.routineGuards)
+          return await settle(asked, result.routine, choice);
+        return turnedOn(result.routine, result.change);
+      }
+      if (result.status === "refused") doubt.current = null;
       if (result.status === "unknown") doubt.current = attempt;
       const after = await readRoutines(bot.id).catch(() => null);
       if (result.status === "unknown") {
-        if (after) await settle(attempt, after, choice, there);
-        // No answer and no routine here yet. The card can ask again, never create again.
+        // Without another press, only read. A matching listing alone proves nothing.
+        if (after) {
+          const created = await receipt(attempt);
+          await settle(
+            attempt,
+            after.find((each) => each.id === created),
+            choice,
+            true,
+          );
+        }
         if (shown.current && doubt.current && !goesThere(after ?? [], input))
           setNote(writeNote("turn it on", result));
         return;

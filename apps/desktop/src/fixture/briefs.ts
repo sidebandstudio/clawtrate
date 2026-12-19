@@ -416,6 +416,7 @@ function nextAt(schedule: Routine["schedule"], now: number): number | null {
  */
 export function briefCommands(turnOn: string | null = null) {
   let made = 0;
+  let attempts = 0;
   let receipt: { commandId: string; id: string } | undefined;
   // Landed on the engine and not listed yet (`briefon=unlisted`): read, then listed on a refresh.
   let unlisted: Routine[] = [];
@@ -433,7 +434,7 @@ export function briefCommands(turnOn: string | null = null) {
         ),
         omitted: 0,
       }));
-    if (command.type === "refreshRoutines" && get().connection.briefs === true) {
+    const publish = () => {
       const now = get();
       if (unlisted.length > 0)
         set({
@@ -441,10 +442,17 @@ export function briefCommands(turnOn: string | null = null) {
           routines: { ...now.routines, routines: [...now.routines.routines, ...unlisted] },
         });
       unlisted = [];
+    };
+    if (command.type === "refreshRoutines" && get().connection.briefs === true) {
+      publish();
       return Promise.resolve();
     }
     if (command.type === "readRoutineCreate")
-      return Promise.resolve(receipt?.commandId === command.commandId ? receipt.id : null);
+      return Promise.resolve(
+        get().connection.routineGuards && receipt?.commandId === command.commandId
+          ? receipt.id
+          : null,
+      );
     if (!isBriefCommand(command)) return undefined;
     const state = get();
     if (state.connection.briefs !== true) return Promise.reject(NOT_AVAILABLE());
@@ -464,7 +472,26 @@ export function briefCommands(turnOn: string | null = null) {
           status: "refused",
           error: "A routine here runs in a new task each run or in the same task.",
         });
-      if (turnOn === "refuse") {
+      attempts++;
+      if (receipt && receipt.commandId === command.commandId) {
+        const { id } = receipt;
+        const routine = [...routines, ...unlisted].find((each) => each.id === id);
+        if (!routine) return later({ status: "deleted" });
+        return later(
+          {
+            status: "saved",
+            routine,
+            change: state.connection.routineGuards ? id : undefined,
+          },
+          publish,
+        );
+      }
+      if (
+        ((turnOn === "lost" || turnOn === "retry-refused") && attempts === 1) ||
+        (turnOn === "lost-twice" && attempts <= 2)
+      )
+        return later({ status: "unknown", error: "The engine didn't answer in time." });
+      if (turnOn === "refuse" || (turnOn === "retry-refused" && attempts === 2)) {
         const name = state.bots.find((each) => each.id === input.botId)?.name ?? "That bot";
         return later({ status: "refused", error: `${name} isn't ready yet.` });
       }
@@ -485,7 +512,7 @@ export function briefCommands(turnOn: string | null = null) {
         ...fields,
         ...(chat ? { sharedSessionKey: taskId } : {}),
         id,
-        change: id,
+        ...(state.connection.routineGuards ? { change: id } : {}),
         nextRunAt: nextAt(input.schedule, Date.now()),
         lastRunAt: null,
         lastStatus: null,
@@ -519,6 +546,18 @@ export function briefCommands(turnOn: string | null = null) {
           else put([...get().routines.routines, routine]);
         }, 1_000);
         return later({ status: "unknown", error: "The engine didn't answer in time." });
+      }
+      if (turnOn === "changed") {
+        const schedule = { ...routine.schedule, expr: "30 7 * * *" };
+        const laterEdit = {
+          ...routine,
+          change: "later",
+          schedule,
+          nextRunAt: nextAt(schedule, Date.now()),
+        };
+        return later({ status: "saved", routine: laterEdit, change: routine.change }, () =>
+          put([...get().routines.routines, laterEdit]),
+        );
       }
       return later({ status: "saved", routine, change: routine.change }, () =>
         put([...get().routines.routines, routine]),
