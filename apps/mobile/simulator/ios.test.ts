@@ -128,6 +128,9 @@ import {
   stillWords,
   switcherSnapshot,
   tap,
+  searchCancel,
+  searchField,
+  searchScope,
   backToBots,
   navBack,
   homeBar,
@@ -781,7 +784,7 @@ describe("the iOS app", () => {
     // once it has come.
     const openSearch: Step[] = [
       tap(homeBar.search),
-      waitFor({ id: "search-field" }, 20_000),
+      waitFor(searchField(), 20_000),
       still,
       {
         runFlow: {
@@ -798,10 +801,12 @@ describe("the iOS app", () => {
     ]);
     if (await shoot()) {
       const task = { id: "search-option-task:.*", text: `Task ${lit(title)},.*` };
+      await steps("search-empty", openSearch);
+      await shoot("search-empty");
       await steps("search-task-title", [
-        ...openSearch,
+        tap(searchField()),
         { inputText: "full" },
-        see({ id: "search-field", text: "full" }),
+        see(searchField("full")),
         waitFor(task),
       ]);
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
@@ -819,7 +824,9 @@ describe("the iOS app", () => {
       // A long result list with the keyboard up (#2060), at its start and at its end. Dragging the
       // list puts the keyboard away, so the end is reached first and the field tapped after.
       await steps("search-long-list", [
-        typeInto("search-field", "e"),
+        // The system field's clear button empties it and gives it the keyboard, folded or not.
+        tap({ text: "Clear text" }),
+        { inputText: "e" },
         waitFor({ id: "search-option-task:.*" }),
         waitFor({ id: "search-option-message.*" }, 30_000),
         still,
@@ -833,14 +840,11 @@ describe("the iOS app", () => {
           },
         },
         still,
-        tap({ id: "search-field" }),
+        tap(searchField()),
         still,
       ]);
       await shootPostures("search-keyboard-end");
-      await steps("close-task-title-search", [
-        tap({ id: "search-cancel" }),
-        waitFor({ id: "home" }),
-      ]);
+      await steps("close-task-title-search", [tap(searchCancel), waitFor({ id: "home" })]);
     }
     // The person's message in the disk task, as VoiceOver reads its row.
     const message = {
@@ -850,10 +854,10 @@ describe("the iOS app", () => {
     const before = searches().length;
     await steps("search-find", [
       ...openSearch,
-      see({ id: "search-scope-all", text: "All" }),
+      see(searchScope("All")),
       // Typed into the field as it opened, with no tap first.
       { inputText: "transcode" },
-      see({ id: "search-field", text: "transcode" }),
+      see(searchField("transcode")),
       waitFor(message, 30_000),
       still,
     ]);
@@ -868,11 +872,11 @@ describe("the iOS app", () => {
     expect(asks.length).toBeLessThan("transcode".length);
     await steps("search-scopes", [
       // Bots asks the engine nothing and shows no message; All shows it again.
-      tap({ id: "search-scope-bots" }),
+      tap(searchScope("Bots")),
       notSee(message),
-      tap({ id: "search-scope-all" }),
-      waitFor(message, 20_000),
     ]);
+    await shoot("search-scope-bots");
+    await steps("search-scope-all", [tap(searchScope("All")), waitFor(message, 20_000)]);
     await shoot("search-results");
     await steps("search-open-and-back", [
       tap(message),
@@ -882,15 +886,15 @@ describe("the iOS app", () => {
       waitFor(lit(asked), 20_000),
       tap({ id: "back", text: "Back to Search" }),
       waitFor(message, 20_000),
-      see({ id: "search-field", text: "transcode" }),
-      tap({ id: "search-cancel" }),
+      see(searchField("transcode")),
+      tap(searchCancel),
       waitFor({ id: "home" }, 20_000),
       tap(homeBar.search),
-      waitFor({ id: "search-field" }, 20_000),
+      waitFor(searchField(), 20_000),
       still,
-      notSee({ id: "search-field", text: "transcode" }),
+      notSee(searchField("transcode")),
       notSee(message),
-      tap({ id: "search-cancel" }),
+      tap(searchCancel),
       waitFor({ id: "home" }, 20_000),
     ]);
   });
@@ -926,7 +930,7 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${hyssop}` }, 60_000),
         tap(homeBar.search),
-        waitFor({ id: "search-field" }, 20_000),
+        waitFor(searchField(), 20_000),
         still,
         {
           runFlow: {
@@ -3077,7 +3081,7 @@ describe("the iOS app", () => {
         );
         await open("search", [
           tap(homeBar.search),
-          waitFor({ id: "search-field" }),
+          waitFor(searchField()),
           see(lit("Search bots, tasks, links and messages.")),
         ]);
         // The machine's state beside its name; its one action, Forget, is on its own page.
@@ -3085,7 +3089,7 @@ describe("the iOS app", () => {
         await open(
           "settings",
           [
-            tap({ id: "search-cancel" }),
+            tap(searchCancel),
             ...openSettings,
             see({
               id: "settings-machine-line",
@@ -3742,12 +3746,12 @@ describe("the iOS app", () => {
           waitFor({ id: "home" }, 120_000),
           homeRow({ id: `bot-${agrimony}` }),
           tap(homeBar.search),
-          waitFor({ id: "search-field" }),
+          waitFor(searchField()),
           { pressKey: "Enter" },
         ]);
         const boxes = await layout();
         const body = boxes.get("search-results")?.[0];
-        const row = boxes.get("search-controls")?.[0];
+        const row = boxes.get("search-scope-row")?.[0];
         expect(body).toBeDefined();
         expect(row).toBeDefined();
         const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
@@ -3770,7 +3774,7 @@ describe("the iOS app", () => {
         // Also capture the other screens that use the frame when pictures were requested.
         if (pictures) {
           await open("machines", [
-            tap({ id: "search-cancel" }),
+            tap(searchCancel),
             ...openSettings,
             tap({ id: "gateway-details-open" }),
             waitFor({ id: "machines" }),
@@ -3786,10 +3790,7 @@ describe("the iOS app", () => {
           await open("new-bot", [tap({ id: "new-bot-open" }), waitFor({ id: "new-bot" })]);
           await steps("frame-close-new-bot", [tap({ id: "new-bot-close" })]);
         } else {
-          await steps("frame-close-search", [
-            tap({ id: "search-cancel" }),
-            waitFor({ id: "home" }),
-          ]);
+          await steps("frame-close-search", [tap(searchCancel), waitFor({ id: "home" })]);
         }
         const bot = { id: `bot-${agrimony}` };
         await steps("frame-duplicate", [
@@ -7022,7 +7023,7 @@ describe("the iOS app", () => {
           notSee({ id: `recent-preview-${roses}` }),
           see({ id: `bot-name-${otto}`, text: "Otto" }),
           tap(homeBar.search),
-          waitFor({ id: "search-field" }, 20_000),
+          waitFor(searchField(), 20_000),
           { inputText: "Roses" },
           // The words are in the status row's text, not on the row itself.
           waitFor({ text: lit("No results for “Roses”.") }, 30_000),

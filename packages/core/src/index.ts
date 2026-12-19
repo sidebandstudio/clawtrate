@@ -173,3 +173,4 @@ export * from "./claude-code.ts";
 export * from "./drafts.ts";
 export * from "./state-patch.ts";
 export * from "./speech.ts";
+export * from "./call-speech.ts";

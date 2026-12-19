@@ -489,6 +489,11 @@ const ALLOWED: Record<string, string> = {
     "static, the last line of each section a build has written (two)",
   "packages/core/src/guides.ts:readGuidesLimits>shown":
     "one call; the bot ids of the one agents.list its caller read, held by the limit function that call returns",
+  // Scripted stand-ins for a call's speech (call-speech.ts): made by a check, never by a host.
+  "packages/core/src/call-speech.ts:scriptedVoice>spoken":
+    "a check's record; one text for each reply one scripted voice was asked to read, dropped with it",
+  "packages/core/src/call-speech.ts:listen>mine.timers":
+    "one listening's pending timers; each leaves as it fires and all are cleared when it ends",
 };
 
 describe("the source keeps no collection outside the registry", () => {
