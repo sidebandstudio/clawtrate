@@ -133,24 +133,20 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings"
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions" [selected]
-    - tab "Details"
-    - tab "Computer"
-  - tabpanel "Instructions":
+  - region "Bot settings":
+    - button "Back to settings"
+    - heading "How it works" [level=3]
     - strong: AGENTS.md
     - text: Applies to all tasks
     - button "Expand editor"
     - paragraph: AGENTS.md is too long to edit here.
     - text: Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say what you changed. Keep each answer short and say Read only
-    - button "Personality SOUL.md"
-    - button "Memory MEMORY.md"
   - status
 - status
