@@ -2142,6 +2142,9 @@ export function Chat({
 
   const listed = state.tasksByBot[bot.id] ?? [];
   const taskCount = onTasks && !obscured ? otherTaskCount(bot.id, listed, task.key) : null;
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const rail = useVerticalBar();
   const vertical = useVerticalBar(!covered && !navBar);
   useEffect(() => {
     if (!focusMore) return;
@@ -2211,7 +2214,7 @@ export function Chat({
   const frame = (
     <ScreenFrame
       top={!navBar}
-      rail={vertical}
+      rail={rail}
       pane={sidebar && !sidebar.hidden ? "detail" : undefined}
       pointerEvents={showingInfo ? "none" : "auto"}
       accessibilityElementsHidden={showingInfo}

@@ -347,6 +347,9 @@ export function BotProfile({
   const machine = useMachine();
   const { c } = useTheme();
   const navBar = useNavBar();
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(visible && !navBar);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [reveal, setReveal] = useState<BackReveal | null>(null);
@@ -563,7 +566,7 @@ export function BotProfile({
       <BackLayer shown={detail === null} reveal={detail ? reveal : null}>
         <ScreenFrame
           top={!navBar}
-          rail={rail || foldedBar}
+          rail={rail || folded}
           pane={left > 0 ? "detail" : undefined}
           style={{ flex: 1, backgroundColor: c.bg }}
           testID="bot-profile"
@@ -857,7 +860,7 @@ export function BotProfile({
         <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
           <ScreenFrame
             top={!navBar}
-            rail={rail || foldedBar}
+            rail={rail || folded}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="profile-detail"
@@ -999,12 +1002,13 @@ export function ProfileUsage({
   const runtime = useRuntime();
   const { c } = useTheme();
   const navBar = useNavBar();
-  const foldedBar = useFoldedVerticalBar(!navBar);
+  const folded = useFoldedVerticalBar();
+  const foldedBar = folded && !navBar;
   const [period, setPeriod] = useState<UsagePeriod>("week");
   return (
     <ScreenFrame
       top={!navBar}
-      rail={rail || foldedBar}
+      rail={rail || folded}
       style={{ backgroundColor: c.bg, flex: 1 }}
       pane={left > 0 ? "detail" : undefined}
     >
