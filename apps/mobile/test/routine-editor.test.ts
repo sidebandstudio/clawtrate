@@ -211,7 +211,7 @@ const expand = async (testID: string) =>
   act(async () => byId(testID).props.onIsExpandedChange(true));
 const title = () => modifierOf(byId("routine-editor").props, "navigationTitle");
 const off = (testID: string) => modifierOf(byId(testID).props, "disabled");
-const sheet = () => view!.root.findByType(nativeType("BottomSheet"));
+const sheet = () => view!.root.findByType(nativeType("Modal"));
 const stack = () => view!.root.findByType(nativeType("NavigationStack"));
 
 const EMPTY_RUNS = { runs: [], nextOffset: null };
@@ -464,7 +464,7 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
   send.mockResolvedValue(EMPTY_RUNS);
   await render(fixture({ admin: true }), null);
   await press("new-routine");
-  expect(sheet().props.isPresented).toBe(true);
+  expect(sheet().props.presentationStyle).toBe("pageSheet");
   expect(title()).toBe("New routine");
   expect(modifierOf(byId("routine-editor").props, "navigationBarTitleDisplayMode")).toBe("inline");
   const items = view!.root.findAllByType(nativeType("ToolbarItem"));
@@ -475,11 +475,12 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
     ["cancellationAction", "Cancel"],
     ["confirmationAction", "Save"],
   ]);
-  // The form keeps the app's page colour and tint.
+  // The form keeps the app's page colour and tint; Cancel takes the label colour and Save the accent.
   const dark = themeFor("dark").c;
   expect(modifierOf(byId("routine-editor").props, "background")).toBe(dark.bg);
   expect(modifierOf(byId("routine-editor").props, "tint")).toBe(dark.accent);
-  expect(modifierOf(stack().props, "presentationBackground")).toBe(dark.bg);
+  expect(modifierOf(stack().props, "tint")).toBe(dark.text);
+  expect(modifierOf(byId("routine-editor-save").props, "tint")).toBe(dark.accent);
   expect(byId("routine-name").props.placeholder).toBe("Morning check-in");
   expect(byId("routine-instruction").props.placeholder).toBe("What should Alder do each time?");
   expect(byId("routine-when").props.selection).toBe("weekdays");
@@ -512,12 +513,12 @@ it("#3473: Cancel closes the sheet and sends nothing", async () => {
   await typeText("routine-name", "Never sent");
   await press("routine-editor-cancel");
   expect(allById("routine-editor")).toHaveLength(0);
-  expect(view!.root.findAllByType(nativeType("BottomSheet"))).toHaveLength(0);
+  expect(view!.root.findAllByType(nativeType("Modal"))).toHaveLength(0);
   expect(send.mock.calls.filter(([c]) => c.type === "createRoutine")).toHaveLength(0);
 
   // Swiped down, the sheet closes the same way.
   await press("new-routine");
-  await act(async () => sheet().props.onIsPresentedChange(false));
+  await act(async () => sheet().props.onRequestClose());
   expect(allById("routine-editor")).toHaveLength(0);
 });
 
@@ -637,9 +638,10 @@ it("#3473: a failed save shows its banner, and the sheet can't be closed while s
   expect(byId("routine-editor-save").props.label).toBe("Saving…");
   expect(off("routine-editor-save")).toBe(true);
   expect(off("routine-editor-cancel")).toBe(true);
-  expect(modifierOf(stack().props, "interactiveDismissDisabled")).toBe(true);
+  expect(sheet().props.allowSwipeDismissal).toBe(false);
   await press("routine-editor-cancel");
-  expect(sheet().props.isPresented).toBe(true);
+  await act(async () => sheet().props.onRequestClose());
+  expect(allById("routine-editor")).toHaveLength(1);
 
   await act(async () => pending.resolve({ status: "refused", error: "The scheduler is busy." }));
   expect(textOf(byId("routine-editor-refused"))).toBe(
@@ -647,7 +649,7 @@ it("#3473: a failed save shows its banner, and the sheet can't be closed while s
   );
   expect(byId("routine-editor-save").props.label).toBe("Save");
   expect(off("routine-editor-cancel")).toBe(false);
-  expect(modifierOf(stack().props, "interactiveDismissDisabled")).toBe(false);
+  expect(sheet().props.allowSwipeDismissal).toBe(true);
   await press("routine-editor-cancel");
   expect(allById("routine-editor")).toHaveLength(0);
 });

@@ -2,7 +2,7 @@
 // view is a host element named after it, holding its props, so a test presses a Button by calling
 // its onPress and flips a Toggle by calling its onIsOnChange. Modifiers are in expo-ui-modifiers.ts.
 
-import { createElement, useEffect, useState, type ReactNode } from "react";
+import { createElement, useState, type ReactNode } from "react";
 
 export const Button = "Button";
 export const DatePicker = "DatePicker";
@@ -67,20 +67,5 @@ export const Menu = ({ label, children, ...props }: { label: ReactNode; children
   createElement("Menu", { label, ...props }, typeof label === "string" ? null : label, children);
 // The sheet's views are drawn while it is presented; taken down, it says it has gone, as the
 // system does once its animation ends.
-export function BottomSheet({
-  isPresented,
-  onDismiss,
-  children,
-  ...props
-}: {
-  isPresented: boolean;
-  onDismiss?: () => void;
-  children?: ReactNode;
-}) {
-  useEffect(() => {
-    if (!isPresented) onDismiss?.();
-  }, [isPresented, onDismiss]);
-  return createElement("BottomSheet", { isPresented, ...props }, isPresented ? children : null);
-}
 export const ContentUnavailableView = ({ actions, ...props }: { actions?: ReactNode }) =>
   createElement("ContentUnavailableView", props, actions);
