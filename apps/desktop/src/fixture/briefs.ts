@@ -337,7 +337,13 @@ export function withBriefs(state: ClawtrateState, now: number): ClawtrateState {
   const routines = state.routines.routines.filter((each) => each.id !== BRIEF_ROUTINE);
   return {
     ...state,
-    connection: { ...state.connection, engine: true, briefs: true, briefRoutines: true },
+    connection: {
+      ...state.connection,
+      engine: true,
+      briefs: true,
+      briefRoutines: true,
+      routineGuards: true,
+    },
     routines: { ...state.routines, routines: [...routines, fixtureBriefRoutine(now)] },
     transcripts: {
       ...state.transcripts,
@@ -410,6 +416,10 @@ function nextAt(schedule: Routine["schedule"], now: number): number | null {
  */
 export function briefCommands(turnOn: string | null = null) {
   let made = 0;
+  let attempts = 0;
+  const omit = turnOn === "omitted" || turnOn === "omitted-edit";
+  const removed = turnOn === "removed" || turnOn === "removed-twice";
+  let receipt: { commandId: string; id: string } | undefined;
   // Landed on the engine and not listed yet (`briefon=unlisted`): read, then listed on a refresh.
   let unlisted: Routine[] = [];
   return (
@@ -421,12 +431,12 @@ export function briefCommands(turnOn: string | null = null) {
     // later; the list is the state's already.
     if (command.type === "readBotRoutines" && get().connection.briefs === true)
       return later(null).then(() => ({
-        routines: [...get().routines.routines, ...unlisted].filter(
+        routines: [...get().routines.routines, ...(omit ? [] : unlisted)].filter(
           (each) => each.botId === command.botId,
         ),
-        omitted: 0,
+        omitted: omit ? unlisted.length : 0,
       }));
-    if (command.type === "refreshRoutines" && get().connection.briefs === true) {
+    const publish = () => {
       const now = get();
       if (unlisted.length > 0)
         set({
@@ -434,8 +444,17 @@ export function briefCommands(turnOn: string | null = null) {
           routines: { ...now.routines, routines: [...now.routines.routines, ...unlisted] },
         });
       unlisted = [];
+    };
+    if (command.type === "refreshRoutines" && get().connection.briefs === true) {
+      publish();
       return Promise.resolve();
     }
+    if (command.type === "readRoutineCreate")
+      return Promise.resolve(
+        get().connection.routineGuards && receipt?.commandId === command.commandId
+          ? receipt.id
+          : null,
+      );
     if (!isBriefCommand(command)) return undefined;
     const state = get();
     if (state.connection.briefs !== true) return Promise.reject(NOT_AVAILABLE());
@@ -455,7 +474,26 @@ export function briefCommands(turnOn: string | null = null) {
           status: "refused",
           error: "A routine here runs in a new task each run or in the same task.",
         });
-      if (turnOn === "refuse") {
+      attempts++;
+      if (receipt && receipt.commandId === command.commandId) {
+        const { id } = receipt;
+        const routine = [...routines, ...unlisted].find((each) => each.id === id);
+        if (!routine) return later({ status: "deleted" });
+        return later(
+          {
+            status: "saved",
+            routine,
+            change: state.connection.routineGuards ? id : undefined,
+          },
+          publish,
+        );
+      }
+      if (
+        ((turnOn === "lost" || turnOn === "retry-refused") && attempts === 1) ||
+        (turnOn === "lost-twice" && attempts <= 2)
+      )
+        return later({ status: "unknown", error: "The engine didn't answer in time." });
+      if (turnOn === "refuse" || (turnOn === "retry-refused" && attempts === 2)) {
         const name = state.bots.find((each) => each.id === input.botId)?.name ?? "That bot";
         return later({ status: "refused", error: `${name} isn't ready yet.` });
       }
@@ -476,6 +514,7 @@ export function briefCommands(turnOn: string | null = null) {
         ...fields,
         ...(chat ? { sharedSessionKey: taskId } : {}),
         id,
+        ...(state.connection.routineGuards ? { change: id } : {}),
         nextRunAt: nextAt(input.schedule, Date.now()),
         lastRunAt: null,
         lastStatus: null,
@@ -494,17 +533,63 @@ export function briefCommands(turnOn: string | null = null) {
           status: "refused",
           error: "That chat already has a brief routine.",
         });
-      const routine = madeAs(`routine-brief-${++made}`);
-      if (turnOn === "unknown" || turnOn === "unlisted") {
-        // No answer comes; the routine lands a second later all the same, listed at once or only
-        // on the next refresh.
-        setTimeout(() => {
-          if (turnOn === "unlisted") unlisted = [...unlisted, routine];
-          else put([...get().routines.routines, routine]);
-        }, 1_000);
+      if (turnOn === "other") {
+        // The next read sees another viewer's routine for this brief.
+        unlisted = [madeAs(BRIEF_ROUTINE)];
         return later({ status: "unknown", error: "The engine didn't answer in time." });
       }
-      return later({ status: "saved", routine }, () => put([...get().routines.routines, routine]));
+      const routine = madeAs(`routine-brief-${++made}`);
+      const repurposed = attempts === 1 && (turnOn === "plain" || turnOn === "once");
+      const edited = (): Routine => {
+        if (turnOn === "plain") {
+          const plain = { ...routine, change: "later" };
+          delete plain.purpose;
+          delete plain.reads;
+          delete plain.deliver;
+          return plain;
+        }
+        if (turnOn === "once") {
+          const at = new Date(routine.nextRunAt!).toISOString();
+          return {
+            ...routine,
+            change: "later",
+            schedule: { ...routine.schedule, kind: "at", expr: null, at },
+          };
+        }
+        const schedule = { ...routine.schedule, expr: "30 7 * * *" };
+        return { ...routine, change: "later", schedule, nextRunAt: nextAt(schedule, Date.now()) };
+      };
+      if (turnOn === "changed") {
+        const laterEdit = edited();
+        return later({ status: "saved", routine: laterEdit, change: routine.change }, () =>
+          put([...get().routines.routines, laterEdit]),
+        );
+      }
+      if (turnOn === "removed-twice" && attempts > 1) return later({ status: "deleted" });
+      if (
+        turnOn === "unknown" ||
+        turnOn === "unlisted" ||
+        omit ||
+        (removed && attempts === 1) ||
+        repurposed ||
+        turnOn === "edited" ||
+        turnOn === "edited-before-read"
+      ) {
+        // The receipt survives a removal. A routine omitted from the list is still
+        // available when the same create reads back its own result.
+        const land = () => {
+          if (command.commandId) receipt = { commandId: command.commandId, id: routine.id };
+          if (removed) return;
+          if (turnOn === "unknown") put([...get().routines.routines, routine]);
+          else unlisted.push(turnOn === "unlisted" || turnOn === "omitted" ? routine : edited());
+        };
+        if (turnOn === "edited-before-read") land();
+        else setTimeout(land, 1_000);
+        return later({ status: "unknown", error: "The engine didn't answer in time." });
+      }
+      return later({ status: "saved", routine, change: routine.change }, () =>
+        put([...get().routines.routines, routine]),
+      );
     }
     // An edit of one landed and not listed yet lists it.
     const waiting = unlisted.find((each) => each.id === command.id);
@@ -524,12 +609,18 @@ export function briefCommands(turnOn: string | null = null) {
     const routine: Routine = {
       ...current,
       ...command.edit,
+      change: `edit-${++made}`,
       ...(command.edit.schedule && current.enabled
         ? { nextRunAt: nextAt(command.edit.schedule, Date.now()) }
         : {}),
     };
-    return later({ status: "saved", routine }, () =>
-      put(get().routines.routines.map((each) => (each.id === command.id ? routine : each))),
-    );
+    return later(null).then(() => {
+      const all = get().routines.routines;
+      const latest = all.find((each) => each.id === command.id);
+      if (command.ifChange !== undefined && command.ifChange !== latest?.change)
+        return { status: "refused", error: "the routine has changed since." };
+      put(all.map((each) => (each.id === command.id ? routine : each)));
+      return { status: "saved", routine, change: routine.change };
+    });
   };
 }
