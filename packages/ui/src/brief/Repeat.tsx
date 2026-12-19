@@ -643,7 +643,8 @@ function RepeatHere({
     id: string;
     change: string;
     stamp: GatewayStamp;
-    beforeRevision: number | null;
+    listed: boolean;
+    checkedRevision?: number;
   } | null>(null);
   // A later edit can leave every visible field the same. Retire the keyboard shortcut too.
   useLayoutEffect(() => {
@@ -653,18 +654,19 @@ function RepeatHere({
     if (!last || !runner.notice?.action?.undo) return;
     if (!sameStamp(last.stamp, stamp()) || env.connection.routineGuards !== true)
       return runner.dismiss();
-    // The host can deliver the answer before the list. The list from before the
-    // press, or the original create on its way to the edit, isn't a later change.
     const current = routines.find((each) => each.id === last.id);
     if (current?.change === last.change) {
-      last.beforeRevision = null;
+      last.listed = true;
       return;
     }
-    if (last.beforeRevision !== null) {
-      if (!current && state.routines.revision === last.beforeRevision) return;
-      if (current?.change === last.id) return;
-    }
-    runner.dismiss();
+    if (last.listed) return runner.dismiss();
+    // The answer can overtake its list, even after another list changed during the press.
+    // Until this write appears, check the routine itself once per list before retiring Undo.
+    if (last.checkedRevision === state.routines.revision) return;
+    last.checkedRevision = state.routines.revision;
+    void env.invoke({ type: "readRoutine", id: last.id, stamp: last.stamp }).then((kept) => {
+      if (kept?.change !== last.change) runner.dismiss();
+    }, runner.dismiss);
   });
 
   // This chat takes the brief's runs only if it is listed open and no bot started it: the engine
@@ -769,7 +771,7 @@ function RepeatHere({
       id: made.id,
       change,
       stamp: stamp(),
-      beforeRevision: state.routines.revision,
+      listed: false,
     };
     const undo = () => (back ? void putBack(made.id, back, change) : void remove(made, change));
     runner.tell({ tone: "info", text, action: { label: UNDO, undo: true, onSelect: undo } });

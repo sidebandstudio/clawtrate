@@ -30,7 +30,7 @@ test("a brief asked for in a chat is repeated there: one brief routine that name
   await field.press("Enter");
   const transcript = page.getByTestId("transcript");
   await expect(transcript.getByRole("article", { name: ASKED_BRIEF_TITLE })).toBeVisible();
-  const repeat = transcript.getByTestId("repeat");
+  const repeat = transcript.getByTestId("message").getByTestId("repeat");
   await repeat.getByRole("button", { name: "Repeat this brief" }).click();
   const card = repeat.getByTestId("repeat-card");
   await expect(card.getByText("This chat", { exact: true })).toBeVisible();
@@ -102,16 +102,22 @@ test("#3606: Undo of Turn on leaves a later edit in place on the engine", async 
 
 // The first create reaches the engine after the card's receipt read, just before the
 // retry arrives. Both answers come from the host, but the card sees only the second.
-for (const edit of [false, true])
-  test(`#3606: retrying Turn on ${edit ? "returns the first routine before a guarded edit" : "gets the same create receipt and writes nothing more"}`, async ({
-    page,
-  }) => {
-    const name = edit ? "Robin" : "Heron";
+for (const [name, outcome, result] of [
+  ["Heron", "same", "gets the same create receipt and writes nothing more"],
+  ["Robin", "edit", "returns the first routine before a guarded edit"],
+  ["Kestrel", "pause", "leaves a newer pause in place without promising a repeat"],
+  ["Wren", "once", "leaves a one-time brief holding its chat"],
+  ["Swift", "remove", "starts fresh once after a confirmed deletion"],
+] as const)
+  test(`#3606: retrying Turn on ${result}`, async ({ page }) => {
+    const edit = outcome === "edit";
     const botId = await seedBot(url(), name);
     await seedTask(url(), botId, "Daily notes");
     const ids: (string | undefined)[] = [];
     const answers: RoutineWrite[] = [];
     const guards: (string | undefined)[] = [];
+    const held: (() => void)[] = [];
+    let delayList = false;
     await page.clock.setFixedTime(new Date());
     await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
       const server = ws.connectToServer();
@@ -134,11 +140,18 @@ for (const edit of [false, true])
             }),
           );
         }
+        // Deliver the fresh create's answer ahead of the list containing it.
+        if (ids.length === 3) delayList = true;
+        const replay = !retry;
         retry = request;
-        server.send(JSON.stringify(first));
+        server.send(replay ? JSON.stringify(first) : message);
       });
-      server.onMessage((message) => {
+      server.onMessage(async (message) => {
         const answer = JSON.parse(String(message)) as BridgeServerMessage;
+        if (delayList && answer.type !== "result") {
+          held.push(() => ws.send(message));
+          return;
+        }
         if (
           answer.type === "result" &&
           answer.ok &&
@@ -146,7 +159,30 @@ for (const edit of [false, true])
           (answer.id === first?.id || answer.id === retry.id)
         ) {
           answers.push(answer.value as RoutineWrite);
-          if (answer.id === first?.id) return server.send(JSON.stringify(retry));
+          if (answer.id === first?.id) {
+            if (outcome === "pause" || outcome === "remove" || outcome === "once") {
+              // Another viewer acts after the original create and before its replay.
+              const initial = answers[0];
+              if (initial?.status !== "saved") throw new Error("Expected a saved routine");
+              const at = new Date(Date.now() + 86_400_000).toISOString();
+              const action = {
+                pause: { type: "setRoutineEnabled", enabled: false },
+                once: {
+                  type: "updateBriefRoutine",
+                  edit: { schedule: schedule({ kind: "at", at }) },
+                },
+                remove: { type: "removeRoutine" },
+              }[outcome];
+              const other = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
+                ...action,
+                id: initial.routine.id,
+                listedOn: state.connection.hello,
+                stamp,
+              }));
+              expect(other.status).toBe(outcome === "remove" ? "removed" : "saved");
+            }
+            return server.send(JSON.stringify(retry));
+          }
         }
         ws.send(message);
       });
@@ -155,7 +191,8 @@ for (const edit of [false, true])
     const field = page.getByTestId("composer-input");
     await field.fill("Write me a brief");
     await field.press("Enter");
-    const repeat = page.getByTestId("repeat");
+    // Start from the saved message. The live reply is replaced when the turn finishes.
+    const repeat = page.getByTestId("message").getByTestId("repeat");
     await repeat.getByRole("button", { name: "Repeat this brief" }).click();
     const button = repeat.getByRole("button", { name: "Turn on" });
     await button.click();
@@ -163,11 +200,10 @@ for (const edit of [false, true])
     expect(ids).toEqual([expect.any(String)]);
     if (edit) await repeat.getByRole("button", { name: "Phone notification" }).click();
     await button.click();
-    await expect.poll(() => answers.length).toBe(2);
-    expect(ids).toEqual([ids[0], ids[0]]);
-    const [first, again] = answers;
+    await expect.poll(() => answers.length).toBe(outcome === "remove" ? 3 : 2);
+    expect(ids.slice(0, 2)).toEqual([ids[0], ids[0]]);
+    const [first, again, fresh] = answers;
     if (first?.status !== "saved") throw new Error("Expected the first create to be saved");
-    expect(again).toEqual(first);
     const { id } = first.routine;
     expect(
       await seedCommand(url(), (stamp) => ({
@@ -176,10 +212,38 @@ for (const edit of [false, true])
         commandId: ids[0],
       })),
     ).toBe(id);
+    if (outcome === "pause" || outcome === "once") {
+      const kept = await seedCommand<BotRoutines>(url(), () => ({
+        type: "readBotRoutines",
+        botId,
+      }));
+      if (outcome === "pause") {
+        expect(kept.routines).toMatchObject([{ id, enabled: false }]);
+        await expect(repeat).toContainText("Kestrel's brief is paused.");
+      } else {
+        expect(kept.routines).toMatchObject([{ id, schedule: { kind: "at" } }]);
+        await expect(repeat).toContainText("Couldn't turn it on: it changed meanwhile.");
+        await expect(repeat.getByRole("button", { name: "Repeat this brief" })).toHaveCount(0);
+      }
+      expect(guards).toEqual([]);
+      await expect(repeat).not.toContainText("Repeats ");
+      await expect(repeat.getByRole("button", { name: "Undo" })).toHaveCount(0);
+      return;
+    }
+    if (outcome === "remove") {
+      expect(again?.status).toBe("deleted");
+      expect(ids[2]).toBeTruthy();
+      expect(ids[2]).not.toBe(ids[0]);
+      if (fresh?.status !== "saved") throw new Error("Expected one fresh routine");
+      expect(fresh.routine.id).not.toBe(id);
+      await expect(repeat.getByRole("button", { name: "Undo" })).toBeVisible();
+      delayList = false;
+      for (const send of held) send();
+    } else expect(again).toEqual(first);
     await expect(repeat.getByTestId("repeat-on")).toBeVisible();
     await expect(repeat.getByRole("button", { name: "Undo" })).toBeVisible();
     expect(guards).toEqual(edit ? [id] : []);
     const kept = await seedCommand<BotRoutines>(url(), () => ({ type: "readBotRoutines", botId }));
-    expect(kept.routines).toMatchObject([{ id, deliver: { phone: !edit } }]);
-    if (!edit) expect(kept.routines).toEqual([first.routine]);
+    if (edit) expect(kept.routines).toMatchObject([{ id, deliver: { phone: false } }]);
+    else expect(kept.routines).toEqual([fresh?.status === "saved" ? fresh.routine : first.routine]);
   });
