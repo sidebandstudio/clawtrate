@@ -833,7 +833,10 @@ export function TaskInfo({
         key={JSON.stringify([folder?.path, file?.source, fileKey])}
         keyboardShouldPersistTaps="handled"
         {...indicators}
-        contentContainerStyle={styles.content}
+        // Under the bar no page title parts the first line from it.
+        contentContainerStyle={
+          navBar ? [styles.content, { paddingTop: S["space-3"] }] : styles.content
+        }
         testID={
           preview
             ? undefined
