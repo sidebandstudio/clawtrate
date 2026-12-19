@@ -27,6 +27,7 @@ import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { debuggingPort } from "./desktop-driver.ts";
+import { computerLinkIdle } from "./first-run/computer.ts";
 import { quitWithin } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
@@ -622,8 +623,7 @@ test("F-143: the Mac app includes both computer executables and leaves the stage
   test.skip(process.platform !== "darwin", "Mac only");
   const module = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateLink.node"));
   execFileSync("/usr/bin/lipo", [module, "-verify_arch", "arm64", "x86_64"]);
-  const mapped = execFileSync("lsof", ["-p", String(APP_PID), "-Fn"], { encoding: "utf8" });
-  expect(mapped).not.toContain(module);
+  expect(computerLinkIdle(APP, APP_PID)).toBe(true);
   for (const name of ["ClawtrateConsole", "cua-driver"]) {
     const file = lstatSync(join(APP, "Contents", "Helpers", name));
     expect(file.isFile(), name).toBe(true);
