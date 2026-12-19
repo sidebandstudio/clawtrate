@@ -1062,6 +1062,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE TABLE memory_files (file TEXT PRIMARY KEY, hash TEXT NOT NULL);
     `,
   },
+  {
+    version: 61,
+    // A bot's rules as a person set them with `bot.update`, as JSON; null when it has none. Kept
+    // here alone, never in its `bot.json`, which its agent can write.
+    sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
