@@ -53,17 +53,20 @@ export function ContextView({
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
-  const part = (key: number, heading: string, text: string, grey?: string) => (
+  const part = (key: number, heading: string, text: string, grey?: string, full?: number) => (
     <li key={key} className="b-note memory-item">
       <div className="ctx-head">
         <b>{heading}</b>
-        <small>{bytes(lengthOf(text))}</small>
+        <small>{bytes(full ?? lengthOf(text))}</small>
       </div>
       {grey && <small>{grey}</small>}
       <MemoryText text={text.trimEnd()} />
     </li>
   );
-  const start = lengthOf(context?.parts.map((each) => each.text).join("") ?? "");
+  const start = (context?.parts ?? []).reduce(
+    (total, each) => total + (each.fullSize ?? lengthOf(each.text)),
+    0,
+  );
   return (
     <div data-testid="context-page">
       <div className="b-subhead">
@@ -106,7 +109,12 @@ export function ContextView({
                   index,
                   partName(each, name),
                   each.text,
-                  each.cut ? "Cut to fit the size limit." : undefined,
+                  each.cut
+                    ? "Cut to fit the size limit."
+                    : each.fullSize !== undefined
+                      ? `Shortened here. ${name} gets all of it.`
+                      : undefined,
+                  each.fullSize,
                 ),
               )}
             </ul>

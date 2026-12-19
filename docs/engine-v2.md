@@ -750,12 +750,12 @@ Items are those of `memoryItems` in `memory/items.ts`, the one parser of memory 
 
 `task.context` `{ botId, taskId? }` (read, `read`) answers what the bot gets when its next turn starts in the task, its main task when none is named, as a `TurnContext`:
 
-- `parts`: the text a session of the task opens with, in labelled parts whose texts, joined, are that text: `instructions` (`AGENTS.md`, for a program that doesn't load it itself), `job` (`SOUL.md`), `frame` (the words around the memory), `memory` (one file, with its `scope` and `file`, and `cut` when the size limit left its rest out), `left-out` (the line naming what was), and `situation` (where the bot is, with the engine's rules).
-- `note`: the note ahead of the turn's message, as it would be now.
+- `parts`: the text a session of the task opens with, in labelled parts whose texts, joined, are that text: `instructions` (`AGENTS.md`, for a program that doesn't load it itself), `job` (`SOUL.md`), `frame` (the words around the memory), `memory` (one file, with its `scope` and `file`, and `cut` when the size limit left its rest out), `left-out` (the line naming what was), and `situation` (where the bot is, with the engine's rules). A part longer than 32 KiB is shortened in the answer, with `fullSize`, its whole size in bytes; the session still gets all of it.
+- `note`: the note ahead of the turn's message, as it would be now. It follows the runner's choice of session: a kept session hears only what changed, and a conversation resumed after a restart hears everything again.
 - `loads`: the files of the bot's folder its program loads itself, by name and size: `CLAUDE.md` and `AGENTS.md` for Claude Code, `AGENTS.md` for Codex, Kiro and GitHub Copilot.
 - `skills`: the skills the program said it loads at the bot's last turn, each `bot` or `agent`; null before it said.
 
-A turn and the preview build the text with the same code: the resolver's `turnParts`, then `Situation.start`, through the runner's `startOf`. The preview resolves the bot without looking at its memory, so no memory provenance is recorded, and it opens no session, runs no program and asks no model. An untitled task takes its first message as its title, which the preview can't know. The app's memory page links to it as Preview context (`readTurnContext`).
+A turn and the preview build the text with the same code: the resolver's `turnParts`, then `Situation.start`, through the runner's `startOf`. The preview resolves the bot without looking at its memory, so no memory provenance is recorded, and it opens no session, runs no program and asks no model. An untitled task takes its title from its next message, which the preview can't know, so the read is refused until the task has a name. The app's memory page links to it as Preview context (`readTurnContext`).
 
 ### A missing bot folder
 

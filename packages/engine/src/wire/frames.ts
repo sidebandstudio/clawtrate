@@ -1270,6 +1270,8 @@ export interface ContextPart {
   /** A memory part's file: `USER.md` of the profile, or a path in the bot's folder. */
   file?: string;
   cut?: boolean;
+  /** Its size in bytes when `text` was shortened to fit the answer; the bot gets all of it. */
+  fullSize?: number;
 }
 
 /** What `task.context` answers: what a bot gets when its next turn starts in the task. */

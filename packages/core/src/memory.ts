@@ -45,6 +45,8 @@ export type ContextPart = {
   scope?: MemoryScope;
   file?: string;
   cut?: boolean;
+  /** Its size in bytes when `text` was shortened to fit the answer; the bot gets all of it. */
+  fullSize?: number;
 };
 
 /** On the engine: what a bot gets when its next turn starts in a task (`task.context`). */

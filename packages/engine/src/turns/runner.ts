@@ -1288,37 +1288,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return situation?.start(task, messages, ownPermissions ? unmoded : bot);
   };
 
-  const sessionFor = async (
-    task: Task,
-    messages: readonly Message[],
-    messageId: string,
-    bot: BotSetup,
-    adapter: AgentAdapter,
-    choice: TurnChoice,
-    turn: Running,
-    reopened = false,
-  ): Promise<Held> => {
-    // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
+  // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
+  const keyOf = (bot: BotSetup): string => {
     const { model: _model, effort: _effort, fast: _fast, parts: _parts, ...setup } = bot;
-    const key = JSON.stringify(setup);
-    // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
-    const home = confirmedHome(bot);
-    const kept = sessions.get(task.id);
+    return JSON.stringify(setup);
+  };
+
+  /** Whether a turn on `choice` goes on in the session `kept`, or opens one anew. */
+  const keeps = (kept: Held, bot: BotSetup, adapter: AgentAdapter, choice: TurnChoice) => {
     // An agent held to one model a session opens anew for another, carrying on the conversation.
     const remodel =
-      adapter.capabilities().modelPerSession === true && kept?.choice.model !== choice.model;
-    if (kept?.key === key && kept.home === home && !drops(kept.choice, choice) && !remodel) {
-      kept.closeIdle?.();
-      kept.closeIdle = undefined;
-      return kept;
-    }
-    if (kept !== undefined) await closeSession(task.id, kept);
-    if (closing) throw new EngineClosingError();
-    // Read again after that wait, together and with nothing between them and the open: the folder
-    // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
-    // What was read before the wait may be of a folder replaced and confirmed meanwhile.
-    checkHome(turn, bot);
-    const openedIn = confirmedHome(bot);
+      adapter.capabilities().modelPerSession === true && kept.choice.model !== choice.model;
+    // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
+    return (
+      kept.key === keyOf(bot) &&
+      kept.home === confirmedHome(bot) &&
+      !drops(kept.choice, choice) &&
+      !remodel
+    );
+  };
+
+  /** The conversation a new session of `task` opened in `openedIn` carries on, if any. */
+  const carriedOn = (task: Task, bot: BotSetup, adapter: AgentAdapter, openedIn: string | null) => {
     const saved = record.view((state) => ({
       id: state.task(task.id)?.agentSessionId ?? null,
       subscription: state.task(task.id)?.agentSubscription ?? null,
@@ -1331,7 +1322,45 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       earlier !== null &&
       (saved.subscription !== subscription ||
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
-    const resume = moved ? null : earlier;
+    return { saved, subscription, moved, resume: moved ? null : earlier };
+  };
+
+  /** The models the bot's subscription's program last listed, or null. */
+  const modelsOf = (bot: BotSetup): KeptModel[] | null =>
+    record.view((state) => {
+      const subscription = bot.subscription ?? bot.agent;
+      const stored =
+        state.subscriptionState(subscription)?.models ??
+        state.subscriptionState(bot.agent)?.models ??
+        null;
+      return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
+    });
+
+  const sessionFor = async (
+    task: Task,
+    messages: readonly Message[],
+    messageId: string,
+    bot: BotSetup,
+    adapter: AgentAdapter,
+    choice: TurnChoice,
+    turn: Running,
+    reopened = false,
+  ): Promise<Held> => {
+    const key = keyOf(bot);
+    const kept = sessions.get(task.id);
+    if (kept !== undefined && keeps(kept, bot, adapter, choice)) {
+      kept.closeIdle?.();
+      kept.closeIdle = undefined;
+      return kept;
+    }
+    if (kept !== undefined) await closeSession(task.id, kept);
+    if (closing) throw new EngineClosingError();
+    // Read again after that wait, together and with nothing between them and the open: the folder
+    // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
+    // What was read before the wait may be of a folder replaced and confirmed meanwhile.
+    checkHome(turn, bot);
+    const openedIn = confirmedHome(bot);
+    const { saved, subscription, moved, resume } = carriedOn(task, bot, adapter, openedIn);
     linkFor(turn, task.botId);
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const start = startOf(task, messages, bot, adapter);
@@ -1516,14 +1545,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const { canSteer } = adapter.capabilities();
     const subscription = bot.subscription ?? bot.agent;
-    const models = record.view((state) => {
-      const stored =
-        state.subscriptionState(subscription)?.models ??
-        state.subscriptionState(bot.agent)?.models ??
-        null;
-      return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
-    });
-    const { choice, fastUnavailable } = choiceFor(task, bot, models);
+    const { choice, fastUnavailable } = choiceFor(task, bot, modelsOf(bot));
     turn.model = choice.model;
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a
@@ -1870,10 +1892,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const { task, messages } = record.snapshot(taskId);
       if (task === undefined) return undefined;
       const bot = await (resolveBot.preview ?? resolveBot)(task.botId, task.id);
-      const start = bot && startOf(task, messages, bot, agents.get(bot.agent));
-      if (bot === undefined || start === undefined) return undefined;
-      // An open session's note tells what changed since it was told; a new one's, since its start.
-      const note = situation!.note(task, sessions.get(task.id)?.told ?? start.told);
+      const adapter = bot && agents.get(bot.agent);
+      const start = bot && startOf(task, messages, bot, adapter);
+      if (bot === undefined || adapter === undefined || start === undefined) return undefined;
+      // As `sessionFor` decides, opening nothing: a session kept goes on from what it was told; a
+      // resumed one was told nothing, so its note tells everything; a new one, since its start.
+      const kept = sessions.get(task.id);
+      const { choice } = choiceFor(task, bot, modelsOf(bot));
+      const told =
+        kept !== undefined && keeps(kept, bot, adapter, choice)
+          ? kept.told
+          : carriedOn(task, bot, adapter, confirmedHome(bot)).resume === null
+            ? start.told
+            : undefined;
+      const note = situation!.note(task, told);
       return { bot, parts: start.parts, note: note.context };
     },
     async close() {

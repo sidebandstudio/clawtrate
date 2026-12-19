@@ -109,6 +109,10 @@ describe("a bot's files on the engine", () => {
     const botId = await bot(me, "Ada", "Helps with the garden.");
     writeFileSync(join(home, "bots", botId, "MEMORY.md"), "- Tomatoes by the wall.\n");
 
+    await expect(me.apply({ type: "readTurnContext", botId })).rejects.toThrow(/next message/);
+    const main = me.client.state.tasksByBot[botId]!.find((task) => task.isMain)!;
+    await me.apply({ type: "renameTask", key: main.key, label: "Garden", stamp: stamp(me.client) });
+
     const context = await me.apply({ type: "readTurnContext", botId });
     expect(context.parts.map((part) => part.kind)).toEqual([
       "job",

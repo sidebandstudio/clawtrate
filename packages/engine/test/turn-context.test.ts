@@ -6,7 +6,12 @@ import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/ag
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { TURN_MEMORY_MAX_BYTES, TURN_PROFILE_MAX_BYTES } from "../src/bots/index.ts";
-import { botEffectHandlers, createBotResolver } from "../src/bots/work.ts";
+import {
+  botEffectHandlers,
+  CONTEXT_PART_MAX_CHARS,
+  createBotResolver,
+  UNNAMED_TASK,
+} from "../src/bots/work.ts";
 import { startEngine } from "../src/index.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
@@ -14,15 +19,23 @@ import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
 
-async function setUp() {
-  const home = join(tempDir("turn-context-"), "home");
-  const agent = new ScriptedAgent({ turns: [say("Noted.")] });
+/** An engine on `home` whose `codex` is the scripted agent, which may resume a conversation. */
+async function engineOn(home: string, resumes = false) {
+  const agent = new ScriptedAgent({
+    turns: [say("Noted.")],
+    ...(resumes && { sessionId: "conversation-1", capabilities: { canResumeAfterRestart: true } }),
+  });
   const agents = new Map<string, AgentAdapter>([["codex", agent]]);
   const clock = manualClock();
   const engine = await startEngine({ home, ownerSecret: SECRET, agents, env: {}, clock });
   onTestFinished(() => engine.close());
-  const peer = await owner(engine.port);
-  return { home, agent, peer, ...(await botAndTask(peer, "Ada")) };
+  return { engine, agent, peer: await owner(engine.port) };
+}
+
+async function setUp(resumes = false) {
+  const home = join(tempDir("turn-context-"), "home");
+  const { engine, agent, peer } = await engineOn(home, resumes);
+  return { home, engine, agent, peer, ...(await botAndTask(peer, "Ada")) };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -60,6 +73,14 @@ async function botAndTask(peer: Peer, name: string) {
   );
   const task = await command(peer, "task.create", { botId, title: "Plan" });
   return { botId, taskId: (task.made as string[])[0] as string };
+}
+
+/** The bot's main task, as the shell lists it. */
+async function mainOf(peer: Peer, botId: string): Promise<string> {
+  peer.send({ t: "follow", stream: "shell" });
+  const shell = await until(peer, (frame) => frame.t === "shell");
+  const tasks = shell.tasks as { id: string; botId: string; isMain?: boolean }[];
+  return tasks.find((task) => task.botId === botId && task.isMain === true)!.id;
 }
 
 async function turn(peer: Peer, taskId: string, text: string) {
@@ -120,8 +141,14 @@ describe("previewing a task's next turn", () => {
       `- ${"a".repeat(TURN_MEMORY_MAX_BYTES)}\n`,
     );
 
+    // An untitled task's next message names it, and the bot is told that name: no preview yet.
+    expect(await read(peer, { botId })).toEqual({ refused: UNNAMED_TASK });
+    const main = await mainOf(peer, botId);
+    expect(main).not.toBe(taskId);
+    await command(peer, "task.rename", { taskId: main, title: "Main" });
+
     const context = (await read(peer, { botId })) as TurnContext;
-    expect(context.taskId).not.toBe(taskId);
+    expect(context.taskId).toBe(main);
     const profile = context.parts.find((part) => part.scope === "personal");
     expect(profile).toMatchObject({ cut: true });
     expect(/p{100,}/.exec(profile!.text)![0].length).toBeLessThan(TURN_PROFILE_MAX_BYTES);
@@ -130,11 +157,33 @@ describe("previewing a task's next turn", () => {
       "[Left out to fit: the rest of the person's profile; the rest of MEMORY.md.]\n\n",
     );
 
-    // An untitled task takes its first message as its title, which no preview can know.
-    await command(peer, "task.rename", { taskId: context.taskId, title: "Main" });
-    const named = (await read(peer, { botId })) as TurnContext;
-    await turn(peer, context.taskId, "Hello");
-    expect(agent.opened[0]?.instructions).toBe(textOf(named));
+    await turn(peer, main, "Hello");
+    expect(agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#3561: after a restart, has the note of the conversation the next turn resumes", async () => {
+    const { home, engine, peer, botId, taskId } = await setUp(true);
+    await turn(peer, taskId, "Hello");
+    await engine.close();
+
+    const again = await engineOn(home, true);
+    const context = (await read(again.peer, { botId, taskId })) as TurnContext;
+    // A resumed conversation was told nothing by this engine: its note tells everything again.
+    expect(context.note).toContain('This task is "Plan".');
+    await turn(again.peer, taskId, "Still there?");
+    expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
+    expect(again.agent.started[0]?.context).toBe(context.note);
+    expect(again.agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#3561: shortens a long part in the answer and keeps its full size", async () => {
+    const { home, peer, botId, taskId } = await setUp();
+    writeFileSync(join(home, "bots", botId, "SOUL.md"), `${"j".repeat(300_000)}\n`);
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    const job = context.parts.find((part) => part.kind === "job")!;
+    expect(job.text).toHaveLength(CONTEXT_PART_MAX_CHARS);
+    expect(job.fullSize).toBe(300_000 + 2);
+    expect(context.parts.find((part) => part.kind === "situation")?.fullSize).toBeUndefined();
   });
 
   it("#3561: records nothing: the memory it reads is not taken in, as a turn's start takes it", async () => {

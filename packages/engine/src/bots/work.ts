@@ -407,6 +407,14 @@ export const SEARCH_QUERY_REFUSED = sentence(NOT_A_QUERY);
 
 const BAD_READ = "Bad read.";
 const NO_SUCH_TASK = "No such task.";
+/** Why an untitled task has no preview, and what to do. */
+export const UNNAMED_TASK =
+  "This task gets its name from its next message, and the bot is told that name. Send a message or rename the task, then preview it again.";
+/**
+ * The most of one part's text `task.context` answers. Only the bot's own files can be longer: with
+ * the memory's limit and the situation's, the answer stays under the web host's result limit.
+ */
+export const CONTEXT_PART_MAX_CHARS = 32 * 1024;
 
 /** A whole number from `payload[key]`, at least `least`; `fallback` when it is not given. */
 function wholeNumber(payload: Payload, key: string, least: number, fallback: number): number {
@@ -537,6 +545,8 @@ export function botReaders(options: {
         asked === undefined ? state.mainTask(botId) : state.task(asked),
       );
       if (task?.botId !== botId) return { refused: NO_SUCH_TASK };
+      // Its next message names it, and the bot is told that name: no preview can know it yet.
+      if (task.titleSource === null) return { refused: UNNAMED_TASK };
       const seen = await options.preview?.(task.id);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
@@ -554,7 +564,16 @@ export function botReaders(options: {
               .map(({ name, source }) => ({ name, source }));
       const value: TurnContext = {
         taskId: task.id,
-        parts: [...seen.parts],
+        // A part past `CONTEXT_PART_MAX_CHARS` is shortened, so the answer fits a viewer's.
+        parts: seen.parts.map((part) =>
+          part.text.length <= CONTEXT_PART_MAX_CHARS
+            ? part
+            : {
+                ...part,
+                text: part.text.slice(0, CONTEXT_PART_MAX_CHARS),
+                fullSize: Buffer.byteLength(part.text),
+              },
+        ),
         note: seen.note,
         loads,
         skills,
