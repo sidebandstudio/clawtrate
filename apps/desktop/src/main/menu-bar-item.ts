@@ -67,6 +67,9 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
     get active() {
       return current !== null;
     },
+    get present() {
+      return tray !== undefined;
+    },
     /** The windowless host's local callback. Never supplied by the renderer. */
     activity(actor: ComputerActivity | null) {
       if (quitting || process.platform !== "darwin") {
@@ -79,10 +82,16 @@ export function createMenuBarItem(windowVisible: () => boolean, sessionEnded: ()
       // A replacement session can arrive in the same call that retired the old one.
       if (ended && !endPending) {
         endPending = true;
-        queueMicrotask(() => {
+        const finish = () => {
           endPending = false;
-          if (!quitting && !current) sessionEnded();
-        });
+          if (quitting || current) return;
+          if (usual && !tray) refresh();
+          sessionEnded();
+        };
+        // A native menu failure can last through synchronous Stop cleanup. Give only
+        // the ordinary menu one more attempt after this turn of the event loop.
+        if (usual && !tray) setImmediate(finish);
+        else queueMicrotask(finish);
       }
     },
     quit() {

@@ -196,6 +196,7 @@ let started = false;
 let quitting = false;
 let endingSession = false;
 let keepingWork = false;
+let refreshMenuBar: (() => void) | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
 const links = new LinkInbox(() => {
@@ -1011,6 +1012,7 @@ async function main(): Promise<void> {
         quit: () => app.quit(),
         choose: notifications.choose,
       });
+    refreshMenuBar = refresh;
     batchSnapshots(engine.client.store.subscribe, () => refresh());
     if (thisMac) {
       batchSnapshots(thisMac.store.subscribe, () => {
@@ -1039,8 +1041,9 @@ const menuItem = createMenuBarItem(
   () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
   () => {
     // The session may have been the only reason to stay after the last window closed.
-    if (started && !window && !quitting && !staysOnLastClose(process.platform, menuState()))
-      app.quit();
+    if (!started || window || quitting) return;
+    if (!staysOnLastClose(process.platform, menuState())) app.quit();
+    else if (!menuItem.present) void app.dock?.show();
   },
 );
 
@@ -1085,6 +1088,12 @@ app.on("before-quit", (event) => {
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
+      // Stop can request a quit after the last window has already closed. No close
+      // event remains to show local work, and the temporary item has gone.
+      if (!window) {
+        if (choice === "keep") refreshMenuBar?.();
+        if (!menuItem.present) void app.dock?.show();
+      }
       return;
     }
     quitting = true;
