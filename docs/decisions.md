@@ -15,6 +15,22 @@ Each entry gives the decision, the reason, and what a later builder should know.
 - **A bot's own question is not a prompt.** A bot asking its person something, in words or with the gateway's question card, is the bot talking. What this rule removes is Clawtrate asking, or telling a bot to ask, before something that isn't destructive.
 - **Built before this rule, converted in order.** The rename card (F-552), the guides card (#643), the task guide's "ask first" (F-566), the confirmations before archiving a working task, stopping a bot in a task and restarting to update, the full control window that opens by itself and the second confirmation when pairing. Each keeps its current behaviour until its pull request lands, and `docs/design/doing-not-asking.md` section 5 gives the order. The iPhone's question before opening a link is converted (#756).
 
+## What a bot may do on an account
+
+A speech key stays on the person's device. Apart from that key, a Google connection and a Vault login, every sign-in, key and token stays with the agent program. The engine never opens anything inside the program's home. Clawtrate never calls a model itself. Test these [rules](engine-v2.md#rules-for-connections-vault-and-teams) with local stand-ins, never a real account or site.
+
+- **Connections.** Two bots on one subscription may need different access to the same Google account. Clawtrate may hold the Google sign-in so the engine can check each request and log even the ones it refuses. The token stays in the keychain on the engine's machine so routines can run with the app closed. Only the owner changes grants, one bot and account at a time. A new bot starts with everything Off.
+- **Sending mail.** Reading and drafting come first. Google lets an app that saves a draft send mail too, so the engine must keep those grants separate. Send is Off or Ask, never Allow. A send can't be undone, so each message needs its own approval with the exact recipients, subject and message in view. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval.
+- **Vault.** A site may let a bot fetch a file only after someone signs in. A separate signed helper on the bot's home machine may keep the session in its keychain so the person can leave the password unsaved. The helper may save the password there only if the person chooses. A grant covers one bot, one site, one account and one use. The bot never sees the login. A session can give as much access as a password, and the bot can run as the same user as the helper. A person must review the [threat model](engine-v2.md#vault-threat-model) before the helper ships.
+
+## Sharing an engine
+
+A team is several people sharing one engine as Owner, Manager or Member. A device name alone tells the engine little about who joined or what they may do. The invitation ties the person and role to a pairing code, good once for five minutes. Whoever invites them hands over the code. This keeps the same limit as pairing any other device. Clawtrate sends no invitation email.
+
+An Owner may invite anyone as Owner, Manager or Member. A Manager may invite Members only. A Member cannot invite anyone. Only an Owner may change a person's role. The `manage` scope alone permits neither invitations nor role changes.
+
+An invite gives no one the subscription's sign-in or keys.
+
 ## Versions
 
 | Component                       | Version                      | Notes                                                                                                                                                                                                                      |
