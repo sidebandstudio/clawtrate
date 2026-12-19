@@ -5,7 +5,6 @@ import {
   askUserQuestionId,
   foldLineOf,
   groupFeed,
-  lineOf,
   mergeThoughts,
   readingContextOf,
   replyRow,
@@ -17,6 +16,7 @@ import {
   type Step,
   type Transcript,
 } from "@clawtrate/core";
+import { shownLineOf } from "./memory.ts";
 import { messageBubbleKey } from "../../../../packages/ui/src/message-words.ts";
 import { isMessagedStep } from "./messaged.ts";
 import type { ChatShownRow } from "./questions.ts";
@@ -59,7 +59,7 @@ const callsOf = (row: Detail) =>
 
 function actionDetail(calls: readonly ActionCall[], ctx: ReadingContext): Detail {
   const first = calls[0]!;
-  const line = calls.length === 1 ? lineOf(first, ctx) : foldLineOf([...calls], ctx);
+  const line = calls.length === 1 ? shownLineOf(first, ctx) : foldLineOf([...calls], ctx);
   return { kind: "action", id: first.id, text: line.title, spoken: line.spoken, calls };
 }
 
