@@ -98,12 +98,15 @@ export function BotTasks({
   if (swiped !== null && !rows.some((row) => row.task.key === swiped)) setSwiped(null);
   const stack = stacked(useWindowDimensions().fontScale);
   const navBar = useNavBar();
-  const vertical = useVerticalBar(!navBar);
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const rail = useVerticalBar();
+  const vertical = rail && !navBar;
   const back = redact(backLabel);
   return (
     <ScreenFrame
       top={!navBar}
-      rail={vertical}
+      rail={rail}
       pane={besideChat ? "list" : undefined}
       bottom={false}
       style={{ flex: 1, backgroundColor: c.bg }}

@@ -3202,8 +3202,7 @@ describe("the iOS app", () => {
         await open(
           "new-task",
           [
-            // Folding returns to the bot's main chat, with its tasks kept on the inner display.
-            ...(canUnfold ? chatTasks() : []),
+            // Folding back with nothing changed returns to the same Tasks page (#3328).
             tap({ text: "New task" }),
             waitFor({ id: "new-task" }),
           ],
