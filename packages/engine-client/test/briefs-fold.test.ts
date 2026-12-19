@@ -471,7 +471,7 @@ describe("#3558: a brief with no routine behind it", () => {
           message("m1", "person", "Write me a brief."),
           message("m2", "bot", WORDS, {
             // An engine with no routine behind a brief sends its routine as null.
-            brief: { ...BRIEF, checkInId: null } as unknown as Brief,
+            brief: { ...BRIEF, checkInId: null },
             ordinal: 2,
           }),
         ],
