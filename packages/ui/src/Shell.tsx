@@ -148,7 +148,6 @@ import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
-import { useCallingTask } from "./Call.tsx";
 import { openFoldsAround } from "./folds.ts";
 
 /**
@@ -820,12 +819,17 @@ export function Shell({
 
   // The engine doesn't mark replies unread while we follow the task. Keep its row as it
   // was when the window hid, until the window returns or another task takes its place.
+  const [calling, setCalling] = useState<string | null>(null);
   const hiddenTask = windowShown ? null : task;
   const [atHide, setAtHide] = useState(hiddenTask);
-  if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
+  // A reply heard while hidden is still heard after the call ends.
+  if (
+    hiddenTask?.key !== atHide?.key ||
+    (calling === hiddenTask?.key && hiddenTask?.updatedAt !== atHide?.updatedAt)
+  )
+    setAtHide(hiddenTask);
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
   // This window's own call: its replies are heard, so they count for nothing, hidden or not.
-  const calling = useCallingTask();
   const badge = badgeCount(
     listedTasksOf(state, selection.kept),
     selection.unreadSeen,
@@ -1204,6 +1208,7 @@ export function Shell({
   useEffect(() => {
     notifyHost?.calling?.(calling);
   }, [notifyHost, calling]);
+  useEffect(() => () => notifyHost?.calling?.(null), [notifyHost]);
   const [, setNoticesChosen] = useState(0);
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
@@ -2028,6 +2033,7 @@ export function Shell({
                   <ThreadLinksContext.Provider value={threadLinks}>
                     <WorkLinksContext.Provider value={workLinks}>
                       <Conversation
+                        onCalling={setCalling}
                         aboveComposer={aboveComposer && studioNotice}
                         confirmations={confirmations}
                         machine={lastVerified}

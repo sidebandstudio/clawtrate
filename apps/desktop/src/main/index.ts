@@ -962,6 +962,8 @@ async function main(): Promise<void> {
   // Every state, not a batch of them: a run that starts and ends within one batch still notifies.
   // Only a state a gateway event made notifies; what a read brought is taken in silently.
   followEngine(notifications, client);
+  // The engine still notifies with the window closed. No renderer can clear its call then.
+  app.on("window-all-closed", () => notifications.calling(null));
   app.on("quit", () => notifications.stop());
   serveNotifications(notifications, fromAppPage, {
     handle: (channel, answer) => ipcMain.handle(channel, answer),

@@ -142,7 +142,7 @@ export type DesktopNotifications = {
   subscribe(listener: (snapshot: NotificationsSnapshot) => void): () => void;
   /** The bot whose conversation is on screen, or null. */
   showing(botId: string | null): void;
-  /** The task the window has a call on, by its key, or null: nothing of it is shown meanwhile. */
+  /** The task the window has a call on, by its key, or null: its completion stays quiet. */
   calling?(taskKey: string | null): void;
   /** Each notification the person chose, once. */
   onOpen(listener: (target: NoticeTarget) => void): () => void;
@@ -293,13 +293,12 @@ export function noticesBetween(
     for (const task of tasks) {
       // Without its session's id, choosing it couldn't prove it opens this very task.
       if (task.sessionId === null) continue;
-      // On a call with the person: what its bot says is heard, not shown.
-      if (view.calling === task.key) continue;
       if (!taskNotifies(view, gatewayId, botId, task)) continue;
       const was = earlier.find((each) => each.key === task.key);
       if (!was || was.sessionId !== task.sessionId) continue;
       const event = noticeEvent(was, task);
-      if (!event) continue;
+      // The reply is heard on this window's call. A question, approval or failure still matters.
+      if (!event || (event === "finished" && view.calling === task.key)) continue;
       const sentence = NOTICE_WORDS[event];
       const name = task.isMain
         ? null

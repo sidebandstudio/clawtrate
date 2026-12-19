@@ -291,22 +291,22 @@ describe("the desktop host's notifications", () => {
     expect(shown).toHaveLength(1);
   });
 
-  it("#3535: the task the window has a call on notifies nothing, hidden or not, until the window says none", async () => {
+  it("#3535: call replies stay quiet until hang-up while approvals still notify", async () => {
     for (const focused of [true, false]) {
-      const { notifications, shown } = await host({ focused });
-      notifications.calling("agent:marlow:a");
-      const b = { title: "Check the backups" };
-      notifications.update(state([task("agent:marlow:a"), task("agent:marlow:b", b)]), true);
-      notifications.update(
-        state([asking("agent:marlow:a"), { ...asking("agent:marlow:b"), ...b }]),
-        true,
-      );
-      expect(shown.map((each) => each.text.body)).toEqual([
-        "Check the backups\nNeeds your approval.",
-      ]);
+      const { notifications, shown, armed } = await host({ focused });
+      const key = "agent:marlow:a";
+      const finish = () => {
+        notifications.update(state([task(key, { status: "running" })]), true);
+        notifications.update(state([task(key, { status: "done" })]), true);
+        for (const timer of armed()) timer.run();
+      };
+      notifications.calling(key);
+      finish();
+      expect(shown).toHaveLength(0);
+      notifications.update(state([asking(key)]), true);
+      expect(shown).toHaveLength(1);
       notifications.calling(null);
-      notifications.update(state([task("agent:marlow:a")]), true);
-      notifications.update(state([asking("agent:marlow:a")]), true);
+      finish();
       expect(shown).toHaveLength(2);
     }
   });

@@ -40,12 +40,12 @@ export function badgeCount(
   let count = 0;
   for (const tasks of Object.values(tasksByBot)) {
     for (const task of tasks) {
-      if (task.key === onScreenKey || task.key === calling) continue;
+      if (task.key === onScreenKey) continue;
       const unread =
         task.key === atHide?.key
           ? (task.updatedAt ?? 0) > (atHide.updatedAt ?? 0)
           : isUnread(task, seen);
-      if (task.status === "waiting" || unread) count += 1;
+      if (task.status === "waiting" || (unread && task.key !== calling)) count += 1;
     }
   }
   return count;
