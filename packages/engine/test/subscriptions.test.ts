@@ -1178,6 +1178,85 @@ describe("limits", () => {
     expect(record.shell(at + 1).subscriptions[0]?.out).toBeNull();
   });
 
+  it("#3609: confirming another folder retires old readings and accepts an earlier reset", () => {
+    const record = testRecord();
+    const home = join(folder("usage-"), "work");
+    mkdirSync(home);
+    const subscriptionId = madeId(
+      commit(record, "subscription.add", { agent: "codex", name: "Work", home }),
+    );
+    const current = () => storedOf(record, at + 10, subscriptionId);
+    const confirm = () => commit(record, "subscription.home.confirm", { subscriptionId }, at + 2);
+    const reading = (time: number, usedPercent: number, resetsAt: string) =>
+      commit(
+        record,
+        "subscription.limits",
+        {
+          subscriptionId,
+          limits: { windows: [{ id: "secondary", usedPercent, resetsAt }] },
+        },
+        time,
+      );
+    reading(at, 95, "2026-12-14T12:00:00Z");
+    const before = current();
+    expect(before?.windows[0]?.usedPercent).toBe(95);
+    confirm();
+    expect(current()).toEqual(before);
+
+    renameSync(home, home + "-old");
+    mkdirSync(home);
+    expect(confirm().events[0]?.kind).toBe("subscription.home.confirmed");
+    expect.soft(current()).toBeNull();
+    const earlier = "2026-12-12T12:00:00Z";
+    reading(at + 3, 10, earlier);
+    expect(current()?.windows).toEqual([
+      { ...measured("secondary", 10, at + 3), resetsAt: earlier },
+    ]);
+  });
+
+  it("#3609: a session still open on the old folder cannot report limits for its replacement", async () => {
+    const paused = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    const old = new ScriptedAgent({
+      turns: [[{ type: "pause", ms: 1 }, { type: "limits", limits: limits(95) }, SAY]],
+      clock: {
+        sleep: () => {
+          paused.resolve();
+          return proceed.promise;
+        },
+      },
+    });
+    const e = engine(
+      {},
+      { ...agentByHome({}).adapter, openSession: (input) => old.openSession(input) },
+    );
+    const home = join(folder("usage-"), "work");
+    mkdirSync(home);
+    const subscriptionId = madeId(
+      commit(e.record, "subscription.add", { agent: "codex", name: "Work", home }),
+    );
+    const task = await e.bot("Ada", subscriptionId);
+    const running = e.turn(task);
+    await paused.promise;
+    try {
+      renameSync(home, home + "-old");
+      mkdirSync(home);
+      const change = commit(e.record, "subscription.home.confirm", { subscriptionId });
+      expect(change.events[0]?.kind).toBe("subscription.home.confirmed");
+      commit(
+        e.record,
+        "subscription.limits",
+        { subscriptionId, limits: limits(10) },
+        e.clock.now(),
+      );
+    } finally {
+      proceed.resolve();
+    }
+    await running;
+    expect(seen(e.record)).toHaveLength(1);
+    expect(storedOf(e.record, e.clock.now(), subscriptionId)?.windows[0]?.usedPercent).toBe(10);
+  });
+
   it("#3609: a late period cannot replace a later reset and a passed reset retires the reading", () => {
     const record = testRecord();
     const reset = at + 3600000;

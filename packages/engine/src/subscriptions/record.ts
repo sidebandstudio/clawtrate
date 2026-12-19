@@ -4,7 +4,7 @@
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
 import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
-import { cleanText } from "@clawtrate/agents";
+import { cleanText, MAX_SUBSCRIPTION_WINDOWS } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { shownList } from "../agents/models.ts";
@@ -393,7 +393,6 @@ const finite = (value: unknown): value is number =>
 // A program can add identifiers between releases. Bound both the names and the number kept.
 const isLimitName = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value);
-const MAX_WINDOWS = 64;
 const MAX_WINDOW_MINUTES = 366 * 1440;
 
 /** A zoned instant in this century. Date.parse alone rolls an impossible day into the next month. */
@@ -464,7 +463,7 @@ function storedLimits(json: string, at: number): StoredLimits {
   const windows: StoredWindow[] = [];
   if (Array.isArray(saved.windows)) {
     for (const value of saved.windows) {
-      if (windows.length === MAX_WINDOWS) break;
+      if (windows.length === MAX_SUBSCRIPTION_WINDOWS) break;
       const window = windowOf(value, at, "stored");
       if (window !== undefined) windows.push(window);
     }
@@ -494,7 +493,7 @@ function mergeLimits(
     if (next === undefined) continue;
     const prior = windows.get(next.id);
     if (prior === undefined) {
-      if (windows.size === MAX_WINDOWS) continue;
+      if (windows.size === MAX_SUBSCRIPTION_WINDOWS) continue;
     } else {
       const boundary = prior.resetsAt ?? prior.lastKnownReset;
       const reset = next.resetsAt === undefined ? undefined : Date.parse(next.resetsAt);
@@ -881,9 +880,14 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       identity,
       id,
     );
-    // Another folder confirmed in its place, whether or not a check found it first: the models
-    // the one before offered go. The same folder confirmed again keeps them.
-    if (before !== undefined && before.home_identity !== identity) clearModels(db, id);
+    // The new folder can be another account. Its first reset need not be later than the
+    // previous account's. Confirming the same folder again keeps both models and readings.
+    if (before !== undefined && before.home_identity !== identity) {
+      clearModels(db, id);
+      db.prepare(
+        "UPDATE subscription_state SET limits_json = NULL, limits_seen_at = NULL WHERE subscription_id = ?",
+      ).run(id);
+    }
   },
   "subscription.renamed"(db, event) {
     db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(
