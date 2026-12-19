@@ -233,7 +233,7 @@ export const endOfDay = (startedAt: number, timeZone: string): number =>
   Number.MAX_SAFE_INTEGER;
 
 export const NOT_A_BRIEF_RUN =
-  "Only a run of a brief routine, or a turn that called start_brief, publishes a brief.";
+  "Call start_brief before publish_brief. A brief routine's run doesn't need it.";
 
 /** `text` as one line: spaces for line breaks, no control or format character. */
 export const oneLine = (text: string): string =>
@@ -723,9 +723,12 @@ export function briefRunText(material: BriefMaterial, maxChars = Infinity): stri
     material.name === undefined
       ? "This turn is handed the person's brief. Write it"
       : `This run is your brief routine "${guardMark(oneLine(material.name))}". Write the person's brief`;
+  const kinds = material.reads
+    .filter((kind) => Object.hasOwn(KIND_WORDS, kind))
+    .map((kind) => KIND_WORDS[kind]);
   const intro =
     `${lead} from the list below and nothing else, then publish it with publish_brief, once. It ` +
-    `may read ${material.reads.map((kind) => KIND_WORDS[kind]).join("; ")}. Every row needs at ` +
+    `may read ${kinds.join("; ")}. Every row needs at ` +
     "least one source from the list, given exactly as the list gives it, by its kind and id " +
     "(and turn_id for a question): a row without one is refused, and so is a source the list " +
     "doesn't give. Put the questions waiting on the person and the tasks that need them under " +

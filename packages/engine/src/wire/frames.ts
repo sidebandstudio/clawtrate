@@ -1887,6 +1887,8 @@ export type ServerFrame =
        * offers a brief only after this.
        */
       briefs?: true;
+      /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
+      briefRoutines?: true;
       /** A paired manager can watch this Mac and manage its computer use. */
       macComputer?: true;
       protocol: number;

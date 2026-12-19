@@ -2427,6 +2427,25 @@ describe("a brief asked for in an ordinary turn", () => {
     });
   });
 
+  it("#3539: a source kind must be one the brief knows, even for names an object inherits", async () => {
+    const e = await engine();
+    const asked = await e.askFor();
+    expect((await asked.client.start()).error).toBe(false);
+    for (const kind of ["constructor", "toString", "__proto__"]) {
+      const source = { kind, id: e.ids.build };
+      expect((await asked.client.call(row(source))).error).toBe(true);
+      const result = e.commit("brief.publish", {
+        botId: "ada",
+        taskId: asked.taskId,
+        turnId: asked.turnId,
+        title: "This morning",
+        sections: { overnight: [{ text: "Work", sources: [source] }] },
+      });
+      expect(result.receipt.error).toBe("Unknown brief source.");
+    }
+    expect(e.briefs(asked.taskId)).toEqual([]);
+  });
+
   it("#3539: a brief asked for in chat notifies the phone as a finished reply", async () => {
     const e = await engine();
     const asked = await e.askFor();

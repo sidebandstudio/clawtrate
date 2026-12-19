@@ -125,6 +125,7 @@ function sourceOf(
   { briefBot, reads, handed, real, today }: Checking,
   shown: GivenSource,
 ): BriefSource | string {
+  if (!Object.hasOwn(READ_BY, shown.kind)) return "Unknown brief source.";
   if (!READ_BY[shown.kind].some((kind) => reads.has(kind))) return NOT_READ[shown.kind];
   const given = real(shown);
   const was = handed.get(sourceKey(given));
