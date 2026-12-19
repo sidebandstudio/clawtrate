@@ -1731,6 +1731,80 @@ describe("a brief's hand-off and its turn", () => {
   });
 });
 
+describe("#3537: a brief scheduled in a chat with a pending retry", () => {
+  const waiting = (queued: boolean) => {
+    const e = desk();
+    const taskId = e.work();
+    const { turnId, botId } = e.begin(e.ok("message.send", { taskId, text: "Continue." }));
+    const slot = e.now() + 60_000;
+    const resetsAt = slot + (queued ? -1000 : 1000);
+    e.ok("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "Later.",
+      resetsAt,
+    });
+    e.ok("turn.retry.schedule", { turnId });
+    const checkInId = e.ok("checkin.create", {
+      botId,
+      taskId,
+      target: "one-task",
+      name: "Morning",
+      text: "Today",
+      purpose: "brief",
+      reads: ALL_READS,
+      deliver: { chat: true, phone: false },
+      schedule: { kind: "cron", expression: "1 0 * * *", timeZone: "UTC" },
+    }).receipt.made[0]!;
+    e.advance(slot - e.now());
+    if (queued) e.ok("turn.retry", { turnId });
+    return { e, taskId, turnId, checkInId, slot };
+  };
+
+  it.each(["scheduled", "queued"])(
+    "#3537: the brief skips as busy and the person's %s retry still runs",
+    (state) => {
+      const { e, taskId, turnId, checkInId, slot } = waiting(state === "queued");
+      const retry = () => e.record().view((view) => view.retryOf(turnId));
+      expect(retry()?.state).toBe(state);
+      const fired = e.ok("checkin.fire", { checkInId, slot });
+      expect(fired.events.map((event) => event.kind)).toEqual(["checkin.ran"]);
+      expect(fired.events[0]?.payload.run).toMatchObject({
+        taskId,
+        turnId: null,
+        status: "skipped-busy",
+        reason: "A retry is waiting in this chat.",
+      });
+      expect(e.record().view((view) => view.checkIn(checkInId)?.nextRunAt)).toBe(slot + DAY);
+      expect(retry()?.state).toBe(state);
+      if (state === "scheduled") {
+        e.advance(1000);
+        e.ok("turn.retry", { turnId });
+      }
+      const retryTurnId = retry()!.retryTurnId!;
+      e.ok("turn.begin", { turnId: retryTurnId, subscriptionId: "codex", folder: "/work" });
+      expect(e.record().view((view) => view.runningTurn(taskId)?.id)).toBe(retryTurnId);
+    },
+  );
+
+  it.each(["manual brief", "scheduled plain routine"])(
+    "#3537: a %s still sends its message in place of the retry",
+    (kind) => {
+      const { e, turnId, checkInId, slot } = waiting(false);
+      if (kind === "scheduled plain routine") e.ok("checkin.update", { checkInId, purpose: null });
+      const sent =
+        kind === "manual brief"
+          ? e.ok("checkin.run", { checkInId })
+          : e.ok("checkin.fire", { checkInId, slot });
+      expect(sent.events.find((event) => event.kind === "message.sent")?.payload.checkInId).toBe(
+        checkInId,
+      );
+      expect(e.record().view((view) => view.retryOf(turnId)?.state)).toBe("cancelled");
+    },
+  );
+});
+
 describe("#3537: a brief's run and the phone", () => {
   type Change =
     | "unchanged"
@@ -1794,7 +1868,7 @@ describe("#3537: a brief's run and the phone", () => {
     (change, kind) => expect(ending(change, false)).toBe(kind),
   );
 
-  it.each(["kept", "deleted"])(
+  it.each(["kept", "deleted", "made a brief with phone off"])(
     "#3537: an ordinary routine's run, its routine %s while it ran, is handed no brief and notifies as before",
     (change) => {
       const e = desk();
@@ -1802,6 +1876,14 @@ describe("#3537: a brief's run and the phone", () => {
       const run = e.run(checkInId);
       e.ok("turn.message", { turnId: run.turnId, messageId: randomUUID(), text: "Done." });
       if (change === "deleted") e.ok("checkin.remove", { checkInId });
+      if (change === "made a brief with phone off") {
+        e.ok("checkin.update", {
+          checkInId,
+          purpose: "brief",
+          reads: ALL_READS,
+          deliver: { chat: true, phone: false },
+        });
+      }
       const ended = e.end(run).events.find((event) => event.kind === "turn.ended")!;
       expect(e.record().view((state) => state.briefHandoff(run.turnId))).toBeUndefined();
       expect(e.record().view((state) => pushKindOf(ended, state))).toBe("routine");

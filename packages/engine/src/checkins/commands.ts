@@ -191,6 +191,15 @@ function run(
       !lastTurn.stopRequested &&
       state.openRequests(lastTurn.taskId).some((request) => request.turnId === lastTurn.id);
     reason = waiting ? "the last run is waiting for you." : "Its last run has not finished.";
+  } else if (
+    next !== undefined &&
+    checkIn.purpose === "brief" &&
+    taskId !== null &&
+    state.pendingRetries({ taskId }).length > 0
+  ) {
+    // Sending a new message cancels a pending retry. Only a manual brief may do that.
+    status = "skipped-busy";
+    reason = "A retry is waiting in this chat.";
   } else if (!ready(state, checkIn.botId)) {
     status = "failed";
     reason = `${state.bot(checkIn.botId)?.name ?? "The bot"} wasn't ready to run it.`;

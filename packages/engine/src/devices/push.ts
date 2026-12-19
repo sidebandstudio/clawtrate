@@ -107,13 +107,12 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
   const message = turn === undefined ? undefined : state.message(turn.messageId);
   if (turn === undefined || message?.checkInId == null) return "finished";
-  // A brief routine's run follows its routine's delivery now: nothing with the phone left out. A
-  // brief's run, known by its kept hand-off, whose routine has since been deleted, purged or made
-  // plain sends nothing. A failed run, a question or an approval in it still does, as their kinds.
-  const checkIn = state.checkIn(message.checkInId);
-  if (checkIn?.purpose === "brief") {
-    if (checkIn.deliver?.phone === false) return undefined;
-  } else if (state.briefHandoff(turn.id) !== undefined) return undefined;
+  // The hand-off identifies a brief run even if the routine changed while it ran.
+  // A plain run keeps its ordinary notification. A brief needs phone delivery at its end.
+  if (state.briefHandoff(turn.id) !== undefined) {
+    const checkIn = state.checkIn(message.checkInId);
+    if (checkIn?.purpose !== "brief" || checkIn.deliver?.phone !== true) return undefined;
+  }
   // A handed file's message names no turn; one turn of a task runs at a time, so a file handed
   // since this one started is its own.
   const replied = state
