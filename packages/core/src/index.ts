@@ -152,8 +152,11 @@ export {
   MEMORY_NOTES_WRITABLE,
   ROOT_MEMORY,
   type MemoryDocument,
+  type MemoryEntry,
   type MemoryFile,
   type MemoryList,
+  type MemoryScope,
+  type MemorySource,
 } from "./memory.ts";
 export {
   addMemoryItem,

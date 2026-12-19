@@ -11,6 +11,27 @@ export type MemoryFile = {
 };
 
 export type MemoryDocument = MemoryFile & { content: string };
+
+/** On the engine: where a memory item is kept, the person's profile, the bot's files or a task's notes. */
+export type MemoryScope = "personal" | "bot" | "task";
+
+/** Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier"). */
+export type MemorySource =
+  | { by: "person" }
+  | { by: "bot"; botId: string; taskId: string; turnId: string | null }
+  | { by: "earlier" };
+
+/** One memory item as the engine lists it, with who saved it and when it last changed. */
+export type MemoryEntry = {
+  id: string;
+  scope: MemoryScope;
+  /** The task whose notes hold it, for scope `task`. */
+  taskId?: string;
+  file: string;
+  text: string;
+  source: MemorySource;
+  updatedAt: number;
+};
 export type MemoryList = { files: MemoryFile[]; notesError: string | null; truncated: boolean };
 
 type Request = (method: string, params: unknown) => Promise<unknown>;
