@@ -19,6 +19,7 @@ export const NavigationLink = "NavigationLink";
 export const NavigationStack = "NavigationStack";
 export const Picker = "Picker";
 export const ProgressView = "ProgressView";
+export const RNHostView = "RNHostView";
 export const Spacer = "Spacer";
 export const Text = "Text";
 export const TextField = "TextField";

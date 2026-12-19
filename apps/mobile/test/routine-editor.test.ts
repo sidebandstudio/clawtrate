@@ -7,6 +7,7 @@ import {
   type ClawtrateState,
   type Routine,
 } from "@clawtrate/core";
+import { selectionAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
@@ -46,6 +47,24 @@ vi.mock("react-native", async () => ({
   useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
 }));
 vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn(async () => {}) }));
+vi.mock("react-native-gesture-handler", () => ({
+  GestureHandlerRootView: "GestureHandlerRootView",
+  GestureDetector: "GestureDetector",
+  useTapGesture: (tap: object) => tap,
+  usePanGesture: (pan: object) => pan,
+  useCompetingGestures: (pan: object, tap: object) => ({ pan, tap }),
+}));
+vi.mock("react-native-reanimated", async (load) => ({
+  ...(await load<object>()),
+  default: { View: "View", createAnimatedComponent: (component: unknown) => component },
+  useAnimatedProps: (read: () => { text: string }) => ({
+    get text() {
+      return read().text;
+    },
+  }),
+  clamp: (value: number, min: number, max: number) => Math.max(min, Math.min(value, max)),
+}));
+vi.mock("../src/components/RoutineHarbour.tsx", () => ({ RoutineHarbour: "RoutineHarbour" }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
 }));
@@ -177,10 +196,11 @@ const press = async (testID: string) =>
     );
     await node.props.onPress({ nativeEvent: {} });
   });
-// Typing puts the words in the system field, then tells the editor.
+// Typing puts the words in the system field, then tells the editor. The time is React Native's.
 const typeText = async (testID: string, value: string) =>
   act(async () => {
     const field = byId(testID);
+    if (field.props.onChangeText) return field.props.onChangeText(value);
     field.props.text.set(value);
     field.props.onTextChange(value);
   });
@@ -322,7 +342,7 @@ it("F-189: a refused save explains why, scrubs secrets, and keeps everything typ
   await typeText("routine-name", "Keep this name");
   await typeText("routine-instruction", "Keep this instruction too.");
   await pick("routine-when", "daily");
-  await pickDate("routine-time", new Date(2026, 0, 1, 9, 30));
+  await typeText("routine-time", "09:30");
   await press("routine-editor-save");
 
   expect(allById("routine-editor")).toHaveLength(1);
@@ -334,8 +354,7 @@ it("F-189: a refused save explains why, scrubs secrets, and keeps everything typ
   // Everything typed stays in the form.
   expect(fieldText("routine-name")).toBe("Keep this name");
   expect(fieldText("routine-instruction")).toBe("Keep this instruction too.");
-  const time: Date = byId("routine-time").props.selection;
-  expect([time.getHours(), time.getMinutes()]).toEqual([9, 30]);
+  expect(byId("routine-time").props.value).toBe("09:30");
 });
 
 it("F-189: keeps a locked schedule untouched while editing name and instruction, and surfaces a conflict", async () => {
@@ -466,10 +485,8 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
   expect(byId("routine-name").props.placeholder).toBe("Morning check-in");
   expect(byId("routine-instruction").props.placeholder).toBe("What should Alder do each time?");
   expect(byId("routine-when").props.selection).toBe("weekdays");
-  expect(byId("routine-time").props).toMatchObject({
-    title: "At",
-    displayedComponents: ["hourAndMinute"],
-  });
+  expect(byId("routine-time").props.accessibilityLabel).toBe("At");
+  expect(byId("routine-time-scale").props.accessibilityLabel).toBe("Time of day");
   expect(byId("routine-tz-picker").props.value).toBe("zones");
   expect(byId("routine-more").props.label).toBe("More");
   expect(tree()).toContain("It runs first at its next time; creating it doesn't run it.");
@@ -487,8 +504,7 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
   expect(tree()).toContain("To run it on another bot, make a new routine.");
   expect(fieldText("routine-name")).toBe("Morning notes");
   expect(byId("routine-when").props.selection).toBe("weekdays");
-  const time: Date = byId("routine-time").props.selection;
-  expect([time.getHours(), time.getMinutes()]).toEqual([8, 0]);
+  expect(byId("routine-time").props.value).toBe("08:00");
 });
 
 it("#3473: Cancel closes the sheet and sends nothing", async () => {
@@ -548,24 +564,63 @@ it("#3473: Save waits until the routine can be saved, then sends what it sent be
   ]);
 });
 
-it("#3473: a time picked on the system picker is sent as the same HH:MM time", async () => {
+it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOver adjusts it by a quarter hour", async () => {
   send.mockImplementation(async (command) =>
     command.type === "updateRoutine" ? { status: "saved", routine: initialRoutine } : EMPTY_RUNS,
   );
-  await render(fixture({ admin: true }), initialRoutine.id);
+  await render(fixture(), initialRoutine.id);
   await press("routine-edit");
-  await pickDate("routine-time", new Date(2031, 5, 9, 23, 45));
-  const time: Date = byId("routine-time").props.selection;
-  expect([time.getHours(), time.getMinutes()]).toEqual([23, 45]);
+  await typeText("routine-time", "8:17");
+  await act(async () => byId("routine-time").props.onBlur());
+  const scale = () => byId("routine-time-scale").props;
+  const time = () => byId("routine-time").props.value;
+  const adjust = (actionName: string) =>
+    act(async () => scale().onAccessibilityAction({ nativeEvent: { actionName } }));
+  await act(async () => scale().onLayout({ nativeEvent: { layout: { width: 352 } } }));
+  expect(scale().accessibilityValue.text).toBe("08:17");
+  expect(time()).toBe("08:17");
+  const { pan, tap } = view!.root.findByType(nativeType("GestureDetector")).props.gesture;
+  vi.mocked(selectionAsync).mockClear();
+  const preview = textOf(byId("routine-preview"));
+  await act(async () => pan.onActivate({ x: 176 }));
+  expect(byId("routine-time").props.animatedProps.text).toBe("12:00");
+  expect(time()).toBe("08:17");
+  expect(textOf(byId("routine-preview"))).toBe(preview);
+  await act(async () => pan.onUpdate({ x: 177 }));
+  expect(selectionAsync).toHaveBeenCalledTimes(1);
+  for (let step = 0; step < 96; step++) {
+    pan.onUpdate({ x: 16 + (320 * step) / 96 });
+    const minutes = step * 15;
+    const expected = new Date(minutes * 60_000).toISOString().slice(11, 16);
+    expect(byId("routine-time").props.animatedProps.text).toBe(expected);
+  }
+  await act(async () => pan.onDeactivate({ canceled: true }));
+  expect(byId("routine-time").props.animatedProps.text).toBe("08:17");
+  await adjust("increment");
+  expect(time()).toBe("08:30");
+  await typeText("routine-time", "08:17");
+  await adjust("decrement");
+  expect(time()).toBe("08:15");
+  await act(async () => tap.onActivate({ x: 0 }));
+  await adjust("decrement");
+  expect(time()).toBe("00:00");
+  await act(async () => {
+    pan.onActivate({ x: 155 });
+    pan.onDeactivate({ x: 400, canceled: false });
+  });
+  expect(time()).toBe("23:45");
+  await typeText("routine-time", "23:59");
+  await adjust("increment");
+  expect(time()).toBe("23:59");
+  await adjust("decrement");
+  expect(time()).toBe("23:45");
+  expect(textOf(byId("routine-preview"))).not.toBe(preview);
   await press("routine-editor-save");
   expect(send).toHaveBeenCalledWith(
     expect.objectContaining({
       type: "updateRoutine",
       edit: expect.objectContaining({
-        schedule: expect.objectContaining({
-          expr: "45 23 * * 1-5",
-          tz: "America/New_York",
-        }),
+        schedule: expect.objectContaining({ expr: "45 23 * * 1-5", tz: "America/New_York" }),
       }),
     }),
   );
