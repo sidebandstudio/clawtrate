@@ -1666,12 +1666,12 @@ describe("the iOS app", () => {
           scrollTo({ id: "routine-tz-picker" }, "DOWN"),
           tap({ id: "routine-tz-picker" }),
           waitFor({ id: "routine-tz-list" }),
-          tap({ text: "Filter city or zone" }),
+          // A search field on the iPhone; on the folded Duo, a Search button on the system's side bar.
+          tap({ text: "Filter city or zone|Search" }),
           { inputText: "Tokyo" },
           ...dismissKeyboard,
           see({ id: "routine-tz-list" }),
-          see({ id: "routine-tz-Asia/Tokyo" }),
-          see({ text: "Tokyo" }),
+          see({ text: "Tokyo \\(Asia/Tokyo\\)" }),
           navBack(),
           waitFor({ id: "routine-tz-picker" }),
         ]);
