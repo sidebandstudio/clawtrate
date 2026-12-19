@@ -49,7 +49,7 @@ export function reached(entries: string[], { packages = false } = {}): Set<strin
     const path = relative(ROOT, file).split(sep).join("/");
     if (seen.has(path) || (!packages && path.startsWith("packages/"))) return;
     seen.add(path);
-    if (!/\.(ts|tsx|mts)$/.test(file)) return;
+    if (!/\.(ts|tsx|mts|js|mjs|cjs)$/.test(file)) return;
     const { importedFiles } = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
     for (const { fileName } of importedFiles) {
       const target = fileName.startsWith(".")
