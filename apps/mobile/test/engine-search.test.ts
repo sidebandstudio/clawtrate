@@ -218,17 +218,18 @@ describe("the search screen on the engine", () => {
       autoComplete: "off",
       keyboardAppearance: "dark",
     });
-    // The scope bar is a tab list: All, Messages, Bots, All chosen first.
-    const tabs = renderer.root.findAll(
-      (node) => isHost(node) && node.props.accessibilityRole === "tab",
-    );
-    expect(tabs.map((tab) => [tab.props.accessibilityLabel, tab.props.accessibilityState])).toEqual(
-      [
-        ["All", { selected: true }],
-        ["Messages", { selected: false }],
-        ["Bots", { selected: false }],
-      ],
-    );
+    // The scopes are a segmented control: All, Messages, Bots, All chosen first.
+    const scopes = renderer.root.findByType("Picker" as never);
+    expect(scopes.props.selection).toBe("all");
+    expect(
+      scopes
+        .findAllByType("Text" as never)
+        .map((each) => [each.props.children, each.props.modifiers]),
+    ).toEqual([
+      ["All", [{ modifier: "tag", args: ["all"] }]],
+      ["Messages", [{ modifier: "tag", args: ["messages"] }]],
+      ["Bots", [{ modifier: "tag", args: ["bots"] }]],
+    ]);
     expect(startsWith(renderer, "search-group-")).toEqual([]);
     expect(all(renderer, "search-status")).toEqual([]);
     const hint = one(renderer, "search-empty");
@@ -295,7 +296,9 @@ describe("the search screen on the engine", () => {
 
   it("Bots asks the engine nothing, and shows only bots", async () => {
     const { renderer, searches } = await searchOn();
-    await press(one(renderer, "search-scope-bots"));
+    await act(async () =>
+      renderer.root.findByType("Picker" as never).props.onSelectionChange("bots"),
+    );
     await type(renderer, "o");
     await act(() => sleep(PAUSE_MS + 50));
     expect(searches()).toEqual([]);
