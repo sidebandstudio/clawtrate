@@ -46,6 +46,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { plainTabKey } from "./history.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -1609,7 +1610,7 @@ export function Composer({
       }
       const choosing =
         (event.key === "Enter" && !event.shiftKey && !event.altKey && !command(event)) ||
-        event.key === "Tab";
+        (event.key === "Tab" && plainTabKey(event.nativeEvent));
       if (shownRows.length > 0) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();

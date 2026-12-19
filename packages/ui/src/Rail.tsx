@@ -45,6 +45,7 @@ import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } fro
 import { copyText } from "./clipboard.ts";
 import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
 import { haptic } from "./haptics.ts";
+import { shortcutAvailable } from "./history.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
@@ -1665,12 +1666,18 @@ export const Rail = memo(function Rail({
         target = ordered[Number(event.key) - 1];
       } else {
         const arrow = event.altKey && !event.shiftKey && !command && !typing;
+        const tab =
+          event.key === "Tab" &&
+          event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          shortcutAvailable(event);
         const step =
           arrow && event.key === "ArrowDown"
             ? 1
             : arrow && event.key === "ArrowUp"
               ? -1
-              : event.ctrlKey && event.key === "Tab"
+              : tab
                 ? event.shiftKey
                   ? -1
                   : 1

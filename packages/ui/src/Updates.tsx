@@ -7,6 +7,7 @@ import { CommandText } from "./CommandText.tsx";
 import { Confirm } from "./bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { engineCard, engineCheckDue } from "./engine-update.ts";
+import { isMac } from "./history.ts";
 import {
   downloadBlocked,
   handoffLocked,
@@ -241,7 +242,8 @@ function FailureDetails({
       {copied === "manual" && (
         <>
           <p className="b-hint" role="status">
-            Couldn't copy. The details are selected: press Command-C to copy them.
+            Couldn't copy. The details are selected: press {isMac() ? "Command-C" : "Ctrl+C"} to
+            copy them.
           </p>
           <pre ref={record} className="update-failure-record">
             {details}
