@@ -1379,7 +1379,7 @@ describe("the iOS app", () => {
         waitFor({ id: "routine-name" }, 30_000),
         see("Edit routine"),
         see("Cancel"),
-        see({ text: "Save", enabled: false }),
+        see({ text: "Save", enabled: true }),
       ]);
       await shoot(`routine-editor-${phonePosture}`);
       await steps("routine-editor-cancel", [
@@ -1588,6 +1588,7 @@ describe("the iOS app", () => {
           typeInto("routine-count", "2"),
           ...dismissKeyboard,
           scrollTo({ text: floor }, "DOWN"),
+          scrollTo({ id: "routine-bot-picker" }, "UP"), // PROBE
           see({ text: "Save", enabled: false }),
         ]);
         await shoot(`engine-routine-floor-${form}`, "dark");
