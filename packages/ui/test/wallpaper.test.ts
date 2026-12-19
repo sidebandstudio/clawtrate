@@ -236,6 +236,40 @@ describe("wallpaper drawings", () => {
     }
     expect(readThemeFile(JSON.stringify({ ...file, wallpaper }))).not.toHaveProperty("wallpaper");
   });
+  it("#3528: a bundle with a photo and light or weather imports the picture without it", async () => {
+    drawing();
+    const ocean = THEMES.find((t) => t.id === "ocean")!;
+    const copy = {
+      ...ocean,
+      id: "custom-0123456789abcdef",
+      name: "Ocean copy",
+      saved: true as const,
+      scene: "alpine" as const,
+      alive: { dark: { effect: "snow", aura: "none" } } as const,
+    };
+    const text = JSON.stringify({ ...JSON.parse(themeFileText(copy, "dark")), photo });
+    const bundle = await unpackTheme(text);
+    expect(bundle.picture).toEqual({ wallpaper, wallpaperContrast: "original" });
+    const storage = new Map<string, string>([["extended", "on"]]);
+    const store = createAppearanceStore({
+      read: (key) => storage.get(key) ?? null,
+      write: (key, value) => void (value === null ? storage.delete(key) : storage.set(key, value)),
+      search: () => "",
+      systemLight: () => false,
+      onSystemChange: () => () => {},
+      root: () => null,
+    });
+    expect(store.importTheme(bundle.text, bundle.picture)).toMatchObject({
+      ok: true,
+      line: "Imported Ocean copy.",
+    });
+    expect(store.get().saved[0]).toMatchObject({ scene: "alpine", wallpaper });
+    expect(store.get().saved[0]).not.toHaveProperty("alive");
+    // A theme with a picture never has it, so its own bundle never carries it.
+    expect(JSON.parse(await exportTheme(store.get().saved[0]!, "dark"))).not.toHaveProperty(
+      "alive",
+    );
+  });
   it("exports the picture without a local id, then decodes and redraws an import before storage", async () => {
     const { close } = drawing();
     expect(await exportTheme(builtIn, "dark")).toBe(themeFileText(builtIn, "dark"));
