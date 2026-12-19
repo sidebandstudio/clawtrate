@@ -1528,6 +1528,15 @@ describe("the iOS app", () => {
       const newRoutine = duo
         ? { text: "New routine", rightOf: { id: "routines-empty", text: "No routines yet" } }
         : { text: "New routine", above: { id: "routines-empty" } };
+      // A menu held open, dark first, since it may not outlast the change of appearance.
+      const shootOpen = async (name: string) => {
+        if (!(await shoot(name, "dark"))) return;
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await shoot(name, "light");
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        await pause(1500);
+      };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
@@ -1633,8 +1642,11 @@ describe("the iOS app", () => {
           schedule: { kind: "every", ms: 15 * 60_000 },
         });
 
+        // #3540: the menu's icons in the system's colours, as its words are.
+        await steps("engine-routine-more", [tap({ text: "More" }), waitFor("Edit"), still]);
+        await shootOpen(`engine-routine-more-${form}`);
         await steps("engine-routine-edit", [
-          tap({ text: "More" }),
+          { runFlow: { when: { notVisible: "Edit" }, commands: [tap({ text: "More" })] } },
           tap("Edit"),
           waitFor({ id: "routine-editor" }, 30_000),
           see({ id: "routine-editor-title", text: "Edit routine" }),
@@ -1670,6 +1682,21 @@ describe("the iOS app", () => {
           name: editedName,
           schedule: { kind: "cron", expression: "0 12 * * 1-5" },
         });
+
+        const row = { id: `routine-${lit(created.id)}` };
+        await steps("engine-routine-list-menu", [
+          navBack("Routines"),
+          waitFor(row, 30_000),
+          ...holdUntilShown(row, "Pause", "the routine's menu"),
+          still,
+        ]);
+        await shootOpen(`engine-routine-list-menu-${form}`);
+        await steps("engine-routine-reopen", [
+          { runFlow: { when: { visible: "Pause" }, commands: [{ tapOn: { point: "50%,8%" } }] } },
+          waitGone("Pause"),
+          tap(row),
+          waitFor({ text: "Run now" }, 30_000),
+        ]);
 
         // Delete the routine with confirmation.
         await steps("engine-routine-delete-sheet", [
