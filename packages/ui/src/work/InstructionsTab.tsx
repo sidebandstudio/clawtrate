@@ -1,11 +1,10 @@
-// The Work pane's Instructions tab: the bot's AGENTS.md in an editor a person types in and saves,
-// with what Clawtrate keeps of the file itself shown apart and read only, then its Personality
-// (SOUL.md) and Memory a press away. It edits through the same drafts and saves as the bot's
-// Settings page (`useInstructionsEditor`): a draft outlives the pane and the window, and a save is
-// held to the file as it was read, so a file changed elsewhere is shown, never overwritten unasked.
-// A file's preview is parsed in the background, with the file reader's limits, for anyone who can
-// read it; a structured personality on the engine, and "View personality" in the bot's Settings,
-// open Personality on it.
+// A bot's instructions, as a page of its Settings: its AGENTS.md (How it works) or its SOUL.md
+// (Personality) in an editor a person types in and saves, with what Clawtrate keeps of AGENTS.md
+// itself shown apart and read only. It edits through the drafts and saves of `useInstructionsEditor`:
+// a draft outlives the pane and the window, and a save is held to the file as it was read, so a
+// file changed elsewhere is shown, never overwritten unasked. A file's preview is parsed in the
+// background, with the file reader's limits, for anyone who can read it; a structured personality
+// on the engine, and "View personality" on the job's row, open Personality on it.
 
 import {
   guideReading,
@@ -15,7 +14,7 @@ import {
   type InstructionFile,
   type InstructionRead,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   BackIcon,
   CheckIcon,
@@ -27,7 +26,6 @@ import {
   LockIcon,
 } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { BotMemory } from "../memory/BotMemory.tsx";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
 import { GrantedBar, Note } from "../bots/parts.tsx";
 import { useMarkdownPreview } from "../bots/Personality.tsx";
@@ -55,179 +53,90 @@ export function sheetStatus(state: {
   return state.preview ? "Preview" : "Type to edit";
 }
 
-type Sub = "SOUL.md" | "memory" | null;
-
 export function InstructionsTab({
   botId,
   name,
+  file,
   connection,
   info,
   visible,
   announce,
+  onBack,
   wide = false,
   onWide = () => {},
-  personality = 0,
+  preview = false,
 }: {
   botId: string;
   name: string;
+  file: InstructionFile;
   connection: ConnectionState;
   info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
+  onBack: () => void;
   /** The pane is widened for the editor, and the way to widen it or give the width back. */
   wide?: boolean;
   onWide?: (wide: boolean) => void;
-  /**
-   * "View personality" in the bot's Settings: each new number is one press, which opens
-   * Personality on its preview. A number the tab was drawn with is never acted on.
-   */
-  personality?: number;
+  /** Opened by "View personality": the sheet starts on its preview. */
+  preview?: boolean;
 }) {
   const editor = useInstructionsEditor({ botId, connection, info, visible, announce });
-  const [sub, setSub] = useState<Sub>(null);
-  // The press Personality was opened by, while it stands: its sheet opens on the preview.
-  const [asked, setAsked] = useState(0);
-  const [seen, setSeen] = useState(personality);
-  if (personality !== seen) {
-    setSeen(personality);
-    setAsked(personality);
-    setSub("SOUL.md");
-  }
-  const subTitle = useRef<HTMLHeadingElement>(null);
-  const opener = useRef<Sub>(null);
-  const rows = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (sub !== null) subTitle.current?.focus();
-    else if (opener.current !== null) {
-      rows.current?.querySelector<HTMLElement>(`[data-open="${opener.current}"]`)?.focus();
-      opener.current = null;
-    }
-  }, [sub, asked]);
-  // Back is always to the list, with focus on the row of what was open, however it was opened.
-  const back = () => {
-    opener.current = sub;
-    setAsked(0);
-    setSub(null);
-  };
-
-  if (editor.missing && sub !== "memory")
-    return (
-      <div className="ins" data-testid="instructions-tab">
+  const { reads, readError, online } = editor;
+  const read = reads?.find((each) => each.name === file);
+  return (
+    <div className="ins" data-testid="instructions-tab">
+      <div className="b-subhead">
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Back to settings"
+          onClick={onBack}
+        >
+          <BackIcon />
+        </button>
+        <h3 tabIndex={-1} data-bs-focus="">
+          {FILE_TITLE[file]}
+        </h3>
+      </div>
+      {editor.missing ? (
         <p role="alert">
           {editor.missing.title} {editor.missing.reason}
         </p>
-      </div>
-    );
-
-  if (sub === "memory")
-    return (
-      <div className="ins" data-testid="instructions-tab">
-        <BotMemory
-          botId={botId}
-          missingFolder={editor.missing}
-          name={name}
-          connection={connection}
-          info={info}
-          visible={visible}
-          announce={announce}
-          onBack={back}
-        />
-      </div>
-    );
-
-  const { reads, readError, online } = editor;
-  const agents = reads?.find((read) => read.name === "AGENTS.md");
-  const soul = reads?.find((read) => read.name === "SOUL.md");
-  const body = (
-    <>
-      {editor.granted && <GrantedBar />}
-      {!online && (
-        <p className="b-hint">Connect to {editor.place.where} to read the instructions.</p>
-      )}
-      {online && !reads && !readError && <p role="status">Loading instructions…</p>}
-      {readError && !reads && (
-        <p role="alert">
-          Couldn't read the instructions. {readError}{" "}
-          <button type="button" className="button" onClick={editor.retry}>
-            Try again
-          </button>
-        </p>
-      )}
-    </>
-  );
-
-  if (sub === "SOUL.md")
-    return (
-      <div className="ins" data-testid="instructions-tab">
-        <div className="ins-subhead">
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label="Back to instructions"
-            title="Back"
-            onClick={back}
-          >
-            <BackIcon />
-          </button>
-          <h3 ref={subTitle} tabIndex={-1}>
-            Personality
-          </h3>
-        </div>
-        {body}
-        {soul && (
-          <Sheet
-            // Each press of "View personality" opens the sheet afresh, on its preview.
-            key={asked}
-            read={soul}
-            editor={editor}
-            name={name}
-            wide={wide}
-            onWide={onWide}
-            // A structured personality on the engine is read first, as Settings showed it.
-            startOnPreview={
-              asked !== 0 ||
-              (connection.engine === true &&
-                !soul.tooLong &&
-                isJobDocument(soul.text.replace(/\n$/, "")))
-            }
-          />
-        )}
-      </div>
-    );
-
-  return (
-    <div className="ins" data-testid="instructions-tab">
-      {body}
-      {agents && <Sheet read={agents} editor={editor} name={name} wide={wide} onWide={onWide} />}
-      {agents && agents.guide !== "" && <Guidance text={agents.guide} />}
-      {reads && (
-        <div className="ins-links" ref={rows}>
-          <button
-            type="button"
-            className="ins-link"
-            data-open="SOUL.md"
-            onClick={() => setSub("SOUL.md")}
-          >
-            <PartArt part="SOUL.md" size={31} />
-            <span className="ins-link-name">Personality</span>
-            <span className="ins-link-tail">
-              {soul && editor.changed.includes(soul) ? "Draft" : "SOUL.md"}
-            </span>
-            <ChevronIcon />
-          </button>
-          <button
-            type="button"
-            className="ins-link"
-            data-open="memory"
-            onClick={() => setSub("memory")}
-          >
-            <PartArt part="memory" size={31} />
-            <span className="ins-link-name">Memory</span>
-            <span className="ins-link-tail">MEMORY.md</span>
-            <ChevronIcon />
-          </button>
-        </div>
+      ) : (
+        <>
+          {editor.granted && <GrantedBar />}
+          {!online && (
+            <p className="b-hint">Connect to {editor.place.where} to read the instructions.</p>
+          )}
+          {online && !reads && !readError && <p role="status">Loading instructions…</p>}
+          {readError && !reads && (
+            <p role="alert">
+              Couldn't read the instructions. {readError}{" "}
+              <button type="button" className="button" onClick={editor.retry}>
+                Try again
+              </button>
+            </p>
+          )}
+          {read && (
+            <Sheet
+              read={read}
+              editor={editor}
+              name={name}
+              wide={wide}
+              onWide={onWide}
+              // A structured personality on the engine is read first.
+              startOnPreview={
+                preview ||
+                (file === "SOUL.md" &&
+                  connection.engine === true &&
+                  !read.tooLong &&
+                  isJobDocument(read.text.replace(/\n$/, "")))
+              }
+            />
+          )}
+          {read && file === "AGENTS.md" && read.guide !== "" && <Guidance text={read.guide} />}
+        </>
       )}
     </div>
   );

@@ -81,7 +81,6 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
     - tab "Details" [selected]
   - tabpanel "Details":
     - paragraph: Rotate the logs on every machine in the rack before the disks fill up again

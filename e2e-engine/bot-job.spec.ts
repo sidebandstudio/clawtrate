@@ -8,7 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { JOB_CHANGED, type InstructionRead } from "../packages/core/src/index.ts";
 import { botFile, botNamed } from "./bot-folder.ts";
 import { command, seedBot } from "./seed.ts";
-import { openBotSettings } from "./bot-settings-page.ts";
+import { openBotSettings, openInstructions } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const JOB = "Keeps my reading list and tells me what to read next.";
@@ -116,12 +116,10 @@ test("F-627: a bot whose Personality was cleared has no job, and its Settings ro
   const botId = await seedBot(URL, "Medlar");
   await page.goto(URL);
   await botRow(page, "Medlar").click();
-  // Personality, in the Work pane's Instructions tab, emptied and saved.
+  // Personality, in the bot's Settings, emptied and saved.
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("tab", { name: /^Instructions/ }).click();
-  const instructions = pane.getByRole("tabpanel", { name: /^Instructions/ });
-  await instructions.getByRole("button", { name: /^Personality/ }).click();
+  const instructions = await openInstructions(page, "Personality");
   const soul = instructions.getByRole("textbox", { name: "Edit SOUL.md" });
   await expect(soul).toHaveValue("Looks after the garden.\n");
   await soul.fill("");

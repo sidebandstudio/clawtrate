@@ -99,8 +99,18 @@
     - button "Johnny. Rename": Johnny
   - button "Add a label to Johnny": Add a label
   - region "Bot settings":
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Not set yet. Change"': Not set yet
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
     - 'button "Usage: 0 tokens this week. Open."': Usage 0 tokens this week
     - heading "Recent changes" [level=4]
     - list:
