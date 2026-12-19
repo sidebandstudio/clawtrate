@@ -17,18 +17,21 @@ interface PageInput {
 
 // Only fixed system locations. Never run a path from a message, the working
 // directory or the bot's PATH. The browser keeps its platform sandbox.
-export function browserPath() {
+export function browserPath(platform = process.platform) {
   const paths =
-    process.platform === "darwin"
+    platform === "darwin"
       ? [
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
           "/Applications/Chromium.app/Contents/MacOS/Chromium",
           "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         ]
-      : process.platform === "win32"
+      : platform === "win32"
         ? [
             "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
             "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+            // Keep the existing choices first when several browsers are installed.
+            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
           ]
         : [
             "/usr/bin/google-chrome",
