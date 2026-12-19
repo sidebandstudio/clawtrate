@@ -109,18 +109,12 @@ const tasksOf = async (botId: string) =>
 const botRow = (page: Page, name: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
-/**
- * Presses Refresh in the open Model menu, waiting out each answer, until one says `line`: the
- * engine answers a look of the last few seconds as it was (`LOOK_AGAIN_MS`).
- */
-async function refreshUntil(menu: Locator, line: RegExp) {
+/** Wait for this press's answer. Another press would replace the change with "Nothing new". */
+async function refreshModels(menu: Locator, line: RegExp) {
   const refresh = menu.getByRole("menuitem", { name: /^Refresh/ });
-  await expect(async () => {
-    await refresh.click();
-    // Refresh is disabled from the press until its answer is drawn.
-    await expect(refresh).toBeEnabled();
-    await expect(menu.getByText(line)).toBeVisible({ timeout: 100 });
-  }).toPass({ timeout: 20_000 });
+  await refresh.click();
+  await expect(menu.getByText(line)).toBeVisible();
+  await expect(refresh).toBeEnabled();
 }
 
 test("F-588: New bot's Model menu lists the program's models by name; Refresh says nothing is new, then names a model the program gained and one it dropped", async ({
@@ -148,19 +142,18 @@ test("F-588: New bot's Model menu lists the program's models by name; Refresh sa
   await expect(rows.nth(1)).toHaveAccessibleName(/^GPT-6\b/);
   await expect(rows.nth(2)).toHaveAccessibleName(/^GPT-6 mini\b/);
 
-  await menu.getByRole("menuitem", { name: /^Refresh/ }).click();
-  await expect(menu.getByText(/^Nothing new\./)).toBeVisible();
+  await refreshModels(menu, /^Nothing new\./);
   await expect(rows).toHaveCount(3);
 
   // The program lists one more: only a press reads it.
   engine.setModels("codex", [GPT6, MINI, LATER]);
   await expect(menu.getByRole("menuitemradio", { name: /^GPT-6 nano\b/ })).toHaveCount(0);
-  await refreshUntil(menu, /^New: GPT-6 nano\./);
+  await refreshModels(menu, /^New: GPT-6 nano\./);
   await expect(menu.getByRole("menuitemradio", { name: /^GPT-6 nano\b/ })).toBeVisible();
 
   // And drops it again.
   engine.setModels("codex", [GPT6, MINI]);
-  await refreshUntil(menu, /^No longer listed: GPT-6 nano\./);
+  await refreshModels(menu, /^No longer listed: GPT-6 nano\./);
   await expect(menu.getByRole("menuitemradio", { name: /^GPT-6 nano\b/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
