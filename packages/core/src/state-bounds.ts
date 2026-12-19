@@ -2180,6 +2180,7 @@ const routine = object<Routine>()({
   lastRunAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
+  lastSkip: ENUM,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitingSessionKey: ID,
