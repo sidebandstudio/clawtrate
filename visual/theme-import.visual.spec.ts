@@ -70,15 +70,17 @@ const CLAWTRATE: FileText = {
   }),
 };
 
-/** One file for each of the reader's four sentences. */
-export const REFUSED: Array<[string, FileText]> = [
+/** Each refusal, the file that causes it and the sentence when chosen with another file. */
+export const REFUSED: Array<[string, FileText, string]> = [
   [
     "That isn't a VS Code color theme file.",
     { name: "bad.json", text: '{"colors": {"editor.background": "red"}}' },
+    "bad.json isn't a VS Code color theme file.",
   ],
   [
     "This theme file is too large or too complex to read.",
     { name: "deep.json", text: `{"x": ${"[".repeat(20)}${"]".repeat(20)}}` },
+    "deep.json is too large or too complex to read.",
   ],
   [
     "This theme file gives the same setting two different values.",
@@ -86,6 +88,7 @@ export const REFUSED: Array<[string, FileText]> = [
       name: "twice.json",
       text: '{"colors": {"editor.background": "#101010", "editor.background": "#202020"}}',
     },
+    "twice.json gives the same setting two different values.",
   ],
   [
     "This theme file has no colors Clawtrate can use.",
@@ -93,6 +96,7 @@ export const REFUSED: Array<[string, FileText]> = [
       name: "empty.json",
       text: '{"name": "Empty", "colors": {"editorCursor.foreground": "#fff"}}',
     },
+    "empty.json has no colors Clawtrate can use.",
   ],
 ];
 
@@ -393,6 +397,24 @@ for (const [size, mode] of [
       ]);
       await expect(dialog.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(/"Tide"/);
       await expect(dialog.getByRole("alert")).toHaveCount(0);
+    });
+
+    test("#3516: Import theme names the first refused file only when given two", async ({
+      page,
+    }) => {
+      await start(page, mode);
+      const dialog = await importDialog(page);
+      const alert = dialog.getByRole("alert");
+      for (const [line, file, named] of REFUSED) {
+        await choose(dialog, [FILES.dark, file]);
+        await expect(alert).toHaveText(named);
+        await choose(dialog, [file]);
+        await expect(alert).toHaveText(line);
+      }
+      const [, first, named] = REFUSED[0]!;
+      const [, second] = REFUSED[1]!;
+      await drop(dialog.getByTestId("theme-drop"), [first, second]);
+      await expect(alert).toHaveText(named);
     });
 
     test("#3507: among two files, one of neither kind is named; two of one name each get their line", async ({
