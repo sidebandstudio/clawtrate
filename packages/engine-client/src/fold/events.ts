@@ -8,6 +8,7 @@ import {
   recoveryOf,
   type AgentRequest,
   type Call,
+  type Brief,
   type HandoffStop,
   type Message,
   type Payload,
@@ -158,6 +159,10 @@ function editCall(record: TaskRecord, event: StoredEvent, edit: (call: Call) => 
   const next = change(calls, (call) => call.id === text(event.payload, "callId"), edit);
   return next === calls ? record : { ...record, calls: next };
 }
+
+/** A brief routine's brief on a bot's reply, as the engine sent it (`Message.brief`). */
+const briefOf = (value: unknown): Pick<Message, "brief"> =>
+  typeof value === "object" && value !== null ? { brief: value as Brief } : {};
 
 /** A steer or answer the running turn couldn't take gets a turn of its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
@@ -602,6 +607,8 @@ export const PROJECT: Record<string, Projector> = {
       // A reply's call is fixed by its first piece, and what was heard of it stays as told.
       ...(known?.call === undefined ? callOf(payload.call) : { call: known.call }),
       ...(known?.heardUpTo === undefined ? {} : { heardUpTo: known.heardUpTo }),
+      // As the engine's projector keeps it: a brief comes with the reply's first row, and stays.
+      ...briefOf(known === undefined ? payload.brief : known.brief),
     };
     const others = record.messages.filter((each) => each.id !== id);
     return { ...begun, messages: [...others, message].sort(byOrdinal) };

@@ -254,6 +254,16 @@ export const openBotTasks = (botId: string): Step[] => [
 export const navBack = (title?: string): Step =>
   tap({ id: "BackButton", ...(title === undefined ? {} : { text: title }) });
 
+/**
+ * Home's items in the system navigation bar on iPhone and the folded Duo, which carry no test id.
+ * Settings' words name the connection after it.
+ */
+export const homeBar = {
+  settings: { text: "Settings(?:[.,] .*)?" },
+  search: { text: "Search" },
+  newTask: { text: "New task" },
+} as const;
+
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
@@ -621,7 +631,7 @@ export type LayoutMap = Map<string, LayoutBox[]>;
 /** Parse Maestro's `hierarchy` output into element bounds plus its raw JSON text. */
 export function parseLayout(
   stdout: string,
-  accessibleText?: string,
+  accessibleText?: string | RegExp,
 ): { boxes: LayoutMap; raw: string } {
   const start = stdout.indexOf("{");
   if (start === -1) {
@@ -634,8 +644,12 @@ export function parseLayout(
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    const key =
-      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    // A pattern keys what it matches by its own text, as `String(pattern)`.
+    const named =
+      accessibleText instanceof RegExp
+        ? accessibleText.test(a.accessibilityText ?? "")
+        : !!accessibleText && a.accessibilityText === accessibleText;
+    const key = named ? String(accessibleText) : a["resource-id"];
     if (key && m) {
       const list = found.get(key) ?? [];
       list.push({
@@ -653,8 +667,11 @@ export function parseLayout(
   return { boxes: found, raw };
 }
 
-/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
-export async function layout(accessibleText?: string): Promise<LayoutMap> {
+/**
+ * Bounds in points, keyed by element id, or by the requested accessible text (or pattern) for
+ * system views.
+ */
+export async function layout(accessibleText?: string | RegExp): Promise<LayoutMap> {
   return parseLayout(await hierarchy(), accessibleText).boxes;
 }
 
@@ -710,7 +727,7 @@ export async function waitForLayout<T>(
   pick: (at: LayoutMap) => T | null | undefined,
   options: {
     describe?: (at: LayoutMap) => string;
-    accessibleText?: string;
+    accessibleText?: string | RegExp;
     ms?: number;
     read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
     save?: (name: string, raw: string | null) => { png: string | null; json: string | null };

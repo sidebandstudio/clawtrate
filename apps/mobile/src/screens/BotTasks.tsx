@@ -11,7 +11,7 @@ import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
-import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { PinIcon } from "../components/icons.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
@@ -69,6 +69,7 @@ export function BotTasks({
   /** Where Back goes, in words: Search while it is in the stack. */
   backLabel?: string;
 }) {
+  const indicators = useSidePaneIndicators(besideChat, true);
   const { c } = useTheme();
   const { redact, drafts } = useRuntime();
   const saved = state.connection.engine ? drafts.list(state.connection.gatewayId) : undefined;
@@ -157,6 +158,7 @@ export function BotTasks({
       />
       <ScrollView
         keyboardShouldPersistTaps={besideChat ? "handled" : "never"}
+        {...indicators}
         testID={`bot-tasks-${redact(bot.id)}`}
         accessibilityLabel={redact(`${bot.name}'s tasks`)}
         onScrollBeginDrag={() => setSwiped(null)}
