@@ -686,7 +686,8 @@ export type BridgeCommand =
   | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
-   * `checkin.create` with its `purpose`, `reads` and `deliver`. Answered as a routine's write.
+   * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
+   * that takes one (`ConnectionState.briefRoutines`). Answered as a routine's write.
    */
   | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
   /**
@@ -2940,6 +2941,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           botId: botId(input.botId),
           reads: briefReads(input.reads),
           deliver: briefDelivery(input.deliver),
+          ...(input.taskId === undefined ? {} : { taskId: id(input.taskId, "task") }),
         },
         stamp: gatewayStampOf(command.stamp),
       };

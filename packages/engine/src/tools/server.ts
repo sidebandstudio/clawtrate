@@ -43,6 +43,7 @@ import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
+import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "./tool.ts";
 
@@ -68,6 +69,7 @@ export const TOOLS: readonly Tool[] = [
   readTask,
   scheduleCheckIn,
   makeBot,
+  startBrief,
   publishBrief,
   rememberTool,
   forgetTool,

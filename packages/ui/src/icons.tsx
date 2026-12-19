@@ -446,3 +446,11 @@ export const ThumbDownIcon = (props: IconProps) => (
     <path d="M11 8.75v-6h2a.75.75 0 0 1 .75.75V8a.75.75 0 0 1-.75.75Zm0 0-2.6 4.5a1.4 1.4 0 0 1-2.2-1.5l.6-2.25H3.9a1.5 1.5 0 0 1-1.45-1.85l1-4.1A1.5 1.5 0 0 1 4.9 2.4H11" />
   </Icon>
 );
+
+/** A call's transcript: captions in a frame. */
+export const CaptionsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="1.75" y="3.25" width="12.5" height="9.5" rx="2.25" />
+    <path d="M4.5 8.75h3.25M9.5 8.75h2M4.5 6.5h1.75M8 6.5h3.5" />
+  </Icon>
+);

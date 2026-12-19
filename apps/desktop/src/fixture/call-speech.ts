@@ -1,0 +1,140 @@
+// A call in the fixture mode, on scripted sources: no microphone, recognizer or voice. With
+// `callspeech=` in the address the host listens and speaks on the device, and the composer offers
+// Call where the engine keeps calls (`calls=` in call-scene.ts):
+//   &callspeech=on              the person's words come when a check calls `clawtrateCallSpeech.say()`
+//   &callspeech=refused         the system refuses the microphone on the first press
+//   &callspeech=speech-refused  the system refuses speech recognition
+//   &callspeech=failed          the microphone stops on its own 3 s after the call is on
+//   &callspeech=voice-failed    the voice can't read a reply
+// The bot answers each thing said on the call as the engine would: its turn runs for WORK_MS, then
+// its reply is the task's message, tagged with the call.
+//   &callbot=silent             its turn runs and ends with no reply
+//   &callbot=two                it answers with two replies, a moment apart
+//   &callbot=refuse             the engine refuses to start the call
+import {
+  newRun,
+  scriptedCallSpeech,
+  scriptedVoice,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ScriptedCallSpeech,
+  type ScriptedVoice,
+} from "@clawtrate/core";
+
+/** How long the bot's turn runs after the person says something, before its reply is kept. */
+export const WORK_MS = 1_800;
+
+/** What the person says in the checks, and what the bot answers. Invented content only. */
+export const SAID = {
+  free: "How much space is free on the media box",
+  move: "Move the oldest imports to the archive disk",
+} as const;
+export const REPLIES: Record<string, string> = {
+  [SAID.free]:
+    "About 120 GB, after this morning's cleanup. The camera imports folder is the biggest.",
+  [SAID.move]: "Done. I moved the March and April imports to the archive disk, which freed 180 GB.",
+};
+const ANYTHING_ELSE = "Okay.";
+
+export function fixtureCallSpeech(
+  params: URLSearchParams,
+  bridge: ClawtrateBridge & { setState(edit: (state: ClawtrateState) => ClawtrateState): void },
+): { speech: ScriptedCallSpeech; voice: ScriptedVoice } | null {
+  const scene = params.get("callspeech");
+  if (!scene) return null;
+  const speech = scriptedCallSpeech(
+    scene === "refused"
+      ? { refuse: "microphone" }
+      : scene === "speech-refused"
+        ? { refuse: "speech" }
+        : scene === "failed"
+          ? { failAfter: { ms: 3_000, message: "The microphone was disconnected." } }
+          : {},
+  );
+  const voice = scriptedVoice(
+    scene === "voice-failed" ? { fail: "The voice stopped working." } : {},
+  );
+  const bot = params.get("callbot");
+  bridge.speech = speech;
+  bridge.voice = voice;
+  let made = 0;
+  const invoke = bridge.invoke.bind(bridge);
+  bridge.invoke = ((command: BridgeCommand) => {
+    if (command.type === "startCall" && bot === "refuse")
+      return Promise.reject(new Error("The engine couldn't start the call."));
+    // The bot's turn starts with what was said, as the engine starts it from the message.
+    if (command.type === "sendSpoken") startTurn(command.key);
+    const answer = invoke(command);
+    if (command.type === "sendSpoken")
+      void answer.then(
+        () => answerOnCall(command.key, command.callId, command.text),
+        () => {},
+      );
+    return answer;
+  }) as ClawtrateBridge["invoke"];
+  const edit = (change: (state: ClawtrateState) => ClawtrateState) => bridge.setState(change);
+  /** The bot's turn for what is said next: running from now. */
+  function startTurn(key: string) {
+    const runId = `fixture-call-turn-${made + 1}`;
+    edit((state) => {
+      const held = state.transcripts[key];
+      if (!held) return state;
+      const run = newRun(runId, { state: "running", origin: "gateway", bound: true }, Date.now());
+      return {
+        ...state,
+        transcripts: { ...state.transcripts, [key]: { ...held, runs: [...held.runs, run] } },
+      };
+    });
+  }
+  /** The end of the bot's turn for what was said: its reply tagged with the call, or none. */
+  function answerOnCall(key: string, callId: string, said: string) {
+    const id = `fixture-call-reply-${++made}`;
+    const runId = `fixture-call-turn-${made}`;
+    setTimeout(() => {
+      edit((state) => {
+        const held = state.transcripts[key];
+        if (!held) return state;
+        const on = held.calls?.find((call) => call.id === callId);
+        const runs = held.runs.filter((run) => run.id !== runId);
+        // A call that ended meanwhile still gets its reply, as the engine keeps the turn's end.
+        const words = Object.hasOwn(REPLIES, said) ? REPLIES[said]! : ANYTHING_ELSE;
+        const reply = (n: number, text: string) => ({
+          id: `${id}-${n}`,
+          role: "assistant" as const,
+          timestamp: Date.now(),
+          blocks: [{ kind: "text" as const, text, messageId: `${id}-${n}` }],
+          model: null,
+          messageId: `${id}-${n}`,
+          runId,
+          ...(on ? { callId } : {}),
+        });
+        const replies =
+          bot === "silent"
+            ? []
+            : bot === "two"
+              ? [reply(1, words), reply(2, "Anything else on the media box?")]
+              : [reply(1, words)];
+        // The task's row says it moved and has something unread, as the engine's list does.
+        const at = Date.now();
+        const tasksByBot = Object.fromEntries(
+          Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+            botId,
+            tasks.map((task) =>
+              task.key === key && replies.length ? { ...task, updatedAt: at, unread: true } : task,
+            ),
+          ]),
+        );
+        return {
+          ...state,
+          tasksByBot,
+          transcripts: {
+            ...state.transcripts,
+            [key]: { ...held, runs, items: [...held.items, ...replies] },
+          },
+        };
+      });
+    }, WORK_MS);
+  }
+  return { speech, voice };
+}

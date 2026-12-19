@@ -58,6 +58,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.run": "operate",
   // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
   "call.start": "operate",
+  "call.settle": "operate",
   "call.end": "operate",
   "call.heard": "operate",
   "call.feedback": "operate",
