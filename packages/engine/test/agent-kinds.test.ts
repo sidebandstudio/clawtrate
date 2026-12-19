@@ -84,29 +84,30 @@ describe("the agents an engine knows and the ones it offers", () => {
     expect(new Set(programs).size).toBe(KNOWN_AGENTS.length);
     for (const kind of KNOWN_AGENTS) {
       const own = SIGN_INS[kind].program;
-      expect(signInCommand(kind).split(" ")[0]).toBe(own);
+      expect(signInCommand(kind, "darwin").split(" ")[0]).toBe(own);
       for (const other of KNOWN_AGENTS.filter((each) => each !== kind)) {
-        expect(signInCommand(kind)).not.toContain(SIGN_INS[other].program);
+        expect(signInCommand(kind, "darwin")).not.toContain(SIGN_INS[other].program);
         for (const platform of ["darwin", "linux", "win32"] as const) {
           expect(installLine(kind, platform)).not.toBe(installLine(other, platform));
         }
       }
     }
     // OpenCode's: its own sign-in, and a line the person runs, never Codex's.
-    expect(signInCommand("opencode")).toBe("opencode auth login");
     expect(SIGN_INS.opencode).toEqual({
       program: "opencode",
       args: ["auth", "login"],
       homeVariable: null,
     });
-    // One line the person copies, the same on every system, pinned to the major its adapter is for.
-    for (const platform of ["darwin", "linux", "win32"] as const) {
+    for (const platform of ["darwin", "linux"] as const) {
       expect(installLine("opencode", platform)).toBe("npm install -g opencode-ai@1");
+      expect(signInCommand("opencode", platform)).toBe("opencode auth login");
     }
+    expect(installLine("opencode", "win32")).toBe("npm.cmd install -g opencode-ai@1");
+    expect(signInCommand("opencode", "win32")).toBe("opencode.cmd auth login");
     expect(installLine("opencode", "aix")).toBeUndefined();
     expect(installedBy("opencode")).toBe("person");
     // Kiro's: its own sign-in, and its maker's own line for each system, which the person runs.
-    expect(signInCommand("kiro")).toBe("kiro-cli login");
+    expect(signInCommand("kiro", "darwin")).toBe("kiro-cli login");
     expect(SIGN_INS.kiro).toEqual({ program: "kiro-cli", args: ["login"], homeVariable: null });
     for (const platform of ["darwin", "linux"] as const) {
       expect(installLine("kiro", platform)).toBe("curl -fsSL https://cli.kiro.dev/install | bash");

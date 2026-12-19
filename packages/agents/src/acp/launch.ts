@@ -1,6 +1,8 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
+import fs from "node:fs/promises";
+import { win32 } from "node:path";
 import type { AgentModel, OpenSessionInput, PermissionMode, ProgramLaunch } from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
@@ -17,6 +19,13 @@ export interface AcpAgent {
   readonly program: string;
   /** What starts the program as an ACP agent on its standard input and output. */
   readonly args: readonly string[];
+  /**
+   * Where a global npm install puts the program itself on Windows, as the parts of its path under
+   * the `node_modules` beside npm's `<program>.cmd`, for a package whose shim only runs that one
+   * program. Found there, it is started directly, not through `cmd.exe`: a stop ends the program
+   * itself, and the end the session hears is the program's own. Not given: the shim runs it.
+   */
+  readonly npmProgram?: readonly string[];
   /**
    * The variable the program reads its settings and sign-in folder from; none when it has no one
    * such folder, and then a session cannot be given a `home`.
@@ -150,7 +159,21 @@ export interface AcpAgent {
   };
 }
 
-/** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
+/** The launcher Windows found, before following a plain npm forwarder to its executable. */
+export function windowsLauncher(
+  agent: AcpAgent,
+  env: Readonly<Record<string, string>>,
+  programPath: string | undefined,
+  host: LaunchHost,
+): string | undefined {
+  const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
+  return host.exists(resolved) ? resolved : undefined;
+}
+
+/**
+ * The agent's program: `programPath`, or the first on the session's PATH; undefined when none. On
+ * Windows, npm's shim for it is followed to the program it runs (`npmProgram`) where that is there.
+ */
 export async function findAcpProgram(
   agent: AcpAgent,
   env: Readonly<Record<string, string>>,
@@ -158,11 +181,56 @@ export async function findAcpProgram(
   host: LaunchHost = THIS_HOST,
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
-    const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    return host.exists(resolved) ? resolved : undefined;
+    const resolved = windowsLauncher(agent, env, programPath, host);
+    if (resolved === undefined) return undefined;
+    return (await behindNpmShim(agent, resolved, host)) ?? resolved;
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
   return programOnPath(agent.program, env);
+}
+
+/**
+ * The program npm's `<program>.cmd` at `shim` runs, in the `node_modules` beside it, as a global
+ * npm install leaves it on Windows; undefined for any other file, or when it is not there.
+ */
+async function behindNpmShim(
+  agent: AcpAgent,
+  shim: string,
+  host: LaunchHost,
+): Promise<string | undefined> {
+  if (agent.npmProgram === undefined) return undefined;
+  if (win32.basename(shim).toLowerCase() !== `${agent.program}.cmd`) return undefined;
+  const target = win32.join("node_modules", ...agent.npmProgram);
+  const program = win32.join(win32.dirname(shim), target);
+  if (!host.exists(program)) return undefined;
+  // Only cmd-shim 8's plain executable forwarder. A wrapper can set up a profile, change the
+  // arguments or run a different program even when npm's executable is still there.
+  const expected = [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    `"%dp0%\\${target}"   %*`,
+    "",
+  ].join("\r\n");
+  try {
+    const file = await fs.open(shim, "r");
+    try {
+      const bytes = Buffer.alloc(expected.length + 1);
+      const { bytesRead } = await file.read(bytes);
+      return bytesRead === expected.length && bytes.toString("utf8", 0, bytesRead) === expected
+        ? program
+        : undefined;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 /**

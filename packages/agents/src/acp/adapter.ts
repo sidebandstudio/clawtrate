@@ -1,6 +1,7 @@
 // An agent that speaks ACP, driven through its own program. The engine has one for OpenCode, one
 // for Kiro and one for GitHub Copilot, and starts each only for a bot on an agent it offers.
 
+import { win32 } from "node:path";
 import {
   COULD_NOT_LOOK,
   type AgentAdapter,
@@ -22,7 +23,7 @@ import type { ProgramLaunch } from "../adapter.ts";
 import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
 import { ASK_DEADLINE_MS, askPrompt } from "../ask.ts";
 import { runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
-import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
+import { acpLaunch, findAcpProgram, windowsLauncher, type AcpAgent } from "./launch.ts";
 import { ACP_ERRORS } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
 import { AcpSession, shownId } from "./session.ts";
@@ -78,6 +79,17 @@ export class AcpAdapter implements AgentAdapter {
       // A held agent's process keeps the model it was started on.
       ...(this.#options.agent.bind === undefined ? {} : { modelPerSession: true }),
     };
+  }
+
+  /** Only a known launcher suffix can be shown in a command. Never copy a path or PATHEXT. */
+  launcherSuffix(env: Readonly<Record<string, string>>) {
+    const { agent, programPath, host = THIS_HOST } = this.#options;
+    if (host.platform !== "win32") return "";
+    const launcher = windowsLauncher(agent, env, programPath, host);
+    if (launcher === undefined) return undefined;
+    const name = win32.basename(launcher).toLowerCase();
+    const suffixes = [".exe", ".com", ".cmd", ".bat"] as const;
+    return suffixes.find((suffix) => name === agent.program + suffix) ?? "";
   }
 
   /**

@@ -6,6 +6,7 @@ import {
   createTurnRunner,
   Live,
   MAX_LANES,
+  SESSION_IDLE_MS,
   STREAM_WRITE_MS,
   type BotSetup,
   type EngineRecord,
@@ -88,6 +89,75 @@ const answer = (record: EngineRecord, turnId: string, requestId: string, optionI
 const turnOf = (result: ReturnType<typeof send>) => String(result.events[0]?.payload.startsTurn);
 
 describe("turns", () => {
+  it.each(["resume", "stop", "delete"])(
+    "F-754: a message during idle close waits for that task alone, then %s",
+    async (next) => {
+      const exit = Promise.withResolvers<void>();
+      const agent = new ScriptedAgent({
+        sessionId: "conversation-1",
+        capabilities: { canResumeAfterRestart: true },
+        turns: [[{ type: "say", pieces: ["First answer"] }], []],
+      });
+      const open = agent.openSession.bind(agent);
+      let closing = false;
+      let overlap = false;
+      agent.openSession = async (input) => {
+        if (input?.resumeSessionId && closing) overlap = true;
+        const session = await open(input);
+        if (agent.opened.length === 1) {
+          const close = session.close.bind(session);
+          session.close = async () => {
+            closing = true;
+            await exit.promise;
+            await close();
+            closing = false;
+          };
+        }
+        return session;
+      };
+      const { record, worker, clock, handled } = engine(agent);
+      const taskId = taskIdOf(createTask(record));
+      const other = taskIdOf(createTask(record, "other"));
+      send(record, taskId, "First");
+      await worker.drain();
+      clock.advance(SESSION_IDLE_MS);
+      try {
+        expect(closing).toBe(true);
+        const began = until(record, (e) => e.taskId === taskId && e.kind === "turn.began");
+        const turnId = turnOf(send(record, taskId, "Second"));
+        await began;
+        const done = until(record, (e) => e.taskId === other && e.kind === "turn.ended");
+        send(record, other, "Unrelated");
+        await done;
+        expect(agent.opened.map((input) => input.resumeSessionId)).toEqual([undefined, undefined]);
+        expect(agent.prompts).toEqual(["First", "Unrelated"]);
+        if (next === "stop") {
+          const stopped = handled("turn.interrupt");
+          command(record, "turn.stop", { turnId });
+          await stopped;
+        }
+        if (next === "delete") command(record, "task.delete", { taskId });
+      } finally {
+        exit.resolve();
+      }
+      await worker.drain();
+      expect(closing).toBe(false);
+      expect(overlap).toBe(false);
+      if (next === "resume") {
+        expect(agent.opened[2]?.resumeSessionId).toBe("conversation-1");
+        expect(agent.prompts.at(-1)).toBe("Second");
+        send(record, taskId, "Third");
+        await worker.drain();
+        expect(agent.opened).toHaveLength(3);
+        expect(agent.prompts.at(-1)).toBe("Third");
+      } else {
+        expect(agent.opened).toHaveLength(2);
+        if (next === "stop") expect(record.snapshot(taskId).turns.at(-1)?.status).toBe("stopped");
+        else expect(record.snapshot(taskId).task).toBeUndefined();
+      }
+    },
+  );
+
   it("answers a message once, whole, with its pieces live in order and a bounded log", async () => {
     const pieces = Array.from({ length: 500 }, (_, index) => `word${index} `);
     const { record, live, clock, worker } = engine(

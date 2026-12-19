@@ -60,6 +60,7 @@ export class AcpRpc {
   /** The agent's requests not answered yet: each is answered once. */
   readonly #asked = new Set<RpcId>();
   #nextId = 1;
+  #promptId = 0;
   #ended: Error | null = null;
 
   constructor(
@@ -88,6 +89,7 @@ export class AcpRpc {
   request<Result>(method: string, params: unknown): Promise<Result> {
     if (this.#ended) return Promise.reject(this.#ended);
     const id = this.#nextId++;
+    if (method === "session/prompt") this.#promptId = id;
     const answer = new Promise<Result>((resolve, reject) => {
       this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
     });
@@ -106,6 +108,11 @@ export class AcpRpc {
       });
     }
     return answer;
+  }
+
+  /** An answer and a late update can arrive in one read, before the answer's promise runs. */
+  get promptPending(): boolean {
+    return this.#pending.has(this.#promptId);
   }
 
   notify(method: string, params: unknown): void {

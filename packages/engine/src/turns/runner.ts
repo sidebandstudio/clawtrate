@@ -55,7 +55,7 @@ import {
   WARNING_LINES_A_TURN,
   type BotAgent,
 } from "../wire/frames.ts";
-import { signedInBy } from "../agents/installers.ts";
+import { signedInBy, signInCommand } from "../agents/installers.ts";
 import { withQuotes } from "./quotes.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -351,16 +351,6 @@ function choiceFor(
   };
 }
 
-/**
- * The engine's line for a turn its agent refused for want of a sign-in, where the person signs in
- * to that agent in a terminal of their own: what to run. None for any other.
- */
-function signInLine(agent: string, failure: Failure | undefined): string | undefined {
-  if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
-    return undefined;
-  return signInNeededLine(agent);
-}
-
 /** A choice that drops a model or effort the session has in force needs a session opened anew. */
 const drops = (now: TurnChoice, next: TurnChoice): boolean =>
   (now.model !== undefined && next.model === undefined) ||
@@ -483,6 +473,8 @@ export function conversationGoesOn(named: boolean, made: string | null, now: str
 /** A task's open agent session, kept for its later turns. */
 interface Held {
   readonly session: AgentSession;
+  /** What to run if this session needs a sign-in, for the launcher it opened with. */
+  readonly signInLine: string | undefined;
   /** For a named subscription, the folder it was confirmed on when this session was opened. */
   readonly home: string | null;
   /** The bot's setup it was opened with; a change opens a new one. */
@@ -674,8 +666,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * closed again).
    */
   const opening = new Set<Promise<void>>();
-  /** Each session closing, until it has closed: `close()` waits for them. */
-  const ending = new Set<Promise<void>>();
+  /** An idle session leaves `sessions` at once. Its task waits for the close before reopening. */
+  const ending = new Map<string, Promise<void>>();
   let closing = false;
   /**
    * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
@@ -790,8 +782,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     held.closeIdle?.();
     held.revoke?.();
     const ended = held.session.close().catch(() => {});
-    ending.add(ended);
-    void ended.finally(() => ending.delete(ended));
+    ending.set(taskId, ended);
+    void ended.finally(() => ending.delete(taskId));
     return ended;
   };
 
@@ -1244,7 +1236,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turn,
           event.outcome,
           event.outcome === "failed" ? event.failure : undefined,
-          event.outcome === "failed" ? signInLine(held.agent, event.failure) : undefined,
+          event.outcome === "failed" && event.failure.kind === "auth_required"
+            ? held.signInLine
+            : undefined,
         );
     }
   };
@@ -1315,6 +1309,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       timeZone,
       readTask: granted !== undefined,
     });
+    const signInLine =
+      isKnown(bot.agent) && signedInBy(bot.agent) === "person"
+        ? signInNeededLine(bot.agent, signInCommand(bot.agent, undefined, adapter, env))
+        : undefined;
     const opened = adapter.openSession({
       cwd: bot.folder,
       instructions: start?.text ?? ownAndRules.join("\n"),
@@ -1352,6 +1350,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         const owing = resume !== null && owed.has(task.id);
         const kept: Held = {
           session,
+          signInLine,
           home: openedIn,
           key,
           botId,
@@ -1387,11 +1386,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     void settled.finally(() => opening.delete(settled));
     await opened.catch((error: unknown) => {
       // Refused for want of a sign-in the person runs: the line says what to run.
-      const line =
-        error instanceof SignInNeededError
-          ? signInLine(bot.agent, { kind: "auth_required" })
-          : undefined;
-      throw line === undefined ? error : new SignInLineError(line);
+      if (error instanceof SignInNeededError && signInLine !== undefined)
+        throw new SignInLineError(signInLine);
+      throw error;
     });
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
@@ -1529,6 +1526,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       );
     }
     try {
+      const previous = ending.get(task.id);
+      if (previous !== undefined) {
+        await previous;
+        if (closing) throw new EngineClosingError();
+        if (turn.ended || turn.stopRequested) return finish(turn, "stopped");
+      }
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(
         task,
@@ -1839,7 +1842,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       );
       // A session a delete closed is closing already: it is waited for, not closed again.
       for (const [taskId, held] of [...sessions]) void closeSession(taskId, held);
-      await Promise.all(ending);
+      await Promise.all(ending.values());
       await Promise.race([Promise.all(opening), giveUp]);
       cancel();
     },
