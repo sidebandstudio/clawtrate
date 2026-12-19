@@ -417,9 +417,11 @@ export const SEARCH_QUERY_REFUSED = sentence(NOT_A_QUERY);
 
 const BAD_READ = "Bad read.";
 const NO_SUCH_TASK = "No such task.";
-/** Why an untitled task has no preview, and what to do. */
-export const UNNAMED_TASK =
-  "This task gets its name from its next message, and the bot is told that name. Send a message or rename the task, then preview it again.";
+/**
+ * What stands where an untitled task's name goes in its preview: its next message names it, and
+ * the bot is told that name, which no preview can know yet.
+ */
+export const NAME_PLACEHOLDER = "[task name]";
 /**
  * The most of one part's text `task.context` answers. Only the bot's own files can be longer: with
  * the memory's limit and the situation's, the answer stays under the web host's result limit.
@@ -555,9 +557,8 @@ export function botReaders(options: {
         asked === undefined ? state.mainTask(botId) : state.task(asked),
       );
       if (task?.botId !== botId) return { refused: NO_SUCH_TASK };
-      // Its next message names it, and the bot is told that name: no preview can know it yet.
-      if (task.titleSource === null) return { refused: UNNAMED_TASK };
-      const seen = await options.preview?.(task.id);
+      const unnamed = task.titleSource === null;
+      const seen = await options.preview?.(task.id, unnamed ? NAME_PLACEHOLDER : undefined);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
       const loads = (PROGRAM_LOADS[seen.bot.agent] ?? []).flatMap((name) => {
@@ -587,6 +588,7 @@ export function botReaders(options: {
         note: seen.note,
         loads,
         skills,
+        ...(unnamed && { placeholder: NAME_PLACEHOLDER }),
       };
       return { value };
     },

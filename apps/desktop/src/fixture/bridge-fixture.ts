@@ -950,6 +950,8 @@ export function createFixtureBridge(
     search?: SearchParams;
     /** `long=<n>`: Otto's disk task holds n messages (`long-task.ts`). */
     long?: number;
+    /** `context=unnamed`: Preview context is of a main conversation with no name yet. */
+    unnamedContext?: boolean;
     /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
     fullPairing?: boolean;
     /**
@@ -1574,7 +1576,7 @@ export function createFixtureBridge(
     if (command.type === "readTurnContext") {
       sent.push(command);
       const bot = state.bots.find((each) => each.id === command.botId);
-      return turnContext(bot?.name ?? command.botId);
+      return turnContext(bot?.name ?? command.botId, options.unnamedContext);
     }
     if (
       command.type === "listMemoryItems" ||
