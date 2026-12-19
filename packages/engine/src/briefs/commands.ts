@@ -1,9 +1,12 @@
 // The engine's own commands for a brief, never in the scope table. `brief.hand` keeps what a brief
-// routine's run is handed as its turn starts; `brief.publish`, which `publish_brief` commits for
-// the bot its token stands for, stores the brief. Every source is checked there, in the commit
-// that stores it: one the run was handed, still held, and still one the brief may read.
+// routine's run is handed as its turn starts, or what `start_brief` hands any other turn with no
+// routine; `brief.publish`, which `publish_brief` commits for the bot its token stands for, stores
+// the brief. Every source is checked there, in the commit that stores it: one the run was handed,
+// still held, and still one the brief may read.
 import { isClosedTo } from "../bots/bot.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
+import { BRIEF_READS, type CheckIn } from "../checkins/state.ts";
+import { usableTimeZone } from "../situation.ts";
 import type { Decider, Payload, StateView } from "../types.ts";
 import {
   BRIEF_SECTIONS,
@@ -48,8 +51,10 @@ const WORDS: Record<GivenSource["kind"], string> = {
   routine: "routine",
 };
 const STALE_RUN = "That run is over: a brief is published only from the run it was handed to.";
+/** `start_brief` in a turn that is no longer running. */
+export const TURN_OVER = "That turn is over: a brief is started only in the turn running now.";
 
-/** How a short id the run was handed, for an id too long for a tool, maps back to the real one. */
+/** Map the short id a tool received back to the id in the record. */
 function realOf(sources: HandedSource[]): (given: GivenSource) => GivenSource {
   const shortKey = (kind: string, id: string, turnId: string | undefined) =>
     JSON.stringify([kind, id, kind === "request" ? (turnId ?? null) : null]);
@@ -97,7 +102,10 @@ const READ_BY: Record<GivenSource["kind"], readonly string[]> = {
   routine: ["routines"],
 };
 
-/** How a brief is checked: its bot, what its routine reads now, and what its run was handed. */
+/**
+ * How a brief is checked: its bot, what its routine reads now (every kind with no routine), and
+ * what its run was handed.
+ */
 interface Checking {
   briefBot: string;
   reads: ReadonlySet<string>;
@@ -117,6 +125,7 @@ function sourceOf(
   { briefBot, reads, handed, real, today }: Checking,
   shown: GivenSource,
 ): BriefSource | string {
+  if (!Object.hasOwn(READ_BY, shown.kind)) return "Unknown brief source.";
   if (!READ_BY[shown.kind].some((kind) => reads.has(kind))) return NOT_READ[shown.kind];
   const given = real(shown);
   const was = handed.get(sourceKey(given));
@@ -378,27 +387,50 @@ function runOf(state: StateView, turnId: string, botId?: string) {
 
 export const BRIEF_DECIDERS: Record<string, Decider> = {
   /**
-   * The runner's, as a brief routine's run starts: `{ turnId, checkInId, sources, read }`, the ids
-   * the run is handed and the counts, kept for that turn. The first one a turn is handed stays.
+   * `{ turnId, checkInId, sources, read }`, the ids the run is handed and the counts, kept for that
+   * turn: the runner's, as a brief routine's run starts; or `start_brief`'s, `checkInId` null with
+   * `botId` and `timeZone`, for a running turn of that bot's own task with no routine behind its
+   * brief. The first one a turn is handed stays.
    */
   "brief.hand"(state, command) {
-    const { turnId, checkInId, read } = command.payload;
+    const { turnId, checkInId, read, botId, timeZone } = command.payload;
     if (typeof turnId !== "string" || state.briefHandoff(turnId) !== undefined) return NOTHING;
-    const run = runOf(state, turnId);
     const sources = handedOf(command.payload.sources);
-    if (run === undefined || run.checkIn.id !== checkInId) return { refused: NOT_A_BRIEF_RUN };
+    let taskId: string;
+    if (checkInId === null) {
+      const turn = state.turn(turnId);
+      const task = turn === undefined ? undefined : state.task(turn.taskId);
+      if (turn?.status !== "running" || task === undefined || task.botId !== botId) {
+        return { refused: TURN_OVER };
+      }
+      if (typeof timeZone !== "string" || usableTimeZone(timeZone) !== timeZone) {
+        return { refused: "Bad hand-off." };
+      }
+      taskId = task.id;
+    } else {
+      const run = runOf(state, turnId);
+      if (run === undefined || run.checkIn.id !== checkInId) return { refused: NOT_A_BRIEF_RUN };
+      taskId = run.turn.taskId;
+    }
     if (sources === undefined || typeof read !== "object" || read === null) {
       return { refused: "Bad hand-off." };
     }
-    const payload = { turnId, checkInId, sources, read };
-    return { events: [{ kind: "brief.handed", taskId: run.turn.taskId, payload }], effects: [] };
+    const payload = {
+      turnId,
+      checkInId,
+      ...(checkInId === null ? { timeZone } : {}),
+      sources,
+      read,
+    };
+    return { events: [{ kind: "brief.handed", taskId, payload }], effects: [] };
   },
 
   /**
-   * `{ botId, taskId, title, sections }`: the brief of the brief routine's running turn of the
-   * task, stored as the bot's whole reply in that turn with its text and its `brief`, its read
-   * summary the turn's hand-off's. Refused for a turn handed no brief, a second brief in one run,
-   * and a row or source that does not check out.
+   * `{ botId, taskId, title, sections }`: the brief of the task's running turn, a brief routine's
+   * run or a turn handed a brief with no routine (`start_brief`), stored as the bot's whole reply
+   * in that turn with its text and its `brief`, its read summary the turn's hand-off's. Refused
+   * for a turn handed no brief, a second brief in one run, and a row or source that does not check
+   * out.
    */
   "brief.publish"(state, command, newId) {
     const { botId, taskId, turnId, title, sections } = command.payload as Payload & {
@@ -413,24 +445,34 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
     // Held to the run the call was made in: one that has ended publishes nothing, even while a
     // later run of the same routine goes on in the task.
     if (turnId !== turn.id) return { refused: STALE_RUN };
-    // Only a turn handed a brief, still its routine's run, publishes: never one an edit since
-    // made a brief's.
+    // Only a turn handed a brief publishes: a routine's, still its routine's run, never one an
+    // edit since made a brief's; one with no routine, of the bot's own task.
     const handoff: BriefHandoff | undefined = state.briefHandoff(turn.id);
-    const run = runOf(state, turn.id, botId);
-    if (handoff === undefined || run === undefined || run.checkIn.id !== handoff.checkInId) {
-      return { refused: NOT_A_BRIEF_RUN };
+    if (handoff === undefined) return { refused: NOT_A_BRIEF_RUN };
+    let checkIn: CheckIn | undefined;
+    if (handoff.checkInId === null) {
+      if (state.task(taskId)?.botId !== botId) return { refused: NOT_A_BRIEF_RUN };
+    } else {
+      const run = runOf(state, turn.id, botId);
+      if (run === undefined || run.checkIn.id !== handoff.checkInId) {
+        return { refused: NOT_A_BRIEF_RUN };
+      }
+      checkIn = run.checkIn;
     }
-    const { checkIn } = run;
     const messages = state.messages(taskId);
     if (messages.some((each) => each.turnId === turn.id && each.brief !== undefined)) {
       return { refused: ALREADY_PUBLISHED };
     }
-    // What the routine reads now narrows what the run was handed; it never widens it.
-    const timeZone = lineZone(checkIn.schedule);
+    // What the routine reads now narrows what the run was handed; it never widens it. With no
+    // routine, every kind, its day in the zone its hand-off keeps.
+    const timeZone =
+      checkIn === undefined ? (handoff.timeZone ?? "UTC") : lineZone(checkIn.schedule);
     const from = turn.startedAt ?? command.at;
     const checking: Checking = {
       briefBot: botId,
-      reads: new Set((checkIn.reads ?? []).map((each) => each.kind)),
+      reads: new Set(
+        checkIn === undefined ? BRIEF_READS : (checkIn.reads ?? []).map((each) => each.kind),
+      ),
       handed: new Map(handoff.sources.map((source) => [sourceKey(source), source])),
       real: realOf(handoff.sources),
       today: { from, to: endOfDay(from, timeZone) },
@@ -445,7 +487,7 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
       }
     }
     const brief: Brief = {
-      checkInId: checkIn.id,
+      checkInId: checkIn?.id ?? null,
       title: oneLine(title),
       sections: checked,
       read: handoff.read,
