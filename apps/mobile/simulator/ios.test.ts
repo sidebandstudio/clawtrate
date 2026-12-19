@@ -7226,7 +7226,6 @@ describe("the iOS app", () => {
           tap({ id: "new-bot-open" }),
           typeInto("new-bot-name", name),
           typeInto("new-bot-job", job),
-          "hideKeyboard",
           // Its look is on this page too: the starter creature is kept.
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
@@ -7366,7 +7365,6 @@ describe("the iOS app", () => {
         tap({ id: "new-bot-open" }),
         still,
         typeInto("new-bot-name", name),
-        "hideKeyboard",
         tap({ id: "new-bot-next" }),
         see({ id: "new-bot-job-error", text: lit(NEEDS_A_JOB) }),
       ]);
