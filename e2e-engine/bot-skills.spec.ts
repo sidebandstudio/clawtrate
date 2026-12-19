@@ -122,7 +122,8 @@ test("#3651: a skill added in Settings is the bot's own file, listed beside its 
   await expect.poll(() => readFileSync(file, "utf8")).toBe(edited);
 
   await skill.getByRole("button", { name: "Remove" }).click();
-  const removed = skills(page).getByRole("status");
+  // The list may still be loading behind it, under a status of its own.
+  const removed = skills(page).getByRole("status").filter({ hasText: "Removed tide-table" });
   await expect(removed).toContainText("Removed tide-table. It's in Otto's archive.");
   await expect(skills(page).getByRole("button", { name: /^tide-table/ })).toHaveCount(0);
   for (const place of ["skills", ".claude/skills", ".agents/skills"]) {

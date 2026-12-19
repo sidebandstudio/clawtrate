@@ -116,7 +116,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await expect(text).toHaveValue("Read the tides.\n");
 
         await skill.getByRole("button", { name: "Remove" }).click();
-        const removed = skillsOf(page).getByRole("status");
+        const removed = skillsOf(page)
+          .getByRole("status")
+          .filter({ hasText: "Removed tide-table" });
         await expect(removed).toContainText("Removed tide-table. It's in Otto's archive.");
         await expect(skillsOf(page).getByRole("button", { name: /^tide-table/ })).toHaveCount(0);
         await removed.getByRole("button", { name: "Undo" }).click();
