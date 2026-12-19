@@ -6,6 +6,7 @@ import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
+import { KIRO, kiroWindowsProgram } from "./kiro.ts";
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -150,7 +151,7 @@ export interface AcpAgent {
   };
 }
 
-/** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
+/** An explicit program, or the first on PATH, then Kiro's Windows install if applicable. */
 export async function findAcpProgram(
   agent: AcpAgent,
   env: Readonly<Record<string, string>>,
@@ -159,7 +160,12 @@ export async function findAcpProgram(
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
     const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    return host.exists(resolved) ? resolved : undefined;
+    if (host.exists(resolved)) return resolved;
+    if (programPath !== undefined || agent.kind !== KIRO.kind || agent.program !== KIRO.program)
+      return undefined;
+    // Check only the MSI's executable. Adding its folder to PATH changes every child's lookup.
+    const installed = kiroWindowsProgram(env);
+    return installed !== undefined && host.exists(installed) ? installed : undefined;
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
   return programOnPath(agent.program, env);

@@ -6,7 +6,7 @@
 // model, answers, shows no Ask before changes (Kiro can't be held to it), and shows Kiro where
 // Claude Code and Codex show: its Runs on row and sheet, Providers, and Usage, where one line says
 // it reports no limits. With CLAWTRATE_KIRO_PICTURES set to a folder, each place is also saved
-// there as pictures: dark at 1440 wide and at phone width, and light.
+// there as pictures at 1440 and 390 wide in both themes.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { replyOf, startAcpEngine } from "./opencode-engine.ts";
@@ -35,6 +35,10 @@ async function picture(page: Page, name: string) {
   await page.screenshot({ path: `${PICTURES}/${name}-dark-1440.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await settled(page);
+  const install = page
+    .getByTestId("first-run")
+    .locator('[data-agent="kiro"][data-state="not-found"]');
+  if (await install.count()) await install.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${PICTURES}/${name}-dark-phone.png` });
   await page.setViewportSize(size);
   // Light, as the theme setting sets it on the root.
@@ -44,6 +48,11 @@ async function picture(page: Page, name: string) {
   await theme("light");
   await settled(page);
   await page.screenshot({ path: `${PICTURES}/${name}-light-1440.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await settled(page);
+  if (await install.count()) await install.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${PICTURES}/${name}-light-phone.png` });
+  await page.setViewportSize(size);
   await theme(was);
 }
 
@@ -94,6 +103,17 @@ test("F-757: not on the computer, Kiro is folded under More agents on the welcom
     await picture(page, "more-agents-open");
     await more.click();
     await expect(first.locator('[data-agent="kiro"]')).toHaveCount(0);
+    await more.click();
+    engine.set("signed-out");
+    await row.getByRole("button", { name: "Check again" }).click();
+    await expect(row).toHaveCount(1);
+    await expect(row).toHaveAttribute("data-state", "not-signed-in");
+    await expect(row).not.toHaveAttribute("data-fold");
+    await expect(row.locator("code")).toHaveText("kiro-cli login");
+    await expect(rows.nth(2)).toHaveAttribute("data-agent", "kiro");
+    await more.click();
+    await expect(row).toBeVisible();
+    await picture(page, "welcome-installed");
   } finally {
     await engine.close();
   }
@@ -118,6 +138,7 @@ test("F-757: signed out, Kiro's row shows its own sign-in to run, and Check agai
     await row.getByRole("button", { name: "Check again" }).click();
     await expect(row).toHaveAttribute("data-state", "ready");
     await expect(row.getByText("Your Kiro plan")).toBeVisible();
+    await expect(row.getByText("Ready", { exact: true })).toBeVisible();
     await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "first-run-ready");
   } finally {
@@ -133,6 +154,11 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     await engine.open(page);
     // Past the first run: a bot on Claude Code.
     await makeBot(page, "Wren", "claude:claude");
+    if (!(await page.getByTestId("work-panel").isVisible()))
+      await page.keyboard.press("ControlOrMeta+\\");
+    await openBotSettings(page);
+    await expect(page.getByTestId("bot-ask-first")).toBeVisible();
+    await picture(page, "claude-settings");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Machines", exact: true }).click();
@@ -157,6 +183,8 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     const rows = agentsPage.locator("[data-agent]");
     await expect(rows.nth(2)).toHaveAttribute("data-agent", "kiro");
     await expect(agentsPage.getByTestId("more-agents")).toBeVisible();
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText("Your Kiro plan")).toBeVisible();
     await picture(page, "agents-found");
   } finally {
     await engine.close();
@@ -204,6 +232,9 @@ test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask bef
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Providers", exact: true }).click();
+    await expect(page.getByTestId("providers").locator('[data-account="kiro:kiro"]')).toHaveCount(
+      1,
+    );
     await expect(page.getByTestId("providers")).toContainText("Kiro");
     await picture(page, "providers");
     await settings.getByRole("button", { name: "Usage", exact: true }).click();

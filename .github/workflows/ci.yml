@@ -413,6 +413,14 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # The Kiro and ACP tests use stand-ins. Vitest can pass with a missing file or a skipped case.
+      - name: Check Kiro discovery, bot settings, Stop and task history on Windows
+        run: |
+          pnpm exec vitest run ./packages/agents/test/acp/kiro.test.ts ./packages/agents/test/acp/process.test.ts ./packages/engine/test/kiro.test.ts ./packages/engine/test/real.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\kiro.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\kiro.json" | ConvertFrom-Json
+          if ($ran.numTotalTests -ne 55 -or $ran.numPassedTests -ne 55) {
+            throw "Expected all 55 Kiro and ACP cases on Windows to pass. Vitest found $($ran.numTotalTests) and passed $($ran.numPassedTests)."
+          }
       # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
       # Windows PowerShell open the copies, and PowerShell holds some open while their task is

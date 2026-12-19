@@ -1034,6 +1034,8 @@ OpenCode's install and sign-in are the person's own (`installedBy` and `signedIn
 
 Kiro's are the person's too. Its row shows `installCommand` `curl -fsSL https://cli.kiro.dev/install | bash` (on Windows `irm 'https://cli.kiro.dev/install.ps1' | iex`), its maker's own lines from Kiro's installation page, and `signInCommand` `kiro-cli login`, with `canInstall` and `canSignIn` false, answered as OpenCode's are. Its sign-in opens a browser, or shows a code in its terminal where it can't. The engine never reads or writes Kiro's folder, settings or sign-in.
 
+On Windows, the person runs the install command and `kiro-cli login` in a terminal. Check again can find a fresh install without restarting the engine. For both checks and tasks, the first Kiro on the engine's `PATH` wins. If none is there, the engine checks only `%LOCALAPPDATA%\Kiro-Cli\kiro-cli.exe`, using `%USERPROFILE%\AppData\Local` when `LOCALAPPDATA` is missing. It never adds that folder to the shared `PATH`.
+
 GitHub Copilot's are the person's too. Its row shows `installCommand` `npm install -g @github/copilot@1` on every system, from its maker's npm package and pinned to the major its adapter is built for, and `signInCommand` `copilot login`, with `canInstall` and `canSignIn` false, answered as OpenCode's are. A turn it refuses for want of a sign-in reads: "GitHub Copilot isn't signed in for this model. Run copilot login in Terminal, then try again." The engine never reads or writes Copilot's folder, settings or sign-in.
 
 | Agent    | Installer                              | Hosts a redirect may lead to         |

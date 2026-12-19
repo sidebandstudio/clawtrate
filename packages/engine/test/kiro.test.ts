@@ -2,9 +2,10 @@
 // line and sign-in command, never another program's, and tells the app it can't hold asks first;
 // the engine never runs that install or starts that sign-in; it runs on one subscription; and a
 // bot on it starts on Kiro's own model, is given no permission mode and isn't told it asks first,
-// as Kiro asks as its own settings say. No program is started: the adapter here is a stand-in with
-// the Kiro adapter's own capabilities, and the look's answer is the test's.
+// as Kiro asks as its own settings say. Only the cancellation check starts a child,
+// Node running the scripted ACP fixture.
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   AcpAdapter,
   KIRO,
@@ -15,10 +16,13 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import * as transport from "../../agents/src/codex/transport.ts";
+import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import { KIRO_LINES } from "../src/agents/installers.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
+import { ownEnvironment } from "../src/real.ts";
 import { ASKS_FIRST_TEXT } from "../src/situation.ts";
 import {
   AGENTS,
@@ -71,18 +75,18 @@ function setUpStand() {
   };
 }
 
-async function engineWith(adapter: AgentAdapter) {
+async function engineWith(adapter: AgentAdapter, windows?: Record<string, string>) {
   const setUp = setUpStand();
   const fetched: string[] = [];
   const engine = await startEngine({
     home: join(tempDir("engine-kiro-"), "home"),
     ownerSecret: SECRET,
     agents: new Map([["kiro", adapter]]),
-    env: { PATH: tempDir("path-") },
+    env: windows ?? { PATH: tempDir("path-") },
     clock: manualClock(),
     setUp: {
       start: setUp.start,
-      platform: "darwin",
+      platform: windows ? "win32" : "darwin",
       home: tempDir("person-"),
       fetch: async (url) => {
         fetched.push(String(url));
@@ -159,6 +163,75 @@ describe("Kiro, offered", () => {
     });
     const asked = await send(peer, "call", "agent.install", { agent: "kiro" });
     expect(asked).toMatchObject({ ok: true, value: { result: "failed", reason: "not-supported" } });
+    expect(setUp.started).toEqual([]);
+    expect(fetched).toEqual([]);
+  });
+
+  it("F-757: Check again finds a fresh Windows install, then a sign-in, on the same engine", async () => {
+    const env = ownEnvironment(
+      { Path: "D:\\Tools", LocalAppData: "D:\\Local Data" },
+      "win32",
+      "D:\\Home",
+    );
+    const program = "D:\\Local Data\\Kiro-Cli\\kiro-cli.exe";
+    let installed = false;
+    let signedIn = false;
+    const launches: string[][] = [];
+    const paths: (string | undefined)[] = [];
+    const adapter = new AcpAdapter({
+      agent: KIRO,
+      version: "1",
+      host: {
+        platform: "win32",
+        exists: (file) => installed && file.toLowerCase() === program.toLowerCase(),
+      },
+      startProgram(call) {
+        paths.push(call.env.Path);
+        launches.push([call.command.toLowerCase(), ...call.args]);
+        return {
+          ended: Promise.resolve(
+            signedIn ? { code: 0, stdout: "Logged in with Builder ID" } : { code: 1, stdout: "" },
+          ),
+          stop() {},
+        };
+      },
+      start(launch) {
+        paths.push(launch.env.Path);
+        launches.push([launch.command.toLowerCase(), ...launch.args]);
+        const acp = new ScriptedAcp();
+        if (!signedIn)
+          acp.on("session/new", (call) => call.fail(-32000, "Authentication required"));
+        return acp.process;
+      },
+    });
+    const { peer, setUp, fetched } = await engineWith(adapter, env);
+    expect(rowOf(await shellWith(peer, settled))).toMatchObject({
+      state: "not-found",
+      installCommand: "irm 'https://cli.kiro.dev/install.ps1' | iex",
+      canInstall: false,
+    });
+    expect(launches).toEqual([]);
+    const check = async () => {
+      const answer = await send(peer, "call", "agents.look", { fresh: true });
+      expect(answer.ok).toBe(true);
+      return rowOf(answer.value as Frame);
+    };
+    installed = true;
+    expect(await check()).toMatchObject({
+      state: "not-signed-in",
+      signInCommand: "kiro-cli login",
+      canSignIn: false,
+    });
+    signedIn = true;
+    expect(await check()).toMatchObject({ state: "ready", canAskFirst: false, modelsListed: true });
+    const look = [
+      [program.toLowerCase(), "whoami"],
+      [program.toLowerCase(), "acp", "--agent-engine=v3"],
+    ];
+    expect(launches).toEqual([...look, ...look]);
+    // Check again finds Kiro without adding its folder to the engine's or any child's PATH.
+    expect(env.Path?.split(";")).not.toContain("D:\\Local Data\\Kiro-Cli");
+    expect(paths).toEqual(launches.map(() => env.Path));
     expect(setUp.started).toEqual([]);
     expect(fetched).toEqual([]);
   });
@@ -252,6 +325,84 @@ describe("Kiro, offered", () => {
     (frame.events as { kind: string; payload: Frame }[]).find(
       (event) => event.kind === "turn.ended",
     )!.payload;
+
+  it("F-097: Stop on Kiro leaves the first reply and no second reply when the task reopens", async () => {
+    const file = fileURLToPath(new URL("../../agents/test/acp/fake-kiro.mjs", import.meta.url));
+    const env = ownEnvironment({ Path: "", LocalAppData: "D:\\Local Data" }, "win32", "D:\\Home");
+    const installed = "D:\\Local Data\\Kiro-Cli\\kiro-cli.exe";
+    const exits: Promise<void>[] = [];
+    // Supplying start to the adapter skips program lookup. Substitute Node only at spawn time.
+    const { spawnCodex } = transport;
+    const spawn = vi.spyOn(transport, "spawnCodex").mockImplementation((launch) => {
+      const child = spawnCodex({
+        ...launch,
+        command: process.execPath,
+        args: [file, ...launch.args],
+      });
+      exits.push(new Promise((resolve) => child.transport.onExit(() => resolve())));
+      return child;
+    });
+    onTestFinished(() => spawn.mockRestore());
+    const program = new AcpAdapter({
+      agent: KIRO,
+      version: "1",
+      host: {
+        platform: "win32",
+        exists: (path) => path.toLowerCase() === installed.toLowerCase(),
+      },
+    });
+    const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer, engine } = await engineWith(
+      {
+        ...adapter,
+        openSession: (input) => program.openSession(input),
+      },
+      env,
+    );
+    await shellWith(peer, settled);
+    const { taskId } = await botOn(peer);
+    const message = async (text: string) => {
+      expect(await send(peer, "command", "message.send", { taskId, text })).toMatchObject({
+        ok: true,
+      });
+    };
+    await message("Hello");
+    expect(endOf(await ended(peer)).status).toBe("finished");
+    const [launch] = spawn.mock.calls[0]!;
+    expect(launch.command.toLowerCase()).toBe(installed.toLowerCase());
+    expect(launch.env.Path).toBe(env.Path);
+    await message("Ask before running the shell");
+    // Wait for the prompt to reach the child before pressing Stop.
+    const asking = (frame: Frame) =>
+      (frame.events as { kind: string; payload: Frame }[]).find(
+        ({ kind, payload }) => kind === "request.changed" && payload.status === "open",
+      );
+    const shown = await until(peer, (frame) => frame.t === "task.events" && !!asking(frame));
+    const turnId = asking(shown)!.payload.turnId;
+    expect(await send(peer, "command", "turn.stop", { turnId })).toMatchObject({ ok: true });
+    expect(endOf(await ended(peer)).status).toBe("stopped");
+
+    peer.socket.terminate();
+    const reopened = await owner(engine.port);
+    reopened.send({ t: "follow", stream: "task", taskId });
+    const history = await until(
+      reopened,
+      (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+    );
+    expect(history.turns).toMatchObject([
+      { status: "finished" },
+      { id: turnId, status: "stopped" },
+    ]);
+    expect((history.messages as Frame[]).map((row) => row.text)).toEqual([
+      "Hello",
+      "On auto.",
+      "Ask before running the shell",
+    ]);
+    reopened.socket.terminate();
+    await engine.close();
+    expect(exits).toHaveLength(1);
+    await Promise.all(exits);
+  });
 
   it("a new bot starts on Kiro's own model, is given no permission mode and isn't told it asks first", async () => {
     const { adapter, opened, agent } = kiro({ found: true, signedIn: true, models: MODELS }, [

@@ -104,4 +104,14 @@ describe("the installers' folders on the agents' PATH", () => {
       USERPROFILE: "D:\\People\\Someone",
     });
   });
+
+  it("F-757: keeps a Kiro folder already on Windows PATH in place", () => {
+    const Path = "D:\\Tools;d:\\local data\\kiro-cli\\;D:\\More";
+    const env = ownEnvironment({ Path, LocalAppData: "D:\\Local Data" }, "win32", "D:\\Home");
+    expect(env.Path?.split(";")).toEqual([
+      ...Path.split(";"),
+      "D:\\Home\\.local\\bin",
+      "D:\\Local Data\\Programs\\OpenAI\\Codex\\bin",
+    ]);
+  });
 });

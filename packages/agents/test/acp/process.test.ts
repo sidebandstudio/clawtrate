@@ -2,7 +2,7 @@
 // protocol's requests and answers matched by id.
 
 import { spawn } from "node:child_process";
-import { chmodSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { AgentTransport, ProgramExit } from "../../src/index.ts";
@@ -15,7 +15,8 @@ import { Heard, ManualClock } from "./scripted.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-acp.mjs", import.meta.url));
 const HERE = realpathSync(fileURLToPath(new URL(".", import.meta.url)));
-const env = { PATH: process.env.PATH ?? "" };
+const env = { PATH: "" };
+const FAKE_AGENT = { ...OPENCODE, args: [FAKE, ...OPENCODE.args] };
 
 const running = (pid: number) => {
   try {
@@ -28,12 +29,11 @@ const running = (pid: number) => {
 
 /** The made-up agent, started for real, with its child's id kept to check that it ended. */
 async function openFake() {
-  chmodSync(FAKE, 0o755);
   let pid = 0;
   const adapter = new AcpAdapter({
-    agent: OPENCODE,
+    agent: FAKE_AGENT,
     version: "1",
-    programPath: FAKE,
+    programPath: process.execPath,
     clock: new ManualClock(),
     start: (launch) =>
       spawnCodex(launch, ((...args: Parameters<typeof spawn>) => {
@@ -53,8 +53,11 @@ async function openFake() {
 
 describe("an ACP agent's program over a real child process", () => {
   it("is found on the path given, started in the session's folder, and answers a turn", async () => {
-    chmodSync(FAKE, 0o755);
-    const adapter = new AcpAdapter({ agent: OPENCODE, version: "1", programPath: FAKE });
+    const adapter = new AcpAdapter({
+      agent: FAKE_AGENT,
+      version: "1",
+      programPath: process.execPath,
+    });
     const session = await adapter.openSession({
       cwd: HERE,
       instructions: "",

@@ -14,7 +14,7 @@
 //   few milliseconds later, as when its model list has not loaded yet.
 // - `session/delete` deletes a conversation.
 // - A prompt that says "shell" asks for permission first with its four options, then says what it
-//   did; any other prompt is answered with the model it ran on.
+//   did. A cancelled prompt ends without an answer. Other prompts name the model.
 import { createInterface } from "node:readline";
 
 const signedOut = process.env.FAKE_KIRO_SIGNED_OUT === "1";
@@ -68,6 +68,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const chosen = result?.outcome?.optionId;
     say(prompt.sessionId, chosen === "accept" ? "I ran it." : "I did not run it.");
     send({ id: prompt.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (method === "session/cancel") {
+    for (const [ask, prompt] of waiting) {
+      if (prompt.sessionId !== params.sessionId) continue;
+      waiting.delete(ask);
+      send({ id: prompt.id, result: { stopReason: "cancelled" } });
+    }
     return;
   }
   if (method === "initialize") {

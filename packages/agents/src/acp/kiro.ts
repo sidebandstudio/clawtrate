@@ -18,6 +18,7 @@
 // - Nothing it offers holds "asks first" in a way the folder it works in can't undo, so it is
 //   given no permission mode and asks as its own settings say.
 
+import { win32 } from "node:path";
 import type { AgentModel } from "../adapter.ts";
 import type { AcpAgent } from "./launch.ts";
 
@@ -53,6 +54,20 @@ export function kiroModels(
   const ids = [...new Set(values.filter((value) => value.trim() !== ""))].slice(0, MODELS_MAX);
   if (ids.length === 0) return undefined;
   return ids.map((id) => ({ id, name: id, isDefault: id === current, efforts: [], fast: false }));
+}
+
+/** A running engine misses the Windows MSI's PATH update. Check its exact install location. */
+export function kiroWindowsProgram(env: Readonly<Record<string, string>>): string | undefined {
+  const variable = (name: string) =>
+    Object.entries(env)
+      .findLast(([key]) => key.toUpperCase() === name)?.[1]
+      .trim() || undefined;
+  const profile = variable("USERPROFILE");
+  const local =
+    variable("LOCALAPPDATA") ??
+    (profile === undefined ? undefined : win32.join(profile, "AppData", "Local"));
+  if (local === undefined || !win32.isAbsolute(local)) return undefined;
+  return win32.join(local, "Kiro-Cli", "kiro-cli.exe");
 }
 
 export const KIRO: AcpAgent = {
