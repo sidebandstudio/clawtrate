@@ -1,6 +1,6 @@
 // Settle on the desktop: a task settles with one press of the circle at its row's left, the notice
 // says so with Undo, Undo puts it back, and the Settled group reopens it. Underneath it is the
-// engine's archive and restore. The desktop's words are its own; the iPhone keeps "archive".
+// engine's archive and restore.
 // Runs the real Rail and useSelection over a real in-process engine.
 import { createElement, useEffect } from "react";
 import { RailNoticeLine, useActionRunner } from "../src/RailActions.tsx";
@@ -8,8 +8,6 @@ import { refusedActiveRun } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import {
-  ARCHIVED_WORDS,
-  archiveWords,
   SETTLE_FAILED,
   SETTLE_MENU_WORDS,
   SETTLE_SAID,
@@ -17,7 +15,6 @@ import {
   SETTLE_BUSY,
   settleNote,
   settleWords,
-  stopAndArchiveQuestion,
   stopAndSettleQuestion,
   TASK_MENU_WORDS,
   TASK_SAID,
@@ -40,7 +37,7 @@ import {
 setUpRailWorld();
 
 describe("F-769: the desktop's settle words", () => {
-  it("say Settle and Reopen where the iPhone's say Archive and Restore", () => {
+  it("say Settle and Reopen for the engine's archive and restore", () => {
     expect(settleWords({ status: "done" })).toBe("Settle");
     expect(settleWords({ status: "running" })).toBe("Stop and settle…");
     expect(settleNote({ status: "done" })).toBe("Find it again under Settled.");
@@ -68,14 +65,6 @@ describe("F-769: the desktop's settle words", () => {
     // The words both share stay as they were.
     expect(SETTLE_MENU_WORDS.delete).toBe(TASK_MENU_WORDS.delete);
     expect(SETTLE_SAID.deleted("Disk space")).toBe(TASK_SAID.deleted("Disk space"));
-  });
-
-  it("leave the iPhone's words as they were", () => {
-    expect(archiveWords({ status: "done" })).toBe("Archive");
-    expect(TASK_MENU_WORDS.restore).toBe("Restore");
-    expect(ARCHIVED_WORDS.group).toBe("Archived");
-    expect(TASK_SAID.archived("Disk space")).toBe("Archived Disk space.");
-    expect(stopAndArchiveQuestion("Disk space", "Otto").confirm).toBe("Stop and archive");
   });
 });
 
