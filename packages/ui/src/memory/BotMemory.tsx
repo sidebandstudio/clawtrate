@@ -24,6 +24,7 @@ import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { PartArt } from "../work/art/PartArt.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
+import { MemoryText } from "./MemoryText.tsx";
 
 export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   return (
@@ -41,9 +42,8 @@ export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-/** Items and note rows shown before "Show all", and an item's characters before its own. */
+/** Items and note rows shown before "Show all". */
 export const MEMORY_SHOWN = 10;
-export const MEMORY_ITEM_CHARS = 300;
 
 export const memoryInfo = (name: string) =>
   `Changes reach ${name}'s new tasks. A task already open keeps what it had.`;
@@ -75,27 +75,6 @@ function errorText(error: unknown): string {
 
 const sameItem = (a: Item | null | undefined, b: Item) =>
   a?.file.path === b.file.path && a.file.hash === b.file.hash && a.item.start === b.item.start;
-
-/** An item's text, its long end behind Show all. */
-export function MemoryText({ text }: { text: string }) {
-  const [all, setAll] = useState(false);
-  const long = text.length > MEMORY_ITEM_CHARS;
-  return (
-    <>
-      <p>{long && !all ? `${text.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…` : text}</p>
-      {long && (
-        <button
-          type="button"
-          className="link-button"
-          aria-expanded={all}
-          onClick={() => setAll(!all)}
-        >
-          {all ? "Show less" : "Show all"}
-        </button>
-      )}
-    </>
-  );
-}
 
 /** A list whose rows past the first few wait behind Show all; the button stays where it was.
  * `facts`: rows that open something (`dl.facts`), not items. */

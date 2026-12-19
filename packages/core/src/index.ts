@@ -158,7 +158,6 @@ export {
   type MemoryScope,
   type MemorySource,
   type ContextPart,
-  type RuleStatus,
   type TurnContext,
 } from "./memory.ts";
 export * from "./start-tasks.ts";

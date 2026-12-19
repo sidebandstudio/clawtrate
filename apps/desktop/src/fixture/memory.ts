@@ -109,7 +109,5 @@ export function turnContext(name: string): TurnContext {
       { name: "release-notes", source: "bot" },
       { name: "review", source: "agent" },
     ],
-    rules: { deny: ["shell", "mcp__mail__send"] },
-    ruleStatus: { deny: { shell: "bypassable", mcp__mail__send: "bypassable" } },
   };
 }

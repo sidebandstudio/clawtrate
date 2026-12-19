@@ -1,6 +1,6 @@
 // Preview context (#3561): what the engine gives a bot when its next turn starts in its main
 // conversation, part by part in order, each with its size, read without sending anything.
-import type { ConnectionState, ContextPart, RuleStatus, TurnContext } from "@clawtrate/core";
+import type { ConnectionState, ContextPart, TurnContext } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
@@ -8,7 +8,7 @@ import { size } from "../file-limits.ts";
 import { machineName } from "../format.ts";
 import { BackIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { MemoryText } from "./BotMemory.tsx";
+import { MemoryText } from "./MemoryText.tsx";
 
 export const previewInfo = (name: string) =>
   `What ${name} is given when its next turn starts in its main conversation, in order. Reading it sends nothing.`;
@@ -35,12 +35,6 @@ export function partName(part: ContextPart, name: string): string {
       return part.file === "USER.md" ? knowsHeading(name) : remembersHeading(name);
   }
 }
-
-const RULE_STATUS: Record<RuleStatus, string> = {
-  enforced: "Enforced",
-  bypassable: "Has a way around it",
-  "not-enforced": "Not enforced: turns don't run",
-};
 
 export function ContextView({
   name,
@@ -131,25 +125,6 @@ export function ContextView({
                     <dd>{bytes(file.size)}</dd>
                   </div>
                 ))}
-              </dl>
-            </section>
-          )}
-          {context.rules && context.ruleStatus && (
-            <section>
-              <h4 className="b-group">Rules</h4>
-              <dl className="facts">
-                {context.rules.deny.map((pattern) => (
-                  <div key={pattern}>
-                    <dt>No {pattern}</dt>
-                    <dd>{RULE_STATUS[context.ruleStatus!.deny[pattern] ?? "not-enforced"]}</dd>
-                  </div>
-                ))}
-                {context.rules.writeOnly && (
-                  <div>
-                    <dt>Changes only {context.rules.writeOnly.join(", ")}</dt>
-                    <dd>{RULE_STATUS[context.ruleStatus.writeOnly ?? "not-enforced"]}</dd>
-                  </div>
-                )}
               </dl>
             </section>
           )}

@@ -57,13 +57,7 @@ export type TurnContext = {
   loads: { name: string; size: number }[];
   /** The skills the program said it loads at the bot's last turn; null before it said. */
   skills: { name: string; source: "bot" | "agent" }[] | null;
-  /** The bot's rules, when set, and whether its program holds each: as the shell's `rules`. */
-  rules?: { deny: string[]; writeOnly?: string[] };
-  ruleStatus?: { deny: Record<string, RuleStatus>; writeOnly?: RuleStatus };
 };
-
-/** `enforced`; `bypassable`, held but with a way around it; `not-enforced`, its turns don't run. */
-export type RuleStatus = "enforced" | "bypassable" | "not-enforced";
 
 type Request = (method: string, params: unknown) => Promise<unknown>;
 

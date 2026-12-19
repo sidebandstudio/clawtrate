@@ -36,7 +36,6 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
         await expect(preview.getByText("Cut to fit the size limit.")).toHaveCount(1);
         await expect(preview.getByText("AGENTS.md", { exact: true })).toBeVisible();
         await expect(preview.getByText("release-notes", { exact: true })).toBeVisible();
-        await expect(preview.getByText("No shell", { exact: true })).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`context-preview-${size.name}-${theme}.png`);
 
