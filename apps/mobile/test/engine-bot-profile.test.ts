@@ -153,7 +153,7 @@ async function pip(options: { skills?: boolean } = {}) {
   /** The engine reads the phone asked for, of `kind`. */
   const reads = (kind: string) =>
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
-  return { client, engine: engineOf, botId, stamp, sent, reads };
+  return { client, session, engine: engineOf, botId, stamp, sent, reads };
 }
 
 /**
@@ -212,7 +212,8 @@ const ids = (view: ReactTestRenderer) =>
     .map((node) => node.props.testID as string);
 const tree = (view: ReactTestRenderer) =>
   JSON.stringify(view.toJSON(), (key, value: unknown) =>
-    key === "refreshControl" ? undefined : value,
+    // A system menu's label is an element of its own, which holds its renderer.
+    key === "refreshControl" || (key === "label" && typeof value === "object") ? undefined : value,
   );
 /** Polls `check` within act until it passes, or fails after a few seconds. */
 async function waitFor(check: () => boolean) {
@@ -240,6 +241,70 @@ describe("a bot's profile on the engine", () => {
       }));
     });
     expect(toggle().props.disabled).toBe(true);
+  });
+
+  it("#3550: Messages from other bots: every bot, every bot except those switched off, or no bot, each written to the bot's record", async () => {
+    const chosen = await pip();
+    const { client, session, botId, stamp } = chosen;
+    const made = async (name: string) => {
+      const bot = { name, avatar: null, account: null, provider: "codex", model: "garden-small" };
+      const done = await session.apply({
+        type: "createBot",
+        ...bot,
+        effort: null,
+        job: JOB,
+        stamp,
+      });
+      await until(chosen.engine, (state) => state.bots.some((each) => each.id === done.botId));
+      return done.botId;
+    };
+    const wren = await made("Wren");
+    const moss = await made("Moss");
+    const view = await profile(chosen);
+    const record = () => client.state.bots.find((each) => each.id === botId)?.closedTo;
+    const value = () => view.root.findByProps({ testID: "bot-messages-value" }).props.children;
+    const toggle = (id: string) => view.root.findAllByProps({ testID: `bot-messages-${id}` })[0];
+    const pick = async (who: string) => {
+      const picker = view.root.find(
+        (n) => (n.type as unknown) === "Picker" && n.props.label === "Messages from other bots",
+      );
+      await act(async () => picker.props.onSelectionChange(who));
+    };
+    expect(value()).toBe("Every bot");
+    expect(tree(view)).toContain("Any of your other bots can message Pip.");
+    expect(toggle(wren)).toBeUndefined();
+
+    // Every bot except…: each bot on until it is switched off, and only those off are left out.
+    await pick("except");
+    expect(value()).toBe("Every bot except…");
+    expect(record()).toBeUndefined();
+    expect(toggle(moss)!.props.value).toBe(true);
+    await act(async () => toggle(moss)!.props.onValueChange(false));
+    await waitFor(() => JSON.stringify(record()) === JSON.stringify([moss]));
+    expect(toggle(moss)!.props.value).toBe(false);
+    expect(toggle(wren)!.props.value).toBe(true);
+    // A bot made later can message Pip.
+    const fern = await made("Fern");
+    await waitFor(() => toggle(fern) !== undefined);
+    expect(toggle(fern)!.props.value).toBe(true);
+    expect(record()).toEqual([moss]);
+    // Every bot back on: the record is every bot again, and the list stays open.
+    await act(async () => toggle(moss)!.props.onValueChange(true));
+    await waitFor(() => record() === undefined);
+    expect(value()).toBe("Every bot except…");
+
+    await pick("none");
+    await waitFor(() => record() === "all");
+    expect(value()).toBe("No bot");
+    expect(toggle(wren)).toBeUndefined();
+    // From No bot, every bot starts left out.
+    await pick("except");
+    await waitFor(() => Array.isArray(record()));
+    expect([...(record() as string[])].sort()).toEqual([fern, moss, wren].sort());
+    expect(toggle(wren)!.props.value).toBe(false);
+    await pick("every");
+    await waitFor(() => record() === undefined);
+    expect(value()).toBe("Every bot");
   });
 
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
