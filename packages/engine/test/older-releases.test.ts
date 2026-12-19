@@ -16,6 +16,8 @@ const releases = JSON.parse(read("packages/engine/test/older-releases.json")) as
   asks?: true;
   /** Checked only for a task's rows: the connected test's last cases. */
   rowsOnly?: true;
+  /** A release that keeps structured briefs, checked for those alone. */
+  briefsOnly?: true;
 }[];
 
 describe("the released apps checked against this engine", () => {
@@ -56,11 +58,13 @@ describe("the released apps checked against this engine", () => {
     const kinds = source.indexOf("describe.each(BEFORE_RETRIES)");
     const questions = source.indexOf("describe.each(DESIGNERS)");
     const rows = source.indexOf("describe.each(ROWS)");
+    const all = source.indexOf("describe.each(PINNED)");
     expect(kinds).toBeGreaterThan(0);
     expect(questions).toBeGreaterThan(kinds);
     expect(rows).toBeGreaterThan(questions);
+    expect(all).toBeGreaterThan(rows);
     const count = (text: string) => text.match(/^ {4}it\(/gm)?.length ?? 0;
-    const earlier = releases.filter((each) => !each.asks && !each.rowsOnly);
+    const earlier = releases.filter((each) => !each.asks && !each.rowsOnly && !each.briefsOnly);
     const designers = releases.filter((each) => each.asks);
     const shown = releases.filter((each) => each.asks || each.rowsOnly);
     expect(designers.length).toBeGreaterThan(0);
@@ -68,7 +72,8 @@ describe("the released apps checked against this engine", () => {
       earlier.filter((each) => !each.kindsOnly).length * count(source.slice(0, kinds)) +
       earlier.length * count(source.slice(kinds, questions)) +
       designers.length * count(source.slice(questions, rows)) +
-      shown.length * count(source.slice(rows));
+      shown.length * count(source.slice(rows, all)) +
+      releases.length * count(source.slice(all));
     expect(expected).toBeGreaterThan(0);
     expect(step).toContain(
       `ran.numTotalTests !== ${expected} || ran.numPassedTests !== ${expected}`,
