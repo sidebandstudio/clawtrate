@@ -4751,9 +4751,10 @@ describe("the iOS app", () => {
         ...openBotTasks(otto),
         waitFor({ id: `bot-tasks-${otto}` }, 20_000),
         waitFor(row, 20_000),
+        // How far the swipe goes depends on the screen's width: past most of the row it is a full
+        // swipe, which settles as it lets go; short of that it opens Settle, which is tapped.
         { swipe: { from: row, direction: "RIGHT" } },
-        waitFor({ id: `swipe-settle-${disk}`, text: "Settle" }, 10_000),
-        tap({ id: `swipe-settle-${disk}` }),
+        { tapOn: { id: `swipe-settle-${disk}`, optional: true } },
         waitGone(row, 20_000),
         scrollTo({ id: "archived-toggle" }, "DOWN"),
         still,
@@ -4771,13 +4772,27 @@ describe("the iOS app", () => {
       ]);
 
       if (!canUnfold) return;
-      // Open, beside a chat: the sidebar is Home, and its Recent rows have their circles.
+      // Open, beside a chat: the sidebar is Home, and its Recent rows have their circles. The open
+      // Duo is read and touched through its posture tool.
       await openEngineDuoChat(otto);
       try {
         await duoPosture("upright");
-        await settleAndUndo("engine-settle-duo-sidebar");
+        const shots = await shoot();
+        for (const appearance of shots ? (["light", "dark"] as const) : (["light"] as const)) {
+          if (shots) simctlOnce(["ui", env.device, "appearance", appearance]);
+          await waitForDuoLabels(recent, circle);
+          await shoot("engine-settle-duo-sidebar", appearance);
+          tapDuo(circle);
+          await waitForDuoGone(recent);
+          await waitForDuoLabels(undo);
+          await shoot("engine-settle-duo-undo", appearance);
+          tapDuo(undo);
+          await waitForDuoLabels(recent, circle);
+        }
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
       } finally {
         await duoPosture("folded");
+        stopDuoTouch();
       }
     },
   );
