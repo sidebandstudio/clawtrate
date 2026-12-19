@@ -1668,10 +1668,15 @@ describe("the iOS app", () => {
           waitFor({ id: "routine-tz-list" }),
           // A search field on the iPhone; on the folded Duo, a Search button on the system's side bar.
           tap({ text: "Filter city or zone|Search" }),
-          { inputText: "Tokyo" },
-          ...dismissKeyboard,
+          // The Simulator's zone list holds Auto-detect and this device's zone, GMT.
+          { inputText: "GMT" },
+          { pressKey: "Enter" },
+          waitGone({ id: "inputView" }),
           see({ id: "routine-tz-list" }),
-          see({ text: "Tokyo \\(Asia/Tokyo\\)" }),
+          see({ text: "GMT \\(GMT\\)" }),
+          see({ text: "GMT" }),
+          // While search is open, its close takes the place of Back.
+          tap({ text: "close|Cancel" }),
           navBack(),
           waitFor({ id: "routine-tz-picker" }),
         ]);
