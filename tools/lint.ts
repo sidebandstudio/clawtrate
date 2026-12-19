@@ -68,13 +68,15 @@ function runBin(label: string, bin: string, args: string[]): Promise<number> {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  // Started first, so the guard's own walk overlaps them.
+  const running = Promise.all([
+    runBin("oxlint", "oxlint", ["."]),
+    runBin("oxfmt", "oxfmt", ["--check", "."]),
+  ]);
   const guardFailures = checkMachinesBoxGuard();
   if (guardFailures.length > 0) {
     process.stderr.write(`\n[machines-guard] failed:\n${guardFailures.join("\n")}\n`);
   }
-  const codes = await Promise.all([
-    runBin("oxlint", "oxlint", ["."]),
-    runBin("oxfmt", "oxfmt", ["--check", "."]),
-  ]);
+  const codes = await running;
   if (guardFailures.length > 0 || codes.some((code) => code !== 0)) process.exit(1);
 }
