@@ -70,8 +70,11 @@ export const Section = ({
   children?: ReactNode;
 }) => createElement("Section", props, header, children, footer);
 // A menu's label may be views, drawn ahead of its items.
+// A view label is drawn as a child, not kept in props, so the tree still prints as JSON.
 export const Menu = ({ label, children, ...props }: { label: ReactNode; children: ReactNode }) =>
-  createElement("Menu", { label, ...props }, typeof label === "string" ? null : label, children);
+  typeof label === "string"
+    ? createElement("Menu", { label, ...props }, children)
+    : createElement("Menu", props, label, children);
 export const ContentUnavailableView = ({ actions, ...props }: { actions?: ReactNode }) =>
   createElement("ContentUnavailableView", props, actions);
 export const Toolbar = Object.assign(host("Toolbar"), { Content: "Toolbar.Content" });
