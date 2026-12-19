@@ -893,6 +893,9 @@ describe("the taskbar overlay report", () => {
           testDir: ".",
           testMatch: "overlay.spec.ts",
           outputDir: "out",
+          // On a pull request Playwright embeds the Git diff in JSON. That diff contains
+          // this test's own labels. Only the nested run's output belongs in this check.
+          captureGitInfo: { commit: false, diff: false },
           reporter: [...(packaged.reporter as unknown[]), ["json", { outputFile: "run.json" }]],
           workers: 1,
         })};\n`,
@@ -1064,7 +1067,9 @@ test("attaches a report by its body alone", async () => {
       expect(files.some(({ text }) => text.includes("kept-in-memory-only"))).toBe(false);
 
       const json = readFileSync(join(dir, "run.json"), "utf8");
-      expect(JSON.parse(json).stats.expected).toBe(2);
+      const runReport = JSON.parse(json);
+      expect(runReport.stats.expected).toBe(2);
+      expect(runReport.config.metadata).not.toHaveProperty("gitDiff");
       for (const marker of ["button-only-private", "private-label", "second-private-line"]) {
         const leaked = [output, json, ...files.map(({ text }) => text)].some((text) =>
           text.includes(marker),
