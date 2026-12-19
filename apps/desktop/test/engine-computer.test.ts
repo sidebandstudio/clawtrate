@@ -20,7 +20,19 @@ it("#3348: the Mac host checks its parent and exits on a manual launch", () => {
 });
 
 it("#3348: the native Mac computer code never accesses the keychain", () => {
-  for (const name of ["engine-host.m", "engine-peer.m", "console.m", "preview.m"]) {
+  for (const name of [
+    "engine-host.m",
+    "engine-peer.m",
+    "console.m",
+    "preview.m",
+    "console-user.h",
+    "engine-link.m",
+    "link-channel.c",
+    "link-channel.h",
+    "link-trust.h",
+    "link-policy.h",
+    "link-module.m",
+  ]) {
     expect(native(name)).not.toMatch(/keychain|SecItem|SecAccessControl|dlsym|dlopen/i);
   }
 });

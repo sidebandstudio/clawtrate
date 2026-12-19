@@ -37,6 +37,7 @@ describe("clawtrate.dev technical SEO metadata", () => {
   const PAGES = [
     ["index.html", "https://clawtrate.dev/"],
     ["use-cases/index.html", "https://clawtrate.dev/use-cases/"],
+    ["privacy/index.html", "https://clawtrate.dev/privacy/"],
     ["docs/index.html", "https://clawtrate.dev/docs/"],
     ["download/mac/index.html", "https://clawtrate.dev/download/mac/"],
   ] as const;
@@ -102,13 +103,14 @@ describe("clawtrate.dev technical SEO metadata", () => {
     expect(existsSync(new URL("sitemap.xml", SITE))).toBe(false);
   });
 
-  it("generates sitemap.xml for the four indexable pages and omits /download/ and 404.html", () => {
+  it("generates sitemap.xml for the indexable pages and omits /download/ and 404.html", () => {
     const xml = sitemapXml(fileURLToPath(SITE), "2026-12-14");
     const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]!);
     expect(locs).toEqual([
       "https://clawtrate.dev/",
       "https://clawtrate.dev/docs/",
       "https://clawtrate.dev/download/mac/",
+      "https://clawtrate.dev/privacy/",
       "https://clawtrate.dev/use-cases/",
     ]);
   });
@@ -155,4 +157,29 @@ describe("clawtrate.dev technical SEO metadata", () => {
     const desktop = statSync(new URL("media/studio.webp", SITE)).size;
     expect(mobile).toBeLessThan(desktop);
   });
+});
+
+it("#3641: the Mac guide, downloads and waitlist lead to the current privacy page", () => {
+  const page = read("privacy/index.html");
+  for (const [path, prefix] of [
+    ["index.html", ""],
+    ["use-cases/index.html", "../"],
+    ["docs/index.html", "../"],
+    ["download/mac/index.html", "../../"],
+  ] as const) {
+    expect(read(path), path).toContain(`href="${prefix}privacy/">Privacy</a>`);
+  }
+  const home = read("index.html");
+  const waitlist = home.match(/<section id="waitlist"[\s\S]*?<\/section>/)![0];
+  expect(waitlist).toContain('href="privacy/#waitlist"');
+  expect(page).toContain('id="waitlist"');
+  expect(page).toContain('href="../#waitlist"');
+  expect(page.replace(/\s+/g, " ")).toContain("Remove me");
+  for (const [, ref] of page.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
+    if (ref!.startsWith("https:")) continue;
+    const url = new URL(ref!, new URL("privacy/index.html", SITE));
+    if (url.pathname.endsWith("/")) url.pathname += "index.html";
+    expect(existsSync(url), ref).toBe(true);
+    if (url.hash) expect(readFileSync(url, "utf8"), ref).toContain(`id="${url.hash.slice(1)}"`);
+  }
 });
