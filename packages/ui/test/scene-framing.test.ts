@@ -447,7 +447,7 @@ describe("the gallery's own light and weather, with no layout", () => {
   const named = (alive: { effect: string; aura: string } | undefined) =>
     alive ? (alive.effect === "none" ? alive.aura : alive.effect) : null;
 
-  it("gives every gallery theme its scene's light or weather, in each appearance", () => {
+  it("#3494: gives every gallery theme its scene's light or weather, in each appearance", () => {
     expect(THEMES.map((theme) => theme.id)).toEqual(GALLERY.map(([id]) => id));
     for (const [id, [dark], [light]] of GALLERY) {
       const theme = THEMES.find((each) => each.id === id)!;
@@ -459,7 +459,7 @@ describe("the gallery's own light and weather, with no layout", () => {
     }
   });
 
-  it("leaves Sundown and Graphite still, and rain, stars and snow still in light", () => {
+  it("#3494: leaves Sundown and Graphite still, and rain, stars and snow still in light", () => {
     const of = (id: string) => THEMES.find((each) => each.id === id)!;
     expect(of("sundown").alive).toBeUndefined();
     expect(of("graphite").alive).toBeUndefined();
@@ -474,7 +474,7 @@ describe("the gallery's own light and weather, with no layout", () => {
       expect(of(id).alive, id).toEqual({ dark: { effect, aura: "none" } });
   });
 
-  it("marks the light or weather alone, at Gentle, gives way to a layout, and clears", () => {
+  it("#3494: marks the light or weather alone, at Gentle, gives way to a layout, and clears", () => {
     const { root, dataset, style } = page();
     styleLayout(root, null, { effect: "snow", aura: "none" });
     expect(dataset).toEqual({
@@ -501,7 +501,7 @@ describe("the gallery's own light and weather, with no layout", () => {
   });
 
   for (const [id, dark, light] of GALLERY)
-    it(`keeps ${id}'s contrast step in dark and light`, () => {
+    it(`#3494: keeps ${id}'s contrast step in dark and light`, () => {
       const theme = THEMES.find((each) => each.id === id)!;
       const still = { ...theme, alive: undefined };
       for (const [mode, [, bound, step]] of [

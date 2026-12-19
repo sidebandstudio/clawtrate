@@ -1108,7 +1108,7 @@ test.describe("light and weather", () => {
           ),
           reducedMotion: "reduce",
         });
-        test(`each gallery theme's light or weather paints beside the column over its full picture, never under its text, ${mode}`, async ({
+        test(`#3494: each gallery theme's light or weather paints beside the column over its full picture, never under its text, ${mode}`, async ({
           page,
         }) => {
           test.setTimeout(rate === 30 ? 360_000 : 180_000);
@@ -1162,7 +1162,7 @@ test.describe("light and weather", () => {
       });
 
   for (const rate of [6, 30]) {
-    test(`a gallery theme's weather holds with no room beside the column, and moves again with room, at ${rate}x`, async ({
+    test(`#3494: a gallery theme's weather holds with no room beside the column, and moves again with room, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -1181,7 +1181,7 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowHeld(frame));
     });
 
-    test(`a saved theme's weather holds with no room beside its narrowed column too, at ${rate}x`, async ({
+    test(`#3494: a saved theme's weather holds with no room beside its narrowed column too, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -1202,7 +1202,7 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowHeld(frame));
     });
 
-    test(`a gallery theme's weather holds in Low Power Mode and when the Mac runs hot, and moves again after, at ${rate}x`, async ({
+    test(`#3494: a gallery theme's weather holds in Low Power Mode and when the Mac runs hot, and moves again after, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -1225,7 +1225,7 @@ test.describe("light and weather", () => {
       });
     });
 
-    test(`a gallery theme's weather holds while Settings covers the chat, at ${rate}x`, async ({
+    test(`#3494: a gallery theme's weather holds while Settings covers the chat, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -1253,7 +1253,7 @@ test.describe("light and weather", () => {
     (JSON.parse((await saved(page)) ?? "[]") as { layout?: Record<string, unknown> }[])[0]
       ?.layout ?? null;
 
-  test("#ISSUE: Adjust's Scene tab starts from the theme's own weather, and a framing keeps it in the copy", async ({
+  test("#3494: Adjust's Scene tab starts from the theme's own weather, and a framing keeps it in the copy", async ({
     page,
   }) => {
     await adjustOn(page, "Ocean");
@@ -1276,7 +1276,7 @@ test.describe("light and weather", () => {
     await snowMoving(chat(page).locator(".scene-frame"));
   });
 
-  test("#ISSUE: Adjust's Scene tab starts at the theme's glints, and at None on a side where it is still", async ({
+  test("#3494: Adjust's Scene tab starts at the theme's glints, and at None on a side where it is still", async ({
     page,
   }) => {
     await adjustOn(page, "Clawtrate");
@@ -1293,7 +1293,7 @@ test.describe("light and weather", () => {
     }
   });
 
-  test("#ISSUE: a copy saved without a Scene choice stores no layout and stays still", async ({
+  test("#3494: a copy saved without a Scene choice stores no layout and stays still", async ({
     page,
   }) => {
     await adjustOn(page, "Ocean");
@@ -1313,7 +1313,7 @@ test.describe("light and weather", () => {
     await expect(chat(page).locator(".scene-frame")).toBeHidden();
   });
 
-  test("#ISSUE: None chosen in Adjust's Scene tab is kept in the copy", async ({ page }) => {
+  test("#3494: None chosen in Adjust's Scene tab is kept in the copy", async ({ page }) => {
     await adjustOn(page, "Ocean");
     await expect(atmosphere(page)).toHaveValue("snow");
     await atmosphere(page).selectOption({ label: "None" });
@@ -1330,7 +1330,7 @@ test.describe("light and weather", () => {
 
   test.describe("the gallery's own under reduced motion", () => {
     test.use({ reducedMotion: "reduce" });
-    test("a gallery theme's weather stands still, drawn, with nothing running", async ({
+    test("#3494: a gallery theme's weather stands still, drawn, with nothing running", async ({
       page,
     }) => {
       await openFixture(page, scene, "dark");

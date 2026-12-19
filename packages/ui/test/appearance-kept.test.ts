@@ -1746,7 +1746,7 @@ describe("a gallery theme's own light and weather", () => {
     Object.fromEntries(MARKS.map((key) => [key, dataset[key]]));
   const none = Object.fromEntries(MARKS.map((key) => [key, undefined]));
 
-  it("is marked for the side shown, at Gentle and with no layout, only while Extended is on", () => {
+  it("#3494: is marked for the side shown, at Gentle and with no layout, only while Extended is on", () => {
     const { store, dataset } = device().window();
     store.chooseExtended(true);
     for (const theme of THEMES)
@@ -1776,7 +1776,7 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toEqual(none);
   });
 
-  it("gives way to a layout while Adjust tries one, and comes back on Cancel", () => {
+  it("#3494: gives way to a layout while Adjust tries one, and comes back on Cancel", () => {
     const { store, dataset } = device().window();
     store.chooseExtended(true);
     store.chooseTheme("ocean");
@@ -1797,7 +1797,7 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toMatchObject({ sceneAlive: "", sceneEffect: "snow" });
   });
 
-  it("is never stored: a copy keeps only its record, and saved records read and write unchanged", () => {
+  it("#3494: is never stored: a copy keeps only its record, and saved records read and write unchanged", () => {
     const here = device();
     const { store } = here.window();
     store.chooseExtended(true);

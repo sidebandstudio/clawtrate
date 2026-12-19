@@ -38,13 +38,13 @@ describe("room beside the column", () => {
     return { querySelector: (selector: string) => (selector === ".scene-motion" ? motion : null) };
   };
 
-  it("has room once some of the layer shows past its fade, beside the chat or Adjust's sample", () => {
+  it("#3494: has room once some of the layer shows past its fade, beside the chat or Adjust's sample", () => {
     expect(roomBeside(frame("175px", "24px") as unknown as Element)).toBe(true);
     expect(roomBeside(frame("25px", "24px") as unknown as Element)).toBe(true);
     expect(roomBeside(frame("13px", "12px") as unknown as Element)).toBe(true);
   });
 
-  it("has none where the column leaves only the fade, or nothing, beside it", () => {
+  it("#3494: has none where the column leaves only the fade, or nothing, beside it", () => {
     // 800 px with side crops: 1 px past the column's margin, all of it inside the fade.
     expect(roomBeside(frame("1px", "24px") as unknown as Element)).toBe(false);
     expect(roomBeside(frame("24px", "24px") as unknown as Element)).toBe(false);
@@ -56,7 +56,7 @@ describe("room beside the column", () => {
 describe("following the room beside the column", () => {
   afterEach(() => void vi.unstubAllGlobals());
 
-  it("hears the window's own size, which can move the edge with nothing resized (Adjust's narrow sample)", () => {
+  it("#3494: hears the window's own size, which can move the edge with nothing resized (Adjust's narrow sample)", () => {
     let clear = "40px";
     const motion = {};
     const listeners = new Map<string, () => void>();
