@@ -201,6 +201,7 @@ import {
   engineLateReply,
   engineLink,
   engineLinkExpiring,
+  engineLearnedSkill,
   engineMadeLines,
   engineMessages,
   engineQueuedRounds,
@@ -249,6 +250,7 @@ import {
   engineWorking,
   HANDED,
   OWN_SKILL,
+  LEARNED_SKILL,
   SKILLS_IN_THE_WAY,
   refusedLink,
   revokeDevices,
@@ -7535,6 +7537,55 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: learned skill row: a skill the bot writes in a turn is a row with Undo, in the Mac's words, and Undo archives it and says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const name = "Ines";
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, [name]));
+      const [bot] = await engineBots(engine.url, engine.credential, [name]);
+      const key = await engineLearnedSkill(engine.url, engine.credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      const row = { id: "bot-line-words", text: lit(`Learned a skill: ${LEARNED_SKILL}`) };
+      const undo = { id: "skill-line-undo", text: lit(`Undo: Learned a skill: ${LEARNED_SKILL}`) };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-learned-skill", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          ...openBotTasks(bot!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "composer-field" }, 60_000),
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitFor(row, 60_000),
+          see(undo),
+          still,
+        ]);
+        await shoot("engine-learned-skill", "dark");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await steps("engine-learned-skill-light", [see(row), still]);
+        await shoot("engine-learned-skill", "light");
+        await steps("engine-learned-skill-undone", [
+          tap(undo),
+          waitFor(
+            { id: "bot-line-words", text: lit(`Archived the skill ${LEARNED_SKILL}`) },
+            60_000,
+          ),
+          notSee({ id: "skill-line-undo" }),
+          still,
+        ]);
+        await shoot("engine-learned-skill-undone", "light");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: skill lines and marks: a chat shows what the bot's skills left as it was, a line for each and one for the rest; the \"/\" menu marks the bot's own skill with its name and \"'s own\" at both text sizes, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
     { tags: ["engine"] },
     async () => {
@@ -7579,7 +7630,8 @@ describe("the iOS app", () => {
             // At the largest size the chat can open above its newest rows.
             { tapOn: { id: "jump-to-latest", optional: true } },
             waitGone({ id: "jump-to-latest" }, 20_000),
-            waitFor(more, 60_000),
+            // Each skill the turn wrote has its learned row below them.
+            scrollTo(more, "UP", 60_000),
             see(inTheWay),
           ]);
           await shoot(`engine-skill-lines-${tag}`, "dark");

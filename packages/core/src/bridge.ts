@@ -1095,6 +1095,12 @@ export type BridgeCommand =
    * on this device.
    */
   | { type: "undoBotName"; botId: string; run: string; from: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a skill the bot made or changed in a turn, its `skill-learned` line's
+   * `changeId`. A new skill is archived; a changed one gets its earlier text back, the replaced
+   * text archived. Refused once the skill changed again.
+   */
+  | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
@@ -1634,6 +1640,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   allowBotModel: void;
   undoModelAllowed: void;
   undoBotName: void;
+  undoLearnedSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -3370,6 +3377,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoModelAllowed",
         botId: botId(command.botId),
         id: id(command.id, "addition"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoLearnedSkill":
+      return {
+        type: "undoLearnedSkill",
+        botId: botId(command.botId),
+        changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoBotName":
@@ -5208,6 +5222,7 @@ class ViewerSession implements BridgeSession {
       case "setBotUsesProfile":
       case "listMemoryItems":
       case "changeMemoryItem":
+      case "undoLearnedSkill":
         // Only the engine keeps these.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
