@@ -1047,6 +1047,23 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 60,
+    // Whether the person's profile goes into a bot's turns: on for every bot. And who saved each
+    // item of a memory file and when, with the hash the file had when the engine last looked
+    // (`memory/rows.ts`): a source of null is an item from before anyone recorded one.
+    sql: `
+      ALTER TABLE bots ADD COLUMN uses_profile INTEGER NOT NULL DEFAULT 1;
+      CREATE TABLE memory_items (
+        file TEXT NOT NULL,
+        text TEXT NOT NULL,
+        source_json TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (file, text)
+      );
+      CREATE TABLE memory_files (file TEXT PRIMARY KEY, hash TEXT NOT NULL);
+    `,
+  },
+  {
+    version: 61,
     // A bot's rules as a person set them with `bot.update`, as JSON; null when it has none. Kept
     // here alone, never in its `bot.json`, which its agent can write.
     sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",

@@ -1305,6 +1305,7 @@ const bot = flagged<Bot>()({
   renameId: ID,
   permissions: ENUM,
   canUseMac: FLAG,
+  usesProfile: FLAG,
   rules: json(MAX_BOT_RULES_CHARS),
   archivedTasks: NUMBER,
 });

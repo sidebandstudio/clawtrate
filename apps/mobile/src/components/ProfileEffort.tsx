@@ -7,7 +7,6 @@ import {
   foregroundStyle,
   pickerStyle,
   tag,
-  tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { useLayoutEffect, useRef } from "react";
@@ -140,7 +139,7 @@ export function ProfileEffort({
                 <Image systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
               </HStack>
             }
-            modifiers={[accessibilityLabel(`Effort, ${value}`), disabled(busy), tint(c.accent)]}
+            modifiers={[accessibilityLabel(`Effort, ${value}`), disabled(busy)]}
           >
             <Picker
               label="Effort"

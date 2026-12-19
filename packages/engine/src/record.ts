@@ -7,6 +7,7 @@ import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./sch
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
+import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { shellImport } from "./import/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { withCheckIns } from "./checkins/state.ts";
@@ -204,6 +205,11 @@ export class EngineRecord {
   /** The device sessions and the sharing switch, which no command or event touches. */
   deviceRows(): DeviceRows {
     return deviceRows(this.#db);
+  }
+
+  /** Who saved each memory item and when, which no command or event touches either. */
+  memoryRows(): MemoryRows {
+    return memoryRows(this.#db);
   }
 
   /** Whether a turn is running or queued: what an engine's restart would stop. */

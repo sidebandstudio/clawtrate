@@ -1039,7 +1039,7 @@ describe("publish_brief", () => {
     expect(e.briefs(run.taskId)[0]?.brief?.sections.today).toHaveLength(MAX_BRIEF_SECTION_ITEMS);
   });
 
-  it("#3365: a record from the release before opens with its messages as they were, and none of them a brief", () => {
+  it("#3365: a record from before briefs opens with its messages as they were, and none of them a brief", () => {
     const path = recordPath();
     const first = testRecord(path);
     const taskId = taskIdOf(createTask(first));
@@ -1047,7 +1047,7 @@ describe("publish_brief", () => {
     first.close();
     const db = new DatabaseSync(path);
     db.exec(
-      `${BEFORE_PUBLISHED_BRIEFS} UPDATE meta SET value = '${SCHEMA_VERSION - 2}' WHERE key = 'schema_version';`,
+      `${BEFORE_PUBLISHED_BRIEFS} UPDATE meta SET value = '${SCHEMA_VERSION - 3}' WHERE key = 'schema_version';`,
     );
     db.close();
     const again = testRecord(path);

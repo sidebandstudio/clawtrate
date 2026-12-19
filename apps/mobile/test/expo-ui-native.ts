@@ -11,10 +11,13 @@ import {
   createElement,
   isValidElement,
   useContext,
+  useState,
   type ReactNode,
 } from "react";
 
 export const Button = "Button";
+export const DatePicker = "DatePicker";
+export const DisclosureGroup = "DisclosureGroup";
 export const Form = "Form";
 export const Gauge = "Gauge";
 export const HStack = "HStack";
@@ -27,9 +30,24 @@ export const ProgressView = "ProgressView";
 export const RNHostView = "RNHostView";
 export const Spacer = "Spacer";
 export const Text = "Text";
+export const TextField = "TextField";
 export const Toggle = "Toggle";
 export const ToolbarItem = "ToolbarItem";
 export const VStack = "VStack";
+/** A plain holder of the value: a test reads a text field's words from `text.value`. */
+export function useNativeState<T>(initial: T) {
+  const [state] = useState(() => ({
+    value: initial,
+    get() {
+      return this.value;
+    },
+    set(next: T) {
+      this.value = next;
+    },
+    onChange: null,
+  }));
+  return state;
+}
 // A view with slots or views in its props is a function, since a host element's name can't hold
 // them or draw them.
 const host = (name: string) => (props: object) => createElement(name, props);
@@ -52,8 +70,11 @@ export const Section = ({
   children?: ReactNode;
 }) => createElement("Section", props, header, children, footer);
 // A menu's label may be views, drawn ahead of its items.
+// A view label is drawn as a child, not kept in props, so the tree still prints as JSON.
 export const Menu = ({ label, children, ...props }: { label: ReactNode; children: ReactNode }) =>
-  createElement("Menu", { label, ...props }, typeof label === "string" ? null : label, children);
+  typeof label === "string"
+    ? createElement("Menu", { label, ...props }, children)
+    : createElement("Menu", props, label, children);
 export const ContentUnavailableView = ({ actions, ...props }: { actions?: ReactNode }) =>
   createElement("ContentUnavailableView", props, actions);
 export const Toolbar = Object.assign(host("Toolbar"), { Content: "Toolbar.Content" });

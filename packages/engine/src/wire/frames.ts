@@ -1214,11 +1214,37 @@ export function missingFolderWords(name: string, path: string) {
   return { title, reason };
 }
 
+/** Where a memory is kept: the person's profile, the bot's own files, or one task's notes. */
+export type MemoryScope = "personal" | "bot" | "task";
+
+/** Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier"). */
+export type MemorySource =
+  | { by: "person" }
+  | { by: "bot"; botId: string; taskId: string; turnId: string | null }
+  | { by: "earlier" };
+
+/** One memory item, as `bot.memory` lists it. */
+export interface MemoryEntry {
+  /** The same while its file and text stay the same: what `bot.memory.item` names. */
+  id: string;
+  scope: MemoryScope;
+  /** The task whose notes hold it, for scope `task`. */
+  taskId?: string;
+  /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
+  file: string;
+  text: string;
+  source: MemorySource;
+  /** When it was last saved, or, from "earlier", when its file last changed. */
+  updatedAt: number;
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
   missingFolder?: string;
   canUseMac?: boolean;
+  /** Whether the person's profile goes into its turns; absent from an engine before it. */
+  usesProfile?: boolean;
   id: string;
   name: string;
   /** The line under its name, kept beside the name in `bot.json`; null when it has none. */

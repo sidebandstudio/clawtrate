@@ -4,6 +4,7 @@
 // task. The engine server checks `Host` and refuses an `Origin` before a request reaches here.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
@@ -30,6 +31,8 @@ import { computerTool } from "./computer.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
+import { forgetTool, rememberTool } from "./memory.ts";
+import { PROFILE_FOLDER } from "../memory/index.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { botNamed, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
@@ -66,6 +69,8 @@ export const TOOLS: readonly Tool[] = [
   scheduleCheckIn,
   makeBot,
   publishBrief,
+  rememberTool,
+  forgetTool,
 ];
 
 export interface ToolEndpointOptions {
@@ -223,6 +228,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     taskId: grant.taskId,
     record,
     botsRoot,
+    profile: join(options.home, PROFILE_FOLDER),
     files,
     sweepFiles,
     signal,

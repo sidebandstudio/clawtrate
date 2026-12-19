@@ -360,6 +360,8 @@ export type Bot = {
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
   canUseMac?: boolean;
+  /** On the engine, whether the person's profile goes into the bot's turns. */
+  usesProfile?: boolean;
   /**
    * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
    * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while
