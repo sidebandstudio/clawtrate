@@ -354,7 +354,13 @@ export function createAppearanceStore(host: AppearanceHost) {
   let given: string | null = null;
   let stopSystem: (() => void) | null = null;
   /** A theme painted over the one in use while it is made; nothing of it is kept. */
-  let lookDraft: { look: Look; layout: Layout | undefined; revision: number } | null = null;
+  let lookDraft: {
+    look: Look;
+    layout: Layout | undefined;
+    /** Adjust's Atmosphere and Light both None alone: the theme's own light or weather stopped. */
+    stilled: boolean;
+    revision: number;
+  } | null = null;
   let preview: { theme: Theme; side: Mode } | null = null;
   /**
    * The picks made in this window, oldest first, each undone in turn. Anything else that changes
@@ -516,11 +522,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (!look) delete root.dataset[key];
       else if (root.dataset[key] !== look[field]) root.dataset[key] = look[field];
     }
-    // A gallery theme's own light or weather, for the side shown, moves while it has no layout.
+    // A gallery theme's own light or weather, for the side shown, moves while it has no layout and
+    // Adjust hasn't stopped it.
     styleLayout(
       root,
       shown ? ((draft ? draft.layout : theme.layout) ?? null) : null,
-      shown ? (theme.alive?.[side] ?? null) : null,
+      shown && !draft?.stilled ? (theme.alive?.[side] ?? null) : null,
     );
   }
 
@@ -1220,8 +1227,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     uniqueName,
     saveTheme,
     // A trial changes only the presentation, never the selection, Undo list or storage.
-    previewLook(look: Look | null, revision = themeRevision, layout?: Layout) {
-      lookDraft = look ? { look, layout, revision } : null;
+    previewLook(look: Look | null, revision = themeRevision, layout?: Layout, stilled = false) {
+      lookDraft = look ? { look, layout, stilled, revision } : null;
       const root = host.root();
       if (root) paintLook(root, themeOf(read(), shownMode()), shownMode());
     },
