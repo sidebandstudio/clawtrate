@@ -1271,7 +1271,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                 )
               }
             </Stack.Screen>
-            <Stack.Screen name="search" options={{ title: SEARCH_SCREEN_WORDS.search }}>
+            <Stack.Screen
+              name="search"
+              options={{ title: SEARCH_SCREEN_WORDS.search, headerShown: !split }}
+            >
               {({ navigation }) =>
                 screen(
                   (focused) => (
@@ -1296,6 +1299,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                     />
                   ),
                   navigation,
+                  true,
                 )
               }
             </Stack.Screen>
@@ -1706,7 +1710,7 @@ function NavBarHost({
   routeTitled,
   children,
 }: {
-  navigation: Pick<ScreenNavigation, "setOptions">;
+  navigation: Pick<ScreenNavigation, "setOptions" | "addListener">;
   shown: boolean;
   /**
    * The route's options keep the title, not the page: a title set from the page would outlast it,
@@ -1726,6 +1730,7 @@ function NavBarHost({
                 routeTitled || title === undefined ? options : { title, ...options },
               ),
             holdBack: (back: (() => void) | null) => setInner(back && { back }),
+            onShown: (run: () => void) => navigation.addListener("transitionEnd", run),
           }
         : null,
     [navigation, shown, routeTitled],
