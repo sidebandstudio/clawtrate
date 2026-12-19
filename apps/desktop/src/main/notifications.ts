@@ -5,7 +5,7 @@
 // behind `SystemNotifier`, so a test uses a stand-in and never shows a real one.
 
 import { constants } from "node:fs";
-import { open, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, open, rename, rm, writeFile } from "node:fs/promises";
 import {
   createNotifier,
   inQuietHours,
@@ -20,6 +20,7 @@ import {
   noticeStillOpens,
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
+  taskNotifies,
   type ClockTime,
   type NoticeState,
   type NoticeTarget,
@@ -279,8 +280,22 @@ export function startNotifications(options: {
       shown.splice(at, 1)[0]!.handle!.close();
     }
   };
+  // Only Windows queues notices. By the time a slot opens the person may have switched
+  // machines, muted the task or brought it on screen. A skipped notice leaves the slot free.
   const next = () => {
-    while (waiting.length > 0 && room()) show(waiting.shift()!);
+    while (waiting.length > 0 && room()) {
+      const notice = waiting.shift()!;
+      const { gatewayId, botId, taskKey, sessionId, event } = notice;
+      if (
+        clockSaysQuiet() ||
+        (showing === botId && options.focused()) ||
+        (event === "finished" && calling === taskKey) ||
+        !taskNotifies({ off, tasks }, gatewayId, botId, { key: taskKey, sessionId }) ||
+        !noticeStillOpens(notice, options.current())
+      )
+        continue;
+      show(notice);
+    }
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
@@ -586,7 +601,14 @@ export function notificationFileAt(path: string): NotificationFile {
     // file is as no file.
     async read() {
       let file;
+      let entry;
       try {
+        // Windows lacks O_NOFOLLOW. Reject links before opening and check that the handle
+        // still names the same regular file before reading any settings from it.
+        if (process.platform === "win32") {
+          entry = await lstat(path, { bigint: true });
+          if (!entry.isFile()) return null;
+        }
         file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -594,7 +616,8 @@ export function notificationFileAt(path: string): NotificationFile {
         throw error;
       }
       try {
-        const info = await file.stat();
+        const info = await file.stat({ bigint: true });
+        if (entry && (entry.dev !== info.dev || entry.ino !== info.ino)) return null;
         if (!info.isFile() || info.size > MAX_NOTIFICATION_FILE_BYTES) return null;
         return await file.readFile("utf8");
       } finally {
