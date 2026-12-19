@@ -525,8 +525,10 @@ describe("F-774: themes made on this device", () => {
     ["damaged value", { "--text": "damaged" }],
   ] as const) {
     it(`#3438: a stored ${problem} survives a preference, rename and another save without being painted or exported`, () => {
+      // As a record keeps it: a gallery theme's own light and weather is never stored.
+      const { alive: _alive, ...iris } = THEMES.find((t) => t.id === "iris")!;
       const theme = {
-        ...THEMES.find((t) => t.id === "iris")!,
+        ...iris,
         name: "Harbour",
         id: "custom-abc123456789abcd",
         wallpaper: "a".repeat(64),
