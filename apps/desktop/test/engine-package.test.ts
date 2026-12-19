@@ -25,13 +25,6 @@ import { basename, dirname, join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { APP_ID } from "../src/main/identity.ts";
-import {
-  COMPUTER_APP,
-  COMPUTER_BIN,
-  DRIVER_BIN,
-  DRIVER_IDENTIFIER,
-} from "../packaging/computer.ts";
 import { Stopping } from "../packaging/engine-stop.ts";
 import * as enginePackaging from "../packaging/engine-package.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
@@ -327,7 +320,6 @@ interface WorldOptions {
   platform?: NodeJS.Platform;
   /** The team the keychain's Developer ID belongs to. */
   identityTeam?: string;
-  helperEntitlement?: string;
   /** What the built engine says of its team: what it was built with, by default. */
   reportTeam?: (built: string | undefined) => { team?: string | null };
   /** Runs while notarytool "waits". */
@@ -415,10 +407,11 @@ function world(options: WorldOptions = {}) {
     }
     if (command === "/usr/bin/ditto") {
       const folder = args.at(-2)!;
-      expect(existsSync(join(folder, "Clawtrate.app", DRIVER_BIN))).toBe(true);
-      expect(
-        existsSync(join(folder, "Clawtrate.app", "Contents/_CodeSignature/CodeResources")),
-      ).toBe(true);
+      expect(tree(folder)).toEqual(
+        TARGETS.filter((target) => !isLinuxTarget(target))
+          .flatMap((target) => [target, join(target, "node")])
+          .sort(),
+      );
       return ok();
     }
     if (command === "patchelf") {
@@ -436,24 +429,15 @@ function world(options: WorldOptions = {}) {
     }
     if (command === "/usr/bin/codesign") {
       const file = args.at(-1)!;
-      const node = basename(file) === "node";
-      const app = file.endsWith(".app");
-      const identifier = node ? NODE_IDENTIFIER : app ? APP_ID : DRIVER_IDENTIFIER;
+      expect(basename(file)).toBe("node");
       if (args.includes("--sign")) {
-        expect(args[args.indexOf("--identifier") + 1]).toBe(identifier);
-        if (app) {
-          mkdirSync(join(file, "Contents/_CodeSignature"));
-          writeFileSync(join(file, "Contents/_CodeSignature/CodeResources"), "sealed");
-          return ok();
-        }
+        expect(args[args.indexOf("--identifier") + 1]).toBe(NODE_IDENTIFIER);
         // The signature changes the file, as codesign's does.
         writeFileSync(file, Buffer.concat([readFileSync(file), Buffer.from("signed\n")]));
         return ok();
       }
-      if (args.includes("--verify")) return ok();
-      if (args.includes("--entitlements") && !node) {
-        if (app && options.helperEntitlement && args.includes("x86_64"))
-          return ok(`<plist><dict><key>${options.helperEntitlement}</key><true/></dict></plist>`);
+      if (args.includes("--verify")) {
+        expect(args).toEqual(expect.arrayContaining(["--strict", "--all-architectures"]));
         return ok();
       }
       if (args.includes("--entitlements"))
@@ -465,7 +449,7 @@ function world(options: WorldOptions = {}) {
           "",
           [
             `Executable=${file}`,
-            `Identifier=${identifier}`,
+            `Identifier=${NODE_IDENTIFIER}`,
             "CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1+7 location=embedded",
             `Authority=Developer ID Application: Sideband Test (${TEAM})`,
             `TeamIdentifier=${TEAM}`,
@@ -483,12 +467,6 @@ function world(options: WorldOptions = {}) {
   const deps: Deps = {
     runner,
     fetch,
-    stageComputer(app, team, digest) {
-      mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
-      writeFileSync(join(app, "Contents/Info.plist"), "app");
-      writeFileSync(join(app, COMPUTER_BIN), JSON.stringify({ team, digest }));
-      writeFileSync(join(app, DRIVER_BIN), "driver");
-    },
     platform: options.platform ?? "darwin",
     now: () => new Date("2026-12-09T12:00:00Z"),
     env: { SOURCE_DATE_EPOCH: "1765280000" },
@@ -638,6 +616,27 @@ describe("the Node.js download", () => {
     );
   });
 });
+
+it.each(["signed", "unsigned"])(
+  "#3348: the %s Mac engine ships without a second app on either architecture",
+  async (kind) => {
+    const w = world({ platform: "darwin" });
+    const flags = kind === "unsigned" ? ["--unsigned"] : [];
+    const options = parseOptions(["--version", VERSION, ...flags], w.root);
+    await packageEngine(options, w.deps);
+    for (const target of TARGETS.filter((name) => !isLinuxTarget(name))) {
+      const top = `clawtrate-engine-${VERSION}-${target}`;
+      const entries = readTarGz(readFileSync(join(options.out, `${top}.tar.gz`)));
+      const paths = entries.map(({ path }) => path);
+      expect(paths.filter((path) => /\.app(?:\/|$)/i.test(path))).toEqual([]);
+      const programs = entries.filter(({ type, mode }) => type === "0" && (mode & 0o111) !== 0);
+      expect(programs.map(({ path }) => path)).toEqual([
+        `${top}/bin/clawtrate-engine`,
+        `${top}/lib/node`,
+      ]);
+    }
+  },
+);
 
 describe("an unsigned package", () => {
   it("packs the private copy it checked even if another build replaces the checkout's engine", async () => {
@@ -917,17 +916,6 @@ describe("the feed's signature", () => {
 });
 
 describe("a signed package", () => {
-  it.each([
-    "keychain-access-groups",
-    "com.apple.security.cs.disable-library-validation",
-    "com.apple.security.cs.allow-jit",
-  ])("rejects a helper that carries %s on either architecture", async (helperEntitlement) => {
-    const w = world({ helperEntitlement });
-    await expect(
-      packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
-    ).rejects.toThrow("must have no entitlements");
-    expect(existsSync(outOf(w.root))).toBe(false);
-  });
   it("signs with a release's own lock and keychain when given them, taking neither again", async () => {
     const w = world();
     // The release holds the lock: a second take by this run would refuse.
@@ -963,7 +951,7 @@ describe("a signed package", () => {
     const signs = w.calls.filter(
       (call) => call.command === "/usr/bin/codesign" && call.args.includes("--sign"),
     );
-    expect(signs).toHaveLength(4);
+    expect(signs).toHaveLength(2);
     for (const call of signs)
       expect(call.args).toEqual(
         expect.arrayContaining(["--sign", signing.identity, "--keychain", signing.keychain]),
@@ -1009,13 +997,9 @@ describe("a signed package", () => {
     const signs = w.calls.filter(
       (call) => call.command === "/usr/bin/codesign" && call.args.includes("--sign"),
     );
-    expect(signs).toHaveLength(4);
+    expect(signs).toHaveLength(2);
     for (const call of signs) {
       expect(call.args).toEqual(expect.arrayContaining(["--options", "runtime", "--timestamp"]));
-      if (basename(call.args.at(-1)!) !== "node") {
-        expect(call.args).not.toContain("--entitlements");
-        continue;
-      }
       const plist = call.args[call.args.indexOf("--entitlements") + 1]!;
       const text = readFileSync(plist, "utf8");
       expect(text).toContain("<key>com.apple.security.cs.allow-jit</key>");
@@ -1027,24 +1011,9 @@ describe("a signed package", () => {
     // The signed Node.js is the one shipped, for macOS only.
     for (const target of TARGETS) {
       const top = `clawtrate-engine-${VERSION}-${target}`;
-      const files = readTarGz(readFileSync(join(out, `${top}.tar.gz`)));
-      const node = files.find((entry) => entry.path === `${top}/lib/node`)!;
-      const app = files.filter((entry) => entry.path.includes(".app/") && entry.type === "0");
-      if (isLinuxTarget(target)) expect(app).toHaveLength(0);
-      else {
-        expect(app).toHaveLength(4);
-        const item = (name: string) =>
-          app.find((entry) => entry.path === `${top}/${COMPUTER_APP}/${name}`)!;
-        const script = files.find((entry) => entry.path === `${top}/lib/engine.mjs`)!;
-        expect(JSON.parse(item(COMPUTER_BIN).data.toString())).toEqual({
-          team: TEAM,
-          digest: sha256(script.data),
-        });
-        expect(item(COMPUTER_BIN).mode).toBe(0o755);
-        expect(item(DRIVER_BIN).mode).toBe(0o755);
-        expect(item(DRIVER_BIN).data.toString()).toBe("driversigned\n");
-        expect(item("Contents/_CodeSignature/CodeResources").data.toString()).toBe("sealed");
-      }
+      const node = readTarGz(readFileSync(join(out, `${top}.tar.gz`))).find(
+        (entry) => entry.path === `${top}/lib/node`,
+      )!;
       expect(node.data).toEqual(
         isLinuxTarget(target)
           ? linuxNode(target, "$ORIGIN")

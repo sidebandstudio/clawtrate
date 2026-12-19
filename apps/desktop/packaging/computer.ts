@@ -12,8 +12,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { teamRequirement } from "../../../packages/engine/src/update.ts";
-import { APP_ID } from "../src/main/identity.ts";
 import credits from "../../../tools/credits/manual.json" with { type: "json" };
 
 const { sourceUrl, version } = credits.portedCode.find((entry) => entry.id === "cua-driver")!;
@@ -55,7 +53,8 @@ function stageDriver(helpers: string) {
   }
 }
 
-function compile(output: string, extra: string[]) {
+export function stageComputer(helpers: string) {
+  stageDriver(helpers);
   execFileSync("/usr/bin/xcrun", [
     "clang",
     "-fobjc-arc",
@@ -66,7 +65,7 @@ function compile(output: string, extra: string[]) {
     "arm64",
     "-arch",
     "x86_64",
-    extra.length ? "-mmacosx-version-min=13.5" : "-mmacosx-version-min=12.0",
+    "-mmacosx-version-min=12.0",
     "-framework",
     "Foundation",
     "-framework",
@@ -81,65 +80,7 @@ function compile(output: string, extra: string[]) {
     "CoreImage",
     join(import.meta.dirname, "mac", "console.m"),
     join(import.meta.dirname, "mac", "preview.m"),
-    ...extra,
     "-o",
-    output,
+    join(helpers, "ClawtrateConsole"),
   ]);
-}
-
-export function stageComputer(helpers: string) {
-  stageDriver(helpers);
-  compile(join(helpers, "ClawtrateConsole"), []);
-}
-
-export const NODE_IDENTIFIER = "dev.clawtrate.engine.node";
-export const DRIVER_IDENTIFIER = "dev.clawtrate.engine.computer.driver";
-// Only the active location is reachable by the engine. Keep shipping the signed bundle for
-// upgrade checks until a Mac with existing grants has exercised the complete package.
-const ENGINE_COMPUTER_USE: boolean = false;
-export const COMPUTER_APP = `lib/${ENGINE_COMPUTER_USE ? "computer" : "staged"}.noindex/Clawtrate.app`;
-export const COMPUTER_BIN = "Contents/MacOS/Clawtrate";
-export const DRIVER_BIN = "Contents/MacOS/cua-driver";
-
-export function stageEngineComputer(app: string, team: string | null, engineDigest: string) {
-  const native = join(import.meta.dirname, "mac");
-  stageDriver(join(app, "Contents/MacOS"));
-  copyFileSync(join(native, "engine-host.plist"), join(app, "Contents/Info.plist"));
-  compile(join(app, COMPUTER_BIN), [
-    "-DENGINE_HOST",
-    // Share the updater's Developer ID rule. Only codesign's -R option needs the leading "=".
-    `-DTEAM_REQUIREMENT=${JSON.stringify(teamRequirement(team ?? "UNSIGNED00").slice(1))}`,
-    `-DAPP_ID="${APP_ID}"`,
-    `-DNODE_ID="${NODE_IDENTIFIER}"`,
-    `-DDRIVER_ID="${DRIVER_IDENTIFIER}"`,
-    `-DENGINE_DIGEST="${engineDigest}"`,
-    "-framework",
-    "AppKit",
-    "-framework",
-    "ApplicationServices",
-    "-framework",
-    "Security",
-    "-lbsm",
-    join(native, "engine-peer.m"),
-    join(native, "engine-host.m"),
-  ]);
-  const symbols = execFileSync("/usr/bin/nm", ["-arch", "all", "-um", join(app, COMPUTER_BIN)], {
-    encoding: "utf8",
-  });
-  checkHelperImports(symbols);
-}
-
-export function checkHelperImports(symbols: string) {
-  const allowed = new Set([
-    "_SecCodeCheckValidity",
-    "_SecCodeCopyGuestWithAttributes",
-    "_SecRequirementCreateWithString",
-    "_SecStaticCodeCheckValidity",
-    "_SecStaticCodeCreateWithPath",
-    "_kSecGuestAttributeAudit",
-    "_kSecGuestAttributePid",
-  ]);
-  const security = [...symbols.matchAll(/(\S+) \(from Security\)/g)];
-  if (!security.length || security.some(([, name]) => !name || !allowed.has(name)))
-    throw new Error("The computer helper imports an unexpected security API.");
 }
