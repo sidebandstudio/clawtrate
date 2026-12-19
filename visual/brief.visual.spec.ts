@@ -367,6 +367,35 @@ const DNS_AT =
     .length;
 
 test.describe("#3523: a brief's sources", () => {
+  test("#3523: the arrows and long source names stay inside the brief at phone width", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await open(page, "light");
+    const title = "T".repeat(100);
+    await page.evaluate(
+      ({ key, title }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        const bot = "clawtrate-main-bot";
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            [bot]: state.tasksByBot[bot]!.map((task) =>
+              task.key === key ? { ...task, title } : task,
+            ),
+          },
+        }));
+      },
+      { key: HEAT_TASK, title },
+    );
+    const sources = await openHeatRow(page);
+    await expect(sources).toContainText(title);
+    const brief = monday(page);
+    expect(await brief.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
   test("#3523: a card's and a row's sources open in place, one quote at a time; Esc closes it", async ({
     page,
   }) => {

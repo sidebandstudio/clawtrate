@@ -179,7 +179,7 @@
   user-select: text;
 }
 
-.rbrief-row-chevron {
+.rbrief .rbrief-row-chevron {
   width: 12px;
   height: 12px;
   margin-top: 5px;
@@ -256,7 +256,7 @@
   flex: none;
 }
 
-.rbrief-source-icon {
+.rbrief .rbrief-source-icon {
   width: 13px;
   height: 13px;
   flex: none;
