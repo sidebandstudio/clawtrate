@@ -4,10 +4,12 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Bots had no rules before migration 61. */
-export const BEFORE_BOT_RULES = "ALTER TABLE bots DROP COLUMN rules_json;";
+/** A call of an engine tool kept no `existed` before migration 62. */
+export const BEFORE_EXISTED = "ALTER TABLE items DROP COLUMN engine_existed;";
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_BOT_RULES;
+export const BEFORE_LAST_MIGRATION = BEFORE_EXISTED;
+/** Bots had no rules before migration 61. */
+export const BEFORE_BOT_RULES = `${BEFORE_EXISTED} ALTER TABLE bots DROP COLUMN rules_json;`;
 /** Bots had no profile switch, nor memory items a source, before the memory's migration (60). */
 export const BEFORE_MEMORY_SOURCES = `${BEFORE_BOT_RULES} ALTER TABLE bots DROP COLUMN uses_profile; DROP TABLE memory_items; DROP TABLE memory_files;`;
 /** Messages kept no brief, nor runs what they were handed, before the brief's migration (59). */
