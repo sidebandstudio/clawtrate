@@ -619,13 +619,13 @@ describe("a copy's stored light or weather, on the way in", () => {
   ];
 
   for (const [name, alive] of bad)
-    it(`leaves out ${name} on a read, with the rest, and throws on a write`, () => {
+    it(`#3519: leaves out ${name} on a read, with the rest, and throws on a write`, () => {
       const source = { scene: "alpine", look: DEFAULT_LOOK, alive };
       expect(themeSettings(source, "read")).toEqual({ scene: "alpine", look: DEFAULT_LOOK });
       expect(() => themeSettings(source, "write")).toThrow("Invalid theme weather");
     });
 
-  it("keeps each side named, over a drawn scene, as a new object", () => {
+  it("#3519: keeps each side named, over a drawn scene, as a new object", () => {
     for (const alive of [{ dark: snow }, { light: glints }, { light: glints, dark: snow }]) {
       const source = { scene: "alpine", alive };
       for (const mode of ["read", "write"] as const) {
@@ -636,7 +636,7 @@ describe("a copy's stored light or weather, on the way in", () => {
     }
   });
 
-  it("is left out with no drawn scene in both ways, and over a picture or a drawing", () => {
+  it("#3519: is left out with no drawn scene in both ways, and over a picture or a drawing", () => {
     // A gallery theme's own, with no stored scene: Duplicate and export write it out of a theme.
     for (const mode of ["read", "write"] as const) {
       expect(themeSettings({ alive: { dark: snow } }, mode), mode).toEqual({});
@@ -654,7 +654,7 @@ describe("a copy's stored light or weather, on the way in", () => {
     }
   });
 
-  it("is the gallery's own, for every theme that has a scene in code", () => {
+  it("#3519: is the gallery's own, for every theme that has a scene in code", () => {
     for (const theme of THEMES) {
       const { alive } = themeSettings(theme, "write");
       expect(alive, theme.id).toEqual(theme.scene ? theme.alive : undefined);

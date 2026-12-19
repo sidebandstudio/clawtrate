@@ -1294,7 +1294,7 @@ test.describe("light and weather", () => {
     }
   });
 
-  test("a copy saved without a Scene choice keeps its snow over its full picture, with no layout", async ({
+  test("#3519: a copy saved without a Scene choice keeps its snow over its full picture, with no layout", async ({
     page,
   }) => {
     await adjustOn(page, "Ocean");
@@ -1498,7 +1498,7 @@ test.describe("light and weather", () => {
   };
 
   for (const rate of [6, 30]) {
-    test(`a copy of Ocean keeps its snow moving beside the chat over its whole picture, at ${rate}x`, async ({
+    test(`#3519: a copy of Ocean keeps its snow moving beside the chat over its whole picture, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -1506,7 +1506,7 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowMoving(frame));
     });
 
-    test(`a copy's snow holds with no room beside the column, and moves again with room, at ${rate}x`, async ({
+    test(`#3519: a copy's snow holds with no room beside the column, and moves again with room, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -1517,7 +1517,7 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowMoving(frame));
     });
 
-    test(`a copy's snow holds in Low Power Mode and when the Mac runs hot, and moves again after, at ${rate}x`, async ({
+    test(`#3519: a copy's snow holds in Low Power Mode and when the Mac runs hot, and moves again after, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -1540,7 +1540,9 @@ test.describe("light and weather", () => {
       });
     });
 
-    test(`a copy's snow holds while Settings covers the chat, at ${rate}x`, async ({ page }) => {
+    test(`#3519: a copy's snow holds while Settings covers the chat, at ${rate}x`, async ({
+      page,
+    }) => {
       if (rate === 30) test.slow();
       const { frame } = await oceanCopy(page);
       await appearance(page);
@@ -1550,7 +1552,7 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowMoving(frame));
     });
 
-    test(`Adjust on a copy starts from its snow, and None alone saves it still over its whole picture, at ${rate}x`, async ({
+    test(`#3519: Adjust on a copy starts from its snow, and None alone saves it still over its whole picture, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -1581,7 +1583,7 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
     });
 
-    test(`a copy's snow moves in a second window and after a reload, at ${rate}x`, async ({
+    test(`#3519: a copy's snow moves in a second window and after a reload, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();

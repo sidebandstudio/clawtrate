@@ -1865,7 +1865,7 @@ describe("a gallery theme's own light and weather", () => {
     ["lagoon", "isle", { light: glints, dark: glints }],
     ["clawtrate", "harbor", { light: glints, dark: glints }],
   ] as const)
-    it(`a copy of ${id} saved by Adjust keeps its light or weather per side over its scene, and moves`, () => {
+    it(`#3519: a copy of ${id} saved by Adjust keeps its light or weather per side over its scene, and moves`, () => {
       const here = device();
       const { store, dataset } = here.window();
       store.chooseExtended(true);
@@ -1925,7 +1925,7 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toEqual(none);
   });
 
-  it("Duplicate keeps it only beside a drawn scene: Downtown's rain and a copy's snow, never Ocean's", () => {
+  it("#3519: Duplicate keeps it only beside a drawn scene: Downtown's rain and a copy's snow, never Ocean's", () => {
     const { here, page, copy } = oceanCopy();
     const { store, dataset } = page;
     expect(store.duplicateTheme("ocean")).toMatchObject({ name: "Ocean copy 2" });
@@ -1939,7 +1939,7 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toEqual(moving(snow));
   });
 
-  it("Adjust keeps a copy's own through a typeface, and a layout or None alone drops it; Undo puts it back", () => {
+  it("#3519: Adjust keeps a copy's own through a typeface, and a layout or None alone drops it; Undo puts it back", () => {
     const { here, page, copy } = oceanCopy();
     const { store, dataset } = page;
     // Saved again with only a typeface: kept.
@@ -1979,7 +1979,7 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toEqual(moving(snow));
   });
 
-  it("Delete and Undo, another window and a reload keep it", () => {
+  it("#3519: Delete and Undo, another window and a reload keep it", () => {
     const here = device();
     const first = here.window();
     const second = here.window();
@@ -2007,7 +2007,7 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(reloaded.dataset)).toEqual(moving(snow));
   });
 
-  it("Studio: a copy keeps the original's until a framing or drawing replaces its picture, and Undo puts it back", () => {
+  it("#3519: Studio: a copy keeps the original's until a framing or drawing replaces its picture, and Undo puts it back", () => {
     const here = device();
     const { store, dataset } = here.window();
     const studio = storeHost(store);
@@ -2059,7 +2059,7 @@ describe("a gallery theme's own light and weather", () => {
     );
   });
 
-  it("is left out of a theme file both ways, so files stay as they were", () => {
+  it("#3519: is left out of a theme file both ways, so files stay as they were", () => {
     const { here, page, copy } = oceanCopy();
     const text = themeFileText(copy, "dark");
     expect(JSON.parse(text)).not.toHaveProperty("alive");
@@ -2074,7 +2074,7 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(page.dataset)).toEqual(none);
   });
 
-  it("an older app's colour-only rewrite gets it back from the backup", () => {
+  it("#3519: an older app's colour-only rewrite gets it back from the backup", () => {
     const { here, copy } = oceanCopy();
     // As v0.2.58 to v0.2.73 rewrite the list: names, colours and the designer's mark alone.
     const [{ id, name, light, dark }] = records(here) as [Record<string, unknown>];
@@ -2084,7 +2084,7 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toEqual(moving(snow));
   });
 
-  it("a newer app's light or weather stays on disk as it was across a rename, and the copy is still", () => {
+  it("#3519: a newer app's light or weather stays on disk as it was across a rename, and the copy is still", () => {
     const { here } = oceanCopy();
     const [record] = records(here) as [Record<string, unknown>];
     const newer = { dark: { effect: "hail", aura: "none" }, light: snow };
