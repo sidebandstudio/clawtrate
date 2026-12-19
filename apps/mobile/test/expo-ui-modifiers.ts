@@ -10,6 +10,7 @@ const modifier =
 export const accessibilityAddTraits = modifier("accessibilityAddTraits");
 export const accessibilityElement = modifier("accessibilityElement");
 export const accessibilityHidden = modifier("accessibilityHidden");
+export const accessibilityHint = modifier("accessibilityHint");
 export const accessibilityLabel = modifier("accessibilityLabel");
 export const background = modifier("background");
 export const buttonStyle = modifier("buttonStyle");
@@ -23,11 +24,17 @@ export const ignoreSafeArea = modifier("ignoreSafeArea");
 export const labelStyle = modifier("labelStyle");
 export const labelsHidden = modifier("labelsHidden");
 export const listRowBackground = modifier("listRowBackground");
+export const listRowInsets = modifier("listRowInsets");
 export const listStyle = modifier("listStyle");
+export const navigationBarTitleDisplayMode = modifier("navigationBarTitleDisplayMode");
+export const navigationTitle = modifier("navigationTitle");
+export const onAppear = modifier("onAppear");
+export const onGeometryChange = modifier("onGeometryChange");
 export const pickerStyle = modifier("pickerStyle");
 export const progressViewStyle = modifier("progressViewStyle");
 export const scrollContentBackground = modifier("scrollContentBackground");
 export const tag = modifier("tag");
+export const textSelection = modifier("textSelection");
 export const tint = modifier("tint");
 export const shapes = { rectangle: () => ({ shape: "rectangle" }) };
 

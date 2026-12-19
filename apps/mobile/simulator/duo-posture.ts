@@ -67,8 +67,13 @@ export async function waitForDuoLabels(...targets: DuoTarget[]) {
   });
 }
 
+export function duoEntries(target: DuoTarget) {
+  const { screen, entries } = innerDisplayUI();
+  return { screen, entries: entries.filter((entry) => isTarget(target, entry)) };
+}
+
 export function hasDuoLabel(target: DuoTarget) {
-  return innerDisplayUI().entries.some((entry) => isTarget(target, entry));
+  return duoEntries(target).entries.length > 0;
 }
 
 export async function waitForDuoGone(target: DuoTarget) {
