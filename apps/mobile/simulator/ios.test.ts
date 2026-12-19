@@ -10532,7 +10532,8 @@ describe("the iOS app", () => {
         tap({ id: "memory-add-bot" }),
         waitFor("Add something Moss remembers"),
         { inputText: added },
-        tap("Save"),
+        // Return saves: the prompt's preferred action, which also holds on the folded Duo.
+        { pressKey: "Enter" },
         waitFor({ text: `${lit(added)}, You · .+` }, 30_000),
         notSee("Nothing saved yet."),
       ]);
@@ -10541,7 +10542,7 @@ describe("the iOS app", () => {
         waitFor("Edit"),
         { eraseText: 40 },
         { inputText: edited },
-        tap("Save"),
+        { pressKey: "Enter" },
         waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
         notSee({ text: `${lit(added)}, .+` }),
       ]);
