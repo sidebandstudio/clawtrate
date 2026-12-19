@@ -867,6 +867,14 @@ export function createAppearanceStore(host: AppearanceHost) {
   /** `stem`, or with a number after it when another theme already has that name. */
   const uniqueName = (stem: string, ignore?: string) => nameAmong(read().saved, stem, ignore);
 
+  /** What a copy of `theme` keeps beside its colours, for Duplicate and Customize a copy alike. */
+  function copySettings(at: Appearance, theme: Theme) {
+    if (theme.saved) return themeSettings(theme, "write");
+    // With the switch unset the app's own theme is plain, and a copy is not: its copy keeps
+    // colours only, so a copy brings no picture, look or weather the original didn't show.
+    return at.extendedChoice === null && theme.id === DEFAULT_THEME_ID ? {} : galleryCopy(theme);
+  }
+
   // A new design supplies both appearances. Switching on can bring back a different theme for each.
   function checkWallpaper(at: Appearance, design?: Theme): Refusal | undefined {
     for (const mode of SIDES) {
@@ -883,7 +891,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   function saveTheme(
     theme: Omit<Theme, "saved">,
     show?: Mode | "gallery" | "matching",
-    source?: "studio" | "wallpaper" | "adjust" | "restore",
+    source?: "studio" | "wallpaper" | "adjust" | "restore" | "copy",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
     const checked = (palette: ThemePalette): ThemePalette => {
@@ -937,7 +945,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     // A drawing can arrive for the gallery after the person switches to Colors only.
     const studioDrawing = source === "studio" && kept.art !== undefined;
     const extendedDesign =
-      (source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept);
+      (source === "studio" || source === "adjust" || source === "copy") &&
+      extendedFor(at.extendedChoice, kept);
     if (studioDrawing || extendedDesign) {
       const problem = checkWallpaper(at, kept);
       if (problem) return problem;
@@ -1319,17 +1328,23 @@ export function createAppearanceStore(host: AppearanceHost) {
       const at = read();
       const theme = find(at, id);
       if (!theme) return null;
-      // With the switch unset the app's own theme is plain, and a copy is not: its copy keeps
-      // colours only, so Duplicate brings no picture, look or weather the original didn't show.
-      const plain = at.extendedChoice === null && theme.id === DEFAULT_THEME_ID;
       const result = saveTheme({
         id: "",
         name: uniqueName(copyStem(theme.name)),
-        ...(theme.saved ? themeSettings(theme, "write") : plain ? {} : galleryCopy(theme)),
+        ...copySettings(at, theme),
         light: theme.light,
         dark: theme.dark,
       });
       return "refused" in result ? result : result.theme;
+    },
+    /**
+     * Customize a copy of gallery theme `of`, saved and used: `theme`'s name and colours with what
+     * Duplicate keeps beside them, checked for readable text as Adjust's copy is.
+     */
+    saveCopy(of: Theme, theme: Omit<Theme, "saved">, show?: Mode): KeptTheme | Refusal {
+      // The switch as another window may have just set it.
+      follow(STAMP_KEY);
+      return saveTheme({ ...theme, ...copySettings(read(), of) }, show, "copy");
     },
     deleteTheme,
     /**
