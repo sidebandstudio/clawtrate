@@ -208,3 +208,55 @@ test("F-627: a job field left open on one bot stays with that bot", async ({ pag
     jobRow.getByRole("button", { name: "What it's for: Waters the herbs.. Change" }),
   ).toBeVisible();
 });
+
+test("#3631: a ready-made job can be edited and is saved only when I create the bot", async ({
+  page,
+}) => {
+  await seedBot(URL, "Bay");
+  await page.goto(URL);
+  await expect(page.getByTestId("plus")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = page.getByTestId("new-bot");
+  const picker = dialog.getByRole("combobox", { name: "Choose a job" });
+  const job = dialog.getByRole("textbox", { name: "What is it for?" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Linden");
+  await job.fill("Organize notes");
+  await picker.selectOption("Inbox triage");
+  await expect(job).toHaveValue(/Leave every message unchanged/);
+  await job.fill("Draft replies to yesterday’s invitations in chat.");
+  await picker.selectOption("Meeting prep");
+  await expect(job).toHaveValue(/agenda/);
+  await picker.selectOption("");
+  await expect(job).toHaveValue("Organize notes");
+  await picker.selectOption("Inbox triage");
+  await expect(job).toHaveValue("Draft replies to yesterday’s invitations in chat.");
+  expect(botNamed("Linden")).toBeNull();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await dialog.getByRole("button", { name: "Create and set up" }).click();
+  await expect(botRow(page, "Linden")).toHaveAttribute("aria-current", "true");
+  await expect(mine(page)).toHaveText([SET_UP]);
+  await expect(replies(page)).toHaveCount(1);
+  expect(botFile(botNamed("Linden")!, "SOUL.md")).toBe(
+    "Draft replies to yesterday’s invitations in chat.\n",
+  );
+});
+
+test("#3631: a bot without a typed name takes the selected job’s name", async ({ page }) => {
+  await seedBot(URL, "Oak");
+  await page.goto(URL);
+  await expect(page.getByTestId("plus")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = page.getByTestId("new-bot");
+  const picker = dialog.getByRole("combobox", { name: "Choose a job" });
+  await picker.selectOption("Meeting prep");
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveAttribute(
+    "placeholder",
+    "Meeting prep",
+  );
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await dialog.getByRole("button", { name: "Create and set up" }).click();
+  await expect(botRow(page, "Meeting prep")).toHaveAttribute("aria-current", "true");
+  expect(botFile(botNamed("Meeting prep")!, "SOUL.md")).toContain("agenda");
+});

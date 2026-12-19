@@ -384,13 +384,14 @@ describe("first-bot setup on the engine", () => {
 
   it("F-627: asks what the bot is for in New bot's field, which may be left empty", () => {
     const html = draw({ engine: true, first: true });
-    const field = /<label class="b-field">([^<]*)<textarea([^>]*)>([^<]*)<\/textarea>/.exec(html);
-    expect(field?.[1]).toBe("What is it for?");
-    expect(field?.[2]).toContain('class="input b-job"');
-    expect(field?.[2]).toContain(
+    expect(html).toContain('<label for="b-job">What is it for?</label>');
+    const field = /<textarea([^>]*)>([^<]*)<\/textarea>/.exec(html);
+    expect(field?.[1]).toContain('id="b-job"');
+    expect(field?.[1]).toContain('class="input b-job"');
+    expect(field?.[1]).toContain(
       'placeholder="For example: keeps my reading list and tells me what to read next"',
     );
-    expect(field?.[3]).toBe("");
+    expect(field?.[2]).toBe("");
     expect(create(html)).not.toContain("disabled");
     // What was typed is kept with the name until a bot is made.
     remember("first-bot", {
