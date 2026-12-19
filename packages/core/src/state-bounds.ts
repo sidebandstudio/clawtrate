@@ -989,6 +989,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     to: NAME,
     undone: FLAG,
   }),
+  "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    name: NAME,
+    change: ENUM,
+    undone: FLAG,
+  }),
 });
 const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
 const briefSource = union<BriefSource, "kind">("kind")({
@@ -1456,6 +1464,7 @@ const task = flagged<Task>()({
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
+  startedByBot: ID,
   stillSettingUp: ID,
   filesRev: NUMBER,
 });

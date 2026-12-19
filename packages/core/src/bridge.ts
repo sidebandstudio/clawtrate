@@ -19,8 +19,10 @@ import { utf8Length } from "./encoding.ts";
 import {
   MAX_MEMORY_BYTES,
   type MemoryDocument,
-  type MemoryEntry,
+  type MemoryItems,
   type MemoryList,
+  type TurnContext,
+  type MemoryScope,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
@@ -582,12 +584,23 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  /** On the engine: what the bot gets when its next turn starts in its main task. */
+  | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
   | {
       type: "changeMemoryItem";
       botId: string;
       id: string;
       text: string | null;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: one memory item added to a scope, a task's notes by `taskId`, saved as the person's. */
+  | {
+      type: "addMemoryItem";
+      botId: string;
+      scope: MemoryScope;
+      taskId?: string;
+      text: string;
       stamp: GatewayStamp;
     }
   | { type: "readMemory"; botId: string; path: string }
@@ -1100,6 +1113,12 @@ export type BridgeCommand =
    * on this device.
    */
   | { type: "undoBotName"; botId: string; run: string; from: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a skill the bot made or changed in a turn, its `skill-learned` line's
+   * `changeId`. A new skill is archived; a changed one gets its earlier text back, the replaced
+   * text archived. Refused once the skill changed again.
+   */
+  | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
@@ -1508,8 +1527,10 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listHandedFiles: HandedFileList;
   readTaskFile: FileRead;
   listMemory: MemoryList;
-  listMemoryItems: MemoryEntry[];
+  listMemoryItems: MemoryItems;
+  readTurnContext: TurnContext;
   changeMemoryItem: void;
+  addMemoryItem: void;
   readMemory: MemoryDocument;
   writeMemory: void;
   listWorkspace: WorkspacePage;
@@ -1640,6 +1661,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   allowBotModel: void;
   undoModelAllowed: void;
   undoBotName: void;
+  undoLearnedSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -3399,6 +3421,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "addition"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "undoLearnedSkill":
+      return {
+        type: "undoLearnedSkill",
+        botId: botId(command.botId),
+        changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "undoBotName":
       return {
         type: "undoBotName",
@@ -4163,6 +4192,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "listMemory":
     case "listMemoryItems":
+    case "readTurnContext":
       return { type: command.type, botId: botId(command.botId) };
     case "changeMemoryItem": {
       const { text } = command;
@@ -4172,6 +4202,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "changeMemoryItem",
         botId: botId(command.botId),
         id: id(command.id, "memory id"),
+        text,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "addMemoryItem": {
+      const { scope, text, taskId } = command;
+      if (scope !== "personal" && scope !== "bot" && scope !== "task")
+        throw new Error("invalid memory scope");
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return {
+        type: "addMemoryItem",
+        botId: botId(command.botId),
+        scope,
+        ...(taskId === undefined ? {} : { taskId: id(taskId, "task id") }),
         text,
         stamp: gatewayStampOf(command.stamp),
       };
@@ -5235,7 +5280,10 @@ class ViewerSession implements BridgeSession {
       case "setBotUsesProfile":
       case "setBotRules":
       case "listMemoryItems":
+      case "readTurnContext":
       case "changeMemoryItem":
+      case "addMemoryItem":
+      case "undoLearnedSkill":
         // Only the engine keeps these.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":

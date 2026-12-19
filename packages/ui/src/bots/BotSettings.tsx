@@ -28,6 +28,8 @@ import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
+import { EngineMemory } from "../memory/EngineMemory.tsx";
+import { USES_PROFILE, usesProfileLine } from "../memory/memory-groups.ts";
 import { StartTasksRow } from "./StartTasks.tsx";
 import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
@@ -281,9 +283,11 @@ export function BotSettings({
       </div>
     );
   if (view === "memory") {
+    // The engine lists each item with who saved it; elsewhere, the page reads the files.
+    const Memory = connection.engine ? EngineMemory : BotMemory;
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
-        <BotMemory
+        <Memory
           key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}`}
           botId={bot.id}
           missingFolder={folderWords(bot)}
@@ -297,6 +301,25 @@ export function BotSettings({
       </div>
     );
   }
+
+  // Beside the Memory row, on an engine that keeps the switch: whether the bot gets the profile.
+  const profileSwitch = connection.engine && bot.usesProfile !== undefined && (
+    <ProfileSwitch
+      key={`uses-profile-${bot.id}`}
+      name={name}
+      on={bot.usesProfile}
+      admin={admin}
+      save={async (on) => {
+        await bridge.invoke({
+          type: "setBotUsesProfile",
+          botId: bot.id,
+          on,
+          stamp: await screenStamp(bridge, shownStamp(connection)),
+        });
+        announce(on ? "Profile on" : "Profile off");
+      }}
+    />
+  );
 
   const manage = (
     <ManageGroup
@@ -337,6 +360,7 @@ export function BotSettings({
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
+        {profileSwitch}
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
         {extraGroups}
@@ -558,6 +582,7 @@ export function BotSettings({
         {rulesShown && <RulesRow bot={bot} onOpen={() => go("rules")} />}
         <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
+        {profileSwitch}
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
         {extraGroups}
@@ -780,6 +805,44 @@ export function BotSettings({
         </p>
       )}
     </div>
+  );
+}
+
+/** "Uses your profile": on while the bot's record says the person's profile goes into its turns. */
+function ProfileSwitch({
+  name,
+  on,
+  admin,
+  save,
+}: {
+  name: string;
+  on: boolean;
+  admin: boolean;
+  save: (on: boolean) => Promise<void>;
+}) {
+  // While a press goes, the switch shows what was chosen; then what the record has.
+  const [going, setGoing] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <FastSwitch
+      id="bot-uses-profile"
+      testId="bot-uses-profile"
+      label={USES_PROFILE}
+      on={going ?? on}
+      line={error ?? usesProfileLine(name)}
+      disabled={!admin || going !== null}
+      onSwitch={(next) => {
+        setError(null);
+        setGoing(next);
+        save(next).then(
+          () => setGoing(null),
+          (failure: unknown) => {
+            setGoing(null);
+            setError(failure instanceof Error ? failure.message : String(failure));
+          },
+        );
+      }}
+    />
   );
 }
 

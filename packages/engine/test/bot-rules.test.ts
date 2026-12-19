@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
+import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
 import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -163,6 +164,24 @@ describe("#3548: a bot's rules on the engine", () => {
     await command(peer, "bot.update", { botId, rules: null });
     const cleared = await shownBot(peer, botId, (each) => each.rules === undefined);
     expect(cleared.ruleStatus).toBeUndefined();
+  });
+
+  it("#3559: a bot whose rules keep it out of skills/ is not told to write skills", async () => {
+    const say = [{ type: "say" as const, pieces: ["Noted."] }];
+    const agent = new ScriptedAgent({ turns: [say, say] });
+    const { peer, botId, opened } = await engineWith("claude", agent);
+    const told = async (writeOnly: string[]) => {
+      await command(peer, "bot.update", { botId, rules: { deny: [], writeOnly } });
+      await shownBot(peer, botId, (each) => (each.rules as Frame)?.writeOnly !== undefined);
+      const taskId = made(await command(peer, "task.create", { botId, title: "Plan" }));
+      await command(peer, "message.send", { taskId, text: "Plan my week" });
+      await ended(peer, taskId);
+      return opened.at(-1)?.instructions ?? "";
+    };
+    const held = await told(["habits.md"]);
+    expect(held).toContain(LEARN_TEXT);
+    expect(held).not.toContain(SKILL_TEXT);
+    expect(await told(["skills"])).toContain(SKILL_TEXT);
   });
 
   it("#3548: does not run a bot whose agent's program can't hold its rules, and says why", async () => {

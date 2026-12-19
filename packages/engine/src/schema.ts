@@ -1099,6 +1099,28 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 64,
+    // Each skill a bot made or changed in a turn (`bots/learned.ts`), with the hash its file had
+    // then and, for a changed one, its earlier text, which Undo puts back.
+    sql: `
+      CREATE TABLE skill_changes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        change TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        before_text TEXT,
+        changed_at INTEGER NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX skill_changes_by_task ON skill_changes (task_id);
+    `,
+  },
+  {
+    version: 65,
     // The tools a session of the bot's agent program last said it has, with that agent, as JSON
     // `{ agent, tools }`; null before any said.
     sql: "ALTER TABLE bots ADD COLUMN tools_json TEXT;",

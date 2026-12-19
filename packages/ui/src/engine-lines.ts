@@ -31,6 +31,22 @@ export const freshStartWords = (product: "openclaw" | "hermes", at: number, bot:
 });
 
 /**
+ * A learned skill's row, the same on every screen: what the bot did, what Undo is doing, or what it
+ * did once the record says so.
+ */
+export function skillLineWords(
+  line: Extract<EngineLine, { kind: "skill-learned" }>,
+  working = false,
+): string {
+  const made = line.change === "made";
+  if (line.undone) {
+    return made ? `Archived the skill ${line.name}` : `Put back the earlier skill ${line.name}`;
+  }
+  if (working) return `Undoing the skill ${line.name}…`;
+  return made ? `Learned a skill: ${line.name}` : `Updated the skill ${line.name}`;
+}
+
+/**
  * What a line says; `bot` is the task's bot's name. `working` is a line's own action under way
  * (Undo, on a bot's made line or its own rename). A line with an action gets only its words;
  * its buttons and what became of them are the screen's. Null for a kind this build doesn't know.
@@ -82,6 +98,8 @@ export function engineLineWords(
             ? `Putting back ${line.from}…`
             : `${line.from} renamed itself to ${line.to}.`,
       );
+    case "skill-learned":
+      return plain(skillLineWords(line, working));
     default:
       return null;
   }

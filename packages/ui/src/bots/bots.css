@@ -2685,6 +2685,19 @@ button.b-open > .icon {
   resize: vertical;
 }
 
+/* Preview context: a part's name, and its size at the row's right end. */
+.ctx-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.ctx-head small {
+  flex: none;
+  color: var(--text-muted);
+}
+
 /* Delete bot…: what doesn't come back, said by the button, and the name typed to confirm. */
 .b-delete-confirm {
   display: grid;
