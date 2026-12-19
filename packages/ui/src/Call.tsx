@@ -110,7 +110,7 @@ export function CallProvider({
     return () => window.removeEventListener("pagehide", closed);
   }, [on, session]);
   // What is drawn outside the conversation leaves this task's replies out while the call is on.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on) return;
     onCalling?.(taskKey);
     return () => onCalling?.(null);

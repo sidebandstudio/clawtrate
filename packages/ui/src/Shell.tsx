@@ -1205,10 +1205,13 @@ export function Shell({
     notifyHost?.showing(showingBot);
   }, [notifyHost, showingBot]);
   useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
-  useEffect(() => {
-    notifyHost?.calling?.(calling);
-  }, [notifyHost, calling]);
-  useEffect(() => () => notifyHost?.calling?.(null), [notifyHost]);
+  const onCalling = useCallback(
+    (key: string | null) => {
+      setCalling(key);
+      notifyHost?.calling?.(key);
+    },
+    [notifyHost],
+  );
   const [, setNoticesChosen] = useState(0);
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
@@ -2033,7 +2036,7 @@ export function Shell({
                   <ThreadLinksContext.Provider value={threadLinks}>
                     <WorkLinksContext.Provider value={workLinks}>
                       <Conversation
-                        onCalling={setCalling}
+                        onCalling={onCalling}
                         aboveComposer={aboveComposer && studioNotice}
                         confirmations={confirmations}
                         machine={lastVerified}

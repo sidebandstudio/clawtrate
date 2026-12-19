@@ -523,7 +523,7 @@ test.describe("a call stays quiet", () => {
   test("#3535: its replies don't count as unread in this window, hidden or not, and the host is told not to notify", async ({
     page,
   }) => {
-    await open(page, "&calls=history&callspeech=on&notify=on");
+    await open(page, "&calls=history&callspeech=on&notify=on&engine=on");
     await callOn(page);
     expect(
       await page.evaluate(() => (window as unknown as Host).clawtrateNotifications?.callingTask),
@@ -550,6 +550,19 @@ test.describe("a call stays quiet", () => {
     expect(
       await page.evaluate(() => (window as unknown as Host).clawtrateNotifications?.callingTask),
     ).toBeNull();
+    // New activity after hang-up must reach the badge while the window is still hidden.
+    await page.evaluate((key) => {
+      (window as unknown as Host).clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map((task) =>
+            task.key === key ? { ...task, updatedAt: Date.now() + 1, unread: true } : task,
+          ),
+        },
+      }));
+    }, TASK);
+    await expect.poll(badge).toBe(before! + 1);
   });
 
   test("#3535: a message typed during the call stays an ordinary message, and its reply isn't read aloud", async ({
