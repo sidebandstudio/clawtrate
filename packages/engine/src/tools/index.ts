@@ -54,6 +54,9 @@ export const TOOLS_RULES =
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +
   "a task you started, the task another bot started yours from, or one the person linked, and " +
   "its earlier messages and long replies too; " +
+  "remember saves something to the person's profile (personal), your own memory (bot) or this " +
+  "task's notes (task), and forget removes one: when the person tells you something about " +
+  "themselves that their other bots should know too, such as a new job, remember it as personal; " +
   "schedule_check_in schedules a message to yourself at set times, " +
   "when the person asks you to come back to something later; each run comes to you marked as " +
   "your own check-in, not from the person. publish_brief publishes the person's brief, only in " +

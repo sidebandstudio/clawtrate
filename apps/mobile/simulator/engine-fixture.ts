@@ -688,7 +688,7 @@ class LookedAgent extends ScriptedAgent {
 
   override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
     // The engine names the other bots and their jobs after the bot's own text.
-    const own = input?.instructions.split("The other bots here:")[0] ?? "";
+    const own = input?.instructions.split("Other bots you can ask")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
     if (own.includes(ENGINE_PONDERER)) return this.#ponderer.openSession(input);
@@ -1538,6 +1538,14 @@ export function engineBotSettings(url: string, credential: string, botId: string
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("The engine has no such bot.");
     return { model: bot.model, effort: bot.effort, fast: bot.fast };
+  });
+}
+
+/** Which other bots may not message the bot, as the engine keeps it; undefined for none. */
+export function engineBotClosedTo(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    return client.bot(botId)?.closedTo;
   });
 }
 

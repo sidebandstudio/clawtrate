@@ -1,17 +1,19 @@
 import {
-  addMemoryItem,
-  changeMemoryItem,
   gatewayStamp,
-  memoryItems,
-  memoryItemSource,
   ROOT_MEMORY,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
   type MemoryDocument,
-  type MemoryItem,
   type MemoryList as MemoryNotesList,
 } from "@clawtrate/core";
+import {
+  addMemoryItem,
+  changeMemoryItem,
+  memoryItems,
+  memoryItemSource,
+  type MemoryItem,
+} from "@clawtrate/engine/memory-items";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";

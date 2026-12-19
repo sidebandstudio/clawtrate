@@ -51,6 +51,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
+import { changeItem, listMemory, seeMemory, writtenByPerson } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
 
@@ -243,7 +244,7 @@ export function recheckFolder(record: EngineRecord, botsRoot: string, botId: str
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
 export type BotSettings = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions"
+  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
 >;
 
 /**
@@ -264,6 +265,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
     ...(bot.effort === null ? {} : { effort: bot.effort }),
     fast: bot.fast,
     permissions: bot.permissions === "full" ? "full-access" : "ask",
+    ...(bot.rules === null ? {} : { botRules: bot.rules }),
   };
 }
 
@@ -275,9 +277,12 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
  */
 const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro", "copilot"];
 
-/** A bot resolver; with `current`, the record's settings for a bot now, which a setup is held to. */
+/**
+ * A bot resolver, for a turn of the task `taskId` when given; with `current`, the record's settings
+ * for a bot now, which a setup is held to.
+ */
 export interface BotResolver {
-  (botId: string): Promise<BotSetup | undefined>;
+  (botId: string, taskId?: string): Promise<BotSetup | undefined>;
   current?(botId: string): BotSettings | undefined;
   /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
   missing?(botId: string): string | undefined;
@@ -285,23 +290,31 @@ export interface BotResolver {
 
 /**
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
- * text of its own files; `rules`, the engine's own, go with them. Its settings are
- * `botSettingsOf`'s, which `current` answers again for the runner to hold a setup to.
+ * text of its own files, with its memory: the person's profile in the folder `profile` too, when
+ * this engine keeps one and the bot uses it, and the notes of the task it runs for. `rules`, the
+ * engine's own, go with them. Its settings are `botSettingsOf`'s, which `current` answers again for
+ * the runner to hold a setup to.
  */
 export function createBotResolver(options: {
   record: EngineRecord;
   botsRoot: string;
   rules: string;
+  profile?: string;
 }): BotResolver & Required<Pick<BotResolver, "current" | "missing">> {
-  const { record, botsRoot, rules } = options;
+  const { record, botsRoot, rules, profile } = options;
   const current = (botId: string) => record.view((state) => botSettingsOf(state, botId));
-  const resolve = async (botId: string): Promise<BotSetup | undefined> => {
+  const resolve = async (botId: string, taskId?: string): Promise<BotSetup | undefined> => {
     const settings = current(botId);
     if (settings === undefined) return undefined;
+    const usesProfile = record.view((state) => state.bot(botId)?.usesProfile === true);
     let instructions: string;
     try {
+      // What changed in its memory since the engine last looked is not this turn's.
+      seeMemory({ record, botsRoot, ...(profile !== undefined && { profile }) }, botId, taskId);
       instructions = turnText(botsRoot, botId, {
         agentsMd: !READS_OWN_INSTRUCTIONS.includes(settings.agent),
+        ...(taskId !== undefined && { taskId }),
+        ...(usesProfile && profile !== undefined && { profile }),
       });
     } catch (error) {
       if (error instanceof BotError && error.code === "not-found")
@@ -420,10 +433,14 @@ export function folderFile(
 /** Why `bot.skill` refuses a skill whose file is not in the bot's own folder, or a command. */
 const AGENTS_OWN_SKILL = "that skill is the agent's own; its text stays with the agent";
 
-/** A read never writes in a bot's folder. A file read can change the record of whether it is there. */
+/**
+ * A read never writes in a bot's folder. A file read can change the record of whether it is there,
+ * and a memory read who saved what. `profile`: the person's profile's folder, when kept.
+ */
 export function botReaders(options: {
   record: EngineRecord;
   botsRoot: string;
+  profile?: string;
 }): Record<string, DirectRequest | DirectCall> {
   const { record, botsRoot } = options;
   /**
@@ -484,6 +501,7 @@ export function botReaders(options: {
         return refusalOf(error);
       }
     },
+    "bot.memory": aboutReadyBot(record, (botId) => ({ items: listMemory(options, botId) })),
     "bot.commands": commands,
     // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
     "bot.skill": aboutReadyBot(record, (botId, payload) => {
@@ -566,11 +584,13 @@ export function botReaders(options: {
 
 /**
  * The calls on a ready bot's own files. `bot.file.write` is held to the hash the caller read:
- * when the file changed since, it is refused with `stale` and nothing is written.
+ * when the file changed since, it is refused with `stale` and nothing is written. Its memory
+ * items, and those `bot.memory.item` changes, are the person's.
  */
 export function botCallers(options: {
   record: EngineRecord;
   botsRoot: string;
+  profile?: string;
 }): Record<string, DirectRequest> {
   const { record, botsRoot } = options;
   return {
@@ -584,11 +604,25 @@ export function botCallers(options: {
         throw new BotError("invalid", "the hash is the one the file was read with, or null");
       }
       const name = payloadText(payload, "name");
-      const written = writeBotFile(botsRoot, botId, name, payloadText(payload, "text"), hash);
+      const text = payloadText(payload, "text");
+      const written = writtenByPerson(options, botId, name, text, Date.now(), () =>
+        writeBotFile(botsRoot, botId, name, text, hash),
+      );
       // A bot a bot made can no longer be undone once a client has written to it.
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return { hash: written };
+    }),
+    "bot.memory.item": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const { text } = payload;
+      if (text !== null && typeof text !== "string") {
+        throw new BotError("invalid", "the text is the item's new text, or null to remove it");
+      }
+      changeItem(options, botId, payloadText(payload, "id"), text, Date.now());
+      return {};
     }),
   };
 }

@@ -257,6 +257,8 @@ export const ENGINE_PACKAGE_PATHS = [
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/frames.ts",
+  // The memory page reads items with the engine's parser.
+  "packages/engine/src/memory/items.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
   "packages/engine/pages/build.ts",
   "packages/engine/pages/display.js",
@@ -265,6 +267,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/pages/react.js",
   "packages/agents/package.json",
   "packages/agents/src/text.ts",
+  // The wire frames name a bot's rules with these types.
+  "packages/agents/src/rules.ts",
   // Where your bots live's pictures list machines with the real grouping (found.ts).
   "packages/machines/src/found.ts",
   "packages/machines/src/checks.ts",

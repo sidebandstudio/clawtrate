@@ -139,7 +139,7 @@ const BUSY = "That bot is being changed or removed. Try again in a moment.";
 
 export const MAKE_DECIDERS: Record<string, Decider> = {
   /**
-   * The tool's: a new bot with the maker's agent, model, effort, speed and permissions, on the
+   * The tool's: a new bot with the maker's agent, model, effort, speed, permissions and rules, on the
    * subscription its agent's new bots start on when the person chose one and the maker's
    * otherwise, and the job given, with a line in the maker's task. Only from the maker's main
    * task, in a turn a client's message started, one a turn, within the chain and the ceiling.
@@ -182,7 +182,12 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
       events: [
         {
           ...reserved,
-          payload: { ...reserved.payload, modelSubscription: maker.modelSubscription },
+          // Its rules are the maker's: a bot can't make one that may do more than it may.
+          payload: {
+            ...reserved.payload,
+            modelSubscription: maker.modelSubscription,
+            ...(maker.rules === null ? {} : { rules: maker.rules }),
+          },
         },
         ...others,
       ],

@@ -6,6 +6,7 @@ import type { AskOnceInput, NameTaskInput, OpenSessionInput } from "../adapter.t
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
+import { type BotRules, ruleKind, serverOf } from "../rules.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
 
@@ -99,14 +100,48 @@ export function codexProgramLaunch(
 }
 
 /**
+ * The settings that hold a bot's rules on Codex, each one Codex reads at start, as its tool-less
+ * calls already pass them (`CODEX_NO_TOOLS`, `noExtensions`): `shell` turns off both kinds of its
+ * shell and its code runner; `web`, its web search; `mcp__<server>` turns that server off by name,
+ * when it is one of `listed` (the person's enabled servers, as `codex mcp list` gave them) or the
+ * engine's own. A server not there has nothing to turn off. Nothing else is held on Codex
+ * (`RULES_ENFORCED`): the adapter refuses a session given more.
+ */
+export function codexRuleArgs(
+  rules: BotRules | undefined,
+  listed: readonly string[],
+  engineServer: boolean,
+): string[] {
+  if (rules === undefined) return [];
+  const settings = rules.deny.flatMap((pattern) => {
+    const kind = ruleKind(pattern);
+    if (kind === "shell")
+      return ["features.shell_tool=false", "features.unified_exec=false", "features.js_repl=false"];
+    if (kind === "web")
+      return [
+        'web_search="disabled"',
+        "tools.web_search=false",
+        "features.web_search_request=false",
+      ];
+    if (kind !== "server") return [];
+    // A pattern's server name holds no `.` or `=`, so it can be a flag's key.
+    const { server } = serverOf(pattern);
+    const known = listed.includes(server) || (engineServer && server === "clawtrate");
+    return known ? [`mcp_servers.${server}.enabled=false`] : [];
+  });
+  return settings.flatMap((setting) => ["-c", setting]);
+}
+
+/**
  * `codex app-server` from the person's PATH (or `codexPath`), in the session's folder, with the
  * session's environment. Codex's home is set only when the session names one; otherwise it runs
- * on the person's own settings.
+ * on the person's own settings. With rules, `listed` is the person's enabled tool servers.
  */
 export function codexLaunch(
   input: OpenSessionInput,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
+  listed: readonly string[] = [],
 ): CodexLaunch {
   const args = ["app-server"];
   const env = codexEnv(input.env, input.home);
@@ -129,6 +164,8 @@ export function codexLaunch(
     // adapter can tell the engine's own tools and say what each call wants to do.
     if (input.permissionMode === "ask") args.push("-c", "features.tool_call_mcp_elicitation=true");
   }
+  // After the engine's server, so a rule can turn it off too.
+  args.push(...codexRuleArgs(input.rules, listed, input.toolServer !== undefined));
   const command = codexPath ?? "codex";
   if (host.platform !== "win32") return { command, args, cwd: input.cwd, env };
   return {

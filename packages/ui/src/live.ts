@@ -141,6 +141,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["read_task", ["read a task", "Reading a task", "Read a task"]],
   ["schedule_check_in", ["schedule a routine", "Scheduling a routine", "Scheduled a routine"]],
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
+  ["remember", ["remember something", "Remembering", "Remembered"]],
+  ["forget", ["forget something", "Forgetting", "Forgot"]],
   ["computer", ["use the computer", "Using the computer", "Used the computer"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
@@ -179,6 +181,8 @@ const TITLED: Record<string, [running: string, done: string]> = {
   schedule_check_in: ["Scheduling", "Scheduled"],
   make_bot: ["Creating", "Created"],
   read_task: ["Reading task", "Read task"],
+  remember: ["Remembering", "Remembered"],
+  forget: ["Forgetting", "Forgot"],
 };
 
 /** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
@@ -248,6 +252,8 @@ const TOOL_NOUNS: Record<string, string> = {
   read_task: "A task",
   schedule_check_in: "A routine",
   make_bot: "A new bot",
+  remember: "A memory",
+  forget: "A memory",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
