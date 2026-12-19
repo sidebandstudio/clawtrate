@@ -56,20 +56,61 @@ export function stepped(
   return null;
 }
 
-type Keys = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
+/** The platform of the keyboard, independent of the machine running the bot. */
+export const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
+
+type Keys = Pick<
+  KeyboardEvent,
+  | "key"
+  | "metaKey"
+  | "ctrlKey"
+  | "shiftKey"
+  | "altKey"
+  | "defaultPrevented"
+  | "isComposing"
+  | "keyCode"
+  | "getModifierState"
+>;
+
+/** A control or an input method can already have the key, even before composition starts. */
+export function shortcutAvailable(event: Keys): boolean {
+  return (
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.getModifierState("AltGraph")
+  );
+}
 
 /**
  * The keys: ⌘[ and ⌘] on a Mac, Alt+Left and Alt+Right elsewhere; none while focus is in a text
  * field that holds text the keys could move in (`textHeld`). Back is -1, forward 1, else 0.
  */
 export function historyKeyStep(event: Keys, mac: boolean, textHeld: boolean): -1 | 0 | 1 {
-  if (textHeld || event.shiftKey) return 0;
+  if (textHeld || event.shiftKey || !shortcutAvailable(event)) return 0;
   if (mac) {
     if (!event.metaKey || event.ctrlKey || event.altKey) return 0;
     return event.key === "[" ? -1 : event.key === "]" ? 1 : 0;
   }
   if (!event.altKey || event.ctrlKey || event.metaKey) return 0;
   return event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+}
+
+/** Tab strips leave modified arrows to navigation shortcuts. */
+export function plainTabKey(event: Keys): boolean {
+  return (
+    !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && shortcutAvailable(event)
+  );
+}
+
+/** Files and links also accept Ctrl+[ locally. It never steps through conversation history. */
+export function localBackKey(event: Keys, mac: boolean, textHeld: boolean): boolean {
+  if (event.ctrlKey && event.key === "[") {
+    return (
+      !event.altKey && !event.metaKey && !event.shiftKey && !textHeld && shortcutAvailable(event)
+    );
+  }
+  return historyKeyStep(event, mac, textHeld) === -1;
 }
 
 /** Whether focus is in a text field that holds text. */

@@ -26,6 +26,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { plainTabKey } from "../history.ts";
 import { flushSync } from "react-dom";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -1026,6 +1027,7 @@ export function ArtifactView({
               data-view={each}
               onClick={() => onView(each)}
               onKeyDown={(event) => {
+                if (!plainTabKey(event.nativeEvent)) return;
                 if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
                 event.preventDefault();
                 const next = each === "preview" ? "source" : "preview";

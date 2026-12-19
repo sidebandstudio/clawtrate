@@ -14,14 +14,17 @@ import {
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { clockTime } from "../format.ts";
+import { shortcutAvailable } from "../history.ts";
 import {
   BackIcon,
   FileIcon,
@@ -190,6 +193,7 @@ export function FilesTab({
   onShowInChat,
   onShowArtifact = () => {},
   onPathChange,
+  backRef,
   wide = false,
   onWide = () => {},
   creature = null,
@@ -215,6 +219,8 @@ export function FilesTab({
   onShowArtifact?: ((rowId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
   onPathChange: (path: string | null) => void;
+  /** Back also works when the pane's tabs or Close button have focus. */
+  backRef: RefObject<(() => void) | null>;
   /** The pane has the whole window (a handed-over file's view asks for it). */
   wide?: boolean | undefined;
   onWide?: ((wide: boolean, asked?: boolean) => void) | undefined;
@@ -484,12 +490,15 @@ export function FilesTab({
     };
   }, [level]);
 
-  // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
+  useImperativeHandle(stack.length > 1 ? backRef : null, () => back, [back]);
+  // The reader and the folder's filter get Escape first.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "[") {
-      event.preventDefault();
-      back();
-    } else if (event.key === "Escape" && !drawer && stack.length > 1) {
+    if (
+      event.key === "Escape" &&
+      !drawer &&
+      stack.length > 1 &&
+      shortcutAvailable(event.nativeEvent)
+    ) {
       event.preventDefault();
       back();
     }
@@ -1447,7 +1456,7 @@ function FolderLevel({
                 value={filter}
                 onChange={(event) => setFilter(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape" && filter) {
+                  if (event.key === "Escape" && filter && shortcutAvailable(event.nativeEvent)) {
                     event.preventDefault();
                     event.stopPropagation();
                     setFilter("");

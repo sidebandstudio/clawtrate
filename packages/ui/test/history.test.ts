@@ -5,6 +5,7 @@ import {
   emptyVisits,
   HISTORY_LIMIT,
   historyKeyStep,
+  localBackKey,
   onGateway,
   stepped,
   SWIPE_GAP_MS,
@@ -87,6 +88,10 @@ describe("the keys", () => {
     ctrlKey: false,
     shiftKey: false,
     altKey: false,
+    defaultPrevented: false,
+    isComposing: false,
+    keyCode: 0,
+    getModifierState: () => false,
     ...over,
   });
 
@@ -99,6 +104,38 @@ describe("the keys", () => {
     expect(historyKeyStep(key({ ctrlKey: true, key: "[" }), false, false)).toBe(0);
     expect(historyKeyStep(key({ metaKey: true, shiftKey: true, key: "[" }), true, false)).toBe(0);
     expect(historyKeyStep(key({ key: "[" }), true, false)).toBe(0);
+  });
+
+  it("#312: local Back uses Alt+Left off Mac, ⌘[ on Mac and keeps Ctrl+[ for files and links", () => {
+    const left = key({ altKey: true, key: "ArrowLeft" });
+    const bracket = key({ metaKey: true, key: "[" });
+    const ctrl = key({ ctrlKey: true, key: "[" });
+    expect(localBackKey(left, false, false)).toBe(true);
+    expect(localBackKey(left, true, false)).toBe(false);
+    expect(localBackKey(bracket, true, false)).toBe(true);
+    expect(localBackKey(bracket, false, false)).toBe(false);
+    expect(localBackKey(ctrl, false, false)).toBe(true);
+    expect(localBackKey({ ...ctrl, altKey: true }, false, false)).toBe(false);
+    expect(localBackKey({ ...left, ctrlKey: true }, false, false)).toBe(false);
+    expect(localBackKey({ ...left, shiftKey: true }, false, false)).toBe(false);
+    expect(localBackKey({ ...left, key: "ArrowRight" }, false, false)).toBe(false);
+    expect(localBackKey(left, false, true)).toBe(false);
+    expect(localBackKey(ctrl, false, true)).toBe(false);
+  });
+
+  it("#312: history leaves composition, AltGraph and a key already used by a control alone", () => {
+    for (const input of [
+      { isComposing: true },
+      { keyCode: 229 },
+      { getModifierState: (name: string) => name === "AltGraph" },
+      { defaultPrevented: true },
+    ]) {
+      expect(historyKeyStep(key({ altKey: true, key: "ArrowLeft", ...input }), false, false)).toBe(
+        0,
+      );
+      expect(historyKeyStep(key({ metaKey: true, key: "]", ...input }), true, false)).toBe(0);
+      expect(localBackKey(key({ ctrlKey: true, key: "[", ...input }), false, false)).toBe(false);
+    }
   });
 
   it("F-625: do nothing while a text field with text has focus", () => {

@@ -1,6 +1,7 @@
 // The reader (work-pane.md, sections 6 to 9): a file's name, its facts, its
 // views, and every state the gateway's limits produce, each with its reason.
 
+import { plainTabKey } from "../history.ts";
 import { backOf, useFocusAfterLoss } from "./open-focus.ts";
 import { useReading } from "./reading.ts";
 import {
@@ -492,6 +493,7 @@ export function Reader({
               tabIndex={current === each ? 0 : -1}
               onClick={() => setView(each)}
               onKeyDown={(event) => {
+                if (!plainTabKey(event.nativeEvent)) return;
                 const at = views.indexOf(each);
                 const next =
                   event.key === "ArrowRight"

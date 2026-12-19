@@ -4,6 +4,7 @@
 // scrolls sideways with no scroll bar, a 16 px fade at each edge that is
 // actually clipped, and the chosen tab kept in view.
 
+import { plainTabKey } from "../history.ts";
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
 export type TabSpec<T extends string> = {
@@ -89,6 +90,7 @@ export function TabBar<T extends string>({
 
   // One tab stop; Left and Right move and select, wrapping; Home and End go to the ends.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!plainTabKey(event.nativeEvent)) return;
     const index = tabs.findIndex((tab) => tab.id === selected);
     let next: number | null = null;
     if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
