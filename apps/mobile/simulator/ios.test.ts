@@ -8235,8 +8235,11 @@ describe("the iOS app", () => {
         ),
         tap({ id: "profile-rules" }),
         // Codex holds a tool server's rule and the shell's only while the bot may change any file.
-        waitFor({ ...mail, text: "No mail, .*Bypassable, Codex can't limit .*" }, 30_000),
-        see({ id: "profile-rule-shell", text: "No shell, Can't run commands\\., Bypassable, .*" }),
+        waitFor({ ...mail, text: "No mail, Can't use any of mail's tools\\., Bypassable" }, 30_000),
+        see({ id: "profile-rule-shell", text: "No shell, Can't run commands\\., Bypassable" }),
+        // Why sits behind the row's "i".
+        tap(mail),
+        waitFor({ ...mail, text: "No mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
         // What its agent reported, to add.
         scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
         still,

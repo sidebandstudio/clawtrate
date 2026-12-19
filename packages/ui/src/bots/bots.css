@@ -3276,7 +3276,7 @@ pre.instructions-text {
   gap: var(--space-2);
 }
 
-/* A bot's rules: each one's status and Remove at the row's right end, its lines under its name. */
+/* A bot's rules: each one's lines and status under its name, its why below, Remove at the right. */
 .b-rules,
 .b-rule-files {
   list-style: none;
@@ -3297,19 +3297,23 @@ pre.instructions-text {
   border-top: 1px solid var(--border);
 }
 
-.b-rules small[data-tone="warn"] {
-  color: var(--warn);
+.b-rules > li {
+  flex-wrap: wrap;
 }
 
-.b-rules small[data-tone="bad"] {
-  color: var(--danger);
+.b-rules > li > .b-row-main {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
-.b-rule-end {
+.b-rules > li > .info-tip-card {
+  flex-basis: 100%;
+}
+
+.b-rule-status {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
 .b-rule-pick {

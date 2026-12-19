@@ -6,6 +6,7 @@ import type { Bot, BotRulesChange, WorkspaceEntry, WorkspacePage } from "@clawtr
 import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { StateDot } from "./parts.tsx";
 import {
   ONLY_FILES_LABEL,
@@ -125,22 +126,25 @@ export function BotRules({
               <span className="b-row-main">
                 <span>{row.title}</span>
                 <small>{row.detail}</small>
-                {row.hint && <small data-tone={row.tone}>{row.hint}</small>}
+                <span className="b-rule-status">
+                  <StateDot tone={TONES[row.tone]} word={row.statusWord} />
+                  {row.hint && (
+                    <InfoTip id={`rule-why-${row.key}`} about={`${row.title}: ${row.statusWord}`} />
+                  )}
+                </span>
               </span>
-              <span className="b-rule-end">
-                <StateDot tone={TONES[row.tone]} word={row.statusWord} />
-                <button
-                  type="button"
-                  className="button"
-                  data-variant="quiet"
-                  data-size="sm"
-                  aria-label={`Remove ${row.title}`}
-                  disabled={off}
-                  onClick={() => write(row.without, "Rule removed")}
-                >
-                  Remove
-                </button>
-              </span>
+              <button
+                type="button"
+                className="button"
+                data-variant="quiet"
+                data-size="sm"
+                aria-label={`Remove ${row.title}`}
+                disabled={off}
+                onClick={() => write(row.without, "Rule removed")}
+              >
+                Remove
+              </button>
+              {row.hint && <InfoCard id={`rule-why-${row.key}`}>{row.hint}</InfoCard>}
             </li>
           ))}
         </ul>

@@ -93,11 +93,14 @@
     - paragraph: Instructions only ask. Rules are enforced.
     - list "Otto's rules":
       - listitem:
-        - text: "No mail: send Can't use mail's send. Otto won't run while this rule is set. Not enforced on Codex"
+        - text: "No mail: send Can't use mail's send. Not enforced on Codex"
+        - 'button "About No mail: send: Not enforced on Codex"'
         - 'button "Remove No mail: send"': Remove
       - listitem:
-        - text: No shell Can't run commands. Codex can't limit which files Otto changes, so this can be got around. Bypassable
+        - text: No shell Can't run commands. Bypassable
+        - 'button "About No shell: Bypassable" [expanded]'
         - button "Remove No shell": Remove
+        - note: Codex can't limit which files Otto changes, so this can be got around.
     - heading "Add a rule" [level=4]
     - combobox "Rule to add":
       - option "Choose…" [selected]

@@ -204,7 +204,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(row).toContainText("4 rules, enforced");
         const tab = await openRules(page);
         const rules = tab.getByTestId("bot-rules");
-        await expect(rules.locator("li > .b-row-main > span")).toHaveText([
+        await expect(rules.locator("li > .b-row-main > span:first-child")).toHaveText([
           "No mail: send",
           "No course: submit assignment",
           "No shell",
@@ -235,7 +235,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A bot's rules at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("#3548: on Codex a rule it can't hold says so, and a bypassable one how to make it hold", async ({
+    test("#3548: on Codex a rule it can't hold says so, and a bypassable one's \"i\" says how to make it hold", async ({
       page,
     }) => {
       await withRules(page, "dark", "codex", ON_CODEX, ["mcp__mail"]);
@@ -245,10 +245,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Not enforced on Codex",
         "Bypassable",
       ]);
-      await expect(rules).toContainText("Otto won't run while this rule is set.");
-      await expect(rules).toContainText(
-        "Codex can't limit which files Otto changes, so this can be got around.",
-      );
+      // Why is behind each one's "i", not always on screen.
+      const why = rules.getByRole("note", { includeHidden: true });
+      await expect(why).toHaveCount(2);
+      for (const each of await why.all()) await expect(each).toBeHidden();
+      await rules.getByRole("button", { name: "About No shell: Bypassable" }).click();
+      await expect(rules.getByText("Otto won't run while this rule is set.")).toBeHidden();
+      await expect(
+        rules.getByText("Codex can't limit which files Otto changes, so this can be got around."),
+      ).toBeVisible();
       await picture(page, `bot-rules-codex-dark-${size.name}.png`);
     });
 
@@ -292,9 +297,9 @@ test.describe("Changing a bot's rules", () => {
       .poll(sent)
       .toEqual([expect.objectContaining({ rules: { deny: ["mcp__mail__send"] } })]);
     // The new rule can be got around until the files are limited and the shell is off.
-    await expect(tab.getByTestId("bot-rules")).toContainText(
-      "Holds once Otto has Only these files and No shell.",
-    );
+    await expect(
+      tab.getByTestId("bot-rules").getByRole("note", { includeHidden: true }),
+    ).toHaveText("Holds once Otto has Only these files and No shell.");
     await tab.getByRole("checkbox", { name: "habits.md" }).check();
     await tab.getByRole("button", { name: "Use Only these files" }).click();
     await expect

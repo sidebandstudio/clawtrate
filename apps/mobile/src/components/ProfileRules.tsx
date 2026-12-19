@@ -15,14 +15,19 @@ import {
   VStack,
 } from "@expo/ui/swift-ui";
 import {
-  accessibilityElement,
+  accessibilityHidden,
+  accessibilityHint,
   accessibilityLabel,
   background,
+  buttonStyle,
+  contentShape,
   disabled,
   font,
   foregroundStyle,
+  frame,
   listRowBackground,
   scrollContentBackground,
+  shapes,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useState } from "react";
@@ -89,6 +94,7 @@ export function ProfileRules({
   const { c, scheme } = useTheme();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
+  const [whyShown, setWhyShown] = useState<string | null>(null);
   // shortcut: the folder's first page at its top level only; a deeper path waits for a tree picker.
   const [entries, setEntries] = useState<readonly WorkspaceEntry[]>([]);
   const [picked, setPicked] = useState<readonly string[] | null>(null);
@@ -137,16 +143,16 @@ export function ProfileRules({
               {`No rules. ${name} works as it always has.`}
             </Words>
           ) : (
-            rows.map((row) => (
-              <SwipeActions key={row.key} modifiers={[surface]}>
+            rows.map((row) => {
+              const spoken = [row.title, row.detail, row.statusWord].join(", ");
+              const why = whyShown === row.key ? row.hint : null;
+              const lines = (
                 <HStack
                   spacing={12}
-                  testID={`profile-rule-${row.key}`}
+                  {...(row.hint === null ? { testID: `profile-rule-${row.key}` } : {})}
                   modifiers={[
-                    accessibilityElement("ignore"),
-                    accessibilityLabel(
-                      [row.title, row.detail, row.statusWord, row.hint].filter(Boolean).join(", "),
-                    ),
+                    frame({ maxWidth: Infinity, alignment: "leading" }),
+                    contentShape(shapes.rectangle()),
                   ]}
                 >
                   <VStack alignment="leading" spacing={2}>
@@ -154,34 +160,54 @@ export function ProfileRules({
                     <Words color="text-muted" sub>
                       {row.detail}
                     </Words>
-                    {row.hint !== null && (
+                    {why !== null && (
                       <Words color={hintColor(row.tone)} sub>
-                        {row.hint}
+                        {why}
                       </Words>
                     )}
                   </VStack>
                   <Spacer />
-                  <HStack spacing={6}>
-                    <UIImage
-                      systemName="circle.fill"
-                      size={8}
-                      color={dotColor(c, DOTS[row.tone])}
-                    />
-                    <Words color="text-muted" sub>
-                      {row.statusWord}
-                    </Words>
-                  </HStack>
-                </HStack>
-                <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
-                  <UIButton
-                    label="Remove"
-                    systemImage="trash"
-                    role="destructive"
-                    onPress={() => write(row.without, "Rule removed")}
+                  <UIImage
+                    systemName="circle.fill"
+                    size={8}
+                    color={dotColor(c, DOTS[row.tone])}
+                    modifiers={[accessibilityHidden()]}
                   />
-                </SwipeActions.Actions>
-              </SwipeActions>
-            ))
+                  <Words color="text-muted" sub>
+                    {row.statusWord}
+                  </Words>
+                  {row.hint !== null && <UIImage systemName="info.circle" color={c.accent} />}
+                </HStack>
+              );
+              return (
+                <SwipeActions key={row.key} modifiers={[surface]}>
+                  {/* A swipe row splits its content's label up; a button's stays whole. */}
+                  {row.hint === null ? (
+                    lines
+                  ) : (
+                    <UIButton
+                      testID={`profile-rule-${row.key}`}
+                      onPress={() => setWhyShown(why !== null ? null : row.key)}
+                      modifiers={[
+                        buttonStyle("plain"),
+                        accessibilityLabel(why !== null ? `${spoken}, ${why}` : spoken),
+                        accessibilityHint(why !== null ? "Hides why" : "Shows why"),
+                      ]}
+                    >
+                      {lines}
+                    </UIButton>
+                  )}
+                  <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
+                    <UIButton
+                      label="Remove"
+                      systemImage="trash"
+                      role="destructive"
+                      onPress={() => write(row.without, "Rule removed")}
+                    />
+                  </SwipeActions.Actions>
+                </SwipeActions>
+              );
+            })
           )}
         </Section>
         <Section
