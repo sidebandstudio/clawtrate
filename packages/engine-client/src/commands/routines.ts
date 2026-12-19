@@ -635,16 +635,19 @@ export const ROUTINE_COMMANDS = {
     return readBack(client, made);
   },
   // A brief routine: a routine whose runs write the person a brief, with what it reads and where
-  // it goes. Its runs never go anywhere but its task.
+  // it goes. Its runs never go anywhere but its task: the chat it names, only to an engine that
+  // takes one (`briefRoutines`); any other would ignore it, so it is left out.
   async createBriefRoutine(command, { client }) {
     briefing(client);
     const held = notSent(client, command.stamp, "canAdmin");
     if (held !== null) return held;
     let made: string;
     try {
-      const { botId, reads, deliver, ...input } = command.input;
+      const { botId, reads, deliver, taskId, ...input } = command.input;
       const fields = checkInFields({ ...input, delivery: "none" }, EVERY_FIELD);
-      const brief = { purpose: "brief", reads, deliver };
+      const chat =
+        taskId !== undefined && client.state.connection.briefRoutines === true ? { taskId } : {};
+      const brief = { purpose: "brief", reads, deliver, ...chat };
       const committed = await client.command("checkin.create", { botId, ...fields, ...brief });
       made = committed.made[0]!;
     } catch (error) {

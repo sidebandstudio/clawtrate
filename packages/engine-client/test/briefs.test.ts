@@ -391,3 +391,105 @@ describe("#3365: an engine whose welcome doesn't say it keeps briefs", () => {
     expect(me.client.state.routines.routines).toEqual([]);
   });
 });
+
+describe("#3558: a brief routine that names its chat", () => {
+  /** As an engine with both brief pieces says it in its welcome. */
+  const newer = (frame: Record<string, unknown>) => {
+    if (frame.t === "welcome") frame.briefRoutines = true;
+  };
+
+  /** The person's own chat with Wren, which the brief routine names. */
+  async function wrensChat(me: Peer, wren: string) {
+    const { key } = await me.apply({ type: "newTask", botId: wren, label: "Morning" });
+    return key;
+  }
+
+  it("#3558: sends its taskId on checkin.create to an engine whose welcome says briefRoutines", async () => {
+    const { me, wren } = await setUp({ reshape: newer });
+    expect(me.client.state.connection.briefRoutines).toBe(true);
+    const chat = await wrensChat(me, wren);
+    const before = routineWrites(me).length;
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: { ...briefRoutine(wren), taskId: chat },
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error(`not saved: ${JSON.stringify(made)}`);
+    expect(routineWrites(me).slice(before)).toEqual([
+      {
+        kind: "checkin.create",
+        payload: expect.objectContaining({ botId: wren, purpose: "brief", taskId: chat }),
+      },
+    ]);
+    // The engine keeps it: its runs go to that chat.
+    expect(made.routine.sharedSessionKey).toBe(chat);
+  });
+
+  it("#3558: leaves the taskId out for an engine whose welcome doesn't say briefRoutines, which would ignore it", async () => {
+    const { me, wren } = await setUp();
+    expect(me.client.state.connection.briefs).toBe(true);
+    expect(me.client.state.connection.briefRoutines).toBe(false);
+    const chat = await wrensChat(me, wren);
+    const before = routineWrites(me).length;
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: { ...briefRoutine(wren), taskId: chat },
+      stamp: stamp(me.client),
+    });
+    expect(made.status).toBe("saved");
+    const sent = routineWrites(me).slice(before);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.kind).toBe("checkin.create");
+    expect(sent[0]!.payload).not.toHaveProperty("taskId");
+    // So its first run makes a task of its own.
+    expect(made.status === "saved" && made.routine.sharedSessionKey).toBeFalsy();
+  });
+
+  it("#3558: never sends a taskId with an edit or any other routine write, even on an engine that takes one", async () => {
+    const { me, wren } = await setUp({ reshape: newer });
+    const chat = await wrensChat(me, wren);
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: briefRoutine(wren),
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error(`not saved: ${JSON.stringify(made)}`);
+    const before = routineWrites(me).length;
+    // An edit that somehow carries one sends only the fields an edit has.
+    await me.apply({
+      type: "updateBriefRoutine",
+      id: made.routine.id,
+      edit: { deliver: { chat: true, phone: false }, taskId: chat } as never,
+      stamp: stamp(me.client),
+    });
+    const { routine } = made;
+    const original = {
+      name: routine.name,
+      text: routine.text,
+      schedule: routine.schedule,
+      target: routine.target,
+      delivery: routine.delivery,
+    };
+    await me.apply({
+      type: "updateRoutine",
+      id: routine.id,
+      original,
+      edit: { ...original, name: "Weekday brief" },
+      expected: { ...original, updatedAt: routine.updatedAt },
+      stamp: stamp(me.client),
+    });
+    await me.apply({
+      type: "createRoutine",
+      input: { ...original, botId: wren, name: "Plain one", taskId: chat } as never,
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    const sent = routineWrites(me).slice(before);
+    expect(sent.map((each) => each.kind)).toEqual([
+      "checkin.update",
+      "checkin.update",
+      "checkin.create",
+    ]);
+    for (const each of sent) expect(each.payload).not.toHaveProperty("taskId");
+  });
+});
