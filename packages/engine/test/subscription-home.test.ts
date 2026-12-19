@@ -135,7 +135,7 @@ describe("a subscription added with no folder", () => {
     );
     const e = engine();
     const elsewhere = realpathSync(tempDir("elsewhere-"));
-    symlinkSync(elsewhere, join(e.engineHome, SUBSCRIPTIONS_FOLDER));
+    symlinkSync(elsewhere, join(e.engineHome, SUBSCRIPTIONS_FOLDER), "junction");
     expect(refusal(commit(e.record, "subscription.add", { agent: "codex", name: "Work" }))).toBe(
       "Its folder couldn't be made.",
     );
@@ -210,13 +210,17 @@ describe("removing a subscription whose folder the engine made", () => {
   it("keeps it whole when a link is in it, and never touches what the link leads to", async () => {
     const e = engine();
     const { id, home } = e.add();
-    const outside = join(realpathSync(tempDir("outside-")), "target.txt");
+    const folder = realpathSync(tempDir("outside-"));
+    const outside = join(folder, "target.txt");
     writeFileSync(outside, "untouched");
-    symlinkSync(outside, join(home, "shortcut"));
+    const shortcut = join(home, "shortcut");
+    if (process.platform === "win32") symlinkSync(folder, shortcut, "junction");
+    else symlinkSync(outside, shortcut);
     await e.remove(id);
     expect(e.removal(id)).toMatchObject({ outcome: "kept" });
     expect(readFileSync(outside, "utf8")).toBe("untouched");
-    expect(readFileSync(join(home, "shortcut"), "utf8")).toBe("untouched");
+    const throughLink = process.platform === "win32" ? join(shortcut, "target.txt") : shortcut;
+    expect(readFileSync(throughLink, "utf8")).toBe("untouched");
   });
 
   it("keeps what was put at its path in its place: another folder, or a link to one", async () => {
@@ -226,7 +230,7 @@ describe("removing a subscription whose folder the engine made", () => {
       const aside = join(e.engineHome, "aside");
       renameSync(home, aside);
       if (how === "replaced") mkdirSync(home);
-      else symlinkSync(aside, home);
+      else symlinkSync(aside, home, "junction");
       await e.remove(id);
       expect(e.removal(id), how).toMatchObject({ outcome: "kept", reason: "not-the-folder" });
       expect(existsSync(home), how).toBe(true);
@@ -266,7 +270,7 @@ describe("removing a subscription whose folder the engine made", () => {
     const parent = join(e.engineHome, SUBSCRIPTIONS_FOLDER);
     const moved = join(e.engineHome, "moved");
     renameSync(parent, moved);
-    symlinkSync(moved, parent);
+    symlinkSync(moved, parent, "junction");
     await e.remove(id);
     expect(e.removal(id)).toMatchObject({ outcome: "kept" });
     expect(existsSync(join(moved, id))).toBe(true);
@@ -360,7 +364,7 @@ describe("which folder this is: its inode and its birth time", () => {
     }
   });
 
-  it("knows birth times are a folder's own on a Mac, and on Linux once /proc shows one apart from its change time", () => {
+  it("knows when the system gives a folder's own birth time on macOS and Linux", () => {
     const proc = (birthtimeNs: bigint, ctimeNs: bigint) => () => ({ birthtimeNs, ctimeNs });
     const unread = () => {
       throw new Error("ENOENT");
@@ -372,9 +376,16 @@ describe("which folder this is: its inode and its birth time", () => {
     // The change time in its place, as where statx can't be used: nothing is proven.
     expect(birthTimesOwn("linux", proc(5n, 5n))).toBe(false);
     expect(birthTimesOwn("linux", unread)).toBe(false);
-    for (const platform of ["win32", "freebsd"] as const) {
-      expect(birthTimesOwn(platform, proc(0n, 5n)), platform).toBe(false);
-    }
+    expect(birthTimesOwn("freebsd", proc(0n, 5n))).toBe(false);
+  });
+
+  it("#2985: Windows keeps the creation time even when it equals the change time", () => {
+    const own = birthTimesOwn("win32", () => {
+      throw new Error("Windows has no /proc");
+    });
+    expect(identityOf(read(5n, 10n, 10n), own)).toBe("5:10");
+    expect(identityOf(read(5n, 10n, 12n), own)).toBe("5:10");
+    expect(identityOf(read(5n, 0n, 0n), own)).toBe("5:0");
   });
 
   it("is the same folder only on the same inode and a birth time known and the same", () => {
@@ -486,17 +497,14 @@ describe("confirming the same folder again", () => {
     });
   }
 
-  // Real folders on Linux, read as the engine reads them there, where a new folder's birth time is
-  // often its change time until something is written in it.
+  // On Linux and Windows a new folder's birth time can equal its change time until the first write.
   for (const [what, folder] of folders) {
-    it.runIf(process.platform === "linux")(
-      `on Linux, keeps the identity and models of ${what} after files are written in it, a restart included`,
+    it.runIf(process.platform === "linux" || process.platform === "win32")(
+      `#2985: keeps the identity and models of ${what} after writes and a restart on ${process.platform}`,
       () => {
-        expect(birthTimesOwn()).toBe(true);
         const c = confirming("system");
         const { id, home } = c.add(folder());
         const before = c.kept(id);
-        expect(before.identity).toBe(real(home));
         writeFileSync(join(home, "auth.json"), "sample");
         expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
         expect(c.kept(id)).toEqual(before);
@@ -504,7 +512,9 @@ describe("confirming the same folder again", () => {
         mkdirSync(join(home, "sessions"));
         expect(c.confirm(id)).toEqual(["subscription.home.confirmed"]);
         expect(c.kept(id)).toEqual(before);
+        expect(before.identity).toBe(real(home));
         expect(before.models).toContain("alpha-model");
+        expect(birthTimesOwn()).toBe(true);
       },
     );
   }

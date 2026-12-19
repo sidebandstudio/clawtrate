@@ -130,7 +130,8 @@ function lstatOrCode(path: string): BigIntStats | string {
 
 /**
  * Whether a birth time this system gives is the folder's own even where it equals the change time.
- * A Mac always gives the folder's own. On Linux, Node reads it with `statx`, which gives the
+ * A Mac gives the folder's own. On Windows, Node reads CreationTime separately from ChangeTime
+ * and never substitutes one for the other. On Linux, Node reads it with `statx`, which gives the
  * folder's own or 0 where the file system keeps none; only where `statx` can't be used does it
  * give the change time in its place, and then for every read. So one read whose birth time is not
  * its change time proves it: `/proc`, which keeps no birth time, read without following a link
@@ -141,7 +142,7 @@ export function birthTimesOwn(
   look: () => Pick<BigIntStats, "birthtimeNs" | "ctimeNs"> = () =>
     lstatSync("/proc", { bigint: true }),
 ): boolean {
-  if (platform === "darwin") return true;
+  if (platform === "darwin" || platform === "win32") return true;
   if (platform !== "linux") return false;
   try {
     const found = look();
