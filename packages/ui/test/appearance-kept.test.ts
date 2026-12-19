@@ -1797,6 +1797,35 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toMatchObject({ sceneAlive: "", sceneEffect: "snow" });
   });
 
+  for (const [id, own] of [
+    ["ocean", { sceneEffect: "snow", sceneAura: "none" }],
+    ["clawtrate", { sceneEffect: "none", sceneAura: "glints" }],
+  ] as const)
+    it(`#3501: stops ${id}'s own while Adjust tries None alone, frames nothing, and saves no layout`, () => {
+      const here = device();
+      const { store, dataset } = here.window();
+      store.chooseExtended(true);
+      store.chooseTheme(id);
+      store.chooseMode("dark");
+      const revision = store.themeRevision();
+      // Its own stops at once, with nothing of a layout marked.
+      store.previewLook(DEFAULT_LOOK, revision, undefined, true);
+      expect(marks(dataset)).toEqual(none);
+      // Chosen back, or Cancel: it moves again.
+      store.previewLook(DEFAULT_LOOK, revision);
+      expect(marks(dataset)).toEqual({ ...none, sceneAlive: "", sceneMotion: "slow", ...own });
+      store.previewLook(DEFAULT_LOOK, revision, undefined, true);
+      store.previewLook(null);
+      expect(marks(dataset)).toEqual({ ...none, sceneAlive: "", sceneMotion: "slow", ...own });
+      // Saved: a plain copy, its record what a copy's was before, and still.
+      store.previewLook(DEFAULT_LOOK, revision, undefined, true);
+      expect(store.adjustTheme(DEFAULT_LOOK, revision)).toMatchObject({ kept: true });
+      store.previewLook(null);
+      const [record] = JSON.parse(here.storage.get("saved-themes")!) as Record<string, unknown>[];
+      expect(Object.keys(record!).sort()).toEqual(["dark", "id", "light", "look", "name", "scene"]);
+      expect(marks(dataset)).toEqual(none);
+    });
+
   it("#3494: is never stored: a copy keeps only its record, and saved records read and write unchanged", () => {
     const here = device();
     const { store } = here.window();
