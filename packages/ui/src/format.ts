@@ -20,6 +20,7 @@ const weekday = dateFormat({ weekday: "short" });
 const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
 const stampDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
 const clock = dateFormat({ hour: "numeric", minute: "2-digit" });
+const longDayFormat = dateFormat({ weekday: "long", month: "short", day: "numeric" });
 const dateAndTime = dateFormat({
   month: "short",
   day: "numeric",
@@ -55,6 +56,11 @@ export function stampTime(timestamp: number, now = Date.now()): string {
   if (days <= 0) return `Today ${clockTime(timestamp)}`;
   if (days === 1) return `Yesterday ${clockTime(timestamp)}`;
   return `${stampDay(timestamp)} ${clockTime(timestamp)}`;
+}
+
+/** A day as a brief's head names it: "Thursday, Dec 17". */
+export function longDay(timestamp: number): string {
+  return longDayFormat(timestamp);
 }
 
 export function clockTime(timestamp: number | null): string {
