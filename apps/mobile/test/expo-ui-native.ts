@@ -1,8 +1,19 @@
 // The parts of @expo/ui/swift-ui the app draws with, for a test without the native runtime: each
 // view is a host element named after it, holding its props, so a test presses a Button by calling
 // its onPress and flips a Toggle by calling its onIsOnChange. Modifiers are in expo-ui-modifiers.ts.
+// A NavigationStack draws its root and the destinations its path names, each page under the front
+// one hidden from VoiceOver as the system's are; a NavigationLink's onPress pushes its value, and
+// Back is the stack's onPathChange called with its path less the front page.
 
-import { createElement, useState, type ReactNode } from "react";
+import {
+  Children,
+  createContext,
+  createElement,
+  isValidElement,
+  useContext,
+  useState,
+  type ReactNode,
+} from "react";
 
 export const Button = "Button";
 export const DatePicker = "DatePicker";
@@ -14,9 +25,6 @@ export const Host = "Host";
 export const Image = "Image";
 export const LabeledContent = "LabeledContent";
 export const List = "List";
-export const NavigationDestination = "NavigationDestination";
-export const NavigationLink = "NavigationLink";
-export const NavigationStack = "NavigationStack";
 export const Picker = "Picker";
 export const ProgressView = "ProgressView";
 export const RNHostView = "RNHostView";
@@ -50,7 +58,6 @@ export const ContextMenu = Object.assign(host("ContextMenu"), {
 export const SwipeActions = Object.assign(host("SwipeActions"), {
   Actions: "SwipeActions.Actions",
 });
-export const Toolbar = Object.assign(host("Toolbar"), { Content: "Toolbar.Content" });
 // A section's header and footer are views, drawn around its rows.
 export const Section = ({
   header,
@@ -60,12 +67,64 @@ export const Section = ({
 }: {
   header?: ReactNode;
   footer?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
 }) => createElement("Section", props, header, children, footer);
 // A menu's label may be views, drawn ahead of its items.
 export const Menu = ({ label, children, ...props }: { label: ReactNode; children: ReactNode }) =>
   createElement("Menu", { label, ...props }, typeof label === "string" ? null : label, children);
-// The sheet's views are drawn while it is presented; taken down, it says it has gone, as the
-// system does once its animation ends.
 export const ContentUnavailableView = ({ actions, ...props }: { actions?: ReactNode }) =>
   createElement("ContentUnavailableView", props, actions);
+export const Toolbar = Object.assign(host("Toolbar"), { Content: "Toolbar.Content" });
+
+const Path = createContext<{
+  path: string[];
+  onPathChange?: ((path: string[]) => void) | undefined;
+}>({ path: [] });
+
+export function NavigationDestination({ value, children }: { value: string; children: ReactNode }) {
+  const { path } = useContext(Path);
+  const covered = path.at(-1) !== value;
+  return createElement(
+    "NavigationDestination",
+    { value, accessibilityElementsHidden: covered },
+    children,
+  );
+}
+
+export function NavigationStack({
+  path = [],
+  onPathChange,
+  children,
+  ...props
+}: {
+  path?: string[];
+  onPathChange?: (path: string[]) => void;
+  children: ReactNode;
+}) {
+  const all = Children.toArray(children);
+  const isDestination = (child: unknown) =>
+    isValidElement(child) && child.type === NavigationDestination;
+  return createElement(
+    Path.Provider,
+    { value: { path, onPathChange } },
+    createElement(
+      "NavigationStack",
+      { ...props, path, onPathChange },
+      createElement(
+        "NavigationRoot",
+        { accessibilityElementsHidden: path.length > 0 },
+        all.filter((child) => !isDestination(child)),
+      ),
+      all.filter(isDestination),
+    ),
+  );
+}
+
+export function NavigationLink({ value, ...props }: { value: string; children: ReactNode }) {
+  const { path, onPathChange } = useContext(Path);
+  return createElement("NavigationLink", {
+    ...props,
+    value,
+    onPress: () => onPathChange?.([...path, value]),
+  });
+}
