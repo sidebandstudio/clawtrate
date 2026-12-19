@@ -987,7 +987,7 @@ export function RunLineView({
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
   // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
   const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
-  const record = actionWords.RUN_LINE.record(model, effort);
+  const record = model && actionWords.RUN_LINE.record(model, effort);
   const named = notes ? `${line.text} · ${notes.words}` : line.text;
   const time = line.worked !== null && line.worked >= 1000 ? elapsed(line.worked) : null;
   const extras = (

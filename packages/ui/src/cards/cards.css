@@ -1572,12 +1572,14 @@
 }
 
 /* The hit area is at least 44 px, extended invisibly where the drawing is smaller. */
+[data-input="touch"] .run-record .copy-words,
 [data-input="touch"] .card .copy,
 [data-input="touch"] .card .link-button {
   position: relative;
   z-index: 1;
 }
 
+[data-input="touch"] .run-record .copy-words::after,
 [data-input="touch"] .card .copy::after,
 [data-input="touch"] .card .link-button::after {
   content: "";

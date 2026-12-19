@@ -541,7 +541,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  /* Leave the keyboard focus ring clear of the dot even with the button pulled back. */
+  gap: 6px 14px;
   margin: 2px 0 4px;
   padding: 0 6px;
   font-size: var(--text-xs);
@@ -557,7 +558,8 @@
   font-size: inherit;
 }
 
-.run-record .button.copy-words[data-copied="failed"] {
+.run-record .copy-words-warning {
+  position: absolute;
   color: var(--danger);
 }
 

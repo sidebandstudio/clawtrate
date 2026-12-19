@@ -209,20 +209,30 @@ export function CopyButton({
     }
   };
   const state = copied ? "true" : refused ? "failed" : undefined;
-  if (words)
+  if (words) {
+    const label = refused ? "Couldn't copy" : `Copy ${what}`;
     return (
       <button
         type="button"
         className="button copy-words"
         data-variant="quiet"
         data-size="sm"
-        aria-label={`Copy ${what}`}
+        aria-label={label}
+        title={label}
         data-copied={state}
         onClick={() => void onClick()}
       >
-        <CopyFace copied={copied}>{`Copy ${what}`}</CopyFace>
+        {refused ? (
+          <span className="copy-face">
+            <span className="copy-face-was">{`Copy ${what}`}</span>
+            <WarningIcon className="copy-words-warning" />
+          </span>
+        ) : (
+          <CopyFace copied={copied}>{`Copy ${what}`}</CopyFace>
+        )}
       </button>
     );
+  }
   return (
     <button
       type="button"

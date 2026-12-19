@@ -536,7 +536,7 @@ test.describe("action cards", () => {
     await expect(page.getByTestId("run-line")).not.toContainText("effort");
   });
 
-  test("F-090: Copy run id copies the whole id and shows a check, by pointer or key; refused, it says so", async ({
+  test("#3582: Copy run id copies the whole id and shows a check, by pointer or key; refused, it says so", async ({
     page,
   }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -566,6 +566,14 @@ test.describe("action cards", () => {
     await copy.focus();
     await page.keyboard.press("Enter");
     await expect(copy.locator(".copy-face-check")).toBeVisible();
+    // The focus ring leaves the dot after the model visible.
+    const gap = await copy.evaluate((button) => {
+      const style = getComputedStyle(button);
+      const edge = button.getBoundingClientRect().left;
+      const dot = button.previousElementSibling!.getBoundingClientRect().right;
+      return edge - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset) - dot;
+    });
+    expect(gap).toBeGreaterThan(0);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("run-1");
     await page.clock.runFor(1_600);
     await page.evaluate(() => navigator.clipboard.writeText("before Space"));
@@ -573,7 +581,8 @@ test.describe("action cards", () => {
     await expect(copy.locator(".copy-face-check")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("run-1");
     await page.clock.runFor(1_600);
-    // The clipboard refuses: no check, and what every Copy says.
+    // The clipboard refuses: a visible warning in the same space, and what every Copy says.
+    const size = await copy.boundingBox();
     await page.evaluate(() => {
       Clipboard.prototype.writeText = () =>
         Promise.reject(new DOMException("Denied", "NotAllowedError"));
@@ -584,12 +593,71 @@ test.describe("action cards", () => {
     await copy.click();
     await page.clock.runFor(50);
     await expect(page.getByTestId("card-announcer")).toHaveText("Couldn't copy.");
-    await expect(copy).toHaveAttribute("data-copied", "failed");
-    await expect(copy.locator(".copy-face-check")).toHaveCount(0);
+    const warning = run.getByRole("button", { name: "Couldn't copy", exact: true });
+    await expect(warning).toHaveAttribute("data-copied", "failed");
+    await expect(warning).toHaveAttribute("title", "Couldn't copy");
+    await expect(warning.locator(".copy-face-check")).toHaveCount(0);
+    await expect(warning.locator("svg")).toBeVisible();
+    expect(await warning.boundingBox()).toEqual(size);
+    await page.clock.runFor(1_350);
+    await expect(warning).toBeVisible();
+    await page.clock.runFor(200);
+    await expect(warning).toHaveCount(0);
+    await expect(copy).toHaveAttribute("title", "Copy run id");
+    await expect(copy.locator("svg")).toHaveCount(0);
     await expect(copy).toHaveText("Copy run id");
   });
 
-  test("F-090: a run with no model is only Copy run id, and two open folds each copy their own id", async ({
+  test("#3582: Copy run id has a 44 px touch target", async ({ page }) => {
+    await open(page, "actions-short");
+    await line(page.getByTestId("run-line")).click();
+    await page.evaluate(() => (document.documentElement.dataset.input = "touch"));
+    const copy = page.getByRole("button", { name: "Copy run id" });
+    await copy.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    await settle(page);
+    expect(
+      await copy.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return [-21, 21].map((offset) =>
+          button.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset)),
+        );
+      }),
+    ).toEqual([true, true]);
+  });
+
+  test("#3582: the recorded effort appears with a model and leaves only Copy run id without one", async ({
+    page,
+  }) => {
+    await open(page, "actions-short");
+    await setState(
+      page,
+      `const key = "agent:otto:disk-space";
+       const t = state.transcripts[key];
+       const tasksByBot = Object.fromEntries(Object.entries(state.tasksByBot).map(([bot, list]) =>
+         [bot, list.map((task) => task.key === key ? { ...task, effort: "high" } : task)]));
+       const runs = t.runs.map(run => ({ ...run, state: "running" }));
+       return { ...state, tasksByBot, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
+    );
+    await settle(page);
+    const finish = (model: string | null) =>
+      setState(
+        page,
+        `const key = "agent:otto:disk-space";
+       const t = state.transcripts[key];
+       const runs = t.runs.map(run => ({ ...run, state: "completed", model: value }));
+       return { ...state, transcripts: { ...state.transcripts, [key]: { ...t, runs } } };`,
+        model,
+      );
+    await finish("scripted/dev-1");
+    const run = page.getByTestId("run-line");
+    await line(run).click();
+    const record = run.locator(".run-record");
+    await expect(record).toContainText("requested effort high");
+    await finish(null);
+    await expect(record).toHaveText("Copy run id");
+  });
+
+  test("#3582: a run with no model is only Copy run id, and two open folds each copy their own id", async ({
     page,
   }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
