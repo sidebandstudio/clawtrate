@@ -16,10 +16,7 @@ const notices = (events: AgentEvent[]) =>
   events.flatMap((event) => (event.type === "notice" ? [event.notice] : []));
 
 /** The tool-server recording with each first frame naming these servers, as Claude Code gives them. */
-function withServers(
-  servers: { name: string; status: string }[],
-  tools: string[] = [],
-): Recording {
+function withServers(servers: { name: string; status: string }[], tools: string[] = []): Recording {
   const recording = loadRecording("tool_server/claude_transcript.ndjson");
   const entries = recording.entries.map((entry) => {
     const frame = entry.type === "emit_inbound" ? (entry.frame as Record<string, unknown>) : null;
@@ -72,7 +69,11 @@ describe("Claude Code's tools, as its first frame lists them", () => {
     ];
     const played = play(withServers(servers, tools));
     const watched = await open(played, { toolServer: TOOL_SERVER });
-    await watched.session.startTurn({ turnId: "t1", text: prompts(played.recording)[0]!, files: [] });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
     await watched.ended("t1");
     played.player.finish();
     expect(watched.events.filter((event) => event.type === "tools")).toEqual([

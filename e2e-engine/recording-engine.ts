@@ -44,7 +44,9 @@ export async function startRecordingEngine(
   let held = new Promise<void>((resolve) => (release = resolve));
   const clock = { sleep: () => held };
   const reports: ScriptStep[] = [
-    ...(more.commands === undefined ? [] : [{ type: "commands" as const, commands: more.commands }]),
+    ...(more.commands === undefined
+      ? []
+      : [{ type: "commands" as const, commands: more.commands }]),
     ...(more.tools === undefined ? [] : [{ type: "tools" as const, tools: more.tools }]),
   ];
   const adapter: AgentAdapter = {

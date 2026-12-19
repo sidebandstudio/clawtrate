@@ -209,7 +209,9 @@ export function toolsReported(
   const bot = typeof botId === "string" ? state.bot(botId) : undefined;
   if (bot === undefined || bot.agent !== agent || !Array.isArray(tools)) return undefined;
   const kept = [
-    ...new Set(tools.filter((name): name is string => typeof name === "string" && isRulePattern(name))),
+    ...new Set(
+      tools.filter((name): name is string => typeof name === "string" && isRulePattern(name)),
+    ),
   ]
     .sort()
     .slice(0, TOOLS_MAX);

@@ -522,9 +522,7 @@ export function BotSettings({
         )}
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
-        {(asksFirst || computerSwitch || rulesShown) && (
-          <h3 className="b-tabgroup">Permissions</h3>
-        )}
+        {(asksFirst || computerSwitch || rulesShown) && <h3 className="b-tabgroup">Permissions</h3>}
         {asksFirst && (
           <BotAskFirst
             name={name}

@@ -17,8 +17,7 @@ export const rulesLead = (name: string) =>
   `Clawtrate stops ${name} from doing these, whatever its instructions say. A blocked call shows in the chat.`;
 export const RULES_APART = "Instructions only ask. Rules are enforced.";
 /** Under the choices while the engine has no tools of the bot's to offer. */
-export const toolsLater = (name: string) =>
-  `${name}'s tool servers show here after its next run.`;
+export const toolsLater = (name: string) => `${name}'s tool servers show here after its next run.`;
 /** Under "Only these files". */
 export const ONLY_FILES_LINE = "A folder covers what's in it. Nothing chosen: no file changes.";
 
@@ -121,10 +120,17 @@ const toneOf = (status: string): RuleTone =>
  * One line on how to make a bypassable rule hold, steering to "Only these files" and no shell,
  * which is what makes rules hold; for one its program can't hold, that the bot doesn't run.
  */
-function hintOf(rules: Rules, status: string, kind: Kind | "files", agent: string | null, name: string) {
+function hintOf(
+  rules: Rules,
+  status: string,
+  kind: Kind | "files",
+  agent: string | null,
+  name: string,
+) {
   if (status === "enforced") return null;
   if (status !== "bypassable") return `${name} won't run while this rule is set.`;
-  if (agent === "codex") return `${programOf(agent)} can't limit which files ${name} changes, so this can be got around.`;
+  if (agent === "codex")
+    return `${programOf(agent)} can't limit which files ${name} changes, so this can be got around.`;
   const writesHeld =
     rules.writeOnly !== undefined || FILE_TOOLS.every((tool) => rules.deny.includes(tool));
   const shellHeld = rules.deny.includes("shell");
@@ -195,7 +201,10 @@ export const withRule = (rules: Rules | undefined, pattern: string): BotRulesCha
 });
 
 /** The rules with only `paths` changeable. */
-export const withOnlyFiles = (rules: Rules | undefined, paths: readonly string[]): BotRulesChange => ({
+export const withOnlyFiles = (
+  rules: Rules | undefined,
+  paths: readonly string[],
+): BotRulesChange => ({
   deny: [...(rules?.deny ?? [])],
   writeOnly: [...paths],
 });

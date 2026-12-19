@@ -150,7 +150,11 @@ async function withRules(
           return {
             botId: "otto",
             path: "",
-            entries: [entry("notes", "directory"), entry("habits.md", "file"), entry("plan.md", "file")],
+            entries: [
+              entry("notes", "directory"),
+              entry("habits.md", "file"),
+              entry("plan.md", "file"),
+            ],
             totalEntries: 3,
             offset: 0,
             nextOffset: 3,
@@ -215,7 +219,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
 
       test("#3548: a blocked call is one row in the chat, in plain words", async ({ page }) => {
-        await blockedLine(page, theme, { kind: "blocked", what: "using mail's send", rule: "no mcp__mail__send" });
+        await blockedLine(page, theme, {
+          kind: "blocked",
+          what: "using mail's send",
+          rule: "no mcp__mail__send",
+        });
         const line = page.getByTestId("engine-line");
         await expect(line).toHaveText("Blocked: using mail's send. Rule: No mail: send.");
         await expect(line).toBeInViewport();
@@ -251,21 +259,28 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator('[data-bs="rules"]')).toContainText("None");
       const tab = await openRules(page);
       await expect(tab.getByTestId("bot-rules")).toHaveCount(0);
-      await expect(tab.getByText("Otto's tool servers show here after its next run.")).toBeVisible();
-      await expect(tab.getByRole("combobox", { name: "Rule to add" }).locator("option")).toHaveText([
-        "Choose…",
-        "No shell — Can't run commands.",
-        "No web — Can't search or open web pages.",
-      ]);
+      await expect(
+        tab.getByText("Otto's tool servers show here after its next run."),
+      ).toBeVisible();
+      await expect(tab.getByRole("combobox", { name: "Rule to add" }).locator("option")).toHaveText(
+        ["Choose…", "No shell — Can't run commands.", "No web — Can't search or open web pages."],
+      );
       await picture(page, `bot-rules-none-dark-${size.name}.png`);
     });
   });
 }
 
 test.describe("Changing a bot's rules", () => {
-  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!, "dark"));
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
 
-  test("#3548: adding, removing and choosing files sends the bot's rules whole", async ({ page }) => {
+  test("#3548: adding, removing and choosing files sends the bot's rules whole", async ({
+    page,
+  }) => {
     await withRules(page, "dark", "claude", undefined, TOOLS);
     const tab = await openRules(page);
     const sent = () =>
@@ -273,7 +288,9 @@ test.describe("Changing a bot's rules", () => {
     const pick = tab.getByRole("combobox", { name: "Rule to add" });
     await pick.selectOption({ label: "No mail: send — Can't use mail's send." });
     await tab.getByRole("button", { name: "Add", exact: true }).click();
-    await expect.poll(sent).toEqual([expect.objectContaining({ rules: { deny: ["mcp__mail__send"] } })]);
+    await expect
+      .poll(sent)
+      .toEqual([expect.objectContaining({ rules: { deny: ["mcp__mail__send"] } })]);
     // The new rule can be got around until the files are limited and the shell is off.
     await expect(tab.getByTestId("bot-rules")).toContainText(
       "Holds once Otto has Only these files and No shell.",
@@ -282,13 +299,17 @@ test.describe("Changing a bot's rules", () => {
     await tab.getByRole("button", { name: "Use Only these files" }).click();
     await expect
       .poll(async () => (await sent()).at(-1))
-      .toEqual(expect.objectContaining({ rules: { deny: ["mcp__mail__send"], writeOnly: ["habits.md"] } }));
+      .toEqual(
+        expect.objectContaining({ rules: { deny: ["mcp__mail__send"], writeOnly: ["habits.md"] } }),
+      );
     await tab.getByRole("button", { name: "Remove No mail: send" }).click();
     await expect
       .poll(async () => (await sent()).at(-1))
       .toEqual(expect.objectContaining({ rules: { deny: [], writeOnly: ["habits.md"] } }));
     await tab.getByRole("button", { name: "Allow any file" }).click();
-    await expect.poll(async () => (await sent()).at(-1)).toEqual(expect.objectContaining({ rules: null }));
+    await expect
+      .poll(async () => (await sent()).at(-1))
+      .toEqual(expect.objectContaining({ rules: null }));
     await expect(tab.getByTestId("bot-rules")).toHaveCount(0);
   });
 });
