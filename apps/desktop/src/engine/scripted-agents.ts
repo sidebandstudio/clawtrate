@@ -25,6 +25,8 @@ export const ASKED_BRIEF_TITLE = "Your brief";
 export const BRIEF_ROW = "The beds were watered overnight, and the shed door was left open.";
 /** What a bot says once it has saved something about the person. */
 export const REMEMBERED = "I'll remember that.";
+/** What a bot says once it has forgotten something about the person. */
+export const FORGOTTEN = "I've let that go.";
 /** The needs-you row of a brief written from the questions waiting, which lets the person answer the first. */
 export const BRIEF_QUESTION_ROW = "A bot asks which bed to water.";
 /** What a steered bot that narrates says after each of its two commands. */
@@ -47,6 +49,14 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
         input: { scope: "personal", text: aboutMe },
       },
       { type: "say", pieces: [REMEMBERED] },
+    ];
+  // "forget about me: <words>": the words moved from the person's profile to its archive with the
+  // engine's `forget`, then a line.
+  const forgetMe = /^forget about me: (.+)$/i.exec(text)?.[1];
+  if (forgetMe)
+    return [
+      { type: "tool", id: "forget", tool: "forget", input: { scope: "personal", item: forgetMe } },
+      { type: "say", pieces: [FORGOTTEN] },
     ];
   // "write this morning's brief from its sources": a brief routine's run that publishes one
   // overnight row citing the first reply its list hands it, the reply's id as the list gives it.

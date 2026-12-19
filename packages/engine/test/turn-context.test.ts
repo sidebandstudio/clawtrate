@@ -138,6 +138,26 @@ describe("previewing a task's next turn", () => {
     expect(agent.started[0]?.context).toBe(context.note);
   });
 
+  it("#3563: has nothing a bot forgot: the archives in its folder and beside the profile stay out", async () => {
+    const { home, peer, botId, taskId } = await setUp();
+    const folder = join(home, "bots", botId);
+    mkdirSync(join(home, "profile"), { recursive: true });
+    mkdirSync(join(folder, "archive"), { recursive: true });
+    writeFileSync(join(home, "profile", "USER.md"), "- Accepted an internship.\n");
+    writeFileSync(join(folder, "MEMORY.md"), "- Keeps a weekly plan.\n");
+    const entry = (text: string) =>
+      `- ${text} <!-- archived ${JSON.stringify({ text, by: { by: "bot", botId } })} -->\n`;
+    writeFileSync(join(home, "profile", "archive.md"), entry("Lives in Lisbon."));
+    writeFileSync(join(folder, "archive", "memory.md"), entry("Likes oat milk."));
+
+    const text = textOf((await read(peer, { botId, taskId })) as TurnContext);
+    expect(text).toContain("Accepted an internship.");
+    expect(text).toContain("Keeps a weekly plan.");
+    expect(text).not.toContain("Lisbon");
+    expect(text).not.toContain("oat milk");
+    expect(text).not.toContain("archive");
+  });
+
   it("#3561: of the main task when none is named, says what the size limit left out", async () => {
     const { home, agent, peer, botId, taskId } = await setUp();
     // The profile takes at most its share, whatever is left of the limit.

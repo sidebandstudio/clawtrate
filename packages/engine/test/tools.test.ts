@@ -1346,6 +1346,24 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     });
   });
 
+  it("#3563: a bot the person turned the profile off for can't forget from it, and nothing is archived", async () => {
+    const e = await engine();
+    mkdirSync(join(e.home, "profile"));
+    writeFileSync(join(e.home, "profile", "USER.md"), "- Accepted an internship.\n");
+    e.commit("bot.update", { botId: "ada", usesProfile: false });
+    await e.worker.drain();
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    expect(await call("forget", { scope: "personal", item: "Accepted an internship." })).toEqual({
+      text: "You don't use the person's profile: the person turned it off for you.",
+      error: true,
+    });
+    expect(readFileSync(join(e.home, "profile", "USER.md"), "utf8")).toBe(
+      "- Accepted an internship.\n",
+    );
+    expect(existsSync(join(e.home, "profile", "archive.md"))).toBe(false);
+  });
+
   it("renames its own bot, with a line and an undo that holds only until the next rename", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();
