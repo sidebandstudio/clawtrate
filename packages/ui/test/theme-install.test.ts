@@ -129,7 +129,7 @@ function twoWindows() {
   return { here, there, deliver };
 }
 
-describe("#3454: Undo of an install, only until something follows it", () => {
+describe("#3497: Undo of an install, only until something follows it", () => {
   const install = (store: ReturnType<typeof device>["store"]) => {
     const kept = store.saveTheme(imported(), "dark");
     if ("refused" in kept) throw new Error(kept.refused);
@@ -215,7 +215,7 @@ describe("#3454: Undo of an install, only until something follows it", () => {
   });
 });
 
-describe("#3454: an installed theme's Code rows travel with it", () => {
+describe("#3497: an installed theme's Code rows travel with it", () => {
   it("through Duplicate, Edit theme and its copy, Adjust, and export then import", () => {
     const { store } = device({ extended: "on" });
     const kept = store.saveTheme(imported(), "dark");

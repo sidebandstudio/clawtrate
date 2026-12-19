@@ -159,7 +159,7 @@ for (const [size, mode] of [
   test.describe(`theme import ${size.name} ${mode}`, () => {
     test.use(contextFor(size, mode));
 
-    test("#3454: a dropped file opens in the panel, each side on its own, the made side saying so", async ({
+    test("#3497: a dropped file opens in the panel, each side on its own, the made side saying so", async ({
       page,
     }) => {
       await start(page, mode);
@@ -203,7 +203,7 @@ for (const [size, mode] of [
       expect(await page.evaluate(() => localStorage.getItem("clawtrate.mode"))).toBeNull();
     });
 
-    test("#3454: one file at a time; a file that names no side is set by its background, and can be changed", async ({
+    test("#3497: one file at a time; a file that names no side is set by its background, and can be changed", async ({
       page,
     }) => {
       await start(page, mode);
@@ -234,7 +234,7 @@ for (const [size, mode] of [
       await importing(page, "Harbour High Contrast · Dark");
     });
 
-    test("#3454: Install saves one theme with both sides, applies it, and Undo takes it back", async ({
+    test("#3497: Install saves one theme with both sides, applies it, and Undo takes it back", async ({
       page,
     }) => {
       await start(page, mode);
@@ -282,7 +282,7 @@ for (const [size, mode] of [
 
     if (size !== WIDE || mode !== "dark") return;
 
-    test("#3454: each refusal says the reader's sentence, and the file is not read any other way", async ({
+    test("#3497: each refusal says the reader's sentence, and the file is not read any other way", async ({
       page,
     }) => {
       await start(page, mode);
@@ -322,7 +322,7 @@ for (const [size, mode] of [
       await expect(dialog.getByRole("alert")).toHaveCount(0);
     });
 
-    test("#3454: the command palette's theme choice during an import is held", async ({ page }) => {
+    test("#3497: the command palette's theme choice during an import is held", async ({ page }) => {
       await start(page, mode, "&engine=on&search=on");
       await choose(await importDialog(page), [FILES.dark]);
       await importing(page, "Harbour Dark · Dark");
@@ -336,7 +336,7 @@ for (const [size, mode] of [
       await importing(page, "Harbour Dark · Dark");
     });
 
-    test("#3454: with a changed edit open, Import theme says to finish it first", async ({
+    test("#3497: with a changed edit open, Import theme says to finish it first", async ({
       page,
     }) => {
       await start(page, mode);
@@ -353,7 +353,7 @@ for (const [size, mode] of [
       await expect(page.getByTestId("theme-dialog")).toHaveCount(0);
     });
 
-    test("#3454: Escape leaves Inspect and never the import; × puts back what was saved", async ({
+    test("#3497: Escape leaves Inspect and never the import; × puts back what was saved", async ({
       page,
     }) => {
       await start(page, mode);
@@ -381,7 +381,7 @@ for (const [size, mode] of [
       await expect(panel(page).getByRole("button", { name: "Import and apply" })).toBeVisible();
     });
 
-    test("#3454: no second choice while a file is read, and a read a close made stale never previews", async ({
+    test("#3497: no second choice while a file is read, and a read a close made stale never previews", async ({
       page,
     }) => {
       // Reading a file's text is held until the test lets it go, by file name.
@@ -440,7 +440,7 @@ for (const rate of [6, 30]) {
     test.use(contextFor(WIDE, "dark"));
     test.slow(rate === 30, "drawn at 30x CPU throttle");
 
-    test("#3454: a drop to the preview, a side switch, Install and Undo hold their states", async ({
+    test("#3497: a drop to the preview, a side switch, Install and Undo hold their states", async ({
       page,
     }) => {
       const cdp = await page.context().newCDPSession(page);
@@ -461,7 +461,7 @@ for (const rate of [6, 30]) {
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     });
 
-    test("#3454: a side set by its background goes to the preview, and Undo goes once another theme is picked", async ({
+    test("#3497: a side set by its background goes to the preview, and Undo goes once another theme is picked", async ({
       page,
     }) => {
       const cdp = await page.context().newCDPSession(page);

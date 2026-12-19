@@ -121,7 +121,7 @@ describe("#3384: where the panel sits", () => {
   });
 });
 
-describe("#3454: a listener that fires inside a call to the panel", () => {
+describe("#3497: a listener that fires inside a call to the panel", () => {
   const draft = () => ({
     name: "Harbour",
     side: "dark" as const,
@@ -181,7 +181,7 @@ describe("#3454: a listener that fires inside a call to the panel", () => {
   });
 });
 
-describe("#3454: closing an import", () => {
+describe("#3497: closing an import", () => {
   it("says the theme wasn't imported, and Undo reopens it with the person's changes", () => {
     const view = {
       kind: "import" as const,
