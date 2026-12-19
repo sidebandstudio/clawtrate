@@ -10,7 +10,7 @@
 import { ownerClassFields } from "@clawtrate/core";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { scan, scanText } from "./owner-scan.ts";
+import { scan, scanFile, scanText } from "./owner-scan.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 /** The engine, and the hosts that hold its bridge. */
@@ -377,7 +377,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
   "apps/desktop/src/main/update/address.ts:GITHUB_RELEASE_ASSETS.assetOrigins":
     "static, the one host GitHub redirects a release download to",
-  "apps/desktop/src/main/update/fetch.ts:REDIRECTS": "static, the five redirect statuses",
+  "packages/engine/src/desktop-transfer.ts:REDIRECTS": "static, the five redirect statuses",
   "apps/desktop/src/main/machines/transport.ts:settingsText>files":
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
@@ -499,6 +499,7 @@ describe("the source keeps no collection outside the registry", () => {
     SCANNED.map((dir) => `${root}${dir}`),
     root,
   );
+  found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

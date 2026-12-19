@@ -1,11 +1,17 @@
 // One bounded GET: an overall deadline and an idle deadline, and a refusal
 // typed by its cause. No redirect is followed unless the caller passes a
 // `follow` rule, and then at most one. The caller has already checked the
-// address (address.ts).
+// address and decides which origins are permitted.
 
 import { get as httpGet, type IncomingMessage } from "node:http";
 import { get as httpsGet } from "node:https";
 import { rootCertificates } from "node:tls";
+
+export const MAX_FEED_BYTES = 64 * 1024;
+export const FEED_TIMEOUT_MS = 15_000;
+export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+export const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
+export const IDLE_TIMEOUT_MS = 60_000;
 
 export type FetchCause =
   | "unreachable"
