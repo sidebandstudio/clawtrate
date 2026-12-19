@@ -10,6 +10,7 @@ import {
   screenPreview,
   macComputer,
   startDriver,
+  windowlessComputer,
   type Driver,
 } from "@clawtrate/engine/mac";
 import { APP_ID } from "../src/main/identity.ts";
@@ -293,6 +294,126 @@ describe("Mac computer", () => {
     expect(driver.call).not.toHaveBeenCalled();
     end();
   });
+});
+
+describe("Stop at the Mac", () => {
+  it("#3348: closes local input and capture before notifying the engine and drops late replies", async () => {
+    const finishing = Promise.withResolvers<void>();
+    const show = vi.fn<NonNullable<ComputerHost["activity"]>>();
+    const close = vi.fn();
+    const closePreview = vi.fn();
+    const closeController = vi.fn();
+    const pending: AbortSignal[] = [];
+    const perform = vi.fn<ComputerHost["perform"]>(async (_action, signal) => {
+      pending.push(signal);
+      await finishing.promise;
+      return { status: "confirmed" };
+    });
+    const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => {
+      await finishing.promise;
+      return { status: "frame", jpeg: "late" };
+    });
+    const host = windowlessComputer(
+      () => ({
+        perform,
+        close,
+        controller: () => ({ perform, close: closeController }),
+        preview,
+        closePreview,
+      }),
+      show,
+    );
+    const notify = vi.fn(() => {
+      expect(close).toHaveBeenCalledOnce();
+      expect(closeController).toHaveBeenCalledOnce();
+      expect(closePreview).toHaveBeenCalledOnce();
+      expect(pending.map((s) => s.aborted)).toEqual([true, true]);
+      expect(show.mock.lastCall).toEqual([null]);
+    });
+    const actor = { kind: "bot" as const, name: "Ada", stop: notify };
+    host.activity!(actor);
+    const localStop = show.mock.lastCall![0]!.stop;
+    const controller = host.controller!();
+    const signal = new AbortController().signal;
+    const key: ComputerAction = { action: "key", key: "enter", modifiers: [] };
+    const frame = host.preview!(true);
+    const bot = host.perform({ action: "screenshot" }, signal);
+    const person = controller.perform({ action: "type", text: "test" }, signal);
+    host.activity!({ kind: "controlling", name: "Desk", stop: notify });
+    localStop();
+    finishing.resolve();
+    const failed = { status: "failed" };
+    expect(await Promise.all([frame, bot, person])).toEqual([failed, failed, failed]);
+    host.activity!(actor);
+    expect(await controller.perform(key, signal)).toEqual(failed);
+    expect(await host.perform(key, signal)).toEqual(failed);
+    expect(await host.preview!(false)).toEqual(failed);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(perform).toHaveBeenCalledTimes(2);
+    expect(preview).toHaveBeenCalledOnce();
+
+    const next = vi.fn();
+    host.activity!({ kind: "bot", name: "Bo", stop: next });
+    localStop();
+    host.activity!(actor);
+    expect(next).not.toHaveBeenCalled();
+    expect(await controller.perform(key, signal)).toEqual(failed);
+    expect(await host.perform(key, signal)).toEqual({ status: "confirmed" });
+    host.activity!(null);
+    expect(next).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "#3348: ends the session when macOS stops a stream during or between reads, and ignores a preview failure",
+    async () => {
+      const folder = tempDir("mac-local-stop-");
+      const binary = join(folder, "ClawtrateConsole");
+      const stopFile = join(folder, "stop");
+      writeFileSync(
+        binary,
+        `#!${process.execPath}
+process.stdin.once("data", () => {
+  const fs = require("node:fs");
+  if (process.argv[2] === "mini") process.exit(fs.existsSync(${JSON.stringify(stopFile)}) ? 2 : 1);
+  console.log("/9j/frame");
+  setInterval(() => { if (fs.existsSync(${JSON.stringify(stopFile)})) process.exit(2); }, 10);
+});`,
+        { mode: 0o755 },
+      );
+      const notify = vi.fn();
+      const close = vi.fn();
+      const host = windowlessComputer((stop) => {
+        const desktop = appComputer(APP_ID, folder, () => true, vi.fn(), stop);
+        return {
+          ...desktop,
+          close() {
+            desktop.close();
+            close();
+          },
+        };
+      }, vi.fn());
+      host.activity!({ kind: "watching", name: undefined, stop: notify });
+      try {
+        expect(await host.preview!(false)).toEqual({ status: "failed" });
+        expect(notify).not.toHaveBeenCalled();
+        expect(await host.preview!(true)).toEqual({ status: "frame", jpeg: "/9j/frame" });
+        writeFileSync(stopFile, "");
+        await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
+        expect(close).toHaveBeenCalledOnce();
+        expect(await host.preview!(true)).toEqual({ status: "failed" });
+
+        const second = vi.fn();
+        host.activity!({ kind: "watching", name: "Desk", stop: second });
+        expect(await host.preview!(false)).toEqual({ status: "failed" });
+        expect(second).toHaveBeenCalledOnce();
+        expect(close).toHaveBeenCalledTimes(2);
+        expect(notify).toHaveBeenCalledOnce();
+      } finally {
+        host.activity!(null);
+      }
+    },
+  );
 });
 
 it.skipIf(process.platform === "win32")(

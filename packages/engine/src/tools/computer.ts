@@ -4,9 +4,10 @@ import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { input, actionOf } from "./computer-actions.ts";
+import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
 import type { ComputerAction, ComputerHost, ComputerResult } from "../computer.ts";
-import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
+import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
 
 const stopped = "Computer use stopped.";
 const unavailable = "This Mac couldn't carry out that action.";
@@ -110,10 +111,21 @@ export function computerTool(host: ComputerHost | null) {
     | undefined;
   let waiting: Waiting | undefined;
   let dispatch: Promise<ComputerResult> | undefined;
-  const view = computerView(host, () => {
-    if (owner) owner.needsPicture = "control";
-    return dispatch;
+  const activity = computerActivity(host, () => {
+    // Cancel the bot before releasing the pause. A local Stop is never a handback.
+    owner?.stop.abort();
+    view.stop();
+    host?.closePreview?.();
+    host?.close();
   });
+  const view = computerView(
+    host,
+    () => {
+      if (owner) owner.needsPicture = "control";
+      return dispatch;
+    },
+    activity,
+  );
 
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
   async function waitForGrant(
@@ -178,17 +190,25 @@ export function computerTool(host: ComputerHost | null) {
       const bot = record.view((state) => state.bot(botId));
       if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
       if (!host) return refuse("Computer use is unavailable on this Mac.");
-      const run = (owner ??= {
-        botId,
-        taskId,
-        turnId: turn.id,
-        stop: new AbortController(),
-        busy: false,
-        needsPicture: view.held() ? "control" : undefined,
-      });
-      if (run.turnId !== turn.id || run.busy) return refuse("This Mac is already in use.");
+      if (view.stopped(taskId, turn.id)) return refuse(stopped);
+      if (!owner) {
+        const stop = new AbortController();
+        if (activity)
+          stop.signal.addEventListener("abort", () => activity.bot(undefined), { once: true });
+        owner = {
+          botId,
+          taskId,
+          turnId: turn.id,
+          stop,
+          busy: false,
+          needsPicture: view.held() ? "control" : undefined,
+        };
+      }
+      const run = owner;
+      if (run.turnId !== turn.id) return refuse("This Mac is already in use.");
       if (run.stopReason) return run.stopReason;
       if (run.stop.signal.aborted) return refuse(stopped);
+      if (run.busy) return refuse("This Mac is already in use.");
       run.busy = true;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
@@ -197,6 +217,7 @@ export function computerTool(host: ComputerHost | null) {
         let result: ComputerResult = { status: "ready" };
         if (!allowed()) {
           const state = await host.perform({ action: "check" }, signal);
+          if (signal.aborted) return refuse(stopped);
           if (
             state.status === "locked" ||
             state.status === "display" ||
@@ -205,11 +226,7 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return resultOf(state);
           }
-          if (
-            signal.aborted ||
-            !(await ask(context, turn.id, bot.name, signal)) ||
-            signal.aborted
-          ) {
+          if (!(await ask(context, turn.id, bot.name, signal)) || signal.aborted) {
             run.stop.abort();
             return refuse(stopped);
           }
@@ -221,6 +238,10 @@ export function computerTool(host: ComputerHost | null) {
             missing = state.status;
             result = await host.perform({ action: "check" }, signal);
           }
+        }
+        if (activity && !signal.aborted && allowed()) {
+          view.start();
+          activity.bot(bot.name);
         }
         while (!signal.aborted && allowed()) {
           if (result.status === "ready") {
@@ -276,6 +297,9 @@ export function computerTool(host: ComputerHost | null) {
         }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
         return resultOf(result);
+      } catch (error) {
+        if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(stopped);
+        throw error;
       } finally {
         run.busy = false;
       }
@@ -284,7 +308,8 @@ export function computerTool(host: ComputerHost | null) {
   return {
     tool,
     close() {
-      view.release();
+      activity?.clear();
+      view.stop();
       host?.closePreview?.();
       endRun();
     },
@@ -325,7 +350,7 @@ export function computerTool(host: ComputerHost | null) {
       if (waiting && waiting.requestId === requestId) owner?.stop.abort();
     },
     end(taskId: string | null, turnId?: unknown) {
-      if (turnId === undefined) view.deleted(taskId);
+      view.end(taskId, turnId);
       if (owner && owner.taskId === taskId && (turnId === undefined || turnId === owner.turnId))
         endRun();
     },
