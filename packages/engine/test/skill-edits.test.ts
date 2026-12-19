@@ -11,7 +11,6 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot } from "../src/bots/index.ts";
 import {
-  descriptionOf,
   NO_REMOVED_SKILL,
   SKILL_DESCRIPTION_REFUSED,
   SKILL_NAME_REFUSED,
@@ -182,14 +181,5 @@ describe("a bot's own skills, changed from its settings", () => {
     for (const kind of ["bot.skill.add", "bot.skill.remove", "bot.skill.undo"]) {
       expect(CALL_SCOPES[kind]).toBe("manage");
     }
-  });
-
-  it("#3651: a skill's description is its front matter's, quoted or not", () => {
-    expect(descriptionOf('---\nname: a\ndescription: "Say \\"hi\\": now"\n---\nText')).toBe(
-      'Say "hi": now',
-    );
-    expect(descriptionOf("---\ndescription: 'It''s'\n---\n")).toBe("It's");
-    expect(descriptionOf("---\ndescription: Plain words\n---\n")).toBe("Plain words");
-    expect(descriptionOf("description: not front matter\n")).toBeUndefined();
   });
 });

@@ -3,7 +3,7 @@
 // reports it, as a real agent does after the engine links it where its program looks. It is edited
 // and saved there, and Remove archives it in the bot's folder, with Undo, which puts it back. The
 // agent's own skill is listed and never opens. This file's engine is its own (recording-engine.ts).
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { AgentCommand } from "../packages/agents/src/index.ts";
@@ -101,16 +101,24 @@ test("#3651: a skill added in Settings is the bot's own file, listed beside its 
   await page.keyboard.press("Escape");
   await composer(page).fill("");
 
+  // A front matter line the page doesn't show, written by hand: a save keeps it.
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8").replace("\n---\n\n", "\nallowed-tools: Read\n---\n\n"),
+  );
   await skills(page)
     .getByRole("button", { name: /^tide-table/ })
     .click();
-  await expect(skill.getByText("Read the harbour's tide table", { exact: true })).toBeVisible();
+  const description = skill.getByRole("textbox", { name: "Description" });
   const text = skill.getByRole("textbox", { name: "Instructions" });
-  await expect(text).toHaveValue(readFileSync(file, "utf8"));
-  const edited = readFileSync(file, "utf8").replace("high tide", "low tide");
-  await text.fill(edited);
+  await expect(description).toHaveValue("Read the harbour's tide table");
+  await expect(text).toHaveValue("Say when the next high tide is.\n");
+  await description.fill("Read the river's tides");
+  await text.fill("Say when the next low tide is.");
   await skill.getByRole("button", { name: "Save" }).click();
   await expect(skill.getByRole("button", { name: "Save" })).toBeDisabled();
+  const edited =
+    '---\nname: tide-table\ndescription: "Read the river\'s tides"\nallowed-tools: Read\n---\n\nSay when the next low tide is.\n';
   await expect.poll(() => readFileSync(file, "utf8")).toBe(edited);
 
   await skill.getByRole("button", { name: "Remove" }).click();

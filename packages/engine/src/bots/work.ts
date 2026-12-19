@@ -56,7 +56,8 @@ import {
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
-import { addSkill, descriptionOf, removeSkill, restoreSkill } from "./skill-edits.ts";
+import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
+import { splitSkill } from "./skill-file.ts";
 import {
   addItem,
   changeItem,
@@ -605,7 +606,7 @@ export function botReaders(options: {
       }
       const read = file === undefined ? undefined : readBotFile(botsRoot, botId, file);
       if (read?.hash == null) throw new BotError("invalid", AGENTS_OWN_SKILL);
-      const description = descriptionOf(read.text) ?? entry?.description ?? "";
+      const description = splitSkill(read.text).description || (entry?.description ?? "");
       return { name, description, text: read.text, hash: read.hash, file };
     }),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.

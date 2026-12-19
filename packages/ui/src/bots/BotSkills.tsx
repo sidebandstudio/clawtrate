@@ -185,7 +185,7 @@ function SubHead({ title, onBack, busy }: { title: string; onBack: () => void; b
   );
 }
 
-/** One of the bot's own skills: its description, and its `SKILL.md` to edit and save, or remove. */
+/** One of the bot's own skills: its description and instructions to edit and save, as Add takes them, or remove. */
 export function SkillPage({
   botId,
   name,
@@ -210,13 +210,14 @@ export function SkillPage({
   const bridge = useBridge();
   const [read, setRead] = useState<BotSkillRead | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
+  const [described, setDescribed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
   useEffect(() => {
     let live = true;
     bridge.invoke({ type: "readBotSkill", botId, name: skill }).then(
-      (answer) => live && (setRead(answer), setDraft(null), setError(null)),
+      (answer) => live && (setRead(answer), setDraft(null), setDescribed(null), setError(null)),
       (failure: unknown) => live && setError(message(failure)),
     );
     return () => {
@@ -235,12 +236,13 @@ export function SkillPage({
       setBusy(false);
     }
   };
-  const save = (text: string, hash: string) =>
+  const save = (description: string, text: string, hash: string) =>
     run(async () => {
       await bridge.invoke({
         type: "saveBotSkill",
         botId,
         name: skill,
+        description,
         text,
         hash,
         stamp: await screenStamp(bridge, shownStamp(connection)),
@@ -261,21 +263,33 @@ export function SkillPage({
     });
 
   const text = draft ?? read?.text ?? "";
+  const description = described ?? read?.description ?? "";
   const editable = admin && read?.editable === true;
+  const changed = read !== null && (text !== read.text || description !== read.description);
   return (
     <div data-testid="skill-page">
       <SubHead title={skill} onBack={onBack} busy={busy} />
       {!read && !error && <p role="status">Loading skill…</p>}
       {read && (
         <>
-          <p className="b-lead" style={{ textAlign: "left" }}>
-            {read.description || "No description"}
-          </p>
           {!read.editable && (
             <p className="b-hint">
               {`${name} wrote this skill where ${agent} keeps skills, so only ${name} changes it.`}
             </p>
           )}
+          <label className="b-field">
+            <span>Description</span>
+            <input
+              className="input"
+              type="text"
+              value={description}
+              maxLength={1024}
+              placeholder="What it does and when to use it"
+              readOnly={!editable}
+              disabled={busy}
+              onChange={(event) => setDescribed(event.target.value)}
+            />
+          </label>
           <label className="b-field">
             <span>Instructions</span>
             <textarea
@@ -294,8 +308,8 @@ export function SkillPage({
                 className="button"
                 data-variant="primary"
                 data-size="sm"
-                disabled={!editable || busy || draft === null || draft === read.text}
-                onClick={() => void save(text, read.hash)}
+                disabled={!editable || busy || !changed}
+                onClick={() => void save(description, text, read.hash)}
               >
                 Save
               </button>

@@ -63,11 +63,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await add.getByRole("button", { name: "Add skill" }).click();
         const skill = page.getByTestId("skill-page");
         await expect(skill.getByRole("heading", { name: "tide-table" })).toBeVisible();
-        await expect(
-          skill.getByText("Read the harbour's tide table", { exact: true }),
-        ).toBeVisible();
+        await expect(skill.getByRole("textbox", { name: "Description" })).toHaveValue(
+          "Read the harbour's tide table",
+        );
         await expect(skill.getByRole("textbox", { name: "Instructions" })).toHaveValue(
-          /^---\nname: tide-table\n/,
+          "1. Open the tide table.\n2. Say when the next high tide is.\n",
         );
         await page.mouse.move(0, 0);
         await settle(page);
@@ -113,7 +113,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await text.fill("Read the tides.");
         await skill.getByRole("button", { name: "Save" }).click();
         await expect(skill.getByRole("button", { name: "Save" })).toBeDisabled();
-        await expect(text).toHaveValue("Read the tides.");
+        await expect(text).toHaveValue("Read the tides.\n");
 
         await skill.getByRole("button", { name: "Remove" }).click();
         const removed = skillsOf(page).getByRole("status");

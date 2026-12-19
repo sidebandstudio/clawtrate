@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { addSkillFile, linkBotSkills, ownSkillFiles, readBotFile } from "./index.ts";
 import { asMessage, BotError, entryAt, walk } from "./files.ts";
 import { undoLearned } from "./learned.ts";
+import { joinSkill } from "./skill-file.ts";
 import { agentSkillFiles, folded, isSkillName } from "./skills.ts";
 import { BOT_FILE_MAX_BYTES, hasForbiddenControlCharacter } from "../wire/frames.ts";
 
@@ -23,11 +24,6 @@ export const skillTaken = (name: string): string =>
 export const skillBackTaken = (name: string): string =>
   `This bot has a skill named ${name} again, so the removed one was left in its archive.`;
 export const NO_REMOVED_SKILL = "That skill is no longer in the bot's archive.";
-
-/** The `SKILL.md` a new skill starts with: its name and description, then its instructions. */
-export const skillText = (name: string, description: string, text: string): string =>
-  // A JSON string is a quoted YAML string: a description with a colon or a quote stays one value.
-  `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${text.trimEnd()}\n`;
 
 /**
  * Names already the bot's, folded as a file system that ignores case may take them: the folders in
@@ -61,7 +57,7 @@ export function addSkill(
   if (hasForbiddenControlCharacter(description) || hasForbiddenControlCharacter(text)) {
     throw new BotError("invalid", "a skill's text has no control characters");
   }
-  const file = skillText(name, description.trim(), text);
+  const file = joinSkill("", name, { description, body: text });
   if (Buffer.byteLength(file) > BOT_FILE_MAX_BYTES) {
     throw new BotError("too-large", "the skill is too large");
   }
@@ -115,23 +111,4 @@ export function restoreSkill(root: string, id: string, archived: string): string
   renameSync(kept.at(-1)!.path, join(skills.at(-1)!.path, name));
   linkBotSkills(root, id);
   return name;
-}
-
-const FRONT = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-
-/** The `description:` line of a skill's front matter, unquoted; undefined when it has none. */
-export function descriptionOf(text: string): string | undefined {
-  const front = FRONT.exec(text)?.[1];
-  const value =
-    front === undefined ? undefined : /^description:[ \t]*(.*?)[ \t]*$/m.exec(front)?.[1];
-  if (value === undefined || value === "") return undefined;
-  if (value.startsWith('"') && value.endsWith('"')) {
-    try {
-      return String(JSON.parse(value));
-    } catch {
-      return value;
-    }
-  }
-  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replaceAll("''", "'");
-  return value;
 }

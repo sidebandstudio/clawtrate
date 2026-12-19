@@ -1129,7 +1129,7 @@ export type BridgeCommand =
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
-  /** On the engine: one of the bot's own skills, its whole `SKILL.md` and what a save is held to. */
+  /** On the engine: one of the bot's own skills, its description and instructions apart. */
   | { type: "readBotSkill"; botId: string; name: string }
   /** On the engine: a new skill of the bot's own, `skills/<name>/SKILL.md`. */
   | {
@@ -1140,11 +1140,15 @@ export type BridgeCommand =
       text: string;
       stamp: GatewayStamp;
     }
-  /** On the engine: a skill's `SKILL.md` saved, refused when it changed since `hash` was read. */
+  /**
+   * On the engine: a skill's description and instructions written back as its `SKILL.md`, the rest
+   * of its front matter kept; refused when the file changed since `hash` was read.
+   */
   | {
       type: "saveBotSkill";
       botId: string;
       name: string;
+      description: string;
       text: string;
       hash: string;
       stamp: GatewayStamp;
@@ -2330,6 +2334,12 @@ const skillName = (value: unknown): string => {
   return value;
 };
 
+const skillDescription = (value: unknown): string => {
+  const text = shortText(value, MAX_SKILL_DESCRIPTION_CHARS, "description");
+  if (/[\r\n]/.test(text)) throw new Error("invalid description");
+  return text;
+};
+
 const skillFileText = (value: unknown): string => {
   if (typeof value !== "string" || utf8Length(value) > MAX_SKILL_FILE_BYTES)
     throw new Error("The skill is too large to save.");
@@ -2370,7 +2380,10 @@ export type BotSkills = {
   agent: { name: string; description: string | null }[] | null;
 };
 
-/** One of the bot's own skills: its description, its whole `SKILL.md`, and the hash a save names. */
+/**
+ * One of the bot's own skills: the description in its front matter, its instructions after it
+ * (`text`), and the hash of its `SKILL.md` a save names.
+ */
 export type BotSkillRead = {
   name: string;
   description: string;
@@ -3544,7 +3557,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         name: skillName(command.name),
-        description: shortText(command.description, MAX_SKILL_DESCRIPTION_CHARS, "description"),
+        description: skillDescription(command.description),
         text: skillFileText(command.text),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -3555,6 +3568,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         name: skillName(command.name),
+        description: skillDescription(command.description),
         text: skillFileText(command.text),
         hash: command.hash,
         stamp: gatewayStampOf(command.stamp),

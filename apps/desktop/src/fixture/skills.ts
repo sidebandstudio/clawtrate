@@ -2,8 +2,9 @@
 // bot's folder: each bot starts with none of its own and an agent that has reported none. Add,
 // save, remove and Undo act on that copy; Remove keeps the skill to put back, never deleting it.
 import type { BotSkillRead, BridgeCommand } from "@clawtrate/core";
+import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 
-type Kept = { description: string; text: string; hash: string };
+type Kept = { text: string; hash: string };
 type SkillCommand = Extract<
   BridgeCommand,
   {
@@ -35,8 +36,7 @@ export function skillCommands(now: () => number) {
     if (!bot) bots.set(botId, (bot = { own: new Map(), archive: new Map() }));
     return bot;
   };
-  const kept = (description: string, text: string): Kept => ({
-    description,
+  const kept = (text: string): Kept => ({
     text,
     hash: hashOf(text).toString(16).padStart(64, "0"),
   });
@@ -53,21 +53,30 @@ export function skillCommands(now: () => number) {
       case "readBotSkill": {
         const skill = bot.own.get(command.name);
         if (!skill) throw new Error("That bot has no such skill.");
-        return { name: command.name, ...skill, editable: true } satisfies BotSkillRead;
+        const { description, body } = splitSkill(skill.text);
+        const { hash } = skill;
+        return {
+          name: command.name,
+          description,
+          text: body,
+          hash,
+          editable: true,
+        } satisfies BotSkillRead;
       }
       case "addBotSkill": {
         if (taken(command.name))
           throw new Error(
             `This bot already has a skill named ${command.name}. Choose another name.`,
           );
-        const file = `---\nname: ${command.name}\ndescription: ${JSON.stringify(command.description)}\n---\n\n${command.text.trimEnd()}\n`;
-        bot.own.set(command.name, kept(command.description, file));
+        const { name, description, text } = command;
+        bot.own.set(name, kept(joinSkill("", name, { description, body: text })));
         return;
       }
       case "saveBotSkill": {
         const skill = bot.own.get(command.name);
         if (skill?.hash !== command.hash) throw new Error("This file changed since it was read.");
-        bot.own.set(command.name, kept(skill.description, command.text));
+        const { name, description, text } = command;
+        bot.own.set(name, kept(joinSkill(skill.text, name, { description, body: text })));
         return;
       }
       case "removeBotSkill": {
