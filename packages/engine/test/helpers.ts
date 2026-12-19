@@ -4,10 +4,26 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** A call of an engine tool kept no `existed` before migration 62. */
-export const BEFORE_EXISTED = "ALTER TABLE items DROP COLUMN engine_existed;";
+/** Before migration 63, every hand-off belonged to a routine and used its time zone. */
+export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `
+  DROP INDEX brief_handoffs_by_task;
+  ALTER TABLE brief_handoffs RENAME TO brief_handoffs_63;
+  CREATE TABLE brief_handoffs (
+    turn_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    check_in_id TEXT NOT NULL,
+    sources_json TEXT NOT NULL,
+    read_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  INSERT INTO brief_handoffs SELECT turn_id, task_id, check_in_id, sources_json, read_json,
+    created_at FROM brief_handoffs_63;
+  DROP TABLE brief_handoffs_63;
+  CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);`;
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_EXISTED;
+export const BEFORE_LAST_MIGRATION = BEFORE_HANDOFFS_WITHOUT_ROUTINE;
+/** A call of an engine tool kept no `existed` before migration 62. */
+export const BEFORE_EXISTED = `${BEFORE_HANDOFFS_WITHOUT_ROUTINE} ALTER TABLE items DROP COLUMN engine_existed;`;
 /** Bots had no rules before migration 61. */
 export const BEFORE_BOT_RULES = `${BEFORE_EXISTED} ALTER TABLE bots DROP COLUMN rules_json;`;
 /** Bots had no profile switch, nor memory items a source, before the memory's migration (60). */

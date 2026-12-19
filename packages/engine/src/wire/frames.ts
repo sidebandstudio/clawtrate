@@ -135,8 +135,9 @@ export interface Message {
    */
   heardUpTo?: number;
   /**
-   * On a brief routine's reply that `publish_brief` wrote: its sections, rows, checked sources and
-   * read summary. Absent on every other message. An app from before briefs reads only `text`.
+   * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
+   * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other
+   * message. An app from before briefs reads only `text`.
    */
   brief?: Brief;
 }
@@ -198,11 +199,15 @@ export interface BriefSummary {
 }
 
 /**
- * What a brief routine's run published with `publish_brief`, kept on its reply beside the text (a
+ * What a brief's run published with `publish_brief`, kept on its reply beside the text (a
  * complete markdown brief, which an app that reads no `brief` shows).
  */
 export interface Brief {
-  checkInId: string;
+  /**
+   * The brief routine whose run published it; null for a brief its bot was asked for in an
+   * ordinary turn (`start_brief`), which no routine is behind.
+   */
+  checkInId: string | null;
   title: string;
   sections: Record<BriefSection, BriefItem[]>;
   read: BriefSummary;
@@ -1890,6 +1895,8 @@ export type ServerFrame =
        * offers a brief only after this.
        */
       briefs?: true;
+      /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
+      briefRoutines?: true;
       /** A paired manager can watch this Mac and manage its computer use. */
       macComputer?: true;
       protocol: number;
