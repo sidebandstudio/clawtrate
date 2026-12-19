@@ -330,8 +330,26 @@ function followCallHeight(stack: HTMLDivElement | null) {
   };
 }
 
+const MIC_NAME_LIMIT = 40;
+
+/** Leave room for the end of the microphone sentence, keeping whole characters. */
+function microphoneName(name: string) {
+  if (name.length < MIC_NAME_LIMIT) return { shown: name, atLimit: false };
+  const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  let count = 0;
+  for (const { index } of characters.segment(name)) {
+    if (count === MIC_NAME_LIMIT)
+      return { shown: `${name.slice(0, index).trimEnd()}…`, atLimit: true };
+    count++;
+  }
+  return { shown: name, atLimit: count === MIC_NAME_LIMIT };
+}
+
 function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope }) {
   const word = stateWord(view, bot.name);
+  const { shown: micName, atLimit } = useMemo(() => microphoneName(bot.name), [bot.name]);
+  const micLine = view.muted ? CALL_SCREEN_WORDS.mutedLine : CALL_SCREEN_WORDS.hears;
+  const fullLine = micLine(bot.name);
   const rest = view.muted
     ? view.phase !== "speaking"
     : view.phase === "working" || view.phase === "calling";
@@ -413,11 +431,19 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
           </button>
         </span>
       </div>
-      <p className="call-hears" data-testid="call-hears" data-muted={view.muted || undefined}>
+      <p
+        className="call-hears"
+        data-testid="call-hears"
+        data-muted={view.muted || undefined}
+        data-unbroken={!/\s/u.test(micName) || undefined}
+        data-at-limit={atLimit || undefined}
+        title={fullLine}
+      >
         {!view.muted && <span className="call-hears-dot" aria-hidden="true" />}
-        <span className="call-hears-text">
-          {view.muted ? CALL_SCREEN_WORDS.mutedLine(bot.name) : CALL_SCREEN_WORDS.hears(bot.name)}
+        <span className="call-hears-text" aria-hidden={micName !== bot.name || undefined}>
+          {micLine(micName)}
         </span>
+        {micName !== bot.name && <span className="visually-hidden">{fullLine}</span>}
       </p>
     </div>
   );

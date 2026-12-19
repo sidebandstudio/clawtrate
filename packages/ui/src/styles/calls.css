@@ -717,6 +717,16 @@ button.call-row-pill:hover {
     gap: var(--space-2);
   }
 
+  /* A single long word can otherwise leave only the microphone prefix on
+     the first line and push the end of the sentence off the second. */
+  .call-hears[data-unbroken] {
+    word-break: break-all;
+  }
+
+  .call-hears[data-unbroken][data-at-limit] {
+    padding-inline: var(--space-2);
+  }
+
   .call-button span:last-child {
     display: none;
   }

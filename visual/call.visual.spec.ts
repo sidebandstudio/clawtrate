@@ -687,6 +687,46 @@ async function checkCallName(page: Page, name: string) {
   }
 }
 
+for (const size of [PHONE, WIDE]) {
+  test.describe(`the microphone line at ${size.width}`, () => {
+    test.use(contextFor(size));
+    test("#3570: only the visible name is shortened after 40 whole characters, listening and muted", async ({
+      page,
+    }) => {
+      await open(page);
+      await callOn(page);
+      const forty = "Willow Creek Mountain Weather Watch Team";
+      const prefix = "a".repeat(39);
+      for (const [name, shown] of [
+        [forty, forty],
+        [forty + "s", forty + "…"],
+        [forty.repeat(2), forty + "…"],
+        ["W".repeat(39), "W".repeat(39)],
+        ["W".repeat(40), "W".repeat(40)],
+        ["W".repeat(80), "W".repeat(40) + "…"],
+        [prefix + "👩🏽‍🚀b", prefix + "👩🏽‍🚀…"],
+        [prefix + "e\u0301", prefix + "e\u0301"],
+        [prefix + "e\u0301b", prefix + "e\u0301…"],
+        [prefix + " b", prefix + "…"],
+      ] as const) {
+        await renameBot(page, name);
+        for (const muted of [false, true]) {
+          if (muted) await mute(page).click();
+          const sentence = (bot: string) =>
+            muted ? `You're muted · ${bot} waits for you` : `Mic on · only ${bot} hears you`;
+          const visible = hears(page).locator(".call-hears-text");
+          await expect(visible).toHaveText(sentence(shown));
+          await expect(hears(page)).toHaveAttribute("title", sentence(name));
+          expect(await hears(page).ariaSnapshot()).toContain(sentence(name));
+          expect(await visible.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+        }
+        await mute(page).click();
+        await run(page, 200);
+      }
+    });
+  });
+}
+
 for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
   test.describe(`the call strip at ${size.width}`, () => {
     test.use(contextFor(size));
@@ -705,7 +745,7 @@ for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
         await renameBot(page, name);
         for (const muted of [false, true]) {
           if (muted) await mute(page).click();
-          await expect(hears(page)).toHaveText(
+          await expect(hears(page).locator("span:not([aria-hidden])")).toHaveText(
             muted ? `You're muted · ${name} waits for you` : `Mic on · only ${name} hears you`,
           );
           const band = await message.evaluate(async (bubble) => {
