@@ -37,4 +37,5 @@ Direct downloads (Apple silicon and Intel, signed and notarized): https://clawtr
 - [Download for Mac](https://clawtrate.dev/download/mac/): Latest signed Mac beta builds for Apple silicon and Intel, Terminal install commands, and release notes.
 - [Use cases](https://clawtrate.dev/use-cases/): Step-by-step workflows for PDF research, scheduled morning briefings, T3 Code bug fixes, and remote machines over SSH.
 - [Documentation](https://clawtrate.dev/docs/): Setup guide for Codex and Claude Code on Mac, importing bots from OpenClaw or Hermes, agent tools, routines, remote machines, and earlier OpenClaw gateway documentation.
+- [Privacy](https://clawtrate.dev/privacy/): Where your work goes, screen access, paired devices, removing data and the waitlist.
 - [Source code on GitHub](https://github.com/sidebandstudio/clawtrate): MIT-licensed source repository and release archive.
