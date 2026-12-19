@@ -115,7 +115,7 @@ describe("Forget on a Remembered row", () => {
   });
 
   it("offers none for an item that existed already, a failed call or another tool", () => {
-    expect(rememberedItem(remember({ details: { existed: true } }), [saved], "t1")).toBeNull();
+    expect(rememberedItem(remember({ existed: true }), [saved], "t1")).toBeNull();
     expect(rememberedItem(remember({ isError: true }), [saved], "t1")).toBeNull();
     expect(rememberedItem(remember({ status: "running" }), [saved], "t1")).toBeNull();
     expect(rememberedItem(remember({ engineTool: "forget" }), [saved], "t1")).toBeNull();
@@ -131,6 +131,12 @@ describe("a memory tool's line", () => {
     expect(shownLineOf(remember(), {}, true).title).toBe("Forgot “Accepted an internship”");
     expect(shownLineOf(remember({ status: "running", endedAt: null, text: null }), {}).verb).toBe(
       "Remembering",
+    );
+  });
+
+  it("reads Already remembered for an item that was there before", () => {
+    expect(shownLineOf(remember({ existed: true }), {}).title).toBe(
+      "Already remembered “Accepted an internship”",
     );
   });
 

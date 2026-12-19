@@ -125,7 +125,7 @@ export function rememberedItem(
   taskId: string,
 ): MemoryEntry | null {
   if (call.engineTool !== "remember" || call.status !== "returned" || call.isError) return null;
-  if (call.details?.existed === true || !call.engineTitle) return null;
+  if (call.existed === true || !call.engineTitle) return null;
   const { scope } = call.args;
   const found = items.filter(
     (item) =>
