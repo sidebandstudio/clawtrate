@@ -375,6 +375,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
+  "apps/desktop/src/main/computer-inbox.ts:computerInbox>seen":
+    "the latest scan of at most 64 invitation names, cleared on close",
   "apps/desktop/src/main/update/address.ts:GITHUB_RELEASE_ASSETS.assetOrigins":
     "static, the one host GitHub redirects a release download to",
   "apps/desktop/src/main/update/fetch.ts:REDIRECTS": "static, the five redirect statuses",
