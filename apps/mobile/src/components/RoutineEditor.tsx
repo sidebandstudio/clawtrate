@@ -61,7 +61,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Modal } from "react-native";
+import { AccessibilityInfo, Keyboard, Modal } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   draftOf,
@@ -250,6 +250,13 @@ export function RoutineEditor({
   const stamp = { gatewayId: gateway, target: openedTarget };
   const [openedAt] = useState(connection.connectedAt);
   const animation = useSheetAnimation();
+  // On the folded Duo the stack stops drawing its bar once the keyboard has been up, and never draws
+  // it again. A new stack once the keyboard is gone has its bar; no one is typing by then.
+  const [stackKey, setStackKey] = useState(0);
+  useEffect(() => {
+    const hidden = Keyboard.addListener("keyboardDidHide", () => setStackKey((key) => key + 1));
+    return () => hidden.remove();
+  }, []);
   const [path, setPath] = useState<string[]>([]);
   const [tzQuery, setTzQuery] = useState("");
   const tzSearch = useNativeState("");
@@ -896,6 +903,7 @@ export function RoutineEditor({
         {/* The bar's Cancel takes the label colour of the app's other bar items; the form tints its
         controls, and Save, with the accent. */}
         <NavigationStack
+          key={stackKey}
           path={path}
           onPathChange={setPath}
           modifiers={[environment("colorScheme", scheme), tint(c.text)]}
