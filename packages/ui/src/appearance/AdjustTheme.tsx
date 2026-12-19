@@ -208,7 +208,10 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
     return () => cancelAnimationFrame(frame);
   }, [exporting]);
   const image = picture && "canvas" in picture ? picture : null;
-  const framed = useScenePicture(presentation ? image?.canvas : undefined);
+  // Settings covers the chat. Show the chosen light or weather in the sample too, over the
+  // whole canvas when the side has no layout. None on both rows leaves only the canvas.
+  const alive = !presentation && (own === undefined ? scene && theme.alive?.[mode] : own);
+  const pictureUrl = useScenePicture(presentation || alive ? image?.canvas : undefined);
   // Cropping repositions the same picture. Contrast depends on its
   // framing and strength, and stays the same as the focal point moves.
   const frame = framingOf(presentation);
@@ -247,6 +250,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
       theme.wallpaper ? check.step : undefined,
       presentation,
       own,
+      mode,
     );
     if ("refused" in result) return setError(result.refused);
     haptic("confirm");
@@ -310,6 +314,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
           aria-label="Conversation preview"
           data-solid={check?.solid || undefined}
           data-stage={presentation ? "" : undefined}
+          data-alive={alive ? "" : undefined}
         >
           <div
             className={theme.wallpaper ? "conversation-wallpaper" : "chat-landscape"}
@@ -318,7 +323,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
             style={style as CSSProperties}
           >
             <canvas width="900" height="600" ref={sample} />
-            {presentation && <SceneFrame picture={framed} />}
+            {(presentation || alive) && <SceneFrame picture={pictureUrl} />}
           </div>
           {presentation ? (
             <strong>Morning notes</strong>

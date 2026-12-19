@@ -1982,6 +1982,26 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toEqual(moving(snow));
   });
 
+  it("#3522: a system change before its notification cannot save dark's weather on light", () => {
+    const here = device();
+    const { store, host } = here.window();
+    store.chooseExtended(true);
+    store.chooseTheme("lagoon");
+    store.chooseMode("system");
+    const revision = store.themeRevision();
+    const side = store.shownMode();
+    expect(side).toBe("dark");
+    const before = here.storage.get("saved-themes");
+    store.previewLook(DEFAULT_LOOK, revision, undefined, snow);
+    // The media query already matches, but its change listener hasn't run yet.
+    host.systemLight = () => true;
+    expect(store.shownMode()).toBe("light");
+    expect(store.adjustTheme(DEFAULT_LOOK, revision, undefined, undefined, snow, side)).toEqual({
+      refused: SELECTION_CHANGED,
+    });
+    expect(here.storage.get("saved-themes")).toBe(before);
+  });
+
   it("#3522: None alone stops the shown side only, for a gallery theme's copy and a copy's Save; the other side keeps its own", () => {
     const here = device();
     const { store, dataset } = here.window();

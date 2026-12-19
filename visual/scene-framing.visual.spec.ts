@@ -991,6 +991,36 @@ test.describe("light and weather", () => {
     for (const rate of [6, 30])
       test.describe(`painted in Adjust's preview at ${size.name}, ${rate}x`, () => {
         test.use({ ...contextFor(size), reducedMotion: "reduce" });
+        test("#3522: a side's own light and weather paint beside the preview text over the whole picture", async ({
+          page,
+        }) => {
+          if (rate === 30) test.slow();
+          await start(page);
+          await press(page, "Scene");
+          const sample = sheet(page).locator(".ap-sample");
+          await slowed(page, rate, async () => {
+            // Try a different light, then weather alone, on a side that starts with Glints.
+            await choose(page, "Light", "Warm");
+            for (const [effect, aura] of [
+              ["none", "lantern"],
+              ["snow", "none"],
+            ] as const) {
+              if (effect === "snow") {
+                await choose(page, "Light", "None");
+                await atmosphere(page).selectOption({ label: "Snow" });
+              }
+              await expect(sample.locator(".scene-motion")).toHaveCount(2);
+              await standing(page, ".ap-sample .scene-frame", effect, aura);
+              await expect(sample.locator(".chat-landscape > canvas")).toBeVisible();
+              await expect(html(page)).not.toHaveAttribute("data-scene-frame", /.*/);
+              const paint = await paintOf(page, sample, [...SAMPLE_TEXT, ".ap-sample-bot"]);
+              expect(paint.left).toBeGreaterThan(0);
+              expect(paint.right).toBeGreaterThan(0);
+              expect(paint.under).toEqual([0, 0, 0, 0]);
+            }
+          });
+        });
+
         test(`#3445: each light and each weather paints beside the sample's column, never under its text`, async ({
           page,
         }) => {

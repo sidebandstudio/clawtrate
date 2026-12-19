@@ -1264,10 +1264,13 @@ export function createAppearanceStore(host: AppearanceHost) {
       layout?: Layout,
       /** The shown side's own light or weather as changed alone; null stops it. */
       own?: Alive | null,
+      openedOn?: Mode,
     ): KeptTheme | Refusal {
       follow(STAMP_KEY);
-      if (themeRevision !== revision || !read().extended) return { refused: SELECTION_CHANGED };
       const side = shownMode();
+      // The system can switch sides before its change event advances the revision.
+      if (themeRevision !== revision || !read().extended || (openedOn && openedOn !== side))
+        return { refused: SELECTION_CHANGED };
       const theme = themeOf(read(), side);
       const { alive, ...copy } = theme.saved
         ? theme
