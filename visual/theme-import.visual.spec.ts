@@ -59,6 +59,17 @@ export const FILES = {
   unsided: { name: "harbour.json", text: vscodeFile("Harbour", undefined, true) },
 } satisfies Record<string, FileText>;
 
+/** A Clawtrate theme file, which never pairs with another. */
+const CLAWTRATE: FileText = {
+  name: "tide.json",
+  text: JSON.stringify({
+    version: 1,
+    name: "Tide",
+    appearance: "dark",
+    colors: { background: "#0e1a26" },
+  }),
+};
+
 /** One file for each of the reader's four sentences. */
 export const REFUSED: Array<[string, FileText]> = [
   [
@@ -203,16 +214,11 @@ for (const [size, mode] of [
       expect(await page.evaluate(() => localStorage.getItem("clawtrate.mode"))).toBeNull();
     });
 
-    test("#3497: one file at a time; a file that names no side is set by its background, and can be changed", async ({
+    test("#3497: a file that names no side is set by its background, and can be changed", async ({
       page,
     }) => {
       await start(page, mode);
       let dialog = await importDialog(page);
-      // The chooser takes one file; two dropped are refused in one sentence.
-      await expect(dialog.locator('input[type="file"]')).not.toHaveAttribute("multiple");
-      await drop(dialog.getByTestId("theme-drop"), [FILES.dark, FILES.light]);
-      await expect(dialog.getByRole("alert")).toHaveText("Import one theme file at a time.");
-      await expect(panel(page)).toHaveCount(0);
       // Its background is dark: the dark side is chosen, said, and Preview is ready.
       await choose(dialog, [FILES.unsided]);
       await expect(dialog.getByRole("status")).toHaveText(
@@ -236,6 +242,58 @@ for (const [size, mode] of [
       dialog = await importDialog(page);
       await choose(dialog, [FILES.hc]);
       await importing(page, "Harbour High Contrast · Dark");
+    });
+
+    test("#3507: two files pair at their sides, ask when they collide, and preview dark first", async ({
+      page,
+    }) => {
+      await start(page, mode);
+      let dialog = await importDialog(page);
+      await expect(dialog.locator('input[type="file"]')).toHaveAttribute("multiple");
+      // Listed in the order they came, each at the side it states, with Preview ready.
+      await choose(dialog, [FILES.light, FILES.dark]);
+      const files = dialog.getByRole("list", { name: "Files to import" });
+      await expect(files.getByRole("listitem")).toHaveCount(2);
+      await expect(files.getByRole("listitem").first()).toContainText(FILES.light.name);
+      const sideOf = (file: string) => files.getByRole("radiogroup", { name: `${file} is` });
+      await expect(sideOf(FILES.light.name).getByRole("radio", { name: "Light" })).toBeChecked();
+      await expect(sideOf(FILES.dark.name).getByRole("radio", { name: "Dark" })).toBeChecked();
+      const go = dialog.getByRole("button", { name: "Preview" });
+      await expect(go).toBeEnabled();
+      await expect(dialog.getByRole("status")).toHaveCount(0);
+      // Two at one side ask, and Preview waits.
+      await sideOf(FILES.light.name).getByRole("radio", { name: "Dark" }).click();
+      await expect(dialog.getByRole("status")).toHaveText(
+        "Both files are dark. Choose one for each side.",
+      );
+      await expect(go).toBeDisabled();
+      await sideOf(FILES.light.name).getByRole("radio", { name: "Light" }).click();
+      await expect(dialog.getByRole("status")).toHaveCount(0);
+      await go.click();
+      // One name for both, the first listed file's without its closing "Light"; dark shown first.
+      await importing(page, "Harbour · Dark");
+      await expect(panel(page).locator(".tp-made")).toHaveCount(0);
+      await sideButton(page, "Light").click();
+      await expect(panel(page).locator(".tp-made")).toHaveCount(0);
+      await panel(page).getByRole("button", { name: "Cancel" }).click();
+      // More than two, or a Clawtrate theme file with another, are refused in one sentence.
+      dialog = await importDialog(page);
+      await drop(dialog.getByTestId("theme-drop"), [FILES.dark, FILES.light, FILES.hc]);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "Choose one theme file, or the light and dark files of one theme.",
+      );
+      await choose(dialog, [CLAWTRATE, FILES.dark]);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "Choose one theme file, or the light and dark files of one theme.",
+      );
+      await expect(panel(page)).toHaveCount(0);
+      // A file with no side of its own takes its background's, said, and can collide too.
+      await choose(dialog, [FILES.unsided, FILES.dark]);
+      await expect(dialog.getByRole("status")).toHaveText(
+        "harbour.json doesn't say whether it's light or dark, so it's set by its background." +
+          "Both files are dark. Choose one for each side.",
+      );
+      await expect(dialog.getByRole("button", { name: "Preview" })).toBeDisabled();
     });
 
     test("#3497: Install saves one theme with both sides, applies it, and Undo takes it back", async ({
@@ -335,6 +393,95 @@ for (const [size, mode] of [
       ]);
       await expect(dialog.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(/"Tide"/);
       await expect(dialog.getByRole("alert")).toHaveCount(0);
+    });
+
+    test("#3507: among two files, one of neither kind is named; two of one name each get their line", async ({
+      page,
+    }) => {
+      const errors: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text());
+      });
+      await start(page, mode);
+      const dialog = await importDialog(page);
+      const notes = { name: "notes.json", text: '{"name": "notes"}' };
+      await choose(dialog, [FILES.dark, notes]);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "notes.json isn't a Clawtrate or VS Code theme file.",
+      );
+      // One file, and pasted text, say it as the reader does.
+      await choose(dialog, [notes]);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "That isn't a Clawtrate or VS Code theme file.",
+      );
+      await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(notes.text);
+      await dialog.getByRole("button", { name: "Import and apply" }).click();
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "That isn't a Clawtrate or VS Code theme file.",
+      );
+      await dialog.getByRole("textbox", { name: "Theme JSON" }).fill("");
+      // Two dropped files of one name, neither stating a side: both listed, a line each.
+      await drop(dialog.getByTestId("theme-drop"), [FILES.unsided, FILES.unsided]);
+      const files = dialog.getByRole("list", { name: "Files to import" });
+      await expect(files.getByRole("listitem")).toHaveCount(2);
+      const line =
+        "harbour.json doesn't say whether it's light or dark, so it's set by its background.";
+      await expect(dialog.getByRole("status").locator("p")).toHaveText([
+        line,
+        line,
+        "Both files are dark. Choose one for each side.",
+      ]);
+      // Their side choices are named by place, and each changes only its own file's side.
+      const first = files.getByRole("radiogroup", { name: "First file, harbour.json, is" });
+      const second = files.getByRole("radiogroup", { name: "Second file, harbour.json, is" });
+      await expect(first.getByRole("radio", { name: "Dark" })).toBeChecked();
+      await expect(second.getByRole("radio", { name: "Dark" })).toBeChecked();
+      await first.getByRole("radio", { name: "Light" }).click();
+      await expect(first.getByRole("radio", { name: "Light" })).toBeChecked();
+      await expect(second.getByRole("radio", { name: "Dark" })).toBeChecked();
+      await expect(dialog.getByRole("button", { name: "Preview" })).toBeEnabled();
+      await second.getByRole("radio", { name: "Light" }).click();
+      await expect(second.getByRole("radio", { name: "Light" })).toBeChecked();
+      await expect(first.getByRole("radio", { name: "Light" })).toBeChecked();
+      await expect(dialog.getByRole("button", { name: "Preview" })).toBeDisabled();
+      expect(errors).toEqual([]);
+    });
+
+    test("#3507: two files pair by keyboard alone, from the chooser to the preview", async ({
+      page,
+    }) => {
+      await start(page, mode);
+      const dialog = await importDialog(page);
+      const day = { name: "day.json", text: FILES.light.text.replace("Harbour Light", "Day") };
+      const night = { name: "night.json", text: FILES.dark.text.replace("Harbour Dark", "Night") };
+      await choose(dialog, [day, night]);
+      const files = dialog.getByRole("list", { name: "Files to import" });
+      const radio = (file: string, side: "Light" | "Dark") =>
+        files.getByRole("radiogroup", { name: `${file} is` }).getByRole("radio", { name: side });
+      /** Tab forward until `target` has the keyboard. */
+      const tabTo = async (target: Locator) => {
+        for (let step = 0; step < 12; step += 1) {
+          if (await target.evaluate((element) => element === document.activeElement)) return;
+          await page.keyboard.press("Tab");
+        }
+        await expect(target).toBeFocused();
+      };
+      // Into the first file's side, which is Light: the arrow moves it to Dark, two at one side.
+      await tabTo(radio(day.name, "Light"));
+      await page.keyboard.press("ArrowRight");
+      await expect(radio(day.name, "Dark")).toBeChecked();
+      await expect(radio(day.name, "Dark")).toBeFocused();
+      await expect(dialog.getByRole("button", { name: "Preview" })).toBeDisabled();
+      // On to the second file's: Dark, moved to Light, and the two are apart again.
+      await tabTo(radio(night.name, "Dark"));
+      await page.keyboard.press("ArrowLeft");
+      await expect(radio(night.name, "Light")).toBeChecked();
+      await expect(dialog.getByRole("status")).toHaveCount(0);
+      // On to Preview, and Enter.
+      await tabTo(dialog.getByRole("button", { name: "Preview" }));
+      await page.keyboard.press("Enter");
+      // The first listed file names the pair; dark is shown first, which is now day.json's.
+      await importing(page, "Day · Dark");
     });
 
     test("#3497: the command palette's theme choice during an import is held", async ({ page }) => {
@@ -497,6 +644,24 @@ for (const rate of [6, 30]) {
       await settings.getByRole("button", { name: "Use Sundown" }).click();
       await expect.poll(() => root(page, "palette")).toBe("sundown");
       await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    });
+
+    test("#3507: two files pair, a collision waits, and the pair previews dark first", async ({
+      page,
+    }) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await start(page, "dark");
+      const dialog = await importDialog(page);
+      await choose(dialog, [FILES.light, FILES.dark]);
+      const files = dialog.getByRole("list", { name: "Files to import" });
+      const light = files.getByRole("radiogroup", { name: `${FILES.light.name} is` });
+      await light.getByRole("radio", { name: "Dark" }).click();
+      await expect(dialog.getByRole("button", { name: "Preview" })).toBeDisabled();
+      await light.getByRole("radio", { name: "Light" }).click();
+      await dialog.getByRole("button", { name: "Preview" }).click();
+      await importing(page, "Harbour · Dark");
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     });
   });
