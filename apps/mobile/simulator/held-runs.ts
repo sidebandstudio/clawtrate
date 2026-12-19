@@ -3,7 +3,7 @@
 // after the check releases it. Its `openclaw agent --timeout` is both the run's limit on the
 // gateway and, 30 s more, how long the CLI waits for its end, so it is derived here from the
 // Maestro limits of those flows. The flows are built here too, so the checks run the same steps
-// their unit test (test/held-runs.test.ts) adds up.
+// their unit test (test/load-or-try-again.test.ts) adds up.
 
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import {
@@ -14,6 +14,7 @@ import {
   see,
   tap,
   backToBots,
+  homeBar,
   openBotTasks,
   waitFor,
   waitGone,
@@ -228,15 +229,14 @@ export function f020Runs(key: string, title: string) {
           waitFor({ id: task }, 20_000),
           ...backToBots(),
           waitFor({ id: "home" }, 20_000),
-          tap({ id: "settings-button" }),
+          tap(homeBar.settings),
           waitFor({ id: "settings" }, 20_000),
           tap({ id: "disconnect" }),
           // The top level's state: `gateway-state-text` is only on Gateway details.
           waitFor({ id: "settings-gateway-state", text: "Disconnected" }, 30_000),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }, 20_000),
-          notSee({ id: "connection-dot-connected" }),
-          see({ id: "connection-dot-disconnected" }),
+          see({ text: "Settings\\. Gateway disconnected\\." }),
           ...openBotTasks("marlow"),
           waitFor({ id: task }, 30_000),
           tap({ id: task }),

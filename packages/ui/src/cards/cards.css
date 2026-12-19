@@ -847,6 +847,22 @@
   overflow-wrap: anywhere;
 }
 
+.card .mac-title,
+.card .mac-away + .request-actions .button {
+  overflow-wrap: anywhere;
+}
+
+.card .mac-away {
+  color: var(--text-muted);
+}
+
+.card .mac-away + .request-actions .button {
+  max-width: 100%;
+  min-height: 36px;
+  height: auto;
+  white-space: normal;
+}
+
 .card .request-summary b {
   font-weight: var(--weight-strong);
 }

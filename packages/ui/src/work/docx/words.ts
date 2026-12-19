@@ -35,4 +35,6 @@ export const DOCX_WORDS = {
   /** A picture's text when the document gives it none. */
   picture: "A picture in the document",
   notes: "Notes",
+  /** A sheet's name: one for each page the file breaks to. */
+  page: (n: number, of: number) => `Page ${n} of ${of}`,
 };

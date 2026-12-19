@@ -1,18 +1,22 @@
 // The engine's own process (`src/engine/utility.ts`), in this process: fake ports in place of
 // Electron's, a real engine in a temporary home and a scripted agent.
 import { ScriptedAgent } from "@clawtrate/agents";
-import { FILE_NOT_REMOVED_LINE, PUSH_FAILED_LINE } from "@clawtrate/engine";
+import { FILE_NOT_REMOVED_LINE, PUSH_FAILED_LINE, SCHEMA_VERSION } from "@clawtrate/engine";
 import { createEngineClient, type EngineClient } from "@clawtrate/engine-client";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { CLOSED_MS } from "../../../packages/engine/src/record-switch.ts";
+import { openDatabase } from "../../../packages/engine/src/schema.ts";
+import { BEFORE_LAST_MIGRATION } from "../../../packages/engine/test/helpers.ts";
 import {
   fileNotRemovedTo,
   serveEngine,
@@ -394,4 +398,138 @@ describe("a stored file a sweep can't remove", () => {
     ]);
     expect(said).toEqual([]);
   }, 60_000);
+});
+
+/** A clock that moves only when told, for an engine's closed stretch. */
+function handClock() {
+  let time = 0;
+  const timers = new Set<{ at: number; fn: () => void }>();
+  return {
+    now: () => time,
+    after(ms: number, fn: () => void) {
+      const timer = { at: time + ms, fn };
+      timers.add(timer);
+      return () => void timers.delete(timer);
+    },
+    advance(ms: number) {
+      time += ms;
+      for (const timer of [...timers].sort((a, b) => a.at - b.at)) {
+        if (timer.at > time) continue;
+        timers.delete(timer);
+        timer.fn();
+      }
+    },
+  };
+}
+
+/** Each table's columns and each index of the record at `path`. */
+function shapeOf(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const names = (type: string) =>
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = ? ORDER BY name")
+        .all(type)
+        .map((row) => String(row.name));
+    return {
+      tables: Object.fromEntries(
+        names("table").map((table) => [
+          table,
+          db
+            .prepare(`PRAGMA table_info("${table}")`)
+            .all()
+            .map((column) => `${column.name} ${column.type}`),
+        ]),
+      ),
+      indexes: names("index"),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * `where`'s record as the release before the last migration left it: the next start migrates it.
+ * It is held to that: a copy migrated by the last migration alone has exactly a new record's shape.
+ */
+function fromBefore(where: string): void {
+  const record = join(where, "record.sqlite");
+  const db = new DatabaseSync(record);
+  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';
+    UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'opened_for_schema';`);
+  db.close();
+  const dir = tempDir("engine-utility-shape-");
+  const copy = join(dir, "before.sqlite");
+  copyFileSync(record, copy);
+  openDatabase(copy).close();
+  const fresh = join(dir, "new.sqlite");
+  openDatabase(fresh).close();
+  expect(shapeOf(copy)).toEqual(shapeOf(fresh));
+}
+
+/** Moves `clock` a second at a time until `main` is answered; how far it moved. */
+async function movedUntilAnswered(main: FakeMainPort, clock: ReturnType<typeof handClock>) {
+  let moved = 0;
+  for (;;) {
+    if (main.sent.some((message) => message.type !== "file-not-removed")) return moved;
+    if (moved > 120_000) throw new Error("Never answered.");
+    clock.advance(1000);
+    moved += 1000;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+describe("the app's own engine after an app update that changes its record", () => {
+  it("says it listens only once it has stayed closed five seconds on its clock, then lets the app in", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    fromBefore(where);
+    const clock = handClock();
+    const key = secret();
+    const { main, closed } = serve({ home: where, secret: key }, () => ({ clock }));
+    expect(await movedUntilAnswered(main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    const { port } = await main.ready();
+    const client = await clientOn(port, key);
+    expect(client.state.connection.status).toBe("connected");
+    main.emit("close");
+    await closed;
+  });
+
+  it("ends held by its code when its start keeps failing, never says it listens, and tries again at the next start", async () => {
+    const { where, port } = await homeWithKeptPort();
+    fromBefore(where);
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    for (let failure = 1; failure <= 3; failure += 1) {
+      const { main, closed } = serve({ home: where, secret: secret() }, () => ({
+        clock: handClock(),
+      }));
+      expect(await main.answer()).toEqual({ type: "failed", code: "PORT_TAKEN", port });
+      main.emit("message", { data: { type: "stop" } });
+      await expect(closed).rejects.toMatchObject({ code: "PORT_TAKEN" });
+    }
+    const held = serve({ home: where, secret: secret() }, () => ({ clock: handClock() }));
+    // Its fields alone: how many starts failed, and the last one's reason.
+    expect(await held.main.answer()).toEqual({
+      type: "failed",
+      code: "HELD",
+      why: "failing",
+      failures: 3,
+      reason: `Port ${port} is in use by another program; the engine keeps its port for its devices.`,
+    });
+    expect(held.main.sent).toHaveLength(1);
+    held.main.emit("message", { data: { type: "stop" } });
+    await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "failing" });
+    await new Promise<void>((resolve) => holder.close(() => resolve()));
+    // The cause gone, the app's Try again starts it again: it tries again, and opens.
+    const clock = handClock();
+    const again = serve({ home: where, secret: secret() }, () => ({ clock }));
+    expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    expect((await again.main.ready()).port).toBe(port);
+    again.main.emit("close");
+    await again.closed;
+  });
 });

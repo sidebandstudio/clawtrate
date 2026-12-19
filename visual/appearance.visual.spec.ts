@@ -1,5 +1,5 @@
 // Settings › Appearance: light, dark or the system's beside the title, the gallery of themes, and
-// your messages. A theme repaints the whole window at once, and its colours are drawn before the
+// your messages. A theme repaints the whole window, and its colours are drawn before the
 // app's bundle runs the next time. Pictures: Appearance in dark and light at both widths, and a
 // chat under a dark theme and a light one.
 import { test, type Page } from "@playwright/test";
@@ -22,6 +22,7 @@ async function appearance(page: Page) {
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await expect(settings.locator("#b-section-title")).toHaveText("Appearance");
+  await expect(settings.getByRole("button", { name: "Attach image" })).toBeVisible();
   return settings;
 }
 
@@ -73,9 +74,12 @@ for (const size of [WIDE, PHONE]) {
           theme === "dark" ? "Dark" : "Light",
         );
         const cards = settings.getByRole("list", { name: "Themes" }).getByRole("listitem");
-        await expect(cards).toHaveCount(12);
+        await expect(cards).toHaveCount(14);
+        await expect(cards.nth(1)).toContainText("Sundown");
+        await expect(cards.nth(5)).toContainText("Ember");
+        await expect(cards.nth(6)).toContainText("Downtown");
         await expect(
-          settings.getByRole("button", { name: "Clawtrate", exact: true }),
+          settings.getByRole("button", { name: "Use Clawtrate", exact: true }),
         ).toHaveAttribute("aria-pressed", "true");
         await expect(
           settings
@@ -90,11 +94,10 @@ for (const size of [WIDE, PHONE]) {
         const settings = await appearance(page);
         const name = theme === "dark" ? "Ocean" : "Solstice";
         const before = await root(page);
-        await settings.getByRole("button", { name, exact: true }).click();
-        await expect(settings.getByRole("button", { name, exact: true })).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
+        await settings.getByRole("button", { name: `Use ${name}`, exact: true }).click();
+        await expect(
+          settings.getByRole("button", { name: `Use ${name}`, exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
         const after = await root(page);
         expect(after.palette).toBe(name.toLowerCase());
         expect(after.ground).not.toBe(before.ground);
@@ -112,15 +115,15 @@ for (const size of [WIDE, PHONE]) {
 test.describe("appearance before the app draws", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("draws a chosen theme's colours before the bundle runs, and a circle shows its appearance", async ({
+  test("draws a chosen theme's colours before the bundle runs, and the card menu switches appearance", async ({
     page,
   }) => {
     await openFixture(page, SCENE, "dark");
     const settings = await appearance(page);
-    // Lagoon's light circle: the light appearance, in Lagoon.
-    await settings.getByRole("button", { name: "Lagoon, light" }).click();
+    await settings.getByRole("button", { name: "Options for Lagoon" }).click();
+    await page.getByRole("menuitem", { name: "Use in light mode" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await expect(settings.getByRole("button", { name: "Lagoon, light" })).toHaveAttribute(
+    await expect(settings.getByRole("button", { name: "Use Lagoon", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -148,3 +151,67 @@ test.describe("appearance before the app draws", () => {
     expect(await root(page)).toEqual(chosen);
   });
 });
+
+for (const size of SIZES) {
+  test.describe(`Themes toolbar at ${size.width}`, () => {
+    test.use(contextFor(size));
+    test("#3384: the heading, saved count and full button labels fit with zero, one and several saved themes", async ({
+      page,
+    }) => {
+      await openFixture(page, SCENE);
+      const settings = await appearance(page);
+      const toolbar = settings.locator(".ap-heading");
+      for (const [count, name] of ["", "Ocean", "Iris"].entries()) {
+        if (name) {
+          await settings.getByRole("button", { name: "Options for " + name, exact: true }).click();
+          await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+        }
+        await expect(toolbar.locator(":scope > *")).toHaveText([
+          "Themes",
+          ...(count ? [count + " saved"] : []),
+          "Import theme",
+          "Add theme",
+        ]);
+        await toolbar.scrollIntoViewIfNeeded();
+        const layout = await toolbar.evaluate((bar) => {
+          const inside = (box: DOMRect, bounds: DOMRect) =>
+            box.left >= bounds.left &&
+            box.right <= bounds.right &&
+            box.top >= bounds.top &&
+            box.bottom <= bounds.bottom;
+          const overlaps = (a: DOMRect, b: DOMRect) =>
+            a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          const toolbar = bar.getBoundingClientRect();
+          const viewport = new DOMRect(0, 0, innerWidth, innerHeight);
+          const items = Array.from(bar.children);
+          const boxes = items.map((item) => item.getBoundingClientRect());
+          const issues: string[] = [];
+          for (const [index, item] of items.entries()) {
+            const box = boxes[index]!;
+            const label = item.textContent;
+            if (!inside(box, toolbar) || !inside(box, viewport))
+              issues.push(label + " outside the toolbar or window");
+            if (boxes.slice(0, index).some((other) => overlaps(box, other)))
+              issues.push(label + " overlaps another item");
+            // The count and “saved” can be separate text nodes. Measure both, excluding the icon.
+            const range = document.createRange();
+            range.selectNodeContents(item);
+            if (item.firstElementChild) range.setStartAfter(item.firstElementChild);
+            const text = range.getBoundingClientRect();
+            if (!text.width || !inside(text, box)) issues.push(label + " is clipped");
+            if (Array.from(range.getClientRects()).some((rect) => rect.top !== text.top))
+              issues.push(label + " wraps");
+          }
+          const rows = boxes.map((box) => Math.round(box.y + box.height / 2));
+          return { issues, rows };
+        });
+        expect.soft(layout.issues, `${count} saved`).toEqual([]);
+        const title = layout.rows[0]!;
+        const actions = layout.rows.at(-1)!;
+        expect.soft(layout.rows).toEqual([title, ...(count ? [title] : []), actions, actions]);
+        if (size.phone) expect.soft(actions).toBeGreaterThan(title);
+        else expect.soft(actions).toBe(title);
+      }
+    });
+  });
+}

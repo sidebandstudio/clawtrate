@@ -1,20 +1,102 @@
-// A Word document's tree (docx.ts), drawn by the app's own elements in the rendered Markdown
-// view's measure and type (F-650): `.md` inside `.reader-preview`, so Find, the outline and the
-// place a file reopens at work on it as they do on a report. Every kind is a React element of its
-// own and every string is text; nothing from the file is markup, an attribute or an address,
-// except a link's address that `safeHref` let through, which opens as a Markdown link does.
+// A Word document's tree (docx.ts), drawn by the app's own elements (F-650) as its pages: one white
+// sheet for each page the file breaks to, in its page's size and margins, scaled to the pane's
+// width, each paragraph set as the file sets it, in a local serif, sans or mono family. Inside
+// `.md` in `.reader-preview`, so Find, the outline and the place a file reopens at work on it as
+// they do on a report. Each sheet draws its section's header in its top margin and its footer in
+// its bottom margin, at the distances the file gives, in the same kinds as the body; a page number
+// or count of pages in them is the sheet's own and the count of sheets where the file breaks to more
+// than one sheet; a heading in them is drawn as a paragraph, so the outline lists the body's
+// headings alone. Every kind is a React
+// element of its own and every string is text; nothing from the file is markup, an attribute or an
+// address, except a link's address that `safeHref` let through, which opens as a Markdown link
+// does. What the file sets is drawn only as numbers the reader bounded and choices it named.
+//
+// Every length is points times `--docx-pt`, the pane's width over the file's widest page, one
+// scale for every sheet. While an edge is held, the sheets and their text scale together.
+// Releasing it lays the document out at its new size.
 
-import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { OpenablePicture } from "../../PictureViewer.tsx";
 import { CloseIcon } from "../../icons.tsx";
 import { bytesAddress } from "../artifact.ts";
 import type { Comment } from "./comments.ts";
-import type { Block, DocxDocument, Inline, ListBlock, Marks } from "./docx.ts";
+import type {
+  Block,
+  DocxDocument,
+  Inline,
+  ListBlock,
+  Look,
+  Marks,
+  PageLayout,
+  SectionFrames,
+  Split,
+} from "./docx.ts";
+import { pt, tableBorders } from "./table-borders.ts";
 import { DOCX_WORDS } from "./words.ts";
 import "./docx.css";
 
+/** A single line's height as a multiple of the size: about Word's for its usual faces. */
+const SINGLE = 1.15;
+
+/**
+ * A paragraph's look as its style; nothing where the file sets nothing. A part a page splits off
+ * keeps what belongs to the paragraph's ends to the end it has: the space before and the first
+ * line's indent to its first part, the space after to its last, and a justified line to the end
+ * of a part that runs on.
+ */
+function lookStyle(
+  { look, continues, continued }: Split,
+  indents = true,
+): CSSProperties | undefined {
+  if (!look) return undefined;
+  const style: CSSProperties = {};
+  if (look.align) style.textAlign = look.align;
+  if (look.size !== undefined) style.fontSize = pt(look.size);
+  if (look.line) {
+    const { rule, value } = look.line;
+    style.lineHeight =
+      rule === "multiple"
+        ? Math.round(value * SINGLE * 1000) / 1000
+        : rule === "exact"
+          ? pt(value)
+          : `max(${SINGLE}em, ${pt(value)})`;
+  }
+  // Word adds the space after one paragraph to the space before the next: padding, not margins.
+  if (look.before && !continued) style.paddingBlockStart = pt(look.before);
+  if (look.after && !continues) style.paddingBlockEnd = pt(look.after);
+  if (look.align === "justify" && continues) style.textAlignLast = "justify";
+  if (indents) {
+    if (look.start) style.marginInlineStart = pt(look.start);
+    if (look.end) style.marginInlineEnd = pt(look.end);
+    if (look.first && !continued) style.textIndent = pt(look.first);
+  }
+  return style;
+}
+
+const familyClass = (family: Look["family"]) => (family ? `docx-${family}` : undefined);
+
 function marked(text: string, marks: Marks): ReactNode {
   let out: ReactNode = text;
+  if (marks.size !== undefined || marks.family)
+    out = (
+      <span
+        className={familyClass(marks.family)}
+        style={marks.size !== undefined ? { fontSize: pt(marks.size) } : undefined}
+      >
+        {out}
+      </span>
+    );
   if (marks.sup) out = <sup>{out}</sup>;
   if (marks.sub) out = <sub>{out}</sub>;
   if (marks.strike) out = <s>{out}</s>;
@@ -36,11 +118,25 @@ function reveal(element: HTMLElement | null) {
   element?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+/**
+ * The number of the sheet a header or footer is drawn on and the count of sheets, where the sheets
+ * are known: null where the file breaks to no page, so one sheet holds it all, and its page fields
+ * show what it stored.
+ */
+const SheetNumber = createContext<{ page: number; pages: number } | null>(null);
+
 function Inlines({ content, pictures, selection }: TextProps & { selection: Selection }) {
+  const sheet = useContext(SheetNumber);
   return content.map((each, index) => {
     switch (each.kind) {
       case "text":
         return <Fragment key={index}>{marked(each.text, each.marks)}</Fragment>;
+      case "page-field":
+        return (
+          <Fragment key={index}>
+            {marked(sheet === null ? each.text : String(sheet[each.field]), each.marks)}
+          </Fragment>
+        );
       case "break":
         return <br key={index} />;
       case "comment": {
@@ -83,7 +179,7 @@ function Inlines({ content, pictures, selection }: TextProps & { selection: Sele
           <span
             key={index}
             className="docx-picture"
-            style={each.width ? { maxWidth: each.width } : undefined}
+            style={each.width ? { width: pt(each.width * 0.75) } : undefined}
           >
             <OpenablePicture url={url} alt={each.alt || DOCX_WORDS.picture} />
           </span>
@@ -99,9 +195,11 @@ function Passage({
   className,
   content,
   pictures,
+  split = {},
 }: TextProps & {
   tag: "p" | "span" | (typeof HEADINGS)[number];
   className?: string | undefined;
+  split?: Split;
 }) {
   const [opened, setOpened] = useState<{
     content: Inline[];
@@ -123,7 +221,15 @@ function Passage({
   const id = useId();
   return (
     <>
-      <Tag className={className}>
+      <Tag
+        className={
+          [className, familyClass(split.look?.family)].filter(Boolean).join(" ") || undefined
+        }
+        style={lookStyle(split, Tag !== "span")}
+        // Find reads the two parts of a split paragraph as one (`reader-find.ts`).
+        data-continues={split.continues ? "" : undefined}
+        data-continued={split.continued ? "" : undefined}
+      >
         <Inlines content={content} pictures={pictures} selection={{ current, toggle, id }} />
       </Tag>
       {current && (
@@ -160,29 +266,79 @@ function Passage({
   );
 }
 
-function List({ list, pictures }: { list: ListBlock; pictures: Array<string | null> }) {
+/**
+ * A list. Where every item has its indent (`ListIndent`) and the list sits at a known place, `base`
+ * points from the margin, each item's number is drawn where its indent puts it and its text after
+ * the number's hanging room; otherwise each level is a quarter inch further in, as before.
+ */
+function List({
+  list,
+  pictures,
+  base = 0,
+}: {
+  list: ListBlock;
+  pictures: Array<string | null>;
+  base?: number | null;
+}) {
   const Tag = list.ordered ? "ol" : "ul";
+  const placed = base !== null && list.items.length > 0 && list.items.every((item) => item.indent);
   return (
-    <Tag className="docx-list">
-      {list.items.map((item, index) => (
-        <li key={index}>
-          {item.label && <span className="docx-label">{item.label}</span>}
-          <Passage tag="span" className="docx-item" content={item.content} pictures={pictures} />
-          {item.lists.map((sub, at) => (
-            <List key={at} list={sub} pictures={pictures} />
-          ))}
-        </li>
-      ))}
+    <Tag className="docx-list" style={placed ? { paddingLeft: 0 } : undefined}>
+      {list.items.map((item, index) => {
+        const indent = placed ? item.indent! : null;
+        // Where its number starts, from the margin.
+        const at = indent ? indent.start - indent.hanging : null;
+        return (
+          <li key={index} style={at !== null ? { marginLeft: pt(at - base!) } : undefined}>
+            {(item.label || indent) && (
+              <span
+                className="docx-label"
+                style={indent ? { minWidth: pt(indent.hanging) } : undefined}
+              >
+                {item.label}
+              </span>
+            )}
+            <Passage
+              tag="span"
+              className="docx-item"
+              content={item.content}
+              pictures={pictures}
+              split={item}
+            />
+            {item.lists.map((sub, n) => (
+              <List key={n} list={sub} pictures={pictures} base={at} />
+            ))}
+          </li>
+        );
+      })}
     </Tag>
   );
 }
 
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
+/**
+ * Drawing a header or footer: a heading there is a paragraph, bold as a heading is, so the outline
+ * and a screen reader's headings are the body's alone.
+ */
+const InFrame = createContext(false);
+
 function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string | null> }) {
+  const inFrame = useContext(InFrame);
   return blocks.map((block, index) => {
     switch (block.kind) {
       case "heading": {
+        if (inFrame)
+          return (
+            <Passage
+              tag="p"
+              key={index}
+              className="docx-p docx-heading"
+              content={block.content}
+              pictures={pictures}
+              split={block}
+            />
+          );
         // One of the six heading elements, by lookup: never a name built from the file.
         const Tag = HEADINGS[block.level - 1] ?? "h6";
         return (
@@ -192,10 +348,18 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
             className={block.title ? "docx-title" : undefined}
             content={block.content}
             pictures={pictures}
+            split={block}
           />
         );
       }
       case "paragraph":
+        // An empty paragraph: one blank line at its size and spacing, nothing to read or find.
+        if (block.content.length === 0)
+          return (
+            <p key={index} className="docx-p" aria-hidden="true" style={lookStyle(block)}>
+              <br />
+            </p>
+          );
         return (
           <Passage
             tag="p"
@@ -203,33 +367,60 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
             className="docx-p"
             content={block.content}
             pictures={pictures}
+            split={block}
           />
         );
       case "list":
         return <List key={index} list={block} pictures={pictures} />;
+      // A page break inside a table's cell or a note: a quiet rule. In the body each starts a
+      // sheet of its own (`sheetsOf`), so none reaches here.
       case "page":
         return <hr key={index} className="docx-page" />;
-      case "table":
+      case "table": {
+        // Its own borders where the file gives any; none where it gives none, as in Word.
+        const bordered =
+          block.borders !== undefined ||
+          block.rows.some((row) => row.cells.some((cell) => cell.borders));
+        const styles = bordered ? tableBorders(block) : undefined;
         return (
           <div key={index} className="table-wrap">
             <table>
               <tbody>
                 {block.rows.map((row, at) => (
-                  <tr key={at}>
-                    {row.cells.map((cell, n) => {
-                      const Cell = row.header ? "th" : "td";
-                      return (
-                        <Cell key={n} colSpan={cell.span > 1 ? cell.span : undefined}>
-                          <Blocks blocks={cell.blocks} pictures={pictures} />
-                        </Cell>
-                      );
-                    })}
-                  </tr>
+                  <Fragment key={at}>
+                    {/* A line its cells can't draw, drawn by a row of its own: nothing to read. */}
+                    {styles?.rules.has(at) && (
+                      <tr aria-hidden="true">
+                        {styles.rules.get(at)!.map((segment, n) => (
+                          <td
+                            key={n}
+                            colSpan={segment.span > 1 ? segment.span : undefined}
+                            style={segment.style}
+                          />
+                        ))}
+                      </tr>
+                    )}
+                    <tr>
+                      {row.cells.map((cell, n) => {
+                        const Cell = row.header ? "th" : "td";
+                        return (
+                          <Cell
+                            key={n}
+                            colSpan={cell.span > 1 ? cell.span : undefined}
+                            style={styles?.cells[at]?.[n]}
+                          >
+                            <Blocks blocks={cell.blocks} pictures={pictures} />
+                          </Cell>
+                        );
+                      })}
+                    </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
         );
+      }
     }
   });
 }
@@ -254,21 +445,184 @@ export function pictureAddresses(
   });
 }
 
-/** The document, drawn; its notes at the end. */
-export function DocxView({ doc }: { doc: DocxDocument }) {
+/**
+ * A page's blocks and its layout; its section, by its index in `sections`, and whether it is the
+ * section's first page.
+ */
+type Sheet = { layout: PageLayout; blocks: Block[]; section: number; first: boolean };
+
+/**
+ * The body's blocks as the pages the file breaks them to: a new sheet at each page break, at a
+ * paragraph set to start a page and at a section that starts one, nowhere else. Text is never
+ * measured to break a page: a long run with no break is one sheet, as tall as it needs.
+ */
+export function sheetsOf(doc: Pick<DocxDocument, "blocks" | "sections">): Sheet[] {
+  const last = doc.sections.length - 1;
+  const sheet = (section: number, first: boolean): Sheet => {
+    const at = Math.min(section, last);
+    return { layout: doc.sections[at]!, blocks: [], section: at, first };
+  };
+  const sheets: Sheet[] = [sheet(0, true)];
+  for (const block of doc.blocks)
+    if (block.kind === "page")
+      sheets.push(sheet(block.section, Math.min(block.section, last) !== sheets.at(-1)!.section));
+    else sheets.at(-1)!.blocks.push(block);
+  return sheets;
+}
+
+/**
+ * The header and footer `number`, a sheet of a section with `frames`, draws, by their numbers in
+ * the document's parts: its section's first page's, an even page's, or the default, as the file
+ * chooses. None where the file gives none for that page.
+ */
+export function sheetFrames(
+  frames: SectionFrames | undefined,
+  sheet: Pick<Sheet, "first">,
+  number: number,
+  evenAndOdd: boolean,
+): { header?: number | undefined; footer?: number | undefined } {
+  if (!frames) return {};
+  const kind =
+    sheet.first && frames.titlePage ? "first" : evenAndOdd && number % 2 === 0 ? "even" : "default";
+  return { header: frames.headers[kind], footer: frames.footers[kind] };
+}
+
+/**
+ * The page's size and margins, at the file's one scale. Where it draws a header, the sheet's room
+ * starts at the header's distance from the top, and the header keeps the body off the top margin;
+ * a footer, likewise at the bottom.
+ */
+const sheetStyle = (
+  { width, height, top, right, bottom, left }: PageLayout,
+  header: number | null,
+  footer: number | null,
+) =>
+  ({
+    "--docx-page-width": width,
+    "--docx-page-height": height,
+    padding: `${pt(header ?? top)} ${pt(right)} ${pt(footer ?? bottom)} ${pt(left)}`,
+  }) as CSSProperties;
+
+/** A header or footer: at least as tall as the margin's room past its distance from the edge. */
+function Frame({
+  kind,
+  blocks,
+  room,
+  pictures,
+}: {
+  kind: "header" | "footer";
+  blocks: Block[];
+  room: number;
+  pictures: Array<string | null>;
+}) {
+  return (
+    <div className={`docx-${kind}`} style={{ minHeight: pt(Math.max(0, room)) }}>
+      <InFrame.Provider value={true}>
+        <Blocks blocks={blocks} pictures={pictures} />
+      </InFrame.Provider>
+    </div>
+  );
+}
+
+/** The document, drawn as its pages; its notes at the end of the last. */
+export function DocxView({
+  doc,
+  firstOnly = false,
+}: {
+  doc: DocxDocument;
+  /** Its first sheet alone, as a cover draws it; page numbers and counts still the whole file's. */
+  firstOnly?: boolean;
+}) {
   const pictures = useMemo(() => pictureAddresses(doc.pictures), [doc]);
+  const sheets = useMemo(() => sheetsOf(doc), [doc]);
+  const pages = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = pages.current;
+    const shell = list?.closest(".shell");
+    if (!list || !shell) return;
+    // One measurement at the press. The container keeps following the pane,
+    // without wrapping every paragraph at every intermediate width.
+    const holdWidth = () => {
+      const width = shell.hasAttribute("data-resizing") ? list.getBoundingClientRect().width : 0;
+      if (width) list.style.setProperty("--docx-held-width", `${width}px`);
+      else list.style.removeProperty("--docx-held-width");
+    };
+    const observer = new MutationObserver(holdWidth);
+    observer.observe(shell, { attributeFilter: ["data-resizing"] });
+    holdWidth();
+    return () => observer.disconnect();
+  }, []);
+  const drawn = firstOnly ? sheets.slice(0, 1) : sheets;
+  // One scale for the file: the pane's width over its widest page drawn.
+  const widest = Math.max(...drawn.map((sheet) => sheet.layout.width));
+  // A page number and count are the sheets' own only where the file breaks to pages: one sheet that
+  // holds a whole file with no break may stand for many pages.
+  const known = sheets.length > 1;
   return (
     <div className="md docx">
-      <Blocks blocks={doc.blocks} pictures={pictures} />
-      {doc.notes.length > 0 && (
-        <ol className="docx-notes" aria-label={DOCX_WORDS.notes}>
-          {doc.notes.map((note) => (
-            <li key={note.number} value={note.number}>
-              <Blocks blocks={note.blocks} pictures={pictures} />
-            </li>
-          ))}
-        </ol>
-      )}
+      <div className="docx-pages" ref={pages} style={{ "--docx-widest": widest } as CSSProperties}>
+        {drawn.map((sheet, index) => {
+          const frames = doc.frames?.[sheet.section];
+          const parts = sheetFrames(frames, sheet, index + 1, doc.evenAndOdd === true);
+          const header = parts.header === undefined ? undefined : doc.parts?.[parts.header];
+          const footer = parts.footer === undefined ? undefined : doc.parts?.[parts.footer];
+          const body = (
+            <>
+              <Blocks blocks={sheet.blocks} pictures={pictures} />
+              {index === sheets.length - 1 && doc.notes.length > 0 && (
+                <ol className="docx-notes" aria-label={DOCX_WORDS.notes}>
+                  {doc.notes.map((note) => (
+                    <li key={note.number} value={note.number}>
+                      <Blocks blocks={note.blocks} pictures={pictures} />
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </>
+          );
+          const { layout } = sheet;
+          return (
+            <div
+              key={index}
+              className="docx-sheet"
+              role="group"
+              aria-label={DOCX_WORDS.page(index + 1, sheets.length)}
+              data-framed={header || footer ? "" : undefined}
+              style={sheetStyle(
+                layout,
+                header && frames ? frames.header : null,
+                footer && frames ? frames.footer : null,
+              )}
+            >
+              {header || footer ? (
+                <SheetNumber.Provider
+                  value={known ? { page: index + 1, pages: sheets.length } : null}
+                >
+                  {header && frames && (
+                    <Frame
+                      kind="header"
+                      blocks={header}
+                      room={layout.top - frames.header}
+                      pictures={pictures}
+                    />
+                  )}
+                  <div className="docx-body">{body}</div>
+                  {footer && frames && (
+                    <Frame
+                      kind="footer"
+                      blocks={footer}
+                      room={layout.bottom - frames.footer}
+                      pictures={pictures}
+                    />
+                  )}
+                </SheetNumber.Provider>
+              ) : (
+                body
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

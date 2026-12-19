@@ -8,7 +8,7 @@
       "version": "versions 2026.10.6, 2026.11.13 and 2026.12.2",
       "license": "MIT",
       "copyright": "Copyright (c) 2026 OpenClaw Foundation",
-      "shipsIn": ["desktop", "mobile"],
+      "shipsIn": ["desktop", "mobile", "engine"],
       "files": [
         {
           "repoPath": "packages/core/src/desktop.ts",
@@ -88,17 +88,22 @@
         {
           "repoPath": "packages/engine/src/tools/computer.ts",
           "upstream": "extensions/cua-computer/src/actions.ts (v2026.12.2)",
-          "shipsIn": ["desktop"]
+          "shipsIn": ["desktop", "engine"]
         },
         {
-          "repoPath": "apps/desktop/src/main/computer/driver.ts",
+          "repoPath": "packages/engine/src/mac/driver.ts",
           "upstream": "CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)",
-          "shipsIn": ["desktop"]
+          "shipsIn": ["desktop", "engine"]
         },
         {
-          "repoPath": "apps/desktop/src/main/computer/mac.ts",
+          "repoPath": "packages/engine/src/mac/host.ts",
           "upstream": "extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)",
-          "shipsIn": ["desktop"]
+          "shipsIn": ["desktop", "engine"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/engine-host.m",
+          "upstream": "CuaDriverHostCoordinator.swift (v2026.12.2)",
+          "shipsIn": []
         },
         {
           "repoPath": "apps/desktop/packaging/mac/console.m",
@@ -130,6 +135,11 @@
           "repoPath": "apps/desktop/packaging/mac/preview.m",
           "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)",
           "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/engine-host.m",
+          "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (single setup frame)",
+          "shipsIn": []
         }
       ]
     },

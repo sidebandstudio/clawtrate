@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { StatePatch } from "./state-patch.ts";
 import type { LateChoice } from "./late-questions.ts";
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import { asRecord } from "./mapping.ts";
@@ -22,6 +23,7 @@ import type { DesktopUpdates, UpdateTrack } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
 import type { LinkedThread } from "./thread-link.ts";
 import type { DesktopNotifications } from "./notifications.ts";
+import type { SpeechSource } from "./speech.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
@@ -31,7 +33,11 @@ import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts"
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ClaudeCodeSwitch } from "./found-accounts.ts";
-import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
+import {
+  MAX_REDUCED_PICTURE_BYTES,
+  type ChatPictureRead,
+  type SentPictureRead,
+} from "./pictures.ts";
 import { PictureSaveRefused, type CreatedBot } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import type {
@@ -113,7 +119,12 @@ import {
   MAX_PHONE_CODE_ID_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
-import { ASK_AGENT_PROMPT_MAX_CHARS, ASK_AGENT_SCHEMA_MAX_CHARS } from "./types.ts";
+import {
+  ASK_AGENT_PROMPT_MAX_CHARS,
+  ASK_AGENT_SCHEMA_MAX_CHARS,
+  ASK_IMAGE_CHARS,
+  ASK_IMAGE_COUNT,
+} from "./types.ts";
 import type {
   AgentAskEnd,
   AskableSubscriptions,
@@ -148,9 +159,14 @@ import {
   type CheckInRead,
 } from "./check-ins.ts";
 import {
+  BRIEF_READS,
   MAX_DRAFT_KEY_CHARS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
+  type BriefDelivery,
+  type BriefRead,
+  type BriefRoutineEdit,
+  type NewBriefRoutine,
   type CalendarRuns,
   type RoutineRuns,
   type RoutineHistory,
@@ -159,6 +175,7 @@ import {
   type RoutineFields,
   type RoutineRevision,
   type RoutineRemove,
+  type RoutineRestore,
   type RoutineRunNow,
   type RoutineSchedule,
   type RoutineSaveCheck,
@@ -231,7 +248,23 @@ import {
 export type MacView = {
   working: boolean;
   control: boolean;
+  /** Another view holds control. This viewer can take it with a new press. */
+  occupied?: true;
+  /** This particular view lost control to another device. */
+  taken?: true;
+  /** Only a full frame on the controlling view can carry input. */
+  frameId?: string;
+  validForMs?: number;
 } & ({ status: "frame"; jpeg: string } | { status: "locked" | "display" | "recording" | "failed" });
+
+type MacPoint = { x: number; y: number };
+export type MacInput =
+  | ({ action: "click" | "double_click" | "right_click" | "move" } & MacPoint)
+  | ({ action: "drag"; to_x: number; to_y: number } & MacPoint)
+  | ({ action: "scroll"; direction: "up" | "down" | "left" | "right"; amount: number } & MacPoint)
+  | { action: "key"; keys: string }
+  | { action: "type"; text: string };
+type MacTarget = { key: string; view: string };
 
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
@@ -441,6 +474,24 @@ export type BridgeCommand =
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
    */
   | { type: "unlinkThread"; key: string; messageId: string; taskId: string; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps calls (`ConnectionState.calls`): start a call with the task's bot, its
+   * speech on this device. `voice` is the device's name for the voice its replies are spoken in
+   * (null or none for the device's own); `pace` how fast, 1 being the voice's own. Answered with
+   * the call's id.
+   */
+  | { type: "startCall"; key: string; voice?: string | null; pace?: number }
+  /** Hang up the task's call; `incomplete` when it was cut mid-sentence. */
+  | { type: "endCall"; key: string; callId: string; incomplete?: true }
+  /** Send what the person said on the call as the task's message, said in that call. */
+  | { type: "sendSpoken"; key: string; callId: string; text: string }
+  /**
+   * How much of a bot's reply spoken on the call the person heard before its playback was cut: a
+   * place in its text, in UTF-16 units.
+   */
+  | { type: "heard"; key: string; callId: string; messageId: string; upTo: number }
+  /** Good call or Bad call, or null to take it back. */
+  | { type: "callFeedback"; key: string; callId: string; feedback: "good" | "bad" | null }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string }
   | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
@@ -547,8 +598,17 @@ export type BridgeCommand =
     }
   /** The checkout's patch for one of a task's files. */
   | { type: "readCheckoutDiff"; key: string; path: string }
-  /** A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`). */
-  | { type: "readChatPicture"; key: string; artifactId: string; stamp?: GatewayStamp }
+  /**
+   * A picture the bot handed over in the task, by the id its message gave (`ChatPictureRead`).
+   * `offset`: the next piece of one read a piece at a time (`PicturePiece`).
+   */
+  | {
+      type: "readChatPicture";
+      key: string;
+      artifactId: string;
+      stamp?: GatewayStamp;
+      offset?: number;
+    }
   /** A file that isn't a picture the bot handed over, by the id its message gave (`ChatFileRead`). */
   | {
       type: "readChatFile";
@@ -569,6 +629,8 @@ export type BridgeCommand =
       messageKey: string;
       index: number;
       stamp?: GatewayStamp;
+      /** The next piece of one read a piece at a time (`PicturePiece`). */
+      offset?: number;
     }
   /** The next part of a file on its way to this viewer (`FileTransferStart`). */
   | { type: "readFileChunk"; id: string; index: number }
@@ -595,6 +657,16 @@ export type BridgeCommand =
   // Changing routines (automation.md sections 9 and 10). The engine refuses each below admin.
   // `stamp` is where a draft was opened: a write waits for it to match.
   | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
+   * `checkin.create` with its `purpose`, `reads` and `deliver`. Answered as a routine's write.
+   */
+  | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps briefs: change a brief routine's name, message, schedule, reads or
+   * delivery, the engine's `checkin.update` with only the fields `edit` gives.
+   */
+  | { type: "updateBriefRoutine"; id: string; edit: BriefRoutineEdit; stamp: GatewayStamp }
   /**
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
@@ -631,11 +703,32 @@ export type BridgeCommand =
       type: "setRoutineEnabled";
       id: string;
       enabled: boolean;
+      /**
+       * On the engine, pausing with Undo of a resume: `imported` puts back one that came over with
+       * its bot as it was. Any other pause is the person's.
+       */
+      pausedReason?: "imported";
+      /**
+       * An Undo's: the pause or resume it undoes (`RoutineWrite.change`). The engine does nothing
+       * once that change is superseded; null, for one that changed nothing, sends nothing.
+       */
+      ifChange?: string | null;
       listedOn: number;
       stamp: GatewayStamp;
     }
   | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
+  /**
+   * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
+   * `ifChange`: the delete it undoes (`RoutineRemove.change`); nothing is done once superseded.
+   */
+  | {
+      type: "restoreRoutine";
+      id: string;
+      ifChange?: string;
+      listedOn: number;
+      stamp: GatewayStamp;
+    }
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
@@ -674,7 +767,11 @@ export type BridgeCommand =
    */
   | {
       type: "askAgent";
+      /** A separate artwork request on a subscription offering ChatGPT plan generation. */
+      illustration?: true;
       wait?: "short" | "long";
+      /** PNG previews in the order shown, as base64 without a URL or file name. */
+      images?: string[];
       subscription: string;
       model: string;
       /** One of the levels the model lists; left out, the agent uses its own. */
@@ -1078,8 +1175,9 @@ export type BridgeCommand =
       base: SidebarPrefs | null;
       stamp?: GatewayStamp;
     }
-  | { type: "viewMac"; key: string; full: boolean; stamp: HelloStamp }
-  | { type: "controlMac"; take: boolean; stamp: HelloStamp }
+  | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
+  | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
+  | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
   /**
    * The Computer tab (`computer.ts`). `computerShow` makes this viewer's pane
    * about one of its open tasks and answers the pane's id in
@@ -1357,6 +1455,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
   takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
   unlinkThread: void;
+  startCall: { callId: string };
+  endCall: void;
+  sendSpoken: { messageId: string };
+  heard: void;
+  callFeedback: void;
   sendAgain: { messageId: string };
   retryNotRun: void;
   dismissNotRun: void;
@@ -1395,6 +1498,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
+  createBriefRoutine: RoutineWrite;
+  updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: Routine | null;
@@ -1402,6 +1507,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setRoutineEnabled: RoutineWrite;
   runRoutineNow: RoutineRunNow;
   removeRoutine: RoutineRemove;
+  restoreRoutine: RoutineRestore;
   refreshAccounts: void;
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
@@ -1536,6 +1642,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeSidebar: void;
   viewMac: MacView;
   controlMac: boolean;
+  inputMac: boolean;
   computerShow: { viewer: string };
   computerLeave: void;
   computerTabs: void;
@@ -1646,6 +1753,12 @@ export type HostInfo = {
 /** Where an install's OpenClaw gateway ran: this computer, or the host its saved address names. */
 export type GatewayBefore = { at: "here" } | { at: "host"; host: string };
 
+/**
+ * A moment the trackpad can be felt at, on a Mac: a step along a scale or a row passing a place
+ * (`align`), a row taken up (`lift`) or let go into its new place (`return`), and a choice confirmed.
+ */
+export type HapticKind = "align" | "lift" | "return" | "confirm";
+
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
 export type ClawtrateBridge = {
   readonly desktopUpdates: DesktopUpdates;
@@ -1653,6 +1766,8 @@ export type ClawtrateBridge = {
   getState(): ClawtrateState;
   subscribe(listener: (state: ClawtrateState) => void): () => void;
   send(command: BridgeCommand): Promise<void>;
+  /** Start reading a likely next chat without selecting it. Release when the pointer leaves. */
+  prefetchTask?(key: string, delayMs: number): () => void;
   /** Like `send`, and resolves with the command's answer. */
   invoke<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /**
@@ -1716,7 +1831,46 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /**
+   * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
+   * only to the window in front and never in quick succession. Absent everywhere else.
+   */
+  haptic?(kind: HapticKind): void;
+  /**
+   * The Mac's thermal state, now and as it changes (#3353): a moving wallpaper holds while it is
+   * serious or critical. Absent where the host has none to give: the web preview and the iPhone app.
+   */
+  onThermalState?(listener: (state: ThermalState) => void): () => void;
+  /**
+   * Whether the Mac is in Low Power Mode, now and as it changes (#3406): a moving wallpaper and
+   * the scenes' motion hold while it is. Absent where the host has none to give.
+   */
+  onLowPower?(listener: (on: boolean) => void): () => void;
+  /**
+   * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
+   * the host has no on-device recognition: the composer then shows no microphone.
+   */
+  speech?: SpeechSource;
 };
+
+/** The Mac's thermal state, as the system reports it. */
+export type ThermalState = "unknown" | "nominal" | "fair" | "serious" | "critical";
+
+const THERMAL_STATES: readonly ThermalState[] = [
+  "unknown",
+  "nominal",
+  "fair",
+  "serious",
+  "critical",
+];
+
+/** Low Power Mode from the host, checked: on only when it says exactly true. */
+export const lowPowerOf = (raw: unknown): boolean => raw === true;
+
+/** A thermal state from the host, checked: anything that isn't one is unknown. */
+export function thermalStateOf(raw: unknown): ThermalState {
+  return THERMAL_STATES.find((state) => state === raw) ?? "unknown";
+}
 
 /**
  * How a save ended. A failed write is read back before anything is said about
@@ -1751,10 +1905,18 @@ export const START_REF = /^[0-9a-f]{32}$/;
  */
 export const MAX_UNRESOLVED_STARTS = 3;
 
+/**
+ * The query parameter a viewer adds to its bridge socket's URL (`?patches=1`) to take each update
+ * after the hello as a `patch` against the last state it was sent. A viewer without it, as every
+ * release before patches, gets each update as a whole `state`, after a reconnect too.
+ */
+export const BRIDGE_PATCHES_PARAM = "patches";
+
 /** Messages a web host sends over its bridge socket. */
 export type BridgeServerMessage =
   | { type: "hello"; info: HostInfo; state: ClawtrateState }
   | { type: "state"; state: ClawtrateState }
+  | { type: "patch"; patch: StatePatch }
   | { type: "result"; id: string; ok: true; value?: unknown }
   /**
    * `taskId`: the one task the command named that its refusal is for (`refusedTaskId`); with it,
@@ -2044,6 +2206,9 @@ function id(value: unknown, what: string): string {
   return value;
 }
 
+/** The longest name of a call's voice a command may give, as the engine takes one. */
+const MAX_CALL_VOICE_CHARS = 100;
+
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
 
@@ -2059,6 +2224,10 @@ function filePath(value: unknown, allowRoot = false): string {
   }
   return value;
 }
+
+/** Where the next piece of a picture read a piece at a time starts; none for the first. */
+const pictureOffset = (value: unknown): { offset?: number } =>
+  value === undefined ? {} : { offset: count(value, MAX_REDUCED_PICTURE_BYTES, "picture offset") };
 
 function count(value: unknown, max: number, what: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max)
@@ -2539,6 +2708,26 @@ function readValueOf(value: unknown): ReadValue {
   return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
 }
 
+/** A brief's reads as a command gives them: each kind once, at least one, and nothing else. */
+function briefReads(value: unknown): BriefRead[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > BRIEF_READS.length)
+    throw new Error("invalid brief reads");
+  const kinds = value.map((each) => {
+    const read = record(each, "brief read");
+    if (Object.keys(read).length !== 1) throw new Error("invalid brief read");
+    return oneOf(read.kind, BRIEF_READS, "brief read");
+  });
+  if (new Set(kinds).size !== kinds.length) throw new Error("invalid brief reads");
+  return kinds.map((kind) => ({ kind }));
+}
+
+/** Where a brief goes as a command gives it: its bot's chat always, the phone or not. */
+function briefDelivery(value: unknown): BriefDelivery {
+  const { chat, phone, ...rest } = record(value, "brief delivery");
+  if (chat !== true || Object.keys(rest).length > 0) throw new Error("invalid brief delivery");
+  return { chat: true, phone: flag(phone) };
+}
+
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
     name: shortText(value.name, 256, "name"),
@@ -2552,6 +2741,37 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
 function shortText(value: unknown, max: number, what: string): string {
   if (typeof value !== "string" || value.length > max) throw new Error(`invalid ${what}`);
   return value;
+}
+
+function macTarget(value: unknown): MacTarget {
+  const { key, view } = record(value, "Mac view");
+  return { key: sessionKey(key), view: shortText(view, 64, "view") };
+}
+
+function macInput(value: unknown): MacInput {
+  const { action, x, y, to_x, to_y, keys, text, direction, amount } = record(value, "Mac input");
+  if (action === "key") return { action, keys: shortText(keys, 80, "keys") };
+  if (action === "type") return { action, text: shortText(text, 32, "text") };
+  function part(n: unknown) {
+    if (typeof n === "number" && n >= 0 && n < 1) return n;
+    throw new Error("invalid position");
+  }
+  const point = { x: part(x), y: part(y) };
+  if (action === "drag") return { action, ...point, to_x: part(to_x), to_y: part(to_y) };
+  if (action === "scroll") {
+    if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 1 || amount > 100)
+      throw new Error("invalid scroll");
+    return {
+      action,
+      ...point,
+      direction: oneOf(direction, ["up", "down", "left", "right"] as const, "direction"),
+      amount,
+    };
+  }
+  return {
+    action: oneOf(action, ["click", "double_click", "right_click", "move"] as const, "click"),
+    ...point,
+  };
 }
 
 /**
@@ -2665,6 +2885,41 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
+    case "createBriefRoutine": {
+      const input = record(command.input, "brief routine");
+      const { delivery: _, ...fields } = routineFields({ ...input, delivery: "none" });
+      return {
+        type: "createBriefRoutine",
+        input: {
+          ...fields,
+          botId: botId(input.botId),
+          reads: briefReads(input.reads),
+          deliver: briefDelivery(input.deliver),
+        },
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "updateBriefRoutine": {
+      const edit = record(command.edit, "brief routine edit");
+      const known = ["name", "text", "schedule", "reads", "deliver"];
+      if (Object.keys(edit).some((each) => !known.includes(each)))
+        throw new Error("invalid brief routine edit");
+      const { name, text, schedule, reads, deliver } = edit;
+      return {
+        type: "updateBriefRoutine",
+        id: id(command.id, "routine id"),
+        edit: {
+          ...(name === undefined ? {} : { name: shortText(name, 256, "name") }),
+          ...(text === undefined
+            ? {}
+            : { text: shortText(text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction") }),
+          ...(schedule === undefined ? {} : { schedule: routineSchedule(schedule) }),
+          ...(reads === undefined ? {} : { reads: briefReads(reads) }),
+          ...(deliver === undefined ? {} : { deliver: briefDelivery(deliver) }),
+        },
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
     case "checkRoutineCreate":
       return {
         type: "checkRoutineCreate",
@@ -2700,6 +2955,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setRoutineEnabled",
         id: id(command.id, "routine id"),
         enabled: flag(command.enabled),
+        ...(command.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
+        ...(command.ifChange === null
+          ? { ifChange: null }
+          : command.ifChange === undefined
+            ? {}
+            : { ifChange: id(command.ifChange, "routine change") }),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreRoutine":
+      return {
+        type: command.type,
+        id: id(command.id, "routine id"),
+        ...(command.ifChange === undefined
+          ? {}
+          : { ifChange: id(command.ifChange, "routine change") }),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -2807,7 +3078,30 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "updateEngine":
       return command.now === true ? { type: command.type, now: true } : { type: command.type };
     case "askAgent": {
-      const { schema, wait, effort } = command;
+      const { schema, wait, effort, images, illustration } = command;
+      if (
+        illustration !== undefined &&
+        (illustration !== true ||
+          schema !== undefined ||
+          wait !== "long" ||
+          typeof command.prompt !== "string" ||
+          command.prompt.length > 4800)
+      )
+        throw new Error("invalid illustration request");
+      if (images !== undefined) {
+        if (!Array.isArray(images) || !images.length || images.length > ASK_IMAGE_COUNT)
+          throw new Error("invalid image count");
+        const limit = Math.floor(ASK_IMAGE_CHARS / images.length);
+        for (const image of images) {
+          if (
+            typeof image !== "string" ||
+            image.length > limit ||
+            image.length % 4 ||
+            !/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(image)
+          )
+            throw new Error("invalid image preview");
+        }
+      }
       if (wait !== undefined && wait !== "short" && wait !== "long")
         throw new Error("invalid wait");
       if (
@@ -2820,11 +3114,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid shape");
       return {
         type: "askAgent",
+        ...(illustration ? { illustration: true as const } : {}),
         ...(wait === undefined ? {} : { wait }),
         subscription: id(command.subscription, "subscription"),
         model: id(command.model, "model"),
         ...(effort === undefined ? {} : { effort: id(effort, "effort") }),
         prompt: shortText(command.prompt, ASK_AGENT_PROMPT_MAX_CHARS, "question"),
+        ...(images === undefined ? {} : { images: [...images] }),
         ...(schema === undefined
           ? {}
           : { schema: JSON.parse(JSON.stringify(schema)) as Record<string, unknown> }),
@@ -3568,6 +3864,53 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         taskId: sessionKey(command.taskId),
         stamp: gatewayStampOf(command.stamp),
       };
+    // The engine checks a call's voice, pace and place in a reply, and says why in its own words.
+    case "startCall": {
+      const { voice, pace } = command;
+      if (voice !== undefined && voice !== null) shortText(voice, MAX_CALL_VOICE_CHARS, "voice");
+      if (pace !== undefined && (typeof pace !== "number" || !Number.isFinite(pace)))
+        throw new Error("invalid pace");
+      return {
+        type: "startCall",
+        key: sessionKey(command.key),
+        ...(voice === undefined ? {} : { voice: voice as string | null }),
+        ...(pace === undefined ? {} : { pace: pace as number }),
+      };
+    }
+    case "endCall":
+      if (command.incomplete !== undefined && command.incomplete !== true)
+        throw new Error("invalid call end");
+      return {
+        type: "endCall",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        ...(command.incomplete === true ? { incomplete: true as const } : {}),
+      };
+    case "sendSpoken":
+      return {
+        type: "sendSpoken",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        text: messageText(command.text),
+      };
+    case "heard":
+      return {
+        type: "heard",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        messageId: id(command.messageId, "message id"),
+        upTo: count(command.upTo, Number.MAX_SAFE_INTEGER, "place heard"),
+      };
+    case "callFeedback":
+      return {
+        type: "callFeedback",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        feedback:
+          command.feedback === null
+            ? null
+            : oneOf(command.feedback, ["good", "bad"] as const, "feedback"),
+      };
     case "createTask": {
       if (typeof command.botId !== "string" || !BOT_ID_PATTERN.test(command.botId)) {
         throw new Error("invalid bot id");
@@ -3725,6 +4068,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         artifactId: id(command.artifactId, "picture id"),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+        ...pictureOffset(command.offset),
       };
     case "readChatFile":
       return {
@@ -3740,6 +4084,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageKey: id(command.messageKey, "message key"),
         index: count(command.index, MAX_ATTACHMENTS_PER_MESSAGE - 1, "file index"),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+        ...pictureOffset(command.offset),
       };
     case "listMemory":
       return { type: command.type, botId: botId(command.botId) };
@@ -3919,11 +4264,25 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "viewMac",
         key: sessionKey(command.key),
         full: command.full,
+        ...(command.view === undefined ? {} : { view: shortText(command.view, 64, "view") }),
         stamp: phoneStampOf(command.stamp),
       };
     case "controlMac":
       if (typeof command.take !== "boolean") throw new Error("invalid control");
-      return { type: "controlMac", take: command.take, stamp: phoneStampOf(command.stamp) };
+      return {
+        type: "controlMac",
+        take: command.take,
+        stamp: phoneStampOf(command.stamp),
+        ...(command.remote === undefined ? {} : { remote: macTarget(command.remote) }),
+      };
+    case "inputMac":
+      return {
+        type: "inputMac",
+        remote: macTarget(command.remote),
+        frameId: shortText(command.frameId, 64, "frame"),
+        input: macInput(command.input),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "computerShow":
       return { type: "computerShow", key: sessionKey(command.key) };
     case "computerLeave":
@@ -4532,6 +4891,10 @@ class ViewerSession implements BridgeSession {
         );
       case "createRoutine":
         return client.createRoutine(command.input, command.key, owner, command.stamp);
+      case "createBriefRoutine":
+      case "updateBriefRoutine":
+        // Only the engine keeps briefs.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "checkRoutineCreate":
         return client.checkRoutineCreate(command.key, command.input, command.stamp);
       case "checkRoutineUpdate":
@@ -4559,6 +4922,9 @@ class ViewerSession implements BridgeSession {
         return client.runRoutineNow(command.id, owner, command.listedOn, command.stamp);
       case "removeRoutine":
         return client.removeRoutine(command.id, owner, command.listedOn, command.stamp);
+      // A gateway deletes a routine at once: there is nothing to put back.
+      case "restoreRoutine":
+        return { status: "unsupported" } satisfies RoutineRestore;
       case "refreshAccounts":
         return client.refreshAccounts();
       // Only a host that can look on its own Mac answers this, before it gets here (#1657).
@@ -4774,6 +5140,7 @@ class ViewerSession implements BridgeSession {
         return client.setBotFastMode(command.botId, command.on, command.stamp);
       case "viewMac":
       case "controlMac":
+      case "inputMac":
       case "setBotComputer":
       case "setBotPermissions":
         // Only the engine keeps these permissions.
@@ -4887,6 +5254,13 @@ class ViewerSession implements BridgeSession {
         return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
       case "unlinkThread":
         // Only the engine keeps a sent link apart from the message's words.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
+      case "startCall":
+      case "endCall":
+      case "sendSpoken":
+      case "heard":
+      case "callFeedback":
+        // Only the engine keeps calls.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "changeNotRunComputerUse":
         return client.changeNotRunComputerUse(
@@ -5385,16 +5759,23 @@ export function batchSnapshots(
   subscribe: (listener: (state: ClawtrateState) => void) => () => void,
   emit: (state: ClawtrateState) => void,
   delayMs = 16,
+  /** A first usable view can go out immediately, including any changes already waiting. */
+  immediate?: (state: ClawtrateState) => boolean,
 ): () => void {
   let pending: ClawtrateState | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    const latest = pending;
+    pending = null;
+    if (latest) emit(latest);
+  };
   const unsubscribe = subscribe((state) => {
     pending = state;
-    timer ??= setTimeout(() => {
-      timer = null;
-      if (pending) emit(pending);
-      pending = null;
-    }, delayMs);
+    if (immediate?.(state)) {
+      if (timer !== null) clearTimeout(timer);
+      flush();
+    } else timer ??= setTimeout(flush, delayMs);
   });
   return () => {
     unsubscribe();

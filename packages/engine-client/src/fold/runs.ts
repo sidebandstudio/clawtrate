@@ -1,6 +1,7 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
 import {
   BOT_MESSAGE_TOOL,
+  engineRowTitle,
   MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
@@ -9,7 +10,7 @@ import {
   type RunState,
   type Step,
 } from "@clawtrate/core";
-import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
+import { recoveryOf, type AgentRequest, type Turn, type WorkItem } from "@clawtrate/engine/wire";
 import { cardId, drawnAs } from "./cards.ts";
 
 const ENDED: Record<string, RunState> = {
@@ -116,6 +117,7 @@ export function stepOf(
       ? callOf(item)
       : { toolName: BOT_MESSAGE_TOOL, args: { label: messaged.name } };
   const started = messaged?.taskId ?? startedTask;
+  const engineTitle = item.engineTitle === undefined ? null : engineRowTitle(item.engineTitle);
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
@@ -160,6 +162,10 @@ export function stepOf(
           },
         }),
     ...(startedTask === null ? {} : { startedTask }),
+    // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
+    // Its title as the row shows it, which keeps the step within its bound.
+    ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),
+    ...(engineTitle === null ? {} : { engineTitle }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
     ...filesOf(item),
   };
@@ -178,6 +184,58 @@ function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
     reason: CLOSED[request.status] ?? ended,
     ...(request.answeredAt === undefined ? {} : { answeredAt: request.answeredAt }),
   };
+}
+
+/**
+ * What a restart did to the turn, from its record alone (`Turn.recovery`), with where Review work
+ * takes the person when it is an action: the one it names, or else the turn's last action, never
+ * its thinking. Where it is a reply is found from the turn's replies (`recoveryReplies`).
+ */
+function recoveryOfTurn(turn: Turn, items: readonly WorkItem[]): Pick<Run, "recovery"> {
+  const kept = recoveryOf(turn.recovery);
+  if (kept === undefined) return {};
+  const { boundary } = kept;
+  const actions = items.filter((each) => each.kind !== "thinking");
+  const item =
+    kept.outcome === "unknown" && boundary !== undefined && "item" in boundary
+      ? (actions.find((each) => each.ordinal === boundary.item) ?? actions.at(-1))
+      : undefined;
+  return {
+    recovery: {
+      outcome: kept.outcome,
+      ...(kept.reasons === undefined ? {} : { reasons: [...kept.reasons] }),
+      ...(kept.action === true ? { action: true as const } : {}),
+      ...(item === undefined ? {} : { target: { kind: "step" as const, id: item.id } }),
+    },
+  };
+}
+
+/**
+ * A run's recovery with what only the turn's replies tell (`replies`, its bot messages in order,
+ * by their rows' ids and their ordinals in the task): Review work's reply, the one at the
+ * boundary's ordinal, or else the last; and, for a run its agent took again, the first reply of
+ * that attempt, before which it says so.
+ */
+export function recoveryReplies(
+  run: Run,
+  turn: Turn,
+  replies: readonly { id: string; ordinal: number }[],
+): Run {
+  const recovery = run.recovery;
+  const kept = recoveryOf(turn.recovery);
+  if (recovery === undefined || kept === undefined || recovery.target !== undefined) return run;
+  if (replies.length === 0) return run;
+  const at = (id: string): Run => ({
+    ...run,
+    recovery: { ...recovery, target: { kind: "reply", id } },
+  });
+  if (kept.outcome === "resumed") {
+    const own = `${turn.id}~${kept.generation}/`;
+    return at((replies.find((each) => each.id.startsWith(own)) ?? replies[0]!).id);
+  }
+  const { boundary } = kept;
+  if (kept.outcome !== "unknown" || boundary === undefined || !("message" in boundary)) return run;
+  return at((replies.find((each) => each.ordinal === boundary.message) ?? replies.at(-1)!).id);
 }
 
 /**
@@ -259,6 +317,7 @@ export function runOf(
     ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
       ? { restarted: true as const }
       : {}),
+    ...recoveryOfTurn(turn, items),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

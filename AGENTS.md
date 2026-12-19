@@ -18,6 +18,8 @@ Public text describes Clawtrate on its own terms. It never describes Clawtrate o
 
 The engine runs on a machine the person chooses and drives the agent program installed there. The machine, the agent program and its sign-ins are the person's, and nothing in this repository may put them at risk. Clawtrate never handles a sign-in, a key, a token or a model call: the agent program does. The engine only starts the program and records what it reports. It never opens anything inside an agent program's home, and it asks no model anything itself, not even a task's name. Bringing bots over from OpenClaw changes nothing OpenClaw keeps, and leaves its sign-ins and keys behind. A device joins an engine only with a pairing code, good once for five minutes. Use the least authority each feature needs, and ask for no additional scope without a documented reason and explicit approval. [docs/engine-v2.md](docs/engine-v2.md) says how each of these holds.
 
+Speech is the one exception, and it stays on the person's device: speech becomes text, and text becomes speech, on that device only. A speech key, if the person adds one, stays in that device's keychain, never in the engine's record, and is never sent to a bot. The engine still receives only text and asks no model anything.
+
 ### A screen shows what the engine recorded
 
 A screen shows what the engine recorded and no more. Where the engine lacks something a flow needs, add it to the engine, with its tests, instead of making it up in the client.
@@ -97,7 +99,7 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 - `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. The title has to make sense on its own in `git log`. The body stays on the pull request.
 - The title is `type: what changes for the person using Clawtrate`, under 72 characters. Types are `feat`, `fix`, `docs`, `test`, `ci`, `refactor` and `chore`. Name what someone can now do or what stops going wrong, not the function you changed. `fix: a stopped run no longer restarts after a reconnect` is right. `fix(core): guard the lease generation in releaseControl` is not. Neither is a title that lists every part of the change in one long sentence.
 - Describe the problem in a sentence or two, then explain the change and how you checked it. Use short, plain sentences, active voice and concrete words. Delete the template's comments.
-- Interface changes need before and after screenshots at desktop and phone width. Upload screenshots to the pull request body; never commit screenshots into the repository.
+- An interface change shows its before and after. The visual records it updates under `visual/baselines/` do that. When it changes no record, before and after screenshots at desktop and phone width do it instead, uploaded to the pull request body and never committed to the repository.
 - CodeRabbit reviews every pull request into `main` that is not a draft. Treat its comments like any other review: check each against the code, fix the real ones, and reply with the reason when one is wrong. Nothing waits on it.
 - Commits on a branch are small and describe the change. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and PR titles.
 

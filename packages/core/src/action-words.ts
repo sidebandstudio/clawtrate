@@ -76,8 +76,6 @@ export const VERBS = {
   send: v("Sending", "Message on", "Couldn't send on"),
 } as const;
 
-export type VerbId = keyof typeof VERBS;
-
 /** Objects the reading names in words rather than taking from the call. */
 export const OBJECTS = {
   t3Code: "T3 Code",

@@ -38,7 +38,8 @@ import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
-import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
+import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
+import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
 import {
   handedFiles,
@@ -61,14 +62,34 @@ import {
   sameGateway,
   whenEmptied,
 } from "./read-places.ts";
-import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
-import { sameDay, SentFileRow, SentInChat } from "./SentInChat.tsx";
+import {
+  entryName,
+  isDocument,
+  sentEntries,
+  sentRowKey,
+  shownSent,
+  type SentDocument,
+  type SentEntry,
+  type SentList,
+  type SentRow,
+} from "./sent-in-chat.ts";
+import { sameDay, SentEntryRow, SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
 import { LibrarySearch } from "./LibrarySearch.tsx";
+import { mayMoveFocus, openedByKey, openedFocus } from "./open-focus.ts";
 import { sentFilePin, taskFilePin, useLibraryPins, type LibraryPins } from "./library-pins.ts";
-import { isPdfName, TaskFileThumb, TaskPdfCover, wantsThumb } from "./Thumb.tsx";
+import {
+  coverFormat,
+  isPdfName,
+  isWordName,
+  SentCover,
+  TaskFileThumb,
+  TaskPdfCover,
+  TaskWordCover,
+  wantsThumb,
+} from "./Thumb.tsx";
 
 export type Level =
   | { kind: "task" }
@@ -230,7 +251,21 @@ export function FilesTab({
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const focusNext = useRef<"heading" | { row: string } | null>(null);
+  /**
+   * Where focus goes once the level shows: a folder's heading, an opened file's preview (with what
+   * had focus as it opened), or a row Back returns to.
+   */
+  const focusNext = useRef<
+    "heading" | { preview: Element | null; byKey: boolean } | { row: string } | null
+  >(null);
+  /**
+   * An opened file's preview gets focus, never its name; with the ring when a key started the open
+   * and none after a pointer, whatever the browser kept from an earlier key.
+   */
+  const previewTarget = () => ({ preview: document.activeElement, byKey: openedByKey() });
+  /** What a level opens over: a folder's heading, or a file's preview. */
+  const openedTarget = (next: Level) =>
+    next.kind === "folder" ? ("heading" as const) : previewTarget();
 
   // Remember the place for the task, and the open file for the conversation's links.
   useEffect(() => {
@@ -252,7 +287,7 @@ export function FilesTab({
   const push = (next: Level, from: string | null) => {
     const el = scroller();
     if (el) scrolls.current[levelKey(level)] = el.scrollTop;
-    focusNext.current = "heading";
+    focusNext.current = openedTarget(next);
     setStack((previous) => [...previous, { ...next, from } as Level]);
   };
   const back = useCallback(() => {
@@ -277,7 +312,7 @@ export function FilesTab({
     if (!request || handled.current === request.nonce || applied.has(request)) return;
     handled.current = request.nonce;
     applied.add(request);
-    focusNext.current = "heading";
+    focusNext.current = previewTarget();
     setStack([
       { kind: "task" },
       {
@@ -309,7 +344,7 @@ export function FilesTab({
       return;
     handledArtifact.current = artifactRequest.nonce;
     applied.add(artifactRequest);
-    focusNext.current = "heading";
+    focusNext.current = previewTarget();
     setStack([
       { kind: "task" },
       {
@@ -391,6 +426,7 @@ export function FilesTab({
     const saved = scrolls.current[levelKey(level)] ?? 0;
     if (el && el.scrollHeight - el.clientHeight >= saved) el.scrollTop = saved;
     if (!target) return;
+    if ("preview" in target) return;
     const row = rootRef.current?.querySelector<HTMLElement>(
       `[data-row="${CSS.escape(target.row)}"]`,
     );
@@ -400,6 +436,53 @@ export function FilesTab({
     }
   }, [level]);
   useLayoutEffect(settleLevel, [settleLevel]);
+  // An opened file's focus goes to its preview once it is drawn (or Back, when it has nothing to
+  // show), unless the person has moved focus meanwhile. The file's name is never focused. While it
+  // loads, Files itself holds focus, with no ring, so its keys (⌘[, Escape) work at once.
+  useLayoutEffect(() => {
+    const target = focusNext.current;
+    const root = rootRef.current;
+    if (!root || !target || target === "heading" || !("preview" in target)) return;
+    // Where the open leaves focus, and whether the person presses anything while it loads: from
+    // then on, focus they put anywhere but the Files pane stays where they put it.
+    const opened = {
+      atOpen: target.preview,
+      holder: root,
+      pane: root.closest('[data-testid="work-panel"]') ?? root,
+      pressed: false,
+    };
+    const press = () => (opened.pressed = true);
+    window.addEventListener("keydown", press, true);
+    window.addEventListener("pointerdown", press, true);
+    const release = () => {
+      window.removeEventListener("keydown", press, true);
+      window.removeEventListener("pointerdown", press, true);
+      if (root.getAttribute("tabindex") === "-1") root.removeAttribute("tabindex");
+    };
+    const settle = () => {
+      const to = openedFocus(root);
+      if (to === undefined) return false;
+      focusNext.current = null;
+      // The ring as the open was started: a pointer's open shows none, a key's shows it.
+      if (to && mayMoveFocus(document.activeElement, opened))
+        to.focus({ preventScroll: true, focusVisible: target.byKey });
+      release();
+      return true;
+    };
+    if (settle()) return;
+    if (mayMoveFocus(document.activeElement, opened)) {
+      root.tabIndex = -1;
+      root.focus({ preventScroll: true });
+    }
+    const watch = new MutationObserver(() => {
+      if (focusNext.current !== target || settle()) watch.disconnect();
+    });
+    watch.observe(root, { childList: true, subtree: true, attributes: true });
+    return () => {
+      watch.disconnect();
+      release();
+    };
+  }, [level]);
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -435,16 +518,19 @@ export function FilesTab({
   const [earlierOpen, setEarlierOpen] = useState(false);
   // The bot's pins on this gateway, kept on this device.
   const pins = useLibraryPins(connection, botId, taskKey);
-  // A picture the task changed or read shows as itself, read as the reader reads it; a PDF shows
-  // its first page, on an engine only: a gateway sends no PDF's bytes, so nothing is asked of it.
+  // A picture the task changed or read shows as itself, read as the reader reads it; a PDF or a
+  // Word file shows its first page, on an engine only: a gateway sends neither's bytes, so nothing
+  // is asked of it.
   const engine = connection.engine === true;
   const thumbFor = useCallback(
     (file: TaskFile) =>
-      file.missing || !wantsThumb(file.name, file.size) || (isPdfName(file.name) && !engine)
+      file.missing ||
+      !wantsThumb(file.name, file.size) ||
+      ((isPdfName(file.name) || isWordName(file.name)) && !engine)
         ? undefined
-        : isPdfName(file.name)
+        : isWordName(file.name)
           ? (icon: ReactNode) => (
-              <TaskPdfCover
+              <TaskWordCover
                 bridge={bridge}
                 taskKey={taskKey}
                 path={file.path}
@@ -452,16 +538,38 @@ export function FilesTab({
                 fallback={icon}
               />
             )
-          : (icon: ReactNode) => (
-              <TaskFileThumb
-                bridge={bridge}
-                taskKey={taskKey}
-                path={file.path}
-                version={file.updatedAt}
-                fallback={icon}
-              />
-            ),
+          : isPdfName(file.name)
+            ? (icon: ReactNode) => (
+                <TaskPdfCover
+                  bridge={bridge}
+                  taskKey={taskKey}
+                  path={file.path}
+                  version={file.updatedAt}
+                  fallback={icon}
+                />
+              )
+            : (icon: ReactNode) => (
+                <TaskFileThumb
+                  bridge={bridge}
+                  taskKey={taskKey}
+                  path={file.path}
+                  version={file.updatedAt}
+                  fallback={icon}
+                />
+              ),
     [bridge, taskKey, engine],
+  );
+  // A document's cover: the first page of its PDF, else of its Word file, when it has one.
+  const documentCover = useCallback(
+    (document: SentDocument, icon: ReactNode) => {
+      const from = coverFormat(document.formats.map((row) => row.file));
+      return from ? (
+        <SentCover bridge={bridge} taskKey={taskKey} file={from} fallback={icon} />
+      ) : (
+        <span className="file-cover">{icon}</span>
+      );
+    },
+    [bridge, taskKey],
   );
 
   return (
@@ -483,6 +591,7 @@ export function FilesTab({
           earlierOpen={earlierOpen}
           onEarlier={setEarlierOpen}
           thumbFor={thumbFor}
+          documentCover={documentCover}
           transcript={transcript}
           now={now}
           sent={sent}
@@ -688,10 +797,20 @@ function Skeleton() {
   );
 }
 
-/** A pinned file in the Pinned section: one the task changed or read, or one sent in chat. */
+/**
+ * A pinned file in the Pinned section: one the task changed or read, or one sent in chat, or a
+ * document sent in chat in several formats; `also` its other formats' pins.
+ */
 type PinnedRow =
   | { rank: number; name: string; key: string; file: TaskFile; sent?: undefined }
-  | { rank: number; name: string; key: string; sent: SentRow; file?: undefined };
+  | {
+      rank: number;
+      name: string;
+      key: string;
+      sent: SentEntry;
+      also: readonly string[];
+      file?: undefined;
+    };
 
 function TaskLevel({
   taskKey,
@@ -706,6 +825,7 @@ function TaskLevel({
   earlierOpen,
   onEarlier,
   thumbFor,
+  documentCover,
   transcript,
   now,
   sent,
@@ -728,6 +848,7 @@ function TaskLevel({
   earlierOpen: boolean;
   onEarlier: (open: boolean) => void;
   thumbFor: (file: TaskFile) => ((icon: ReactNode) => ReactNode) | undefined;
+  documentCover: (document: SentDocument, icon: ReactNode) => ReactNode;
   transcript: Transcript | undefined;
   now: number;
   sent: SentList;
@@ -763,8 +884,16 @@ function TaskLevel({
     list && pins.available && !file.missing && listed.has(file)
       ? taskFilePin(file, list, taskKey)
       : null;
-  const sentPin = (row: SentRow) => (pins.available ? sentFilePin(row.file, taskKey) : null);
-  const rankOf = (key: string | null) => (key === null ? undefined : pins.rankOf(key));
+  // A document's pin is kept under its first format's key and holds while any format's is pinned.
+  const sentPin = (entry: SentEntry): { key: string; also: string[] } | null => {
+    if (!pins.available) return null;
+    const keys = (isDocument(entry) ? entry.formats : [entry])
+      .map((row) => sentFilePin(row.file, taskKey))
+      .filter((key): key is string => key !== null);
+    return keys.length > 0 ? { key: keys[0]!, also: keys.slice(1) } : null;
+  };
+  const rankOf = (key: string | null, also?: readonly string[]) =>
+    key === null ? undefined : pins.rankOf(key, also);
   const pinnedOnly = filter.kind === "pinned";
   const pinned: PinnedRow[] = [];
   const unpinnedTask = (files: TaskFile[]) =>
@@ -786,11 +915,13 @@ function TaskLevel({
   const read = unpinnedTask(
     shownFiles(all.filter((file) => file.kind === "read").sort(newest), filter, nameOf, pathOf),
   );
-  const sentRows = shownFiles(sent.rows, filter, (row) => row.file.name).filter((row) => {
-    const key = sentPin(row);
-    const rank = rankOf(key);
-    if (rank === undefined || key === null) return !pinnedOnly;
-    pinned.push({ rank, name: row.file.name, key, sent: row });
+  // A document sent in several formats is one entry, counted once.
+  const entries = sentEntries(sent.rows);
+  const sentRows = shownSent(entries, filter).filter((entry) => {
+    const pin = sentPin(entry);
+    const rank = pin ? rankOf(pin.key, pin.also) : undefined;
+    if (rank === undefined || pin === null) return !pinnedOnly;
+    pinned.push({ rank, name: entryName(entry), key: pin.key, sent: entry, also: pin.also });
     return false;
   });
   // The newest pin first, or by name with the name order.
@@ -799,7 +930,7 @@ function TaskLevel({
       ? (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })
       : (a, b) => a.rank - b.rank,
   );
-  const total = all.length + writingNew.length + sent.rows.length;
+  const total = all.length + writingNew.length + entries.length;
   const shown = pinned.length + changed.length + read.length + sentRows.length;
   const narrowed = narrowing(filter);
 
@@ -817,22 +948,30 @@ function TaskLevel({
   // A press pins or unpins; focus stays on that row's pin, and a pin brings the list to its top.
   const listRef = useRef<HTMLDivElement>(null);
   const pressed = useRef<{ key: string; at: number; pinning: boolean } | null>(null);
-  const rowPin = (key: string | null, earlier = false): RowPin | undefined =>
+  const rowPin = (
+    key: string | null,
+    earlier = false,
+    also: readonly string[] = [],
+  ): RowPin | undefined =>
     key === null
       ? undefined
       : {
           key,
-          pinned: rankOf(key) !== undefined,
+          pinned: rankOf(key, also) !== undefined,
           onPin: () => {
             const buttons = [...(listRef.current?.querySelectorAll(".file-pin") ?? [])];
             const at = buttons.findIndex((each) => (each as HTMLElement).dataset.pin === key);
-            const pinning = rankOf(key) === undefined;
+            const pinning = rankOf(key, also) === undefined;
             pressed.current = { key, at, pinning };
             // Unpinned from Pinned, a file sent before today goes back under the open fold.
             if (!pinning && earlier) onEarlier(true);
-            pins.toggle(key);
+            pins.toggle(key, also);
           },
         };
+  const entryPin = (entry: SentEntry) => {
+    const pin = sentPin(entry);
+    return pin && rowPin(pin.key, false, pin.also);
+  };
   useLayoutEffect(() => {
     const press = pressed.current;
     if (!press) return;
@@ -852,13 +991,14 @@ function TaskLevel({
       <ul className="file-list" aria-label="Pinned" data-testid="library-pinned">
         {pinned.map((each, index) =>
           each.sent ? (
-            <SentFileRow
+            <SentEntryRow
               key={`${each.key}:${index}`}
-              row={each.sent}
+              entry={each.sent}
               now={now}
               hostReads={hostReads}
               onOpen={onOpenSent}
-              pin={rowPin(each.key, !sameDay(each.sent.sentAt, now))}
+              pin={rowPin(each.key, !sameDay(each.sent.sentAt, now), each.also)}
+              cover={documentCover}
             />
           ) : (
             <TaskFileRow
@@ -888,7 +1028,8 @@ function TaskLevel({
         grouped={!narrowed && filter.sort === "newest"}
         earlierOpen={earlierOpen}
         onEarlier={onEarlier}
-        pinFor={(row) => rowPin(sentPin(row))}
+        pinFor={(entry) => entryPin(entry) ?? undefined}
+        cover={documentCover}
       />
     </>
   );
@@ -899,9 +1040,10 @@ function TaskLevel({
       : null;
 
   // One row held at the Library's foot, the lists scrolling above it: the folder, "Workspace" and
-  // the chevron. Its name says whose workspace it is and what it holds.
+  // the chevron. Its name says whose workspace it is and what it holds. Its key keeps it the same
+  // row when the list arrives or fails, where it sits at another place: focus on it stays.
   const workspaceRow = (
-    <div className="files-foot">
+    <div className="files-foot" key="workspace">
       <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
         <li>
           <button

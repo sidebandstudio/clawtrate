@@ -39,6 +39,7 @@ describe("the Codex adapter", () => {
     expect(play.events.of("message").at(-1)).toMatchObject({
       text: "fixture simple ok",
       streaming: false,
+      phase: "final_answer",
     });
     await play.events.until(closed);
     play.player.finish();
@@ -450,6 +451,7 @@ describe("the Codex adapter", () => {
       canResumeAfterRestart: true,
       permissionModes: ["read-only", "ask", "full-access"],
       hasSpeedOption: true,
+      engineReceipts: true,
     });
     await expect(
       adapter.openSession({ cwd: "/", instructions: "", env: {}, permissionMode: "auto-edit" }),

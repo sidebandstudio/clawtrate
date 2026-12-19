@@ -1,0 +1,216 @@
+/* The same fields and segments as Appearance. The panel body is the only scroller. */
+.tp-body > * {
+  flex: none;
+}
+.theme-panel .ap-name {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+.theme-panel .ap-name .input {
+  height: 38px;
+  min-width: 0;
+}
+.theme-panel .ap-sides button {
+  min-height: 44px;
+}
+.tc-tools {
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  display: grid;
+  gap: 10px;
+  background: var(--bg-raised);
+  padding-block: 10px;
+  margin-block: -10px;
+}
+.tc-tools .ap-segments button {
+  flex: 1;
+}
+.tc-tools .input {
+  height: 36px;
+  min-width: 0;
+  width: 100%;
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.tc-tools .input:focus {
+  box-shadow:
+    inset 0 0 0 1px var(--accent-line),
+    0 0 0 3px var(--accent-soft);
+}
+.tc-simple {
+  display: grid;
+  gap: 12px;
+}
+.tc-simple .ap-fields {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.tc-simple .tc-base {
+  display: grid;
+  font-size: var(--text-sm);
+  gap: 6px;
+  grid-template-columns: 1fr minmax(120px, 43%);
+  align-items: center;
+  color: var(--text);
+}
+.tc-simple .ap-fields input[type="color"] {
+  width: 24px;
+  height: 24px;
+}
+.tc-simple .ap-fields code {
+  text-transform: none;
+}
+.tc-simple .ap-dim,
+.tc-groups .ap-dim {
+  font-size: var(--text-xs);
+}
+.tc-chips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.tc-chips span {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.tc-chips i {
+  height: 16px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.tc-groups {
+  font-size: var(--text-sm);
+}
+.tc-groups h3 {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0;
+  padding-block: 4px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+.tc-groups h3 span {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+.tc-groups section + section {
+  margin-top: 12px;
+}
+.tc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
+  padding-block: 9px;
+  scroll-margin-block: 100px 12px;
+}
+.tc-row + .tc-row {
+  border-top: 1px solid var(--border);
+}
+.tc-info p {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  margin: 2px 0 0;
+  line-height: 1.35;
+}
+.tc-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.tc-value code {
+  font: inherit;
+}
+.tc-swatch {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  margin-left: 9px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.tc-swatch input {
+  position: absolute;
+  inset: -5px;
+  width: 36px;
+  height: 36px;
+  opacity: 0;
+  cursor: pointer;
+}
+.tc-row button {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  min-height: 24px;
+}
+.tc-row .tc-value button {
+  padding-inline: 4px 2px;
+  color: inherit;
+  min-height: 32px;
+}
+.tc-row .tc-value button:hover {
+  color: var(--text);
+}
+.tc-row button:focus-visible,
+.tc-swatch:focus-within {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.tc-row .tc-reset {
+  justify-self: start;
+  font-size: var(--text-xs);
+}
+.tc-opacity {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-xs);
+  padding-top: 6px;
+  color: var(--text-muted);
+}
+.tc-opacity input {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--accent);
+}
+.theme-panel[data-sheet]:has(.tc-groups) {
+  height: 58vh;
+}
+.theme-panel[data-sheet] .tc-tools {
+  top: -8px;
+  margin-block: -6px;
+  padding-block: 6px;
+  gap: 8px;
+}
+.theme-panel[data-sheet] .tc-simple {
+  gap: 5px;
+}
+.theme-panel[data-sheet] .tc-simple :is(.ap-dim, .tc-chips) {
+  line-height: 1.25;
+}
+.theme-panel[data-sheet] .tc-chips {
+  row-gap: 5px;
+}
+.theme-panel[data-sheet] .tc-chips span {
+  gap: 2px;
+}
+.theme-panel[data-sheet] .tc-row {
+  padding-block: 7px;
+}
+.theme-panel[data-sheet] .tc-simple .ap-fields {
+  row-gap: 6px;
+}

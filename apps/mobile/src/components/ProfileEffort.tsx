@@ -1,15 +1,25 @@
 import type { Bot, ModelRef } from "@clawtrate/core";
-import { useLayoutEffect, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { HStack, Host, Image, Menu, Picker, Text as UIText } from "@expo/ui/swift-ui";
+import {
+  accessibilityLabel,
+  disabled,
+  font,
+  foregroundStyle,
+  pickerStyle,
+  tag,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import * as Haptics from "expo-haptics";
+import { useLayoutEffect, useRef } from "react";
+import { View } from "react-native";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
-import { ChevronIcon } from "./icons.tsx";
 import { NameValueRow } from "./NameValueRow.tsx";
-import { Button, Choice, Txt } from "./ui.tsx";
+import { Button, Txt } from "./ui.tsx";
 
 export type EffortSave = { busy: boolean; problem: string | null };
 
@@ -37,9 +47,8 @@ export function ProfileEffort({
   reread: () => void;
 }) {
   const { client, send, redactExcerpt } = useRuntime();
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const { busy, problem } = save;
-  const [open, setOpen] = useState(busy || problem !== null);
   const mounted = useRef(false);
   const pressing = useRef(false);
   useLayoutEffect(() => {
@@ -59,7 +68,6 @@ export function ProfileEffort({
     )
       return;
     if (level === effort) {
-      setOpen(false);
       setSave({ busy: false, problem: null });
       return;
     }
@@ -83,10 +91,6 @@ export function ProfileEffort({
     }
   };
 
-  const close = () => {
-    setOpen(false);
-    setSave({ busy: false, problem: null });
-  };
   const label = { weight: "medium", accessibilityRole: "header" } as const;
   const row = (
     <NameValueRow
@@ -107,7 +111,7 @@ export function ProfileEffort({
   if (levels.status !== "ready" || !levels.value.length) return row;
   return (
     <>
-      {/* Only the value is the button: "Effort" stays a heading of its own for VoiceOver's
+      {/* Only the value is the menu: "Effort" stays a heading of its own for VoiceOver's
           Headings rotor, which a button would swallow (#1947). */}
       <View
         style={{
@@ -115,59 +119,53 @@ export function ProfileEffort({
           flexWrap: "wrap",
           alignItems: "center",
           columnGap: S["space-3"],
+          minHeight: TOUCH.taskRow,
         }}
       >
         <Txt {...label} style={{ flexGrow: 1 }}>
           Effort
         </Txt>
-        <Pressable
-          testID="profile-effort"
-          accessibilityRole="button"
-          accessibilityLabel={`Effort, ${value}`}
-          accessibilityState={{ expanded: open, disabled: busy }}
-          disabled={busy}
-          onPress={() => (open ? close() : setOpen(true))}
-          style={{
-            minHeight: TOUCH.taskRow,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: S["space-1"],
-          }}
-        >
-          <Txt size={S["text-sm"]} color="text-muted" testID="profile-effort-value">
-            {value}
-          </Txt>
-          <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-            <ChevronIcon color={c["text-faint"]} size={12} />
-          </View>
-        </Pressable>
-      </View>
-      {open && (
-        <>
-          <View
-            accessibilityRole="radiogroup"
-            accessibilityLabel="Effort"
-            style={{ gap: S["space-2"] }}
+        <Host matchContents colorScheme={scheme}>
+          {/* The system's menu of choices, its checkmark on the level that is set. */}
+          <Menu
+            testID="profile-effort"
+            label={
+              <HStack spacing={4}>
+                <UIText
+                  testID="profile-effort-value"
+                  modifiers={[font({ textStyle: "subheadline" }), foregroundStyle(c["text-muted"])]}
+                >
+                  {value}
+                </UIText>
+                <Image systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
+              </HStack>
+            }
+            modifiers={[accessibilityLabel(`Effort, ${value}`), disabled(busy), tint(c.accent)]}
           >
-            {levels.value.map((level) => (
-              <Choice
-                key={level}
-                testID="profile-effort-choice"
-                label={levelWord(redactExcerpt(level))}
-                selected={level === effort}
-                disabled={busy}
-                onPress={() => void choose(level)}
-              />
-            ))}
-          </View>
-          {busy && <Txt color="text-muted">Saving effort…</Txt>}
-          {problem && (
-            <Txt testID="profile-effort-error" accessibilityRole="alert" color="danger">
-              {problem}
-            </Txt>
-          )}
-          <Button label="Cancel" variant="quiet" disabled={busy} onPress={close} />
-        </>
+            <Picker
+              label="Effort"
+              selection={effort}
+              onSelectionChange={(level) => {
+                if (level === null) return;
+                if (level !== effort) void Haptics.selectionAsync().catch(() => {});
+                void choose(level);
+              }}
+              modifiers={[pickerStyle("inline")]}
+            >
+              {levels.value.map((level) => (
+                <UIText key={level} testID="profile-effort-choice" modifiers={[tag(level)]}>
+                  {levelWord(redactExcerpt(level))}
+                </UIText>
+              ))}
+            </Picker>
+          </Menu>
+        </Host>
+      </View>
+      {busy && <Txt color="text-muted">Saving effort…</Txt>}
+      {problem && (
+        <Txt testID="profile-effort-error" accessibilityRole="alert" color="danger">
+          {problem}
+        </Txt>
       )}
     </>
   );

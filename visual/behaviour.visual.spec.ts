@@ -301,7 +301,11 @@ test.describe("the rail", () => {
     await expect(page.getByTestId("rail-tooltip")).toHaveText(
       "Rotate the logs on every machine in the rack before the disks fill up again",
     );
-    await page.locator(".show-all").click();
+    // By key, not by pointer: a pointer left on Show all rests on the row that takes its place,
+    // whose title is cut, so that row's hover tip opens whenever the browser updates hover.
+    await page.locator(".show-all").press("Enter");
+    // By key, Show all moves focus to the first row it shows, a frame later.
+    await expect(page.getByTestId("task").filter({ hasText: "Certificate renewal" })).toBeFocused();
     await page.getByTestId("task").filter({ hasText: "Router firmware" }).focus();
     await expect(page.getByTestId("rail-tooltip")).toHaveCount(0);
   });
@@ -1391,17 +1395,18 @@ test.describe("a task row's time", () => {
           description: button.getAttribute("aria-description") ?? "",
         })),
     );
-    expect(measured.slice(0, 4).map((row) => row.time)).toEqual([
-      "5:36 PM",
-      "Yesterday",
-      "Sat",
-      "Fri",
+    expect(measured.slice(0, 4).map((row) => row.time)).toEqual(["4m", "1d", "2d", "3d"]);
+    expect(measured.slice(0, 4).map((row) => row.description)).toEqual([
+      "Last activity 5:36 PM",
+      "Last activity Yesterday",
+      "Last activity Sat",
+      "Last activity Fri",
     ]);
     for (const row of measured) {
       expect(row.height).toBeCloseTo(32, 1);
       expect(row.size).toBe("12px");
       expect(Math.abs(row.right - measured[0]!.right)).toBeLessThan(0.5);
-      expect(row.description).toBe(`Last activity ${row.time}`);
+      expect(row.description).toMatch(/^Last activity .+/);
     }
   });
 });

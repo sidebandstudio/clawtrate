@@ -3,6 +3,7 @@
 // the other without opening it again; and a change storage refuses applies in its window for the
 // session and says so, and the other window hears of it only once a change is kept. No pictures:
 // what a person sees here is the theme designer's and the gallery's own.
+import { fullDesign, interfaceDesign } from "../packages/ui/test/studio-design.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
@@ -10,6 +11,7 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const SCENE = `scene=main&${OTTO_DISK}&panel=closed&engine=on&designer=on`;
 
 const MIDNIGHT = {
+  ...fullDesign,
   name: "Midnight Gold",
   light: {
     background: "#f7f3ea",
@@ -88,7 +90,7 @@ test.describe("F-786: two windows on one device", () => {
     await other.evaluate(() => ((window as unknown as { held: boolean }).held = true));
 
     await appearance(page);
-    const card = page.getByRole("region", { name: "Theme designer" });
+    const card = page.getByRole("region", { name: "Studio", exact: true });
     const box = card.getByRole("textbox", { name: "Describe a theme" });
     await box.fill("midnight blue with soft gold accents");
     await box.press("Enter");
@@ -100,7 +102,12 @@ test.describe("F-786: two windows on one device", () => {
 
     await box.fill("a darker sidebar");
     await box.press("Enter");
-    await answer(page, { ...MIDNIGHT, dark: { ...MIDNIGHT.dark, sidebar: "#05080f" } });
+    await answer(page, {
+      ...MIDNIGHT,
+      ...interfaceDesign,
+      art: undefined,
+      dark: { ...MIDNIGHT.dark, sidebar: "#05080f" },
+    });
     await expect(card.getByText("Updated and saved Midnight Gold.")).toBeVisible();
     const refined = await painted(page);
     expect(refined.rail).not.toBe(made.rail);
@@ -146,7 +153,7 @@ test.describe("F-786: two windows on one device", () => {
     await openFixture(page, SCENE);
     const settings = await appearance(page);
     await refuse(page);
-    const card = page.getByRole("region", { name: "Theme designer" });
+    const card = page.getByRole("region", { name: "Studio", exact: true });
     const box = card.getByRole("textbox", { name: "Describe a theme" });
     await box.fill("midnight blue with soft gold accents");
     await box.press("Enter");
@@ -163,7 +170,7 @@ test.describe("F-786: two windows on one device", () => {
     await expect(made.getByRole("img", { name: "Saved theme" })).toHaveCount(1);
   });
 
-  test("a /theme Undo that lasts for this session is said quietly over the chat box", async ({
+  test("a /theme Undo that lasts for this session is said quietly in the Studio reply", async ({
     page,
   }) => {
     await openFixture(
@@ -177,12 +184,111 @@ test.describe("F-786: two windows on one device", () => {
     await answer(page, MIDNIGHT);
     const saved = page.getByTestId("theme-saved");
     await expect(saved).toContainText("Created Midnight Gold for this session.");
-    await saved.getByRole("button", { name: "Undo: saved Midnight Gold" }).click();
+    await saved.getByRole("button", { name: "Undo creating Midnight Gold" }).click();
     const line = page.getByTestId("theme-line");
     await expect(line).toHaveText("Changes last for this session. Export a theme to keep a copy.");
-    // The box's ordinary row: no warning or danger tone, and not an alert.
+    // Session-only changes are an ordinary status in the reply.
     await expect(line).not.toHaveAttribute("data-tone", /.+/);
     await expect(line.getByRole("status")).toHaveCount(1);
     await expect(page.getByRole("alert").filter({ hasText: "this session" })).toHaveCount(0);
+  });
+  test("a full gallery keeps the Studio draft and a blocked Undo through the next deletion", async ({
+    page,
+  }) => {
+    await page.addInitScript((dark) => {
+      const colors = {
+        ...dark,
+        raised: "#101828",
+        muted: "#aaaaaa",
+        warning: "#ffcc00",
+        error: "#ff4455",
+      };
+      const themes = Array.from({ length: 200 }, (_, i) => ({
+        id: `custom-${String(i).padStart(16, "0")}`,
+        name: `Sky ${i + 1}`,
+        light: colors,
+        dark: colors,
+        scene: "aurora",
+      }));
+      localStorage.setItem("clawtrate.saved-themes", JSON.stringify(themes));
+    }, MIDNIGHT.dark);
+    await openFixture(page, SCENE);
+    const settings = await appearance(page);
+    const count = settings.getByRole("button", { name: "Saved themes" });
+    await expect(count).toHaveText("200 saved");
+    const visibleArt = settings.locator(".ap-postcard canvas");
+    await expect(visibleArt.first()).toBeVisible();
+    expect(await visibleArt.count()).toBeLessThan(40);
+    const last = settings.getByRole("button", { name: "Use Sky 200", exact: true });
+    await last.scrollIntoViewIfNeeded();
+    // Scrolled to, it is drawn with every card now in view, together: work that takes the runner's
+    // time. So it waits for the canvas the app marks once drawn, as long as the test may run.
+    await last.locator("canvas[data-scene]").waitFor();
+    await expect(last.locator("canvas")).toHaveAttribute("data-scene", "aurora");
+    expect(await visibleArt.count()).toBeLessThan(40);
+    const card = page.getByRole("region", { name: "Studio", exact: true });
+    const box = card.getByRole("textbox", { name: "Describe a theme" });
+    await box.fill("blue and gold");
+    await box.press("Enter");
+    await answer(page, MIDNIGHT);
+    const limit =
+      "you already have 200 themes, the most Clawtrate keeps. Delete one, then try again.";
+    await expect(card.getByRole("alert")).toHaveText(`Couldn't save Midnight Gold: ${limit}`);
+    await expect(box).toHaveValue("blue and gold");
+    await expect(box).toBeEditable();
+    const act = async (where: Page, name: string, action: string) => {
+      await where.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
+      await where.getByRole("menuitem", { name: action, exact: true }).click();
+    };
+    await settings.getByRole("button", { name: "Import theme" }).click();
+    const dialog = page.getByRole("dialog", { name: "Import theme" });
+    await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(
+      JSON.stringify({
+        version: 1,
+        name: "Sky 201",
+        colors: { accent: "#abc" },
+        scene: "aurora",
+      }),
+    );
+    await dialog.getByRole("button", { name: "Import and apply" }).click();
+    await expect(settings.locator(".ap-notice")).toHaveText(`Couldn't save Sky 201: ${limit}`);
+    await expect(count).toHaveText("200 saved");
+    await act(page, "Sky 1", "Duplicate");
+    await expect(settings.locator(".ap-notice")).toHaveText(`Couldn't save Sky 1 copy: ${limit}`);
+    await act(page, "Sky 1", "Delete theme");
+    // The delete's notice times out by itself (#3360). The pointer rests on it, as a person's
+    // would, which holds it while the other window loads and changes the gallery (#3389).
+    const removed = settings.locator(".ap-notice").filter({ hasText: "Removed Sky 1" });
+    const undo = removed.getByRole("button", { name: "Undo" });
+    await expect(undo).toBeVisible();
+    await removed.hover();
+    await expect(count).toHaveText("199 saved");
+    const other = await page.context().newPage();
+    await openFixture(other, SCENE);
+    await appearance(other);
+    await act(other, "Sky 2", "Duplicate");
+    await expect(count).toHaveText("200 saved");
+    await other.close();
+    await undo.click();
+    const blocked = settings
+      .locator(".ap-notice")
+      .filter({ hasText: `Couldn't bring back Sky 1: ${limit}` });
+    await expect(blocked).toBeVisible();
+    // The refused Undo's notice times out too: the pointer holds it, and Sky 3 is deleted from
+    // the keyboard so the pointer stays.
+    await blocked.hover();
+    await settings.getByRole("button", { name: "Options for Sky 3", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const remove = page.getByRole("menuitem", { name: "Delete theme", exact: true });
+    await remove.focus();
+    await page.keyboard.press("Enter");
+    await expect(settings.getByRole("button", { name: "Use Sky 3", exact: true })).toHaveCount(0);
+    // Sky 3's notice joins below and moves the blocked one up from under the pointer: once it is
+    // drawn, the pointer rests on the blocked one again.
+    await expect(settings.locator(".ap-notice").filter({ hasText: "Removed Sky 3" })).toBeVisible();
+    await blocked.hover();
+    await blocked.getByRole("button", { name: "Undo" }).click();
+    await expect(settings.getByRole("button", { name: "Use Sky 1", exact: true })).toBeVisible();
+    await expect(count).toHaveText("200 saved");
   });
 });

@@ -21,11 +21,23 @@ export interface AgentCapabilities {
    * mode is refused. Not given: `permissionModes` says which it takes.
    */
   readonly ownPermissions?: boolean;
+  /**
+   * The engine's answers to this agent's calls of its tools carry a receipt, which the adapter
+   * gives back on the done item (`WorkItemEvent.engineReceipt`). Not given: no receipts.
+   */
+  readonly engineReceipts?: boolean;
 }
 
 export interface ToolServer {
   readonly url: string;
   readonly bearerToken: string;
+  /**
+   * A ticket for one call of the engine's tool, made for the work item `itemId` of the turn
+   * `turnId` as the adapter reports it, to send with that call alone (`ENGINE_TICKET`). The engine
+   * takes it once, at its handler, and marks that item as its own call. None from an engine that
+   * marks no calls.
+   */
+  readonly ticket?: (turnId: string, itemId: string) => string;
 }
 
 export interface OpenSessionInput {
@@ -92,8 +104,17 @@ export interface NameTaskInput {
   readonly models?: readonly Pick<AgentModel, "id" | "isDefault" | "efforts">[];
 }
 
+/** Only an inline picture from the program. Paths, tool text and model messages are never answers. */
+export type Illustration =
+  | { photo: string }
+  | { kind: "image-access" | "image-setup" | "image-limit" | "image-empty" | "signed-out" };
+
 /** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
 export interface AskOnceInput {
+  /** Local diagnostics for an illustration only. Fixed check and field names, never program text. */
+  readonly onIllustrationIssue?: (line: string) => void;
+  /** Ordered base64 PNG previews checked by the engine, without file names. */
+  readonly images?: readonly string[];
   /** What is asked, as the person or the app wrote it: given to the program as words to answer. */
   readonly prompt: string;
   /** A JSON schema the answer must fit: the program is told it, and the caller checks the answer. */
@@ -137,6 +158,8 @@ export interface AgentAdapter {
   readonly kind: string;
   /** Only programs that can report when a reply starts can use the long wait. */
   readonly reportsFirstOutput?: boolean;
+  /** This question call takes previews without enabling any tools. */
+  readonly acceptsAskImages?: boolean;
   capabilities(): AgentCapabilities;
   openSession(input: OpenSessionInput): Promise<AgentSession>;
   /**
@@ -154,6 +177,8 @@ export interface AgentAdapter {
    * otherwise, and the error never carries the environment or what the program printed.
    */
   askOnce?(input: AskOnceInput): Promise<AskOnceAnswer>;
+  /** A distinct opt-in call. The program must confirm a ChatGPT plan before seeing the brief. */
+  illustrate?(input: AskOnceInput): Promise<Illustration>;
   /**
    * Whether the agent's program is on this computer, found as a session finds it, and signed in,
    * on `home` when one is given. Never rejects: a check that fails or is stopped could not look
@@ -382,6 +407,10 @@ export interface MessageEvent {
   /** The whole text so far. */
   readonly text: string;
   readonly streaming: boolean;
+  /** When the program distinguishes progress from parts of its answer. */
+  readonly phase?: "commentary" | "partial_answer" | "final_answer";
+  /** When one response comes as several whole text blocks, their common id. */
+  readonly responseId?: string;
 }
 
 export type WorkItemKind =
@@ -419,6 +448,12 @@ export interface WorkItemEvent {
   readonly changes?: readonly ChangedFile[];
   /** On a completed call of the engine's tool that started a task: that task's id. */
   readonly startedTaskId?: string;
+  /**
+   * On a call that is done, the receipt the engine's answer carried (`ENGINE_RECEIPT`), from an
+   * adapter whose agent can only tell a call of the engine's tool once it is done
+   * (`AgentCapabilities.engineReceipts`). The engine takes it once, to mark the item as its own.
+   */
+  readonly engineReceipt?: string;
 }
 
 export interface RequestOption {
@@ -530,15 +565,18 @@ export type TurnEndedEvent =
     };
 
 /**
- * What the agent's program said of itself and not of a turn, in its own words: a warning, or that
- * a tool server of the session did not start. One said before anyone listened is given to the
- * first listener, at most `UNHEARD_NOTICES` of them.
+ * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
+ * tool server of the session did not start, or, for a session given the engine's `toolServer`,
+ * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
+ * server is the engine's is the engine's to know: it heard from the session, or it did not. One
+ * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
  */
 export interface NoticeEvent {
   readonly type: "notice";
   readonly notice:
     | { readonly kind: "warning"; readonly text: string }
-    | { readonly kind: "tool_server_failed"; readonly name: string };
+    | { readonly kind: "tool_server_failed"; readonly name: string }
+    | { readonly kind: "engine_tools_ready" };
 }
 
 /** At most this many notices are kept for a session's first listener. */

@@ -10,10 +10,15 @@ import {
   RawTable,
   runsFromHistory,
   type ChatPictureRead,
+  type PicturePiece,
   type SentPictureRead,
   type ClawtrateState,
   type EngineContext,
 } from "@clawtrate/core";
+import {
+  bigPicture,
+  BIG_PICTURE_SIZES,
+} from "../../../../packages/core/test/big-picture-fixture.ts";
 import { OPEN_TASK } from "./data.ts";
 import { DRAWN_TABLE_HEIGHT, DRAWN_TABLE_WIDTH, drawnTable } from "./drawn-table.ts";
 
@@ -26,6 +31,8 @@ export const PICTURE_SCENES = [
   "pictures-looked",
   "pictures-looked-odd",
   "pictures-drawn",
+  "pictures-big",
+  "pictures-huge",
 ] as const;
 export type PictureScene = (typeof PICTURE_SCENES)[number];
 
@@ -380,6 +387,119 @@ function sentBackRows(start: number): unknown[] {
   ];
 }
 
+/** The bot's picture in `pictures-big`, over what the host hands a viewer whole. */
+const BIG_ARTIFACT = "artifact_managed_image_5b8e0c1d-2f3a-4b6c-9d7e-8f0a1b2c3d4e";
+
+/**
+ * `pictures-big`: your message with a 6.1 MiB picture, and the bot's reply with a 5.5 MiB one, each
+ * over what the host hands a viewer whole, so each is drawn from a copy the viewer makes.
+ */
+function bigRows(start: number) {
+  return [
+    {
+      role: "user",
+      content: "here's the view from the hike, can you make a banner from it?",
+      timestamp: start,
+      idempotencyKey: "big-1:user",
+      __openclaw: {
+        id: "row-1",
+        seq: 1,
+        idempotencyKey: "big-1:user",
+        media: [
+          {
+            url: "media://inbound/hike---4c9e8a61-0f3b-4d2c-9e81-7d0e1a3c5b2f.png",
+            contentType: "image/png",
+            kind: "image",
+            fileName: "hike.png",
+            sizeBytes: BIG_PICTURE_SIZES.large,
+          },
+        ],
+      },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here's the banner, cropped wide." },
+        {
+          type: "image",
+          artifactId: BIG_ARTIFACT,
+          // Never loaded: the picture comes only through the download the gateway issues.
+          url: "/api/chat/media/outgoing/agent%3Aotto%3Adisk-space/5b8e0c1d/full",
+          alt: "banner.png",
+          mimeType: "image/png",
+          width: 2400,
+          height: 800,
+          sizeBytes: BIG_PICTURE_SIZES.small,
+        },
+      ],
+      timestamp: start + 30 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: "row-2", seq: 2, runId: "big-1" },
+    },
+  ];
+}
+
+/**
+ * `pictures-huge`: three of your messages, each with a 30 MiB picture, the bot answering each: a
+ * conversation to scroll through while each picture is read and reduced.
+ */
+function hugeRows(start: number) {
+  return [1, 2, 3].flatMap((n) => [
+    {
+      role: "user",
+      content: `photo ${n} of 3 from the ridge`,
+      timestamp: start + (n * 2 - 1) * SECOND,
+      idempotencyKey: `huge-${n}:user`,
+      __openclaw: {
+        id: `row-${n * 2 - 1}`,
+        seq: n * 2 - 1,
+        idempotencyKey: `huge-${n}:user`,
+        media: [
+          {
+            url: `media://inbound/ridge-${n}---4c9e8a61-0f3b-4d2c-9e81-7d0e1a3c5b2${n}.png`,
+            contentType: "image/png",
+            kind: "image",
+            fileName: `ridge-${n}.png`,
+            sizeBytes: BIG_PICTURE_SIZES.huge,
+          },
+        ],
+      },
+    },
+    {
+      role: "assistant",
+      content: [
+        {
+          type: "text",
+          text: `Got photo ${n}. ${"The light on the far hills is soft, and the near slope is in shade. ".repeat(6)}`,
+        },
+      ],
+      timestamp: start + n * 2 * SECOND,
+      model: "scripted/dev-1",
+      __openclaw: { id: `row-${n * 2}`, seq: n * 2, runId: `huge-${n}` },
+    },
+  ]);
+}
+
+/** The fixture's pieces: as large as the engine's own reads give. */
+const BIG_PIECE_BYTES = 512 * 1024;
+
+/** A piece of one of the big pictures, from `offset`, as the host answers one. */
+function bigPiece(which: keyof typeof BIG_PICTURE_SIZES, offset = 0): PicturePiece {
+  const bytes = bigPicture(which);
+  const piece = bytes.subarray(offset, offset + BIG_PIECE_BYTES);
+  let data = "";
+  for (let at = 0; at < piece.length; at += 0x8000)
+    data += String.fromCharCode(...piece.subarray(at, at + 0x8000));
+  return {
+    status: "piece",
+    mimeType: "image/png",
+    bytes: bytes.length,
+    offset,
+    data: btoa(data),
+    done: offset + piece.length >= bytes.length,
+  };
+}
+
 export function pictureScene(base: ClawtrateState, now: number, name: string): ClawtrateState {
   const start = now - 20 * 60 * SECOND;
   const history =
@@ -393,7 +513,13 @@ export function pictureScene(base: ClawtrateState, now: number, name: string): C
             ? lookedRows(start, name === "pictures-looked-odd")
             : name === "pictures-drawn"
               ? drawnRows(start)
-              : rows(start);
+              : name === "pictures-big"
+                ? bigRows(start)
+                : name === "pictures-huge"
+                  ? hugeRows(start)
+                  : rows(start);
+  // Made now, before anything is drawn: the fixture's page makes it, not a host.
+  if (name === "pictures-huge") bigPicture("huge");
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
   return {
@@ -411,6 +537,14 @@ export function pictureScene(base: ClawtrateState, now: number, name: string): C
     },
   };
 }
+
+const LANDSCAPE: ChatPictureRead = {
+  status: "content",
+  kind: "image",
+  mimeType: "image/png",
+  bytes: PICTURE_BYTES,
+  transfer: { id: null, chunks: 1, data: PICTURE },
+};
 
 const SENT_CONTENT: SentPictureRead = {
   status: "content",
@@ -430,8 +564,21 @@ export function sentPictureAnswers(name: string) {
   return (command: {
     messageKey: string;
     index: number;
+    offset?: number;
   }): SentPictureRead | Promise<SentPictureRead> => {
+    if (name === "pictures-big") {
+      return command.messageKey === "big-1:user" && command.index === 0
+        ? bigPiece("large", command.offset)
+        : { status: "cannot-load" };
+    }
+    if (name === "pictures-huge") {
+      return /^huge-[123]:user$/.test(command.messageKey) && command.index === 0
+        ? bigPiece("huge", command.offset)
+        : { status: "cannot-load" };
+    }
     if (name === "pictures-sent-back") {
+      // A second picture in the same message is the landscape, distinct from the calendar.
+      if (command.messageKey === "caption:user" && command.index === 1) return LANDSCAPE;
       if (command.messageKey === "gone-1:user") return { status: "gone" };
       if (command.messageKey === "late-1:user") return new Promise(() => {});
       if (command.messageKey === "failed-1:user" && (failedReads += 1) === 1)
@@ -450,8 +597,9 @@ export function sentPictureAnswers(name: string) {
 export function pictureAnswers(name: string) {
   let reads = 0;
   let oddFailed = false;
-  return (artifactId?: string): ChatPictureRead => {
+  return (artifactId?: string, offset?: number): ChatPictureRead => {
     reads += 1;
+    if (name === "pictures-big" && artifactId === BIG_ARTIFACT) return bigPiece("small", offset);
     if (name === "pictures-drawn") {
       const table = drawnTable();
       return {
@@ -472,12 +620,6 @@ export function pictureAnswers(name: string) {
         message: "The gateway timed out before the picture could be downloaded.",
       };
     }
-    return {
-      status: "content",
-      kind: "image",
-      mimeType: "image/png",
-      bytes: PICTURE_BYTES,
-      transfer: { id: null, chunks: 1, data: PICTURE },
-    };
+    return LANDSCAPE;
   };
 }

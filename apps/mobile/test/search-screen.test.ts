@@ -22,6 +22,7 @@ import { said, task, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import { createAttached } from "../src/attached.ts";
+import { Composer } from "../src/components/Composer.tsx";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createDrafts } from "../src/drafts.ts";
@@ -59,15 +60,7 @@ vi.mock("react-native", async () => {
     findNodeHandle: (node: unknown) => (node ? 7 : null),
     AppState: motion.AppState,
     Easing: motion.Easing,
-    Animated: {
-      ...motion.Animated,
-      View: "Animated.View",
-      timing: (_value: unknown, config: { delay: number }) => ({
-        start: (done: (result: { finished: boolean }) => void) =>
-          native.fades.push({ delay: config.delay, end: () => done({ finished: true }) }),
-        stop: () => {},
-      }),
-    },
+    Animated: { ...motion.Animated, View: "Animated.View" },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
@@ -78,7 +71,31 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-reanimated", async (load) => {
+  let ended: ((finished: boolean) => void) | undefined;
+  return {
+    ...(await load()),
+    withTiming: (to: number, _config?: object, done?: (finished: boolean) => void) => {
+      ended = done;
+      return to;
+    },
+    withDelay: (delay: number, animation: number) => {
+      const done = ended;
+      native.fades.push({ delay, end: () => done?.(true) });
+      return animation;
+    },
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -669,7 +686,12 @@ describe("the chat a message result opened", () => {
    * frame, with a way to open the chat at another message.
    */
   async function openedAt(
-    order: "view first" | "rows first" | "view last" | "content a frame late" = "view first",
+    order:
+      | "view first"
+      | "rows first"
+      | "view last"
+      | "content a frame late"
+      | "row a frame late" = "view first",
     then: (renderer: ReactTestRenderer, openAt: (at: At) => void) => void = () => {},
   ) {
     const { client } = await phone();
@@ -699,6 +721,7 @@ describe("the chat a message result opened", () => {
     };
     const row = laidOut(one(renderer, "turn-bot"));
     scroll.scrollTo.mockClear();
+    scroll.scrollToEnd.mockClear();
     const layout = (y: number, height: number) => ({
       nativeEvent: { layout: { x: 0, y, width: 390, height } },
     });
@@ -720,12 +743,28 @@ describe("the chat a message result opened", () => {
         rows();
         one(renderer, "transcript").props.onContentSizeChange(390, 3_000);
         one(renderer, "transcript").props.onLayout(layout(0, 600));
+      } else if (order === "row a frame late") {
+        view();
+        // Read 600 points up from the end, so Jump to latest shows.
+        one(renderer, "transcript").props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: 1_800 },
+            contentSize: { height: 3_000 },
+            layoutMeasurement: { height: 600 },
+          },
+        });
+        return;
       } else {
         one(renderer, "transcript").props.onLayout(layout(0, 600));
         rows();
       }
       then(renderer, openAt);
     });
+    if (order === "row a frame late") {
+      await act(() => sleep(5));
+      await act(async () => then(renderer, openAt));
+      await act(async () => rows());
+    }
     if (order === "content a frame late") {
       await act(() => sleep(5));
       await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_000));
@@ -778,6 +817,34 @@ describe("the chat a message result opened", () => {
     expect(moves()).toEqual([]);
     expect(all(renderer, "message-ring")).toEqual([]);
     expect(native.announced).toEqual([]);
+  });
+
+  it("#3401: Jump to latest before the message's row reports leaves the reader at the latest", async () => {
+    const { renderer } = await openedAt("row a frame late", (drawn) =>
+      one(drawn, "jump-to-latest").props.onPress({ nativeEvent: {} }),
+    );
+    expect(scroll.scrollToEnd).toHaveBeenCalled();
+    expect(moves()).toEqual([]);
+    expect(all(renderer, "message-ring")).toEqual([]);
+    expect(native.announced).toEqual([]);
+  });
+
+  it("#3401: a send before the message's row reports leaves the reader at the latest", async () => {
+    const { renderer } = await openedAt("row a frame late", (drawn) =>
+      drawn.root.findByType(Composer).props.onSent(null, "m-new", null),
+    );
+    expect(scroll.scrollToEnd).toHaveBeenCalled();
+    expect(moves()).toEqual([]);
+    expect(all(renderer, "message-ring")).toEqual([]);
+    expect(native.announced).toEqual([]);
+  });
+
+  it("#3401: with nothing done before the message's row reports, it still opens there", async () => {
+    const { renderer } = await openedAt("row a frame late");
+    // From 600 points above the end, up by the smallest scroll to the message's top.
+    expect(moves()).toEqual([{ y: 60 + 1_500 - S["space-2"], animated: false }]);
+    expect(all(renderer, "message-ring")).toHaveLength(1);
+    expect(native.announced).toEqual([SAID]);
   });
 
   it("brings the message into view by the smallest scroll, rings it, says where, and goes to it", async () => {

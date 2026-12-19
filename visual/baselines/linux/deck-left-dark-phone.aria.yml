@@ -90,23 +90,24 @@
     - button "Previous file"
     - text: File 8 of 10
     - button "Next file"
-    - paragraph: This preview leaves out its animations and transitions, charts and video and sound.
-    - list "volunteers-launch.pptx, 2 slides":
-      - listitem:
-        - group "Slide 1 of 2":
-          - paragraph:
-            - strong: Volunteers this year
-          - paragraph: Up by a third since spring.
-      - listitem:
-        - group "Slide 2 of 2":
-          - paragraph:
-            - strong: The walk, filmed
-          - button "The ridge walk":
-            - img "The ridge walk"
-          - button "More"
-          - status
-    - button "Slides"
-    - textbox "Go to slide": "1"
-    - text: of 2
+    - region "volunteers-launch.pptx":
+      - paragraph: This preview leaves out its animations and transitions, charts and video and sound.
+      - list "volunteers-launch.pptx, 2 slides":
+        - listitem:
+          - group "Slide 1 of 2":
+            - paragraph:
+              - strong: Volunteers this year
+            - paragraph: Up by a third since spring.
+        - listitem:
+          - group "Slide 2 of 2":
+            - paragraph:
+              - strong: The walk, filmed
+            - button "The ridge walk":
+              - img "The ridge walk"
+            - button "More"
+            - status
+      - button "Slides"
+      - textbox "Go to slide": "1"
+      - text: of 2
   - status
 - status

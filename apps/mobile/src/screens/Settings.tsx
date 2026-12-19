@@ -6,6 +6,7 @@ import {
   type ConnectionState,
   type UsagePeriod,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
 import {
   accessWords,
@@ -36,8 +37,6 @@ import {
 } from "react";
 import {
   AccessibilityInfo,
-  Animated,
-  Easing,
   Image,
   Linking,
   Modal,
@@ -49,6 +48,14 @@ import {
   View,
   type Text,
 } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
@@ -83,6 +90,8 @@ import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import {
   UPDATE_ENGINE,
+  updateAsked,
+  updateEnded,
   updateView,
   workingBots,
   type UpdatePress,
@@ -91,13 +100,13 @@ import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
-import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
 
 const LICENSES_TITLE = "Licenses";
 const NOTIFICATIONS = "Notifications";
 /** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
 const NOTIFICATION_SETTINGS_URL = "app-settings:notifications";
-const MESSAGES = "Your messages";
+const MESSAGES = "Message color";
 const NOTIFICATION_KINDS: { kind: PushKind; label: string; line: string | null }[] = [
   { kind: "finished", label: "Task completed", line: null },
   { kind: "question", label: "Bot asks a question", line: null },
@@ -288,7 +297,11 @@ function DeviceSwitchRow({ setting, shown }: { setting: DeviceSwitch; shown: boo
     if (!saving) saves.settle(setting.id, shown);
   }, [saves, setting.id, shown, asked, saving]);
   const value = asked ?? shown;
-  const toggle = (on: boolean) => saves.toggle(setting, on);
+  const toggle = (on: boolean) => {
+    if (on !== value && !saves.get(setting.id).saving)
+      void Haptics.selectionAsync().catch(() => {});
+    saves.toggle(setting, on);
+  };
   return (
     <>
       <Pressable
@@ -508,8 +521,9 @@ export function Settings({
   onOpenBot,
   layout,
   fullScreen = false,
+  onStack = false,
 }: {
-  appearance: BubblePreference;
+  appearance: Appearance;
   state: Pick<
     ClawtrateState,
     | "connection"
@@ -517,12 +531,15 @@ export function Settings({
     | "bots"
     | "tasksByBot"
     | "accounts"
+    | "engineAgents"
     | "engineUpdate"
     | DeviceSwitch["stateKey"]
   >;
   now: number;
   layout?: Panes;
   fullScreen?: boolean;
+  /** A sheet screen on the app's stack, not a modal of its own. */
+  onStack?: boolean;
   visible: boolean;
   onClose: () => void;
   /** A bot tapped on Providers: Settings closes on it. */
@@ -537,6 +554,7 @@ export function Settings({
   const gatewayHeading = useRef<ComponentRef<typeof Text>>(null);
   const headingWasShown = useRef<Page | null>(null);
   const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
+  const [recentSaveFailed, setRecentSaveFailed] = useState(false);
   const [usage, setUsage] = useState<{
     botId: string | null;
     botName?: string;
@@ -544,7 +562,7 @@ export function Settings({
     overview?: UsageSnapshot;
   } | null>(null);
   const [settingsReveal, setSettingsReveal] = useState<BackReveal | null>(null);
-  const [progress] = useState(() => new Animated.Value(1));
+  const progress = useSharedValue(1);
   const [direction, setDirection] = useState(1);
   const reduceMotion = useReduceMotion(visible);
   const sheet = useSheetAnimation();
@@ -559,14 +577,8 @@ export function Settings({
   const update = state.engineUpdate;
   const phase = update?.phase;
   const manage = engine === true && !sample && connection.canAdmin;
-  // Whether an update was asked for: only that says why it failed, never a check alone.
-  const asked =
-    update?.phase === "failed" || update?.phase === "current"
-      ? update.asked === true
-      : phase !== undefined && phase !== "checking" && phase !== "available";
-  const result =
-    asked &&
-    (phase === "failed" || phase === "current" || phase === "updated" || phase === "rolled-back");
+  const asked = updateAsked(update);
+  const result = updateEnded(update);
   const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
   const updateWords =
     manage && machine !== undefined && update && (phase !== "failed" || asked)
@@ -594,18 +606,16 @@ export function Settings({
   };
   useEffect(() => {
     if (!visible || reduceMotion) {
-      progress.setValue(1);
+      progress.set(1);
       return;
     }
-    const animation = Animated.timing(progress, {
-      toValue: 1,
-      duration: 170,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
+    progress.set(withTiming(1, { duration: 170, easing: Easing.out(Easing.cubic) }));
+    return () => cancelAnimation(progress);
   }, [page, progress, reduceMotion, visible]);
+  const slide = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.get(), [0, 1], [0.84, 1]),
+    transform: [{ translateX: interpolate(progress.get(), [0, 1], [8 * direction, 0]) }],
+  }));
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
@@ -626,16 +636,17 @@ export function Settings({
     setPage(null);
     setUsage(null);
     setBubbleSaveFailed(false);
+    setRecentSaveFailed(false);
     seen();
     onClose();
   };
   const openPage = (next: Page) => {
-    progress.setValue(reduceMotion ? 1 : 0);
+    progress.set(reduceMotion ? 1 : 0);
     setDirection(1);
     setPage(next);
   };
   const goBack = (animate = true) => {
-    progress.setValue(animate && !reduceMotion ? 0 : 1);
+    progress.set(animate && !reduceMotion ? 0 : 1);
     setDirection(-1);
     setPage(under);
   };
@@ -764,8 +775,27 @@ export function Settings({
             label={MESSAGES}
             value={appearance.bubbles === "accent" ? "Accent" : "Neutral"}
             testID="bubbles-open"
-            onPress={sample ? undefined : () => openPage("messages")}
+            onPress={() => openPage("messages")}
           />
+          <SettingsDivider />
+          <View style={switchRow}>
+            <FastModeRow
+              id="recent-on-home"
+              label="Recent on Home"
+              on={appearance.recent}
+              line={null}
+              failure={recentSaveFailed ? "This iPhone couldn't save this choice." : undefined}
+              disabled={false}
+              onSwitch={(on) => {
+                try {
+                  appearance.chooseRecent(on);
+                  setRecentSaveFailed(false);
+                } catch {
+                  setRecentSaveFailed(true);
+                }
+              }}
+            />
+          </View>
         </SettingsGroup>
         {push && <NotificationsGroup push={push} onOpen={() => openPage("notifications")} />}
         {!sample && !engine && (
@@ -899,21 +929,7 @@ export function Settings({
         accessibilityElementsHidden={leftCovered}
         importantForAccessibility={leftCovered ? "no-hide-descendants" : "auto"}
         pointerEvents={leftCovered ? "none" : "auto"}
-        style={[
-          StyleSheet.absoluteFill,
-          leftPane,
-          !reduceMotion && {
-            opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.84, 1] }),
-            transform: [
-              {
-                translateX: progress.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [8 * direction, 0],
-                }),
-              },
-            ],
-          },
-        ]}
+        style={[StyleSheet.absoluteFill, leftPane, !reduceMotion && slide]}
       >
         <BackLayer shown={settingsShown} reveal={settingsReveal}>
           {settingsPage}
@@ -1072,7 +1088,7 @@ export function Settings({
     </View>
   );
   // Keep the same Settings tree while the Duo moves its controls into or out of the rail.
-  if (inline) return visible ? content : null;
+  if (inline || onStack) return visible ? content : null;
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}

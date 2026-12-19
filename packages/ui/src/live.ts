@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  engineRowTitle,
   newTaskMade,
   neverRan,
   neverStarted,
@@ -34,6 +35,7 @@ import {
   endingPlace,
   stopNoteSaysCut,
   isActive,
+  isTerminal,
   nothingNewWords,
   runningRunId,
   questionPending,
@@ -44,7 +46,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
-import type { HandoffStop } from "@clawtrate/core";
+import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { machineName } from "./format.ts";
 
@@ -113,9 +115,16 @@ export function phraseCallOf(run: Run, ctx: ReadingContext = {}): ActionCall | n
   return phraseCall(calls, ctx);
 }
 
-// The two names the agent programs report for calls on the engine's own server.
-// A second "__" belongs to a different server, even if its name starts with ours.
-const OWN_TOOL = /^(?:mcp__clawtrate__|clawtrate: )([a-z][a-z0-9_]{0,72})$/;
+/**
+ * Which of the engine's own tools a call is, as the engine's record says its handler took it
+ * (`ActionCall.engineTool`), and nothing else: never by the tool's name, nor by words in a message,
+ * a command or a result. Another server's tool of the same name and an imported row are none. The
+ * one place the call's identity is read, so the tool row's mark follows it alone.
+ */
+export function engineToolOf(call: ActionCall): string | null {
+  return call.engineTool ?? null;
+}
+
 type ToolWords = [action: string, running: string, done: string];
 const TOOL_WORDS = new Map<string, ToolWords>([
   ["rename_bot", ["rename the bot", "Renaming the bot", "Renamed the bot"]],
@@ -124,7 +133,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change the bot's picture", "Changing the bot's picture", "Changed the bot's picture"],
   ],
   ["send_file", ["send a file", "Sending a file", "Sent a file"]],
-  ["preview_page", ["preview an HTML page", "Previewing an HTML page", "Previewed an HTML page"]],
+  ["preview_page", ["preview a page", "Previewing a page", "Previewed a page"]],
   ["render_page", ["render an HTML page", "Rendering an HTML page", "Rendered an HTML page"]],
   ["ask_question", ["ask a question", "Asking a question", "Asked a question"]],
   ["start_task", ["start a task", "Starting a task", "Started a task"]],
@@ -143,15 +152,126 @@ export function ownToolWords(
   engine: boolean,
 ): ToolWords | undefined {
   if (!engine) return undefined;
-  const code = OWN_TOOL.exec(call.name)?.[1];
-  if (!code || code.includes("__") || kindOf(call, ctx).kind !== "tool") return undefined;
+  const code = engineToolOf(call);
+  if (!code || kindOf(call, ctx).kind !== "tool") return undefined;
   return TOOL_WORDS.get(code) ?? OTHER_TOOL;
+}
+
+/**
+ * The engine's tools whose calls have a row of their own: the bot's status line at its desk, the
+ * exchange with another bot, the question and the started task. These keep it.
+ */
+const OWN_ROW = new Set(["computer", "message_bot", "ask_question", "start_task"]);
+
+/** A title as a row shows it (`engineRowTitle`): one line, at most 60 characters. */
+function titleText(value: unknown): string | null {
+  return typeof value === "string" ? engineRowTitle(value) : null;
+}
+
+/**
+ * The tools a title can name, with the verbs said before it. The title is the one the engine's
+ * record kept for the call (`ActionCall.engineTitle`), never the call's arguments or result. Any
+ * other tool's row keeps its plain words.
+ */
+const TITLED: Record<string, [running: string, done: string]> = {
+  render_page: ["Rendering", "Rendered"],
+  send_file: ["Sending", "Sent"],
+  schedule_check_in: ["Scheduling", "Scheduled"],
+  make_bot: ["Creating", "Created"],
+  read_task: ["Reading task", "Read task"],
+};
+
+/** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
+export type ToolRow = { action: string; running: string; done: string; title: string | null };
+
+/**
+ * The Clawtrate tool row of a recognized engine tool that has no row of its own; null for any
+ * other call, which keeps its own treatment: an unknown tool, a command, the computer, a message
+ * to another bot.
+ */
+export function clawtrateToolRow(
+  call: ActionCall,
+  ctx: ReadingContext,
+  engine: boolean,
+): ToolRow | null {
+  const words = ownToolWords(call, ctx, engine);
+  const code = engineToolOf(call);
+  if (!words || !code || !TOOL_WORDS.has(code) || OWN_ROW.has(code)) return null;
+  const [action, running, done] = words;
+  const titled = TITLED[code];
+  const title = titled ? titleText(call.engineTitle) : null;
+  if (!titled || title === null) return { action, running, done, title: null };
+  const [now, then] = titled;
+  return { action, running: `${now} “${title}”`, done: `${then} “${title}”`, title };
+}
+
+/**
+ * A run that called a recognized Clawtrate tool (`clawtrateToolRow`): its actions fold under its
+ * live row while it runs and under one line once it ends, with commands shown or hidden.
+ */
+export function callsClawtrateTool(run: Run, ctx: ReadingContext, engine: boolean): boolean {
+  return (
+    engine &&
+    run.steps.some(
+      (step) =>
+        step.kind === "tool" &&
+        step.toolCallId !== null &&
+        clawtrateToolRow(callFromStep(step, run), ctx, true) !== null,
+    )
+  );
+}
+
+/**
+ * The failed call a finished run that called a Clawtrate tool ended on, which stays in view with
+ * its error while the rest fold: its id, and whether its row says why, as the record gives it
+ * (#3339). Null for any other run.
+ */
+export function failedCallKept(
+  run: Run,
+  ctx: ReadingContext,
+  engine: boolean,
+): { callId: string; reasonShown: boolean } | null {
+  if (!isTerminal(run.state) || !callsClawtrateTool(run, ctx, engine)) return null;
+  const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
+  if (last?.status !== "failed") return null;
+  const reasonShown = Boolean(lineOf(callFromStep(last, run), ctx).detail);
+  return { callId: last.toolCallId!, reasonShown };
+}
+
+/** What a Clawtrate tool acts on, as the bold line of an opened tool row names it with no title. */
+const TOOL_NOUNS: Record<string, string> = {
+  rename_bot: "The bot's name",
+  set_bot_picture: "The bot's picture",
+  send_file: "A file",
+  preview_page: "A page",
+  render_page: "An HTML page",
+  read_task: "A task",
+  schedule_check_in: "A routine",
+  make_bot: "A new bot",
+};
+
+/** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
+export function clawtrateToolName(row: ToolRow, call: ActionCall): string {
+  return row.title ?? TOOL_NOUNS[engineToolOf(call) ?? ""] ?? "A tool";
 }
 
 /** The status line's words for a running call: its card's running words (section 5). */
 export function actionPhrase(call: ActionCall, ctx: ReadingContext = {}): string {
   const line = lineOf(call, ctx);
   return line.outcome === "review" ? actionWords.PHRASES.reviewing : line.running;
+}
+
+/**
+ * The status line's words with "Show commands" on (7.11): a shell run says "Running commands", its
+ * command shown in its card above; any other call says its card's running words. Only a client
+ * that says whether commands are shown (`quiet: false`) reads it so; one that does not keeps each
+ * command's own words.
+ */
+function commandsShownPhrase(call: ActionCall, ctx: ReadingContext): string {
+  const { kind } = kindOf(call, ctx);
+  if ((kind === "command" || kind === "terminal") && lineOf(call, ctx).outcome !== "review")
+    return "Running commands";
+  return actionPhrase(call, ctx);
 }
 
 /**
@@ -186,6 +306,11 @@ export type StatusLineView = {
   phrase: string;
   /** The line names a call of the engine's own tool server. */
   ownTool?: boolean;
+  /**
+   * The call is a recognized Clawtrate tool with no row of its own (`clawtrateToolRow`): the line
+   * is drawn as its tool row, the mark in place of the bot.
+   */
+  tool?: "clawtrate";
   /** Its accessible name, where it says nothing of the bot (a send on its way); else the bot's. */
   name?: string;
   /** The phrase's colour family: shimmering, warning or plain. */
@@ -295,11 +420,20 @@ export function statusLineFor(
     };
   } else if (call) {
     const words = ownToolWords(call, ctx, options.engine === true);
+    const row = clawtrateToolRow(call, ctx, options.engine === true);
     view = {
       state: "working",
       badge: null,
-      phrase: words?.[1] ?? (options.quiet ? kindPhrase(call, ctx) : actionPhrase(call, ctx)),
+      phrase:
+        row?.running ??
+        words?.[1] ??
+        (options.quiet
+          ? kindPhrase(call, ctx)
+          : options.quiet === false
+            ? commandsShownPhrase(call, ctx)
+            : actionPhrase(call, ctx)),
       ...(words ? { ownTool: true } : {}),
+      ...(row ? { tool: "clawtrate" as const } : {}),
       tone: "live",
       startedAt: null,
       // Without commands shown an action has no card in view, but a Messaged or T3 Code card
@@ -1092,6 +1226,9 @@ export type TurnErrorEnding = Exclude<
   { kind: "stopped" | "stop-unknown" | "finished-before-stop" }
 >;
 
+/** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
+export const REASON_UNDER_DETAILS = "The reason is under Details.";
+
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
 function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
   const engine = connection?.engine === true;
@@ -1118,7 +1255,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   if (/^(?:The connection dropped\b|Connection error\b)/i.test(reason))
     return "The connection to the model's provider dropped.";
   // A refusal is the gateway's own classification: the engine records none.
-  if (engine) return run.error?.message ? "The reason is under Details." : "No reason was given.";
+  if (engine) return run.error?.message ? REASON_UNDER_DETAILS : "No reason was given.";
   return "The model's provider refused the request.";
 }
 
@@ -1296,4 +1433,99 @@ export function withOpenQuestions(transcript: Transcript, engine: boolean): Tran
   return questions.length === transcript.questions.length
     ? transcript
     : { ...transcript, questions };
+}
+
+/**
+ * Why a restart didn't carry a run on, from the record's reasons alone:
+ * "its model and folder changed while the engine was off", "its time limit passed while the engine
+ * was off", "the engine restarted three times in five minutes", joined with "and". `withPrefix`
+ * reads it as "Not resumed: …", for a run whose message never reached its agent; without, as a
+ * sentence of its own, for work whose outcome is unknown. Undefined for no reason.
+ */
+export function recoveryReasonLine(
+  reasons: readonly RecoveryReason[] | undefined,
+  withPrefix: boolean,
+): string | undefined {
+  if (reasons === undefined || reasons.length === 0) return undefined;
+  const names: Partial<Record<RecoveryReason, string>> = {
+    model: "model",
+    account: "account",
+    folder: "folder",
+  };
+  const moved = reasons.flatMap((reason) => names[reason] ?? []);
+  const off = [
+    ...(moved.length > 0 ? [`its ${joinedWithAnd(moved)} changed`] : []),
+    ...(reasons.includes("time-limit") ? ["its time limit passed"] : []),
+  ];
+  const clauses = [
+    ...(off.length > 0 ? [`${off.join(" and ")} while the engine was off`] : []),
+    ...(reasons.includes("restarts") ? ["the engine restarted three times in five minutes"] : []),
+  ];
+  if (clauses.length === 0) return undefined;
+  const said = clauses.join(", and ");
+  return withPrefix ? `Not resumed: ${said}.` : `${said[0]!.toUpperCase()}${said.slice(1)}.`;
+}
+
+/** "a", "a and b", "a, b and c". */
+function joinedWithAnd(words: readonly string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/** What a run's restart note says, from its recovery alone: its lines, and what it offers. */
+export type RestartNote = {
+  kind: "not-resumed" | "unknown" | "waiting" | "resumed";
+  /** The note's first line, bold; none for a run waiting on its question, which says nothing. */
+  title: string;
+  /** Its further lines, each a sentence. */
+  lines: string[];
+  /** Try again, which sends the run's own message: only for a run whose message never reached its agent. */
+  sendAgain: boolean;
+  /** Review work, which takes the person to the last affected action or partial answer. */
+  review: boolean;
+};
+
+/**
+ * A run's restart note, from the record (`Run.recovery`), never from words; undefined for a run with
+ * none, which an earlier engine's restart stop (`restarted` alone) draws as it did.
+ */
+export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
+  const recovery = run.recovery;
+  if (recovery === undefined) return undefined;
+  switch (recovery.outcome) {
+    case "resumed":
+      return {
+        kind: "resumed",
+        title: `${bot} picked up where it left off after the engine restarted.`,
+        lines: [],
+        sendAgain: false,
+        review: false,
+      };
+    case "waiting":
+      // Its question's card, answerable, and the bar that says it asked, say it all.
+      return { kind: "waiting", title: "", lines: [], sendAgain: false, review: false };
+    case "not-resumed": {
+      const reason = recoveryReasonLine(recovery.reasons, true);
+      return {
+        kind: "not-resumed",
+        title: `${bot} stopped when Clawtrate restarted.`,
+        lines: reason === undefined ? [] : [reason],
+        sendAgain: true,
+        review: false,
+      };
+    }
+    case "unknown": {
+      const reason = recoveryReasonLine(recovery.reasons, false);
+      return {
+        kind: "unknown",
+        title: `${bot} couldn't continue after the engine restarted.`,
+        lines: [
+          ...(recovery.action === true ? ["Check whether the last action finished."] : []),
+          ...(reason === undefined ? [] : [reason]),
+        ],
+        sendAgain: false,
+        review: recovery.target !== undefined,
+      };
+    }
+  }
 }

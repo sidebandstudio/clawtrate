@@ -64,6 +64,16 @@ export const RETRY_MS = 30_000;
 /** Reads in a row an event may invalidate before the newest is published anyway. */
 const MAX_REREADS = 3;
 
+/**
+ * What a brief may read, all of it from the engine's own record: `overnight`, the bots' work since
+ * the last brief; `questions`, questions bots asked that wait on the person; `routines`, routines
+ * due; `tasks`, tasks that need the person (waiting on an approval, or whose latest run failed).
+ */
+export const BRIEF_READS = ["overnight", "questions", "routines", "tasks"] as const;
+export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
+/** Where a brief goes: always its bot's chat, the routine's task; with `phone`, a notification too. */
+export type BriefDelivery = { chat: true; phone: boolean };
+
 export type RoutineSchedule = {
   kind: "cron" | "every" | "at" | "other";
   /** `cron`: the expression as written. */
@@ -124,6 +134,15 @@ export type Routine = {
   pausedReason?: "imported";
   /** On the engine: brought over from OpenClaw or Hermes, which the app may name. */
   importedFrom?: "openclaw" | "hermes";
+  /**
+   * On an engine that keeps briefs: `brief`, a routine whose runs write the person a brief in its
+   * bot's chat. Absent on every other routine, as are `reads` and `deliver`.
+   */
+  purpose?: "brief";
+  /** A brief's: what it may read, each kind once. */
+  reads?: BriefRead[];
+  /** A brief's: where it goes. */
+  deliver?: BriefDelivery;
   /** Set from `started` until `finished` (`state.runningAtMs`). */
   runningAt: number | null;
   deleteAfterRun: boolean;
@@ -593,11 +612,33 @@ export type RoutineFields = {
 };
 
 export type NewRoutine = RoutineFields & { botId: string };
+
+/**
+ * A brief routine to make (`createBriefRoutine`): its bot, name, message, schedule (its days, time
+ * and time zone, a `cron` with its zone), where its runs go, what it reads and where it delivers.
+ */
+export type NewBriefRoutine = Omit<NewRoutine, "delivery"> & {
+  reads: BriefRead[];
+  deliver: BriefDelivery;
+};
+
+/**
+ * What an edit of a brief routine writes (`updateBriefRoutine`): only the fields given, each as
+ * given; the engine keeps the rest. A routine's bot is never changed by an edit.
+ */
+export type BriefRoutineEdit = Partial<
+  Pick<NewBriefRoutine, "name" | "text" | "schedule" | "reads" | "deliver">
+>;
 export type RoutineRevision = RoutineFields & { updatedAt: number | null };
 
 /** How a write ended. Only `saved` says the gateway shows the change. */
 export type RoutineWrite =
-  | { status: "saved"; routine: Routine }
+  /**
+   * `change`, from a pause or resume on an engine that marks a routine's changes (its welcome's
+   * `routineRestore`): the id of this change, which its Undo names (`setRoutineEnabled.ifChange`),
+   * or null when it changed nothing. Absent elsewhere: a gateway, or an engine from before.
+   */
+  | { status: "saved"; routine: Routine; change?: string | null }
   /**
    * Nothing was sent: this connection has no admin access, no connection, no
    * confirmed gateway identity yet, or the viewer that asked has gone away.
@@ -657,7 +698,29 @@ export type RoutineRunNow =
   | { status: "unknown"; error: string };
 
 export type RoutineRemove =
-  | { status: "removed" }
+  /**
+   * `restorable`: the engine keeps it for an hour, so Undo can put it back (`restoreRoutine`).
+   * Absent where it is gone at once: a gateway, or an engine from before it kept them.
+   */
+  | {
+      status: "removed";
+      restorable?: true;
+      /** With `restorable`: the id of this delete, which its Undo names (`restoreRoutine.ifChange`). */
+      change?: string;
+    }
+  | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
+  | { status: "refused"; error: string }
+  | { status: "unknown"; error: string };
+
+/** Undo of a delete (`restoreRoutine`): put back, gone for good, or not something this end can do. */
+export type RoutineRestore =
+  | { status: "restored" }
+  /** No longer kept: purged an hour after it was deleted. */
+  | { status: "gone" }
+  /** A gateway, or an engine that doesn't know the command: nothing can be put back here. */
+  | { status: "unsupported" }
+  /** Changed since the delete it undoes (put back and deleted again): nothing was done. */
+  | { status: "conflict" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | { status: "refused"; error: string }
   | { status: "unknown"; error: string };

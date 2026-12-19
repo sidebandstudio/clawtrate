@@ -20,7 +20,7 @@ import {
   type ListRenderItemInfo,
 } from "react-native";
 import { BackButton } from "../components/Top.tsx";
-import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
@@ -29,6 +29,7 @@ import { PriorityRow, TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
 import { useTaskActions, type HeldRow } from "../components/TaskActions.tsx";
+import { HeldMenu } from "../components/ChatMenuButton.tsx";
 import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { loadFolded, toggleFolded } from "../folded.ts";
 import { homeArrangement } from "../lists.ts";
@@ -67,7 +68,7 @@ const ConversationCell = memo(function ConversationCell({
   divided,
   onOpen,
   onFold,
-  held,
+  held: { context, ...held } = {},
   swipe,
 }: {
   item: ConversationRow;
@@ -112,87 +113,99 @@ const ConversationCell = memo(function ConversationCell({
     </Txt>
   ) : null;
   const row = (
-    <Pressable
-      testID={item.nested ? `pane-task-${redact(item.key)}` : `pane-bot-${redact(item.bot.id)}`}
-      accessibilityRole="button"
-      accessibilityLabel={redact(item.nested ? `${item.spoken}, ${item.bot.name}` : item.spoken)}
-      accessibilityState={{ selected: item.selected }}
-      {...held}
-      onPress={() => onOpen({ botId: item.bot.id, key: item.key })}
-      style={({ pressed }) => ({
-        flex: item.nested || (item.fold && onFold) ? 1 : undefined,
-        minHeight: item.nested ? TOUCH.taskRow : TOUCH.row,
-        flexDirection: "row",
-        alignItems: stack ? "flex-start" : "center",
-        gap: S["space-2"],
-        paddingHorizontal: S["space-2"],
-        paddingVertical: item.nested ? S["space-1"] : S["space-2"],
-        borderRadius: S["radius-sm"],
-        backgroundColor: item.selected ? c["bg-selected"] : pressed ? c["bg-hover"] : "transparent",
-      })}
-    >
-      {item.nested && divided && (
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: S["space-2"] * 2 + 12,
-            right: S["space-2"],
-            height: StyleSheet.hairlineWidth,
-            backgroundColor: c.border,
-          }}
-        />
-      )}
-      {item.nested ? (
-        // A fixed space whether or not it has a state, so its title lines up with its neighbours'.
-        <View style={{ width: 12, alignItems: "center" }}>
-          {item.state && <StateMark state={item.state} />}
-        </View>
-      ) : (
-        <Avatar
-          bot={item.bot}
-          size={TOUCH.avatarRow}
-          primary={item.bot.isDefault}
-          state={item.state === "done-with-failures" ? "done" : (item.state ?? "idle")}
-        />
-      )}
-      <View style={{ flex: 1, gap: 2 }}>
-        {stack ? (
-          <View style={{ gap: S["space-1"] }}>
-            {pin ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
-                {pin}
-                <View style={{ flex: 1 }}>{name}</View>
-              </View>
-            ) : (
-              name
-            )}
-            {time}
-          </View>
-        ) : item.nested ? (
-          <TaskTitleRow name={name} pin={pin} time={time} gap={S["space-1"]} />
-        ) : (
-          <PriorityRow name={name} nameKey={title} time={time} gap={S["space-1"]} alignTimeRight />
+    <HeldMenu context={context} style={item.nested ? { flex: 1 } : undefined}>
+      <Pressable
+        testID={item.nested ? `pane-task-${redact(item.key)}` : `pane-bot-${redact(item.bot.id)}`}
+        accessibilityRole="button"
+        accessibilityLabel={redact(item.nested ? `${item.spoken}, ${item.bot.name}` : item.spoken)}
+        accessibilityState={{ selected: item.selected }}
+        {...held}
+        onPress={() => onOpen({ botId: item.bot.id, key: item.key })}
+        style={({ pressed }) => ({
+          flex: !item.nested && item.fold && onFold ? 1 : undefined,
+          minHeight: item.nested ? TOUCH.taskRow : TOUCH.row,
+          flexDirection: "row",
+          alignItems: stack ? "flex-start" : "center",
+          gap: S["space-2"],
+          paddingHorizontal: S["space-2"],
+          paddingVertical: item.nested ? S["space-1"] : S["space-2"],
+          borderRadius: S["radius-sm"],
+          backgroundColor: item.selected
+            ? c["bg-selected"]
+            : pressed
+              ? c["bg-hover"]
+              : "transparent",
+        })}
+      >
+        {item.nested && divided && (
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              left: S["space-2"] * 2 + 12,
+              right: S["space-2"],
+              height: StyleSheet.hairlineWidth,
+              backgroundColor: c.border,
+            }}
+          />
         )}
-        {!item.nested && (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+        {item.nested ? (
+          // A fixed space whether or not it has a state, so its title lines up with its neighbours'.
+          <View style={{ width: 12, alignItems: "center" }}>
             {item.state && <StateMark state={item.state} />}
-            {item.preview && (
-              <Txt
-                size={S["text-md"]}
-                color="text-muted"
-                numberOfLines={stack ? 2 : 1}
-                style={{ flex: 1 }}
-              >
-                {redact(item.preview)}
-              </Txt>
-            )}
-            {item.unread && <UnreadDot />}
           </View>
+        ) : (
+          <Avatar
+            bot={item.bot}
+            size={TOUCH.avatarRow}
+            primary={item.bot.isDefault}
+            state={item.state === "done-with-failures" ? "done" : (item.state ?? "idle")}
+          />
         )}
-      </View>
-      {item.nested && item.unread && <UnreadDot />}
-    </Pressable>
+        <View style={{ flex: 1, gap: 2 }}>
+          {stack ? (
+            <View style={{ gap: S["space-1"] }}>
+              {pin ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+                  {pin}
+                  <View style={{ flex: 1 }}>{name}</View>
+                </View>
+              ) : (
+                name
+              )}
+              {time}
+            </View>
+          ) : item.nested ? (
+            <TaskTitleRow name={name} pin={pin} time={time} gap={S["space-1"]} />
+          ) : (
+            <PriorityRow
+              name={name}
+              nameKey={title}
+              time={time}
+              gap={S["space-1"]}
+              alignTimeRight
+            />
+          )}
+          {!item.nested && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+              {item.state && <StateMark state={item.state} />}
+              {item.preview && (
+                <Txt
+                  size={S["text-md"]}
+                  color="text-muted"
+                  numberOfLines={stack ? 2 : 1}
+                  style={{ flex: 1 }}
+                >
+                  {redact(item.preview)}
+                </Txt>
+              )}
+              {item.unread && <UnreadDot />}
+            </View>
+          )}
+        </View>
+        {item.nested && item.unread && <UnreadDot />}
+      </Pressable>
+    </HeldMenu>
   );
   if (item.nested)
     return (
@@ -414,6 +427,7 @@ export function ConversationList({
   const [showHidden, setShowHidden] = useState(false);
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(() => new Set());
   const list = useRef<FlatList<ListRow>>(null);
+  const indicators = useSidePaneIndicators(true);
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
   const model = homeArrangement(state, kept, actions.arrangement);
   // Folded by hand, kept on this phone for the gateway's bots.
@@ -542,14 +556,13 @@ export function ConversationList({
         hosts={hosts}
         testID="conversation-list"
         keyboardShouldPersistTaps="handled"
+        {...indicators}
         accessibilityLabel="Conversations"
         data={rows}
         keyExtractor={(row) => row.key}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-3"] }}
         renderRow={renderRow}
         onViewableItemsChanged={onViewableItemsChanged}
-        onScroll={() => hosts.get().forEach((actions) => actions.scrolled())}
-        scrollEventThrottle={100}
         onScrollBeginDrag={() => setSwiped(null)}
         // Rows far above aren't drawn, so their place is the average row's.
         onScrollToIndexFailed={({ index, averageItemLength }) =>

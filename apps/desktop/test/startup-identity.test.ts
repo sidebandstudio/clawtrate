@@ -5,7 +5,7 @@
 // No build registers itself for Clawtrate links, and a link the app is given
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
-import type { Bot, Task } from "@clawtrate/core";
+import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 import { enginePackageText } from "./fixtures/engine-stand-in.ts";
+import type * as LowPower from "../src/main/low-power.ts";
 
 type Listener = (...args: unknown[]) => unknown;
 /** A frame as the main process sees it: the page it shows, and whether it left the window. */
@@ -44,6 +45,7 @@ const recorded = vi.hoisted(() => ({
   windows: [] as FakeWindow[],
   menu: [] as MenuItemConstructorOptions[],
   ready: Promise.resolve(),
+  engineReady: Promise.resolve(),
   /** Each read and write of the host runtime, its client and its policy. */
   runtimeUse: [] as string[],
   /** The switches that mark a driven app which the launch gave setup, by the app's own check. */
@@ -58,6 +60,7 @@ const recorded = vi.hoisted(() => ({
   quits: 0,
   ask: vi.fn<() => number>(),
   tasks: {} as Record<string, Task[]>,
+  store: null as Store<ClawtrateState> | null,
 }));
 
 vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
@@ -71,6 +74,12 @@ vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
     },
   };
 });
+
+// Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
+vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof LowPower>()),
+  watchLowPower: () => () => {},
+}));
 
 vi.mock("electron", () => {
   const { calls } = recorded;
@@ -108,8 +117,8 @@ vi.mock("electron", () => {
       this.listeners.set(name, listener);
       return this;
     }
-    once() {
-      return this;
+    once(name: string, listener: Listener) {
+      return this.on(name, listener);
     }
     close() {
       close(this);
@@ -192,6 +201,12 @@ vi.mock("electron", () => {
     },
     dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
     powerMonitor: app,
+    // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
+    systemPreferences: {
+      isTrustedAccessibilityClient: () => false,
+      subscribeLocalNotification: () => 0,
+      unsubscribeLocalNotification() {},
+    },
     autoUpdater: app,
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
@@ -229,7 +244,7 @@ vi.mock("electron", () => {
 // and records each use of itself, its client and its policy.
 vi.mock("../src/host/runtime.ts", async () => {
   // The engine's state as it is at start, as the real client's is.
-  const { initialState } = await import("@clawtrate/core");
+  const { createStore, initialState } = await import("@clawtrate/core");
   const watched = <T extends object>(name: string, target: T): T =>
     new Proxy(target, {
       get(object, key, receiver) {
@@ -244,18 +259,23 @@ vi.mock("../src/host/runtime.ts", async () => {
   return {
     selectInstance: () => null,
     readDevConnection: () => null,
-    startHostRuntime: () =>
-      Promise.resolve(
+    startHostRuntime: () => {
+      const store = createStore<ClawtrateState>({
+        ...initialState,
+        bots: Object.keys(recorded.tasks).map(
+          (id) => ({ id, name: id === "a" ? "Otto" : "Pip" }) as Bot,
+        ),
+        tasksByBot: recorded.tasks,
+      });
+      recorded.store = store;
+      return Promise.resolve(
         watched("runtime", {
           client: watched("client", {
-            state: {
-              ...initialState,
-              bots: Object.keys(recorded.tasks).map(
-                (id) => ({ id, name: id === "a" ? "Otto" : "Pip" }) as Bot,
-              ),
-              tasksByBot: recorded.tasks,
+            get state() {
+              return store.get();
             },
-            store: { subscribe: () => () => {} },
+            store,
+            handlingEvent: () => false,
             stop() {},
             setSetup() {},
             // The engine's word that a code was redeemed, followed for Connect a phone.
@@ -264,7 +284,8 @@ vi.mock("../src/host/runtime.ts", async () => {
           info: {},
           policy: watched("policy", {}),
         }),
-      ),
+      );
+    },
   };
 });
 
@@ -275,7 +296,7 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
   return {
     ...(await importOriginal<object>()),
     startDesktopEngine: () => ({
-      started: (startHostRuntime as unknown as () => Promise<unknown>)(),
+      started: recorded.engineReady.then(startHostRuntime as unknown as () => Promise<unknown>),
       stop: async () => {
         recorded.runtimeUse.push("engine.stop");
         await recorded.engineStop;
@@ -294,6 +315,7 @@ beforeEach(() => {
   recorded.windows.length = 0;
   recorded.menu = [];
   recorded.ready = Promise.resolve();
+  recorded.engineReady = Promise.resolve();
   recorded.runtimeUse.length = 0;
   recorded.chromiumSwitches.length = 0;
   recorded.loads.length = 0;
@@ -301,6 +323,7 @@ beforeEach(() => {
   recorded.quits = 0;
   recorded.ask.mockReset().mockReturnValue(0);
   recorded.tasks = {};
+  recorded.store = null;
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
   vi.stubEnv("CLAWTRATE_DATA_DIR", dataDir);
   vi.stubEnv("CLAWTRATE_SCREENSHOT", "");
@@ -314,12 +337,13 @@ afterEach(() => {
   for (const dir of recorded.userData.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** Runs the main process's startup as `os`, packaged or not, until it has created its window. */
+/** The hidden page may be loaded before the host is ready to accept commands. */
 async function startUp(os: NodeJS.Platform, packaged: boolean): Promise<string[]> {
   Object.defineProperty(process, "platform", { ...platform, value: os });
   recorded.packaged = packaged;
+  recorded.handlers.clear();
   await import("../src/main/index.ts");
-  await vi.waitFor(() => expect(recorded.calls).toContain("window"));
+  await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
   return [...recorded.calls];
 }
 
@@ -432,6 +456,39 @@ async function startWith(
   }
   return recorded.windows[0]!;
 }
+
+it("#3461: reading the state while a batch is waiting keeps the change for the open window", async () => {
+  const window = await startWith("darwin", []);
+  const sender = window.webContents;
+  const send = vi.spyOn(sender, "send");
+  const hello = () => recorded.handlers.get("clawtrate:hello")!({ sender });
+  const change = (botId: string) =>
+    recorded.store!.update((state) => ({ ...state, tasksByBot: { [botId]: [] } }));
+  vi.useFakeTimers();
+  try {
+    await hello();
+    change("a");
+    await hello();
+    vi.advanceTimersByTime(20);
+    expect(send).toHaveBeenCalledWith("clawtrate:state-patch", {
+      tasksByBot: { set: { a: [] } },
+    });
+    // A reload takes its own initial snapshot and receives only changes since then.
+    send.mockClear();
+    commit(window, PAGE);
+    change("b");
+    vi.advanceTimersByTime(20);
+    expect(send).not.toHaveBeenCalled();
+    await hello();
+    change("c");
+    vi.advanceTimersByTime(20);
+    expect(send).toHaveBeenCalledWith("clawtrate:state-patch", {
+      tasksByBot: { set: { c: [] }, del: ["b"] },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("F-735: the installed menu sends one shortcut per click and leaves typed commands to the page", async () => {
   const { webContents } = await startWith("darwin", []);
@@ -682,6 +739,8 @@ describe("Clawtrate links at startup", () => {
   it("F-248: on macOS a link can come before the window, and one with no window open opens one", async () => {
     let ready!: () => void;
     recorded.ready = new Promise<void>((resolve) => (ready = resolve));
+    let engineReady!: () => void;
+    recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
     Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
     recorded.packaged = true;
     await import("../src/main/index.ts");
@@ -692,6 +751,20 @@ describe("Clawtrate links at startup", () => {
     ready();
     await vi.waitFor(() => expect(recorded.windows).toHaveLength(1));
     const first = recorded.windows[0]!;
+    expect(recorded.loads).toHaveLength(1);
+    const shown = first.listeners.get("ready-to-show")!();
+    const hello = vi.fn();
+    const reply = recorded.handlers.get("clawtrate:hello")!({ sender: first.webContents });
+    const answered = Promise.resolve(reply).then(hello);
+    emit("second-instance", {}, []);
+    await Promise.resolve();
+    expect(recorded.windows).toHaveLength(1);
+    expect(hello).not.toHaveBeenCalled();
+    expect(recorded.calls).not.toContain("show");
+    engineReady();
+    await Promise.all([shown, answered]);
+    expect(recorded.calls).toContain("show");
+    expect(hello).toHaveBeenCalledWith(expect.objectContaining({ state: expect.any(Object) }));
     expect(fromPage(first)).toEqual(valid(1, "Early"));
     // The window closes and the app stays open, as on macOS.
     first.closed = true;

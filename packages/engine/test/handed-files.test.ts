@@ -97,6 +97,27 @@ describe("task.handed", () => {
     expect(READ_SCOPES["task.handed"]).toBe("read");
   });
 
+  it("gives the document a file is one format of, as its message records it, and none on another", () => {
+    const t = task();
+    t.say();
+    const sent = t.commit("file.send", {
+      taskId: t.taskId,
+      name: "report.pdf",
+      type: "application/pdf",
+      size: 3,
+      hash: HASH,
+      document: "Trail report",
+    });
+    expect(sent.receipt.error).toBeNull();
+    const plain = t.hand("notes.txt");
+    const { files } = handed(t.record, t.taskId) as { files: Frame[] };
+    expect(files.map((file) => [file.name, file.document ?? null])).toEqual([
+      ["notes.txt", null],
+      ["report.pdf", { id: expect.any(String), name: "Trail report" }],
+    ]);
+    expect(files[0]!.id).toBe(plain.id);
+  });
+
   it("gives each name cleaned for showing, as a folder's names are", () => {
     const t = task();
     const raw = "two\nlines‮​\u0007.txt";

@@ -100,6 +100,8 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   if (kind !== "turn.ended") return undefined;
   if (payload.status === "failed") return "failed";
   if (payload.status !== "finished") return undefined;
+  // The handoff itself only started the work. Its task will notify when the work is done.
+  if (typeof payload.delegatedTaskId === "string") return undefined;
   const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
   const message = turn === undefined ? undefined : state.message(turn.messageId);
   if (turn === undefined || message?.checkInId == null) return "finished";

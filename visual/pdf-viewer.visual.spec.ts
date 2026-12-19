@@ -5,7 +5,7 @@
 // that a page's text can be selected. Dark, at 1440 and phone
 // width. The guide is made up (apps/desktop/src/fixture/bot-guide.ts).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, keepWidth, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -15,8 +15,8 @@ const reader = (page: Page) => page.getByTestId("artifact-reader");
 const viewer = (page: Page) => reader(page).getByTestId("pdf-viewer");
 const indicator = (page: Page) => reader(page).getByTestId("pdf-page-input");
 
-async function openGuide(page: Page) {
-  await openFixture(page, `scene=artifact-guide&${OTTO_DISK}&panel=closed`, "dark");
+async function openGuide(page: Page, host: "mac" | "web" = "web") {
+  await openFixture(page, `scene=artifact-guide&${OTTO_DISK}&panel=closed&host=${host}`, "dark");
   const opener = page
     .getByTestId("bot-file")
     .filter({ has: page.getByText(GUIDE, { exact: true }) })
@@ -185,7 +185,7 @@ for (const size of [WIDE, PHONE]) {
     test("F-307: the head at the pane's narrowest holds its actions, the zoom and the page field under the pages, and matches its baseline", async ({
       page,
     }) => {
-      await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
+      await keepWidth(page, "readingWidth", "392");
       await openGuide(page);
       // The zoom and the page field stand in the bar under the pages, where they act: the head
       // has room for its own actions, and nothing goes to More.
@@ -468,6 +468,12 @@ test.describe("pdf viewer behaviour", () => {
     }
     await expect(indicator(page)).toHaveValue("40");
     await rest(page);
+    // The canvas may be ready first. The last page must get its selectable
+    // text even when the reader never pauses on the way there.
+    await expect(reader(page).locator(".pdf-page").last().locator(".pdf-text")).toContainText(
+      "Lake and Ridge Loops",
+      { timeout: 20_000 },
+    );
     const live = await reader(page)
       .locator(".pdf-page")
       .evaluateAll((items) =>
@@ -513,7 +519,7 @@ test.describe("pdf viewer behaviour", () => {
   test("F-307: Find reaches a word that is only on a far page: it is read, found, jumped to and marked", async ({
     page,
   }) => {
-    await openGuide(page);
+    await openGuide(page, "mac");
     await reader(page).getByRole("button", { name: "Find in this file" }).click();
     const field = reader(page).getByRole("textbox", { name: "Find in this file" });
     await expect(field).toBeFocused();
@@ -534,6 +540,14 @@ test.describe("pdf viewer behaviour", () => {
     await expect(reader(page).locator(".find-count")).toHaveText("1 of 1", { timeout: 20_000 });
     await expect(indicator(page)).toHaveValue("33");
     await expect.poll(current, { timeout: 20_000 }).toBe("lantern");
+    const word = reader(page).locator(".pdf-text span", { hasText: "lantern" });
+    const marks = await word.evaluate((element) => {
+      const current = getComputedStyle(element, "::highlight(clawtrate-reader-find-current)");
+      const selection = getComputedStyle(element, "::selection");
+      return [current.backgroundColor, selection.backgroundColor];
+    });
+    expect(marks).not.toContain("rgba(0, 0, 0, 0)");
+    expect(marks[0]).not.toBe(marks[1]);
     // Read back at the first page, Enter goes on, wrapping round to the one match, and takes the
     // view to it again; Escape closes and gives focus back.
     await indicator(page).fill("1");

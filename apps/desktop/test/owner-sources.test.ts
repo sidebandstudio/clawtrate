@@ -35,6 +35,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
   "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
   "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
+  "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
+  "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
   "packages/core/src/memory-items.ts:USER_TEMPLATES":
     "static, the two forms of the template OpenClaw writes as USER.md",
@@ -143,7 +145,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/handed-files.ts:KINDS":
     "static, the three kinds of artifact the task's file list keeps (file, audio, video)",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
-  "packages/core/src/cards.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
+  "packages/core/src/actions.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
   "packages/core/src/client.ts:CLIENT_CAPS": "static, one cap",
   "packages/core/src/client.ts:APPROVAL_CAPS": "static, three caps",
   "packages/core/src/client.ts:APPROVAL_SOURCES": "static, three list readers",
@@ -176,6 +178,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:sourceValues>wanted":
     "one copy's settings to write, at most six, gone when it returns",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-copy.ts:importBot>wanted":
     "one import's settings to write, at most four, gone when it returns",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
@@ -250,6 +253,7 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed or closed, but on Windows a closed one stays as it stays in Action Center",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
+  "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
   "packages/core/src/accounts.ts:initialAccountsState.accounts":
@@ -307,11 +311,15 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
   "packages/core/src/runs.ts:sizes": "weak, keyed by retained objects",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
+  "apps/desktop/src/main/index.ts:lastSentState":
+    "weak, keyed by each window's contents, cleared when it commits a new document",
   "packages/core/src/bounds.ts:drawsOn>out":
     "static, one set of pool names per bound, kept in `draws`",
   // One call: made and dropped within one pure function.
   "packages/core/src/action-feed.ts:groupFeed>owner":
     "one call; the owner of each reasoning entry of the record being grouped",
+  "packages/core/src/bounds.ts:walk>out":
+    "one call; the trimmed copy of one list, returned in place of it or dropped",
   "packages/core/src/actions.ts:readableOf>rows": "one call; the rows of one opened card",
   "packages/core/src/actions.ts:readCache":
     "a WeakMap keyed by call objects: each entry goes when its call is no longer held",

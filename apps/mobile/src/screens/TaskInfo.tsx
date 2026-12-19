@@ -28,18 +28,19 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
-import { BotFiles } from "../components/BotFiles.tsx";
+import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { TaskComputer } from "../components/TaskComputer.tsx";
 import { Button, Txt } from "../components/ui.tsx";
@@ -69,7 +70,7 @@ import {
 } from "../task-files.ts";
 import { taskModelHere, taskModelSummary } from "../presentation/task-model.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { handedOverFiles } from "../transcript.ts";
+import { handedOverEntries } from "../transcript.ts";
 import { TaskModel } from "./TaskModel.tsx";
 
 // Wait for a burst of file-tool results to settle, as the desktop Files tab does.
@@ -252,7 +253,8 @@ function Trouble({
   preview = false,
 }: {
   text: string;
-  retry: () => void;
+  /** Null where the refusal says asking again won't help. */
+  retry: (() => void) | null;
   online: boolean;
   preview?: boolean;
 }) {
@@ -262,7 +264,7 @@ function Trouble({
   return (
     <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt>{text}</Txt>
-      <Button label="Try again" onPress={retry} disabled={!online} style={target} />
+      {retry && <Button label="Try again" onPress={retry} disabled={!online} style={target} />}
     </View>
   );
 }
@@ -666,7 +668,12 @@ function Reader({
           text={redact(
             `Couldn't open ${name}. ${failed ?? (imageFailed ? "This iPhone couldn't draw the picture." : "This file is missing.")}`,
           )}
-          retry={retry}
+          // A file it may not read, or one that is gone, stays so however often it is asked (F-320).
+          retry={
+            read.error === null && value?.status === "failed" && value.retryable === false
+              ? null
+              : retry
+          }
           online={online}
         />
       )}
@@ -715,6 +722,7 @@ export function TaskInfo({
   left,
   onPreviewChat,
   besideChat = false,
+  ownScreen = false,
   attachment,
 }: {
   state: ClawtrateState;
@@ -726,9 +734,12 @@ export function TaskInfo({
   onClose: () => void;
   left: number;
   besideChat?: boolean;
+  /** Its own screen on the stack, whose swipe from its first page is the system's. */
+  ownScreen?: boolean;
   attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
+  const indicators = useSidePaneIndicators(besideChat);
   const { c } = useTheme();
   const { send, client, redact, redactExcerpt = redact, readOn, engine } = useRuntime();
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
@@ -803,14 +814,9 @@ export function TaskInfo({
   const emptyList = !!list && sorted.length === 0;
   // Null: a command with no time (the engine's, #2504) may have run since the check.
   const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
-  const handedOver = transcript?.items
-    .map((item) => ({
-      id: item.id,
-      files: handedOverFiles(item).sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0)),
-    }))
-    .filter((item) => item.files.length > 0)
-    .reverse();
-  const vertical = useVerticalBar();
+  const handedOver = transcript && handedOverEntries(transcript);
+  const navBar = useNavBar();
+  const vertical = useVerticalBar(!navBar);
   const fileKey = file?.source === "attachment" ? file.artifactId : file?.path;
 
   const page = (
@@ -826,6 +832,7 @@ export function TaskInfo({
       <ScrollView
         key={JSON.stringify([folder?.path, file?.source, fileKey])}
         keyboardShouldPersistTaps="handled"
+        {...indicators}
         contentContainerStyle={styles.content}
         testID={
           preview
@@ -839,10 +846,12 @@ export function TaskInfo({
       >
         {scrollComputerRow && computerRow}
         {computerSignIn}
-        <LevelTitle
-          text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-          active={!preview && !computerSignIn}
-        />
+        {!navBar && (
+          <LevelTitle
+            text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
+            active={!preview && !computerSignIn}
+          />
+        )}
         {file ? (
           <Reader
             scope={scope}
@@ -913,18 +922,34 @@ export function TaskInfo({
                 <Txt accessibilityRole="header" weight="medium">
                   Handed over
                 </Txt>
-                {handedOver.map((item) => (
-                  <BotFiles
-                    key={item.id}
-                    taskKey={task.key}
-                    files={item.files.map((file) => ({ ...file, name: redact(file.name) }))}
-                    drawnOn={readOn(transcript.items)}
-                    canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
-                    onScreen={false}
-                    onOpen={besideChat ? setFile : undefined}
-                    fill
-                  />
-                ))}
+                {handedOver.map((entry) =>
+                  "files" in entry ? (
+                    <BotFiles
+                      key={`${entry.id}:${entry.files[0]!.artifactId}`}
+                      taskKey={task.key}
+                      files={entry.files.map((file) => ({ ...file, name: redact(file.name) }))}
+                      drawnOn={readOn(transcript.items)}
+                      canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
+                      onScreen={false}
+                      onOpen={besideChat ? setFile : undefined}
+                      fill
+                    />
+                  ) : (
+                    <BotDocument
+                      key={`document:${entry.id}`}
+                      taskKey={task.key}
+                      name={redact(entry.name)}
+                      files={entry.formats.map(({ file }) => ({
+                        ...file,
+                        name: redact(file.name),
+                      }))}
+                      drawnOn={readOn(transcript.items)}
+                      canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
+                      onScreen={false}
+                      onOpen={besideChat ? setFile : undefined}
+                    />
+                  ),
+                )}
               </View>
             )}
             {listing.notYet ? (
@@ -1004,11 +1029,12 @@ export function TaskInfo({
     );
     return (
       <ScreenFrame
+        top={!navBar}
         rail={vertical && !computerExpanded}
         pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
-        {!vertical && (
+        {!vertical && !navBar && (
           <ClockRow style={styles.header}>
             <BackButton label={redact(backLabel)} onPress={goBack} />
           </ClockRow>
@@ -1031,6 +1057,12 @@ export function TaskInfo({
       accessibilityViewIsModal={!besideChat}
       style={styles.overlay}
     >
+      {navBar && (
+        <NavBar
+          title={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
+          inner={start ? undefined : { back: redact(parent?.name ?? rootTitle), onBack: goBack }}
+        />
+      )}
       {vertical && !computerExpanded && (
         <VerticalBar
           actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
@@ -1039,7 +1071,7 @@ export function TaskInfo({
       <SwipeBack
         page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
         left={left}
-        onBack={computerExpanded ? undefined : goBack}
+        onBack={computerExpanded || (ownScreen && start && !pickingModel) ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
           pickingModel
@@ -1057,6 +1089,7 @@ export function TaskInfo({
       >
         {pickingModel && task ? (
           <ScreenFrame
+            top={!navBar}
             rail={vertical && !computerExpanded}
             pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
@@ -1067,13 +1100,15 @@ export function TaskInfo({
               </ClockRow>
             )}
             {status}
-            <ScrollView
-              testID="task-model-page"
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.content}
-            >
-              <LevelTitle text="Model" active />
-              {canChooseModel ? (
+            {/* The choices are the system's own list, which scrolls itself. */}
+            <View testID="task-model-page" style={{ flex: 1 }}>
+              <View style={[styles.content, { paddingBottom: S["space-3"] }]}>
+                <LevelTitle text="Model" active />
+                {!canChooseModel && (
+                  <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
+                )}
+              </View>
+              {canChooseModel && (
                 <TaskModel
                   key={JSON.stringify([
                     opened.target,
@@ -1090,10 +1125,8 @@ export function TaskInfo({
                   waiting={task.status === "running" || task.status === "waiting"}
                   onSaved={() => setPickingModel(false)}
                 />
-              ) : (
-                <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
               )}
-            </ScrollView>
+            </View>
           </ScreenFrame>
         ) : task &&
           !attachment &&

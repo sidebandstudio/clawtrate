@@ -22,6 +22,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -29,21 +30,38 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
+import { handBrief } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { SECRET, serve } from "./socket.ts";
+import { askControl } from "../src/control.ts";
+import { CLOSED_MS } from "../src/record-switch.ts";
+import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { startEngine } from "../src/start.ts";
+import { BEFORE_LAST_MIGRATION, recordPath, testRecord } from "./helpers.ts";
+import { manualClock, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. */
-const PINNED = JSON.parse(
-  readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
-) as { tag: string; commit: string; kindsOnly?: true; asks?: true }[];
-const BEFORE_RETRIES = PINNED.filter((each) => !each.asks);
+/**
+ * Releases with the designer exercise questions. Earlier apps cover retries and agent kinds. A
+ * client pinned by its commit alone is named, and stands where a release's tag would.
+ */
+const PINNED = (
+  JSON.parse(readFileSync(new URL("./older-releases.json", import.meta.url), "utf8")) as {
+    tag?: string;
+    name?: string;
+    commit: string;
+    kindsOnly?: true;
+    asks?: true;
+    rowsOnly?: true;
+  }[]
+).map(({ name, ...each }) => ({ ...each, tag: each.tag ?? name ?? each.commit }));
+const BEFORE_RETRIES = PINNED.filter((each) => !each.asks && !each.rowsOnly);
 const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
 const DESIGNERS = PINNED.filter((each) => each.asks);
+/** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
+const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
 
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
@@ -89,14 +107,14 @@ function release(tag: string, commit: string): string {
 type Look = {
   history: string[];
   outbox: string[];
-  runs: { id: string; state: string; anchor: string | null }[];
+  runs: { id: string; state: string; anchor: string | null; restarted: boolean }[];
 };
 
 /** The release's client, connected to the engine on `port`, following `taskId`. */
-async function app(dir: string, port: number, taskId: string) {
+async function app(dir: string, port: number, taskId: string, mode?: "manual") {
   const child = spawn(
     process.execPath,
-    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId],
+    [join(dir, "driver.mjs"), `ws://127.0.0.1:${port}/ws`, SECRET, taskId, ...(mode ? [mode] : [])],
     { cwd: dir, stdio: ["pipe", "pipe", "pipe"] },
   );
   let errors = "";
@@ -247,6 +265,58 @@ describe.each(RELEASES)(
       expect(reread.outbox).toEqual([ordinary]);
     });
 
+    it("a turn a restart puts back, its input never given: still one running run, its message once and never waiting, then finished as any", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Plan it" });
+      const turn = e.turns(taskId)[0]!;
+      const on = { turnId: turn.id, subscriptionId: "codex", folder: "/work" };
+      // Begun, its session opening, when the engine stopped.
+      e.ok("turn.begin", on);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await older.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state === "running"),
+      );
+
+      // The engine restarted and put the turn back: the app reads it anew, running as before.
+      const record = e.reopen();
+      const recovered = e.ok("turns.recover", {});
+      expect(recovered.events.map((event) => event.kind)).toEqual(["turn.recovering"]);
+      const { port: again } = await serve(record);
+      const reread = await app(dir, again, taskId);
+      const running = await reread.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state === "running"),
+      );
+      expect(once(running.history, turn.messageId)).toBe(1);
+      expect(running.outbox).toEqual([]);
+      expect(running.runs.map((run) => run.id)).toEqual([turn.id]);
+
+      // It goes again and finishes: an ordinary finished run, its message still once.
+      expect(e.ok("turn.resume", on).events.map((event) => event.kind)).toEqual(["turn.resumed"]);
+      e.ok("turn.hand", { turnId: turn.id });
+      e.ok("turn.message", {
+        turnId: turn.id,
+        messageId: randomUUID(),
+        text: "Planned.",
+        whole: true,
+      });
+      e.ok("turn.end", { turnId: turn.id, status: "finished" });
+      const finished = await reread.look((seen) =>
+        seen.runs.some((run) => run.id === turn.id && run.state !== "running"),
+      );
+      expect(finished.runs).toEqual([
+        expect.objectContaining({
+          id: turn.id,
+          state: expect.not.stringMatching(/stopped|failed/),
+        }),
+      ]);
+      expect(once(finished.history, turn.messageId)).toBe(1);
+      expect(finished.outbox).toEqual([]);
+      expect(reread.errors()).toBe("");
+    });
+
     it("a begun retry's run has its Stop, on that run alone; its failure's Try again is refused by the app before anything is sent", async () => {
       const dir = release(tag, commit);
       const e = engine();
@@ -317,6 +387,7 @@ interface Details {
   links: { key: string; title: string; state: string }[];
   senders: { label: string | null; agent: string | null; from: string | null }[];
   listedUnder: string | null;
+  files: string[];
   thrown: string[];
 }
 
@@ -453,6 +524,7 @@ describe.each(BEFORE_RETRIES)(
         e.ok("task.start", { botId: "otto", text: "Help", startedBy, replyBack: true }).events[0]
           ?.taskId,
       );
+      // The engine's own call, as the engine marks one now: a released app reads it as ever.
       e.ok("turn.item", {
         turnId: adaTurn,
         itemId: "call-1",
@@ -460,6 +532,12 @@ describe.each(BEFORE_RETRIES)(
         status: "completed",
         title: "message_bot",
         startedTaskId: left,
+        engineTool: "message_bot",
+        engineTitle: "otto",
+      });
+      expect(e.record().snapshot(own).items[0]).toMatchObject({
+        engineTool: "message_bot",
+        engineTitle: "otto",
       });
       e.ok("turn.end", { turnId: adaTurn, status: "finished" });
       // A person's message linking Otto's task, answered.
@@ -506,6 +584,19 @@ describe.each(BEFORE_RETRIES)(
       const queued = e.turns(left).at(-1)!;
       e.ok("turn.begin", { turnId: queued.id, subscriptionId: "opencode" });
       await opened.look((got) => got.runs.some((run) => run.id === queued.id));
+      // An engine call marked as it comes, live: drawn as an ordinary call, nothing thrown.
+      e.ok("turn.item", {
+        turnId: queued.id,
+        itemId: "call-2",
+        kind: "tool_call",
+        status: "completed",
+        title: "read_task",
+        engineTool: "read_task",
+        engineTitle: "Help",
+      });
+      const live = await details(opened, (got) => got.calls.length > 0);
+      expect(live.thrown).toEqual([]);
+      for (const call of live.calls) expect(call.card).toBe(false);
       expect(await opened.ask("stopall")).toEqual({ stopped: [queued.id] });
       expect(e.turns(left).find((turn) => turn.id === queued.id)?.stopRequested).toBe(true);
       expect((await details(opened, () => true)).thrown).toEqual([]);
@@ -568,8 +659,9 @@ async function designer(
       });
     },
   });
-  Object.assign(agent, { reportsFirstOutput: true });
+  Object.assign(agent, { reportsFirstOutput: true, acceptsAskImages: true });
   const asker = createAsker({
+    home: tempDir("question-home-"),
     record,
     agents: new Map(kinds.map((kind) => [kind, agent])),
     ...(deadlineMs === undefined ? {} : { deadlineMs }),
@@ -590,7 +682,7 @@ describe.each(DESIGNERS)(
       const { older } = await designer(tag, commit);
       expect(await older.ask("askable")).toEqual({ subscriptions: ["codex"] });
       expect((await older.ask("sent")).asks).toEqual({
-        codex: { effort: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
+        codex: { effort: true, images: true, long: { firstReplyMs: 600_000, totalMs: 3_600_000 } },
       });
     });
 
@@ -625,6 +717,7 @@ describe.each(DESIGNERS)(
         deadlineMs: 120_000,
       });
       expect(inputs[0]).not.toHaveProperty("effort");
+      expect(inputs[0]).not.toHaveProperty("images");
     });
 
     it("accepts the released question fields with or without a schema", async () => {
@@ -760,6 +853,625 @@ describe.each(DESIGNERS)(
       expect([await older.read(), await older.read()]).toContainEqual({
         refused: "The question was stopped.",
       });
+    });
+  },
+);
+
+// A newer engine that migrated its record stays closed for a few seconds before it opens: its port
+// is bound and turns every connection away, and its control socket answers its status, never ok.
+// The newest released app keeps trying on its own schedule and comes back by itself once the engine
+// opens, without an error; and that release's updater, which takes a start for come up on `ok` with
+// the version alone, never takes the closed engine for one.
+describe.each(DESIGNERS)(
+  "the app released as $tag, through an engine closed after a migration",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("keeps trying with no error, comes back by itself once it opens, and its updater never takes the closed engine for up", async () => {
+      const dir = release(tag, commit);
+      const home = join(tempDir("older-closed-"), "h");
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      const record = join(home, "record.sqlite");
+      openDatabase(record).close();
+      const lower = new DatabaseSync(record);
+      lower.exec(
+        `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+      );
+      lower.close();
+      const port = await new Promise<number>((resolve) => {
+        const probe = createServer().listen(0, "127.0.0.1", () => {
+          const { port: free } = probe.address() as { port: number };
+          probe.close(() => resolve(free));
+        });
+      });
+      const clock = manualClock();
+      const platform = process.platform;
+      const starting = startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: new Map(),
+        env: {},
+        clock,
+        port,
+        version: "2.0.0",
+        control: { platform },
+      });
+      const status = () => askControl(home, { request: "status" }, platform).catch(() => undefined);
+      while ((await status())?.reason !== "settling")
+        await new Promise((done) => setImmediate(done));
+      // The release's updater, by its own check: `ok` with the version.
+      const released = readFileSync(join(dir, "packages/engine/src/update.ts"), "utf8");
+      expect(released).toContain(
+        "if (answer?.ok === true && answer.version === version) return true;",
+      );
+      const takesForUp = (answer: Awaited<ReturnType<typeof status>>) =>
+        answer?.ok === true && answer.version === "2.0.0";
+      expect(takesForUp(await status())).toBe(false);
+
+      const older = await app(dir, port, "none", "manual");
+      type Seen = {
+        connection: { status: string; retryAt: number | null; now: number };
+        thrown: string[];
+      };
+      const seen = async () => (await older.ask("connection")) as unknown as Seen;
+      /** The client's state once it is waiting to try again, on its own clock. */
+      const waiting = async (): Promise<Seen> => {
+        for (let tries = 0; ; tries++) {
+          const got = await seen();
+          if (got.connection.status === "reconnecting" && got.connection.retryAt !== null)
+            return got;
+          if (tries > 400) throw new Error(`Never waiting: ${JSON.stringify(got)}`);
+          await new Promise((done) => setTimeout(done, 5));
+        }
+      };
+      // Turned away again and again while the engine is closed: it waits and tries, never an error.
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const got = await waiting();
+        expect(got.thrown).toEqual([]);
+        await older.ask(`tick ${got.connection.retryAt! - got.connection.now}`);
+      }
+      // The engine opens; the release takes it for up, and the app comes back at its next try.
+      clock.advance(CLOSED_MS);
+      const engine = await starting;
+      onTestFinished(() => engine.close());
+      expect(takesForUp(await status())).toBe(true);
+      const last = await waiting();
+      await older.ask(`tick ${last.connection.retryAt! - last.connection.now}`);
+      for (let tries = 0; ; tries++) {
+        const got = await seen();
+        expect(got.thrown).toEqual([]);
+        if (got.connection.status === "connected") break;
+        if (tries > 400) throw new Error(`Never back: ${JSON.stringify(got)}`);
+        await new Promise((done) => setTimeout(done, 5));
+      }
+    });
+  },
+);
+
+describe.each(ROWS)(
+  "$tag, through what a restart did to a turn",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("work a restart left unknown is an ordinary stop, never the restart's Try again; one whose message never went keeps it", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      // Its message given, an action open, when the engine restarted.
+      e.ok("message.send", { taskId, text: "Clear the cache" });
+      const given = e.turns(taskId)[0]!;
+      e.ok("turn.begin", { turnId: given.id, subscriptionId: "codex", folder: "f" });
+      e.ok("turn.hand", { turnId: given.id });
+      e.ok("turn.item", {
+        turnId: given.id,
+        itemId: "c1",
+        kind: "command",
+        status: "running",
+        title: "rm -r cache",
+      });
+      e.ok("turns.recover", {});
+      expect(e.turns(taskId)[0]).toMatchObject({
+        failureKind: "engine-restarted",
+        recovery: { outcome: "unknown", action: true },
+      });
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const stopped = await older.look((seen) =>
+        seen.runs.some((run) => run.id === given.id && run.state !== "running"),
+      );
+      expect(stopped.runs.find((run) => run.id === given.id)).toMatchObject({
+        state: "stopped",
+        restarted: false,
+      });
+      expect(once(stopped.history, given.messageId)).toBe(1);
+      expect(stopped.outbox).toEqual([]);
+
+      // A second message whose turn began and never had its input, past its time limit at the
+      // next restart: its message never went, so the restart's Try again is safe, as ever.
+      e.ok("message.send", { taskId, text: "And the logs" });
+      const unsent = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId: unsent.id, subscriptionId: "codex", folder: "f" });
+      e.record().commit({
+        id: randomUUID(),
+        kind: "turns.recover",
+        payload: {},
+        at: Date.now() + 365 * 24 * 60 * 60_000,
+      });
+      const kept = await older.look((seen) =>
+        seen.runs.some((run) => run.id === unsent.id && run.state === "stopped"),
+      );
+      expect(kept.runs.find((run) => run.id === unsent.id)).toMatchObject({
+        state: "stopped",
+        restarted: true,
+      });
+      expect(e.turns(taskId).at(-1)).toMatchObject({
+        failureKind: "engine-restarted",
+        recovery: { outcome: "not-resumed", reasons: ["time-limit"] },
+      });
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+describe.each(ROWS)(
+  "$tag, showing a call the engine marked as its own",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("draws a marked call exactly as the same call unmarked, in a snapshot and live", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** The same call twice in one turn: the second as the engine marks its own now. */
+      const pair = (turnId: string, at: string) => {
+        const call = {
+          turnId,
+          kind: "tool_call",
+          status: "completed",
+          title: "clawtrate: read_task",
+        };
+        e.ok("turn.item", { ...call, itemId: `${at}-plain` });
+        e.ok("turn.item", {
+          ...call,
+          itemId: `${at}-marked`,
+          engineTool: "read_task",
+          engineTitle: "Harbour notes",
+        });
+      };
+      e.ok("message.send", { taskId: own, text: "Read it" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      pair(first, "kept");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .items.map((item) => item.engineTool ?? null),
+      ).toEqual([null, "read_task"]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const kept = await details(older, (got) => got.calls.length >= 2);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.calls).toHaveLength(2);
+      expect(kept.calls[1]).toEqual(kept.calls[0]);
+
+      // Live, as a turn reports them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      pair(second, "live");
+      const live = await details(older, (got) => got.calls.length >= 4);
+      expect(live.thrown).toEqual([]);
+      expect(live.calls).toHaveLength(4);
+      expect(live.calls[3]).toEqual(live.calls[2]);
+      expect(live.calls[2]).toEqual(kept.calls[0]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// The line that says a bot can't use Clawtrate's tools is a kind no released app draws: each leaves
+// it out, in a snapshot and live, and draws the rest of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line that a bot can't use Clawtrate's tools",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3190: leaves the line out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** A turn whose program said the server under the engine's name is up, never heard from. */
+      const turn = (text: string) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("turn.notice", { taskId, toolsShadowed: "codex" });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "tools-shadowed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      turn("Read it");
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, as a later turn writes another.
+      turn("Again");
+      expect(held().lines).toHaveLength(2);
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A document a bot sends in several formats is recorded on each format's file (`document`). An app
+// from before reads none of it: each format is a file of its own, in a snapshot and live.
+describe.each(ROWS)(
+  "$tag, showing a document sent in several formats",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("draws each format as a file of its own, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const hand = (name: string, document?: string) =>
+        e.ok("file.send", {
+          taskId: own,
+          name,
+          type: "application/octet-stream",
+          size: 3,
+          hash: "a".repeat(64),
+          ...(document === undefined ? {} : { document }),
+        });
+      e.ok("message.send", { taskId: own, text: "Write the report" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      hand("report.pdf", "Trail report");
+      hand("report.docx", "Trail report");
+      hand("rota.docx");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      const kept = e
+        .record()
+        .snapshot(own)
+        .messages.flatMap((message) => (message.file ? [message.file.document?.name ?? null] : []));
+      expect(kept).toEqual(["Trail report", "Trail report", null]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const shown = await details(older, (got) => got.files.length >= 3);
+      expect(shown.thrown).toEqual([]);
+      expect(shown.files).toEqual(["report.pdf", "report.docx", "rota.docx"]);
+
+      // Live, as a turn hands them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      hand("report.pdf", "Trail report");
+      hand("report.docx", "Trail report");
+      const live = await details(older, (got) => got.files.length >= 5);
+      expect(live.thrown).toEqual([]);
+      expect(live.files.slice(3)).toEqual(["report.pdf", "report.docx"]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A call is the task's messages, said instead of typed, with the call named on each. An app from
+// before calls reads it as any exchange: the person's words and the bot's replies, in order, in a
+// snapshot and live, and the call's own events pass it by.
+describe.each(ROWS)(
+  "$tag, following a task that holds a call",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3340: draws the call's messages as plain messages, in order, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const callId = e.ok("call.start", { taskId: own, speech: "local" }).receipt.made[0]!;
+      /** The person's words in the call, and the bot's whole reply: their ids, in order. */
+      const exchange = (words: string, reply: string) => {
+        const sent = e.ok("message.send", { taskId: own, text: words, call: { id: callId } });
+        const asked = sent.events.find((event) => event.kind === "message.sent")!.payload;
+        const turnId = String(asked.startsTurn);
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("turn.message", { turnId, messageId: reply, text: "Sure.", whole: true });
+        e.ok("turn.end", { turnId, status: "finished" });
+        return [String(asked.messageId), reply];
+      };
+      const kept = exchange("What's on today?", "reply-kept");
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .messages.map((message) => message.call?.id ?? null),
+      ).toEqual([callId, callId]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const drawn = await older.look((seen) => kept.every((id) => seen.history.includes(id)));
+      expect(drawn.history.filter((id) => kept.includes(id))).toEqual(kept);
+
+      // Live, then the call's end and its feedback.
+      const live = exchange("And tomorrow?", "reply-live");
+      e.ok("call.end", { callId });
+      e.ok("call.feedback", { callId, feedback: "good" });
+      const all = [...kept, ...live];
+      const later = await older.look((seen) => all.every((id) => seen.history.includes(id)));
+      expect(later.history.filter((id) => all.includes(id))).toEqual(all);
+      expect(later.outbox).toEqual([]);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A routine that writes a brief keeps what it reads and where it goes on the engine. An app from
+// before knows nothing of them: it reads the routine as any other, and its edit of the time sends
+// only the time, so the brief's reads and delivery stay.
+describe.each(ROWS)(
+  "$tag, editing a brief routine's time",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3365: reads it as an ordinary routine, and its new time keeps the brief's reads and delivery", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const brief = {
+        purpose: "brief",
+        reads: [{ kind: "overnight" }, { kind: "questions" }],
+        deliver: { chat: true, phone: true },
+      };
+      const made = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
+        ...brief,
+      }).events[0]?.payload.checkIn as { id: string };
+      const checkInId = made.id;
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const got = (await older.ask(
+        `retime ${JSON.stringify({ id: checkInId, expr: "0 8 * * 1-5" })}`,
+      )) as {
+        retimed: { status: string; routine?: Record<string, unknown> };
+        read: Record<string, unknown>;
+        thrown: string[];
+      };
+      expect(got.thrown).toEqual([]);
+      expect(got.read).toMatchObject({ id: checkInId, name: "Morning brief", delivery: "none" });
+      expect(got.retimed.status).toBe("saved");
+      expect(got.retimed.routine?.schedule).toMatchObject({ kind: "cron", expr: "0 8 * * 1-5" });
+
+      const read = e.record().readers()["checkin.get"]?.({ checkInId });
+      const kept = read !== undefined && "value" in read ? read.value : undefined;
+      expect(kept).toMatchObject({
+        schedule: { kind: "cron", expression: "0 8 * * 1-5", timeZone: "America/New_York" },
+        name: "Morning brief",
+        text: "Write my brief.",
+        ...brief,
+      });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A brief routine's run publishes its brief as the bot's reply: its text a whole markdown brief,
+// its structure in `brief`. An app from before briefs drops `brief` and shows the text as any
+// bot reply, with nothing it can't read: a routine due today it cites is a numbered note there.
+describe.each(ROWS)(
+  "$tag, reading the brief a routine's run published",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3365: shows the brief as an ordinary bot reply, its whole markdown text and nothing more", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      // Ada's own work, finished: the run is handed its task and its reply.
+      const planned = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: planned, text: "Plan the week." });
+      const work = e.turns(planned)[0]!;
+      e.ok("turn.begin", { turnId: work.id, subscriptionId: "codex" });
+      e.ok("turn.hand", { turnId: work.id });
+      const replyId = randomUUID();
+      e.ok("turn.message", { turnId: work.id, messageId: replyId, text: "Planned.", whole: true });
+      e.ok("turn.end", { turnId: work.id, status: "finished" });
+      // A routine of Ada's due later today, in the brief's time zone.
+      const standup = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Standup",
+        text: "Standup notes.",
+        schedule: { kind: "cron", expression: "0 23 * * *", timeZone: "America/New_York" },
+      }).receipt.made[0]!;
+      const checkInId = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
+        purpose: "brief",
+        reads: [{ kind: "overnight" }, { kind: "routines" }],
+        deliver: { chat: true, phone: false },
+      }).receipt.made[0]!;
+      const ran = e.ok("checkin.run", { checkInId });
+      const taskId = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+      const turn = e.turns(taskId)[0]!;
+      e.ok("turn.begin", { turnId: turn.id, subscriptionId: "codex" });
+      e.ok("turn.hand", { turnId: turn.id });
+      // Handed as the runner hands it, then published from what it was handed.
+      const handed = handBrief(e.record(), { botId: "ada", taskId, turnId: turn.id }, (payload) =>
+        e.ok("brief.hand", payload),
+      );
+      expect(handed?.overnight).toEqual([
+        expect.objectContaining({
+          taskId: planned,
+          reply: { messageId: replyId, text: "Planned." },
+        }),
+      ]);
+      const publish = (sources: Record<string, unknown>[]) =>
+        e.record().commit({
+          id: randomUUID(),
+          kind: "brief.publish",
+          payload: {
+            botId: "ada",
+            taskId,
+            turnId: turn.id,
+            title: "Your morning",
+            sections: {
+              needsYou: [],
+              today: [{ text: "Standup at 11 pm.", sources: [{ kind: "routine", id: standup }] }],
+              overnight: [{ text: "Ada planned the week.", sources }],
+            },
+          },
+          at: 5000,
+        }).receipt;
+      // The person's own words were never handed: refused, nothing stored.
+      const asked = e
+        .record()
+        .snapshot(planned)
+        .messages.find((each) => each.role === "person")!;
+      expect(publish([{ kind: "message", id: asked.id }]).error).toBe(
+        `The message ${asked.id} was not handed to this run.`,
+      );
+      expect(
+        e
+          .record()
+          .snapshot(taskId)
+          .messages.some((message) => message.brief !== undefined),
+      ).toBe(false);
+      expect(
+        publish([
+          { kind: "task", id: planned },
+          { kind: "message", id: replyId },
+        ]).status,
+      ).toBe("accepted");
+      e.ok("turn.end", { turnId: turn.id, status: "finished" });
+      const published = e
+        .record()
+        .snapshot(taskId)
+        .messages.find((message) => message.brief !== undefined)!;
+      expect(published.text).toContain("## Today\n\n- Standup at 11 pm. [1]");
+      expect(published.text).toContain("## Overnight\n\n- Ada planned the week. [2, 3]");
+      expect(published.text).toContain(
+        "Read 1 bot's work since the last brief: 1 task and 1 routine due today.",
+      );
+      expect(published.text).toContain(
+        "1. Ada's routine “Standup”, due 1969-12-31 23:00 (America/New_York)",
+      );
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      type Words = { words: { role: string; text: string }[]; thrown: string[] };
+      let seen: Words = { words: [], thrown: [] };
+      await vi.waitFor(
+        async () => {
+          seen = (await older.ask("words")) as Words;
+          expect(seen.words.some((item) => item.role === "assistant")).toBe(true);
+        },
+        { timeout: 20_000, interval: 50 },
+      );
+      expect(seen.thrown).toEqual([]);
+      expect(seen.words.filter((item) => item.role === "assistant")).toEqual([
+        { role: "assistant", text: published.text },
+      ]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// What a person heard of a reply spoken on a call (`heardUpTo` on the message) and the call's
+// subject are new: an app from before calls reads neither, and draws the reply whole, as any.
+describe.each(ROWS)(
+  "$tag, following a call whose reply was cut and which was named",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3340: draws the cut reply whole as a plain message, live and in a snapshot, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const callId = e.ok("call.start", { taskId: own, speech: "local" }).receipt.made[0]!;
+      /** The person's words in the call and the bot's whole reply, its ids in order. */
+      const exchange = (words: string, reply: string) => {
+        const sent = e.ok("message.send", { taskId: own, text: words, call: { id: callId } });
+        const asked = sent.events.find((event) => event.kind === "message.sent")!.payload;
+        const turnId = String(asked.startsTurn);
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("turn.message", {
+          turnId,
+          messageId: reply,
+          text: "Two meetings today.",
+          whole: true,
+        });
+        e.ok("turn.end", { turnId, status: "finished" });
+        return [String(asked.messageId), reply];
+      };
+      const kept = exchange("What's on today?", "reply-cut-kept");
+      e.ok("call.heard", { callId, messageId: "reply-cut-kept", upTo: 3 });
+      expect(e.record().snapshot(own).messages.at(-1)?.heardUpTo).toBe(3);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const drawn = await older.look((seen) => kept.every((id) => seen.history.includes(id)));
+      expect(drawn.history.filter((id) => kept.includes(id))).toEqual(kept);
+
+      // Live: another reply, still being written when the person stops hearing it and the call
+      // ends; it then finishes longer than heard (`call.incomplete`), and the call is named.
+      const second = e.ok("message.send", {
+        taskId: own,
+        text: "And tomorrow?",
+        call: { id: callId },
+      });
+      const asked = second.events.find((event) => event.kind === "message.sent")!.payload;
+      const turnId = String(asked.startsTurn);
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("turn.message", { turnId, messageId: "reply-cut-live", text: "Three" });
+      e.ok("call.heard", { callId, messageId: "reply-cut-live", upTo: 5 });
+      e.ok("call.end", { callId });
+      const finished = e.ok("turn.message", {
+        turnId,
+        messageId: "reply-cut-live",
+        text: "Three meetings tomorrow.",
+        whole: true,
+      });
+      expect(finished.events.map((event) => event.kind)).toContain("call.incomplete");
+      e.ok("turn.end", { turnId, status: "finished" });
+      e.ok("call.subject", { callId, subject: "Today and tomorrow" });
+      expect(e.record().snapshot(own).calls[0]).toMatchObject({
+        incomplete: true,
+        subject: "Today and tomorrow",
+      });
+      const live = [String(asked.messageId), "reply-cut-live"];
+      const all = [...kept, ...live];
+      const later = await older.look((seen) => all.every((id) => seen.history.includes(id)));
+      expect(later.history.filter((id) => all.includes(id))).toEqual(all);
+      expect(later.outbox).toEqual([]);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

@@ -927,6 +927,124 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
   },
   { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
+  {
+    version: 52,
+    // A call of the engine's own tool, as its handler took it: the tool, and the title of the
+    // record it acted on then. Null on every item before, on any other call, and on an import.
+    sql: `
+      ALTER TABLE items ADD COLUMN engine_tool TEXT;
+      ALTER TABLE items ADD COLUMN engine_title TEXT;
+      `,
+  },
+  {
+    version: 53,
+    // Each attempt to start a turn's work, so a start finds after any restart whether the turn's
+    // input never went to its agent, went, or was taken. `phase`: `queued` (put back by a restart,
+    // not begun), `claimed` (begun, its input not yet given), `sending` (written, flushed, before
+    // the input goes), `accepted` (the agent answered on it), `ended`. `recovered_at` is set on an
+    // attempt a restart put back. The first attempt's `started_at` is when the turn's time limit
+    // counts from; `subscription_id`, `model` and `folder` (a digest of its path, never the path)
+    // are what it began on.
+    sql: `
+      CREATE TABLE turn_attempts (
+        turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+        generation INTEGER NOT NULL,
+        phase TEXT NOT NULL,
+        recovered_at INTEGER,
+        started_at INTEGER,
+        subscription_id TEXT,
+        model TEXT,
+        folder TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (turn_id, generation)
+      );
+    `,
+  },
+  {
+    version: 54,
+    // `removed_at`: a routine the person deleted, kept with its runs for an hour so Undo can put it
+    // back; then purged. Null on every routine that is not deleted. `change_id`: the id of its last
+    // pause, resume, delete or put-back, so an Undo undoes only the change it was made for; null
+    // until the first.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN removed_at INTEGER;
+      ALTER TABLE check_ins ADD COLUMN change_id TEXT;
+    `,
+  },
+  {
+    version: 55,
+    // What a restart did to a turn it found at work (`TurnRecovery` in `wire/frames.ts`), as JSON:
+    // kept on the turn's own row, so it outlives the events that told it. Null on every turn
+    // before, and on one no restart found at work. An approval the restart closed is marked 1 on
+    // its own row (`closedByRestart`); null on every other.
+    sql: `
+      ALTER TABLE turns ADD COLUMN recovery_json TEXT;
+      ALTER TABLE requests ADD COLUMN closed_by_restart INTEGER;
+    `,
+  },
+  {
+    version: 56,
+    // A call with a task's bot (`calls/record.ts`): never a sound, only what the call was.
+    // `started_by` is the device that started it, null for the owner's own app; `ended` is null
+    // while it is on, then `hung-up` or `disconnected`. One call on a task at a time. A message
+    // said in a call, or a reply to its words, names it (`messages.call_id`); null on every other.
+    sql: `
+      CREATE TABLE calls (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        bot_id TEXT NOT NULL,
+        started_by TEXT,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        ended TEXT CHECK (ended IN ('hung-up', 'disconnected')),
+        incomplete INTEGER NOT NULL DEFAULT 0,
+        subject TEXT,
+        speech TEXT NOT NULL,
+        voice TEXT,
+        pace REAL NOT NULL,
+        feedback TEXT CHECK (feedback IN ('good', 'bad'))
+      );
+      CREATE INDEX calls_by_task ON calls (task_id, started_at);
+      CREATE UNIQUE INDEX calls_on_by_task ON calls (task_id) WHERE ended IS NULL;
+      ALTER TABLE messages ADD COLUMN call_id TEXT;
+    `,
+  },
+  {
+    version: 57,
+    // A routine's purpose: `brief`, a routine marked to write the person a brief, with what it may
+    // read (`reads_json`) and where it is to go (`deliver_json`), as JSON: stored choices only. All
+    // three null on every routine before, and on any routine that is not a brief.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN purpose TEXT;
+      ALTER TABLE check_ins ADD COLUMN reads_json TEXT;
+      ALTER TABLE check_ins ADD COLUMN deliver_json TEXT;
+    `,
+  },
+  {
+    version: 58,
+    // How much of a bot's reply spoken on a call the person heard before its playback was cut
+    // (`call.heard`), in UTF-16 units of its text; null on every other message.
+    sql: "ALTER TABLE messages ADD COLUMN heard_up_to INTEGER;",
+  },
+  {
+    version: 59,
+    // A brief routine's reply that `publish_brief` wrote keeps its structure beside its text, as
+    // JSON: sections, rows, checked sources and the read summary. Null on every other message.
+    // And what each brief routine's run was handed as its turn started: the ids of its sources and
+    // the counts, never their words. A row's sources are only ids its run was handed.
+    sql: `
+      ALTER TABLE messages ADD COLUMN brief_json TEXT;
+      CREATE TABLE brief_handoffs (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        check_in_id TEXT NOT NULL,
+        sources_json TEXT NOT NULL,
+        read_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -983,8 +1101,18 @@ function storedVersion(db: DatabaseSync): number {
  * locked for as long as it is open: no other connection, in this process or another, can open it
  * meanwhile, and the system lets the lock go when the process ends, however it ends.
  */
-export function openDatabase(path: string, options: { exclusive?: boolean } = {}): DatabaseSync {
-  const { exclusive = false } = options;
+export function openDatabase(
+  path: string,
+  options: {
+    exclusive?: boolean;
+    /**
+     * Called before the migrations of a record that has some schema and needs them, with what it
+     * has; what it throws leaves the record unmigrated.
+     */
+    beforeMigrating?: (db: DatabaseSync, found: number) => void;
+  } = {},
+): DatabaseSync {
+  const { exclusive = false, beforeMigrating } = options;
   // Held, a lock is never let go of, so there is nothing to wait for.
   const timeout = exclusive ? 0 : 5000;
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout });
@@ -999,6 +1127,7 @@ export function openDatabase(path: string, options: { exclusive?: boolean } = {}
     // or instructions) cannot be read from the file's bytes. Not FAST: it leaves the freelist pages,
     // where a long text's overflow pages go, as they were.
     db.exec("PRAGMA secure_delete = ON");
+    if (found > 0 && found < SCHEMA_VERSION) beforeMigrating?.(db, found);
     transaction(db, () => {
       db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
       // Read again inside the write lock: another process may have migrated meanwhile.

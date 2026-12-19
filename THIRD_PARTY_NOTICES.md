@@ -26,8 +26,9 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6, 2026.11.13 and
 | `packages/import/src/hermes/homes.ts`      | `extensions/migrate-hermes/source.ts (where a Hermes home is, HERMES_HOME and the Windows folder, commit 82cdef4)`                                                 |
 | `packages/import/src/hermes/home.ts`       | `extensions/migrate-hermes/source.ts (which profile is active, commit 82cdef4)`                                                                                    |
 | `packages/engine/src/tools/computer.ts`    | `extensions/cua-computer/src/actions.ts (v2026.12.2)`                                                                                                              |
-| `apps/desktop/src/main/computer/driver.ts` | `CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)`                                                                 |
-| `apps/desktop/src/main/computer/mac.ts`    | `extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)`                                                                                    |
+| `packages/engine/src/mac/driver.ts`        | `CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2)`                                                                 |
+| `packages/engine/src/mac/host.ts`          | `extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2)`                                                                                    |
+| `apps/desktop/packaging/mac/engine-host.m` | `CuaDriverHostCoordinator.swift (v2026.12.2)`                                                                                                                      |
 | `apps/desktop/packaging/mac/console.m`     | `MacDesktopAvailabilityPlatform.swift (v2026.12.2)`                                                                                                                |
 | `apps/desktop/packaging/computer.ts`       | `scripts/stage-cua-driver-macos.sh (v2026.12.2)`                                                                                                                   |
 
@@ -59,10 +60,11 @@ SOFTWARE.
 
 Source: https://github.com/trycua/cua, 0.37.0. Licence: MIT.
 
-| File in this repository                | Ported from                                                                                     |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `apps/desktop/packaging/computer.ts`   | `cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz`                                           |
-| `apps/desktop/packaging/mac/preview.m` | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)` |
+| File in this repository                    | Ported from                                                                                     |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `apps/desktop/packaging/computer.ts`       | `cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz`                                           |
+| `apps/desktop/packaging/mac/preview.m`     | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)` |
+| `apps/desktop/packaging/mac/engine-host.m` | `libs/cua-driver/rust/crates/platform-macos/src/capture.rs (single setup frame)`                |
 
 ```text
 MIT License

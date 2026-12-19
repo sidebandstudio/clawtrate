@@ -10,7 +10,10 @@ import {
   type ChatFile,
   type HandedFileList,
   type Transcript,
+  type TranscriptItem,
 } from "@clawtrate/core";
+import { isKind, type LibraryFilter } from "./library.ts";
+import { isDocument, sentEntries, type SentDocumentOf } from "./sent-documents.ts";
 import { opens, pictureFile, type Handed } from "./reader-steps.ts";
 
 /** One row of the group: the file as its row opens it, and whether it can be opened. */
@@ -57,6 +60,7 @@ export function sentList(
               name: entry.name,
               mimeType: entry.mimeType,
               sizeBytes: entry.sizeBytes,
+              ...(entry.document && { document: entry.document }),
             },
             null,
           ),
@@ -76,3 +80,118 @@ export const sentCut = (list: SentList): string | null =>
   list.total > list.rows.length
     ? `The newest ${list.rows.length.toLocaleString("en-US")} of ${list.total.toLocaleString("en-US")} files sent in chat are listed here.`
     : null;
+
+/** A document the bot sent in several formats, among the group's rows (`sentEntries`). */
+export type SentDocument = SentDocumentOf<SentRow>;
+
+/** One row of the group: a file, or a document of several. */
+export type SentEntry = SentRow | SentDocument;
+
+export { isDocument, sentEntries };
+
+/** What an entry is called in the Library: a document by its name, a file by its own. */
+export const entryName = (entry: SentEntry) => (isDocument(entry) ? entry.name : entry.file.name);
+
+/**
+ * The entries the Library's search and filter keep, in the order chosen, as `shownFiles` keeps
+ * files: a document when any of its formats is of the kind and holds the query, in its own name or
+ * the document's, with only those formats shown.
+ */
+export function shownSent(entries: readonly SentEntry[], filter: LibraryFilter): SentEntry[] {
+  const query = filter.query.trim().toLowerCase();
+  const holds = (text: string) => !query || text.toLowerCase().includes(query);
+  const kept = entries.flatMap((entry): SentEntry[] => {
+    if (!isDocument(entry))
+      return holds(entry.file.name) && isKind(entry.file.name, filter.kind) ? [entry] : [];
+    const named = holds(entry.name);
+    const shown = entry.formats.filter(
+      (row) => isKind(row.file.name, filter.kind) && (named || holds(row.file.name)),
+    );
+    return shown.length > 0 ? [{ ...entry, shown }] : [];
+  });
+  return filter.sort === "name"
+    ? kept.sort((a, b) => entryName(a).localeCompare(entryName(b), undefined, { numeric: true }))
+    : kept;
+}
+
+/** One part of a message's files as its card shows them: a file, or a document of several. */
+export type DeliveryPart =
+  | { file: ChatFile }
+  | { document: { id: string; name: string }; files: ChatFile[] };
+
+/**
+ * One message's files as the conversation draws them: the files the record says are one document
+ * (`ChatFile.document`) together, at the place of the first, in the order sent; every other file
+ * as itself. A document named on one file alone is that file. Nothing is grouped by a name, and
+ * nothing across messages.
+ */
+export function deliveryParts(files: readonly ChatFile[]): DeliveryPart[] {
+  const byId = new Map<string, ChatFile[]>();
+  for (const file of files) {
+    const id = file.document?.id;
+    if (id === undefined) continue;
+    const formats = byId.get(id);
+    if (formats) formats.push(file);
+    else byId.set(id, [file]);
+  }
+  const placed = new Set<string>();
+  const parts: DeliveryPart[] = [];
+  for (const file of files) {
+    const document = file.document;
+    const formats = document && byId.get(document.id);
+    if (!document || !formats || formats.length < 2) parts.push({ file });
+    else if (!placed.has(document.id)) {
+      placed.add(document.id);
+      parts.push({ document, files: formats });
+    }
+  }
+  return parts;
+}
+
+/** A document of several formats in the conversation: its formats in the order they came. */
+export type ChatDocumentGroup = { id: string; name: string; files: ChatFile[] };
+
+/**
+ * The documents of several formats in a conversation's loaded messages, by each of their files:
+ * the files the record says are one document (`ChatFile.document`) within one turn, in the order
+ * they came, each message its own when it has no turn. A bot hands each format over as a message
+ * of its own, so a document's formats are gathered across the turn's messages; the card sits at
+ * the first. A format on an earlier page not loaded yet joins once it loads. Pictures draw where
+ * they are and are never a format here; a document left with one file is that file.
+ */
+export function chatDocuments(
+  items: readonly TranscriptItem[],
+): ReadonlyMap<ChatFile, ChatDocumentGroup> {
+  const groups = new Map<string, ChatDocumentGroup>();
+  for (const item of items)
+    for (const file of item.files ?? []) {
+      const document = file.document;
+      if (!document) continue;
+      const key = `${item.runId ?? `message:${item.id}`}\0${document.id}`;
+      const group = groups.get(key);
+      if (group) group.files.push(file);
+      else groups.set(key, { id: document.id, name: document.name, files: [file] });
+    }
+  const byFile = new Map<ChatFile, ChatDocumentGroup>();
+  for (const group of groups.values())
+    if (group.files.length > 1) for (const file of group.files) byFile.set(file, group);
+  return byFile;
+}
+
+/**
+ * One delivery's files as the conversation draws them, given its documents (`chatDocuments`): a
+ * document's card where its first format is, nothing where its later formats are, and every other
+ * file as itself.
+ */
+export function placedParts(
+  files: readonly ChatFile[],
+  documents: ReadonlyMap<ChatFile, ChatDocumentGroup>,
+): DeliveryPart[] {
+  return files.flatMap((file): DeliveryPart[] => {
+    const group = documents.get(file);
+    if (!group) return [{ file }];
+    return group.files[0] === file
+      ? [{ document: { id: group.id, name: group.name }, files: group.files }]
+      : [];
+  });
+}

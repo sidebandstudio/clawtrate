@@ -113,7 +113,6 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
             reader: () => otherProfileReads,
             visible: true,
             left: 0,
-            preview: null,
             onBack: vi.fn(),
             onUsage: vi.fn(),
             onFiles: vi.fn(),
