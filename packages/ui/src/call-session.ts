@@ -77,6 +77,8 @@ export type CallSession = {
   stopSpeaking(): void;
   /** Also used when leaving the task or closing the window. Hiding it keeps the call on. */
   hangUp(): void;
+  /** The connection went away, even if the call hasn't appeared in the record yet. */
+  disconnected(): void;
   /** The record changed: read the call's state and speak its new replies. */
   sync(record: CallRecord): void;
   clearLine(): void;
@@ -88,6 +90,7 @@ type Reply = { messageId: string; text: string };
 type SpokenSend = { messageId?: string; observed?: string };
 type Active = {
   asked: boolean;
+  disconnected?: boolean;
   endedWhileStarting?: TaskCall;
   sent?: SpokenSend;
   early: string[];
@@ -259,6 +262,7 @@ export function createCallSession({
     mine.asked = true;
     void invoke({ type: "startCall", key, voice: settings.voice, pace: settings.pace }).then(
       ({ callId }) => {
+        if (mine.disconnected) return;
         if (mine.endedWhileStarting?.id === callId)
           return recordedEnd(mine, mine.endedWhileStarting);
         // Hung up while the engine was asked: the call it made ends at once, in one write.
@@ -354,6 +358,11 @@ export function createCallSession({
     },
     hangUp() {
       if (current) end(current, { kind: "ended" });
+    },
+    disconnected() {
+      if (!current) return;
+      current.disconnected = true;
+      end(current, { kind: "dropped" }, true);
     },
     sync({ call, replies, working }) {
       const mine = current;

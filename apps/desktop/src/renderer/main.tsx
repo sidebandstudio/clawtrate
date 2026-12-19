@@ -34,13 +34,15 @@ async function boot() {
     const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
     // The host can receive the theme's background once it has answered hello.
     if (api) appearanceStore().onBackground((color) => api.setBackground(color));
+    const onUnreadCount = api
+      ? (count: number) => api.setBadge(count)
+      : import.meta.env.MODE === "engine-test"
+        ? (window as Window & { clawtrateTestBadge?: (count: number) => void }).clawtrateTestBadge
+        : undefined;
     root.render(
       <StrictMode>
         <BridgeProvider bridge={bridge}>
-          <App
-            info={bridge.info}
-            onUnreadCount={api ? (count) => api.setBadge(count) : undefined}
-          />
+          <App info={bridge.info} onUnreadCount={onUnreadCount} />
         </BridgeProvider>
       </StrictMode>,
     );

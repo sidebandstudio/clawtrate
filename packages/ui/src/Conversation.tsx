@@ -177,6 +177,7 @@ import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx
 import { openFoldsAround } from "./folds.ts";
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
+import { CallLayer, CallProvider } from "./Call.tsx";
 
 /** No task confirmed: a conversation drawn without the shell's confirmations. */
 const NO_CONFIRMATIONS: Confirmations = new Map();
@@ -1959,6 +1960,7 @@ function MissingFolder({
 }
 
 export function Conversation({
+  onCalling,
   aboveComposer,
   task,
   bot,
@@ -1993,6 +1995,7 @@ export function Conversation({
 }: {
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
+  onCalling?: (task: string | null) => void;
   /** Each task the window saw writable and in sync on the engine (the shell's). */
   confirmations?: Confirmations;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
@@ -2077,6 +2080,7 @@ export function Conversation({
   // A file of this task in the reading view: its composer floats over the view (rule 6). The
   // composer is drawn once, into an element of its own that moves between its place here and the
   // view's slot, so it is never rebuilt: its files, chips, menu and focus stay as they were.
+  const { speech, voice } = useBridge();
   const readingSlot = useReadingAsk(connection.gatewayId, task?.key ?? "")?.slot ?? null;
   const [composerHost] = useState(() => {
     const host = document.createElement("div");
@@ -2745,7 +2749,7 @@ export function Conversation({
     </>
   );
 
-  return (
+  const section = (
     <section
       ref={sectionRef}
       className="conversation"
@@ -2914,6 +2918,29 @@ export function Conversation({
           </p>
         </div>
       )}
+      {task && bot && !firstRun && (
+        <CallLayer
+          bot={bot}
+          transcript={transcript}
+          wrap={readingSlot?.parentElement ?? transcriptWrap}
+        />
+      )}
     </section>
+  );
+  // A call belongs to the task: another task is another scope, and leaving one hangs up.
+  return speech && voice && task && bot && !firstRun ? (
+    <CallProvider
+      key={task.key}
+      taskKey={task.key}
+      transcript={transcript}
+      connection={connection}
+      interactive={interactive && !!hasComposer}
+      blocked={held !== null}
+      onCalling={onCalling}
+    >
+      {section}
+    </CallProvider>
+  ) : (
+    section
   );
 }
