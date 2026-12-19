@@ -45,7 +45,6 @@ import {
   environment,
   font,
   foregroundStyle,
-  ignoreSafeArea,
   interactiveDismissDisabled,
   keyboardType,
   lineLimit,
@@ -879,9 +878,6 @@ export function RoutineEditor({
             presentationBackground(c.bg),
             interactiveDismissDisabled(saving),
             tint(c.accent),
-            // On the folded Duo's short screen the keyboard pushed the whole stack up, bar and
-            // all, and it stayed there after the keyboard went; the form scrolls clear of it instead.
-            ignoreSafeArea({ regions: "keyboard" }),
           ]}
         >
           <Toolbar>
