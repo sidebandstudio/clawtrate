@@ -42,6 +42,29 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
         await preview.getByRole("button", { name: "Back to memory" }).click();
         await expect(page.getByTestId("memory-page")).toBeVisible();
       });
+
+      test("#3650: Preview context of a conversation with no name yet sets the name's placeholder apart and says its next message names it", async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=admin&context=unnamed`,
+          theme,
+        );
+        await onEngine(page);
+        await page.getByRole("button", { name: "Memory", exact: true }).click();
+        await page.getByRole("button", { name: "Preview context" }).click();
+        const preview = page.getByTestId("context-page");
+        await expect(
+          preview.getByText("Otto's main conversation is named after its next message."),
+        ).toBeVisible();
+        await expect(preview.locator(".ctx-placeholder")).toHaveText([
+          "[task name]",
+          "[task name]",
+        ]);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`context-preview-unnamed-${size.name}-${theme}.png`);
+      });
     });
   }
 }
