@@ -1036,6 +1036,20 @@ const routineBrief = object<RoutineBrief>()({
     routines: briefCount,
   }),
 });
+
+const briefFields = flagged<Pick<TranscriptItem, "routineBrief" | "cut">>()({ routineBrief });
+
+/** The engine client builds its own history. Share the page's row limit across its briefs
+ * without changing the reply text or writing cuts back into the cached message items. */
+export function boundHistoryBriefs(items: TranscriptItem[]): TranscriptItem[] {
+  if (!items.some((item) => item.routineBrief)) return items;
+  const fields = items.map(({ routineBrief, cut }) => ({ routineBrief, cut }));
+  const page = list(items.length, briefFields, { pools: { briefRows: MAX_HISTORY_BRIEF_ROWS } });
+  const kept = enforce(page, fields);
+  if (kept === fields) return items;
+  return items.map((item, i) => (kept[i] === fields[i] ? item : { ...item, ...kept[i] }));
+}
+
 const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,

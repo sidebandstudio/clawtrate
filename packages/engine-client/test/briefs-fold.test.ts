@@ -162,6 +162,26 @@ const shown = (record: TaskRecord) => transcriptOf("t1", record, 0);
 const item = (record: TaskRecord, id: string) => shown(record).items.find((each) => each.id === id);
 
 describe("#3365: a published brief in the client's record", () => {
+  it("#3365: the app keeps the newest 48 brief rows across a history page and the older replies' words", () => {
+    const rows = Array.from({ length: 8 }, () => BRIEF.sections.needsYou[0]!);
+    const full = { ...BRIEF, sections: { needsYou: rows, today: rows, overnight: rows } };
+    const messages = [1, 2, 3].map((ordinal) =>
+      message("m" + ordinal, "bot", WORDS + ordinal, { ordinal, brief: full }),
+    );
+    const record = fromSnapshot(snapshot({ messages }));
+    const { items } = shown(record);
+    expect(
+      items.map(
+        ({ routineBrief: b }) => b!.needsYou.length + b!.today.length + b!.overnight.length,
+      ),
+    ).toEqual([0, 24, 24]);
+    expect(items[0]!.cut).toContain("routineBrief.needsYou[8<]");
+    expect(items[0]!.blocks).toEqual([{ kind: "text", text: WORDS + 1, messageId: "m1" }]);
+    expect(items[1]!.cut).toBeUndefined();
+    expect(items[2]!.cut).toBeUndefined();
+    expect(full.sections.needsYou).toHaveLength(8);
+  });
+
   it("#3365: comes from the snapshot, beside the reply's words, and a reply with none is drawn as before", () => {
     const record = fromSnapshot(
       snapshot({

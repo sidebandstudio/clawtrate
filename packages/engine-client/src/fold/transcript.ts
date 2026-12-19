@@ -1,6 +1,7 @@
 // A followed task's record as the transcript an open task draws.
 import {
   type AnsweredQuestion,
+  boundHistoryBriefs,
   type BriefRow,
   type BriefSource,
   type BriefSummary,
@@ -980,7 +981,7 @@ function staticFoldOf(
     record,
     turnIndexes,
     outbox,
-    finalItems,
+    finalItems: boundHistoryBriefs(finalItems),
     incoming,
     questions,
     approvals,
