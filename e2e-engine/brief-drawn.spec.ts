@@ -2,22 +2,27 @@
 // run's reply finds its item and draws the brief, not its stored words. The page is a viewer of a
 // web host on an engine of this file's own (own-engine.ts), so what the brief read is only this
 // file's. The web host's scripted agent publishes the brief when the routine asks for this
-// morning's brief.
+// morning's brief; asked to write it from its sources, it cites the first reply its run is handed,
+// which opens in place, and the row's words are quoted as the engine checks a quote (#3523).
 
 import { expect, test, type Page } from "@playwright/test";
-import { BRIEF_TITLE } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { BRIEF_ROW, BRIEF_TITLE } from "../apps/desktop/src/engine/scripted-agents.ts";
 import type { Routine } from "../packages/core/src/index.ts";
 import { openTask } from "./handed.ts";
 import { ownEngine } from "./own-engine.ts";
-import { schedule, seedBot, seedCommand } from "./seed.ts";
+import { schedule, seedBot, seedCommand, seedTask } from "./seed.ts";
 
 const url = ownEngine();
 const NY = "America/New_York";
 
 test.use({ timezoneId: NY, locale: "en-US" });
 
-/** Nightjar's brief routine reading `reads`, asking for this morning's brief in `text`, run now. */
-async function briefRun(name: string, text: string): Promise<string> {
+/** `name`'s brief routine reading `reads`, asking for this morning's brief in `text`, run now. */
+async function briefRun(
+  name: string,
+  text: string,
+  reads: { kind: "questions" | "overnight" }[] = [{ kind: "questions" }],
+): Promise<string> {
   const botId = await seedBot(url(), name);
   const made = await seedCommand<{ status: string; routine?: Routine }>(url(), (stamp) => ({
     type: "createBriefRoutine",
@@ -28,7 +33,7 @@ async function briefRun(name: string, text: string): Promise<string> {
       text,
       schedule: schedule({ kind: "cron", expr: "30 7 * * 1-5", tz: NY }),
       target: "other",
-      reads: [{ kind: "questions" }],
+      reads,
       deliver: { chat: true, phone: false },
     },
   }));
@@ -90,4 +95,56 @@ test("#3510: a running run's brief is drawn as the brief where its reply shows w
   await expect(transcript.getByRole("heading", { name: BRIEF_TITLE })).toHaveCount(1);
   await page.getByRole("button", { name: "Stop" }).click();
   await lastTurn(id).toBe("stopped");
+});
+
+test("#3523: a brief a run published opens its source in place, and a row's words are quoted as the engine checks", async ({
+  page,
+}) => {
+  // Overnight work the brief may cite: Ortolan's reply in its task.
+  const wryneck = await seedBot(url(), "Ortolan");
+  await seedTask(url(), wryneck, "Water the beds");
+  await openTask(page, url(), "Ortolan", "Water the beds");
+  await page.getByTestId("composer-input").fill("Hello");
+  await page.getByTestId("composer-input").press("Enter");
+  await expect(
+    page.getByTestId("transcript").getByText("Hello from the scripted bot."),
+  ).toBeVisible();
+  const id = await briefRun("Hoopoe", "Write this morning's brief from its sources.", [
+    { kind: "overnight" },
+  ]);
+  await lastTurn(id).toBe("done");
+  await openTask(page, url(), "Hoopoe", "Hoopoe brief");
+  const transcript = page.getByTestId("transcript");
+  const brief = transcript.getByRole("article", { name: BRIEF_TITLE });
+  const row = brief.getByRole("region", { name: "Overnight" }).getByTestId("brief-row");
+  await expect(row).toHaveText(BRIEF_ROW);
+  // Its source, Ortolan's reply, opens in place from Ortolan's task held to look at.
+  await row.click();
+  await brief.getByRole("button", { name: /^Ortolan/ }).click();
+  await expect(brief.getByTestId("brief-quote")).toContainText("Hello from the scripted bot.");
+  // The row's words, quoted: the engine takes the quote at its place in the stored words.
+  await row.locator(".rbrief-row-text").evaluate((element) => {
+    const node = element.firstChild as Text;
+    const at = node.data.indexOf("the shed door");
+    getSelection()!.setBaseAndExtent(node, at, node, at + "the shed door".length);
+  });
+  await page.getByRole("button", { name: "Quote", exact: true }).click();
+  await page.locator(".quote-action").getByRole("button", { name: "Send" }).click();
+  const sent = transcript.locator(".quoted-passage");
+  await expect(sent).toHaveCount(1);
+  await expect(sent).toContainText("the shed door");
+  await expect(page.getByText("That passage doesn't match the reply.")).toHaveCount(0);
+  // Found again in the drawn brief, by its place in the stored words.
+  await sent.getByRole("button").click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [
+          ...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get(
+            "quoted",
+          ) ?? []),
+        ].map((range) => range.toString()),
+      ),
+    )
+    .toEqual(["the shed door"]);
 });
