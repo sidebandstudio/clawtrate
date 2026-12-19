@@ -91,6 +91,8 @@ export function InstructionsTab({
           className="icon-button"
           data-variant="quiet"
           aria-label="Back to settings"
+          // Leaving unmounts the editor: a save still out would land with no page to settle it.
+          disabled={editor.saving}
           onClick={onBack}
         >
           <BackIcon />

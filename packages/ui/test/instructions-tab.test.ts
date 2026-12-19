@@ -55,6 +55,8 @@ const state = {
 let guide = "";
 let soul = "Calm.";
 let failWrite: string | null = null;
+/** While set, a write waits for it before it answers. */
+let held: Promise<void> | null = null;
 /** The file as another writer left it, answered to a write as "changed". */
 let changedTo: InstructionRead | null = null;
 const writes: { name: string; content: string }[] = [];
@@ -63,6 +65,7 @@ const bridge = {
     if (command.type === "readBotInstructions")
       return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", soul)];
     if (command.type === "writeBotInstruction") {
+      await held;
       if (failWrite !== null) throw new Error(failWrite);
       if (changedTo !== null) return { outcome: "changed", file: changedTo };
       writes.push({ name: command.name!, content: command.content! });
@@ -107,6 +110,7 @@ beforeEach(() => {
   connection.canAdmin = true;
   connection.engine = true;
   backs = 0;
+  held = null;
 });
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
@@ -272,6 +276,19 @@ describe("F-772: the Instructions tab", () => {
       )(),
     );
     expect(backs).toBe(1);
+  });
+
+  it("#3599: Back to settings waits for a save still out, so its answer settles the draft", async () => {
+    await open();
+    await type("Plans my week.");
+    let release = () => {};
+    held = new Promise((done) => (release = done));
+    await press("Save");
+    const back = () => all((node) => node.props["aria-label"] === "Back to settings")[0]!;
+    expect(back().props.disabled).toBe(true);
+    await act(async () => release());
+    expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
+    expect(back().props.disabled).toBe(false);
   });
 
   it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {
