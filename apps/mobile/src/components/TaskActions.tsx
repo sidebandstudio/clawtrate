@@ -216,6 +216,7 @@ export function useTaskActions({
   openKey,
   onTaskGone,
   onOpenBeside,
+  onOpen,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -224,6 +225,8 @@ export function useTaskActions({
   openKey: string | null;
   onTaskGone: (key: string) => void;
   onOpenBeside?: ((task: Task) => void) | undefined;
+  /** Opens a task's chat: a settled row reopens its task and opens it, as the desktop's does. */
+  onOpen?: ((key: string) => void) | undefined;
 }) {
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
@@ -235,9 +238,9 @@ export function useTaskActions({
   // The list shown came from that gateway, which is the one named now.
   const here = sendWait(opened, state) === null;
   // The state as it is now, for a choice or an answer that comes later.
-  const latest = useRef({ state, opened, openKey, onTaskGone, onOpenBeside });
+  const latest = useRef({ state, opened, openKey, onTaskGone, onOpenBeside, onOpen });
   useEffect(() => {
-    latest.current = { state, opened, openKey, onTaskGone, onOpenBeside };
+    latest.current = { state, opened, openKey, onTaskGone, onOpenBeside, onOpen };
   });
   const mounted = useRef(false);
   // The owner of this list's sheets: putting them away never closes the chat's beside it.
@@ -310,14 +313,33 @@ export function useTaskActions({
   // Archived tasks this phone deleted or restored: gone from the group at once.
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
   // Tasks whose circle was tapped, checked until they leave the list; while one waits out its
-  // moment, a second tap takes it back. A list that goes before then settles nothing.
+  // moment, a second tap takes it back. A list that goes before then settles it at once, as the
+  // desktop's circle does.
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
-  const holds = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  useEffect(() => () => holds.current.forEach(clearTimeout), []);
+  const holds = useRef(
+    new Map<string, { timer: ReturnType<typeof setTimeout>; settle: (leaving: boolean) => void }>(),
+  );
+  useEffect(
+    () => () =>
+      holds.current.forEach((hold) => {
+        clearTimeout(hold.timer);
+        hold.settle(true);
+      }),
+    [],
+  );
 
   const tasks = state.tasksByBot[bot.id] ?? [];
   const checkedListed = [...checked].filter((key) => tasks.some((task) => task.key === key));
   if (checkedListed.length !== checked.size) setChecked(new Set(checkedListed));
+  // Its task settled or reopened another way, or gone from the list: the circle's moment ends.
+  const cancelHold = (key: string) => {
+    clearTimeout(holds.current.get(key)?.timer);
+    holds.current.delete(key);
+  };
+  useEffect(() => {
+    for (const key of holds.current.keys())
+      if (!tasks.some((task) => task.key === key)) cancelHold(key);
+  });
   const uncheck = (key: string) =>
     mounted.current &&
     setChecked((all) => {
@@ -579,6 +601,11 @@ export function useTaskActions({
    * says why.
    */
   const archive = (task: Task, at: GatewayStamp, fromCircle = false) => {
+    // Settled another way while its circle waited: the circle's own settle has left `holds`.
+    if (holds.current.has(task.key)) {
+      cancelHold(task.key);
+      uncheck(task.key);
+    }
     const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
       if (stoppedRun) say(SETTLE_SAID.archived(task.title));
@@ -594,12 +621,15 @@ export function useTaskActions({
         },
       };
       tell(line);
-      handing.current = {
+      const handed = {
         botId: bot.id,
         at,
         notice: { ...line, text: redact(line.text) },
         until: Date.now() + NOTICE_MS,
       };
+      // Settled as the list went: its line waits for the next list of this bot.
+      if (mounted.current) handing.current = handed;
+      else handedByClient.set(client, [...(handedByClient.get(client) ?? []), handed]);
       await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
@@ -614,7 +644,11 @@ export function useTaskActions({
       );
     };
     // Nothing failed: the ordinary line says why, and goes by itself.
-    const busyLine = () => tell({ text: SETTLE_BUSY, tone: "info" });
+    // The circle shows the working ring again, not its check.
+    const busyLine = () => {
+      uncheck(task.key);
+      tell({ text: SETTLE_BUSY, tone: "info" });
+    };
     if (isActive(task)) return fromCircle ? busyLine() : askStop();
     // The task may have started working since its row was drawn: the engine sends nothing then,
     // and the person gets the same question, or from the circle the same line, as for a task that
@@ -625,7 +659,7 @@ export function useTaskActions({
       try {
         await act(false, heldListed(task));
       } catch (failure) {
-        if (fromCircle) uncheck(task.key);
+        uncheck(task.key);
         const current = mounted.current && ticket === asked.current;
         if (current && failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE))
           if (fromCircle) busyLine();
@@ -639,7 +673,7 @@ export function useTaskActions({
   const tapCircle = (task: Task) => {
     const hold = holds.current.get(task.key);
     if (hold !== undefined) {
-      clearTimeout(hold);
+      clearTimeout(hold.timer);
       holds.current.delete(task.key);
       return uncheck(task.key);
     }
@@ -648,22 +682,27 @@ export function useTaskActions({
     const at = opened;
     const held = heldListed(task);
     setChecked((all) => new Set(all).add(task.key));
-    holds.current.set(
-      task.key,
-      setTimeout(() => {
-        holds.current.delete(task.key);
-        const why = changed(at, held);
-        if (why) {
-          uncheck(task.key);
-          return tell({ text: why, tone: "danger" });
-        }
-        archive(
-          listedNow().find((each) => each.key === task.key)!,
-          at,
-          true,
-        );
-      }, SETTLE_HOLD_MS),
-    );
+    // Leaving, the list can no longer say why it settles nothing: it only checks the task and the
+    // gateway are still the ones the circle was tapped on.
+    const settle = (leaving: boolean) => {
+      holds.current.delete(task.key);
+      const connection = client.store.get().connection;
+      const why = leaving
+        ? stillOn(at, connection) && canWrite(connection) && sameTask(held, listedNow(), null)
+          ? null
+          : W.taskChanged
+        : changed(at, held);
+      if (why) {
+        uncheck(task.key);
+        return tell({ text: why, tone: "danger" });
+      }
+      archive(
+        listedNow().find((each) => each.key === task.key)!,
+        at,
+        true,
+      );
+    };
+    holds.current.set(task.key, { timer: setTimeout(() => settle(false), SETTLE_HOLD_MS), settle });
   };
 
   /**
@@ -676,7 +715,9 @@ export function useTaskActions({
     held: HeldTask,
     at: GatewayStamp,
     archivedHere = false,
+    open = false,
   ) => {
+    cancelHold(task.key);
     const read = archivedRead.current;
     const unread = archivedHere && !read?.some((each) => each.key === held.key);
     const why =
@@ -688,6 +729,7 @@ export function useTaskActions({
       if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
       say(SETTLE_SAID.restored(task.title));
+      if (open && mounted.current) latest.current.onOpen?.(task.key);
     });
   };
 
@@ -865,11 +907,16 @@ export function useTaskActions({
       : [];
 
   /** An archived task: Restore, or Delete asked first, from the read it came from. */
-  const archivedChoice = (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => {
+  const archivedChoice = (
+    task: ArchivedTask,
+    action: ArchivedMenuItem,
+    at: GatewayStamp,
+    open = false,
+  ) => {
     const held = heldArchived(task);
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
-    if (action === "restore") restore(task, held, at);
+    if (action === "restore") restore(task, held, at, false, open);
     else remove(task, held, at, false);
   };
 
@@ -1046,12 +1093,13 @@ export function TaskNotice({
  * once tapped, or the working ring while something runs. Its own button, 44 points square,
  * beside the row's, which still opens the chat.
  */
-export function SettleCircle({ circle }: { circle: Circle }) {
+/** `id` tells apart two circles of one task on a screen. */
+export function SettleCircle({ circle, id = "settle" }: { circle: Circle; id?: string }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   return (
     <Pressable
-      testID={`settle-${redact(circle.key)}`}
+      testID={`${id}-${redact(circle.key)}`}
       accessibilityRole="button"
       accessibilityLabel={redact(SETTLED_WORDS.control(circle.title))}
       accessibilityState={{ checked: circle.state === "checked" }}
@@ -1219,7 +1267,13 @@ function ArchivedGroup({
   /** Each read's tasks, or null when none is shown. */
   onRead: (tasks: ArchivedTask[] | null) => void;
   onHold: (task: ArchivedTask, at: GatewayStamp) => void;
-  onAction: (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => void;
+  /** `open` when the row itself was tapped: its task's chat opens too. */
+  onAction: (
+    task: ArchivedTask,
+    action: ArchivedMenuItem,
+    at: GatewayStamp,
+    open?: boolean,
+  ) => void;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
@@ -1258,9 +1312,11 @@ function ArchivedGroup({
   const read = list && at && sameStamp(list.at, at) ? list.tasks : null;
   const rows = read && shownArchived(read, gone);
   useEffect(() => onRead(open ? read : null), [open, read, onRead]);
+  if (swiped !== null && !rows?.some((task) => task.key === swiped)) setSwiped(null);
   // How many the bot has settled: the engine's count, and while the group is open, its rows.
-  const count = rows ? rows.length : (bot.archivedTasks ?? 0);
-  const counted = count > 0 ? `${count}${rows && list?.more ? "+" : ""}` : null;
+  const shown = open ? rows : null;
+  const count = shown ? shown.length : (bot.archivedTasks ?? 0);
+  const counted = count > 0 ? `${count}${shown && list?.more ? "+" : ""}` : null;
   return (
     <View testID="archived-group" style={{ marginTop: S["space-2"] }}>
       <Pressable
@@ -1330,7 +1386,7 @@ function ArchivedGroup({
               const actions = archivedTaskActions(true);
               const reopen = () => {
                 setSwiped(null);
-                if (list) onAction(task, "restore", list.at);
+                if (list) onAction(task, "restore", list.at, true);
               };
               const drawn = (
                 <Pressable

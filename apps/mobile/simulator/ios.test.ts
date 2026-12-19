@@ -4687,8 +4687,10 @@ describe("the iOS app", () => {
       await steps("engine-task-restored", [
         tap({ id: "archived-toggle" }),
         waitFor({ id: `archived-task-${backup}` }, 20_000),
-        // A tap on a settled row reopens it.
+        // A tap on a settled row reopens it and opens its chat.
         tap({ id: `archived-task-${backup}` }),
+        waitFor({ id: "transcript" }, 20_000),
+        navBack(),
         waitFor(row, 20_000),
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
@@ -4697,7 +4699,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: #3602: a task settles with the circle from Recent and Undo brings it back, a swipe right settles one from its bot's list, Settled reopens it, and on the open Duo the sidebar's circle settles too",
+    "on the engine: #3602: a task settles with the circle from Recent and from under its unfolded bot and Undo brings it back, a swipe right settles one from its bot's list, Settled reopens it, and on the open Duo the sidebar's circles settle too",
     { tags: ["engine"] },
     async () => {
       const { otto, disk, backup } = await engineGarden();
@@ -4765,15 +4767,38 @@ describe("the iOS app", () => {
       await shoot("engine-settled-group");
       await steps("engine-settle-reopen", [
         tap({ id: `archived-task-${disk}` }),
-        waitGone({ id: `archived-task-${disk}` }, 20_000),
+        waitFor({ id: "transcript" }, 20_000),
+        navBack(),
         scrollTo(row, "UP"),
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
 
+      // Under its bot's chevron on Home, the task has a circle of its own.
+      const toggle = { id: `chats-toggle-${otto}` };
+      const unfolded = { id: `home-chat-${disk}` };
+      const unfoldedCircle = { id: `home-settle-${disk}` };
+      await steps("engine-settle-unfold", [
+        homeRow(toggle),
+        tap(toggle),
+        homeRow(unfoldedCircle),
+        still,
+      ]);
+      await shoot("engine-settle-unfolded");
+      await steps("engine-settle-unfolded", [
+        tap(unfoldedCircle),
+        waitGone(unfolded, 20_000),
+        waitFor(undo, 20_000),
+        see({ id: "task-notice-text", text: lit("Settled “Disk almost full on the media box”") }),
+        tap(undo),
+        homeRow(unfolded),
+        tap(toggle),
+        waitGone(unfolded, 20_000),
+      ]);
+
       if (!canUnfold) return;
-      // Open, beside a chat: the sidebar is Home, and its Recent rows have their circles. The open
-      // Duo is read and touched through its posture tool.
+      // Open, beside a chat: the sidebar is Home, and its Recent rows and an unfolded bot's have their
+      // circles. The open Duo is read and touched through its posture tool.
       await openEngineDuoChat(otto);
       try {
         await duoPosture("upright");
@@ -4788,6 +4813,14 @@ describe("the iOS app", () => {
           await shoot("engine-settle-duo-undo", appearance);
           tapDuo(undo);
           await waitForDuoLabels(recent, circle);
+          if (appearance === "light") tapDuo(toggle);
+          await waitForDuoLabels(unfolded, unfoldedCircle);
+          await shoot("engine-settle-duo-unfolded", appearance);
+          tapDuo(unfoldedCircle);
+          await waitForDuoGone(unfolded);
+          await waitForDuoLabels(undo);
+          tapDuo(undo);
+          await waitForDuoLabels(unfolded, unfoldedCircle);
         }
         if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
       } finally {
@@ -8603,7 +8636,8 @@ describe("the iOS app", () => {
         await shoot("engine-task-actions-archived", "dark");
         await steps("engine-task-actions-restore", [
           tap({ id: `archived-task-${key}` }),
-          waitGone({ id: `archived-task-${key}` }, 30_000),
+          waitFor({ id: "transcript" }, 30_000),
+          navBack(),
           scrollTo(row, "UP"),
         ]);
         await until("the task restored on the engine", async () => {

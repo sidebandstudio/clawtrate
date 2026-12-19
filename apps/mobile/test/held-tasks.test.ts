@@ -295,7 +295,7 @@ type Drawn = {
   drafts: Drafts;
   /** Tasks whose open chat went back to the list. */
   gone: string[];
-  /** Tasks the list beside a chat opened. */
+  /** Tasks the list opened. */
   opened: string[];
 };
 
@@ -388,7 +388,10 @@ async function draw(
             openKey,
             onBack: () => {},
             onProfile: () => {},
-            onOpenTask: (key: string) => setRoute({ name: "task", botId, key }),
+            onOpenTask: (key: string) => {
+              opened.push(key);
+              setRoute({ name: "task", botId, key });
+            },
             onOpenMain: screen.split ? () => {} : undefined,
             onTaskGone: (key: string) => void gone.push(key),
           }),
@@ -665,6 +668,44 @@ describe("the circle at a task's left (#3602)", () => {
     await act(() => sleep(1700));
     expect(native.alerts).toEqual([]);
     expect(writes(made)).toEqual([]);
+  });
+
+  it("#3602: a list that goes while its circle is checked settles the task then, as the desktop's circle does at once", async () => {
+    const made = await phone();
+    const drawn = await draw(made);
+    await press(one(drawn, `settle-${made.disk}`));
+    await act(async () => drawn.renderer.unmount());
+    await act(() => sleep(100));
+    expect(made.chat.sent("task.archive")).toEqual([{ taskId: made.disk, stop: false }]);
+  });
+});
+
+describe("the circle's moment, ended by another way (#3602)", () => {
+  it("#3602: a task settled by a swipe while its circle waited, then reopened, is not settled again", async () => {
+    const made = await phone();
+    const drawn = await draw(made);
+    await press(one(drawn, `settle-${made.disk}`));
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
+    await press(one(drawn, `swipe-settle-${made.disk}`));
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    await press(one(drawn, "task-notice-restore"));
+    await settle(() => all(drawn, `task-${made.disk}`).length === 1);
+    await act(() => sleep(1700));
+    expect(made.chat.sent("task.archive")).toEqual([{ taskId: made.disk, stop: false }]);
+    expect(one(drawn, `settle-${made.disk}`).props.accessibilityState).toEqual({ checked: false });
+  });
+
+  it("#3602: the folded Settled group counts a task settled after it was opened and closed", async () => {
+    const made = await phone();
+    const drawn = await draw(made);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => all(drawn, "archived-list").length === 1);
+    await act(() => sleep(50));
+    await press(one(drawn, "archived-toggle"));
+    expect(all(drawn, "archived-count")).toHaveLength(0);
+    await choose((await hold(drawn, made.disk))!, "Settle");
+    await settle(() => all(drawn, "archived-count").length === 1);
+    expect(textOf(one(drawn, "archived-count"))).toBe("1");
   });
 });
 
@@ -989,10 +1030,11 @@ describe("bound to the screen and task it was opened for", () => {
     const drawn = await draw(made);
     await press(one(drawn, "archived-toggle"));
     await settle(() => all(drawn, `archived-task-${made.backups}`).length === 1);
-    // A tap on a settled row reopens it.
+    // A tap on a settled row reopens it and opens its chat, as the desktop's does.
     await press(one(drawn, `archived-task-${made.backups}`));
     await settle(() => all(drawn, `task-${made.backups}`).length === 1);
     expect(all(drawn, `archived-task-${made.backups}`)).toHaveLength(0);
+    expect(drawn.opened).toEqual([made.backups]);
     await choose((await hold(drawn, made.backups))!, "Settle");
     await settle(() => all(drawn, `archived-task-${made.backups}`).length === 1);
   });

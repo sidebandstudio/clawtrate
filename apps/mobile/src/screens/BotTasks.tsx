@@ -76,7 +76,15 @@ export function BotTasks({
   const saved = state.connection.engine ? drafts.list(state.connection.gatewayId) : undefined;
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const tasks = state.tasksByBot[bot.id] ?? [];
-  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone, onOpenBeside });
+  const actions = useTaskActions({
+    state,
+    bot,
+    now,
+    openKey,
+    onTaskGone,
+    onOpenBeside,
+    onOpen: onOpenTask,
+  });
   // The row swiped open: one at a time, closed by a scroll or a tap on any row.
   const [swiped, setSwiped] = useState<string | null>(null);
   const rows = taskRows(
