@@ -11,10 +11,13 @@ import {
   createElement,
   isValidElement,
   useContext,
+  useState,
   type ReactNode,
 } from "react";
 
 export const Button = "Button";
+export const DatePicker = "DatePicker";
+export const DisclosureGroup = "DisclosureGroup";
 export const Form = "Form";
 export const Gauge = "Gauge";
 export const HStack = "HStack";
@@ -27,9 +30,24 @@ export const ProgressView = "ProgressView";
 export const RNHostView = "RNHostView";
 export const Spacer = "Spacer";
 export const Text = "Text";
+export const TextField = "TextField";
 export const Toggle = "Toggle";
 export const ToolbarItem = "ToolbarItem";
 export const VStack = "VStack";
+/** A plain holder of the value: a test reads a text field's words from `text.value`. */
+export function useNativeState<T>(initial: T) {
+  const [state] = useState(() => ({
+    value: initial,
+    get() {
+      return this.value;
+    },
+    set(next: T) {
+      this.value = next;
+    },
+    onChange: null,
+  }));
+  return state;
+}
 // A view with slots or views in its props is a function, since a host element's name can't hold
 // them or draw them.
 const host = (name: string) => (props: object) => createElement(name, props);
