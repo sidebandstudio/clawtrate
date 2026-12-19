@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { files as readByJob } from "../.github/scripts/ios-pr-files.ts";
 import { ENGINE_JOBS, JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -175,8 +176,7 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
   const steps = workflow.jobs.simulator.steps;
   const files = steps.find((step) => step.id === "files")!;
   const reuse = steps.find((step) => step.id === "reuse")!;
-  const SPECS = files.env!.FILES!.split(/\s+/).filter(Boolean);
-  const listed = new Set(tracked(...SPECS));
+  const listed = new Set(readByJob());
   const ALL = new Set(tracked());
 
   /** The tsconfig.json nearest a file with those it extends, and the package.json nearest it. */
@@ -206,11 +206,12 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
    * What the job reads: the files its steps run, the app and its build's own scripts and config
    * (apps/mobile but its unit tests, which pnpm test runs), the Simulator checks, everything those
    * import or start, in packages/ too, the config each of those is built with, what pnpm install
-   * reads, and this workflow.
+   * reads, and this workflow. The app's scripts no step runs are read, but not followed.
    */
   function reads(): Set<string> {
     const app = tracked("apps/mobile", ":(exclude)apps/mobile/test");
-    const code = reachedByChecks([...stepFiles, ...app], { packages: true });
+    const run = app.filter((file) => !file.startsWith("apps/mobile/scripts/"));
+    const code = reachedByChecks([...stepFiles, ...run], { packages: true });
     const workspace = (
       yaml.load(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8")) as { packages: string[] }
     ).packages.flatMap((glob) => tracked(`:(glob)${glob}/package.json`));
@@ -221,24 +222,26 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
       ".npmrc",
       ...workspace,
     ];
-    const all = new Set([...code, ...install, ".github/workflows/ios.yml"]);
+    const all = new Set([...code, ...app, ...install, ".github/workflows/ios.yml"]);
     for (const file of [...all]) for (const config of configs(file)) all.add(config);
     return all;
   }
 
   /** The files step's key on HEAD's files after `change` edits a copy of the index. */
-  function key(change: (git: (...args: string[]) => string) => void = () => {}, pr = "7") {
+  function key(
+    change: (git: (...args: string[]) => string, index: string) => void = () => {},
+    pr = "7",
+  ) {
     const dir = tempDir("ios-key-");
     const env = {
       ...process.env,
       GIT_INDEX_FILE: join(dir, "index"),
       GITHUB_OUTPUT: join(dir, "output"),
       PR: pr,
-      FILES: files.env!.FILES!,
     };
     const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, env }).toString();
     git("read-tree", "HEAD");
-    change(git);
+    change(git, env.GIT_INDEX_FILE);
     writeFileSync(env.GITHUB_OUTPUT, "");
     execFileSync("bash", ["-eo", "pipefail", "-c", files.run!], { cwd: ROOT, env, stdio: "pipe" });
     return /^key=(.+)$/m.exec(readFileSync(env.GITHUB_OUTPUT, "utf8"))?.[1];
@@ -254,10 +257,18 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
     for (const file of ["apps/mobile/simulator/harness.ts", "packages/engine/src/index.ts"])
       expect(read.has(file), file).toBe(true);
     expect([...read].filter((file) => !listed.has(file))).toEqual([]);
-  });
-
-  it("lists no path that matches nothing, so the key can be read", () => {
-    for (const spec of SPECS) expect(tracked(spec).length, spec).toBeGreaterThan(0);
+    // What expo prebuild, pod install and Metro read, which no import names.
+    for (const file of [
+      "apps/mobile/app.json",
+      "apps/mobile/metro.config.js",
+      "apps/mobile/config/with-briefs.mjs",
+      "apps/mobile/modules/clawtrate-layout/expo-module.config.json",
+      "apps/mobile/scripts/desktop-view.mjs",
+      "packages/engine/pages/build.ts",
+      "pnpm-lock.yaml",
+    ])
+      expect(listed.has(file), file).toBe(true);
+    expect([...listed].filter((file) => file.startsWith("apps/mobile/test/"))).toEqual([]);
   });
 
   it("is the same key for the same files, and for a change to a file the job doesn't read", () => {
@@ -270,6 +281,14 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
     expect(key(swap("docs/new-file.md"))).toBe(same);
   });
 
+  it("is the same key for a change to shared desktop code the app doesn't reach", () => {
+    const same = key();
+    // The app names Shell.tsx only in a comment.
+    expect(listed.has("packages/ui/src/Shell.tsx")).toBe(false);
+    expect(key(swap("packages/ui/src/Shell.tsx"))).toBe(same);
+    expect(key(swap("packages/ui/src/new-file.ts"))).toBe(same);
+  });
+
   it("is a new key for a change to the app, a package it imports, the lockfile or this workflow", () => {
     const same = key();
     for (const path of [
@@ -277,6 +296,7 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
       "apps/mobile/src/new-file.ts",
       "packages/engine/src/index.ts",
       "packages/ui/src/format.ts",
+      "apps/mobile/modules/clawtrate-layout/ios/ClawtrateMenu.swift",
       "pnpm-lock.yaml",
       ".github/workflows/ios.yml",
       "apps/desktop/src/host/runtime.ts",
@@ -285,10 +305,14 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
     expect(key(undefined, "8")).not.toBe(same);
   });
 
-  it("gives no key, so the job runs, when a listed path is gone", () => {
-    expect(key((git) => void git("update-index", "--force-remove", "tools/brand/src/png.ts"))).toBe(
-      undefined,
-    );
+  it("is a new key when a file the job reads is gone", () => {
+    const gone = key((git) => void git("update-index", "--force-remove", "tools/brand/src/png.ts"));
+    expect(gone).toMatch(/^ios-pr-7-/);
+    expect(gone).not.toBe(key());
+  });
+
+  it("gives no key, so the job runs, when the files can't be worked out", () => {
+    expect(key((_, index) => writeFileSync(index, "not an index"))).toBe(undefined);
   });
 
   it("ends a reused run passed, after saying whose pass it reused", () => {

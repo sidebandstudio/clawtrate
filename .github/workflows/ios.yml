@@ -15,6 +15,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/ios.yml"
+      - ".github/scripts/ios-pr-files.ts"
       - "apps/mobile/**"
       - "packages/engine*/**"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
@@ -100,47 +101,26 @@ jobs:
       EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}
     steps:
       - uses: actions/checkout@v7
-      # A pull request's job ends here, passed, when every file it can read is the same as in an
+      # A pull request's job ends here, passed, when every file it reads is the same as in an
       # earlier run of this pull request whose job passed, as after main moves on with only
-      # desktop, site, docs or other CI changes. The key is the pull request's number and the
-      # content of FILES, the files the job reads (test/ci-ios-gate.test.ts follows its imports to
-      # hold the list to them). A cache a pull request's run saves is read only by that pull
-      # request's own later runs. If the list can't be read, the job runs.
+      # desktop, site, docs or other CI changes, or shared code the phone doesn't reach. The key is
+      # the pull request's number and the content of those files, which ios-pr-files.ts works out
+      # by following the job's imports (test/ci-ios-gate.test.ts follows them on its own to hold it
+      # to them). A cache a pull request's run saves is read only by that pull request's own later
+      # runs. If the files can't be worked out, the job runs.
+      - if: matrix.job == 'pr'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
       - id: files
         if: matrix.job == 'pr'
         env:
           PR: ${{ github.event.pull_request.number }}
-          FILES: >-
-            .github/workflows/ios.yml
-            apps/mobile
-            packages/agents
-            packages/core
-            packages/engine
-            packages/engine-client
-            packages/import
-            packages/ui
-            tools/dev-gateway/src
-            tools/brand/src/png.ts
-            tools/credits/src/generate.ts
-            apps/desktop/src/host/runtime.ts
-            apps/desktop/src/host/engine-runtime.ts
-            package.json
-            pnpm-lock.yaml
-            pnpm-workspace.yaml
-            .npmrc
-            tsconfig.base.json
-            :(glob)apps/*/package.json
-            :(glob)packages/*/package.json
-            :(glob)tools/*/package.json
-            :(glob)**/tsconfig.json
         run: |
-          set -f
-          # FILES splits into pathspecs, and set -f leaves their globs to git.
-          # shellcheck disable=SC2086
-          if listed=$(git ls-files -s --error-unmatch -- $FILES); then
-            echo "key=ios-pr-$PR-$(shasum --algorithm 256 <<< "$listed" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          if key=$(node .github/scripts/ios-pr-files.ts); then
+            echo "key=ios-pr-$PR-$key" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::The files this job reads could not all be listed, so it runs."
+            echo "::warning::The files this job reads could not be worked out, so it runs."
           fi
       - id: reuse
         if: steps.files.outputs.key
