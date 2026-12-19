@@ -590,6 +590,56 @@ describe.runIf(process.platform === "win32")(
       expect(await windowsLaunchers().look(s.launcher())).toEqual(built);
     });
 
+    it("#2109: installing the same Windows service retries a held engine once", async () => {
+      const s = stand();
+      await runService(s.options(["install", "--home", s.home]));
+      const retry = async (answer: ControlAnswer | undefined, json = false) => {
+        s.answer = answer;
+        s.calls = [];
+        s.out.text = "";
+        await runService(s.options(json ? ["install", "--json"] : ["install"]));
+        return s.calls;
+      };
+      const held = {
+        ok: false,
+        reason: "held",
+        service: true,
+        why: "failing",
+        version: "2.0.0",
+        failures: 3,
+        schema: 1,
+        reads: 2,
+        detail: "Port in use.",
+      } as const;
+      const idle = ["look", "look want"];
+      const restarted = [...idle, "restart", "look"];
+      expect(await retry(held)).toEqual(restarted);
+      expect(s.out.text.split("\n")[0]).toBe(
+        `The engine was closed to apps. The task ${NAME} is started again to retry.`,
+      );
+      expect(await retry({ ...held, why: "no-copy", failures: 0, detail: "ENOSPC" }, true)).toEqual(
+        restarted,
+      );
+      expect(JSON.parse(s.out.text)).toEqual({ installed: true, running: true, unit: NAME });
+
+      // A different version in a settling reply is no reason to interrupt a migration.
+      expect(
+        await retry({ ok: false, reason: "settling", version: "1.9.0", start: "s-2", schema: 2 }),
+      ).toEqual(idle);
+      expect(await retry({ ...held, service: false })).toEqual(idle);
+      expect(await retry({ ok: false, reason: "busy" })).toEqual(idle);
+      expect(await retry(undefined)).toEqual(idle);
+      expect(await retry(running("e-2"))).toEqual(idle);
+
+      s.stuck = true;
+      await expect(retry(held)).rejects.toThrow("was still running");
+      expect(s.calls).toEqual([...idle, "restart"]);
+      s.stuck = false;
+      s.task!.running = false;
+      await expect(retry(held)).rejects.toThrow("An engine is already running");
+      expect(s.calls).toEqual(idle);
+    });
+
     it("starts the same task again once when its engine runs another version", async () => {
       const s = stand();
       await runService(s.options(["install", "--home", s.home]));

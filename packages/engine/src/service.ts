@@ -1603,11 +1603,17 @@ async function installWindows(
     // engine not answering, is started afresh and watched below.
     const looping = taskEnded(found) === PORT_TAKEN_EXIT && (await ask()) === undefined;
     const state = looping ? "stopped" : taskState(found);
-    const older = state === "running" ? await runningVersion(options, home) : undefined;
-    if (older?.version !== undefined && older.version !== options.version) {
+    const reply = state === "running" ? await ask() : undefined;
+    // A held engine still owns the home and answers status, but cannot serve apps. Only a
+    // deliberate install should retry it. Let a migration in progress finish on its own.
+    if (reply?.ok === false && reply.reason === "held" && reply.service === true) {
+      changed(await tasks.restart(waitMs));
+      return finish(`The engine was closed to apps. The task ${name} is started again to retry.`);
+    }
+    if (reply?.ok && typeof reply.version === "string" && reply.version !== options.version) {
       changed(await tasks.restart(waitMs));
       return finish(
-        `The task ${name} in Task Scheduler ran version ${older.version}; it is started again on ${options.version}.`,
+        `The task ${name} in Task Scheduler ran version ${reply.version}; it is started again on ${options.version}.`,
       );
     }
     if (state === "running") {
