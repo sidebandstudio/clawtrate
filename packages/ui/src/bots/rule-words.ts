@@ -100,6 +100,17 @@ export type RuleRow = {
   without: BotRulesChange | null;
 };
 
+// The agents the engine can hold some rule on: the keys of `RULES_ENFORCED` in
+// `packages/agents/src/rules.ts`, which the apps can't import.
+export const RULES_AGENTS: readonly string[] = ["claude", "codex"];
+
+/**
+ * Whether a bot's settings show its Rules row: on an agent that can hold a rule, or wherever the
+ * bot already has rules, which keep it from running there until removed.
+ */
+export const rulesOffered = (bot: Pick<Bot, "rules">, agent: string | null): boolean =>
+  (agent !== null && RULES_AGENTS.includes(agent)) || bot.rules !== undefined;
+
 const programOf = (agent: string | null) =>
   (agent === null ? undefined : ENGINE_AGENT_NAMES[agent]) ?? "this agent";
 

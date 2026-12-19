@@ -48,7 +48,11 @@ import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
 import { ProfileRules } from "../components/ProfileRules.tsx";
-import { RULES_LABEL, rulesSummary } from "../../../../packages/ui/src/bots/rule-words.ts";
+import {
+  RULES_LABEL,
+  rulesOffered,
+  rulesSummary,
+} from "../../../../packages/ui/src/bots/rule-words.ts";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
@@ -492,6 +496,7 @@ export function BotProfile({
     (connection.status === "reconnecting" ||
       connection.status === "connecting" ||
       (connection.status === "connected" && connection.canAdmin));
+  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
   const identityStamp =
     visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
   const configuredModel =
@@ -752,7 +757,7 @@ export function BotProfile({
               <Txt color="text-muted">{notConnected(machine)}</Txt>
             ) : (
               <>
-                {engine && (
+                {engine && rulesOffered(bot, agent) && (
                   <Section name="Permissions">
                     <Row
                       id="profile-rules"
@@ -921,10 +926,7 @@ export function BotProfile({
                     ) : (
                       <ProfileRules
                         bot={bot}
-                        agent={
-                          state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ??
-                          null
-                        }
+                        agent={agent}
                         name={name}
                         // The profile's own rows take no edits while a page covers them; this is that page.
                         shown={visible && scope !== null && connection.canAdmin ? roster : null}

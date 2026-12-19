@@ -23,6 +23,7 @@ import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
+import { rulesOffered } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -373,7 +374,7 @@ export function BotSettings({
 
   const provider = binding.provider;
   // Only the engine keeps a bot's rules.
-  const rulesShown = connection.engine === true;
+  const rulesShown = connection.engine === true && rulesOffered(bot, provider);
   if (view === "rules") {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">

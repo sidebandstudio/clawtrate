@@ -1,11 +1,14 @@
 // The words of a bot's rules, which the Mac and the iPhone both show: titles, statuses, how to make
 // a rule hold, what can be added, and the chat's row for a blocked call.
 import { describe, expect, it } from "vitest";
+import { RULES_ENFORCED } from "../../agents/src/rules.ts";
 import { engineLineWords } from "../src/engine-lines.ts";
 import {
   blockedWords,
   ruleChoices,
   ruleRows,
+  RULES_AGENTS,
+  rulesOffered,
   rulesSummary,
   ruleTitle,
   statusWord,
@@ -164,5 +167,19 @@ describe("#3548: a bot's rules in words", () => {
       path: null,
       after: "",
     });
+  });
+
+  it("#3548: offers Rules only on an agent the engine can hold a rule on, or to a bot that has rules", () => {
+    expect([...RULES_AGENTS].sort()).toEqual(Object.keys(RULES_ENFORCED).sort());
+    expect(rulesOffered({}, "claude")).toBe(true);
+    expect(rulesOffered({}, "codex")).toBe(true);
+    expect(rulesOffered({}, "copilot")).toBe(false);
+    expect(rulesOffered({}, null)).toBe(false);
+    expect(
+      rulesOffered(
+        { rules: { deny: ["shell"], status: { deny: { shell: "not-enforced" } } } },
+        "copilot",
+      ),
+    ).toBe(true);
   });
 });

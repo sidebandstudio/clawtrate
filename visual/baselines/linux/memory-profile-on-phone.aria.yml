@@ -98,7 +98,6 @@
     - heading "Permissions" [level=3]
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
-    - button "Rules None"
     - heading "More" [level=3]
     - button "Memory"
     - text: Uses your profile Otto gets what you've shared in About you.
