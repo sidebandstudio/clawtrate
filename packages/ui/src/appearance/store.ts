@@ -285,9 +285,12 @@ function galleryCopy(theme: Theme) {
   };
 }
 
-/** The seed a saved theme's drawn scene uses, for a copy to keep; nothing without a drawn scene. */
-const keptSeed = (theme: Theme) =>
-  theme.scene && !theme.art && !theme.wallpaper ? { seed: landscape(theme, "dark").seed } : {};
+/** A saved scene can take its subject from the name and its details from the id. A copy changes both. */
+function keptScene(theme: Theme) {
+  if (!hasScene(theme) || theme.art || theme.wallpaper) return {};
+  const { scene, seed } = landscape(theme, "dark");
+  return { scene, seed };
+}
 
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
@@ -787,7 +790,12 @@ export function createAppearanceStore(host: AppearanceHost) {
         saved = saved.filter((each) => each.id !== id);
         if (theme) saved.splice(at, 0, theme);
       } else if (theme) {
-        const copy = { ...theme, id: newThemeId(), name: nameAmong(saved, copyStem(theme.name)) };
+        const copy = {
+          ...theme,
+          ...keptScene(theme),
+          id: newThemeId(),
+          name: nameAmong(saved, copyStem(theme.name)),
+        };
         saved.splice(at, 0, copy);
         beside.set(id, copy.id);
       }
@@ -876,7 +884,7 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   /** What a copy of `theme` keeps beside its colours, for Duplicate and Customize a copy alike. */
   function copySettings(at: Appearance, theme: Theme) {
-    if (theme.saved) return { ...themeSettings(theme, "write"), ...keptSeed(theme) };
+    if (theme.saved) return { ...themeSettings(theme, "write"), ...keptScene(theme) };
     // With the switch unset the app's own theme is plain, and a copy is not: its copy keeps
     // colours only, so a copy brings no picture, look or weather the original didn't show.
     return at.extendedChoice === null && theme.id === DEFAULT_THEME_ID ? {} : galleryCopy(theme);
@@ -1356,7 +1364,7 @@ export function createAppearanceStore(host: AppearanceHost) {
      * it was being edited: `draft`'s colours as "NAME copy", keeping the details `of` draws with.
      */
     conflictCopy(of: Theme, draft: Omit<Theme, "saved">, name: string): Omit<Theme, "saved"> {
-      return { ...of, ...draft, ...keptSeed(of), id: "", name: copyStem(name) };
+      return { ...of, ...draft, ...keptScene(of), id: "", name: copyStem(name) };
     },
     deleteTheme,
     /**

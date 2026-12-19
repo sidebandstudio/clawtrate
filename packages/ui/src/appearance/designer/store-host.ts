@@ -272,22 +272,17 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           .slice(0, NAME_LIMIT - 5)
           .join("")
           .trim()} copy`;
-        // The copy keeps the original's light or weather while its picture stays the original's,
-        // whole: no new picture or drawing, and no framing.
-        const own =
-          inUse.alive &&
-          !theme.artwork &&
-          !colours.art &&
-          !colours.layout &&
-          colours.scene === landscape(inUse, side).scene
-            ? { alive: inUse.alive }
-            : {};
+        // A framing keeps the scene's details but replaces its light and weather.
+        const original = landscape(inUse, side);
+        const sameScene =
+          !theme.artwork && !colours.art && !colours.wallpaper && colours.scene === original.scene;
         const kept = store.saveTheme(
           {
             id: "",
             name: store.uniqueName(stem),
             ...colours,
-            ...own,
+            ...(sameScene && { seed: original.seed }),
+            ...(sameScene && !colours.layout && inUse.alive && { alive: inUse.alive }),
             ...theme.artwork,
             designed: true,
           },

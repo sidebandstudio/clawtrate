@@ -1201,7 +1201,7 @@ describe("the saved theme limit", () => {
     expect(JSON.parse(storage.get("theme-settings")!)).toEqual(
       saved
         .filter((theme) => theme.scene)
-        .map(({ id, scene, art, look, layout }) => ({ id, scene, art, look, layout })),
+        .map(({ id, scene, art, look, layout, seed }) => ({ id, scene, art, look, layout, seed })),
     );
   }
 
@@ -3023,6 +3023,70 @@ describe("a gallery theme's own light and weather", () => {
     if (!copy || "refused" in copy) throw new Error("not copied");
     expect(records(here)[0]).toMatchObject({ seed: idSeed("ocean") });
     expect(pictures(copy)).toEqual(today);
+  });
+
+  for (const [kind, settings] of [
+    ["look", { look: DEFAULT_LOOK }],
+    ["layout", { layout: DEFAULT_LAYOUT }],
+    ["Studio mark", { designed: true }],
+  ] as const)
+    it(`#3585: Duplicate and a conflict copy keep a picture inferred from a ${kind}`, () => {
+      const { here, page } = extended();
+      const { light, dark } = gallery("iris");
+      // Same colours as Iris, but its own picture, with the subject taken from the name.
+      const original = page.store.saveTheme({ id: "", name: "Midnight", light, dark, ...settings });
+      if ("refused" in original) throw new Error(original.refused);
+      const theme = original.theme;
+      expect(theme.scene).toBeUndefined();
+      expect(hasScene(theme)).toBe(true);
+      const copy = page.store.duplicateTheme(theme.id);
+      if (!copy || "refused" in copy) throw new Error("not copied");
+      expect(hasScene(copy)).toBe(true);
+      expect(pictures(copy)).toEqual(pictures(theme));
+      const conflict = page.store.saveTheme(page.store.conflictCopy(theme, theme, "Forest"));
+      if ("refused" in conflict) throw new Error(conflict.refused);
+      expect(pictures(conflict.theme)).toEqual(pictures(theme));
+      expect(pictures(here.window().store.shownTheme())).toEqual(pictures(theme));
+    });
+
+  it("#3585: a window keeping its edit beside another window's keeps the picture it drew", () => {
+    const { here, page } = extended();
+    const other = here.window();
+    const original = studioDesign(page);
+    other.deliver();
+    here.fail(() => "throw");
+    const mine = other.store.saveTheme({ ...original, dark: { ...original.dark, accent: ACCENT } });
+    if ("refused" in mine) throw new Error(mine.refused);
+    expect(mine.kept).toBe(false);
+    here.fail(null);
+    page.store.saveTheme({ ...original, name: "Renamed" });
+    other.deliver();
+    const copy = other.store.shownTheme();
+    expect(copy.id).not.toBe(original.id);
+    expect(pictures(copy)).toEqual(pictures(mine.theme));
+    other.store.chooseBubbles("neutral");
+    expect(pictures(here.window().store.shownTheme())).toEqual(pictures(mine.theme));
+  });
+
+  it("#3585: Studio keeps a gallery picture's details when changing its colours or framing", () => {
+    const { page } = extended();
+    const studio = storeHost(page.store);
+    for (const settings of [{}, { layout: DEFAULT_LAYOUT }]) {
+      page.store.chooseTheme("ocean");
+      const draft = studio.current(true);
+      const copy = studio.refine({
+        ...draft,
+        dark: { ...draft.dark, accent: ACCENT },
+        ...settings,
+      });
+      expect(copy).toMatchObject({ copied: true });
+      expect(seeds(page.store.shownTheme())).toEqual(seeds(gallery("ocean")));
+    }
+    page.store.chooseTheme("ocean");
+    expect(studio.refine({ ...studio.current(true), scene: "aurora" })).toMatchObject({
+      copied: true,
+    });
+    expect(page.store.shownTheme()).not.toHaveProperty("seed");
   });
 
   it("#3585: a Duplicate of a Studio design draws exactly the design's picture", () => {

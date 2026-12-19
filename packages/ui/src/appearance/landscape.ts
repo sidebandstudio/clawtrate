@@ -70,6 +70,12 @@ const subjects: [Scene, RegExp][] = [
   ["peaks", /\b(ironwork|blackout|graphite|monochrome|peaks?)\b/i],
 ];
 
+function seedOf(id: string) {
+  let seed = 137;
+  for (const letter of id) seed = (Math.imul(seed, 31) + letter.charCodeAt(0)) >>> 0;
+  return seed;
+}
+
 export function landscape(theme: Theme, mode: Mode) {
   // Adjusting a gallery theme makes a new id. Keep the same illustration while
   // the copy still has the original colours and subject, including after import.
@@ -78,6 +84,8 @@ export function landscape(theme: Theme, mode: Mode) {
       ? THEMES.find(
           (each) =>
             gallery[each.id]?.[0] === theme.scene &&
+            // An inferred picture can have a gallery theme's colours but its own details.
+            (theme.seed === undefined || theme.seed === seedOf(each.id)) &&
             (["dark", "light"] as const).every((side) =>
               (Object.keys(each[side]) as (keyof Theme["dark"])[]).every(
                 (role) => each[side][role] === theme[side][role],
@@ -87,9 +95,7 @@ export function landscape(theme: Theme, mode: Mode) {
       : undefined;
   const id = original?.id ?? theme.id;
   // A copy keeps its original's details in its own colours.
-  let seed = 137;
-  if (theme.seed !== undefined) seed = theme.seed;
-  else for (const letter of id) seed = (Math.imul(seed, 31) + letter.charCodeAt(0)) >>> 0;
+  const seed = theme.seed ?? seedOf(id);
   const { accent, second, canvas } = theme[mode];
   const shade = mix(canvas, "#090c24", 0.42);
   const preset = gallery[id];
