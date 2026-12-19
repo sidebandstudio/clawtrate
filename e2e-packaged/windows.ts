@@ -1,8 +1,20 @@
 // What the launch check needs to ask Windows about processes, through
 // PowerShell, which every Windows has. Used only when the check runs there.
 import { execFileSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { resolve, win32 } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-export type WindowsProcess = { pid: number; ppid: number; command: string };
+export type WindowsProcess = {
+  pid: number;
+  ppid: number;
+  command: string;
+  executable?: string;
+  created?: string;
+  usesFolder?: boolean;
+};
+
+export type EnergySaverProcess = { pid: number; created: string };
 
 function powershell(
   script: string,
@@ -14,6 +26,7 @@ function powershell(
     encoding: "utf8",
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", stderr],
+    windowsHide: true,
     timeout,
     killSignal: "SIGKILL",
   });
@@ -23,33 +36,128 @@ function powershell(
 const PROCESS_LIST_MS = 5_000;
 
 /**
- * Every process with its parent and full command line, as Windows reports them.
+ * By default every process with its parent and full command line. For the
+ * Energy Saver check, ask for the app and its children at launch, and only
+ * the helper and processes naming the run's folder at teardown. Neither
+ * scoped query sends command lines back to the runner.
  * Throws if the query reports an error, rather than return the part it listed,
  * or if it takes longer than `timeout` ms, or 5 seconds if that is less. What
  * the query writes to stderr, which may name paths, is dropped: the caller
  * says by its own words that the list could not be read.
  */
-export function windowsProcesses(timeout = PROCESS_LIST_MS): WindowsProcess[] {
+export function windowsProcesses(
+  timeout = PROCESS_LIST_MS,
+  scope?: { app: number } | { helper: number | undefined; dir: string },
+): WindowsProcess[] {
   const limit = Math.min(timeout, PROCESS_LIST_MS);
   // execFileSync takes whole milliseconds alone, and 0 as no limit at all.
   if (!Number.isInteger(limit) || limit < 1)
     throw new RangeError("the process list's time limit must be a whole number of milliseconds");
+  // Keep the full creation time as decimal text. JSON numbers round Windows file times.
+  const created =
+    "@{Name='Created'; Expression={ if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc().ToString() } }}";
+  let query = "Get-CimInstance Win32_Process";
+  let fields = "CommandLine";
+  const env: NodeJS.ProcessEnv = {};
+  if (scope && "app" in scope) {
+    const pid = Number(scope.app);
+    query += ` -Filter 'ProcessId = ${pid} OR ParentProcessId = ${pid}'`;
+    fields = `ExecutablePath, ${created}`;
+  } else if (scope) {
+    env.CLAWTRATE_CHECK_FOLDER = scope.dir;
+    const uses = "$_.CommandLine -and $_.CommandLine.Contains($env:CLAWTRATE_CHECK_FOLDER)";
+    const tracked =
+      scope.helper === undefined ? "" : `$_.ProcessId -eq ${Number(scope.helper)} -or `;
+    query += ` | Where-Object { ${tracked}(${uses}) }`;
+    fields = `@{Name='UsesFolder'; Expression={ ${uses} }}, ${created}`;
+  }
   const out = powershell(
-    "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress",
-    {},
+    `$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$rows = @(${query} | Select-Object ProcessId, ParentProcessId, ${fields})
+ConvertTo-Json -InputObject $rows -Compress`,
+    env,
     limit,
     "ignore",
   );
   const rows = JSON.parse(out) as {
     ProcessId: number;
     ParentProcessId: number;
-    CommandLine: string | null;
+    CommandLine?: string | null;
+    ExecutablePath?: string | null;
+    Created?: string | null;
+    UsesFolder?: boolean;
   }[];
-  return rows.map((row) => ({
-    pid: row.ProcessId,
-    ppid: row.ParentProcessId,
-    command: row.CommandLine ?? "",
-  }));
+  return rows.map((row) => {
+    if (!Number.isInteger(row.ProcessId) || row.ProcessId < 0 || row.ProcessId > 0xffffffff)
+      throw new Error("invalid process id");
+    const entry: WindowsProcess = {
+      pid: row.ProcessId,
+      ppid: row.ParentProcessId,
+      command: row.CommandLine ?? "",
+    };
+    if (typeof row.ExecutablePath === "string") entry.executable = row.ExecutablePath;
+    if (typeof row.Created === "string" && /^[1-9]\d{0,18}$/.test(row.Created))
+      entry.created = row.Created;
+    if (typeof row.UsesFolder === "boolean") entry.usesFolder = row.UsesFolder;
+    return entry;
+  });
+}
+
+/**
+ * The helper takes no arguments, so its command line never names this run.
+ * Match the executable beside the app we launched, under that app, excluding
+ * orphans from an earlier owner of the app's PID. Keep only its identity.
+ */
+export async function observeEnergySaver(app: string, pid: number): Promise<EnergySaverProcess> {
+  const helper = resolve(app, "ClawtrateEnergySaver.exe");
+  try {
+    if (!lstatSync(helper).isFile()) throw new Error();
+  } catch {
+    throw new Error("the packaged app is missing ClawtrateEnergySaver.exe");
+  }
+  const executable = resolve(app, "Clawtrate.exe");
+  const matches = (path: string | undefined, expected: string) =>
+    path && win32.normalize(path).toLowerCase() === win32.normalize(expected).toLowerCase();
+
+  // Chromium may open the debugging port first. A cold CIM provider can also
+  // take more than one five-second look to answer (#1209).
+  const deadline = performance.now() + 15_000;
+  for (;;) {
+    const look = Math.floor(deadline - performance.now());
+    if (look < 1) break;
+    let rows: WindowsProcess[] | undefined;
+    try {
+      rows = windowsProcesses(look, { app: pid });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ETIMEDOUT") continue;
+      // The exception can contain executable paths or part of the process list.
+    }
+    if (!rows) throw new Error("could not read the packaged app's processes for Energy Saver");
+    const parent = rows.find((row) => row.pid === pid && row.ppid === process.pid);
+    if (!parent?.created || !matches(parent.executable, executable))
+      throw new Error("could not identify the packaged app for Energy Saver");
+    const started = BigInt(parent.created);
+    const children = rows.filter(
+      (row) =>
+        row.ppid === pid &&
+        row.pid > 0 &&
+        row.pid !== pid &&
+        matches(row.executable, helper) &&
+        row.created &&
+        BigInt(row.created) >= started,
+    );
+    if (children.length > 1)
+      throw new Error("the packaged app started multiple Energy Saver helpers");
+    const child = children[0];
+    if (child?.created) return { pid: child.pid, created: child.created };
+    const pause = Math.floor(deadline - performance.now());
+    if (pause < 1) break;
+    await sleep(Math.min(200, pause));
+  }
+  throw new Error(
+    "could not confirm the packaged app started its own Energy Saver helper within 15 seconds",
+  );
 }
 
 /** The title of the process's main window, as the window manager has it, or "" if it has none. */

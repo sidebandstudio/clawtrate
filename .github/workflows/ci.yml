@@ -413,6 +413,8 @@ jobs:
       # or the machine's processes.
       - name: Check the taskbar overlay read and its diagnostics on Windows
         run: pnpm exec vitest run ./test/windows.test.ts ./test/packaged-overlay-diagnostics.test.ts --reporter=verbose
+      - name: Check Windows Energy Saver and helper shutdown
+        run: pnpm exec vitest run ./apps/desktop/test/windows-energy-saver.test.ts ./apps/desktop/test/low-power.test.ts ./test/packaged-energy-saver.test.ts --maxWorkers=1 --reporter=verbose
       # Skipped elsewhere: the update folders made by Windows PowerShell in a temporary folder of the
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
@@ -489,7 +491,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP "Clawtrate test.app\Contents\MacOS"
           $run = Start-Process $installer[0].FullName -ArgumentList '/S', '/currentuser', "/D=$dir" -Wait -PassThru
           if ($run.ExitCode -ne 0) { throw "the installer exited with $($run.ExitCode)" }
-          foreach ($file in 'Clawtrate.exe', 'resources\app.asar', 'Uninstall Clawtrate.exe') {
+          foreach ($file in 'Clawtrate.exe', 'ClawtrateEnergySaver.exe', 'resources\app.asar', 'Uninstall Clawtrate.exe') {
             if (-not (Test-Path -LiteralPath (Join-Path $dir $file))) { throw "the installer did not write $file" }
           }
           # Its uninstall entry and its own key, both named by the GUID electron-builder derives from the app id.

@@ -1,7 +1,8 @@
 // Low Power Mode from `pmset -g` (#3406): read from the settings in use only, in either shape macOS
 // prints it, and off whenever it can't be read. The outputs here are written by hand in the shapes
 // `pmset -g` prints, one of them as a Mac with High Power Mode prints it.
-import { describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   lowPowerIn,
   lowPowerLines,
@@ -12,6 +13,9 @@ import {
   watchLowPower,
   type RunPmset,
 } from "../src/main/low-power.ts";
+
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", () => ({ spawn, execFile: vi.fn() }));
 
 /** A Mac with High Power Mode: `powermode N`, and no `lowpowermode` line. */
 const withPowerMode = (mode: number) => `System-wide power settings:
@@ -339,5 +343,217 @@ describe("#3406: watching Low Power Mode", () => {
     watchLowPower(() => {}, { platform: "win32", notifications, read });
     expect(notifications.names).toEqual([]);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe("#312: watching Windows Energy Saver", () => {
+  const windowsHelper = "C:\\Program Files\\Clawtrate\\ClawtrateEnergySaver.exe";
+  const notifications = {
+    subscribeLocalNotification: vi.fn(() => 1),
+    unsubscribeLocalNotification: vi.fn(),
+  };
+  const options = { platform: "win32", windowsHelper, notifications } as const;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    spawn.mockReset();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  function start() {
+    const child = Object.assign(new EventEmitter(), {
+      pid: 123,
+      stdin: Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() }),
+      stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+      unref: vi.fn(),
+      kill: vi.fn(),
+    });
+    spawn.mockReturnValueOnce(child);
+    const told: boolean[] = [];
+    const stop = watchLowPower((on) => told.push(on), options);
+    const send = (text: string) => child.stdout.emit("data", Buffer.from(text, "latin1"));
+    return { child, told, send, stop };
+  }
+
+  it("#312: starts only the supplied absolute Windows helper, hidden with no shell or arguments", () => {
+    const read = vi.fn(async () => false);
+    const told = vi.fn();
+    watchLowPower(told, { platform: "win32", notifications, read })();
+    watchLowPower(told, { ...options, windowsHelper: "ClawtrateEnergySaver.exe" })();
+    watchLowPower(told, { ...options, platform: "linux", read })();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(told).not.toHaveBeenCalled();
+
+    const { child, stop } = start();
+    expect(spawn).toHaveBeenCalledExactlyOnceWith(windowsHelper, [], {
+      shell: false,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "ignore"],
+      env: {},
+    });
+    expect(notifications.subscribeLocalNotification).not.toHaveBeenCalled();
+    stop();
+    child.emit("exit");
+  });
+
+  it("#312: reports the first state and changes across split or joined lines, ignoring duplicates", () => {
+    const { child, send, told, stop } = start();
+    send("0\r");
+    expect(told).toEqual([]);
+    send("\n0\n1\r\n1\n0");
+    expect(told).toEqual([false, true]);
+    send("\n");
+    child.emit("close");
+    expect(told).toEqual([false, true, false]);
+    stop();
+  });
+
+  it("#312: ignores non-ASCII, malformed, overlong and incomplete lines and resumes at a newline", () => {
+    const { child, send, told, stop } = start();
+    send("\xb1\n\n1 \n 1\n1\0\n01\n2\n1\r\r\ntrue\n");
+    send("1".repeat(100_000));
+    send("1\n0\n1");
+    expect(told).toEqual([false]);
+    send("\n0");
+    expect(told).toEqual([false, true]);
+    stop();
+    child.emit("exit");
+  });
+
+  it("#312: stays off if the helper cannot start, including a spawn error without pipes", () => {
+    spawn.mockImplementationOnce(() => {
+      throw new Error("ENOENT");
+    });
+    const told = vi.fn();
+    watchLowPower(told, options)();
+    expect(told).toHaveBeenCalledExactlyOnceWith(false);
+
+    const child = new EventEmitter();
+    spawn.mockReturnValueOnce(child);
+    told.mockClear();
+    const stop = watchLowPower(told, options);
+    child.emit("error", new Error("ENOENT"));
+    child.emit("close");
+    stop();
+    expect(told).toHaveBeenCalledExactlyOnceWith(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("#312: a silent or malformed startup times out, reports off and stops only the owned helper", () => {
+    for (const output of ["", "bad\n1\r"]) {
+      const { child, send, told, stop } = start();
+      vi.advanceTimersByTime(9_000);
+      send(output);
+      expect(told).toEqual([]);
+      vi.advanceTimersByTime(1_000);
+      expect(told).toEqual([false]);
+      expect(child.stdin.end).toHaveBeenCalledOnce();
+      expect(child.kill).not.toHaveBeenCalled();
+      send("\n1\n");
+      vi.advanceTimersByTime(1_000);
+      expect(child.stdin.destroy).toHaveBeenCalledOnce();
+      expect(child.unref).toHaveBeenCalledOnce();
+      expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+      child.emit("close");
+      stop();
+      expect(told).toEqual([false]);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+
+  it("#312: repeated reports keep the watch alive without repeating a motion change", () => {
+    const { child, send, told, stop } = start();
+    send("0\n");
+    for (const line of ["0\n", "0\n", "0\n", "1\n", "1\n", "1\n", "1\n"]) {
+      vi.advanceTimersByTime(60_000);
+      send(line);
+    }
+    expect(told).toEqual([false, true]);
+    expect(child.stdin.end).not.toHaveBeenCalled();
+    stop();
+    child.emit("exit");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("#312: after a delayed timer the helper has a full minute to report again", () => {
+    const { child, send, told, stop } = start();
+    send("1\n");
+    // The first timer runs on wake. A heartbeat can still arrive one interval later.
+    vi.setSystemTime(Date.now() + 8 * 60 * 60 * 1_000);
+    vi.advanceTimersToNextTimer();
+    vi.advanceTimersByTime(60_000);
+    send("1\r\n");
+    vi.advanceTimersByTime(60_000);
+    expect(told).toEqual([true]);
+    expect(child.stdin.end).not.toHaveBeenCalled();
+    stop();
+    child.emit("exit");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("#312: a stalled helper releases paused motion even with malformed or unfinished output", () => {
+    const { child, send, told, stop } = start();
+    send("1\n");
+    vi.advanceTimersByTime(179_000);
+    send("01\n1\r");
+    expect(told).toEqual([true]);
+    vi.advanceTimersByTime(1_000);
+    expect(told).toEqual([true, false]);
+    expect(child.stdin.end).toHaveBeenCalledOnce();
+    send("\n1\n");
+    child.emit("exit");
+    stop();
+    expect(told).toEqual([true, false]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it("#312: releases paused motion once when the helper exits or either pipe fails", () => {
+    for (const failure of ["exit", "close", "error", "stdin", "stdout", "end"] as const) {
+      const { child, send, told, stop } = start();
+      send("1\n");
+      if (failure === "stdin" || failure === "stdout") child[failure].emit("error", new Error());
+      else if (failure === "end") child.stdout.emit("end");
+      else child.emit(failure);
+      expect(told, failure).toEqual([true, false]);
+      send("1\n");
+      child.emit("close");
+      stop();
+      expect(told, failure).toEqual([true, false]);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(child.kill).not.toHaveBeenCalled();
+    }
+  });
+
+  it("#312: stops once by closing stdin, ignores late events and cancels escalation on exit", () => {
+    const { child, send, told, stop } = start();
+    send("1\n");
+    stop();
+    stop();
+    expect(child.stdin.end).toHaveBeenCalledOnce();
+    expect(child.stdout.listenerCount("data")).toBe(0);
+    expect(child.stdout.destroy).toHaveBeenCalledOnce();
+    send("0\n");
+    child.stdin.emit("error", new Error("EPIPE"));
+    child.emit("exit");
+    child.emit("error", new Error());
+    expect(told).toEqual([true]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it("#312: gives a stuck helper time to exit on EOF before stopping just that child", () => {
+    const { child, stop } = start();
+    stop();
+    expect(child.stdin.end).toHaveBeenCalledOnce();
+    expect(child.kill).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(2_000);
+    stop();
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

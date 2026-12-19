@@ -207,3 +207,54 @@ it.runIf(process.platform === "win32")(
   },
   40_000,
 );
+
+it.runIf(process.platform === "win32")(
+  "#312: the Energy Saver queries keep exact creation times and send no command lines back",
+  async () => {
+    const { spawnSync } = await vi.importActual<typeof ChildProcesses>("node:child_process");
+    const read = (scope: NonNullable<Parameters<typeof windowsProcesses>[1]>) => {
+      vi.mocked(execFileSync).mockReturnValueOnce("[]");
+      windowsProcesses(800, scope);
+      const [, args, options] = vi.mocked(execFileSync).mock.lastCall!;
+      expect(options).toMatchObject({
+        timeout: 800,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+      const run = spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `
+function Get-CimInstance($ClassName, $Filter) {
+  if ($Filter -and $Filter -ne 'ProcessId = 8 OR ParentProcessId = 8') { throw 'unexpected filter' }
+  $created = [DateTime]::FromFileTimeUtc(134000000000000001L)
+  [pscustomobject]@{ ProcessId=12; ParentProcessId=8; CreationDate=$created; ExecutablePath='helper'; CommandLine='private' }
+  if (!$Filter) {
+    [pscustomobject]@{ ProcessId=16; ParentProcessId=8; CreationDate=$created; CommandLine='private --profile=run folder' }
+    [pscustomobject]@{ ProcessId=20; ParentProcessId=4; CreationDate=$created; CommandLine='private' }
+  }
+}
+${args![3]}`,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 30_000,
+          env: (options as ChildProcesses.ExecFileSyncOptions).env,
+        },
+      );
+      expect(run.status).toBe(0);
+      expect(run.stdout).not.toMatch(/private|CommandLine|run folder/);
+      return JSON.parse(run.stdout);
+    };
+    const helper = { ProcessId: 12, ParentProcessId: 8, Created: "134000000000000001" };
+    expect(read({ app: 8 })).toEqual([{ ...helper, ExecutablePath: "helper" }]);
+    expect(read({ helper: 12, dir: "run folder" })).toEqual([
+      { ...helper, UsesFolder: false },
+      { ...helper, ProcessId: 16, UsesFolder: true },
+    ]);
+  },
+  70_000,
+);

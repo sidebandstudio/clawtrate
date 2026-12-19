@@ -13,6 +13,7 @@ import type { AfterPackContext, Configuration } from "electron-builder";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
 import { buildLinkModule, LINK_MODULE } from "./computer-link.ts";
+import { buildEnergySaver } from "./energy-saver.ts";
 import { buildHaptics } from "./haptics.ts";
 import { HAPTICS_FILE } from "../src/main/haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
@@ -51,6 +52,8 @@ export function afterPack(env: Env) {
   return async (context: AfterPackContext): Promise<void> => {
     const platform = context.electronPlatformName;
     await context.packager.addElectronFuses(context, fuses(platform));
+    // The Windows packager signs adjacent executables after this hook.
+    if (platform === "win32") await buildEnergySaver(context.appOutDir);
     // Built before the app is signed, so its signature covers the modules and the speech helper too.
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");

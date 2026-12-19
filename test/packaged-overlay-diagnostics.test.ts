@@ -94,6 +94,7 @@ vi.mock(import("../e2e-packaged/windows.ts"), async (actual) => ({
   askToClose: vi.fn(),
   forceEnd: vi.fn(),
   windowsProcesses: vi.fn(),
+  observeEnergySaver: vi.fn(async () => ({ pid: 12, created: "123" })),
 }));
 vi.mock(import("../e2e-packaged/desktop-driver.ts"), async (actual) => ({
   ...(await actual()),

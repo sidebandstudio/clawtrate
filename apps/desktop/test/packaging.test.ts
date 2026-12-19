@@ -5,13 +5,74 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { APP_ID, builderConfig, fuses, macSigningRequested } from "../packaging/config.ts";
+import type { AfterPackContext } from "electron-builder";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  APP_ID,
+  builderConfig,
+  fuses,
+  macSigningRequested,
+  type Env,
+} from "../packaging/config.ts";
+import { buildEnergySaver } from "../packaging/energy-saver.ts";
 import { fuseMismatches } from "../packaging/fuse-check.ts";
+
+// Exercise the configured hook on any host without running compilers, downloads or codesign.
+vi.mock("../packaging/energy-saver.ts", () => ({ buildEnergySaver: vi.fn() }));
+vi.mock("../packaging/haptics.ts", () => ({ buildHaptics: vi.fn() }));
+vi.mock("../packaging/speech.ts", () => ({
+  buildSpeech: vi.fn(),
+  SPEECH_FILE: "speech",
+  USAGE_STRINGS: {},
+}));
+vi.mock("../packaging/computer-link.ts", () => ({ buildLinkModule: vi.fn(), LINK_MODULE: "link" }));
+vi.mock(import("../packaging/mac-sign.ts"), async (load) => ({
+  ...(await load()),
+  signAdHoc: vi.fn(),
+}));
+vi.mock("../packaging/computer.ts", () => ({ stageComputer: vi.fn() }));
 
 const APP = join(import.meta.dirname, "..");
 // The marker Electron embeds before the version and fuse bytes in an executable.
 const FUSE_SENTINEL = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
+
+describe("the Energy Saver helper", () => {
+  const appOutDir = join(tmpdir(), "App & Helpers");
+
+  async function runHook(electronPlatformName: string, env: Env = {}) {
+    const { afterPack } = builderConfig(env, "45.3.2");
+    if (typeof afterPack !== "function") throw new Error("Expected an afterPack hook");
+    const addElectronFuses = vi.fn();
+    const context = { electronPlatformName, appOutDir, packager: { addElectronFuses } };
+    await afterPack(context as unknown as AfterPackContext);
+    expect(addElectronFuses).toHaveBeenCalledWith(context, fuses(electronPlatformName));
+  }
+
+  beforeEach(() => {
+    vi.mocked(buildEnergySaver).mockReset();
+  });
+
+  it.each(["unsigned", "signed"])(
+    "#312: stages the helper beside Clawtrate.exe in %s Windows builds",
+    async (signing) => {
+      const env =
+        signing === "signed" ? { WIN_CSC_LINK: "fixture.pfx", WIN_CSC_KEY_PASSWORD: "" } : {};
+      await runHook("win32", env);
+      expect(buildEnergySaver).toHaveBeenCalledExactlyOnceWith(appOutDir);
+    },
+  );
+
+  it("#312: a helper build failure stops Windows packaging before signing", async () => {
+    vi.mocked(buildEnergySaver).mockRejectedValueOnce(new Error("compiler failed"));
+    await expect(runHook("win32")).rejects.toThrow("compiler failed");
+  });
+
+  it("#312: other platforms never build the Windows helper", async () => {
+    await runHook("darwin");
+    await runHook("linux");
+    expect(buildEnergySaver).not.toHaveBeenCalled();
+  });
+});
 
 describe("packaging configuration", () => {
   it("names the app and ships only the bundled main, preload and renderer", () => {
