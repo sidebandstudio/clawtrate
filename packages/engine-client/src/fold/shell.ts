@@ -91,6 +91,15 @@ function choiceOf(task: ShellTask, bot: ShellBot | undefined): Partial<Task> {
   };
 }
 
+/** The bot that started a task, any bot, as its row names it; nothing for a person's or an odd value. */
+function startedByBotOf(task: ShellTask): { startedByBot: string } | Record<string, never> {
+  const starter: unknown = task.startedBy;
+  if (starter === null || typeof starter !== "object" || !Object.hasOwn(starter, "botId"))
+    return {};
+  const botId: unknown = (starter as { botId: unknown }).botId;
+  return typeof botId === "string" && botId !== "" ? { startedByBot: botId } : {};
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
   return {
@@ -111,6 +120,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.startedBy === null || task.startedBy.botId !== task.botId
       ? {}
       : { startedBy: { botId: task.startedBy.botId, fromKey: task.startedBy.taskId } }),
+    // Whichever bot started it, read by the row's own fields: only a bot's id says one did.
+    ...startedByBotOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
   };

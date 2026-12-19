@@ -469,6 +469,12 @@ export type Task = {
    */
   startedBy?: TaskStarter;
   /**
+   * On the engine, a bot started this task, whichever bot: the id of the bot the engine's task row
+   * names, which may since have been deleted. Unlike `startedBy`, kept for a task another bot
+   * started too. Absent when the person started it, on a gateway, and from an engine before.
+   */
+  startedByBot?: string;
+  /**
    * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
    * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
    */
