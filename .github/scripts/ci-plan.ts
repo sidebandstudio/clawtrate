@@ -259,6 +259,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/wire/frames.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
+  // The skill page splits and joins a skill's front matter with the engine's own code.
+  "packages/engine/src/bots/skill-file.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
   "packages/engine/pages/build.ts",
   "packages/engine/pages/display.js",
