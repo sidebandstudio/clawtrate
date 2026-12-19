@@ -190,6 +190,22 @@
   transform: none;
 }
 
+.update-panel:has(.engine-scene) {
+  --panel-width: min(456px, calc(100vw - 24px));
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
+}
+
+/* The single update fills the pane. A panel sharing space with an app offer keeps
+   the usual row alignment, as does the card in Settings. */
+.update-panel .engine-update[data-scene]:only-child .settings-card-text {
+  text-align: center;
+}
+
+.update-panel .engine-update[data-scene]:only-child .settings-actions {
+  justify-content: center;
+}
+
 @starting-style {
   .update-panel:popover-open {
     opacity: 0;
