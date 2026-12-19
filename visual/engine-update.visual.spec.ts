@@ -378,3 +378,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await waiting(page);
       });
   });
+
+test("#3652: with app release notes in a short window the engine action and repair stay reachable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 667, height: 320 });
+  await openFixture(
+    page,
+    `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=offered&track=nightly&engineupdate=ready`,
+  );
+  await showList(page);
+  const surface = await openPanel(page);
+  const download = surface.getByRole("button", { name: "Download" });
+  await expect(download).toBeVisible();
+  await surface.getByRole("button", { name: "Update engine" }).click();
+  const row = surface.locator(".engine-update");
+  await expect(row.locator(".engine-scene svg")).toBeVisible();
+  await expect(row.getByRole("status")).toBeInViewport({ ratio: 0.99 });
+  await expect(filled(surface)).toHaveText(["Download"]);
+  expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+});

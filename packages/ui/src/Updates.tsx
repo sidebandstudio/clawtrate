@@ -8,7 +8,7 @@ import {
   type UpdateTrack,
 } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { CommandText } from "./CommandText.tsx";
@@ -395,6 +395,13 @@ export function EngineUpdate({
       ? { title: `Engine updated to ${result}.`, actions: [] }
       : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
+  const row = useRef<HTMLDivElement>(null);
+  // When the illustration replaces the focused button in a short window, keep the
+  // status below it in view. Leave anyone reading another part of the panel alone.
+  useLayoutEffect(() => {
+    if (visible && scene && row.current?.matches(":focus"))
+      row.current.scrollIntoView({ block: "nearest" });
+  }, [visible, scene]);
   const version =
     result ??
     (state.engineUpdate?.phase === "rolled-back"
@@ -408,6 +415,7 @@ export function EngineUpdate({
   if (!card) return null;
   return (
     <div
+      ref={row}
       className="settings-card-row engine-update"
       data-scene={visible && scene ? scene : undefined}
       aria-busy={card.busy}
