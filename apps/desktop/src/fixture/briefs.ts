@@ -417,6 +417,8 @@ function nextAt(schedule: Routine["schedule"], now: number): number | null {
 export function briefCommands(turnOn: string | null = null) {
   let made = 0;
   let attempts = 0;
+  const omit = turnOn === "omitted" || turnOn === "omitted-edit";
+  const removed = turnOn === "removed" || turnOn === "removed-twice";
   let receipt: { commandId: string; id: string } | undefined;
   // Landed on the engine and not listed yet (`briefon=unlisted`): read, then listed on a refresh.
   let unlisted: Routine[] = [];
@@ -429,10 +431,10 @@ export function briefCommands(turnOn: string | null = null) {
     // later; the list is the state's already.
     if (command.type === "readBotRoutines" && get().connection.briefs === true)
       return later(null).then(() => ({
-        routines: [...get().routines.routines, ...unlisted].filter(
+        routines: [...get().routines.routines, ...(omit ? [] : unlisted)].filter(
           (each) => each.botId === command.botId,
         ),
-        omitted: 0,
+        omitted: omit ? unlisted.length : 0,
       }));
     const publish = () => {
       const now = get();
@@ -537,27 +539,36 @@ export function briefCommands(turnOn: string | null = null) {
         return later({ status: "unknown", error: "The engine didn't answer in time." });
       }
       const routine = madeAs(`routine-brief-${++made}`);
-      if (turnOn === "unknown" || turnOn === "unlisted") {
-        // No answer comes; the routine lands a second later all the same, listed at once or only
-        // on the next refresh.
-        setTimeout(() => {
-          if (command.commandId) receipt = { commandId: command.commandId, id: routine.id };
-          if (turnOn === "unlisted") unlisted = [...unlisted, routine];
-          else put([...get().routines.routines, routine]);
-        }, 1_000);
-        return later({ status: "unknown", error: "The engine didn't answer in time." });
-      }
-      if (turnOn === "changed") {
+      const edited = () => {
         const schedule = { ...routine.schedule, expr: "30 7 * * *" };
-        const laterEdit = {
-          ...routine,
-          change: "later",
-          schedule,
-          nextRunAt: nextAt(schedule, Date.now()),
-        };
+        return { ...routine, change: "later", schedule, nextRunAt: nextAt(schedule, Date.now()) };
+      };
+      if (turnOn === "changed") {
+        const laterEdit = edited();
         return later({ status: "saved", routine: laterEdit, change: routine.change }, () =>
           put([...get().routines.routines, laterEdit]),
         );
+      }
+      if (turnOn === "removed-twice" && attempts > 1) return later({ status: "deleted" });
+      if (
+        turnOn === "unknown" ||
+        turnOn === "unlisted" ||
+        omit ||
+        (removed && attempts === 1) ||
+        turnOn === "edited" ||
+        turnOn === "edited-before-read"
+      ) {
+        // The receipt survives a removal. A routine omitted from the list is still
+        // available when the same create reads back its own result.
+        const land = () => {
+          if (command.commandId) receipt = { commandId: command.commandId, id: routine.id };
+          if (removed) return;
+          if (turnOn === "unknown") put([...get().routines.routines, routine]);
+          else unlisted.push(turnOn === "unlisted" || turnOn === "omitted" ? routine : edited());
+        };
+        if (turnOn === "edited-before-read") land();
+        else setTimeout(land, 1_000);
+        return later({ status: "unknown", error: "The engine didn't answer in time." });
       }
       return later({ status: "saved", routine, change: routine.change }, () =>
         put([...get().routines.routines, routine]),

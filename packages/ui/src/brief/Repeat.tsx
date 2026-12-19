@@ -778,9 +778,10 @@ function RepeatHere({
     choice: Choice,
     readOnly = false,
   ) => {
-    if (made?.purpose !== "brief" || made.change !== made.id) {
+    if (made?.purpose !== "brief") return void (await env.invoke({ type: "refreshRoutines" }));
+    if (made.change !== made.id) {
       await env.invoke({ type: "refreshRoutines" });
-      return;
+      return turnedOn(made, null);
     }
     const edit = changesFrom(made, choice, Date.now());
     const same = Object.keys(edit).length === 0;
@@ -825,27 +826,33 @@ function RepeatHere({
         } catch (error) {
           return say(`Couldn't turn it on: ${errorText(error)}`);
         }
-        if (asked)
-          return await settle(
-            asked,
-            before.find((each) => each.id === id),
-            choice,
-          );
-        if (goesThere(before, input)) return void (await env.invoke({ type: "refreshRoutines" }));
+        if (asked) {
+          const made = before.find((each) => each.id === id);
+          if (made) return await settle(asked, made, choice);
+        } else if (goesThere(before, input))
+          return void (await env.invoke({ type: "refreshRoutines" }));
       }
 
-      // A press can repeat a create whose answer was lost. Only the original id
-      // lets the engine answer from its receipt if the first request did arrive.
-      const attempt = asked ?? { commandId: randomId(), stamp: stamp() };
-      let result: RoutineWrite;
-      try {
-        result = await env.invoke({ type: "createBriefRoutine", input, ...attempt });
-      } catch (error) {
-        result = { status: "unknown", error: errorText(error) };
+      // A routine missing from the list may still exist. Only a replay under
+      // the original id can tell us it was deleted and we can start over once.
+      const fresh = () => ({ commandId: randomId(), stamp: stamp() });
+      const create = async (attempt: Doubt): Promise<RoutineWrite> => {
+        try {
+          return await env.invoke({ type: "createBriefRoutine", input, ...attempt });
+        } catch (error) {
+          return { status: "unknown", error: errorText(error) };
+        }
+      };
+      let attempt = asked ?? fresh();
+      let result = await create(attempt);
+      if (asked && result.status === "deleted") {
+        doubt.current = null;
+        attempt = fresh();
+        result = await create(attempt);
       }
       if (result.status === "saved") {
-        if (asked && env.connection.routineGuards)
-          return await settle(asked, result.routine, choice);
+        if (attempt.commandId === asked?.commandId && env.connection.routineGuards)
+          return await settle(attempt, result.routine, choice);
         return turnedOn(result.routine, result.change);
       }
       if (result.status === "refused") doubt.current = null;
