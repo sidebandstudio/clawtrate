@@ -13,9 +13,12 @@ import type { AfterPackContext, Configuration } from "electron-builder";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
 import { buildHaptics } from "./haptics.ts";
+import { HAPTICS_FILE } from "../src/main/haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
+import { APP_ENTITLEMENTS, electronBuilderSign, signAdHoc, signDeveloperId } from "./mac-sign.ts";
 import { packageOutput } from "./output.ts";
 import { macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
+import { buildSpeech, SPEECH_FILE, USAGE_STRINGS } from "./speech.ts";
 
 export { APP_ID, macSigningRequested, PRODUCT_NAME, type Env };
 
@@ -47,9 +50,11 @@ export function afterPack(env: Env) {
   return async (context: AfterPackContext): Promise<void> => {
     const platform = context.electronPlatformName;
     await context.packager.addElectronFuses(context, fuses(platform));
-    // Built before the app is signed, so its signature covers the module too.
-    if (platform === "darwin")
+    // Built before the app is signed, so its signature covers the module and the helper too.
+    if (platform === "darwin") {
       buildHaptics(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
+      buildSpeech(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
+    }
     if (platform === "darwin" && COMPUTER_USE)
       stageComputer(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
     if (platform === "darwin" && macSigningRequested(env)) {
@@ -76,12 +81,13 @@ export function afterPack(env: Env) {
         join(helpers, "ClawtrateUpdateInspection"),
       ]);
     }
-    if (platform === "darwin" && !macSigningRequested(env)) {
-      const app = join(context.appOutDir, `${PRODUCT_NAME}.app`);
-      // "-" is the ad-hoc identity: no certificate and no keychain are involved.
-      execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], { stdio: "inherit" });
-      execFileSync("codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" });
-    }
+    if (platform === "darwin" && !macSigningRequested(env))
+      // Every file put in Helpers above; an unsigned build has no update inspection helper.
+      signAdHoc(join(context.appOutDir, `${PRODUCT_NAME}.app`), [
+        HAPTICS_FILE,
+        SPEECH_FILE,
+        ...(COMPUTER_USE ? ["ClawtrateConsole", "cua-driver"] : []),
+      ]);
   };
 }
 
@@ -138,9 +144,16 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
       // null skips electron-builder's signing and its keychain lookup; the
       // afterPack hook signs ad hoc instead. Unset, it signs with CSC_LINK or
       // CSC_NAME, and notarizes only when a complete set of APPLE_* variables
-      // is present (packaging/signing.ts).
-      ...(signMac ? {} : { identity: null }),
+      // is present (packaging/signing.ts). Its signing gives the speech helper
+      // its own entitlements (mac-sign.ts).
+      ...(signMac
+        ? { sign: (options) => signDeveloperId(options, electronBuilderSign()) }
+        : { identity: null }),
       hardenedRuntime: true,
+      // The app's alone: nested code keeps electron-builder's default entitlements.
+      entitlements: APP_ENTITLEMENTS,
+      // What macOS shows when the speech helper asks for the microphone and speech recognition.
+      extendInfo: { ...USAGE_STRINGS },
       notarize: signMac && notarizeWith(env) !== null,
     },
     dmg: { writeUpdateInfo: false },

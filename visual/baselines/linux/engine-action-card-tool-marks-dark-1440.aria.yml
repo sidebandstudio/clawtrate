@@ -84,7 +84,6 @@
         - img "Clawtrate"
         - text: Stopped reading a task
       - paragraph:
-        - text: turn-1
         - button "Copy run id"
     - group "You":
       - paragraph: Try the last task again.
