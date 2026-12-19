@@ -235,11 +235,14 @@ const APP_DOCUMENT = documentUrl(APP_PAGE);
  * null once that frame committed anything else. A navigation within a document commits nothing,
  * so a page that changes its own address does not become the app's page.
  */
-let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
+let committedPage: {
+  contents: WebContents;
+  frame: WebFrameMain;
+  /** The focused picture takes function keys while the person controls another computer. */
+  computerKeys: boolean;
+} | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
-// The focused picture already handles function keys while the person controls another computer.
-const computerKeys = new WeakSet<WebContents>();
 /** A patch is relative to the snapshot this document received at startup or its last patch. */
 const lastSentState = new WeakMap<WebContents, ClawtrateState>();
 
@@ -249,7 +252,7 @@ function trackPage(contents: WebContents): void {
     pageCommits += 1;
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
-      committedPage = { contents, frame: contents.mainFrame };
+      committedPage = { contents, frame: contents.mainFrame, computerKeys: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
 }
@@ -440,10 +443,7 @@ function followMenuKeys(win: BrowserWindow): void {
   contents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) cancel();
   });
-  contents.on("did-navigate", () => {
-    cancel();
-    computerKeys.delete(contents);
-  });
+  contents.on("did-navigate", cancel);
   win.on("blur", cancel);
   win.on("closed", cancel);
   contents.on("before-input-event", (event, input) => {
@@ -456,7 +456,8 @@ function followMenuKeys(win: BrowserWindow): void {
       return;
     }
     if (!keys.press(input)) return;
-    if (input.key === "F10" && computerKeys.has(contents)) return;
+    if (input.key === "F10" && committedPage?.contents === contents && committedPage.computerKeys)
+      return;
     event.preventDefault();
     cancel();
     const menu = Menu.getApplicationMenu();
@@ -1071,9 +1072,8 @@ async function main(): Promise<void> {
   });
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
-    if (process.platform !== "win32" || !fromAppPage(event)) return;
-    if (focused === true) computerKeys.add(event.sender);
-    else computerKeys.delete(event.sender);
+    if (process.platform !== "win32" || !fromAppPage(event) || !committedPage) return;
+    committedPage.computerKeys = focused === true;
   });
   // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
   ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {

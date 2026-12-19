@@ -6,11 +6,7 @@
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
-import type {
-  BrowserWindowConstructorOptions,
-  MenuItemConstructorOptions,
-  Rectangle,
-} from "electron";
+import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,11 +14,13 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
+import type { windowFrame } from "../src/main/window-frame.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 import { enginePackageText } from "./fixtures/engine-stand-in.ts";
 import type * as LowPower from "../src/main/low-power.ts";
 
 type Listener = (...args: unknown[]) => unknown;
+type WindowOptions = NonNullable<ReturnType<typeof windowFrame>>;
 /** A frame as the main process sees it: the page it shows, and whether it left the window. */
 type FakeFrame = { url: string; detached: boolean };
 type FakeContents = {
@@ -61,7 +59,7 @@ const recorded = vi.hoisted(() => ({
   popup: vi.fn(),
   showMenuBar: vi.fn(),
   caption: vi.fn(),
-  overlay: undefined as BrowserWindowConstructorOptions["titleBarOverlay"],
+  overlay: undefined as WindowOptions["titleBarOverlay"],
   highContrast: false,
   themeChange: null as (() => void) | null,
   ready: Promise.resolve(),
@@ -131,13 +129,7 @@ vi.mock("electron", () => {
     };
     setMenuBarVisibility = recorded.showMenuBar;
     setTitleBarOverlay = recorded.caption;
-    constructor({
-      x,
-      y,
-      width,
-      height,
-      titleBarOverlay,
-    }: Rectangle & BrowserWindowConstructorOptions) {
+    constructor({ x, y, width, height, titleBarOverlay }: Rectangle & WindowOptions) {
       recorded.overlay = titleBarOverlay;
       this.bounds = { x, y, width, height };
       calls.push("window");
