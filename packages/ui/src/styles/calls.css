@@ -362,10 +362,26 @@ button.call-row-pill:hover {
 }
 
 /* The strip: floating at the top of the chat, over the messages, with who hears under it. */
-/* Under the title pill, in the band the messages fade out under. */
+.call-top,
+.transcript-wrap:has(> .call-top) > .transcript {
+  --call-top: calc((var(--header-height) + var(--title-pill-height)) / 2 + 8px);
+}
+
+/* Leave the same space below the microphone line as above the strip. The mask and
+   scroll padding both follow this edge. */
+.transcript-wrap:has(> .call-top) > .transcript {
+  --under-pill: calc(var(--call-top) + var(--call-height) + 8px);
+}
+
+/* Scroll padding alone cannot bring the first message below the strip at scrollTop zero.
+   Give it room there too, and keep Find and the reading line at the same clear edge. */
+.transcript-wrap:has(> .call-top) > .transcript > .transcript-inner {
+  padding-top: var(--clear);
+}
+
 .call-top {
   position: absolute;
-  top: calc((var(--header-height) + var(--title-pill-height)) / 2 + 8px);
+  top: var(--call-top);
   left: 50%;
   z-index: 6;
   display: flex;
@@ -716,10 +732,4 @@ button.call-row-pill:hover {
   .call-face {
     transition: none;
   }
-}
-
-/* While the strip is up, the messages fade out under it as they do under the title pill, so no
-   words read beside or behind it; a message brought into view lands below it. */
-.transcript-wrap:has(> .call-top) > .transcript {
-  --under-pill: calc((var(--header-height) + var(--title-pill-height)) / 2 + 92px);
 }
