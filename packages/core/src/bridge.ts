@@ -1121,6 +1121,18 @@ export type BridgeCommand =
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
+   * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
+   * was and as whoever saved it. `text` is the item's text, or its start, as its row has it.
+   * Refused once the item is back, or its entry is gone from the archive.
+   */
+  | {
+      type: "undoForgottenMemory";
+      botId: string;
+      turnId: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /**
    * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
    * rename path with its record and Undo, and a label (empty takes it away). `seen` is what the
    * field started from: nothing is sent once the gateway holds another.
@@ -1661,6 +1673,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   allowBotModel: void;
   undoModelAllowed: void;
   undoBotName: void;
+  undoForgottenMemory: void;
   undoLearnedSkill: void;
   dismissBotName: void;
   renameBot: void;
@@ -3419,6 +3432,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoModelAllowed",
         botId: botId(command.botId),
         id: id(command.id, "addition"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoForgottenMemory":
+      return {
+        type: "undoForgottenMemory",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoLearnedSkill":
@@ -5282,6 +5303,7 @@ class ViewerSession implements BridgeSession {
       case "listMemoryItems":
       case "readTurnContext":
       case "changeMemoryItem":
+      case "undoForgottenMemory":
       case "addMemoryItem":
       case "undoLearnedSkill":
         // Only the engine keeps these.

@@ -262,6 +262,14 @@ export const ENGINE_TO_APPROVE = "rm -rf build";
 export const ENGINE_MAKER = "Makes new bots when asked.";
 export const ENGINE_MAIN_ONLY = "I can make a new bot only from my main chat.";
 
+/**
+ * The job of a bot whose turn forgets `ENGINE_FORGOTTEN` from its own memory with the engine's
+ * `forget`, which moves it to the bot's archive, then says `ENGINE_LET_GO`.
+ */
+export const ENGINE_FORGETTER = "Lets go of what is no longer true.";
+export const ENGINE_FORGOTTEN = "Likes oat milk in coffee.";
+export const ENGINE_LET_GO = "I've let that go.";
+
 /** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
 export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
 export const ENGINE_WEEK = "Which plan should the garden follow this week?";
@@ -324,6 +332,20 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
 
+  [
+    ENGINE_FORGETTER,
+    [
+      [
+        {
+          type: "tool",
+          id: "forget",
+          tool: "forget",
+          input: { scope: "bot", item: ENGINE_FORGOTTEN },
+        },
+        say(ENGINE_LET_GO),
+      ],
+    ],
+  ],
   [
     ENGINE_MAKER,
     [
@@ -1307,6 +1329,14 @@ export function engineFile(
   return asOwner(url, credential, (client) =>
     client.call("bot.file.write", { botId, name, text, hash: null }),
   );
+}
+
+/** The text of each item of the bot's memory, as the engine lists it. */
+export function engineMemory(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    const { items } = (await client.read("bot.memory", { botId })) as { items: { text: string }[] };
+    return items.map((item) => item.text);
+  });
 }
 
 /** Sends the task a message as its owner, as Enter (`auto`) or Queue after this turn (`queue`) sends it. */

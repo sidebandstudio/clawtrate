@@ -64,8 +64,9 @@ export const rememberTool = defineTool({
 export const forgetTool = defineTool({
   name: "forget",
   description:
-    "Removes one remembered thing from a scope, named by its text as you were given it. Scope " +
-    "bot looks in MEMORY.md, then USER.md. Returns the text removed, or why nothing was.",
+    "Moves one remembered thing from a scope to its archive, named by its text as you were given " +
+    "it. The person can put it back; nothing in the archive is given to you. Scope bot looks in " +
+    "MEMORY.md, then USER.md. Returns the text archived, or why nothing was.",
   input: {
     scope: SCOPE,
     item: z
