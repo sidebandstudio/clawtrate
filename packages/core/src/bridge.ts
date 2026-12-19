@@ -2349,9 +2349,23 @@ function importHome(value: unknown): string {
 /** A folder the person chose as a home, as an absolute path; the engine checks the rest. */
 function importPath(value: unknown): { path?: string } {
   if (value === undefined) return {};
-  const path = shortText(value, 4096, "folder");
-  if (!path.startsWith("/")) throw new Error("invalid folder");
-  return { path };
+  const path = shortText(value, MAX_FILE_PATH_CHARS, "folder");
+  // Two leading separators in any mix can name a Windows share or device.
+  if (/^\/(?![\\/])/.test(path)) return { path };
+  if (!/^[A-Za-z]:[\\/]/.test(path)) throw new Error("invalid folder");
+
+  // The engine requires a resolved path. Only convert separators on drive paths.
+  const native = path.replaceAll("/", "\\");
+  if (native.length === 3) return { path: native };
+  const drivePath = native.replace(/\\$/, "");
+  const deviceName =
+    /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9\u00b9\u00b2\u00b3]) *(?:\.|$)/i;
+  const invalidChar = /[<>:"|?*\p{Cc}\p{Cs}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
+  for (const name of drivePath.slice(3).split("\\")) {
+    if (!name || /[. ]$/.test(name) || deviceName.test(name) || invalidChar.test(name))
+      throw new Error("invalid folder");
+  }
+  return { path: drivePath };
 }
 
 /** The most bots one import may name, as the engine takes them. */
