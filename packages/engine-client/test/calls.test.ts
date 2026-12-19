@@ -2,9 +2,10 @@
 // each of the five commands sends the engine's own command and nothing else, and what it did comes
 // back into the task's state, also for a second viewer and after the connection comes back. An
 // engine whose welcome doesn't say it keeps calls is sent nothing of one. No speech is heard or made.
-import { callSubjectFloor } from "@clawtrate/engine/wire";
+import type { Socket } from "node:net";
+import { callSubjectFloor, callSettleIdOf, isCallStartId } from "@clawtrate/engine/wire";
 import type { ClawtrateState } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
@@ -13,13 +14,13 @@ const REPLY = "Two meetings today, at ten and at three.";
 /** A bot's open task "Plan", on an engine whose agent says `REPLY` to each turn. */
 async function setUp(options: Parameters<typeof peer>[1] = {}) {
   const say = [{ type: "say" as const, pieces: [REPLY] }];
-  const { address } = await engine([say, say, say, say]);
+  const { address, clock } = await engine([say, say, say, say]);
   const me = await peer(address, options);
   const botId = await bot(me);
   const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
   await me.apply({ type: "openSession", key });
   await until(me.client, (state) => state.transcripts[key]?.status === "ready");
-  return { me, key, address };
+  return { me, key, address, clock };
 }
 
 const transcript = (state: ClawtrateState, key: string) => state.transcripts[key];
@@ -180,29 +181,79 @@ describe("#3340: an engine whose welcome doesn't say it keeps calls", () => {
   });
 });
 
-it("#3535: losing a start answer and its viewer ends only the accepted call on reconnect", async () => {
-  const { me, key, address } = await setUp({ reconnect: false });
-  const watch = await peer(address);
-  await watch.apply({ type: "openSession", key });
-  me.hold.when = (frame) => frame.t === "result";
-  const starting = me.apply({ type: "startCall", key });
-  const live = await until(watch.client, (state) => state.transcripts[key]?.calls?.[0]);
-  expect(live.ended).toBeNull();
-  me.client.suspend();
-  await expect(starting).rejects.toThrow();
-  me.session.dispose();
-  expect(commands(me).filter((c) => c.kind === "call.end")).toHaveLength(0);
-  me.hold.when = null;
-  await me.client.connect({ url: address });
-  await until(
-    me.client,
-    (state) => state.connection.status === "connected" && !state.transcripts[key],
-  );
-  await expect.poll(() => callOf(watch.client.state, key, live.id)?.ended).toBe("hung-up");
-  expect(commands(me).filter((c) => c.kind === "call.end")).toEqual([
-    { kind: "call.end", payload: { callId: live.id } },
-  ]);
-});
+for (const { route, initial, dispose, events, saw } of [
+  { route: "short event catch-up", events: true, dispose: true },
+  { route: "first snapshot with the viewer kept", initial: true, dispose: false },
+  { route: "first snapshot with the viewer gone", initial: true, dispose: true },
+  { route: "long catch-up after seeing the start", saw: true, dispose: true },
+  { route: "long catch-up without seeing the start", dispose: true },
+]) {
+  it(`#3535: a lost start answer releases exactly its call after a ${route}`, async () => {
+    const frames: string[] = [];
+    const { me, key, address } = await setUp({
+      reconnect: false,
+      reshape(frame) {
+        if (frame.t === "task.snapshot" || frame.t === "task.events") frames.push(frame.t);
+      },
+    });
+    const watch = await peer(address);
+    await watch.apply({ type: "openSession", key });
+    await until(watch.client, (state) => transcript(state, key)?.status === "ready");
+    me.hold.when = ({ t }) =>
+      t === "result" ||
+      (!saw && t === "task.events") ||
+      (initial === true && t === "task.snapshot");
+    if (initial) {
+      await me.apply({ type: "closeSession", key });
+      await me.apply({ type: "openSession", key });
+      expect(transcript(me.client.state, key)?.status).toBe("loading");
+    }
+    const starting = me.apply({ type: "startCall", key });
+    const live = await until(watch.client, (state) => transcript(state, key)?.calls?.[0]);
+    expect(live.ended).toBeNull();
+    if (saw) await until(me.client, (state) => callOf(state, key, live.id));
+    me.client.suspend();
+    await expect(starting).rejects.toThrow();
+    if (dispose) me.session.dispose();
+    expect(commands(me).some((c) => c.kind === "call.end")).toBe(false);
+    // Beyond the engine's 128-event catch-up limit, even a loaded task gets a snapshot.
+    if (!initial && !events) {
+      for (let i = 0; i < 129; i++)
+        await watch.client.command("task.rename", { taskId: key, title: `Plan ${i}` });
+    }
+    me.hold.when = null;
+    frames.length = 0;
+    await me.client.connect({ url: address });
+    await until(
+      me.client,
+      (state) =>
+        state.connection.status === "connected" &&
+        (dispose ? !transcript(state, key) : transcript(state, key)?.status === "ready"),
+    );
+    expect(frames[0]).toBe(events ? "task.events" : "task.snapshot");
+    await expect.poll(() => callOf(watch.client.state, key, live.id)?.ended).toBe("hung-up");
+    expect(commands(me).filter((c) => c.kind === "call.end")).toEqual([
+      { kind: "call.end", payload: { callId: live.id } },
+    ]);
+    const sent = me.sockets.flatMap((socket) => socket.sent);
+    const starts = sent.filter((frame) => frame.kind === "call.start");
+    expect(starts).toHaveLength(1);
+    expect(
+      sent.filter((frame) => frame.kind === "call.settle").map((frame) => frame.payload),
+    ).toEqual(events ? [] : [{ commandId: starts[0]!.id }]);
+    const taskId = initial
+      ? (
+          await watch.client.command("task.create", {
+            botId: watch.client.state.bots[0]!.id,
+            title: "Tomorrow",
+          })
+        ).made[0]!
+      : key;
+    expect(
+      (await watch.client.command("call.start", { taskId, speech: "local" })).made,
+    ).toHaveLength(1);
+  }, 15_000);
+}
 
 it("#3535: disposing a viewer with a refused start cannot end the other viewer's call", async () => {
   const { me, key, address } = await setUp();
@@ -247,19 +298,127 @@ it("#3535: a closed task releases its delayed start without granting the page ac
   expect(commands(me).filter((c) => c.kind === "call.end")).toHaveLength(1);
 });
 
-it("#3535: a start lost before reaching the engine is never made on reconnect", async () => {
+it("#3535: a start which never arrives releases its follow, listener and viewer once settled", async () => {
+  let block = true;
   const { me, key, address } = await setUp({
     reconnect: false,
-    withhold: (frame) => frame.kind === "call.start",
+    withhold: (frame) => block && frame.kind === "call.start",
+  });
+  const subscribe = me.client.store.subscribe;
+  const stopped = vi.fn();
+  vi.spyOn(me.client.store, "subscribe").mockImplementationOnce((listener) => {
+    const stop = subscribe(listener);
+    return () => {
+      stop();
+      stopped();
+    };
   });
   const start = me.apply({ type: "startCall", key });
   await expect.poll(() => commands(me).at(-1)?.kind).toBe("call.start");
   me.client.suspend();
   await expect(start).rejects.toThrow();
+  await me.apply({ type: "closeSession", key });
+  expect(stopped).not.toHaveBeenCalled();
+  block = false;
   await me.client.connect({ url: address });
   await until(
     me.client,
-    (state) => state.connection.status === "connected" && !state.transcripts[key]?.behind,
+    (state) => state.connection.status === "connected" && !transcript(state, key),
   );
-  expect(me.sockets.at(-1)!.sent.filter((frame) => frame.t === "command")).toEqual([]);
+  expect(stopped).toHaveBeenCalledOnce();
+  expect(
+    me.sockets
+      .at(-1)!
+      .sent.filter((frame) => frame.t === "command")
+      .map((frame) => frame.kind),
+  ).toEqual(["call.settle"]);
+  await me.apply({ type: "openSession", key });
+  expect(await me.apply({ type: "startCall", key })).toHaveProperty("callId");
 });
+
+it("#3535: losing a settle answer retries just that settle before releasing the accepted call", async () => {
+  const { me, key, address } = await setUp({ reconnect: false });
+  const watch = await peer(address);
+  await watch.apply({ type: "openSession", key });
+  await me.apply({ type: "closeSession", key });
+  me.hold.when = ({ t }) => t === "task.snapshot" || t === "task.events" || t === "result";
+  await me.apply({ type: "openSession", key });
+  const start = me.apply({ type: "startCall", key });
+  const live = await until(watch.client, (state) => transcript(state, key)?.calls?.[0]);
+  me.client.suspend();
+  await expect(start).rejects.toThrow();
+  me.session.dispose();
+  const held = Promise.withResolvers<void>();
+  me.hold.when = ({ t }) => t === "result";
+  me.hold.onHeld = held.resolve;
+  await me.client.connect({ url: address });
+  await held.promise;
+  expect(me.client.state.transcripts[key]).toBeDefined();
+  me.client.suspend();
+  me.hold.when = null;
+  await me.client.connect({ url: address });
+  await until(
+    me.client,
+    (state) => state.connection.status === "connected" && !transcript(state, key),
+  );
+  await until(watch.client, (state) => callOf(state, key, live.id)?.ended === "hung-up");
+  const sent = me.sockets.flatMap((socket) => socket.sent);
+  const starts = sent.filter((frame) => frame.kind === "call.start");
+  expect(starts).toHaveLength(1);
+  const commandId = String(starts[0]!.id);
+  expect(isCallStartId(commandId)).toBe(true);
+  const settle = { id: callSettleIdOf(commandId), payload: { commandId } };
+  expect(sent.filter((frame) => frame.kind === "call.settle")).toMatchObject([settle, settle]);
+  expect(sent.filter((frame) => frame.kind === "call.end")).toHaveLength(1);
+});
+
+for (const drop of ["suspend", "silence"]) {
+  for (const dispose of [false, true]) {
+    it(`#3535: a buffered start cannot land after ${drop} with the viewer ${dispose ? "gone" : "open"}`, async () => {
+      const { me, key, address, clock } = await setUp({ reconnect: true, liveness: true });
+      const other = (
+        await me.client.command("task.create", {
+          botId: me.client.state.bots[0]!.id,
+          title: "Tomorrow",
+        })
+      ).made[0]!;
+      // Hold the original TCP writes, including the close behind the start, until the
+      // replacement connection has caught up. The app never sends the start twice.
+      const first = me.sockets[0]!;
+      const tcp = (first.socket as unknown as { _socket: Socket })._socket;
+      tcp.cork();
+      try {
+        const pending = me.apply({ type: "startCall", key });
+        await expect.poll(() => first.sent.at(-1)?.kind).toBe("call.start");
+        const commandId = first.sent.at(-1)!.id;
+        if (drop === "suspend") me.client.suspend();
+        else for (let ms = 0; ms < 45_000; ms += 1000) me.clock.advance(1000);
+        await expect(pending).rejects.toThrow();
+        if (dispose) me.session.dispose();
+        if (drop === "suspend") await me.client.connect({ url: address });
+        else me.clock.advance(RETRY_FIRST_MS);
+        await until(
+          me.client,
+          (state) =>
+            state.connection.status === "connected" &&
+            (dispose
+              ? !transcript(state, key)
+              : transcript(state, key)?.status === "ready" && !transcript(state, key)?.behind),
+        );
+        // A round trip behind the catch-up reaches the engine before the old socket drains.
+        await me.client.read("checkins.list", {});
+        tcp.uncork();
+        await first.closed;
+        clock.advance(31_000);
+        const next = await me.client.command("call.start", { taskId: other, speech: "local" });
+        expect(next.made).toHaveLength(1);
+        expect(commands(me).filter((c) => c.kind === "call.settle")).toEqual([
+          { kind: "call.settle", payload: { commandId } },
+        ]);
+        expect(commands(me).some((c) => c.kind === "call.end")).toBe(false);
+      } finally {
+        tcp.uncork();
+      }
+    });
+  }
+}

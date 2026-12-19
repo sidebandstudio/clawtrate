@@ -1,11 +1,11 @@
 // Calls with a task's bot, each as the engine's own command. Only an engine whose welcome says it
 // keeps calls (`ConnectionState.calls`) is sent one: on any other, each is refused with
 // `NotAvailable` before anything goes, as the engine would refuse a kind it doesn't know.
-import { randomId } from "@clawtrate/core";
-import type { Payload } from "@clawtrate/engine/wire";
+import { callSettleIdOf, type Payload } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
-import { ALREADY_WAITING } from "../requests.ts";
+import { randomHex } from "../start-recovery.ts";
+import { ALREADY_WAITING, EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 
 /** The client, once its engine has said it keeps calls. */
@@ -16,15 +16,16 @@ function calling(client: EngineClient): EngineClient {
 
 /**
  * The viewer that asked for this start may be gone before its answer reaches the screen.
- * Keep its task followed until the answer, or the event naming that exact command, identifies
- * the call. A call found just by task or device might belong to another window.
+ * Keep following until the answer, event or receipt identifies the exact command's call.
+ * A call found just by task or device might belong to another window.
  */
 async function start(viewer: Viewer, key: string, payload: Payload) {
   const { client } = viewer;
   const engine = client.state.connection.gatewayId;
-  const commandId = randomId();
+  const commandId = `call-start:${randomHex()}`;
   let id: string | undefined;
   let lost = false;
+  let settling = false;
   let leaving = false;
   let ending = false;
   let following = true;
@@ -56,6 +57,29 @@ async function start(viewer: Viewer, key: string, payload: Payload) {
       throw error;
     }
   };
+  // A snapshot has no command ids. A missing start could still arrive on the old socket.
+  // Retry only its settle, with the same id, after each connection that lost the answer.
+  const settle = async () => {
+    if (settling || !client.sendsNow()) return;
+    settling = true;
+    try {
+      const { made } = await client.commandOnce(
+        "call.settle",
+        { commandId },
+        callSettleIdOf(commandId),
+      );
+      if (viewer.call !== owned || client.state.connection.gatewayId !== engine) return forget();
+      if (!made.length) return forget();
+      id = made[0];
+    } catch (error) {
+      // Older engines refuse the command. Never infer ownership from a live call.
+      if (error instanceof NotAvailable || error instanceof EngineRefusal) return forget();
+      settling = false;
+      if (error instanceof OutcomeUnknownError) check();
+      return;
+    }
+    check();
+  };
   const check = () => {
     if (viewer.call !== owned) return;
     const { status, gatewayId, calls } = client.state.connection;
@@ -67,7 +91,7 @@ async function start(viewer: Viewer, key: string, payload: Payload) {
     const record = client.record(key);
     if (!id) {
       if (!lost || client.state.transcripts[key]?.behind) return;
-      if (record?.lastCallStart?.commandId !== commandId) return forget();
+      if (record?.lastCallStart?.commandId !== commandId) return void settle();
       id = record.lastCallStart.callId;
     }
     if (record?.calls?.some((call) => call.id === id && call.ended !== null)) return forget();
