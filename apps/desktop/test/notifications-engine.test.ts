@@ -39,12 +39,18 @@ async function engineAt(home: string, turns: (readonly ScriptStep[])[], clock = 
 }
 
 /** The desktop's runtime on an engine that listens in a process of its own, as the app runs it. */
-async function runtimeOn(engine: { port: number; engineId: string }) {
+async function runtimeOn(engine: { port: number; engineId: string }, bundledEngine = false) {
   const runtime = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate",
     version: "0.2.0",
-    engine: { port: engine.port, ownerSecret: SECRET, engineId: engine.engineId, dropped() {} },
+    engine: {
+      port: engine.port,
+      ownerSecret: SECRET,
+      engineId: engine.engineId,
+      ...(bundledEngine && { bundledEngine: true }),
+      dropped() {},
+    },
   });
   onTestFinished(() => runtime.stop());
   return runtime;
@@ -93,7 +99,7 @@ async function startTask(runtime: EngineHostRuntime) {
 }
 
 /** The app's notifications following `runtime`'s client, each shown one kept here. */
-async function notificationsOn(runtime: EngineHostRuntime) {
+async function notificationsOn(runtime: EngineHostRuntime, platform = "darwin") {
   const shown: { body: string; chosen(): void }[] = [];
   const timers: { run: () => void; ms: number; cleared: boolean }[] = [];
   const notifications = startNotifications({
@@ -104,7 +110,7 @@ async function notificationsOn(runtime: EngineHostRuntime) {
       },
     },
     file: { read: async () => null, write: async () => {} },
-    platform: "darwin",
+    platform,
     focused: () => false,
     current: () => runtime.client.state,
     now: () => NOON,
@@ -228,6 +234,33 @@ describe("system notifications on the engine", () => {
     );
     app.settle();
     expect(app.shown).toEqual([]);
+  });
+
+  it("#312: a Windows click while the bundled engine is away opens its question once after reattaching", async () => {
+    const engine = await engineAt(join(tempDir("notify-engine-"), "home"), [
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which notes?" }],
+    ]);
+    const runtime = await runtimeOn(engine, true);
+    const app = await notificationsOn(runtime, "win32");
+    const { key, botId } = await startTask(runtime);
+    await until(runtime, (state) => rowOf(state, key)?.waitingFor === "question");
+    app.settle();
+    expect(app.shown).toHaveLength(1);
+    runtime.detach();
+    app.shown[0]!.chosen();
+    const choice = app.notifications.take();
+    expect(choice).toBeInstanceOf(Promise);
+    await runtime.reattach({ port: engine.port, ownerSecret: SECRET, engineId: engine.engineId });
+    expect(await choice).toEqual({
+      gatewayId: engine.engineId,
+      taskKey: key,
+      sessionId: key,
+      botId,
+      card: "question",
+    });
+    expect(app.notifications.take()).toBeNull();
+    app.settle();
+    expect(app.shown).toHaveLength(1);
   });
 
   it("opening on a task that was already waiting notifies nothing", async () => {
