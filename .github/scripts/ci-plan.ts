@@ -124,6 +124,7 @@ export const MACOS_PATHS = [
   "apps/desktop/packaging/**",
   "apps/desktop/resources/**",
   "apps/desktop/test/update/**",
+  "apps/desktop/test/computer-link.test.ts",
   "apps/desktop/test/mac/**",
   "apps/mobile/config/briefs/Brief.swift",
   "apps/mobile/test/brief-open.test.ts",

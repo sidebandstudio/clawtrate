@@ -12,29 +12,7 @@
 #import <sys/un.h>
 #import <unistd.h>
 
-static NSString *pathOf(pid_t pid) {
-    char path[PROC_PIDPATHINFO_MAXSIZE];
-    if (pid <= 1 || proc_pidpath(pid, path, sizeof(path)) <= 0) return nil;
-    return [NSString stringWithUTF8String:path].stringByResolvingSymlinksInPath;
-}
-
-static SecRequirementRef requirement(NSString *identifier) {
-    NSString *text = [NSString stringWithFormat:@"%@ and identifier \"%@\"", @TEAM_REQUIREMENT, identifier];
-    SecRequirementRef result = NULL;
-    if (SecRequirementCreateWithString((__bridge CFStringRef)text, 0, &result)) return NULL;
-    return result;
-}
-
-static BOOL signedGuest(NSDictionary *attributes, NSString *identifier) {
-    SecCodeRef guest = NULL;
-    SecRequirementRef rule = requirement(identifier);
-    if (!rule) return NO;
-    BOOL ok = !SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, 0, &guest)
-        && !SecCodeCheckValidity(guest, 0, rule);
-    if (guest) CFRelease(guest);
-    CFRelease(rule);
-    return ok;
-}
+#import "link-trust.h"
 
 BOOL signedDriver(NSURL *url) {
     SecStaticCodeRef code = NULL;
@@ -45,30 +23,6 @@ BOOL signedDriver(NSURL *url) {
     if (code) CFRelease(code);
     CFRelease(rule);
     return ok;
-}
-
-// Check only the signed parent's executable, entry point and subcommand. A Node interpreter
-// started with a different script or flags is not an engine.
-static BOOL serving(pid_t pid, NSString *script) {
-    int mib[] = {CTL_KERN, KERN_PROCARGS2, pid};
-    size_t size = ARG_MAX;
-    NSMutableData *storage = [NSMutableData dataWithLength:size];
-    char *start = storage.mutableBytes;
-    if (sysctl(mib, 3, start, &size, NULL, 0) || size <= sizeof(int) || *(int *)start < 3) return NO;
-    char *end = start + size;
-    char *p = start + sizeof(int);
-    p += strnlen(p, end - p); // kernel executable path
-    while (p < end && !*p) p++;
-    for (int i = 0; i < 3; i++) {
-        const char *arg = p;
-        p += strnlen(p, end - p);
-        if (p == end) return NO;
-        if (i == 1 && ![[NSString stringWithUTF8String:arg].stringByResolvingSymlinksInPath
-                           isEqualToString:script]) return NO;
-        if (i == 2) return !strcmp(arg, "serve");
-        p++;
-    }
-    return NO;
 }
 
 static BOOL engineParent(void) {
@@ -91,15 +45,7 @@ static BOOL engineParent(void) {
 }
 
 static BOOL sibling(int fd) {
-    uid_t uid;
-    gid_t gid;
-    audit_token_t token;
-    socklen_t size = sizeof(token);
-    if (getpeereid(fd, &uid, &gid) || uid != getuid() ||
-        getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) || size != sizeof(token)) return NO;
-    NSData *audit = [NSData dataWithBytes:&token length:sizeof(token)];
-    return [pathOf(audit_token_to_pid(token)) isEqualToString:pathOf(getpid())] &&
-        signedGuest(@{(__bridge NSString *)kSecGuestAttributeAudit: audit}, @APP_ID);
+    return [signedPeer(fd, @APP_ID) isEqualToString:pathOf(getpid())];
 }
 
 static int endpoint(NSString *path, BOOL server) {
@@ -142,7 +88,7 @@ static BOOL pipes(int fd, BOOL send) {
     return YES;
 }
 
-extern BOOL unlocked(void);
+#import "console-user.h"
 
 int launch(NSArray<NSString *> *arguments) {
     if (!engineParent()) return 1;
