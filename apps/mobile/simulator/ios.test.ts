@@ -1660,6 +1660,22 @@ describe("the iOS app", () => {
           // A tap at the centre selects noon at any screen width.
           tap({ id: "routine-time-scale" }),
           waitFor({ id: "routine-time", text: "12:00" }),
+        ]);
+        // Putting the keyboard away keeps the Time zone page and what was searched there.
+        await steps("engine-routine-zone-search", [
+          scrollTo({ id: "routine-tz-picker" }, "DOWN"),
+          tap({ id: "routine-tz-picker" }),
+          waitFor({ id: "routine-tz-list" }),
+          tap({ text: "Filter city or zone" }),
+          { inputText: "Tokyo" },
+          ...dismissKeyboard,
+          see({ id: "routine-tz-list" }),
+          see({ id: "routine-tz-Asia/Tokyo" }),
+          see({ text: "Tokyo" }),
+          navBack(),
+          waitFor({ id: "routine-tz-picker" }),
+        ]);
+        await steps("engine-routine-edit-name", [
           scrollTo({ id: "routine-name" }, "UP"),
           typeInto("routine-name", editedName),
           ...dismissKeyboard,
