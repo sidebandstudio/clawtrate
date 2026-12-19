@@ -239,10 +239,16 @@ function Editor({
         : null;
     if (!conflict && revision !== undefined && revision !== store.themeRevision())
       return setError("The selection changed. I kept your latest theme.");
-    const kept = store.saveTheme(
-      conflict ? { ...editing, ...next, id: "", name: copyStem(clean) } : { ...next, name: clean },
-      side,
-    );
+    // A copy of a gallery theme keeps the picture, look and weather of the theme the panel opened on.
+    const kept =
+      editing && !editing.saved
+        ? store.saveCopy(editing, { ...next, name: clean }, side)
+        : store.saveTheme(
+            conflict
+              ? { ...editing, ...next, id: "", name: copyStem(clean) }
+              : { ...next, name: clean },
+            side,
+          );
     if ("refused" in kept) return setError(kept.refused);
     themePanel.close();
     if (importing) {
