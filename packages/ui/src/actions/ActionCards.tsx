@@ -1093,15 +1093,16 @@ export function RunLineView({
       )}
       {children && <div className="run-actions">{children}</div>}
       {notes?.body}
-      <p className="run-record">
+      {/* The id is copied whole and kept on the line for what reads it, never drawn. */}
+      <p className="run-record" data-run-id={runId}>
+        {/* The dot stays with the record's last word, so a long model never leaves it alone. */}
         {record && (
-          <>
-            <span>{record}</span>
-            <span aria-hidden="true">·</span>
-          </>
+          <span>
+            {record}
+            <span aria-hidden="true">{"\u00a0·"}</span>
+          </span>
         )}
-        <span className="mono">{runId}</span>
-        <CopyButton what="run id" text={runId} />
+        <CopyButton what="run id" text={runId} words />
       </p>
     </details>
   );
