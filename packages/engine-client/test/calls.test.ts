@@ -267,6 +267,39 @@ it("#3535: disposing a viewer with a refused start cannot end the other viewer's
   expect(callOf(me.client.state, key, callId)?.ended).toBeNull();
 });
 
+for (const older of [false, true]) {
+  it(`#3535: a lost refusal beside another viewer's call leaves it alone when the engine ${older ? "does not know settle" : "answers the settle"}`, async () => {
+    const { me, key, address } = await setUp();
+    const { callId } = await me.apply({ type: "startCall", key });
+    const other = await peer(address, {
+      reconnect: false,
+      reshape(frame) {
+        if (older && frame.t === "result" && String(frame.id).startsWith("call-settle:"))
+          Object.assign(frame, { ok: false, reason: "unknown command" });
+      },
+    });
+    await other.apply({ type: "openSession", key });
+    await until(other.client, (state) => callOf(state, key, callId));
+    const answer = Promise.withResolvers<void>();
+    other.hold.when = ({ t }) => t === "result";
+    other.hold.onHeld = answer.resolve;
+    const start = other.apply({ type: "startCall", key });
+    await answer.promise;
+    expect(other.hold.frames[0]!.frame.ok).toBe(false);
+    other.client.suspend();
+    await expect(start).rejects.toThrow();
+    other.session.dispose();
+    other.hold.when = null;
+    await other.client.connect({ url: address });
+    await until(
+      other.client,
+      (state) => state.connection.status === "connected" && !transcript(state, key),
+    );
+    expect(commands(other).map(({ kind }) => kind)).toEqual(["call.start", "call.settle"]);
+    expect(callOf(me.client.state, key, callId)?.ended).toBeNull();
+  });
+}
+
 it("#3535: reattaching to another engine sends it nothing about the old call", async () => {
   const { me, key } = await setUp({ reconnect: false });
   const other = await engine([]);
