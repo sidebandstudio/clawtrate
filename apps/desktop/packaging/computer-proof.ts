@@ -135,23 +135,32 @@ export function checkDesktopTrial(proof: ComputerProof, env: Env): void {
 }
 
 /** The updater normally accepts release assets too. A trial must stay on its own origin. */
-export function checkComputerDesktopFeed(proof: ComputerProof, feed: FeedDocument): void {
+export function checkComputerDesktopFeed(proof: ComputerProof, text: string): void {
+  const address = proof.origin + "/mac/feed.json";
   if (
     proof.kind !== "desktop" ||
+    Buffer.byteLength(text) > 64 * 1024 ||
+    !parseFeed(text, new URL(address), null, undefined, "nightly").ok
+  )
+    refused();
+  // The updater accepts alternate spellings of a URL. Here the final addresses must
+  // be exactly those chosen before packaging, including the app's own update feed.
+  const feed = JSON.parse(text) as FeedDocument & { buildFeed?: unknown };
+  if (
     feed.version !== proof.version ||
-    !parseFeed(
-      JSON.stringify(feed),
-      new URL(proof.origin + "/mac/feed.json"),
-      null,
-      undefined,
-      "nightly",
-    ).ok ||
+    feed.buildFeed !== address ||
     Object.keys(feed.files).length !== 2
   )
     refused();
   for (const target of ["mac-arm64", "mac-x64"] as const) {
     const entry = feed.files[target];
-    if (!entry || entry.url !== proof.desktop[target] || entry.size > TRIAL_ZIP_LIMIT) refused();
+    if (
+      !entry ||
+      entry.url !== proof.desktop[target] ||
+      entry.size > TRIAL_ZIP_LIMIT ||
+      Buffer.from(entry.sha512, "base64").toString("base64") !== entry.sha512
+    )
+      refused();
   }
 }
 

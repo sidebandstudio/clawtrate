@@ -9,7 +9,7 @@ import {
   MAC_TARGETS,
   TRIAL_ZIP_LIMIT,
 } from "../packaging/computer-proof.ts";
-import { MAX_DOWNLOAD_BYTES } from "../src/main/update/engine.ts";
+import { MAX_DOWNLOAD_BYTES, MAX_FEED_BYTES } from "../src/main/update/engine.ts";
 import type { FeedDocument } from "../packaging/feed.ts";
 import { feedText, makeFeed, type Written } from "../packaging/engine-package.ts";
 import { requireUnsignedEnvironment } from "../packaging/unsigned-environment.ts";
@@ -71,24 +71,38 @@ it("#3348: a trial checks both installer URLs and the updater's size limit befor
   const file = { size: MAX_DOWNLOAD_BYTES, sha512: Buffer.alloc(64).toString("base64") };
   const arm = { ...file, url: proof.desktop["mac-arm64"] };
   const intel = { ...file, url: proof.desktop["mac-x64"] };
-  const feed: FeedDocument = {
+  const feed: FeedDocument & { buildFeed: string } = {
     format: 1,
     track: "nightly",
+    buildFeed: origin + "/mac/feed.json",
     version,
     releaseDate: now.toISOString(),
     files: { "mac-arm64": arm, "mac-x64": intel },
   };
-  expect(() => checkComputerDesktopFeed(proof, feed)).not.toThrow();
+  const text = JSON.stringify(feed);
+  expect(() => checkComputerDesktopFeed(proof, text.padEnd(MAX_FEED_BYTES))).not.toThrow();
+  for (const invalid of [
+    text.padEnd(MAX_FEED_BYTES + 1),
+    JSON.stringify({ ...feed, buildFeed: undefined }),
+    JSON.stringify({ ...feed, buildFeed: origin + "/other" }),
+    JSON.stringify({ ...feed, buildFeed: "https://else.test/mac/feed.json" }),
+    "null",
+    "{",
+  ])
+    expect(() => checkComputerDesktopFeed(proof, invalid)).toThrow("does not match");
   for (const arch of ["mac-arm64", "mac-x64"] as const) {
     for (const change of [
       { size: MAX_DOWNLOAD_BYTES + 1 },
       { size: 0 },
       { sha512: "invalid" },
+      { sha512: "A".repeat(85) + "B==" },
       { url: proof.desktop[arch] + "?more" },
       { url: proof.desktop[arch].replace(origin, "https://other.test") },
     ]) {
       const files = { ...feed.files, [arch]: { ...feed.files[arch], ...change } };
-      expect(() => checkComputerDesktopFeed(proof, { ...feed, files })).toThrow("does not match");
+      expect(() => checkComputerDesktopFeed(proof, JSON.stringify({ ...feed, files }))).toThrow(
+        "does not match",
+      );
     }
   }
   for (const files of [
@@ -96,7 +110,9 @@ it("#3348: a trial checks both installer URLs and the updater's size limit befor
     { ...feed.files, "mac-x64": arm },
     { ...feed.files, "win-x64": intel },
   ])
-    expect(() => checkComputerDesktopFeed(proof, { ...feed, files })).toThrow("does not match");
+    expect(() => checkComputerDesktopFeed(proof, JSON.stringify({ ...feed, files }))).toThrow(
+      "does not match",
+    );
 });
 
 it("#3348: the candidate wrapper refuses trial settings before it creates a staging folder", () => {
