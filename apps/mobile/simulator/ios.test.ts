@@ -5227,7 +5227,8 @@ describe("the iOS app", () => {
         const [pill] = boxes.get("title-pill")!;
         const [header] = boxes.get("chat-header")!;
         const [transcript] = boxes.get("transcript")!;
-        expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
+        // The row below the bar holds the task name when present and the face in an empty chat.
+        expect(Math.abs(transcript!.y1 - header!.y2)).toBeLessThanOrEqual(1);
         expect(boxes.has("conversation-tasks")).toBe(false);
         expect(back!.x2 < pill!.x1 || back!.x1 > pill!.x2).toBe(true);
         await shoot("engine-duo-chat-controls-folded");
