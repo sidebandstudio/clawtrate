@@ -63,9 +63,11 @@ import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import {
+  duoEntries,
   duoPosture,
   duoTouchTool,
   foldTool,
+  hasDuoLabel,
   scrollDuoUntilVisible,
   stopDuoTouch,
   tapDuo,
@@ -1211,7 +1213,7 @@ describe("the iOS app", () => {
       expect(/five_hour|seven_day/i.test(await screenText())).toBe(false);
       await shoot("engine-usage-limit-words");
       await steps("engine-usage-limit-close", [
-        tap({ id: "usage-back" }),
+        navBack(),
         tap({ id: "settings-close" }),
         waitFor({ id: "home" }),
       ]);
@@ -1422,6 +1424,20 @@ describe("the iOS app", () => {
         tapDuo(bots);
         await waitForDuoLabels(bot, { ...bots, selected: true });
         await waitForDuoGone(first);
+
+        // Settings fills the vertical bar with its one Close; the bar keeps no other screen's items.
+        const settingsClose = { id: "settings-close" };
+        tapDuo({ id: "settings-button" });
+        await waitForDuoLabels(settingsClose);
+        await shoot("settings-bar-wide");
+        const { screen, entries: closes } = duoEntries(settingsClose);
+        expect(closes).toHaveLength(1);
+        expect(closes[0]!.frame.x).toBeGreaterThan(screen.width / 2);
+        expect(hasDuoLabel({ id: "back" })).toBe(false);
+        expect(hasDuoLabel({ id: "settings-button" })).toBe(false);
+        tapDuo(settingsClose);
+        await waitForDuoGone(settingsClose);
+        await waitForDuoLabels(bot, { ...bots, selected: true });
       } finally {
         await duoPosture("folded");
         stopDuoTouch();
@@ -2967,24 +2983,22 @@ describe("the iOS app", () => {
         await steps(`first-run-${name}`, flow);
         await take(name, check);
       };
-      const centerSettings =
-        (...labels: RegExp[]) =>
-        async (posture: "upright" | "wide") => {
-          if (posture !== "wide" || !duoTouchTool) return;
-          const { screen, entries } = await waitForDuoLabels(...labels);
-          const start = Math.min(...entries.map(({ frame }) => frame.x));
-          const end = Math.max(...entries.map(({ frame }) => frame.x + frame.width));
-          expect(Math.abs(start + end - screen.width)).toBeLessThanOrEqual(2);
-        };
-      const alignSettingsHeader = (row: RegExp) => async () => {
+      // Wide, the list's rows end before the vertical bar that holds Settings' Close.
+      const clearOfBar = (row: RegExp) => async (posture: "upright" | "wide") => {
+        if (posture !== "wide" || !duoTouchTool) return;
+        const {
+          entries: [line, close],
+        } = await waitForDuoLabels(row, { id: "settings-close" });
+        expect(line!.frame.x + line!.frame.width).toBeLessThanOrEqual(close!.frame.x);
+      };
+      // The system's bar holds the title over the list, and Close after it or on the vertical bar.
+      const settingsHeader = (row: RegExp) => async () => {
         if (!duoTouchTool) return;
         const {
           entries: [title, close, card],
         } = await waitForDuoLabels(/^Settings$/, { id: "settings-close" }, row);
-        expect(Math.abs(title!.frame.x - card!.frame.x)).toBeLessThanOrEqual(2);
-        expect(
-          Math.abs(close!.frame.x + close!.frame.width - card!.frame.x - card!.frame.width),
-        ).toBeLessThanOrEqual(2);
+        expect(title!.frame.y + title!.frame.height).toBeLessThanOrEqual(card!.frame.y);
+        expect(close!.frame.x).toBeGreaterThan(title!.frame.x + title!.frame.width);
       };
       const welcome = { id: "welcome" };
       const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
@@ -3035,8 +3049,8 @@ describe("the iOS app", () => {
             see({ id: "settings-leave-sample-bots", text: "Connect to your computer" }),
           ],
           async (posture) => {
-            await centerSettings(/^Connect to your computer$/)(posture);
-            await alignSettingsHeader(/^Sample bots$/)();
+            await clearOfBar(/^Recent on Home$/)(posture);
+            await settingsHeader(/^Sample bots$/)();
           },
         );
         await open("paste-code", [
@@ -3078,13 +3092,13 @@ describe("the iOS app", () => {
             tap(searchCancel),
             ...openSettings,
             see({
-              id: "settings-machine-line",
-              text: lit(MACHINE_WORDS.line(ENGINE_COMPUTER, true)),
+              id: "gateway-details-open",
+              text: `.*${lit(MACHINE_WORDS.line(ENGINE_COMPUTER, true))}`,
             }),
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ],
-          alignSettingsHeader(machine),
+          settingsHeader(machine),
         );
 
         const taskTitle = new RegExp(`^${lit(title)}`);
@@ -3308,26 +3322,25 @@ describe("the iOS app", () => {
           still,
         ]);
         const boxes = await layout();
-        const addressRow = boxes.get("gateway-address-row")![0]!;
         const label = boxes.get("gateway-address-label")![0]!;
         const value = boxes.get("gateway-address")![0]!;
         expect(value.y1).toBeLessThan(label.y2);
-        expect(value.x1).toBeGreaterThan(addressRow.x1 + 16);
-        expect(Math.abs(addressRow.x2 - 16 - value.x2)).toBeLessThanOrEqual(2);
+        expect(value.x1).toBeGreaterThan(label.x2);
         await take("settings-machine", version, {
           check: async () => {
             const at = await layout();
             const software = at.get("gateway-version-label")![0]!;
             const reported = at.get("gateway-version")![0]!;
-            expect(reported.y1).toBeGreaterThanOrEqual(software.y2 - 1);
-            expect(Math.abs(reported.x1 - software.x1)).toBeLessThanOrEqual(2);
+            // A selectable system text's box reaches 16 points past its words on each side.
+            expect(reported.y1 + 16).toBeGreaterThanOrEqual(software.y2 - 1);
+            expect(Math.abs(reported.x1 + 16 - software.x1)).toBeLessThanOrEqual(2);
           },
         });
 
         await steps("value-open-tasks", [
-          tap({ id: "gateway-details-back" }),
+          navBack(),
           waitFor({ id: "machines" }),
-          tap({ id: "gateways-back" }),
+          navBack(),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }),
           homeRow({ id: `bot-${mallow}` }),
@@ -3767,9 +3780,9 @@ describe("the iOS app", () => {
           ]);
           await open("machine", [tap({ id: "machine-open" }), waitFor({ id: "gateway-details" })]);
           await steps("frame-return-home", [
-            tap({ id: "gateway-details-back" }),
+            navBack(),
             waitFor({ id: "machines" }),
-            tap({ id: "gateways-back" }),
+            navBack(),
             tap({ id: "settings-close" }),
             waitFor({ id: "home" }),
           ]);
@@ -3824,7 +3837,7 @@ describe("the iOS app", () => {
         await steps("frame-provider-rename-close", [
           tap({ id: "provider-rename-cancel" }),
           waitGone({ id: "provider-rename-field" }),
-          tap({ id: "providers-back" }),
+          navBack(),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }),
         ]);
@@ -4096,7 +4109,7 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("notifications-words-off");
-      await steps("notifications-words-on", [tap({ id: "notifications-words" }), still]);
+      await steps("notifications-words-on", [await tapFastSwitch("notifications-words"), still]);
       await shoot("notifications-words-on");
     },
   );
@@ -4143,7 +4156,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("notification-kinds-finished-off");
       await steps("notification-kinds-back", [
-        tap({ id: "notifications-back" }),
+        navBack(),
         waitFor(lit("Notifications, On"), 20_000),
       ]);
     },
@@ -5271,12 +5284,14 @@ describe("the iOS app", () => {
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juno"]));
       const juno = (await engineBots(engine.url, engine.credential, ["Juno"]))[0]!;
       const task = await engineTask(engine.url, engine.credential, juno, "Water the ferns");
-      const flip = [
-        tap(homeBar.settings),
-        waitFor({ id: "settings" }),
-        scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "recent-on-home" }),
-      ];
+      const flip = async (name: string) => {
+        await steps(`${name}-open`, [
+          tap(homeBar.settings),
+          waitFor({ id: "settings" }),
+          scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
+        ]);
+        await steps(name, [await tapFastSwitch("recent-on-home")]);
+      };
       const close = [tap({ id: "settings-close" }), waitFor({ id: "home" })];
       launch({ fresh: true, engine: true, recent: false });
       await steps("engine-recent-off", [
@@ -5287,7 +5302,7 @@ describe("the iOS app", () => {
         scrollTo({ id: "home-all" }, "DOWN"),
       ]);
       await shoot("engine-recent-off");
-      await steps("engine-recent-turn-on", flip);
+      await flip("engine-recent-turn-on");
       await shoot("engine-recent-switch-on");
       await steps("engine-recent-on", [
         ...close,
@@ -5300,7 +5315,8 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: "home-recent", text: "Recent" }, 60_000),
       ]);
-      await steps("engine-recent-turn-off", [...flip, ...close, notSee({ id: "home-recent" })]);
+      await flip("engine-recent-turn-off");
+      await steps("engine-recent-off-again", [...close, notSee({ id: "home-recent" })]);
     },
   );
 
@@ -8998,7 +9014,10 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-join-settings-${tag}`, [
             ...openSettings,
-            see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
+            see({
+              id: "gateway-details-open",
+              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
+            }),
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
@@ -9012,7 +9031,7 @@ describe("the iOS app", () => {
             waitFor({ id: "machine-open", text: `.*${lit(computer)}.*` }, 20_000),
             tap({ id: "machine-open" }),
             waitFor({ id: "gateway-details" }, 20_000),
-            see({ id: "gateway-details-heading", text: lit(computer) }),
+            see({ text: lit(computer) }),
             notSee({ id: "gateways-open" }),
           ]);
           await shoot(`engine-settings-computer-page-${tag}`, "dark");
@@ -9279,7 +9298,10 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
-            see({ id: "settings-machine-line", text: lit(MACHINE_WORDS.line(computer, true)) }),
+            see({
+              id: "gateway-details-open",
+              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
+            }),
           ]);
           await shoot(`engine-machines-settings-${tag}`, "dark");
           await steps(`engine-machines-list-${tag}`, [
@@ -9290,22 +9312,12 @@ describe("the iOS app", () => {
           await shoot(`engine-machines-list-${tag}`, "dark");
           await steps(`engine-machines-machine-${tag}`, [
             tap({ id: "machine-open" }),
-            waitFor({ id: "gateway-details-heading", text: lit(computer) }, 20_000),
-            // Close stays beside the title at every size.
+            waitFor({ text: lit(computer) }, 20_000),
+            // Close stays in the navigation bar at every size.
             see({ id: "settings-close" }),
             scrollTo({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }, "DOWN"),
           ]);
           await shoot(`engine-machines-machine-${tag}`, "dark");
-          if (tag === "ax5") {
-            // The name takes two lines here: Back and Close sit level with its first, not between.
-            const page = await layout();
-            const [title] = page.get("gateway-details-heading")!;
-            for (const id of ["settings-close", "gateway-details-back"]) {
-              const [button] = page.get(id)!;
-              expect(button!.y1, id).toBeGreaterThanOrEqual(title!.y1);
-              expect((button!.y1 + button!.y2) / 2, id).toBeLessThan((title!.y1 + title!.y2) / 2);
-            }
-          }
           // Forget asks first, naming this machine, with its whole explanation and both choices.
           const forgetTitle = MACHINE_WORDS.forgetTitle(computer);
           const forgetMessage = MACHINE_WORDS.forgetMessage(computer);
