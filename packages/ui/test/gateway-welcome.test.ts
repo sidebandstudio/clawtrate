@@ -30,12 +30,16 @@ const machine = (name: string, windows = false): FoundMachine => ({
 const FOUND = [machine("studio"), machine("devbox"), machine("gamebox", true)];
 
 /** Panel 1's rows, each as its name, line and button, in order; and the welcome's title. */
-function list(before: GatewayBefore | undefined, found: readonly FoundMachine[] = FOUND) {
+function list(
+  before: GatewayBefore | undefined,
+  found: readonly FoundMachine[] = FOUND,
+  here = "this Mac",
+) {
   const html = renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(MachinesList, {
-        here: "this Mac",
+        here,
         found,
         before,
         onUse: () => {},
@@ -144,7 +148,7 @@ describe("the gateway's machine", () => {
     const { rows } = list({ at: "host", host: "gamebox" });
     expect(rows[0]).toBe("This Mac Ready now. Bots work while this Mac is on. [Use this Mac]");
     expect(rows.join("\n").match(/\[/g)).toHaveLength(1);
-    expect(rows).toContain("gamebox Clawtrate can't run bots on Windows yet.");
+    expect(rows).toContain("gamebox Clawtrate can't set up Windows PCs over SSH.");
     expect(rows.join("\n")).not.toContain("gateway is here");
   });
 
@@ -177,6 +181,17 @@ describe("the gateway's machine", () => {
 });
 
 describe("a machine's line", () => {
+  it("#312: Welcome distinguishes this PC from a Windows PC found on Tailscale", () => {
+    const { rows } = list(undefined, FOUND, "this PC");
+    expect(rows).toContain(
+      "This PC Bots work here while Clawtrate is open or minimized. Use this PC",
+    );
+    expect(rows).toContain("gamebox Clawtrate can't set up Windows PCs over SSH.");
+    expect(list(undefined).rows).toContain(
+      "This Mac Ready now. Bots work while this Mac is on. Use this Mac",
+    );
+  });
+
   it("offline: Not online right now., its button kept; Windows: its own line", () => {
     const offline = (name: string, windows = false): FoundMachine => ({
       ...machine(name, windows),
@@ -188,7 +203,7 @@ describe("a machine's line", () => {
       offline("garden-pc", true),
     ]);
     expect(rows).toContain("old-mini Not online right now. Use old-mini");
-    expect(rows).toContain("garden-pc Clawtrate can't run bots on Windows yet.");
+    expect(rows).toContain("garden-pc Clawtrate can't set up Windows PCs over SSH.");
     expect(rows).toContain("studio Found on your Tailscale Use studio");
   });
 });

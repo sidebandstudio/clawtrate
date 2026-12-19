@@ -109,6 +109,7 @@ export function applicationMenu(
         separator,
         ...(mac ? [] : [settings, separator]),
         { role: "close" },
+        ...(platform === "win32" ? [separator, { role: "quit" as const, label: "Exit" }] : []),
       ],
     },
     { role: "editMenu", submenu: edit },
