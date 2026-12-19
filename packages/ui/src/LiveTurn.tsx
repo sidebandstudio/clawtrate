@@ -4,6 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
@@ -37,17 +38,22 @@ import {
   folderExplains,
   folderWords,
   replyCutOff,
+  restartNoteOf,
   steersMayRun,
   handoffLines,
   stoppedWithLines,
   type HandoffLine,
   turnErrorOf,
+  REASON_UNDER_DETAILS,
   type Resend,
 } from "./live.ts";
+import { useReasonInView } from "./actions/feed.tsx";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { useMessageEnv } from "./Messages.tsx";
+import { useMessageEnv, useMessageTranscript } from "./Messages.tsx";
+import { BriefReply } from "./brief/BriefReply.tsx";
+import { drawnBrief } from "./brief/words.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { transcriptInSync } from "./live-flags.ts";
@@ -69,6 +75,7 @@ export function OutgoingBubble({
     void bridge.send({ type: "deleteMessage", key: taskKey, messageId: message.id });
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
+  const hasText = message.text.trim() !== "";
   let caption: ReactNode = null;
   switch (message.status) {
     case "sent":
@@ -136,24 +143,27 @@ export function OutgoingBubble({
     >
       {/* Passages quoted with "Ask about this" stand above the words. */}
       {message.quotes && <SentReplyQuotes messageKey={message.id} quotes={message.quotes} />}
-      <PersonText
-        text={message.text}
-        bubble={(words) => (
-          <div
-            className="msg"
-            data-role="user"
-            data-pending={accepted ? undefined : "held"}
-            role="group"
-            aria-label="You"
-          >
-            <div className="bubble">{words}</div>
-          </div>
-        )}
-      />
-      {!message.text.trim() && (
+      {!hasText && (
         <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"} />
       )}
-      <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments} />
+      <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments}>
+        {hasText && (
+          <PersonText
+            text={message.text}
+            bubble={(words) => (
+              <div
+                className="msg"
+                data-role="user"
+                data-pending={accepted ? undefined : "held"}
+                role="group"
+                aria-label="You"
+              >
+                <div className="bubble">{words}</div>
+              </div>
+            )}
+          />
+        )}
+      </SentFiles>
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
           {caption}
@@ -170,12 +180,24 @@ export function OutgoingBubble({
  */
 export function RunReply({ run }: { run: Run }) {
   const botName = useMessageEnv()?.botName;
+  const transcript = useMessageTranscript();
   if (!run.text || echoesRunError(run.text, run)) return null;
   // Written until the gateway reports the reply complete or the run is over: pressing Stop does
   // not end the reply; the confirmation does.
   const streaming = !run.textComplete && !isTerminal(run.state);
   const id = run.textItemId ?? `run:${run.id}`;
   if (streaming) return <ReplyWriting id={id} />;
+  // A brief its run published is drawn as the brief, from the reply's item.
+  const item = run.textItemId
+    ? transcript?.items.find((each) => each.id === run.textItemId)
+    : undefined;
+  const brief = item && drawnBrief(item);
+  if (item && brief)
+    return (
+      <WholeReply id={id}>
+        <BriefReply brief={brief} sentAt={item.timestamp} />
+      </WholeReply>
+    );
   // Cut off only if the reply was not complete when the run stopped or failed.
   const cut = replyCutOff(run);
   const gatewayCut = run.cut?.includes("text") ?? false;
@@ -287,6 +309,55 @@ const nameOfBot =
     bots.find((each) => each.id === id)?.name;
 
 /**
+ * Takes the person to where a run's work stood when the engine restarted (`target`), from its
+ * note's button (`from`): the action or the reply of this run, never another's with the same id,
+ * opening whatever folds it; nothing when it is not drawn. The run's own line holds it, or else the
+ * run's cards drawn by its note: the nearest before it, or after.
+ */
+function reviewWork(run: Run, from: HTMLElement): void {
+  const target = run.recovery?.target;
+  if (target === undefined) return;
+  const by = target.kind === "step" ? "data-call" : "data-item";
+  const drawn = [
+    ...document.querySelectorAll<HTMLElement>(`.transcript [${by}="${CSS.escape(target.id)}"]`),
+  ];
+  const lineOf = (element: HTMLElement) =>
+    element.closest<HTMLElement>(".run-line[data-run]")?.dataset.run;
+  const loose = drawn.filter((element) => lineOf(element) === undefined);
+  const before = (element: HTMLElement) =>
+    (element.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const found =
+    drawn.find((element) => lineOf(element) === run.id) ??
+    loose.filter(before).at(-1) ??
+    loose.find((element) => !before(element));
+  if (found === undefined) return;
+  const panel = found.closest<HTMLElement>(".status-panel[hidden]");
+  if (panel) {
+    document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
+    panel.hidden = false;
+  }
+  // Every fold it is in, the run's line and a group of its actions alike.
+  for (let holder = found.parentElement; holder !== null; holder = holder.parentElement) {
+    if (holder instanceof HTMLDetailsElement && !holder.open) holder.open = true;
+  }
+  scrollToMessage(found, "center");
+  found.dataset.flash = "true";
+  found.addEventListener("animationend", () => delete found.dataset.flash, { once: true });
+}
+
+/** A run a restart put back, once its agent took it again: one quiet line, from the record. */
+export function ResumedNote({ run, bot }: { run: Run; bot: Pick<Bot, "name"> }) {
+  const note = restartNoteOf(run, bot.name);
+  if (note?.kind !== "resumed") return null;
+  return (
+    <div className="turn-note" data-testid="restart-note" data-run={run.id}>
+      <span aria-hidden="true" />
+      <p>{note.title}</p>
+    </div>
+  );
+}
+
+/**
  * How a run ended, and, on the engine, for one that completed or failed with the runs its messages
  * started recorded, those runs once beside it: its reply or its card stay as they are.
  */
@@ -340,6 +411,8 @@ function RunEndingCard({
     }),
     shallowEqual,
   );
+  // The failed call the turn ended on stands above the card with its reason (#3339).
+  const reasonInView = useReasonInView(run.id);
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -401,9 +474,16 @@ function RunEndingCard({
   const behind =
     connection?.engine === true &&
     (connection.status !== "connected" || !transcriptInSync(connection, transcript));
-  if (ending.kind === "stopped" && run.restarted) {
+  // What a restart did to the run, from the record; an earlier engine's restart stop says only
+  // `restarted`, and is drawn as it was.
+  const restart = restartNoteOf(run, bot.name);
+  // A run waiting on its question says nothing here: its card, which stays answerable, and the
+  // bar that says it asked, say it.
+  if (ending.kind === "stopped" && restart?.kind === "waiting") return null;
+  if (ending.kind === "stopped" && (run.restarted || restart) && restart?.kind !== "resumed") {
     // A run with no message of its own here (one a history window began inside) has nothing to send.
-    const messageId = run.anchorItemId;
+    // Only a run whose message never reached its agent offers to send it again.
+    const messageId = restart === undefined || restart.sendAgain ? run.anchorItemId : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = () => {
       if (behind || !messageId) return;
@@ -421,7 +501,7 @@ function RunEndingCard({
         <span className="glyph" data-state="stopped" aria-hidden="true" />
         <div>
           <p>
-            <b>{bot.name} stopped when Clawtrate restarted.</b>
+            <b>{restart?.title ?? `${bot.name} stopped when Clawtrate restarted.`}</b>
             {messageId && (
               <>
                 {" "}
@@ -437,6 +517,23 @@ function RunEndingCard({
               </>
             )}
           </p>
+          {restart?.lines.map((line) => (
+            <p key={line} data-testid="restart-line">
+              {line}
+            </p>
+          ))}
+          {restart?.review && (
+            <p>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={(event) => reviewWork(run, event.currentTarget)}
+              >
+                Review work
+              </button>
+            </p>
+          )}
           {handoffs.length > 0 && <HandoffList lines={handoffs} />}
           {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
         </div>
@@ -844,8 +941,10 @@ function RunEndingCard({
             {run.error.message}
           </button>
         </p>
-      ) : (
-        <p className="turn-error-reason">{limited ? RUNS_ON_WORDS.turnUsageLimit : reason}</p>
+      ) : limited ? (
+        <p className="turn-error-reason">{RUNS_ON_WORDS.turnUsageLimit}</p>
+      ) : reasonInView && reason === REASON_UNDER_DETAILS ? null : (
+        <p className="turn-error-reason">{reason}</p>
       )}
       {limitResets !== null && (
         <p className="turn-error-reason">

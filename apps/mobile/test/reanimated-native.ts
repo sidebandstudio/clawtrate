@@ -21,10 +21,15 @@ export function useSharedValue<T>(start: T) {
 export const useAnimatedStyle = <T>(style: () => T) => style();
 export const withTiming = (to: number, _config?: object, _done?: (finished?: boolean) => void) =>
   to;
+export const withSpring = (to: number, _config?: object, _done?: (finished?: boolean) => void) =>
+  to;
+export const withDelay = (_delay: number, animation: number) => animation;
 export const withRepeat = (animation: number) => animation;
 export const withSequence = (...animations: number[]) => animations.at(-1)!;
 export const cancelAnimation = (_value: { get(): unknown }) => {};
 export const scheduleOnRN = (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args);
+
+export const Extrapolation = { CLAMP: "clamp" };
 
 export function interpolate(at: number, input: readonly number[], output: readonly number[]) {
   const i = Math.max(

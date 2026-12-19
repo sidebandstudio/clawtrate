@@ -10,6 +10,8 @@
 // A file the task changed or read is pinned by its path in the bot's workspace, so a file moved
 // or renamed is another file and its pin stays with the old path. A file handed over in the chat
 // has no workspace path: its pin belongs to that handed file in that task and to nothing else.
+// A document sent in several formats has one pin: it is pinned while any of its formats' keys is,
+// so a pin kept on one format before stays, and a pin is kept under its first format's key.
 
 import type { ChatFile, TaskFile, TaskFileList } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
@@ -191,10 +193,13 @@ export function forgetHeldPins(): void {
 export type LibraryPins = {
   /** Whether pins can be kept: only once the gateway is known. */
   available: boolean;
-  /** Where the file is among the pins, 0 for the newest, or undefined when it isn't pinned. */
-  rankOf: (key: string) => number | undefined;
-  /** Pin the file now, or unpin it. */
-  toggle: (key: string) => void;
+  /**
+   * Where the file is among the pins, 0 for the newest, or undefined when it isn't pinned; with
+   * `also`, the keys of a document's other formats, wherever any of them is.
+   */
+  rankOf: (key: string, also?: readonly string[]) => number | undefined;
+  /** Pin the file now under `key`, or unpin it and each of `also`. */
+  toggle: (key: string, also?: readonly string[]) => void;
   /** Drop pins whose files are gone, without a word. */
   drop: (keys: readonly string[]) => void;
 };
@@ -213,15 +218,22 @@ export function useLibraryPins(
     },
     () => (scope === null ? NONE : readPins(scope, fallback, botId)),
   );
+  const keysOf = useCallback(
+    (key: string, also: readonly string[] = []): PinKeys => [
+      ...matchingKeys(key, taskKey),
+      ...also.filter((each) => each !== key),
+    ],
+    [taskKey],
+  );
   const rankOf = useCallback(
-    (key: string) => pinRank(pins, matchingKeys(key, taskKey)),
-    [pins, taskKey],
+    (key: string, also?: readonly string[]) => pinRank(pins, keysOf(key, also)),
+    [pins, keysOf],
   );
   const toggle = useCallback(
-    (key: string) => {
-      if (scope !== null) togglePin(scope, fallback, botId, matchingKeys(key, taskKey), Date.now());
+    (key: string, also?: readonly string[]) => {
+      if (scope !== null) togglePin(scope, fallback, botId, keysOf(key, also), Date.now());
     },
-    [scope, fallback, botId, taskKey],
+    [scope, fallback, botId, keysOf],
   );
   const drop = useCallback(
     (keys: readonly string[]) => {

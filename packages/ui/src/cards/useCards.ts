@@ -188,5 +188,8 @@ export function useCards(
     [steps, reads],
   );
 
-  return { selected, rawState, settledRaw, rawOf };
+  return useMemo(
+    () => ({ selected, rawState, settledRaw, rawOf }),
+    [selected, rawState, settledRaw, rawOf],
+  );
 }

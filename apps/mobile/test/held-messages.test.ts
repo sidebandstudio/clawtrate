@@ -19,6 +19,8 @@ import {
 } from "@clawtrate/core";
 import { createElement, useLayoutEffect, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import type { ChatMenuRow } from "../src/presentation/chat-menu.ts";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { MAX_HISTORY_READ_CHARS } from "../../../packages/core/src/client.ts";
@@ -364,31 +366,36 @@ const settle = (check: () => boolean) => act(() => until(check));
 const yours = (drawn: Drawn) => one(drawn, "turn-user");
 const theirs = (drawn: Drawn) => one(drawn, "turn-bot");
 
-/** Touch and hold a bubble, the conversation still under the finger unless `scrolled`. */
-async function hold(drawn: Drawn, bubble: ReactTestInstance, scrolled = false) {
-  await act(async () => {
-    bubble.props.onPressIn({ nativeEvent: {} });
-    if (scrolled)
-      one(drawn, "transcript").props.onScroll({
-        nativeEvent: {
-          contentOffset: { y: 40 },
-          contentSize: { height: 2000 },
-          layoutMeasurement: { height: 700 },
-        },
-      });
-    bubble.props.onLongPress({ nativeEvent: {} });
-  });
+/** The context menu the last hold opened, and how many sheets the system had been asked for then. */
+let held: { menu: HeldMenuShown | undefined; sheets: number; sub?: ChatMenuRow } = {
+  menu: undefined,
+  sheets: 0,
+};
+/** Touch and hold a bubble: the system's context menu it opens. */
+async function hold(_drawn: Drawn, bubble: ReactTestInstance) {
+  held = { menu: heldMenu(bubble), sheets: native.sheets.length };
 }
-/** The last sheet the system was asked for: its title and its choices but Cancel. */
+/** A sheet asked for since the last hold, as VoiceOver's React asks for its reactions. */
+const sheetSince = () => (native.sheets.length > held.sheets ? native.sheets.at(-1) : undefined);
+/** The last menu or sheet: its title and its choices, a submenu's after its own, but Cancel. */
 function sheet() {
-  const last = native.sheets.at(-1)!;
+  const last = sheetSince();
+  if (!last)
+    return held.sub
+      ? { title: held.sub.title, choices: held.sub.rows!.map((row) => row.title) }
+      : { title: held.menu!.menu.title, choices: held.menu!.titles };
   const { options, cancelButtonIndex, title } = last.options;
   expect(options[cancelButtonIndex!]).toBe("Cancel");
   return { title, choices: options.filter((_, index) => index !== cancelButtonIndex) };
 }
-/** Choose in the last sheet by the words on its button, at once, outside React's act. */
+/** Choose in the last menu or sheet by its words, at once, outside React's act. */
 function chooseNow(label: string | RegExp) {
-  const last = native.sheets.at(-1)!;
+  const last = sheetSince();
+  if (!last) {
+    const sub = held.menu!.menu.rows.find((row) => row.rows && row.title === label);
+    if (sub) held.sub = sub;
+    return held.menu!.chooseNow(label);
+  }
   const index = last.options.options.findIndex((each) =>
     typeof label === "string" ? each === label : label.test(each),
   );
@@ -983,7 +990,7 @@ const sentOn = (chat: EngineChat) =>
   (chat.sent("message.send") as Array<{ text: string }>).map((each) => each.text);
 
 describe("touching and holding a message on iPhone, on the engine (#54)", () => {
-  it("F-243: opens the system's sheet headed by when the message was stored, with Reply, React, Copy and Select Text", async () => {
+  it("F-243 #3417: opens the system's context menu headed by when the message was stored, with Reply, React, Copy and Select Text", async () => {
     const chat = await onEngine();
     const drawn = await drawEngine(chat);
     await hold(drawn, yours(drawn));
@@ -996,19 +1003,6 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
       title: fullDate(itemOf(chat, "assistant").timestamp!),
       choices: ["Reply", "React", "Copy", "Select Text"],
     });
-  });
-
-  it("opens nothing when the conversation scrolled under the finger, and a hold never moves the conversation", async () => {
-    const drawn = await drawEngine(await onEngine());
-    scroll.scrollTo.mockClear();
-    scroll.scrollToEnd.mockClear();
-    await hold(drawn, theirs(drawn), true);
-    expect(native.sheets).toEqual([]);
-    await hold(drawn, theirs(drawn));
-    expect(native.sheets).toHaveLength(1);
-    await choose("Cancel");
-    expect(scroll.scrollTo).not.toHaveBeenCalled();
-    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
   });
 
   it("F-243: Copy puts the message's text on the clipboard as the desktop's Copy text takes it, scrubbed as the chat shows it, and says so", async () => {
@@ -1272,7 +1266,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     ]);
   });
 
-  it("in a bot's bubble, each sideways scroller's content takes the hold below the scroller, so it still scrolls, and a hold there opens the menu", async () => {
+  it("#3417: in a bot's bubble, a hold on a sideways scroller's content opens the bubble's menu", async () => {
     // React Native's iOS scroll view doesn't scroll while a view above it holds the touch.
     const wide = [
       "| Disk | Used | Log |",
@@ -1293,22 +1287,11 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
       [scrollers[0]!, "61%"],
       [scrollers[1]!, "df -h /"],
     ] as const) {
-      // From a word in it, the first view upward that takes the hold is below the scroller.
-      let holder = scroller.find(
+      // A hold on a word in it opens the bubble's own menu.
+      const at = scroller.find(
         (node) => (node.type as unknown) === "Text" && textOf(node) === word,
-      ).parent;
-      while (holder && holder !== scroller && typeof holder.props.onLongPress !== "function")
-        holder = holder.parent;
-      expect(holder).not.toBe(scroller);
-      expect(holder!.props).toMatchObject({ accessible: false, delayLongPress: 500 });
-      const asked = native.sheets.length;
-      await act(async () => {
-        holder!.props.onPressIn({ nativeEvent: {} });
-        holder!.props.onLongPress({ nativeEvent: {} });
-      });
-      expect(native.sheets, word).toHaveLength(asked + 1);
-      expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);
-      await choose("Cancel");
+      );
+      expect(heldMenu(at)?.titles, word).toEqual(["Reply", "React", "Copy", "Select Text"]);
     }
     // The link in the table keeps its own presses, below the hold.
     const link = bubble.find(
@@ -1358,7 +1341,6 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await hold(drawn, theirs(drawn));
     await choose("React");
     await drawn.update({ task: { ...chat.task(), key: "another-task", title: "Backups" } });
-    expect(native.dismissed).toBe(1);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
     // Back on the task, the chat reads its history again.
@@ -1373,7 +1355,6 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
       connection: { ...state.connection, gatewayId: "another-engine" },
     });
     await drawn.update({ state: replaced });
-    expect(native.dismissed).toBe(2);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
     await drawn.update({});
@@ -1386,7 +1367,6 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await hold(drawn, theirs(drawn));
     await choose("React");
     await drawn.update({ state: naming });
-    expect(native.dismissed).toBe(2);
     await choose(/Thumbs up/);
     expect(reactions()).toEqual([]);
     await drawn.update({});
@@ -1394,7 +1374,6 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     // choices act in is let go, and its choice does nothing.
     await hold(drawn, theirs(drawn));
     await drawn.update({ state: (state) => ({ ...state, transcripts: {} }) });
-    expect(native.dismissed).toBe(3);
     await choose("Copy");
     await drawn.update({});
     // The app out of the front: nothing.
@@ -1405,7 +1384,6 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     // The chat gone: its sheet is put away, and its choice does nothing.
     await hold(drawn, theirs(drawn));
     await act(async () => drawn.renderer.unmount());
-    expect(native.dismissed).toBe(4);
     await choose("Copy");
     await act(() => sleep(20));
     expect(native.copied).toEqual([]);
@@ -1443,7 +1421,6 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     });
     await hold(drawn, theirs(drawn));
     await drawn.update({ state: naming });
-    expect(native.dismissed).toBe(0);
     await choose("Copy");
     await settle(() => native.copied.length === 1);
     expect(native.copied).toEqual([BOT_TEXT]);

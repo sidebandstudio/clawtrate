@@ -9,15 +9,33 @@ import { AGENTS } from "@clawtrate/engine/wire";
 const WAIT_MS = 10 * 60_000;
 /** What the bot says once it has handed its files over. */
 export const HANDED_OVER = "That's everything I made.";
+/** What a bot handing a document over in two goes asks between them. */
+export const SEND_THE_REST = "Shall I send the other format?";
 /** What a bot that waits for a steer says first. */
 export const STEER_ME = "Steer me when you like.";
 /** What a bot says of a steer it took, ahead of the steer's words. */
 export const STEERED = "Steered: ";
+/** What a bot says once its call of `publish_brief` has ended, however it ended. */
+export const BRIEF_TRIED = "I tried to publish a brief.";
+/** The title of the brief a brief routine's run publishes when asked for this morning's brief. */
+export const BRIEF_TITLE = "Garden brief";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
 /** The script a turn plays, by a word in its message. */
 export function scriptFor(text: string): ScriptStep[] {
+  // "write this morning's brief": a brief routine's run that publishes its brief and says nothing
+  // after, so the brief is the run's reply; "… and wait" keeps the run going after it, until Stop.
+  if (/\bwrite this morning's brief\b/i.test(text))
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: BRIEF_TITLE, needs_you: [], today: [], overnight: [] },
+      },
+      ...(/\band wait\b/i.test(text) ? [{ type: "pause" as const, ms: WAIT_MS }] : []),
+    ];
   if (/\bquestion\b/i.test(text))
     return [
       {
@@ -51,6 +69,18 @@ export function scriptFor(text: string): ScriptStep[] {
       { type: "say", pieces: ["Working on it."] },
       { type: "pause", ms: WAIT_MS },
     ];
+  // "publish a brief": a brief with nothing in it, through the engine's `publish_brief`, which
+  // takes one only in a brief routine's run.
+  if (/\bpublish a brief\b/i.test(text))
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: "Quiet night", needs_you: [], today: [], overnight: [] },
+      },
+      { type: "say", pieces: [BRIEF_TRIED] },
+    ];
   const page = /^publish page (\S+)$/i.exec(text)?.[1];
   if (page)
     return [
@@ -62,6 +92,32 @@ export function scriptFor(text: string): ScriptStep[] {
       },
       { type: "say", pieces: [HANDED_OVER] },
     ];
+  // 'hand over the document "Trail report": out/report.pdf out/report.docx': each file handed
+  // over as one format of that document, with a line of its own, then a line. With "in two goes"
+  // before the colon, the first is handed over, then the bot asks before it hands over the rest.
+  const document = /\bhand over the document "([^"]+)"( in two goes)?:\s+(\S.*)$/i.exec(text);
+  if (document) {
+    const sends = document[3]!
+      .trim()
+      .split(/\s+/)
+      .map((path, index): ScriptStep => ({
+        type: "tool",
+        id: `send-file-${index + 1}`,
+        tool: "send_file",
+        input: { path, document: document[1]!, caption: `Here is ${path}.` },
+      }));
+    const ask: ScriptStep = {
+      type: "ask",
+      id: "rest",
+      kind: "question",
+      prompt: SEND_THE_REST,
+      options: [{ id: "yes", label: "Send it" }],
+    };
+    return [
+      ...(document[2] ? [sends[0]!, ask, ...sends.slice(1)] : sends),
+      { type: "say", pieces: [HANDED_OVER] },
+    ];
+  }
   // "hand over out/chart.png out/notes.txt": each file of the bot's folder handed to the person
   // with the engine's `send_file`, one call after another, then a line.
   const handed = /\bhand over\s+(\S.*)$/i.exec(text)?.[1]?.trim().split(/\s+/);

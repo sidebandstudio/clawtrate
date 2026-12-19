@@ -34,8 +34,10 @@ export const JOBS: readonly (readonly string[])[] = [
  * The engine checks' jobs, apart from the gateway's: they start no development gateway, and a
  * gateway check's failure, which ends its job (--bail=1), can't keep them from running. Minutes
  * are each check's median over its runs on GitHub's runner, December 8 to 11, 2026, most of them
- * started by hand for that check alone. A job holds about 95, which leaves the set-up and a slow
- * runner inside 180 minutes; the last holds less, as it also runs every engine check no list names.
+ * started by hand for that check alone; from job 7 on, the median over the nightlies of December 13
+ * to 16, and a check not yet timed counts as 9. A job holds about 85, which leaves the set-up and a
+ * slow runner inside 180 minutes; the last also runs every engine check no list names, so a new
+ * check runs before anyone places it, and gets a list of its own once that job nears 95.
  */
 export const ENGINE_JOBS: readonly (readonly string[])[] = [
   [
@@ -88,10 +90,87 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-687:", // not timed on iPhone
     "on the engine: F-666:", // open on iPhone: not timed
     "on the engine: F-667:", // open on iPhone: not timed
+    "on the engine: F-235:", // 4
+  ],
+  [
+    "on the engine: F-732:", // 3
+    "on the engine: F-119 F-121 F-122 F-124 F-440:", // 26
+    "on the engine: F-017 jobs:", // not timed
+    "on the engine: F-067:", // not timed
+    "on the engine: F-022 F-056 F-277 F-278:", // not timed
+    "on the engine: F-040 F-043 #2433:", // not timed
+    "on the engine: F-020 F-323:", // not timed
+    "on the engine: F-095 F-433:", // not timed
+  ],
+  [
+    "on the engine: a routine's message:", // 9
+    "on the engine: F-678:", // 21
+    "on the engine: F-011:", // not timed
+    "on the engine: F-717:", // not timed
+    "on the engine: F-050 F-276 F-464:", // not timed
+    "on the engine: F-045:", // not timed
+    "on the engine: F-694: on iPhone", // not timed
+    "on the engine: F-674:", // not timed
+  ],
+  [
+    "on the engine: F-005 F-714:", // 9
+    "on the engine: F-189 F-195 F-352:", // 19
+    "on the engine: F-686:", // 3
+    "on the engine: F-017 plain:", // not timed
+    "on the engine: F-243 F-260 F-283:", // not timed
+    "on the engine: F-648:", // not timed
+    "on the engine: F-694: a task past its first page", // not timed
+    "on the engine: F-081 F-084 F-089:", // not timed
+    "on the engine: F-715:", // not timed
+  ],
+  [
+    "on the engine: F-001 F-263:", // 14
+    "on the engine: on iPhone, Search opens", // 7
+    "on the engine: F-351:", // 9
+    "on the engine: F-206:", // not timed
+    "on the engine: F-696:", // not timed
+    "on the engine: F-035:", // not timed
+    "on the engine: F-070 F-071:", // not timed
+    "on the engine: F-707 F-708 F-706 F-238 F-622 F-721:", // not timed
+    "on the engine: F-058:", // not timed
+  ],
+  [
+    "on the engine: F-115: on iPhone, a reply's link", // 7
+    "on the engine: F-125 F-440:", // 11
+    "on the engine: F-675:", // 13
+    "on the engine: F-789:", // not timed
+    "on the engine: F-695 F-696:", // not timed
+    "on the engine: F-476 F-477:", // not timed
+    "on the engine: F-649:", // not timed
+    "on the engine: F-720:", // not timed
+    "on the engine: F-061 F-096 F-281 F-282:", // not timed
+  ],
+  [
+    "on the engine: on iPhone, a dropped connection", // 6
+    "on the engine: the live row with its turn:", // 11
+    "on the engine: F-081:", // 13
+    "on the engine: F-795:", // not timed
+    "on the engine: F-016 F-027 F-266 F-417 F-624:", // not timed
+    "on the engine: F-034 F-035 F-472 F-520 F-627:", // not timed
+    "on the engine: F-038:", // not timed
+    "on the engine: F-726:", // not timed
+    "on the engine: F-647:", // not timed
+  ],
+  [
+    "on the engine: F-252:", // 5
+    "on the engine: F-684:", // 12
+    "on the engine: F-685:", // 13
+    "on the engine: F-791:", // not timed
+    "on the engine: F-048 F-049 F-265:", // not timed
+    "on the engine: F-043: fast mode", // not timed
+    "on the engine: F-670 F-671:", // not timed
+    "on the engine: F-423 F-090 F-429:", // not timed
+    "on the engine: F-068 F-073 F-097 F-106:", // not timed
   ],
 ];
 
 export const DUO_CHECKS = [
+  "#3369: on the engine: open Duo",
   "on the engine: F-622:",
   "on the engine: F-622 F-665:",
   "on the engine: F-622 F-668:",
@@ -124,8 +203,8 @@ export const PR_CHECKS: readonly string[] = [
   "on the engine: on iPhone, Home lists", // the engine's bots, a chat's reply, and Stop
 ];
 
-/** The title every check on the engine starts with. */
-const ON_THE_ENGINE = "on the engine:";
+const ON_THE_ENGINE = /(?:#\d+: )?on the engine:/;
+export const engineCheck = (title: string) => title.search(ON_THE_ENGINE) === 0;
 
 /** Vitest's --testNamePattern for the pull-request set. */
 export function prPattern(pr = PR_CHECKS): string {
@@ -138,6 +217,8 @@ export function prPattern(pr = PR_CHECKS): string {
  * check's proxy, on Home, and pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
+  "#3369: on the engine: Home",
+  "#3369: on the engine: open Duo",
   "on the engine: F-648:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: F-707 F-708 F-706 F-238 F-622 F-721:",
@@ -257,7 +338,7 @@ export function jobProblems(
   };
   if (jobs.length === 0)
     for (const title of titles)
-      if (!title.startsWith(ON_THE_ENGINE))
+      if (!engineCheck(title))
         problems.push(`"${title.slice(0, 60)}…" is not on the engine, and no numbered job runs it`);
   const jobOf = new Map<string, number>();
   jobs.forEach((entries, i) => {
@@ -304,7 +385,7 @@ export function prProblems(
       problems.push(`PR_CHECKS names "${entry}", which starts ${found.length} checks`);
     const [title] = found;
     if (found.length !== 1 || !title) continue;
-    if (!title.startsWith(ON_THE_ENGINE) || !startsOnItsOwn(title, ownStart))
+    if (!engineCheck(title) || !startsOnItsOwn(title, ownStart))
       problems.push(`PR_CHECKS names "${entry}", which is not a check on the engine`);
   }
   return problems;
@@ -331,7 +412,7 @@ export function engineProblems(
       if (found.length > 1)
         problems.push(`${where} names "${entry}", which starts ${found.length} checks`);
       for (const title of found) {
-        if (!title.startsWith(ON_THE_ENGINE))
+        if (!engineCheck(title))
           problems.push(`${where} names "${entry}", which is not a check on the engine`);
         const first = jobOf.get(title);
         if (first !== undefined)
@@ -342,7 +423,7 @@ export function engineProblems(
   });
   jobs.forEach((entries, i) => {
     for (const entry of entries)
-      if (titles.some((title) => names(entry, title) && title.startsWith(ON_THE_ENGINE)))
+      if (titles.some((title) => names(entry, title) && engineCheck(title)))
         problems.push(
           `job ${i + 1} names "${entry}", a check on the engine: list it in ENGINE_JOBS`,
         );
@@ -372,7 +453,7 @@ export function jobPattern(job: number, jobs = JOBS): string {
     throw new Error(`there are ${jobs.length} iOS jobs; ${job} is not one of them`);
   const start = `^${escape(SUITE)} > `;
   if (job < jobs.length) return `${start}${any(jobs[job - 1]!)}`;
-  return `${start}(?!${any([...jobs.slice(0, -1).flat(), ON_THE_ENGINE])})`;
+  return `${start}(?!${any(jobs.slice(0, -1).flat())}|${ON_THE_ENGINE.source})`;
 }
 
 /** Vitest's --testNamePattern for engine job `job` (from 1): its own checks, or for the last every
@@ -383,7 +464,7 @@ export function enginePattern(job: number, engineJobs = ENGINE_JOBS): string {
   const start = `^${escape(SUITE)} > `;
   if (job < engineJobs.length) return `${start}${any(engineJobs[job - 1]!)}`;
   const others = engineJobs.slice(0, -1).flat();
-  return `${start}(?=${escape(ON_THE_ENGINE)})${others.length === 0 ? "" : `(?!${any(others)})`}`;
+  return `${start}(?=${ON_THE_ENGINE.source})${others.length === 0 ? "" : `(?!${any(others)})`}`;
 }
 
 /**

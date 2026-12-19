@@ -17,12 +17,13 @@ import {
   type AccountsState,
   type Bot,
   type BotBinding,
+  type EngineAgent,
   type GatewayAccount,
   type UsageReport,
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { asOf, LIMITS_ERROR } from "../../../packages/ui/src/usage/words.ts";
-import { createElement, useSyncExternalStore, type ReactNode } from "react";
+import { createElement, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -31,8 +32,9 @@ import {
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { UNCONFIRMED } from "../src/screens/Providers.tsx";
+import { SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
+import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
@@ -42,6 +44,7 @@ import { removeLegacyConversationSettings } from "../src/reads-store.ts";
 import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 import type { Permission } from "../src/host/push.ts";
@@ -903,6 +906,7 @@ async function usageSettings(
       now?: number;
       bots?: ClawtrateState["bots"];
       connection?: Partial<ClawtrateState["connection"]>;
+      engineAgents?: EngineAgent[];
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -912,6 +916,7 @@ async function usageSettings(
         ...state,
         bots: next.bots ?? state.bots,
         connection: { ...state.connection, ...next.connection },
+        ...(next.engineAgents && { engineAgents: next.engineAgents }),
       };
       await act(async () => renderer.update(tree()));
     },
@@ -1005,6 +1010,54 @@ it.each(["horizontal", "vertical"] as const)(
 );
 
 describe("Usage in iPhone Settings", () => {
+  it("#3451: a limit is the system's capacity gauge and a bot's share its progress bar, in the accent until 80%, then amber", async () => {
+    const drawn = async (props: ComponentProps<typeof Bar>) => {
+      let view!: ReactTestRenderer;
+      await act(async () => {
+        view = create(
+          createElement(
+            ThemeContext.Provider,
+            { value: themeFor("dark") },
+            createElement(Bar, props),
+          ),
+        );
+      });
+      const host = view.root.findByType("Host" as never);
+      const [bar] = host.children as ReactTestInstance[];
+      return {
+        host: host.props,
+        type: bar!.type,
+        value: bar!.props.value,
+        style: modifierOf(
+          bar!.props,
+          bar!.type === ("Gauge" as never) ? "gaugeStyle" : "progressViewStyle",
+        ),
+        tint: modifierOf(bar!.props, "tint"),
+        hidden: modifierOf(bar!.props, "accessibilityHidden"),
+      };
+    };
+    expect(await drawn({ width: 42, limit: true })).toEqual({
+      host: expect.objectContaining({ colorScheme: "dark", matchContents: { vertical: true } }),
+      type: "Gauge",
+      value: 0.42,
+      style: "linearCapacity",
+      tint: DARK["accent-line"],
+      hidden: true,
+    });
+    expect(await drawn({ width: 100, limit: true, warning: true })).toMatchObject({
+      type: "Gauge",
+      value: 1,
+      tint: DARK.warn,
+    });
+    expect(await drawn({ width: 20 })).toMatchObject({
+      type: "ProgressView",
+      value: 0.2,
+      style: "linear",
+      tint: DARK["accent-line"],
+      hidden: true,
+    });
+  });
+
   it("F-618: swipes back inside Settings and reuses Usage figures without reading the preview", async () => {
     const screen = await usageSettings();
     try {
@@ -1061,14 +1114,13 @@ describe("Usage in iPhone Settings", () => {
       );
       expect(limit.props.accessible).toBe(true);
       expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);
-      const bar = (inRow: ReactTestInstance, width: string) =>
-        inRow.find(
-          (node) => node.props.style?.width === width && node.props.style?.height === "100%",
-        );
-      const limitFill = bar(limit, "79.7%");
-      expect(limitFill.props.style.backgroundColor).toBe(DARK.warn);
-      expect(limitFill.parent?.props.style.height).toBe(10);
-      expect(hidden(limitFill)).toBe(true);
+      const bar = (inRow: ReactTestInstance) =>
+        inRow.find((node) => ["Gauge", "ProgressView"].includes(node.type as string));
+      const limitBar = bar(limit);
+      expect(limitBar.type).toBe("Gauge");
+      expect(limitBar.props.value).toBeCloseTo(0.797);
+      expect(modifierOf(limitBar.props, "tint")).toBe(DARK.warn);
+      expect(modifierOf(limitBar.props, "accessibilityHidden")).toBe(true);
       const limitFigures = limit.children[1] as ReactTestInstance;
       expect(limitFigures.props.style.flexWrap).toBe("wrap");
       expect(
@@ -1085,7 +1137,8 @@ describe("Usage in iPhone Settings", () => {
         "pip, 200 tokens, at a time the gateway didn't give.",
       );
       expect(pip.props.style({ pressed: false }).minHeight).toBeGreaterThanOrEqual(TOUCH.taskRow);
-      expect(hidden(bar(pip, "20%"))).toBe(true);
+      expect(bar(pip).props.value).toBeCloseTo(0.2);
+      expect(modifierOf(bar(pip).props, "accessibilityHidden")).toBe(true);
       expect(byId("usage-bot-unavailable").props.accessibilityLabel).toBe(
         "unavailable, Unavailable.",
       );
@@ -1669,6 +1722,55 @@ describe("iPhone Settings on the engine", () => {
       }
     }
   });
+
+  it("#3064: on the engine, Usage names only the installed agents that never report limits, as the desktop does", async () => {
+    const read = async (command: BridgeCommand) =>
+      command.type === "readUsageLimits"
+        ? parseLimits({
+            updatedAt: 1000,
+            providers: [
+              {
+                provider: "codex",
+                displayName: "Codex",
+                windows: [{ label: "5-hour", usedPercent: 40, resetAt: null }],
+              },
+              { provider: "claude", displayName: "Claude Code", windows: [] },
+              { provider: "opencode", displayName: "OpenCode", windows: [] },
+              { provider: "kiro", displayName: "Kiro", windows: [] },
+            ],
+          })
+        : readUsage(command);
+    const agent = (agent: string, state: EngineAgent["state"]) => ({ agent, state }) as EngineAgent;
+    for (const [agents, line] of [
+      [[], null],
+      [
+        [agent("opencode", "not-signed-in"), agent("kiro", "not-found")],
+        "OpenCode doesn't report its limits.",
+      ],
+      [
+        [agent("opencode", "ready"), agent("kiro", "unknown")],
+        "OpenCode and Kiro don't report their limits.",
+      ],
+    ] as const) {
+      const screen = await usageSettings(read, undefined, undefined, true);
+      try {
+        await screen.render({
+          connection: { engine: true, computer: "Garden Mac" },
+          engineAgents: [...agents],
+        });
+        await screen.button("usage-open");
+        expect(textOf(screen.byId("usage-limits-silent"))).toBe(
+          "No limits reported for Claude Code.",
+        );
+        const never = screen.renderer.root.findAll(
+          (node) => typeof node.type === "string" && node.props.testID === "usage-limits-never",
+        );
+        expect(never.map(textOf)).toEqual(line === null ? [] : [line]);
+      } finally {
+        screen.dispose();
+      }
+    }
+  });
 });
 
 describe("Providers in iPhone Settings on the engine", () => {
@@ -1755,6 +1857,78 @@ describe("Providers in iPhone Settings on the engine", () => {
     press(renderer, "provider-bot-pip");
     expect(closed).toHaveBeenCalled();
     expect(opened).toHaveBeenCalledExactlyOnceWith("pip");
+  });
+
+  it("#3064: a signed-out agent that signs in only in its own terminal shows the engine's command to copy", () => {
+    const signedOut = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", { plan: "max" }),
+          account("opencode:opencode", { status: "missing" }),
+        ],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "opencode", state: "not-signed-in", signInCommand: "opencode auth login" },
+        // Signed in: its command is not shown.
+        { agent: "kiro", state: "ready", signInCommand: "kiro-cli login" },
+      ] as EngineAgent[],
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOut,
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-opencode" }))).toBe(
+      "To sign in to OpenCode, run this on Garden Mac.opencode auth loginCopy",
+    );
+    expect(byRole(renderer, "button", "Copy opencode auth login")).toHaveLength(1);
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in")).toEqual([]);
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in-kiro")).toEqual(
+      [],
+    );
+  });
+
+  it("#3064: a signed-out named subscription keeps the computer referral, since the command signs in another folder", () => {
+    const named = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", {}),
+          account("claude:work", { label: "Work", ownSignIn: "not-signed-in" }),
+        ],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "claude", state: "ready", signInCommand: "claude auth login" },
+      ] as EngineAgent[],
+    };
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      named,
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
+      SIGN_IN_ON_COMPUTER,
+    );
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "providers-sign-in-claude"),
+    ).toEqual([]);
   });
 
   it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
@@ -2062,7 +2236,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
   const bots = ["Pip", "Otto", "Ada", "Bram"].map((name) => ({ id: name.toLowerCase(), name }));
 
   /** Settings on an engine whose state the test changes, with what Settings sent. */
-  function open(engineUpdate?: EngineUpdateState, connection = managing) {
+  function open(engineUpdate?: EngineUpdateState, connection = managing, onStack = false) {
     const send = vi.fn(async (_command: BridgeCommand) => {});
     const shown = createStore<Partial<ClawtrateState>>({
       connection,
@@ -2092,6 +2266,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
             state: { ...initialState, ...OFF, ...extra },
             now: 0,
             visible,
+            onStack,
             onClose: () => {},
             onOpenBot: () => {},
           }),
@@ -2417,5 +2592,14 @@ describe("F-791: Update engine in iPhone Settings", () => {
     press(closed.renderer, "settings-close");
     expect(closed.sent()).toContainEqual({ type: "dismissEngineUpdate" });
     act(() => closed.renderer.unmount());
+  });
+
+  it("on the stack, a retried end and a Settings taken away put nothing away", () => {
+    const view = open({ phase: "rolled-back", version: "1.0.0" }, managing, true);
+    press(view.renderer, "engine-update-open");
+    press(view.renderer, "engine-update-again");
+    view.set({ engineUpdate: { phase: "waiting" } });
+    act(() => view.renderer.unmount());
+    expect(view.sent()).not.toContainEqual({ type: "dismissEngineUpdate" });
   });
 });

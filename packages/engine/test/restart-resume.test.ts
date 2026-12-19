@@ -228,6 +228,93 @@ async function allEnded(engine: { port: number }, taskId: string, count: number)
 }
 
 describe("a restart after the engine was killed", () => {
+  for (const [handoff, receipt] of [
+    ["here", "missing"],
+    ["task", "missing"],
+    ["here", "running"],
+    ["here", "completed"],
+    ["background", "completed"],
+  ] as const) {
+    it(`F-587: resumes only the task after a committed ${handoff} start with its receipt ${receipt}`, async () => {
+      const { home, taskId, botId } = await seeded();
+      queued(home, taskId, ["Have a task write the report."]);
+      await cutAt(home, "giving");
+      const turnId = kept(home).turns[0]!.id;
+      // What survived on disk: the program had its input and the tool committed the start,
+      // but the engine never got to end the calling turn.
+      const record = openRecord(join(home, "record.sqlite"));
+      let child: string;
+      try {
+        const result = record.commit({
+          id: "start-report",
+          kind: "task.start",
+          payload: {
+            botId,
+            ...(handoff !== "background" && { handoff }),
+            text: "Write the report.",
+            startedBy: { botId, taskId, turnId, tool: "start_task" },
+          },
+          at: Date.now(),
+        });
+        expect(result.receipt.status).toBe("accepted");
+        child = String(result.events[0]!.taskId);
+        if (receipt !== "missing") {
+          const item = record.commit({
+            id: "start-item",
+            kind: "turn.item",
+            payload: {
+              turnId,
+              itemId: "call",
+              kind: "tool_call",
+              title: "start_task",
+              engineTool: "start_task",
+              status: receipt,
+              ...(receipt === "completed" && { startedTaskId: child }),
+            },
+            at: Date.now(),
+          });
+          expect(item.receipt.status).toBe("accepted");
+        }
+      } finally {
+        record.close();
+      }
+      const again = scripted([say("Report ready.")]);
+      const engine = await start(home, again.agents);
+      await allEnded(engine, child, 1);
+      await engine.close();
+      expect(again.agent.started.map((turn) => turn.text)).toEqual(["Write the report."]);
+      const after = openRecord(join(home, "record.sqlite"));
+      try {
+        const source = after.snapshot(taskId);
+        expect(source.turns).toMatchObject([
+          { status: handoff === "background" ? "stopped" : "finished" },
+        ]);
+        // What the restart did to the calling turn: a turn its handoff finished says nothing of a
+        // restart; one that went on after a background start is work whose outcome is unknown,
+        // its start no action left open.
+        if (handoff === "background") {
+          expect(source.turns[0]).toMatchObject({
+            failureKind: "engine-restarted",
+            recovery: { outcome: "unknown" },
+          });
+          expect(source.turns[0]!.recovery).not.toHaveProperty("action");
+        } else {
+          expect(source.turns[0]).not.toHaveProperty("recovery");
+          expect(source.turns[0]!.failureKind).toBeNull();
+        }
+        expect(source.items).toMatchObject([{ status: "completed", startedTaskId: child }]);
+        if (receipt !== "missing") expect(source.items[0]!.id).toBe("call");
+        expect(
+          source.messages
+            .filter((message) => message.role === "bot")
+            .map((message) => message.text),
+        ).toEqual(handoff === "here" ? ["Report ready."] : []);
+      } finally {
+        after.close();
+      }
+    }, 30_000);
+  }
+
   for (const cut of ["taken", "opening"] as const) {
     it(`with the turn's input never given (${cut}): runs it once, in its place ahead of the next, on the same start`, async () => {
       const { home, taskId } = await seeded();
@@ -502,6 +589,26 @@ describe("a turn put back by a restart", () => {
     expect(kept(home).turns.map((turn) => [turn.status, turn.failure_kind])).toEqual([
       ["stopped", "engine-restarted"],
     ]);
+  }, 30_000);
+
+  it("writes its reply under ids of its own attempt, never an earlier attempt's, and is said resumed", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, turnId } = await quitWhileOpening(clock);
+    const again = scripted([say("Back")]);
+    const engine = await start(home, again.agents, { clock });
+    await allEnded(engine, taskId, 1);
+    await engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    const replies = db.prepare("SELECT id FROM messages WHERE role = 'bot'").all() as {
+      id: string;
+    }[];
+    const recovery = db.prepare("SELECT recovery_json FROM turns").get() as {
+      recovery_json: string;
+    };
+    db.close();
+    expect(replies.map((each) => each.id.startsWith(`${turnId}~2/`))).toEqual([true]);
+    expect(JSON.parse(recovery.recovery_json)).toMatchObject({ generation: 2, outcome: "resumed" });
   }, 30_000);
 
   it("never goes once its time limit ran out while the engine was off", async () => {

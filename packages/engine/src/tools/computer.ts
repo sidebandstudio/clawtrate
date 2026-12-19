@@ -3,90 +3,25 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
-import { z } from "zod";
-import type { ComputerAction, ComputerHost, ComputerResult, Point } from "../computer.ts";
-import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
-
-const pixel = z.number().int().min(0).max(16383).optional();
-const input = {
-  action: z.enum([
-    "screenshot",
-    "click",
-    "double_click",
-    "right_click",
-    "move",
-    "drag",
-    "scroll",
-    "key",
-    "type",
-  ]),
-  x: pixel,
-  y: pixel,
-  to_x: pixel,
-  to_y: pixel,
-  direction: z.enum(["up", "down", "left", "right"]).optional(),
-  amount: z.number().int().min(1).max(100).optional(),
-  keys: z.string().min(1).max(80).optional(),
-  text: z.string().min(1).max(4096).optional(),
-};
-const modifiers = new Map([
-  ["cmd", "cmd"],
-  ["command", "cmd"],
-  ["meta", "cmd"],
-  ["shift", "shift"],
-  ["ctrl", "ctrl"],
-  ["control", "ctrl"],
-  ["alt", "alt"],
-  ["option", "alt"],
-]);
-const keys =
-  /^(?:[a-z]|f(?:[1-9]|1[0-2])|enter|tab|escape|space|backspace|delete|home|end|pageup|pagedown|up|down|left|right)$/;
-
-function point(x?: number, y?: number): Point {
-  if (x === undefined || y === undefined)
-    return refuse("Give both coordinates from the screenshot.");
-  return { x, y };
-}
-
-function actionOf(args: z.infer<z.ZodObject<typeof input>>): ComputerAction {
-  const { action, x, y, to_x, to_y, text, direction, amount } = args;
-  switch (action) {
-    case "screenshot":
-      return { action };
-    case "type":
-      return { action, text: text ?? refuse("Give the text to type.") };
-    case "key": {
-      const parts =
-        args.keys
-          ?.toLowerCase()
-          .split("+")
-          .map((part) => part.trim()) ?? [];
-      const last = parts.pop();
-      const key = last === "return" ? "enter" : last === "esc" ? "escape" : last;
-      if (!key || !keys.test(key))
-        return refuse("Give a key or shortcut. Use type for characters.");
-      return {
-        action,
-        key,
-        modifiers: parts.map((part) => modifiers.get(part) ?? refuse("Unknown modifier.")),
-      };
-    }
-    case "scroll":
-      return {
-        action,
-        ...point(x, y),
-        direction: direction ?? refuse("Give a scroll direction."),
-        amount: amount ?? 3,
-      };
-    case "drag":
-      return { action, ...point(x, y), to: point(to_x, to_y) };
-    default:
-      return { action, ...point(x, y) };
-  }
-}
+import { input, actionOf } from "./computer-actions.ts";
+import { computerActivity } from "./computer-activity.ts";
+import { computerView } from "./computer-view.ts";
+import type { ComputerAction, ComputerHost, ComputerResult } from "../computer.ts";
+import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
 
 const stopped = "Computer use stopped.";
 const unavailable = "This Mac couldn't carry out that action.";
+
+/** The session guide and the tool listing must give the same fallback rule. */
+export const COMPUTER_RULES =
+  "To use a Mac desktop or app, try the computer tool first. Use AppleScript or JXA from the " +
+  "shell only if computer is unavailable or cannot do the job. Never use a fallback to bypass " +
+  "a permission, a refusal, Stop or Take control. If the Mac is locked, has no display or has " +
+  "no one signed in, stop and say why in one line. Do not retry or ask anyone to unlock it. " +
+  "If screen capture fails or needs confirmation, stop and tell the person why in one line. " +
+  "Do not retry or use a script or another tool to get around it. " +
+  "Only the person answers Mac permission dialogs. Never answer one yourself.";
+
 function resultOf(result: ComputerResult) {
   switch (result.status) {
     case "picture":
@@ -170,55 +105,27 @@ export function computerTool(host: ComputerHost | null) {
         turnId: string;
         stop: AbortController;
         busy: boolean;
-        needsPicture: boolean;
+        needsPicture: "control" | "setup" | undefined;
+        stopReason?: string;
       }
     | undefined;
   let waiting: Waiting | undefined;
-  // This belongs to the person, not to a run. A different bot or a new turn must also wait.
-  let held: AbortController | undefined;
   let dispatch: Promise<ComputerResult> | undefined;
-  const control: DirectCall = async ({ take }) => {
-    if (typeof take !== "boolean") return { refused: "Choose who has control." };
-    if (take) {
-      held ??= new AbortController();
-      if (owner) owner.needsPicture = true;
-      // An atomic action already sent to the Mac must settle before we acknowledge takeover.
-      await dispatch?.catch(() => undefined);
-    } else {
-      held?.abort();
-      held = undefined;
-    }
-    return { value: held !== undefined };
-  };
-
-  function view(record: ToolContext["record"]): DirectCall {
-    return async ({ taskId, full }, signal) => {
-      if (
-        !host?.preview ||
-        typeof taskId !== "string" ||
-        typeof full !== "boolean" ||
-        signal.aborted
-      )
-        return { refused: "This view is unavailable." };
-      const local = () =>
-        record.view((state) => {
-          const task = state.task(taskId);
-          const bot = task && state.bot(task.botId);
-          return bot?.status === "ready" && bot.worksOn === null;
-        });
-      if (!local()) return { refused: "This task isn't on this Mac." };
-      const frame = await host.preview(full);
-      if (signal.aborted || !local()) return { refused: "This view has ended." };
-      const run = owner;
-      const working =
-        run?.taskId === taskId &&
-        !run.stop.signal.aborted &&
-        record.view((state) => state.canUseMac(run.botId, taskId));
-      return {
-        value: { ...frame, working, control: held !== undefined && dispatch === undefined },
-      };
-    };
-  }
+  const activity = computerActivity(host, () => {
+    // Cancel the bot before releasing the pause. A local Stop is never a handback.
+    owner?.stop.abort();
+    view.stop();
+    host?.closePreview?.();
+    host?.close();
+  });
+  const view = computerView(
+    host,
+    () => {
+      if (owner) owner.needsPicture = "control";
+      return dispatch;
+    },
+    activity,
+  );
 
   // Keep the request open while System Settings is in front. Only the Mac can settle it.
   async function waitForGrant(
@@ -226,7 +133,7 @@ export function computerTool(host: ComputerHost | null) {
     turnId: string,
     permission: Permission,
     signal: AbortSignal,
-  ) {
+  ): Promise<ComputerResult> {
     const requestId = `computer-settings-${randomUUID()}`;
     const request = {
       turnId,
@@ -263,7 +170,7 @@ export function computerTool(host: ComputerHost | null) {
       card.finish(granted);
     }
   }
-  const close = () => {
+  const endRun = () => {
     owner?.stop.abort();
     owner = undefined;
     host?.close();
@@ -271,10 +178,9 @@ export function computerTool(host: ComputerHost | null) {
   const tool: Tool = defineTool({
     name: "computer",
     description:
-      "See and use this Mac. Take a screenshot first. Use pixels from the latest screenshot for x,y " +
-      "and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type. " +
-      "Clawtrate asks for access. If the Mac is locked or unavailable, stop, say why in one line, " +
-      "and do not retry or ask anyone to unlock it.",
+      COMPUTER_RULES +
+      " Clawtrate asks for access. Take a screenshot first. Use pixels from the latest screenshot " +
+      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type.",
     input,
     async run(args, context) {
       const action = actionOf(args);
@@ -283,23 +189,35 @@ export function computerTool(host: ComputerHost | null) {
       if (!turn || turn.stopRequested || context.signal.aborted) return refuse(stopped);
       const bot = record.view((state) => state.bot(botId));
       if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
-      if (!host) return refuse(`Open Clawtrate on this Mac to let ${bot.name} use it.`);
-      const run = (owner ??= {
-        botId,
-        taskId,
-        turnId: turn.id,
-        stop: new AbortController(),
-        busy: false,
-        needsPicture: held !== undefined,
-      });
-      if (run.turnId !== turn.id || run.busy) return refuse("This Mac is already in use.");
+      if (!host) return refuse("Computer use is unavailable on this Mac.");
+      if (view.stopped(taskId, turn.id)) return refuse(stopped);
+      if (!owner) {
+        const stop = new AbortController();
+        if (activity)
+          stop.signal.addEventListener("abort", () => activity.bot(undefined), { once: true });
+        owner = {
+          botId,
+          taskId,
+          turnId: turn.id,
+          stop,
+          busy: false,
+          needsPicture: view.held() ? "control" : undefined,
+        };
+      }
+      const run = owner;
+      if (run.turnId !== turn.id) return refuse("This Mac is already in use.");
+      if (run.stopReason) return run.stopReason;
       if (run.stop.signal.aborted) return refuse(stopped);
+      if (run.busy) return refuse("This Mac is already in use.");
       run.busy = true;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       try {
         const allowed = () => record.view((state) => state.canUseMac(botId, taskId));
+        let missing: Permission | undefined;
+        let result: ComputerResult = { status: "ready" };
         if (!allowed()) {
           const state = await host.perform({ action: "check" }, signal);
+          if (signal.aborted) return refuse(stopped);
           if (
             state.status === "locked" ||
             state.status === "display" ||
@@ -308,42 +226,80 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return resultOf(state);
           }
-          if (
-            signal.aborted ||
-            !(await ask(context, turn.id, bot.name, signal)) ||
-            signal.aborted
-          ) {
+          if (!(await ask(context, turn.id, bot.name, signal)) || signal.aborted) {
             run.stop.abort();
             return refuse(stopped);
           }
+          // A Mac grant can change while the bot's own consent card is still open.
+          if (
+            host.prepareCapture &&
+            (state.status === "accessibility" || state.status === "recording")
+          ) {
+            missing = state.status;
+            result = await host.perform({ action: "check" }, signal);
+          }
         }
-        let result: ComputerResult = { status: "ready" };
+        if (activity && !signal.aborted && allowed()) {
+          view.start();
+          activity.bot(bot.name);
+        }
         while (!signal.aborted && allowed()) {
           if (result.status === "ready") {
+            const held = view.held();
             if (held) {
-              const resume = AbortSignal.any([signal, held.signal]);
+              const resume = AbortSignal.any([signal, held]);
               await new Promise<void>((resolve) =>
                 resume.addEventListener("abort", () => resolve(), { once: true }),
               );
               continue;
             }
-            // Never play a queued click or keystroke into a window the person may have changed.
-            if (run.needsPicture && action.action !== "screenshot")
+            // Either grant can change focus. Only a newly granted Screen Recording
+            // permission needs the discarded setup frame, which cannot authorize input.
+            if (missing && host.prepareCapture) run.needsPicture = "setup";
+            const prepare = missing === "recording" ? host.prepareCapture?.bind(host) : undefined;
+            missing = undefined;
+            if (!prepare && run.needsPicture && action.action !== "screenshot") {
+              if (run.needsPicture === "setup") return "Take a fresh screenshot before continuing.";
               return refuse("Control returned. Take a fresh screenshot before continuing.");
-            const sent = (dispatch = host.perform(action, signal));
+            }
+            const sent: Promise<ComputerResult> = (dispatch = prepare
+              ? prepare(signal)
+              : host.perform(action, signal));
             try {
               result = await sent;
-              if (result.status === "picture" && !held) run.needsPicture = false;
+              if (result.status === "picture" && !view.held()) run.needsPicture = undefined;
             } finally {
               if (dispatch === sent) dispatch = undefined;
             }
+            if (prepare) {
+              if (result.status === "ready") continue;
+              break;
+            }
           }
           if (result.status !== "accessibility" && result.status !== "recording") break;
-          result = await waitForGrant(context, turn.id, result.status, signal);
+          missing = result.status;
+          result = await waitForGrant(context, turn.id, missing, signal);
         }
         if (signal.aborted) return refuse(stopped);
+        if (
+          result.status === "capture-failed" ||
+          result.status === "confirmation" ||
+          result.status === "dialog"
+        ) {
+          run.stopReason = {
+            "capture-failed": "Clawtrate couldn't capture this Mac's screen.",
+            confirmation: "Screen capture needs confirmation on this Mac.",
+            dialog: "A person needs to answer the dialog on this Mac.",
+          }[result.status];
+          run.stop.abort();
+          host.close();
+          return run.stopReason;
+        }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
         return resultOf(result);
+      } catch (error) {
+        if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(stopped);
+        throw error;
       } finally {
         run.busy = false;
       }
@@ -351,14 +307,25 @@ export function computerTool(host: ComputerHost | null) {
   });
   return {
     tool,
-    close,
+    close() {
+      activity?.clear();
+      view.stop();
+      host?.closePreview?.();
+      endRun();
+    },
     callers(
       commit: ToolContext["commit"],
       record: ToolContext["record"],
     ): Record<string, DirectRequest | DirectCall> {
       return {
-        "computer.view": view(record),
-        "computer.control": control,
+        ...view.callers(record, (taskId) => {
+          const run = owner;
+          return (
+            run?.taskId === taskId &&
+            !run.stop.signal.aborted &&
+            record.view((state) => state.canUseMac(run.botId, taskId))
+          );
+        }),
         "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });
           return receipt.status === "refused"
@@ -383,8 +350,9 @@ export function computerTool(host: ComputerHost | null) {
       if (waiting && waiting.requestId === requestId) owner?.stop.abort();
     },
     end(taskId: string | null, turnId?: unknown) {
+      view.end(taskId, turnId);
       if (owner && owner.taskId === taskId && (turnId === undefined || turnId === owner.turnId))
-        close();
+        endRun();
     },
   };
 }

@@ -113,14 +113,15 @@ vi.mock("react-native-keyboard-controller", async () =>
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
-vi.mock("../src/components/ChatMenuButton.tsx", () => ({
+vi.mock("../src/components/ChatMenuButton.tsx", async (actual) => ({
+  ...(await actual<Record<string, unknown>>()),
   ChatMenuButton: (props: ComponentProps<typeof ChatMenuButton>) => {
     useEffect(() => {
       if (props.focus) native.focused.push("chat-more");
     }, [props.focus]);
     return createElement("View", {
       ...props,
-      testID: "chat-more",
+      testID: props.buttonId ?? "chat-more",
       accessibilityRole: "button",
       accessibilityLabel: props.buttonLabel,
     });
@@ -1320,7 +1321,7 @@ describe("a task's files on iPhone, on the engine", () => {
       const read = onRead.mock.calls.length;
       const swipe = await startSwipe(swipeHandlers(drawn.renderer.root)[0]!);
       expect(swipe.captured).toBe(true);
-      await swipe.move(240, 300);
+      await swipe.move(240);
       expect(drawn.commands).toHaveLength(commands);
       expect(native.focused).toHaveLength(focused);
       expect(onRead).toHaveBeenCalledTimes(read);

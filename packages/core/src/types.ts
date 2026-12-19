@@ -131,6 +131,24 @@ export type ConnectionState = {
   replyQuotes?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
+  /**
+   * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
+   * once with Undo. False on a gateway and on an engine from before: Delete asks first.
+   */
+  routineRestore?: boolean;
+  /** This engine lets paired managers use its Mac. Reset on every welcome. */
+  macComputer?: boolean;
+  /**
+   * The engine keeps calls (its welcome's `calls`): a call can be started, said in and ended. False
+   * on a gateway and on an engine from before calls, which is sent nothing of one.
+   */
+  calls?: boolean;
+  /**
+   * The engine keeps brief routines and the briefs they publish (its welcome's `briefs`): a brief
+   * routine can be made and edited. False on a gateway and on an engine from before briefs, which
+   * is sent nothing of one.
+   */
+  briefs?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -541,6 +559,11 @@ export type ChatPicture = {
    * label alone (`isLookedAtPicture`); absent for every other picture, drawn as before.
    */
   lookedAt?: true;
+  /**
+   * The document this picture is one format of, as `ChatFile.document`: only the Library reads it;
+   * the conversation draws and opens the picture as any other.
+   */
+  document?: ChatDocument;
 };
 
 /**
@@ -562,7 +585,15 @@ export type ChatFile = {
   sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
+  /**
+   * The document this file is one format of, when the engine recorded that its bot sent it so:
+   * the files with the same `id` are one document. Never guessed from a name.
+   */
+  document?: ChatDocument;
 };
+
+/** A document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export type ChatDocument = { id: string; name: string };
 
 /**
  * A file a person sent with their message, as the gateway's history names it
@@ -722,6 +753,113 @@ export type TranscriptItem = {
    * takes the place of. The item's words are the answer alone, as the engine kept it.
    */
   answers?: AnsweredQuestion;
+  /**
+   * On the engine, the call it was said in (`TaskCall.id`): a person's words spoken on a call, or
+   * a bot's reply to them. Absent on every other message.
+   */
+  callId?: string;
+  /**
+   * On the engine, a bot's reply spoken on a call whose playback was cut: how much of its words
+   * the person heard, in UTF-16 units. The words stay whole; past this they were cut off.
+   */
+  heardUpTo?: number;
+  /**
+   * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
+   * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
+   * on every other message, and on an engine from before briefs.
+   */
+  routineBrief?: RoutineBrief;
+};
+
+/**
+ * A call with a task's bot, as the engine keeps it: what the person said was turned into text on
+ * their device and sent as the task's messages (`TranscriptItem.callId`). No sound is kept. Its bot
+ * is the task's.
+ */
+export type TaskCall = {
+  id: string;
+  startedAt: number;
+  /** Null while the call is on. */
+  endedAt: number | null;
+  /** How it ended: hung up by a person, or its device's connection dropped. Null while on. */
+  ended: "hung-up" | "disconnected" | null;
+  /** It ended mid-sentence: the person's last words or the bot's last reply were cut off. */
+  incomplete: boolean;
+  /**
+   * A few words about the call, from its bot once it ends; null until then, and when none came.
+   * Whoever shows it shows the call's first words meanwhile (`callSubjectFloor`).
+   */
+  subject: string | null;
+  /** Where its speech ran: on the person's device. */
+  speech: "local";
+  /** The voice its replies were spoken in, by the device's name for it; null for the device's own. */
+  voice: string | null;
+  /** How fast its replies were spoken, 1 being the voice's own pace. */
+  pace: number;
+  /** Good call or Bad call, once given. */
+  feedback: "good" | "bad" | null;
+};
+
+/**
+ * A brief's source, something the engine holds and checked when the brief was published: a task,
+ * message, question or file with the task it is in and that task's bot, or a routine due that day,
+ * which has no task. `unknown` stands in for a source this app can't read, of a kind added after
+ * it: it keeps its place in its row, so the row still says how many sources it rests on, and opens
+ * nothing.
+ */
+export type BriefSource =
+  | { kind: "task"; taskId: string; botId: string }
+  | { kind: "message"; messageId: string; taskId: string; botId: string }
+  /** A bot's question, by its turn and its id. */
+  | { kind: "request"; turnId: string; requestId: string; taskId: string; botId: string }
+  | { kind: "file"; fileId: string; taskId: string; botId: string }
+  /**
+   * A routine due that day (`Routine.id`), opened in Routines: its bot, and `at`, when it is due,
+   * which places it in the day.
+   */
+  | { kind: "routine"; routineId: string; botId: string; at: number }
+  | { kind: "unknown" };
+
+/**
+ * A question a row of needs you lets the person answer there: answered with `answerQuestion` on
+ * that question (the engine's `request.answer`), one write, as from its own task.
+ */
+export type BriefAnswer = { turnId: string; requestId: string; taskId: string };
+
+/** A row of a brief: one line, every source it rests on and, in needs you only, its answers. */
+export type BriefRow = { text: string; sources: BriefSource[]; answers: BriefAnswer[] };
+
+/** How many entries of one kind a brief's run was handed, of how many the record held then. */
+export type BriefCount = { handed: number; total: number };
+
+/**
+ * What a brief read, as the engine counted it when its run began, never from the bot's words:
+ * since when, how many bots were behind what it was handed, and each kind its routine read.
+ */
+export type BriefSummary = {
+  since: number;
+  bots: number;
+  /** Tasks with work since the last brief. */
+  overnight?: BriefCount;
+  /** Questions waiting on the person's answer. */
+  questions?: BriefCount;
+  /** Tasks waiting on the person's approval. */
+  approvals?: BriefCount;
+  /** Tasks whose latest run failed and still shows it. */
+  failed?: BriefCount;
+  /** Routines due later that day, in the brief's time zone. */
+  routines?: BriefCount;
+};
+
+/** A published brief: its routine, title, three sections in the order they are read, and summary. */
+export type RoutineBrief = {
+  /** The brief routine whose run published it (`Routine.id`). */
+  routineId: string;
+  title: string;
+  needsYou: BriefRow[];
+  today: BriefRow[];
+  overnight: BriefRow[];
+  read: BriefSummary;
 };
 
 /** The question a person's answer answers: its card's id and its words. */
@@ -1039,6 +1177,11 @@ export type EngineLine =
   | { kind: "fresh-start"; product: ImportProduct; at: number }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
+  /**
+   * `tools-shadowed`: the bot's program `agent` has another tool server under the engine's own
+   * tool server's name, so the bot can't use the engine's tools. Once an agent session.
+   */
+  | { kind: "tools-shadowed"; agent: "claude" | "codex" }
   | {
       kind: "bot-made";
       botId: string;
@@ -1145,6 +1288,12 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * On the engine, the task's calls its messages were said in, any started among them and the one
+   * on, oldest first, at most `MAX_TASK_CALLS`, the newest. Absent when there are none, and on an
+   * engine from before calls.
+   */
+  calls?: TaskCall[];
   /**
    * On the engine, followed on this connection and its follow not answered yet: what it holds is
    * from before the connection came back. Absent once answered, and on a gateway.

@@ -45,6 +45,27 @@ import {
   MAX_STOPPED_NAMED,
 } from "./state-bounds.ts";
 
+/** A tool row shows at most this many characters of the title of the record its call acted on. */
+export const ENGINE_ROW_TITLE_CHARS = 60;
+
+/** A half of a surrogate pair standing alone: no character, and escaped long in JSON. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * A record's title as a tool row shows it: one line, its control characters and runs of spaces
+ * as one space, cut to `ENGINE_ROW_TITLE_CHARS` with an ellipsis; null for none. Taking it again
+ * leaves it as it is, and its JSON is at most twice its length and its quotes.
+ */
+export function engineRowTitle(value: string): string | null {
+  const text = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
+  if (text === "") return null;
+  const cut =
+    text.length > ENGINE_ROW_TITLE_CHARS
+      ? `${text.slice(0, ENGINE_ROW_TITLE_CHARS - 1).trimEnd()}…`
+      : text;
+  return cut.replace(LONE_SURROGATE, "\uFFFD");
+}
+
 export type RunState =
   | "queued"
   | "running"
@@ -231,6 +252,17 @@ export type Step = {
    * draws the call as its "Started a task" card (`selectStartedTasks`).
    */
   startedTask?: string;
+  /**
+   * On the engine, a call its own tool handler took, as its record says (`WorkItem.engineTool`):
+   * that tool's name, such as `read_task`. Never read from the tool's name: another server's tool
+   * of the same name, an imported row and a row from an engine before it kept them have none.
+   */
+  engineTool?: string;
+  /**
+   * With `engineTool`: the title of the record the call acted on, as a row shows it
+   * (`engineRowTitle`): one line, at most `ENGINE_ROW_TITLE_CHARS` long.
+   */
+  engineTitle?: string;
   /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
@@ -549,6 +581,30 @@ export type RunEnding = {
   status: string | null;
 };
 
+/** Why a restart didn't carry a run on, as the engine keeps it. */
+export type RecoveryReason = "model" | "account" | "folder" | "time-limit" | "restarts";
+
+/** What a restart did to a run on the engine (`Run.recovery`). */
+export type RunRecovery = {
+  /**
+   * `resumed`: its message had never reached its agent; it went again and the agent took it.
+   * `not-resumed`: its message had never reached its agent, and a limit kept it from going again.
+   * `unknown`: its message reached its agent, or may have: what it did is not known.
+   * `waiting`: it was asking a question, which stays open for an answer.
+   */
+  outcome: "resumed" | "not-resumed" | "unknown" | "waiting";
+  /** Why it was not carried on, in the engine's order; absent for none. */
+  reasons?: RecoveryReason[];
+  /** An action of it had started and had no result when the engine stopped. */
+  action?: true;
+  /**
+   * The one place in the run its note is about, by the step's id among its `steps` or the reply's
+   * row: for `unknown`, where its work stood, which Review work takes the person to; for `resumed`,
+   * the first reply of the attempt its agent took, before which it says so.
+   */
+  target?: { kind: "step" | "reply"; id: string };
+};
+
 export type Run = {
   /** The gateway's run id, or this client's idempotency key until the gateway answers. */
   id: string;
@@ -717,6 +773,12 @@ export type Run = {
   gaveBack?: true;
   /** On the engine, the engine stopped the run because it restarted while the run was working. */
   restarted?: true;
+  /**
+   * On the engine, what a restart did to the run, from the record (the turn's `recovery`), never
+   * from any words. Absent for a run no restart found at work, and for one an engine from before
+   * it stopped at a restart (`restarted` alone).
+   */
+  recovery?: RunRecovery;
   /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run
@@ -914,6 +976,11 @@ export type OutgoingMessage = {
   /** The gateway's id of the message this one replies to (`chat.send` `replyToId`, F-067). */
   replyToId?: string;
   quotes?: TranscriptItem["quotes"];
+  /**
+   * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or
+   * waits for the turn before it. Absent on every other message.
+   */
+  callId?: string;
   /**
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the

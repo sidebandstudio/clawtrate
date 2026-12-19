@@ -4,7 +4,8 @@
 //   askable      the subscriptions the app can ask
 //   ask <json>   the app's answer or refusal, leaving stdin open for another question or Stop
 //   askstop      stop the question on this connection
-//   look         what the conversation draws: history, the outbox, and each run
+//   look         what the conversation draws: history, the outbox, and each run, with whether it is
+//                drawn as stopped by a restart (`restarted`, which offers to send its message again)
 //   stop <run>   the app's Stop of a run
 //   again <id>   the app's Try again of a message; refused by the app itself before anything is
 //                sent, it says so by the release's own refusal (`NOT_TO_RETRY`), not by its words
@@ -15,10 +16,15 @@
 //   details      what its conversation holds that names another task or bot: each call's tool and
 //                whether it is drawn as a Messaged card, each message's linked threads, each
 //                message from another bot with the sender it names, and whether the app lists the
-//                task it follows, and under which bot
+//                task it follows, and under which bot; and the name of each file its messages hand
 //   connection   the client's connection status, when it next tries, and any error its code threw
 //   tick <ms>    moves the client's own clock on, with `manual` as the fourth argument: then it
 //                dials without waiting to be let in, and every wait it has is on that clock
+//   words        each item its conversation draws: its role and the words of its text blocks, and
+//                any error its code threw
+//   retime <json>  the app's edit of a routine's time, as its editor saves it: `{ id, expr }`, the
+//                routine read whole, its cron schedule given `expr`, and every other field as read;
+//                answered with the save's outcome and the routine as the app read it first
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -91,6 +97,7 @@ const look = () => {
       id: run.id,
       state: run.state,
       anchor: run.anchorItemId,
+      restarted: run.restarted === true,
     })),
   };
 };
@@ -169,6 +176,9 @@ for await (const line of createInterface({ input: process.stdin })) {
             from: each.sourceSessionKey,
           })),
           listedUnder: listedUnder ?? null,
+          files: (transcript?.items ?? []).flatMap((item) =>
+            (item.files ?? []).map((file) => file.name),
+          ),
           thrown,
         },
       });
@@ -189,6 +199,32 @@ for await (const line of createInterface({ input: process.stdin })) {
         attachmentIds: [],
       });
       out({ sent: sentMessage });
+    } else if (what === "words") {
+      const items = client.state.transcripts[taskId]?.items ?? [];
+      const words = items.map((item) => ({
+        role: item.role,
+        text: item.blocks
+          .filter((block) => block.kind === "text")
+          .map((block) => block.text)
+          .join("\n"),
+      }));
+      out({ words, thrown });
+    } else if (what === "retime") {
+      const { id, expr } = JSON.parse(line.slice("retime ".length));
+      // Read only here: a release from before routines has none of it.
+      const { fieldsOf, gatewayStamp } = await import("@clawtrate/core");
+      const routine = await session.apply({ type: "readRoutine", id });
+      const original = fieldsOf(routine);
+      const edit = { ...original, schedule: { ...original.schedule, expr } };
+      const saved = await session.apply({
+        type: "updateRoutine",
+        id,
+        stamp: gatewayStamp(client.state.connection),
+        original,
+        edit,
+        expected: original,
+      });
+      out({ retimed: saved, read: routine, thrown });
     } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });

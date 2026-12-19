@@ -177,6 +177,18 @@ describe("F-307: the pane's words for each state", () => {
     );
     expect(large).not.toContain("Save reviews-draft.pdf");
     expect(large).not.toContain("pdf-pages");
+    // A host that saves it by its ids offers Save, and the line says to save it.
+    const saved = renderToStaticMarkup(
+      createElement(ArtifactView, {
+        ...viewProps({ status: "too-large", size: 9_437_184 }, { ...pdf, sizeBytes: 9_437_184 }),
+        savesByIds: true,
+      }),
+    );
+    expect(words(saved)).toContain(
+      "reviews-draft.pdf is 9 MB, too big to show here. Save it to open it in another app.",
+    );
+    expect(saved).not.toContain("so it can't be shown or saved here");
+    expect(saved).toContain('aria-label="Save reviews-draft.pdf"');
 
     const notGiven = view({ status: "not-handed-over" });
     expect(words(notGiven)).toContain(

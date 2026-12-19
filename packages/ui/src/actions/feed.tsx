@@ -41,9 +41,11 @@ import {
   type TranscriptItem,
   type ChatFile,
   type ChatPicture,
+  type RoutineBrief,
 } from "@clawtrate/core";
 import {
   createContext,
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -62,6 +64,7 @@ import {
   useStepHandover,
   type CardRef,
 } from "../cards/index.ts";
+import { scrollToMessage } from "../reading-line.ts";
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
@@ -88,14 +91,15 @@ import {
   type ActionEnv,
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
-import { callsClawtrateTool } from "../live.ts";
+import { callsClawtrateTool, failedCallKept } from "../live.ts";
+import { BriefReply } from "../brief/BriefReply.tsx";
+import { drawnBrief } from "../brief/words.ts";
 
 /** What a non-action entry of a record is. */
 export type FeedRef =
   | {
       t: "text";
       text: string;
-      title?: string | undefined;
       messageId?: string | undefined;
       /** The bubble shows only the start of its words (#1257). */
       cut?: CutRef | undefined;
@@ -103,8 +107,10 @@ export type FeedRef =
       pictures?: ChatPicture[];
       /** The other files it carried, drawn under them (F-115). */
       files?: ChatFile[];
-      /** When the message that carried the files was sent, for the pane's "Sent by … at". */
+      /** The bubble's timestamp, also used by the pane for files it carried. */
       sentAt?: number | null;
+      /** A brief a brief routine published, drawn as the brief in place of its words. */
+      brief?: RoutineBrief | undefined;
     }
   | { t: "preamble"; preamble: Preamble }
   | { t: "reply"; run: Run }
@@ -133,9 +139,18 @@ type Feeds = {
    * for their live row and their run line with commands shown too, and the line is their fold.
    */
   toolRuns: ReadonlySet<string>;
+  /**
+   * The runs whose failed call they ended on stays in view with the reason its row shows: their
+   * failed-turn card points to no Details for it (#3339).
+   */
+  reasonsInView: ReadonlySet<string>;
 };
 
 const FeedsContext = createContext<Feeds | null>(null);
+
+/** Whether a run's failed call is in view with its reason (`Feeds.reasonsInView`). */
+export const useReasonInView = (runId: string): boolean =>
+  useContext(FeedsContext)?.reasonsInView.has(runId) ?? false;
 
 function useFeeds(): Feeds {
   const feeds = useContext(FeedsContext);
@@ -363,6 +378,9 @@ function itemEntries(
   let r = 0;
   // A bubble is keyed by its text, not its place, so a block history adds before it keeps it.
   const seen = new Map<string, number>();
+  // A brief its reply carries, drawn once, in place of the reply's words, when the state kept it
+  // whole.
+  let brief = drawnBrief(item);
   // The calls the engine's record places before this message come first (`followsCall`).
   if (record && item.followsCall) record.through(item.followsCall, entries);
   item.blocks.forEach((block, i) => {
@@ -375,18 +393,21 @@ function itemEntries(
       const head = block.text.slice(0, 64);
       const n = (seen.get(head) ?? 0) + 1;
       seen.set(head, n);
-      if (block.text.trim())
+      if (block.text.trim()) {
         entries.push({
           type: "bubble",
           id: `${item.id}:t:${n}:${head}`,
           ref: {
             t: "text",
             text: block.text,
-            title: item.timestamp === null ? undefined : fullDate(item.timestamp),
+            sentAt: item.timestamp,
             messageId: block.messageId,
             cut: cutOf(item, i),
+            ...(brief && { brief }),
           },
         });
+        brief = null;
+      }
     } else if (block.kind === "reasoning") {
       if (fromEngine) return;
       const step = engineIds ? reasoningSteps[r] : undefined;
@@ -893,10 +914,12 @@ export function ActionScope({
       transcript.runs.filter((run) => callsClawtrateTool(run, ctx, onEngine)).map((r) => r.id),
     );
     const endedOn = new Map<string, string>();
+    const reasonsInView = new Set<string>();
     for (const run of transcript.runs) {
-      if (!toolRuns.has(run.id) || !isTerminal(run.state)) continue;
-      const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
-      if (last?.status === "failed") endedOn.set(run.id, last.toolCallId!);
+      const kept = toolRuns.has(run.id) ? failedCallKept(run, ctx, onEngine) : null;
+      if (!kept) continue;
+      endedOn.set(run.id, kept.callId);
+      if (kept.reasonShown) reasonsInView.add(run.id);
     }
     // Without commands shown, each run's cards go to its run line, in order (7.11).
     const keep = (runId: string | undefined, groups: Groups, revision: number): Groups => {
@@ -935,7 +958,7 @@ export function ActionScope({
         groups: keep(each.id, groupFeed(each.entries, ctx), each.revision),
         revision: each.revision,
       });
-    return { items, runs, accounts, hidden, toolRuns } satisfies Feeds;
+    return { items, runs, accounts, hidden, toolRuns, reasonsInView } satisfies Feeds;
   }, [
     transcript,
     engineRuns,
@@ -1095,6 +1118,43 @@ function Bubble({
   );
 }
 
+// A new feed can carry the same text and attachments for hundreds of earlier replies.
+// Pass the fields separately so unchanged bubbles keep their Markdown and message tools.
+const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "text" }>) {
+  const title = ref.sentAt == null ? undefined : fullDate(ref.sentAt);
+  return (
+    <MessageUnit
+      message={
+        ref.messageId
+          ? { messageId: ref.messageId, role: "assistant", text: ref.text, cut: ref.cut }
+          : null
+      }
+    >
+      {ref.brief ? (
+        <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} />
+      ) : drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
+        // Its drafts are cards between bubbles of the bot's own words.
+        <WithDrafts
+          text={ref.text}
+          messageId={ref.messageId ?? null}
+          bubble={(text, first) => (
+            <Bubble title={first ? title : undefined}>
+              <Markdown text={text} reply />
+            </Bubble>
+          )}
+        />
+      ) : (
+        <Bubble title={title}>
+          <CutMarkdown text={ref.text} cut={ref.cut} />
+        </Bubble>
+      )}
+      <CutNotice text={ref.text} cut={ref.cut} />
+      {ref.pictures && <BubblePictures pictures={ref.pictures} />}
+      {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
+    </MessageUnit>
+  );
+});
+
 function GroupView({
   group,
   revision,
@@ -1130,35 +1190,7 @@ function GroupView({
             </CardThoughtContext.Provider>
           );
         case "text":
-          return (
-            <MessageUnit
-              message={
-                ref.messageId
-                  ? { messageId: ref.messageId, role: "assistant", text: ref.text, cut: ref.cut }
-                  : null
-              }
-            >
-              {drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
-                // Its drafts are cards between bubbles of the bot's own words.
-                <WithDrafts
-                  text={ref.text}
-                  messageId={ref.messageId ?? null}
-                  bubble={(text, first) => (
-                    <Bubble title={first ? ref.title : undefined}>
-                      <Markdown text={text} reply />
-                    </Bubble>
-                  )}
-                />
-              ) : (
-                <Bubble title={ref.title}>
-                  <CutMarkdown text={ref.text} cut={ref.cut} />
-                </Bubble>
-              )}
-              <CutNotice text={ref.text} cut={ref.cut} />
-              {ref.pictures && <BubblePictures pictures={ref.pictures} />}
-              {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
-            </MessageUnit>
-          );
+          return <HistoryBubble {...ref} />;
         case "preamble":
           return (
             <Bubble live={!ref.preamble.ended}>
@@ -1457,7 +1489,7 @@ export function showAction(callId: string, root: ParentNode = document): boolean
   openHolders(element);
   const fold = element.closest<HTMLDetailsElement>(".action[data-fold]");
   const line = fold && !fold.open ? fold : element;
-  line.scrollIntoView({ block: "nearest" });
+  scrollToMessage(line, "nearest");
   line.querySelector<HTMLElement>(":scope > summary")?.focus({ preventScroll: true });
   return true;
 }

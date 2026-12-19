@@ -220,6 +220,26 @@ describe("a Word document read into plain kinds", () => {
         "strike",
         "sup",
         "sub",
+        // How it is laid out: bounded numbers and named choices only.
+        "sections",
+        "section",
+        "width",
+        "height",
+        "top",
+        "right",
+        "bottom",
+        "look",
+        "align",
+        "line",
+        "rule",
+        "value",
+        "before",
+        "after",
+        "start",
+        "end",
+        "first",
+        "size",
+        "family",
       ]).toContain(key);
     const text = textOf(doc.blocks);
     // What looks like markup is the text it is.

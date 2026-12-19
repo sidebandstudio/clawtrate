@@ -339,7 +339,7 @@ export function resolvedView(
   card: ApprovalCard,
   bots: Bot[],
   taskBot: Bot | undefined,
-  run: Pick<Run, "state" | "stopRequestedAt" | "restarted"> | undefined,
+  run: Pick<Run, "state" | "stopRequestedAt" | "restarted" | "recovery"> | undefined,
   /** On the engine, the machine the request was for. */
   on?: string,
 ): ResolvedView {
@@ -409,15 +409,17 @@ export function resolvedView(
       };
     case "closed":
     case "pending": {
-      // On the engine, a request its run was waiting on when the engine restarted.
-      if (run?.restarted)
+      // On the engine, an approval the restart closed (`engine-restarted`): it authorizes nothing.
+      // A run an engine from before restart summaries stopped says it of each it left.
+      if (card.reason === "engine-restarted" || (run?.restarted && run.recovery === undefined)) {
         return {
-          tag: "Not answered",
+          tag: "Closed",
           tone: null,
-          sentence: `This can't be answered any more because the run stopped. ${notRun}`,
+          sentence: "Closed when the engine restarted.",
           saved: null,
           winner: null,
         };
+      }
       // Closed: the gateway settled it without saying how (`outcomeUnknown`, a
       // settlement that allows nothing), or a reload no longer listed it
       // (`inferred`, which says nothing about how it ended).
@@ -512,10 +514,7 @@ export function answeredRows(item: QuestionItem, answers: string[] | undefined):
 }
 
 /** What a settled question says under each title. */
-export function questionNote(
-  card: QuestionCard,
-  run: Pick<Run, "state" | "restarted"> | undefined,
-): string {
+export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undefined): string {
   switch (card.status) {
     case "dismissed":
       return "Dismissed";
@@ -524,7 +523,6 @@ export function questionNote(
     case "cancelled":
       return "Cancelled: you stopped the run";
     case "closed":
-      if (run?.restarted) return "Can't be answered any more: the run stopped";
       return run?.state === "failed" ? "Closed: the run failed" : "Closed: the run ended";
     default:
       return "";

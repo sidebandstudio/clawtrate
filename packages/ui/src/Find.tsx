@@ -12,7 +12,9 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { prepareHistoryJump } from "./reading-line.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
+import { foldCase } from "./work/reader-find.ts";
 
 const ALL = "clawtrate-find";
 const CURRENT = "clawtrate-find-current";
@@ -33,7 +35,11 @@ function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Eleme
   ) {
     let inline = cache.get(element);
     if (inline === undefined) {
-      inline = getComputedStyle(element).display.startsWith("inline");
+      // Ordinary Markdown has known block boundaries even when offscreen. A
+      // custom part, such as a task link, still follows its actual layout.
+      if (element.matches(".md :is(p, li, td, th, pre, h1, h2, h3, h4, h5, h6)")) inline = false;
+      else if (element.matches(".md :is(strong, em, del, a, code, .md-code-run)")) inline = true;
+      else inline = getComputedStyle(element).display.startsWith("inline");
       cache.set(element, inline);
     }
     if (!inline) return element;
@@ -48,52 +54,62 @@ function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Eleme
  * or across a line break.
  */
 export function findRanges(root: Element, needle: string): Range[] {
-  const query = needle.toLocaleLowerCase();
+  const query = foldCase(needle);
   if (!query) return [];
   const ranges: Range[] = [];
   const cache = new Map<Element, boolean>();
-  // A run is the text of consecutive text nodes in one block, with where each node starts.
-  let run: { text: string; nodes: { node: Text; start: number }[] } = { text: "", nodes: [] };
-  let runBlock: Element | null = null;
-  const at = (offset: number, end: boolean): [Text, number] => {
-    // The node holding the offset; an end offset belongs to the node it closes.
-    let index = run.nodes.length - 1;
-    while (
-      index > 0 &&
-      (end ? run.nodes[index]!.start >= offset : run.nodes[index]!.start > offset)
-    )
-      index -= 1;
-    const { node, start } = run.nodes[index]!;
-    return [node, offset - start];
-  };
+  // Asking for a style inside every skipped turn would force the whole
+  // transcript to lay out on the first keystroke. Only a match spanning
+  // multiple text nodes needs to check that they share a block.
+  const nodes: { node: Text; start: number }[] = [];
+  let words = "";
   const search = () => {
-    const text = run.text.toLocaleLowerCase();
-    for (
-      let from = text.indexOf(query);
-      from !== -1;
-      from = text.indexOf(query, from + query.length)
-    ) {
+    if (!words) return;
+    const text = foldCase(words);
+    let first = 0;
+    let offset = 0;
+    while (offset < text.length) {
+      const from = text.indexOf(query, offset);
+      if (from === -1) break;
+      const to = from + query.length;
+      while (first + 1 < nodes.length && nodes[first + 1]!.start <= from) first++;
+      const start = nodes[first]!;
+      let last = first;
+      while (last + 1 < nodes.length && nodes[last + 1]!.start < to) last++;
+      if (last !== first) {
+        const block = blockOf(start.node, root, cache);
+        let same = true;
+        for (let i = first + 1; i <= last; i++) {
+          if (blockOf(nodes[i]!.node, root, cache) !== block) {
+            // A match may still start in the next block.
+            offset = nodes[i]!.start;
+            same = false;
+            break;
+          }
+        }
+        if (!same) continue;
+      }
+      const end = nodes[last]!;
       const range = document.createRange();
-      range.setStart(...at(from, false));
-      range.setEnd(...at(from + query.length, true));
+      range.setStart(start.node, from - start.start);
+      range.setEnd(end.node, to - end.start);
       ranges.push(range);
+      offset = to;
     }
-    run = { text: "", nodes: [] };
+    words = "";
+    nodes.length = 0;
   };
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node instanceof HTMLBRElement) {
+    if (
+      node instanceof HTMLBRElement ||
+      (node instanceof Element && node.classList.contains("turn"))
+    ) {
       search();
-      continue;
+    } else if (node instanceof Text && node.data) {
+      nodes.push({ node, start: words.length });
+      words += node.data;
     }
-    if (!(node instanceof Text)) continue;
-    const block = blockOf(node, root, cache);
-    if (block !== runBlock) {
-      search();
-      runBlock = block;
-    }
-    run.nodes.push({ node, start: run.text.length });
-    run.text += node.data;
   }
   search();
   return ranges;
@@ -122,26 +138,26 @@ export function FindBar({
   useEffect(() => inputRef.current?.focus(), []);
 
   // Find on every keystroke, and again whenever the transcript's text changes.
-  const show = (found: Range[]) => {
+  const show = useCallback((found: Range[]) => {
     setMatches(found);
     setCurrent((index) => (found.length === 0 ? 0 : Math.min(index, found.length - 1)));
-  };
+  }, []);
   const queryRef = useRef(query);
-  useEffect(() => {
-    queryRef.current = query;
-  }, [query]);
   useEffect(() => {
     const section = scope.current;
     if (!section) return;
-    const observer = new MutationObserver(() => {
+    let searched = section.querySelector(".transcript-inner");
+    const observer = new MutationObserver((changes) => {
+      if (!queryRef.current) return;
       const root = section.querySelector(".transcript-inner");
-      const found = root ? findRanges(root, queryRef.current) : [];
-      setMatches(found);
-      setCurrent((index) => (found.length === 0 ? 0 : Math.min(index, found.length - 1)));
+      // Updating the match count in the header must not trigger another search.
+      if (root === searched && !changes.some(({ target }) => root?.contains(target))) return;
+      searched = root;
+      show(root ? findRanges(root, queryRef.current) : []);
     });
     observer.observe(section, { childList: true, characterData: true, subtree: true });
     return () => observer.disconnect();
-  }, [scope]);
+  }, [scope, show]);
 
   // Draw the highlights and bring the current match into view.
   useLayoutEffect(() => {
@@ -154,6 +170,7 @@ export function FindBar({
     }
     if (!match) return;
     reveal(match.startContainer);
+    prepareHistoryJump(match.startContainer);
     const scroller = scope.current?.querySelector<HTMLElement>(".transcript");
     if (!scroller) return;
     const box = scroller.getBoundingClientRect();
@@ -208,6 +225,7 @@ export function FindBar({
         type="text"
         value={query}
         onChange={(event) => {
+          queryRef.current = event.target.value;
           setQuery(event.target.value);
           setCurrent(0);
           const root = scope.current?.querySelector(".transcript-inner");

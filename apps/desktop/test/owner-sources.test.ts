@@ -178,6 +178,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-copy.ts:sourceValues>wanted":
     "one copy's settings to write, at most six, gone when it returns",
   "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bridge.ts:THERMAL_STATES": "static, the five thermal states a Mac reports",
   "packages/core/src/bot-copy.ts:importBot>wanted":
     "one import's settings to write, at most four, gone when it returns",
   "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
@@ -252,6 +253,7 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed or closed, but on Windows a closed one stays as it stays in Action Center",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
+  "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
   "packages/core/src/accounts.ts:initialAccountsState.accounts":
@@ -309,8 +311,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
   "packages/core/src/runs.ts:sizes": "weak, keyed by retained objects",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
-  "apps/desktop/src/main/index.ts:main>lastSentState":
-    "weak, keyed by each window's contents: the last state sent to it, to send the next as a patch",
+  "apps/desktop/src/main/index.ts:lastSentState":
+    "weak, keyed by each window's contents, cleared when it commits a new document",
   "packages/core/src/bounds.ts:drawsOn>out":
     "static, one set of pool names per bound, kept in `draws`",
   // One call: made and dropped within one pure function.
@@ -487,6 +489,11 @@ const ALLOWED: Record<string, string> = {
     "static, the last line of each section a build has written (two)",
   "packages/core/src/guides.ts:readGuidesLimits>shown":
     "one call; the bot ids of the one agents.list its caller read, held by the limit function that call returns",
+  // Scripted stand-ins for a call's speech (call-speech.ts): made by a check, never by a host.
+  "packages/core/src/call-speech.ts:scriptedVoice>spoken":
+    "a check's record; one text for each reply one scripted voice was asked to read, dropped with it",
+  "packages/core/src/call-speech.ts:listen>mine.timers":
+    "one listening's pending timers; each leaves as it fires and all are cleared when it ends",
 };
 
 describe("the source keeps no collection outside the registry", () => {

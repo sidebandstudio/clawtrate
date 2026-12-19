@@ -83,14 +83,14 @@ const DITTO = "/usr/bin/ditto";
 const NOTARY_TIMEOUT = 60 * 60 * 1000;
 
 /** Checks one signed `lib/node`: signature, runtime, entitlements, identifier, Developer ID and team. */
-export function verifyNode(runner: Run, file: string, teamId: string): void {
-  const tool = (args: string[], check: string) => {
-    const result = runner(CODESIGN, args);
-    if (result.status !== 0) stop(`${file}: ${check} failed.`);
-    return result.stderr + result.stdout;
+function verifyNode(runner: Run, file: string, teamId: string): void {
+  const tool = (args: string[]) => {
+    const result = runner(CODESIGN, [...args, file]);
+    if (result.status !== 0) stop(`${file}: codesign ${args[0]} failed.`);
+    return args.includes("--entitlements") ? result.stdout : result.stderr + result.stdout;
   };
-  tool(["--verify", "--strict", "--verbose=2", file], "codesign --verify --strict");
-  const shown = tool(["--display", "--verbose=2", file], "codesign --display");
+  tool(["--verify", "--strict", "--all-architectures", "--verbose=2"]);
+  const shown = tool(["--display", "--verbose=2"]);
   const signature = readSignature(shown);
   if (signature.identifier !== NODE_IDENTIFIER)
     stop(`${file} is not signed as ${NODE_IDENTIFIER}.`);
@@ -100,10 +100,7 @@ export function verifyNode(runner: Run, file: string, teamId: string): void {
     stop(`${file} is not signed by team ${teamId}.`);
   if (!/flags=0x[0-9a-f]+\([^)]*\bruntime\b/.test(shown))
     stop(`${file} is not signed with the hardened runtime.`);
-  const entitlements = tool(
-    ["--display", "--entitlements", "-", "--xml", file],
-    "codesign --display --entitlements",
-  );
+  const entitlements = tool(["--display", "--entitlements", "-", "--xml"]);
   for (const key of ENTITLEMENT_KEYS)
     if (!entitlements.includes(`<key>${key}</key>`)) stop(`${file} lacks the ${key} entitlement.`);
 }

@@ -4,10 +4,23 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Turns' attempts weren't kept before migration 53. Each earlier record builds on this one. */
-export const BEFORE_TURN_ATTEMPTS = "DROP TABLE turn_attempts;";
+/** Messages kept no brief, nor runs what they were handed, before the brief's migration (59). */
+export const BEFORE_PUBLISHED_BRIEFS =
+  "ALTER TABLE messages DROP COLUMN brief_json; DROP TABLE brief_handoffs;";
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_TURN_ATTEMPTS;
+export const BEFORE_LAST_MIGRATION = BEFORE_PUBLISHED_BRIEFS;
+/** What a person heard of a reply spoken on a call wasn't kept before migration 58. */
+export const BEFORE_HEARD = `${BEFORE_PUBLISHED_BRIEFS} ALTER TABLE messages DROP COLUMN heard_up_to;`;
+/** Routines had no purpose, reads or delivery before migration 57. Each earlier record builds on this one. */
+export const BEFORE_BRIEFS = `${BEFORE_HEARD} ALTER TABLE check_ins DROP COLUMN purpose; ALTER TABLE check_ins DROP COLUMN reads_json; ALTER TABLE check_ins DROP COLUMN deliver_json;`;
+/** Calls weren't kept before migration 56. */
+export const BEFORE_CALLS = `${BEFORE_BRIEFS} DROP TABLE calls; ALTER TABLE messages DROP COLUMN call_id;`;
+/** What a restart did to a turn wasn't kept before migration 55. */
+export const BEFORE_RECOVERY = `${BEFORE_CALLS} ALTER TABLE turns DROP COLUMN recovery_json; ALTER TABLE requests DROP COLUMN closed_by_restart;`;
+/** Deleted routines weren't kept for Undo, nor routines' changes marked, before migration 54. */
+export const BEFORE_REMOVED_ROUTINES = `${BEFORE_RECOVERY} ALTER TABLE check_ins DROP COLUMN removed_at; ALTER TABLE check_ins DROP COLUMN change_id;`;
+/** Turns' attempts weren't kept before migration 53. */
+export const BEFORE_TURN_ATTEMPTS = `${BEFORE_REMOVED_ROUTINES} DROP TABLE turn_attempts;`;
 /** Engine calls weren't marked on items before migration 52. */
 export const BEFORE_ENGINE_CALLS = `${BEFORE_TURN_ATTEMPTS} ALTER TABLE items DROP COLUMN engine_tool; ALTER TABLE items DROP COLUMN engine_title;`;
 /** Quotes weren't kept on messages before migration 51. */

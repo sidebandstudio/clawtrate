@@ -54,7 +54,13 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.enable": "manage",
   "checkin.disable": "manage",
   "checkin.remove": "manage",
+  "checkin.restore": "manage",
   "checkin.run": "operate",
+  // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
+  "call.start": "operate",
+  "call.end": "operate",
+  "call.heard": "operate",
+  "call.feedback": "operate",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
@@ -81,6 +87,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.file": "read",
   "checkins.list": "read",
   "checkin.get": "read",
+  "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
   "devices.list": "manage",
@@ -100,6 +107,15 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "subscription.removal": "manage",
 };
 
+// A paired manager gets only the listed Mac operations, only on a host that offers them.
+const MAC_CALLS = {
+  "computer.set": "owner",
+  "computer.settings": "owner",
+  "computer.view": "owner",
+  "computer.control": "owner",
+  "computer.input": "owner",
+} as const;
+
 /**
  * The scope each call kind needs: a request answered at once that changes something outside the
  * record. A kind not here is refused, as for commands.
@@ -107,10 +123,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
-  "computer.set": "owner",
-  "computer.settings": "owner",
-  "computer.view": "owner",
-  "computer.control": "owner",
+  ...MAC_CALLS,
   "bot.file.write": "manage",
   "task.name.again": "operate",
   // One question asked of a subscription's agent outside any bot or task, its stop, and which
@@ -179,7 +192,8 @@ export function readScope(kind: string): Scope | undefined {
   return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
 }
 
-export function callScope(kind: string): Scope | undefined {
+export function callScope(kind: string, macComputer = false): Scope | undefined {
+  if (macComputer && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }
 

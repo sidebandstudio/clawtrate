@@ -1,4 +1,4 @@
-// Settings › Appearance, your own themes: Add theme with Custom colors and Import JSON, a saved
+// Settings › Appearance, your own themes: Add theme in the theme panel and Import theme, a saved
 // theme in the gallery with its mark, each card's "…" menu (a gallery theme's, a saved one's, and
 // the two System choices), a refused import with its line, and Delete with Undo. Pictures: dark at
 // 1440 and phone width, and the dialog in light too.
@@ -41,15 +41,9 @@ for (const size of [WIDE, PHONE]) {
         await settings.getByRole("button", { name: "Add theme" }).click();
         const dialog = page.getByRole("dialog", { name: "Add theme" });
         await expect(dialog.getByRole("textbox", { name: "Theme name" })).toBeFocused();
-        await expect(dialog.getByRole("button", { name: "Custom colors" })).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
-        await expect(
-          dialog.getByText("Clawtrate adjusts contrast to keep text readable."),
-        ).toBeVisible();
+        await expect(dialog.getByText("Text stays readable.")).toBeVisible();
         await picture(page, `theme-add-custom-${theme}-${size.name}.png`);
-        // A colour changes the app at once; Cancel takes it back.
+        // A color changes the app at once; Cancel takes it back.
         await dialog.getByLabel("Background color").fill("#203040");
         await expect.poll(() => palette(page)).toBe("preview");
         await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -62,9 +56,8 @@ for (const size of [WIDE, PHONE]) {
       test("Import JSON, and a refused import says why", async ({ page }) => {
         await openFixture(page, SCENE, theme);
         const settings = await appearance(page);
-        await settings.getByRole("button", { name: "Add theme" }).click();
-        const dialog = page.getByRole("dialog", { name: "Add theme" });
-        await dialog.getByRole("button", { name: "Import JSON" }).click();
+        await settings.getByRole("button", { name: "Import theme" }).click();
+        const dialog = page.getByRole("dialog", { name: "Import theme" });
         await expect(
           dialog.getByText(
             "Exported Studio themes include their wallpaper. Other compatible themes import their name and colors.",
@@ -148,9 +141,13 @@ for (const size of [WIDE, PHONE]) {
         await expect(card).toHaveCount(0);
         const removed = settings.getByRole("status").filter({ hasText: "Removed Harbour" });
         await expect(removed).toBeVisible();
-        // The card that had the keyboard is gone: it is on Undo, and back on the card after it.
-        await expect(removed.getByRole("button", { name: "Undo" })).toBeFocused();
-        await page.keyboard.press("Enter");
+        // The card that had the keyboard is gone: it is on the theme beside it, not the notice's
+        // Undo (#3360), and back on the card once Undo brings it back.
+        await expect(
+          settings.getByRole("button", { name: /^Options for / }).and(page.locator(":focus")),
+        ).toHaveCount(1);
+        await expect(removed.getByRole("button", { name: "Undo" })).not.toBeFocused();
+        await removed.getByRole("button", { name: "Undo" }).click();
         await expect(card.getByRole("img", { name: "Saved theme" })).toBeVisible();
         await expect(card.getByRole("button", { name: "Options for Harbour" })).toBeFocused();
       });

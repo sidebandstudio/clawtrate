@@ -2,6 +2,8 @@
 import {
   callFromStep,
   cutRow,
+  engineRowTitle,
+  jsonTextLength,
   HELD_MARK,
   initialState,
   isPersonsOwn,
@@ -229,6 +231,68 @@ describe("the task record", () => {
       ["i4", undefined, undefined],
       ["i5", "read_task", undefined],
     ]);
+    // Its step and call carry the record as kept, and nothing for a call it does not name.
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const calls = record.items.map((item) => callFromStep(stepOf(item), run));
+    expect(calls.map(({ engineTool, engineTitle }) => [engineTool, engineTitle])).toEqual([
+      ["read_task", "Harbour notes"],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+      ["read_task", undefined],
+    ]);
+  });
+
+  it("#3190: hides what the display filter hides in the title of the record an engine call acted on", () => {
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "i1",
+        kind: "tool_call",
+        status: "completed",
+        title: "clawtrate: read_task",
+        engineTool: "read_task",
+        engineTitle: "Harbour notes",
+      }),
+    ]);
+    // Only the record's title names what is hidden: the item is shown with it hidden all the same.
+    const shown = shownRecord(record, (text) => text.replaceAll("Harbour", "Maple"));
+    expect(shown.items[0]).not.toBe(record.items[0]);
+    expect(shown.items[0]!.engineTitle).toBe("Maple notes");
+    const step = transcriptOf("t1", shown, 10).runs[0]!.steps[0]!;
+    expect(step.engineTitle).toBe("Maple notes");
+    // Nothing to hide: the same item.
+    expect(shownRecord(record, (text) => text).items[0]).toBe(record.items[0]);
+  });
+
+  it("#3190: gives a step the title its row shows, within the step's bound, from the longest the engine sends", () => {
+    for (const raw of ["x".repeat(MAX_ENGINE_TITLE_CHARS), '"'.repeat(MAX_ENGINE_TITLE_CHARS)]) {
+      const item: WorkItem = {
+        id: "i1",
+        turnId: "u1",
+        taskId: "t1",
+        kind: "tool_call",
+        status: "completed",
+        title: "clawtrate: read_task",
+        detail: null,
+        ordinal: 1,
+        engineTool: "read_task",
+        engineTitle: raw,
+      };
+      const title = stepOf(item).engineTitle!;
+      expect(title).toBe(engineRowTitle(raw));
+      expect(title).toHaveLength(60);
+      expect(title.endsWith("…")).toBe(true);
+      expect(jsonTextLength(title)).toBeLessThanOrEqual(128);
+    }
   });
 
   it("keeps the command a client's message was sent by, the same live as in a snapshot", () => {
@@ -798,9 +862,22 @@ describe("the shell and the connection", () => {
       connectedAt: 9,
       hello: 1,
       pushKinds: false,
+      routineRestore: false,
+      macComputer: false,
     });
+    const manager = welcomed(connection, { ...welcome, scopes: ["manage"], macComputer: true }, 10);
+    expect(manager.macComputer).toBe(true);
+    expect(welcomed(manager, { ...welcome, scopes: ["manage"] }, 11).macComputer).toBe(false);
+    expect(
+      welcomed(manager, { ...welcome, scopes: ["read"], macComputer: true }, 11).macComputer,
+    ).toBe(false);
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
+    ).toBe(true);
+    // An engine that keeps a deleted routine to put back says so; one from before says nothing.
+    expect(
+      welcomed(initialState.connection, { ...welcome, scopes: [], routineRestore: true }, 9)
+        .routineRestore,
     ).toBe(true);
     expect(refusal("protocol")).toMatchObject({
       code: "PROTOCOL_MISMATCH",

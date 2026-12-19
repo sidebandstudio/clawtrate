@@ -36,7 +36,7 @@ export const SAID = {
   done: "All done.",
   notes: "That file does not exist, so the step failed. I will carry on without it.",
   readTask: "I read the task you gave me.",
-  started: "I started a task for the hedge.",
+  started: "I'll start a task for the hedge.",
   startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
@@ -68,6 +68,13 @@ export const HEDGE = { title: "Trim the hedge", brief: "Trim the hedge along the
  * so the started task works until the check calls `release`.
  */
 export const SWEEP = { title: "Sweep the path", brief: "Sweep the path as a busy run." } as const;
+export const REPORT = {
+  title: "Survey report",
+  brief: "Write the full survey report.",
+  ack: "I'll start the survey task.",
+  progress: "Checking survey notes.",
+  duplicate: "I wrote a second report.",
+} as const;
 
 const work = (
   id: string,
@@ -79,6 +86,28 @@ const work = (
 /** The script a turn plays, by a phrase in its message; undefined for the web host's own. */
 function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
   const { text } = turn;
+  if (text === "Start a task for the survey and put the full report here.")
+    return [
+      { type: "say", pieces: [REPORT.ack] },
+      {
+        type: "tool",
+        id: "start",
+        tool: "start_task",
+        input: {
+          title: REPORT.title,
+          message: REPORT.brief,
+          handoff: "here",
+        },
+      },
+      { type: "say", pieces: [REPORT.duplicate] },
+    ];
+  if (text === REPORT.brief)
+    return [
+      { type: "say", pieces: [REPORT.progress] },
+      { type: "pause", ms: 1 },
+      { type: "tool", id: "send", tool: "send_file", input: { path: "survey.txt" } },
+      { type: "say", pieces: [LONG_REPLY] },
+    ];
   if (text === "Show the trail report")
     return [
       {
@@ -192,13 +221,13 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
     ];
   if (/\bstart a task\b/i.test(text))
     return [
+      { type: "say", pieces: [SAID.started] },
       {
         type: "tool",
         id: "start",
         tool: "start_task",
-        input: { message: HEDGE.brief, title: HEDGE.title },
+        input: { handoff: "task", message: HEDGE.brief, title: HEDGE.title },
       },
-      { type: "say", pieces: [SAID.started] },
     ];
   if (/\bstart a slow task\b/i.test(text))
     return [
@@ -206,7 +235,7 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         type: "tool",
         id: "start",
         tool: "start_task",
-        input: { message: SWEEP.brief, title: SWEEP.title },
+        input: { handoff: "background", message: SWEEP.brief, title: SWEEP.title },
       },
       { type: "say", pieces: [SAID.startedSlow] },
     ];

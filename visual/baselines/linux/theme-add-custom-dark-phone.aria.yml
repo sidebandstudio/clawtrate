@@ -10,6 +10,7 @@
   - button "Attach image"
   - switch "Extended theme"
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:
@@ -63,38 +64,36 @@
     - radio "Small"
     - radio "Medium" [checked]
     - radio "Large"
-  - dialog "Add theme":
+  - status
+- dialog "Add theme":
+  - banner:
     - heading "Add theme" [level=2]
+    - paragraph: Your new theme · Dark
+    - button "Inspect"
+    - button "Minimize"
     - button "Close"
-    - group "Add theme using":
-      - button "Custom colors" [pressed]
-      - button "Import JSON"
-    - text: Theme name
-    - textbox "Theme name":
-      - /placeholder: My theme
-    - group "Appearance to edit":
-      - button "Light"
-      - button "Dark" [pressed]
-    - text: Background
-    - textbox "Background color": "#101112"
-    - code: "#101112"
-    - text: Sidebar
-    - textbox "Sidebar color": "#0b0c0d"
-    - code: "#0b0c0d"
-    - text: Accent
-    - textbox "Accent color": "#3ee6c1"
-    - code: "#3ee6c1"
-    - text: Your messages
-    - textbox "Your messages color": "#3ee6c1"
-    - code: "#3ee6c1"
-    - text: Text
-    - textbox "Text color": "#f3f3f2"
-    - code: "#f3f3f2"
-    - text: Secondary
-    - textbox "Secondary color": "#046c63"
-    - code: "#046c63"
-    - paragraph: Clawtrate adjusts contrast to keep text readable.
+  - text: Theme name
+  - textbox "Theme name":
+    - /placeholder: My theme
+  - group "Appearance to edit":
+    - button "Light"
+    - button "Dark" [pressed]
+  - radiogroup "Color controls":
+    - radio "Simple" [checked]
+    - radio "Advanced"
+  - button "Show where Background is used": Background
+  - textbox "Background color": "#101112"
+  - code: "#101112"
+  - button "Show where Accent is used": Accent
+  - textbox "Accent color": "#3ee6c1"
+  - code: "#3ee6c1"
+  - paragraph: "Worked out from these:"
+  - text: Cards and menus Muted text Your messages
+  - paragraph: 2 more colors are set in Advanced.
+  - contentinfo:
+    - paragraph:
+      - text: Text stays readable.
+      - button "About Text stays readable"
     - button "Cancel"
     - button "Save theme"
-  - status
 - status

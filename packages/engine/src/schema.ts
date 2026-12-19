@@ -960,6 +960,91 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 54,
+    // `removed_at`: a routine the person deleted, kept with its runs for an hour so Undo can put it
+    // back; then purged. Null on every routine that is not deleted. `change_id`: the id of its last
+    // pause, resume, delete or put-back, so an Undo undoes only the change it was made for; null
+    // until the first.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN removed_at INTEGER;
+      ALTER TABLE check_ins ADD COLUMN change_id TEXT;
+    `,
+  },
+  {
+    version: 55,
+    // What a restart did to a turn it found at work (`TurnRecovery` in `wire/frames.ts`), as JSON:
+    // kept on the turn's own row, so it outlives the events that told it. Null on every turn
+    // before, and on one no restart found at work. An approval the restart closed is marked 1 on
+    // its own row (`closedByRestart`); null on every other.
+    sql: `
+      ALTER TABLE turns ADD COLUMN recovery_json TEXT;
+      ALTER TABLE requests ADD COLUMN closed_by_restart INTEGER;
+    `,
+  },
+  {
+    version: 56,
+    // A call with a task's bot (`calls/record.ts`): never a sound, only what the call was.
+    // `started_by` is the device that started it, null for the owner's own app; `ended` is null
+    // while it is on, then `hung-up` or `disconnected`. One call on a task at a time. A message
+    // said in a call, or a reply to its words, names it (`messages.call_id`); null on every other.
+    sql: `
+      CREATE TABLE calls (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        bot_id TEXT NOT NULL,
+        started_by TEXT,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        ended TEXT CHECK (ended IN ('hung-up', 'disconnected')),
+        incomplete INTEGER NOT NULL DEFAULT 0,
+        subject TEXT,
+        speech TEXT NOT NULL,
+        voice TEXT,
+        pace REAL NOT NULL,
+        feedback TEXT CHECK (feedback IN ('good', 'bad'))
+      );
+      CREATE INDEX calls_by_task ON calls (task_id, started_at);
+      CREATE UNIQUE INDEX calls_on_by_task ON calls (task_id) WHERE ended IS NULL;
+      ALTER TABLE messages ADD COLUMN call_id TEXT;
+    `,
+  },
+  {
+    version: 57,
+    // A routine's purpose: `brief`, a routine marked to write the person a brief, with what it may
+    // read (`reads_json`) and where it is to go (`deliver_json`), as JSON: stored choices only. All
+    // three null on every routine before, and on any routine that is not a brief.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN purpose TEXT;
+      ALTER TABLE check_ins ADD COLUMN reads_json TEXT;
+      ALTER TABLE check_ins ADD COLUMN deliver_json TEXT;
+    `,
+  },
+  {
+    version: 58,
+    // How much of a bot's reply spoken on a call the person heard before its playback was cut
+    // (`call.heard`), in UTF-16 units of its text; null on every other message.
+    sql: "ALTER TABLE messages ADD COLUMN heard_up_to INTEGER;",
+  },
+  {
+    version: 59,
+    // A brief routine's reply that `publish_brief` wrote keeps its structure beside its text, as
+    // JSON: sections, rows, checked sources and the read summary. Null on every other message.
+    // And what each brief routine's run was handed as its turn started: the ids of its sources and
+    // the counts, never their words. A row's sources are only ids its run was handed.
+    sql: `
+      ALTER TABLE messages ADD COLUMN brief_json TEXT;
+      CREATE TABLE brief_handoffs (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        check_in_id TEXT NOT NULL,
+        sources_json TEXT NOT NULL,
+        read_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

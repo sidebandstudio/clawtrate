@@ -50,6 +50,7 @@
     - switch "Extended theme"
     - text: Colors only
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:

@@ -44,6 +44,21 @@ export type PhoneClient = HostClient &
     | "readUsage"
   >;
 
+/** Calls aren't on the phone yet: it sends the engine none of a call's commands. */
+const PHONE_NO_CALLS: ReadonlySet<BridgeCommand["type"]> = new Set([
+  "startCall",
+  "endCall",
+  "sendSpoken",
+  "heard",
+  "callFeedback",
+]);
+
+/** Brief routines aren't on the phone yet: it sends the engine neither of their commands. */
+const PHONE_NO_BRIEFS: ReadonlySet<BridgeCommand["type"]> = new Set([
+  "createBriefRoutine",
+  "updateBriefRoutine",
+]);
+
 const refuse = (): never => {
   throw new NotAvailable();
 };
@@ -137,7 +152,10 @@ export function engineClient(
   // The composer checks a message against the limits `attachments` holds files to.
   const engine = createEngineClient({ open: gated, ...as, fileLimits: ENGINE_SEND_LIMITS });
   const engineSession = createEngineSession(engine, { attachments });
-  const elsewhere = (command: BridgeCommand) => command.type === "connect" && command.url !== url;
+  const elsewhere = (command: BridgeCommand) =>
+    (command.type === "connect" && command.url !== url) ||
+    PHONE_NO_CALLS.has(command.type) ||
+    PHONE_NO_BRIEFS.has(command.type);
   const session: BridgeSession = {
     ...engineSession,
     apply: async (command) => {

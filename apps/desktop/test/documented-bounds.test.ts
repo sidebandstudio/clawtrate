@@ -165,6 +165,7 @@ const taskParts: Row[] = [
       pool(T, "items", "files"),
       pool(T, "items", "attachments"),
       pool(T, "items", "quotes"),
+      pool(T, "items", "briefRows"),
     ],
     size(T, "items"),
   ],
@@ -183,6 +184,7 @@ const taskParts: Row[] = [
     [max(T, "reactions"), key(T, "reactions"), max(T, "reactions.value")],
     size(T, "reactions"),
   ],
+  ["Calls", [max(T, "calls")], size(T, "calls")],
 ];
 const task: Row[] = [
   ...taskParts,

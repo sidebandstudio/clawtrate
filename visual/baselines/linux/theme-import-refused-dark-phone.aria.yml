@@ -10,6 +10,7 @@
   - button "Attach image"
   - switch "Extended theme"
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:
@@ -63,15 +64,12 @@
     - radio "Small"
     - radio "Medium" [checked]
     - radio "Large"
-  - dialog "Add theme":
-    - heading "Add theme" [level=2]
+  - dialog "Import theme":
+    - heading "Import theme" [level=2]
     - button "Close"
-    - group "Add theme using":
-      - button "Custom colors"
-      - button "Import JSON" [pressed]
-    - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors.
-    - text: Choose a JSON file
-    - button "Choose a JSON file"
+    - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors. A VS Code color theme, or its light and dark files together, opens in the theme editor first.
+    - text: Choose or drop a theme file
+    - button "Choose or drop a theme file"
     - textbox "Theme JSON":
       - /placeholder: Or paste your theme JSON here
       - text: "{\"version\":1,\"name\":\"Harbour\",\"appearance\":\"dark\",\"colors\":{\"background\":\"#0e1a26\",\"accent\":\"url(https://example.com/x.png)\"}}"

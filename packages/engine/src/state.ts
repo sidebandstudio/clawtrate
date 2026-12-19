@@ -1,8 +1,11 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { ENGINE_ID, readMeta } from "./schema.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
+import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
+import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
@@ -21,7 +24,7 @@ import type {
   TaskLine,
   TaskLink,
 } from "./types.ts";
-import type { AnsweredRequest, MessageReply } from "./wire/frames.ts";
+import type { AnsweredRequest, Brief, MessageReply } from "./wire/frames.ts";
 
 /** The question a `message.sent` event's message answers, as kept: its turn and its id, or null. */
 function answersOf(given: unknown): string | null {
@@ -161,6 +164,9 @@ const toMessage = (
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
   ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
+  ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
+  ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
+  ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
 });
 
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
@@ -196,6 +202,9 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
 /** Reads the state rows; it has no way to write them. */
 export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
   return {
+    get engineId() {
+      return readMeta(db, ENGINE_ID) ?? "";
+    },
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
@@ -270,6 +279,8 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
     ...toolView(db),
     ...putView(db),
     ...checkInView(db),
+    ...briefView(db),
+    ...callView(db),
     ...subscriptionView(db),
     ...settingsView(db),
   };
@@ -328,8 +339,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before, from_task, answers_json, quotes_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task, answers_json, quotes_json, call_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -353,14 +364,17 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
       answersOf(event.payload.answers),
       event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
+      callOf(event.payload.call),
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
     const { startsTurn } = event.payload;
-    // A reply that came back with no turn of its own is news in its task: no person read it.
+    // A late message from another bot is news in its task. Returned answers of this bot
+    // follow the same read rule as its other answers, based on who follows the task.
     const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
-    if (late) db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
+    if (late && event.payload.role === "person")
+      db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
     // A check-in's message is sent by itself, not by a person reading the task.
     const byPerson =
       event.payload.role === "person" && event.payload.checkInId === undefined && !late;
@@ -444,6 +458,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ),
   ...PUT_PROJECTORS,
   ...CHECKIN_PROJECTORS,
+  ...BRIEF_PROJECTORS,
+  ...CALL_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,
   ...SETTINGS_PROJECTORS,
 };

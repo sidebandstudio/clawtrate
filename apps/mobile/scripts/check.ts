@@ -24,12 +24,20 @@
 // The checks and the device run in one time zone and locale, whatever the shell's (pin.ts).
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
-import { selectedTitles } from "../simulator/jobs.ts";
+import { engineCheck, selectedTitles } from "../simulator/jobs.ts";
 import { saveDevLogs } from "../simulator/harness.ts";
 import { bootDevice, installApp, within } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
@@ -226,6 +234,21 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv, gateway = true): boo
   if (ok) rmSync(RECORD, { force: true });
   else console.error(`The record ${RECORD} is kept, so a later run can try again.`);
   return ok;
+}
+
+/**
+ * Wait, up to two minutes, until no process names the run's Maestro temp folder. Maestro leaves
+ * its runner's `xcodebuild` behind when it exits, and that collects test diagnostics with
+ * `simctl diagnose` into the folder, making it again if it was removed (#3443). They end within
+ * seconds once the device is deleted. They are waited for, not killed: none is this run's child.
+ */
+async function maestroLeftoversEnded(temp: string) {
+  const until = performance.now() + 120_000;
+  while (
+    performance.now() < until &&
+    execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8" }).includes(temp)
+  )
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
 }
 
 /** An early boot's device and how its boot went. */
@@ -431,6 +454,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
 
   // Record the full device name before create and its identifier as soon as create returns.
   writeRecord(RECORD, record);
+  const maestroTemp = mkdtempSync(join(tmpdir(), "clawtrate-maestro-"));
   try {
     if (!adopted)
       try {
@@ -471,7 +495,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const selected = new Set<string>(
       titles.map((title) => {
         if (title.startsWith("F-535:")) return "pictures";
-        if (title.startsWith("on the engine:")) return "engine";
+        if (engineCheck(title)) return "engine";
         return "ordinary";
       }),
     );
@@ -535,7 +559,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
         if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
         target = { CLAWTRATE_IOS_GATEWAY: gateway.url, CLAWTRATE_IOS_TOKEN: gateway.token };
       }
-      const driverEnv = maestroEnv(await closedPort());
+      const driverEnv = maestroEnv(await closedPort(), maestroTemp, env.MAESTRO_OPTS);
       if (stopping) return 130;
 
       child = spawn(
@@ -559,6 +583,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
             JAVA_HOME: javaHome,
             CLAWTRATE_IOS_MAESTRO: maestro,
             CLAWTRATE_IOS_DEVICE: device,
+            CLAWTRATE_IOS_HIERARCHY_PORT: String(await closedPort()),
             CLAWTRATE_IOS_FORM: form,
             CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
             CLAWTRATE_IOS_APP: APP_PATH,
@@ -580,6 +605,8 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     await engine?.close();
     saveDevLogs(record.instance, record.run);
     if (!clean(record, env)) process.exitCode = 1;
+    await maestroLeftoversEnded(maestroTemp);
+    rmSync(maestroTemp, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

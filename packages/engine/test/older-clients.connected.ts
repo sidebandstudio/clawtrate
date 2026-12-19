@@ -30,6 +30,7 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
+import { handBrief } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
 import { askControl } from "../src/control.ts";
@@ -106,7 +107,7 @@ function release(tag: string, commit: string): string {
 type Look = {
   history: string[];
   outbox: string[];
-  runs: { id: string; state: string; anchor: string | null }[];
+  runs: { id: string; state: string; anchor: string | null; restarted: boolean }[];
 };
 
 /** The release's client, connected to the engine on `port`, following `taskId`. */
@@ -386,6 +387,7 @@ interface Details {
   links: { key: string; title: string; state: string }[];
   senders: { label: string | null; agent: string | null; from: string | null }[];
   listedUnder: string | null;
+  files: string[];
   thrown: string[];
 }
 
@@ -946,6 +948,74 @@ describe.each(DESIGNERS)(
 );
 
 describe.each(ROWS)(
+  "$tag, through what a restart did to a turn",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("work a restart left unknown is an ordinary stop, never the restart's Try again; one whose message never went keeps it", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      // Its message given, an action open, when the engine restarted.
+      e.ok("message.send", { taskId, text: "Clear the cache" });
+      const given = e.turns(taskId)[0]!;
+      e.ok("turn.begin", { turnId: given.id, subscriptionId: "codex", folder: "f" });
+      e.ok("turn.hand", { turnId: given.id });
+      e.ok("turn.item", {
+        turnId: given.id,
+        itemId: "c1",
+        kind: "command",
+        status: "running",
+        title: "rm -r cache",
+      });
+      e.ok("turns.recover", {});
+      expect(e.turns(taskId)[0]).toMatchObject({
+        failureKind: "engine-restarted",
+        recovery: { outcome: "unknown", action: true },
+      });
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const stopped = await older.look((seen) =>
+        seen.runs.some((run) => run.id === given.id && run.state !== "running"),
+      );
+      expect(stopped.runs.find((run) => run.id === given.id)).toMatchObject({
+        state: "stopped",
+        restarted: false,
+      });
+      expect(once(stopped.history, given.messageId)).toBe(1);
+      expect(stopped.outbox).toEqual([]);
+
+      // A second message whose turn began and never had its input, past its time limit at the
+      // next restart: its message never went, so the restart's Try again is safe, as ever.
+      e.ok("message.send", { taskId, text: "And the logs" });
+      const unsent = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId: unsent.id, subscriptionId: "codex", folder: "f" });
+      e.record().commit({
+        id: randomUUID(),
+        kind: "turns.recover",
+        payload: {},
+        at: Date.now() + 365 * 24 * 60 * 60_000,
+      });
+      const kept = await older.look((seen) =>
+        seen.runs.some((run) => run.id === unsent.id && run.state === "stopped"),
+      );
+      expect(kept.runs.find((run) => run.id === unsent.id)).toMatchObject({
+        state: "stopped",
+        restarted: true,
+      });
+      expect(e.turns(taskId).at(-1)).toMatchObject({
+        failureKind: "engine-restarted",
+        recovery: { outcome: "not-resumed", reasons: ["time-limit"] },
+      });
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+describe.each(ROWS)(
   "$tag, showing a call the engine marked as its own",
   { timeout: 120_000 },
   ({ tag, commit }) => {
@@ -1000,6 +1070,407 @@ describe.each(ROWS)(
       expect(live.calls[3]).toEqual(live.calls[2]);
       expect(live.calls[2]).toEqual(kept.calls[0]);
       e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// The line that says a bot can't use Clawtrate's tools is a kind no released app draws: each leaves
+// it out, in a snapshot and live, and draws the rest of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line that a bot can't use Clawtrate's tools",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3190: leaves the line out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** A turn whose program said the server under the engine's name is up, never heard from. */
+      const turn = (text: string) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("turn.notice", { taskId, toolsShadowed: "codex" });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "tools-shadowed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      turn("Read it");
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, as a later turn writes another.
+      turn("Again");
+      expect(held().lines).toHaveLength(2);
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A document a bot sends in several formats is recorded on each format's file (`document`). An app
+// from before reads none of it: each format is a file of its own, in a snapshot and live.
+describe.each(ROWS)(
+  "$tag, showing a document sent in several formats",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("draws each format as a file of its own, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const hand = (name: string, document?: string) =>
+        e.ok("file.send", {
+          taskId: own,
+          name,
+          type: "application/octet-stream",
+          size: 3,
+          hash: "a".repeat(64),
+          ...(document === undefined ? {} : { document }),
+        });
+      e.ok("message.send", { taskId: own, text: "Write the report" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      hand("report.pdf", "Trail report");
+      hand("report.docx", "Trail report");
+      hand("rota.docx");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      const kept = e
+        .record()
+        .snapshot(own)
+        .messages.flatMap((message) => (message.file ? [message.file.document?.name ?? null] : []));
+      expect(kept).toEqual(["Trail report", "Trail report", null]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const shown = await details(older, (got) => got.files.length >= 3);
+      expect(shown.thrown).toEqual([]);
+      expect(shown.files).toEqual(["report.pdf", "report.docx", "rota.docx"]);
+
+      // Live, as a turn hands them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      hand("report.pdf", "Trail report");
+      hand("report.docx", "Trail report");
+      const live = await details(older, (got) => got.files.length >= 5);
+      expect(live.thrown).toEqual([]);
+      expect(live.files.slice(3)).toEqual(["report.pdf", "report.docx"]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A call is the task's messages, said instead of typed, with the call named on each. An app from
+// before calls reads it as any exchange: the person's words and the bot's replies, in order, in a
+// snapshot and live, and the call's own events pass it by.
+describe.each(ROWS)(
+  "$tag, following a task that holds a call",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3340: draws the call's messages as plain messages, in order, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const callId = e.ok("call.start", { taskId: own, speech: "local" }).receipt.made[0]!;
+      /** The person's words in the call, and the bot's whole reply: their ids, in order. */
+      const exchange = (words: string, reply: string) => {
+        const sent = e.ok("message.send", { taskId: own, text: words, call: { id: callId } });
+        const asked = sent.events.find((event) => event.kind === "message.sent")!.payload;
+        const turnId = String(asked.startsTurn);
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("turn.message", { turnId, messageId: reply, text: "Sure.", whole: true });
+        e.ok("turn.end", { turnId, status: "finished" });
+        return [String(asked.messageId), reply];
+      };
+      const kept = exchange("What's on today?", "reply-kept");
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .messages.map((message) => message.call?.id ?? null),
+      ).toEqual([callId, callId]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const drawn = await older.look((seen) => kept.every((id) => seen.history.includes(id)));
+      expect(drawn.history.filter((id) => kept.includes(id))).toEqual(kept);
+
+      // Live, then the call's end and its feedback.
+      const live = exchange("And tomorrow?", "reply-live");
+      e.ok("call.end", { callId });
+      e.ok("call.feedback", { callId, feedback: "good" });
+      const all = [...kept, ...live];
+      const later = await older.look((seen) => all.every((id) => seen.history.includes(id)));
+      expect(later.history.filter((id) => all.includes(id))).toEqual(all);
+      expect(later.outbox).toEqual([]);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A routine that writes a brief keeps what it reads and where it goes on the engine. An app from
+// before knows nothing of them: it reads the routine as any other, and its edit of the time sends
+// only the time, so the brief's reads and delivery stay.
+describe.each(ROWS)(
+  "$tag, editing a brief routine's time",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3365: reads it as an ordinary routine, and its new time keeps the brief's reads and delivery", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const brief = {
+        purpose: "brief",
+        reads: [{ kind: "overnight" }, { kind: "questions" }],
+        deliver: { chat: true, phone: true },
+      };
+      const made = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
+        ...brief,
+      }).events[0]?.payload.checkIn as { id: string };
+      const checkInId = made.id;
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const got = (await older.ask(
+        `retime ${JSON.stringify({ id: checkInId, expr: "0 8 * * 1-5" })}`,
+      )) as {
+        retimed: { status: string; routine?: Record<string, unknown> };
+        read: Record<string, unknown>;
+        thrown: string[];
+      };
+      expect(got.thrown).toEqual([]);
+      expect(got.read).toMatchObject({ id: checkInId, name: "Morning brief", delivery: "none" });
+      expect(got.retimed.status).toBe("saved");
+      expect(got.retimed.routine?.schedule).toMatchObject({ kind: "cron", expr: "0 8 * * 1-5" });
+
+      const read = e.record().readers()["checkin.get"]?.({ checkInId });
+      const kept = read !== undefined && "value" in read ? read.value : undefined;
+      expect(kept).toMatchObject({
+        schedule: { kind: "cron", expression: "0 8 * * 1-5", timeZone: "America/New_York" },
+        name: "Morning brief",
+        text: "Write my brief.",
+        ...brief,
+      });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A brief routine's run publishes its brief as the bot's reply: its text a whole markdown brief,
+// its structure in `brief`. An app from before briefs drops `brief` and shows the text as any
+// bot reply, with nothing it can't read: a routine due today it cites is a numbered note there.
+describe.each(ROWS)(
+  "$tag, reading the brief a routine's run published",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3365: shows the brief as an ordinary bot reply, its whole markdown text and nothing more", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      // Ada's own work, finished: the run is handed its task and its reply.
+      const planned = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: planned, text: "Plan the week." });
+      const work = e.turns(planned)[0]!;
+      e.ok("turn.begin", { turnId: work.id, subscriptionId: "codex" });
+      e.ok("turn.hand", { turnId: work.id });
+      const replyId = randomUUID();
+      e.ok("turn.message", { turnId: work.id, messageId: replyId, text: "Planned.", whole: true });
+      e.ok("turn.end", { turnId: work.id, status: "finished" });
+      // A routine of Ada's due later today, in the brief's time zone.
+      const standup = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Standup",
+        text: "Standup notes.",
+        schedule: { kind: "cron", expression: "0 23 * * *", timeZone: "America/New_York" },
+      }).receipt.made[0]!;
+      const checkInId = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
+        purpose: "brief",
+        reads: [{ kind: "overnight" }, { kind: "routines" }],
+        deliver: { chat: true, phone: false },
+      }).receipt.made[0]!;
+      const ran = e.ok("checkin.run", { checkInId });
+      const taskId = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+      const turn = e.turns(taskId)[0]!;
+      e.ok("turn.begin", { turnId: turn.id, subscriptionId: "codex" });
+      e.ok("turn.hand", { turnId: turn.id });
+      // Handed as the runner hands it, then published from what it was handed.
+      const handed = handBrief(e.record(), { botId: "ada", taskId, turnId: turn.id }, (payload) =>
+        e.ok("brief.hand", payload),
+      );
+      expect(handed?.overnight).toEqual([
+        expect.objectContaining({
+          taskId: planned,
+          reply: { messageId: replyId, text: "Planned." },
+        }),
+      ]);
+      const publish = (sources: Record<string, unknown>[]) =>
+        e.record().commit({
+          id: randomUUID(),
+          kind: "brief.publish",
+          payload: {
+            botId: "ada",
+            taskId,
+            turnId: turn.id,
+            title: "Your morning",
+            sections: {
+              needsYou: [],
+              today: [{ text: "Standup at 11 pm.", sources: [{ kind: "routine", id: standup }] }],
+              overnight: [{ text: "Ada planned the week.", sources }],
+            },
+          },
+          at: 5000,
+        }).receipt;
+      // The person's own words were never handed: refused, nothing stored.
+      const asked = e
+        .record()
+        .snapshot(planned)
+        .messages.find((each) => each.role === "person")!;
+      expect(publish([{ kind: "message", id: asked.id }]).error).toBe(
+        `The message ${asked.id} was not handed to this run.`,
+      );
+      expect(
+        e
+          .record()
+          .snapshot(taskId)
+          .messages.some((message) => message.brief !== undefined),
+      ).toBe(false);
+      expect(
+        publish([
+          { kind: "task", id: planned },
+          { kind: "message", id: replyId },
+        ]).status,
+      ).toBe("accepted");
+      e.ok("turn.end", { turnId: turn.id, status: "finished" });
+      const published = e
+        .record()
+        .snapshot(taskId)
+        .messages.find((message) => message.brief !== undefined)!;
+      expect(published.text).toContain("## Today\n\n- Standup at 11 pm. [1]");
+      expect(published.text).toContain("## Overnight\n\n- Ada planned the week. [2, 3]");
+      expect(published.text).toContain(
+        "Read 1 bot's work since the last brief: 1 task and 1 routine due today.",
+      );
+      expect(published.text).toContain(
+        "1. Ada's routine “Standup”, due 1969-12-31 23:00 (America/New_York)",
+      );
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      type Words = { words: { role: string; text: string }[]; thrown: string[] };
+      let seen: Words = { words: [], thrown: [] };
+      await vi.waitFor(
+        async () => {
+          seen = (await older.ask("words")) as Words;
+          expect(seen.words.some((item) => item.role === "assistant")).toBe(true);
+        },
+        { timeout: 20_000, interval: 50 },
+      );
+      expect(seen.thrown).toEqual([]);
+      expect(seen.words.filter((item) => item.role === "assistant")).toEqual([
+        { role: "assistant", text: published.text },
+      ]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// What a person heard of a reply spoken on a call (`heardUpTo` on the message) and the call's
+// subject are new: an app from before calls reads neither, and draws the reply whole, as any.
+describe.each(ROWS)(
+  "$tag, following a call whose reply was cut and which was named",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3340: draws the cut reply whole as a plain message, live and in a snapshot, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const callId = e.ok("call.start", { taskId: own, speech: "local" }).receipt.made[0]!;
+      /** The person's words in the call and the bot's whole reply, its ids in order. */
+      const exchange = (words: string, reply: string) => {
+        const sent = e.ok("message.send", { taskId: own, text: words, call: { id: callId } });
+        const asked = sent.events.find((event) => event.kind === "message.sent")!.payload;
+        const turnId = String(asked.startsTurn);
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("turn.message", {
+          turnId,
+          messageId: reply,
+          text: "Two meetings today.",
+          whole: true,
+        });
+        e.ok("turn.end", { turnId, status: "finished" });
+        return [String(asked.messageId), reply];
+      };
+      const kept = exchange("What's on today?", "reply-cut-kept");
+      e.ok("call.heard", { callId, messageId: "reply-cut-kept", upTo: 3 });
+      expect(e.record().snapshot(own).messages.at(-1)?.heardUpTo).toBe(3);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const drawn = await older.look((seen) => kept.every((id) => seen.history.includes(id)));
+      expect(drawn.history.filter((id) => kept.includes(id))).toEqual(kept);
+
+      // Live: another reply, still being written when the person stops hearing it and the call
+      // ends; it then finishes longer than heard (`call.incomplete`), and the call is named.
+      const second = e.ok("message.send", {
+        taskId: own,
+        text: "And tomorrow?",
+        call: { id: callId },
+      });
+      const asked = second.events.find((event) => event.kind === "message.sent")!.payload;
+      const turnId = String(asked.startsTurn);
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("turn.message", { turnId, messageId: "reply-cut-live", text: "Three" });
+      e.ok("call.heard", { callId, messageId: "reply-cut-live", upTo: 5 });
+      e.ok("call.end", { callId });
+      const finished = e.ok("turn.message", {
+        turnId,
+        messageId: "reply-cut-live",
+        text: "Three meetings tomorrow.",
+        whole: true,
+      });
+      expect(finished.events.map((event) => event.kind)).toContain("call.incomplete");
+      e.ok("turn.end", { turnId, status: "finished" });
+      e.ok("call.subject", { callId, subject: "Today and tomorrow" });
+      expect(e.record().snapshot(own).calls[0]).toMatchObject({
+        incomplete: true,
+        subject: "Today and tomorrow",
+      });
+      const live = [String(asked.messageId), "reply-cut-live"];
+      const all = [...kept, ...live];
+      const later = await older.look((seen) => all.every((id) => seen.history.includes(id)));
+      expect(later.history.filter((id) => all.includes(id))).toEqual(all);
+      expect(later.outbox).toEqual([]);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },

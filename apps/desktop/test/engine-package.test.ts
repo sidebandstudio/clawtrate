@@ -405,7 +405,15 @@ function world(options: WorldOptions = {}) {
       options.duringNotary?.();
       return ok(JSON.stringify({ status: options.notary ?? "Accepted", id: "1" }));
     }
-    if (command === "/usr/bin/ditto") return ok();
+    if (command === "/usr/bin/ditto") {
+      const folder = args.at(-2)!;
+      expect(tree(folder)).toEqual(
+        TARGETS.filter((target) => !isLinuxTarget(target))
+          .flatMap((target) => [target, join(target, "node")])
+          .sort(),
+      );
+      return ok();
+    }
     if (command === "patchelf") {
       if (options.patchelf === "missing")
         return { status: null, stdout: "", stderr: "", error: "ENOENT" };
@@ -421,12 +429,17 @@ function world(options: WorldOptions = {}) {
     }
     if (command === "/usr/bin/codesign") {
       const file = args.at(-1)!;
+      expect(basename(file)).toBe("node");
       if (args.includes("--sign")) {
+        expect(args[args.indexOf("--identifier") + 1]).toBe(NODE_IDENTIFIER);
         // The signature changes the file, as codesign's does.
         writeFileSync(file, Buffer.concat([readFileSync(file), Buffer.from("signed\n")]));
         return ok();
       }
-      if (args.includes("--verify")) return ok();
+      if (args.includes("--verify")) {
+        expect(args).toEqual(expect.arrayContaining(["--strict", "--all-architectures"]));
+        return ok();
+      }
       if (args.includes("--entitlements"))
         return ok(
           "<plist><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/></dict></plist>",
@@ -603,6 +616,27 @@ describe("the Node.js download", () => {
     );
   });
 });
+
+it.each(["signed", "unsigned"])(
+  "#3348: the %s Mac engine ships without a second app on either architecture",
+  async (kind) => {
+    const w = world({ platform: "darwin" });
+    const flags = kind === "unsigned" ? ["--unsigned"] : [];
+    const options = parseOptions(["--version", VERSION, ...flags], w.root);
+    await packageEngine(options, w.deps);
+    for (const target of TARGETS.filter((name) => !isLinuxTarget(name))) {
+      const top = `clawtrate-engine-${VERSION}-${target}`;
+      const entries = readTarGz(readFileSync(join(options.out, `${top}.tar.gz`)));
+      const paths = entries.map(({ path }) => path);
+      expect(paths.filter((path) => /\.app(?:\/|$)/i.test(path))).toEqual([]);
+      const programs = entries.filter(({ type, mode }) => type === "0" && (mode & 0o111) !== 0);
+      expect(programs.map(({ path }) => path)).toEqual([
+        `${top}/bin/clawtrate-engine`,
+        `${top}/lib/node`,
+      ]);
+    }
+  },
+);
 
 describe("an unsigned package", () => {
   it("packs the private copy it checked even if another build replaces the checkout's engine", async () => {

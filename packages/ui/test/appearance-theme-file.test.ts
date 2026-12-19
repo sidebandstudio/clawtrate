@@ -225,7 +225,9 @@ describe("#3218: optional theme settings", () => {
     heightFocus: 50,
   } as const;
   const settings = { scene: "harbor", look, layout } as const;
-  const theme = { ...OCEAN, id: "custom-0123456789abcdef", ...settings };
+  // Without Ocean's own snow, which a file leaves out: these are the choices both keep.
+  const { alive: _alive, ...stored } = OCEAN;
+  const theme = { ...stored, id: "custom-0123456789abcdef", ...settings };
 
   it("shares the same choices across both palettes and keeps them on this device", () => {
     for (const side of ["dark", "light"] as const) {

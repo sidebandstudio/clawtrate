@@ -122,11 +122,16 @@ function seen(call: ActionCall, env: ActionEnv): ActionCall {
 
 // The line --------------------------------------------------------------------------
 
-type RowLine = ActionLine & { clawtrate?: boolean; stateInLabel?: boolean };
+/** `described`: what a Clawtrate tool row says after its name, its detail and state (#3376). */
+type RowLine = ActionLine & {
+  clawtrate?: boolean;
+  stateInLabel?: boolean;
+  described?: string | undefined;
+};
 
 /**
  * Keep the call's detail, status and duration. Only its name, its recorded state and, on a
- * Clawtrate tool row, the title its own arguments or result name give the label.
+ * Clawtrate tool row, the title the engine's record kept for the call give the label.
  */
 function rowLine(call: ActionCall, env: ActionEnv): RowLine {
   const line = lineOf(call, env.ctx);
@@ -137,6 +142,15 @@ function rowLine(call: ActionCall, env: ActionEnv): RowLine {
   // Read the call's codes alone. The output can look like a refusal, and a later stop
   // of the whole run cannot turn an earlier failed call into a stopped one.
   const outcome = outcomeOf({ ...call, text: null, runStopped: false }, env.ctx).outcome;
+  const took = tookOf(call);
+  const state =
+    line.state.type === "word"
+      ? line.state.word.toLowerCase()
+      : line.state.type === "elapsed"
+        ? "running"
+        : took === null
+          ? "done"
+          : actionWords.spokenSeconds(took);
   let label: string;
   switch (outcome) {
     case "running":
@@ -159,19 +173,16 @@ function rowLine(call: ActionCall, env: ActionEnv): RowLine {
       label = `Couldn't ${action}`;
       break;
     default:
-      // A call with no known result must never claim to have finished.
-      return { ...line, clawtrate: true, spoken: `${line.spoken} · Clawtrate` };
+      // A call with no known result must never claim to have finished. Its own words, named the
+      // same way as the others (#3376).
+      return {
+        ...line,
+        clawtrate: true,
+        spoken: `${[line.verb, line.object].filter(Boolean).join(" ")} · Clawtrate`,
+        described: [line.detail, line.exit, state].filter(Boolean).join(", ") || undefined,
+      };
   }
   const stateInLabel = outcome === "failed" || outcome === "stopped";
-  const took = tookOf(call);
-  const state =
-    line.state.type === "word"
-      ? line.state.word.toLowerCase()
-      : line.state.type === "elapsed"
-        ? "running"
-        : took === null
-          ? "done"
-          : actionWords.spokenSeconds(took);
   const name = `${label} · Clawtrate`;
   return {
     ...line,
@@ -180,7 +191,10 @@ function rowLine(call: ActionCall, env: ActionEnv): RowLine {
     verb: "",
     object: label,
     title: [name, line.detail].filter(Boolean).join(" · "),
-    spoken: [name, line.detail, stateInLabel ? null : state].filter(Boolean).join(", "),
+    // Its name is one status, "{label} · Clawtrate"; its detail and state follow as its
+    // description (#3376).
+    spoken: name,
+    described: [line.detail, stateInLabel ? null : state].filter(Boolean).join(", ") || undefined,
   };
 }
 
@@ -258,6 +272,7 @@ function LineSummary({
   stateTone,
   state,
   spoken,
+  described,
   title,
 }: {
   clawtrate?: boolean | undefined;
@@ -272,10 +287,17 @@ function LineSummary({
   stateTone?: string | undefined;
   state: ReactNode;
   spoken: string;
+  /** Said after the name, as its description: a Clawtrate tool row's detail and state. */
+  described?: string | undefined;
   title: string;
 }) {
   return (
-    <summary aria-label={spoken} title={title} onClick={keepWhenSelecting}>
+    <summary
+      aria-label={spoken}
+      aria-description={described}
+      title={title}
+      onClick={keepWhenSelecting}
+    >
       {/* One run of text in a narrow command card, "Ran cat AGENTS.md"; elsewhere two cells. */}
       <span className="action-line">
         <span className="action-sentence">
@@ -612,7 +634,12 @@ function FoldRow({ member, revision }: { member: FeedMember; revision: number })
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary aria-label={line.spoken} title={line.title} onClick={keepWhenSelecting}>
+      <summary
+        aria-label={line.spoken}
+        aria-description={line.described}
+        title={line.title}
+        onClick={keepWhenSelecting}
+      >
         <span className="step-node">
           <ActionIcon clawtrate={line.clawtrate} working={working} icon={line.icon} />
         </span>
@@ -791,6 +818,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
           stateTone={line.state.type === "word" ? line.state.tone : undefined}
           state={<StateOf line={line} call={calls[0]!} />}
           spoken={line.spoken}
+          described={line.described}
           title={line.title}
         />
         {/* Its readable view is drawn, and formatted, only once the card is opened. */}

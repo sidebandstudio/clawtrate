@@ -22,6 +22,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     Pressable: "Pressable",
+    useWindowDimensions: () => ({ fontScale: 1 }),
     AccessibilityInfo: {
       sendAccessibilityEvent: native.accessibility,
       isReduceMotionEnabled: async () => false,

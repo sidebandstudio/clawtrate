@@ -226,7 +226,7 @@ test("light or dark chosen in Settings › Appearance is kept on this device acr
   }
 });
 
-test("a theme chosen in Settings › Appearance repaints the whole window at once and is still chosen after a reload", async ({
+test("a theme chosen in Settings › Appearance repaints the whole window and is still chosen after a reload", async ({
   page,
 }) => {
   await page.goto(URL);
@@ -239,6 +239,8 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
       rail: getComputedStyle(document.querySelector(".rail-footer")!.closest(".rail")!)
         .backgroundColor,
     }));
+  // A switch fades the colours for a moment; each is read once the fade's class is gone.
+  const settled = () => expect(html).not.toHaveClass(/(^|\s)ts-switching(\s|$)/);
   const before = await colours();
   expect(before.ground).toBe("#101112");
 
@@ -256,6 +258,7 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
     "true",
   );
   // The page and the rail behind Settings both took the theme's colours.
+  await settled();
   const chosen = await colours();
   expect(chosen.ground).not.toBe(before.ground);
   expect(chosen.rail).not.toBe(before.rail);
@@ -275,6 +278,7 @@ test("a theme chosen in Settings › Appearance repaints the whole window at onc
     .getByRole("radio", { name: "Light" })
     .click();
   await expect(html).toHaveAttribute("data-theme", "light");
+  await settled();
   const light = await colours();
   expect(light.ground).not.toBe(chosen.ground);
   await page.reload();
@@ -330,9 +334,8 @@ test("F-774: a theme made in Add theme is kept across a reload, exports and impo
   expect(file.suggestedFilename()).toBe("harbour.json");
   const text = readFileSync((await file.path())!, "utf8");
   expect(JSON.parse(text)).toMatchObject({ version: 1, name: "Harbour", appearance: "dark" });
-  await settings.getByRole("button", { name: "Add theme" }).click();
-  dialog = page.getByRole("dialog", { name: "Add theme" });
-  await dialog.getByRole("button", { name: "Import JSON" }).click();
+  await settings.getByRole("button", { name: "Import theme" }).click();
+  dialog = page.getByRole("dialog", { name: "Import theme" });
   await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(text);
   await dialog.getByRole("button", { name: "Import and apply" }).click();
   await expect(

@@ -709,18 +709,34 @@ export function listBots(root: string): BotList {
 }
 
 /**
- * Writes `bot.json` as `bot` says, whole: the record's bot. Nothing of the old file is read or
- * kept, so one that is missing or not JSON is written over. `bot` must be one `bot.json` can hold.
+ * Writes `bot.json` as `bot` says, whole: the record's bot. Nothing of the old file is kept, so one
+ * that is missing or not JSON is written over, but another bot's is not (see `ownBotJson`). `own`
+ * says whether the file written over was this bot's. `bot` must be one `bot.json` can hold.
  */
-export function writeBot(root: string, id: string, bot: Bot): Bot {
+export function writeBot(root: string, id: string, bot: Bot): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
     const { folder, folders } = botFolder(root, id);
     const next = held(bot, id);
+    const own = ownBotJson(folders, next);
     writeFile(folders, "bot.json", botJson(next));
     if (entryAt(join(folder, "CLAUDE.md")) === undefined)
       writeFile(folders, "CLAUDE.md", CLAUDE_MD);
-    return next;
+    return { bot: next, own };
   });
+}
+
+/**
+ * Whether the folder's `bot.json` is that of `bot`, made at its `createdAt`. Another bot's is
+ * refused as not found, so a folder put at this bot's path is never taken for it; one gone or
+ * broken is no bot's.
+ */
+function ownBotJson(folders: Folder[], bot: Bot): boolean {
+  const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
+  const found = read === undefined ? undefined : parseBot(read.text, bot.id, KNOWN_AGENTS);
+  if (found !== undefined && found.createdAt !== bot.createdAt) {
+    throw new BotError("not-found", "no such bot");
+  }
+  return found !== undefined;
 }
 
 /** `bot` under `id`, as `parseBot` reads it back, or refused when it is no bot. */
@@ -734,11 +750,17 @@ function held(bot: Bot, id: string): Bot {
  * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
  * The rest of `bot.json` is written from `kept`, the record's bot, as `writeBot` writes it.
  */
-export function setPicture(root: string, id: string, input: PictureInput | null, kept: Bot): Bot {
+export function setPicture(
+  root: string,
+  id: string,
+  input: PictureInput | null,
+  kept: Bot,
+): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
     const { folder, folders } = botFolder(root, id);
     const picture = input === null ? undefined : checkPicture(input);
     const next = held({ ...kept, picture: picture?.picture ?? null }, id);
+    const own = ownBotJson(folders, next);
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {
@@ -747,7 +769,7 @@ export function setPicture(root: string, id: string, input: PictureInput | null,
         rmSync(join(folder, file));
       }
     }
-    return next;
+    return { bot: next, own };
   });
 }
 
@@ -789,10 +811,19 @@ function readOwn(folder: string, name: string, max: number, cut = false): ReadRe
 const hashOf = (read: ReadResult | undefined): string | null =>
   read === undefined ? null : hashText(read.text);
 
-/** One of the bot's instruction or memory files, by name, such as `SOUL.md` or `memory/notes.md`. */
-export function readBotFile(root: string, id: string, name: string): BotFile {
+/**
+ * One of the bot's instruction or memory files, by name, such as `SOUL.md` or `memory/notes.md`;
+ * with `createdAt`, only from the folder of the bot made then, any other refused as not found.
+ */
+export function readBotFile(root: string, id: string, name: string, createdAt?: number): BotFile {
   return guard(label(id), () => {
-    const read = readOwn(openBot(root, id, "read").folder, name, BOT_FILE_MAX_BYTES);
+    const { folder, folders, bot } = openBot(root, id, "read");
+    if (createdAt !== undefined && bot.createdAt !== createdAt) {
+      throw new BotError("not-found", "no such bot");
+    }
+    const read = readOwn(folder, name, BOT_FILE_MAX_BYTES);
+    // From the folder whose `bot.json` was read, not one put at its path since.
+    confirmFolders(folders);
     return { text: read?.text ?? "", hash: hashOf(read) };
   });
 }

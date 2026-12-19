@@ -7,8 +7,10 @@
 // behind the turn until the card is answered. Every name and text is invented.
 
 import { toBase64 } from "@clawtrate/core";
+import { notificationAsync } from "expo-haptics";
 import { cloneElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu } from "./fixtures/held-menu.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
@@ -113,6 +115,7 @@ const ASKING: ScriptStep[] = [
 const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
 
 beforeEach(() => {
+  vi.mocked(notificationAsync).mockClear();
   native.sheets = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
@@ -234,17 +237,18 @@ const settle = (check: () => boolean) => act(() => until(check));
 /** The field takes the focus, as a tap on it does: the keyboard comes up. */
 const focusField = (renderer: ReactTestRenderer) =>
   act(async () => one(renderer, "composer-field").props.onFocus());
-/** Touch and hold a bubble, then choose in the system's sheet by the words on its button. */
-async function holdAndChoose(bubble: ReactTestInstance, label: string) {
-  await act(async () => {
-    bubble.props.onPressIn({ nativeEvent: {} });
-    bubble.props.onLongPress({ nativeEvent: {} });
+/** Touch and hold a bubble: the system's context menu it opens. */
+const heldOn = (bubble: ReactTestInstance) => {
+  const menu = heldMenu(bubble);
+  expect(menu).toBeDefined();
+  return menu!;
+};
+/** Choose "+"'s Files, as iOS sends it. */
+const chooseFiles = (renderer: ReactTestRenderer) =>
+  act(async () => {
+    one(renderer, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } });
+    await sleep(0);
   });
-  const last = native.sheets.at(-1)!;
-  const index = last.options.options.indexOf(label);
-  expect(index, label).toBeGreaterThanOrEqual(0);
-  await act(async () => last.choose(index));
-}
 /** The order of the bubbles and the card down the chat. */
 const order = (renderer: ReactTestRenderer) =>
   renderer.root
@@ -373,9 +377,12 @@ describe("a bot's question card in a chat on the engine", () => {
     chat.held.hold();
     await press(one(renderer, "send"));
     await settle(() => chat.sent("request.answer").length === 1);
+    expect(notificationAsync).not.toHaveBeenCalled();
     expect(close.props.disabled).toBe(true);
     await press(close);
     await act(() => chat.held.release());
+    await settle(() => vi.mocked(notificationAsync).mock.calls.length > 0);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("success");
     await settle(() => transcript().questions[0]?.status === "answered");
     expect(one(renderer, "composer-field").props.value).toBe("");
     expect(all(renderer, "send")).toHaveLength(0);
@@ -467,6 +474,10 @@ describe("a bot's question card in a chat on the engine", () => {
       });
       await settle(() => transcript().approvals[0]?.status === status);
       expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId } }]);
+      await settle(() => vi.mocked(notificationAsync).mock.calls.length > 0);
+      expect(notificationAsync).toHaveBeenCalledExactlyOnceWith(
+        decision === "deny" ? "warning" : "success",
+      );
       expect(all(renderer, "approval-approve")).toHaveLength(0);
       expect(all(renderer, "approval-deny")).toHaveLength(0);
       const folded = one(renderer, "approval-folded");
@@ -608,15 +619,9 @@ describe("a bot's question card in a chat on the engine", () => {
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
     const { chat, renderer, transcript } = await asked();
     expect(order(renderer)).toEqual(["turn-user", "turn-bot", "turn-user", "question-card"]);
-    await holdAndChoose(one(renderer, "turn-bot"), "Cancel");
-    const sheet = native.sheets.at(-1)!.options;
     // The question holds the composer, where a reply would go unseen: no Reply. The engine keeps
     // reactions, so React is offered.
-    expect(sheet.options.filter((_, i) => i !== sheet.cancelButtonIndex)).toEqual([
-      "React",
-      "Copy",
-      "Select Text",
-    ]);
+    expect(heldOn(one(renderer, "turn-bot")).titles).toEqual(["React", "Copy", "Select Text"]);
     expect(all(renderer, "question-card")).toHaveLength(1);
     expect(transcript().questions[0]).toMatchObject({ status: "pending", submitting: false });
     expect(one(renderer, "question-option-A").props.accessibilityState).toMatchObject({
@@ -636,13 +641,7 @@ describe("a bot's question card in a chat on the engine", () => {
       status: "picked",
       files: [{ uri: NOTES_URI, name: "notes.txt", mimeType: "text/plain", bytes: NOTES.length }],
     };
-    await press(one(renderer, "attach"));
-    const files = native.sheets.at(-1)!.options.options.indexOf("Files");
-    expect(files).toBeGreaterThanOrEqual(0);
-    await act(async () => {
-      native.sheets.at(-1)!.choose(files);
-      await sleep(0);
-    });
+    await chooseFiles(renderer);
     expect(pickers.asked).toEqual(["files"]);
     await press(one(renderer, "send"));
     // The engine has the message and its file at once, and keeps it queued behind the turn
@@ -700,8 +699,7 @@ describe("a reply in a thread while a question is open, on the engine", () => {
     await threadWithDraft(renderer, "Do this instead");
     expect(all(renderer, "thread-write")).toHaveLength(0);
     await press(one(renderer, "thread-close"));
-    await holdAndChoose(one(renderer, "turn-bot"), "Cancel");
-    expect(native.sheets.at(-1)!.options.options).not.toContain("Reply");
+    expect(heldOn(one(renderer, "turn-bot")).titles).not.toContain("Reply");
     expect(all(renderer, "reply-bar-text")).toHaveLength(0);
     expect(one(renderer, "composer-field").props.value).toBe("Do this instead");
     await press(one(renderer, "send"));
@@ -767,32 +765,20 @@ describe("a reply in a thread while a question is open, on the engine", () => {
   type Handlers = { onAccessibilityAction: (event: object) => void };
   const offersReply = (renderer: ReactTestRenderer) =>
     spoken(renderer).map((part) => part.accessibilityActions.some((each) => each.name === "reply"));
-  /** The sheet a hold on the bot's answer opens, left open. */
-  async function hold(renderer: ReactTestRenderer) {
-    const bubble = one(renderer, "turn-bot");
-    await act(async () => {
-      bubble.props.onPressIn({ nativeEvent: {} });
-      bubble.props.onLongPress({ nativeEvent: {} });
-    });
-    return native.sheets.at(-1)!;
-  }
+  /** The context menu a hold on the bot's answer opens, left open. */
+  const hold = async (renderer: ReactTestRenderer) => heldOn(one(renderer, "turn-bot"));
   async function attachNotes(renderer: ReactTestRenderer, pickers: ReturnType<typeof fakePickers>) {
     pickers.next = { status: "picked", files: [NOTES_FILE] };
-    await press(one(renderer, "attach"));
-    const files = native.sheets.at(-1)!.options.options.indexOf("Files");
-    await act(async () => {
-      native.sheets.at(-1)!.choose(files);
-      await sleep(0);
-    });
+    await chooseFiles(renderer);
     await settle(() => all(renderer, "answer-bar").length === 0);
   }
 
   it("F-067 F-704: a file added while the question waits takes Answer away and brings Reply back to a hold and to VoiceOver", async () => {
     const { renderer, pickers } = await asked();
-    expect((await hold(renderer)).options.options).not.toContain("Reply");
+    expect((await hold(renderer)).titles).not.toContain("Reply");
     expect(offersReply(renderer)).not.toContain(true);
     await attachNotes(renderer, pickers);
-    expect((await hold(renderer)).options.options).toContain("Reply");
+    expect((await hold(renderer)).titles).toContain("Reply");
     expect(offersReply(renderer)).not.toContain(false);
     expect(offersReply(renderer).length).toBeGreaterThan(0);
   });
@@ -802,15 +788,15 @@ describe("a reply in a thread while a question is open, on the engine", () => {
     await focusField(renderer);
     expect(all(renderer, "answer-bar")).toHaveLength(0);
     const sheet = await hold(renderer);
-    expect(sheet.options.options).toContain("Reply");
+    expect(sheet.titles).toContain("Reply");
     const [part] = spoken(renderer);
     expect(offersReply(renderer)).not.toContain(false);
     await press(one(renderer, "attached-remove"));
     await settle(() => all(renderer, "answer-bar").length === 1);
-    expect((await hold(renderer)).options.options).not.toContain("Reply");
+    expect((await hold(renderer)).titles).not.toContain("Reply");
     expect(offersReply(renderer)).not.toContain(true);
     // The sheet and the VoiceOver action drawn while the file was there, pressed now.
-    await act(async () => sheet.choose(sheet.options.options.indexOf("Reply")));
+    await sheet.choose("Reply");
     await act(async () => part!.onAccessibilityAction({ nativeEvent: { actionName: "reply" } }));
     await act(() => sleep(20));
     expect(all(renderer, "reply-bar")).toHaveLength(0);

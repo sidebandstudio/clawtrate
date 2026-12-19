@@ -16,6 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { addQuote, type QuotePlace } from "./quotes.ts";
 import { ASK_WORDS, inSight } from "./work/ask-about-this.tsx";
+import { openFoldsAround } from "./folds.ts";
 
 const MARKDOWN =
   '.msg[data-role="assistant"] > .bubble > [data-markdown], .msg[data-role="assistant"] > .bubble > .cut-text > [data-markdown]';
@@ -30,7 +31,11 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
   let first = -1;
   let last = -1;
   let block: Element | null = null;
-  for (const root of unit.querySelectorAll(MARKDOWN)) {
+  // A message said on a call is its words on its line under the call's row.
+  const roots = unit.matches(".call-line")
+    ? unit.querySelectorAll(".call-line-words")
+    : unit.querySelectorAll(MARKDOWN);
+  for (const root of roots) {
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const parent = node.parentElement!;
@@ -292,16 +297,25 @@ const Jump = createContext<{
   status: { anchor: string; words: string } | null;
 } | null>(null);
 
+/** Keys that scroll the transcript from inside it: the reader's own move, as a wheel's is. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
+
 export function QuoteNavigation({
   children,
   transcript,
   loadingEarlier,
   askEarlier,
+  onOpen,
+  jumps,
 }: {
   children: ReactNode;
   transcript: Transcript;
   loadingEarlier: boolean;
   askEarlier: (source: "quote") => boolean;
+  /** A quote's original is to be found: every message is drawn. */
+  onOpen: () => void;
+  /** How many times Jump to latest was pressed. */
+  jumps: number;
 }) {
   const [pending, setPending] = useState<QuoteJump | null>(null);
   const [status, setStatus] = useState<{ anchor: string; words: string } | null>(null);
@@ -311,6 +325,35 @@ export function QuoteNavigation({
     top: number;
     range: Range;
   } | null>(null);
+
+  // The newest action wins (#3401): Jump to latest, a send or the reader's own scrolling drops a
+  // quote still waiting for its page, with what it would say, light and offer as Back. The page
+  // itself still comes.
+  const sent = transcript.outbox.at(-1)?.id;
+  const [seen, setSeen] = useState({ jumps, sent });
+  if (seen.jumps !== jumps || seen.sent !== sent) {
+    setSeen({ jumps, sent });
+    if (pending && (seen.jumps !== jumps || sent !== undefined)) {
+      setPending(null);
+      setStatus(null);
+    }
+  }
+  useEffect(() => {
+    if (!pending) return;
+    const { scroll } = pending;
+    const moved = (event: Event) => {
+      if (event.type === "keydown" && !SCROLL_KEYS.has((event as KeyboardEvent).key)) return;
+      // Pressed on the scroller itself, not on what it holds: its scroll bar.
+      if (event.type === "pointerdown" && event.target !== scroll) return;
+      setPending(null);
+      setStatus(null);
+    };
+    const kinds = ["wheel", "touchmove", "keydown", "pointerdown"];
+    for (const kind of kinds) scroll.addEventListener(kind, moved, { passive: true });
+    return () => {
+      for (const kind of kinds) scroll.removeEventListener(kind, moved);
+    };
+  }, [pending]);
 
   const first = transcript.items[0]?.id;
   // The read can finish before the desktop delivers its batched snapshot. Wait for
@@ -332,12 +375,12 @@ export function QuoteNavigation({
       const { scroll, anchor, quote, top } = pending;
       const report = (words: string) => setStatus({ anchor, words });
       const unit = scroll.querySelector<HTMLElement>(
-        '.msg-unit[data-message="' + CSS.escape(quote.messageId) + '"]',
+        // A message's unit in the chat, or its line under a call's row.
+        ':is(.msg-unit, .call-line)[data-message="' + CSS.escape(quote.messageId) + '"]',
       );
       const known = transcript.items.some((item) => item.messageId === quote.messageId);
       if (unit) {
-        const fold = unit.closest<HTMLDetailsElement>(".reply-updates");
-        if (fold) fold.open = true;
+        openFoldsAround(unit);
         const found = passage(unit, quote);
         if (found) {
           setStatus(null);
@@ -380,6 +423,7 @@ export function QuoteNavigation({
       value={{
         status,
         open: (next) => {
+          onOpen();
           setStatus(null);
           setPending(next);
         },

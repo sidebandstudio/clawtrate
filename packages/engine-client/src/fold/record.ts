@@ -2,6 +2,8 @@
 // them (`events.ts`). Pure: a change makes new arrays and new rows only where something changed.
 import type {
   AgentRequest,
+  Call,
+  Brief,
   LivePiece,
   Message,
   ServerFrame,
@@ -11,7 +13,9 @@ import type {
   WorkItem,
 } from "@clawtrate/engine/wire";
 import { HELD_MARK, scrubHeld, type ReplyQuote } from "@clawtrate/core";
-import { begin, commandIdOf, PROJECT } from "./events.ts";
+import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
+
+export { keptCalls };
 
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
@@ -25,6 +29,11 @@ export interface TaskRecord {
   requests: readonly AgentRequest[];
   /** Older messages were left out of the snapshot. */
   earlier: boolean;
+  /**
+   * The task's calls the engine sent with its messages and since, oldest first, at most
+   * `MAX_TASK_CALLS`, the newest. Absent from an engine before calls, which sends none.
+   */
+  calls?: readonly Call[];
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
   /**
@@ -61,18 +70,36 @@ const withCommandIds = (messages: readonly Message[]): Message[] =>
     return message.commandId === commandId ? message : { ...message, commandId };
   });
 
-/** A record from a snapshot; streamed text the snapshot does not hold yet is kept. */
+/**
+ * A record from a snapshot; streamed text the snapshot does not hold yet is kept. Its calls are
+ * the snapshot's, which says what each is now; an engine before calls sends none.
+ */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   const { sequence, task, turns, items, requests, earlier } = frame;
   const messages = withCommandIds(frame.messages);
   const live = held?.live ?? {};
   // What this client saw begin stays known through a snapshot taken again.
   const begun = held?.begun === undefined ? {} : { begun: held.begun };
-  return settleLive({ sequence, task, messages, turns, items, requests, earlier, live, ...begun });
+  const calls = frame.calls === undefined ? {} : { calls: keptCalls(frame.calls) };
+  return settleLive({
+    sequence,
+    task,
+    messages,
+    turns,
+    items,
+    requests,
+    earlier,
+    live,
+    ...begun,
+    ...calls,
+  });
 }
 
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
-export type EarlierPage = Pick<TaskRecord, "messages" | "turns" | "items" | "requests" | "earlier">;
+export type EarlierPage = Pick<
+  TaskRecord,
+  "messages" | "turns" | "items" | "requests" | "earlier" | "calls"
+>;
 
 /** Rows of `page` the record does not hold yet, in their order. */
 const missing = <T>(held: readonly T[], page: readonly T[], id: (row: T) => string) => {
@@ -101,6 +128,15 @@ export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
     items: [...missing(record.items, page.items, ofTurn), ...record.items],
     requests: [...missing(record.requests, page.requests, ofTurn), ...record.requests],
     earlier: page.earlier,
+    // A call the record holds is as its events left it, newer than the page's read of it.
+    ...(page.calls === undefined || page.calls.length === 0
+      ? {}
+      : {
+          calls: keptCalls([
+            ...missing(record.calls ?? [], page.calls, (row) => row.id),
+            ...(record.calls ?? []),
+          ]),
+        }),
   };
 }
 
@@ -222,7 +258,10 @@ function cacheFor<K extends object, V>(
   return inner;
 }
 
-/** A work item with `hide` over what its action shows: its title, its input and its output. */
+/**
+ * A work item with `hide` over what its action shows: its title, its input, its output and the
+ * title of the record the engine's own call acted on.
+ */
 export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const cache = cacheFor(itemCache, hide);
   const cached = cache.get(item);
@@ -230,12 +269,45 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const title = hide(item.title);
   const detail = hiddenIn(item.detail, hide);
   const input = hiddenIn(item.input, hide);
+  const engineTitle = item.engineTitle === undefined ? undefined : hide(item.engineTitle);
   const result =
-    title === item.title && detail === item.detail && input === item.input
+    title === item.title &&
+    detail === item.detail &&
+    input === item.input &&
+    engineTitle === item.engineTitle
       ? item
-      : { ...item, title, detail, ...(input === undefined ? {} : { input }) };
+      : {
+          ...item,
+          title,
+          detail,
+          ...(input === undefined ? {} : { input }),
+          ...(engineTitle === undefined ? {} : { engineTitle }),
+        };
   cache.set(item, result);
   return result;
+}
+
+/**
+ * A brief with `hide` over its bot's words, its title and each row's; the same brief when none.
+ * Only words are touched: a row or section a newer engine shapes otherwise is kept as it came.
+ */
+function shownBrief(brief: Brief, hide: HideFn): Brief {
+  const title = typeof brief.title === "string" ? hide(brief.title) : brief.title;
+  let changed = title !== brief.title;
+  const given = (brief.sections ?? {}) as Record<string, unknown>;
+  const sections: Record<string, unknown> = {};
+  for (const [section, rows] of Object.entries(given)) {
+    sections[section] = !Array.isArray(rows)
+      ? rows
+      : rows.map((row: { text?: unknown }) => {
+          if (typeof row !== "object" || row === null || typeof row.text !== "string") return row;
+          const text = hide(row.text);
+          if (text === row.text) return row;
+          changed = true;
+          return { ...row, text };
+        });
+  }
+  return changed ? { ...brief, title, sections: sections as Brief["sections"] } : brief;
 }
 
 function shownMessage(message: Message, hide: HideFn): Message {
@@ -244,10 +316,19 @@ function shownMessage(message: Message, hide: HideFn): Message {
   if (cached !== undefined) return cached;
   const text = hide(message.text);
   const quotes = message.quotes ? shownQuotes(message.quotes, hide) : undefined;
+  const brief =
+    typeof message.brief === "object" && message.brief !== null
+      ? shownBrief(message.brief, hide)
+      : message.brief;
   const result =
-    text === message.text && quotes === message.quotes
+    text === message.text && quotes === message.quotes && brief === message.brief
       ? message
-      : { ...message, text, ...(quotes !== undefined && { quotes }) };
+      : {
+          ...message,
+          text,
+          ...(quotes !== undefined && { quotes }),
+          ...(brief !== undefined && { brief }),
+        };
   cache.set(message, result);
   return result;
 }
@@ -311,7 +392,26 @@ export function shownRecord(record: TaskRecord, hide: HideFn): TaskRecord {
     }
   }
 
-  return messages === record.messages && items === record.items && !liveChanged
+  // A call's subject is its bot's words.
+  let calls = record.calls;
+  if (calls !== undefined) {
+    const shown = calls.map((call) => {
+      const subject = call.subject === null ? null : hide(call.subject);
+      return subject === call.subject ? call : { ...call, subject };
+    });
+    if (shown.some((call, i) => call !== calls![i])) calls = shown;
+  }
+
+  return messages === record.messages &&
+    items === record.items &&
+    !liveChanged &&
+    calls === record.calls
     ? record
-    : { ...record, messages, items, live: live ?? record.live };
+    : {
+        ...record,
+        messages,
+        items,
+        live: live ?? record.live,
+        ...(calls === undefined ? {} : { calls }),
+      };
 }

@@ -4,6 +4,7 @@
 // they can be started from outside the card too.
 
 import type { AgentAskEnd, ClawtrateBridge, LongWait } from "@clawtrate/core";
+import { themePanel } from "../theme-panel.ts";
 import { haptic } from "../../haptics.ts";
 import type { ArtContrast } from "../art-contrast.ts";
 import { illustrateTheme, type ArtworkProgress } from "./illustration.ts";
@@ -20,7 +21,7 @@ import {
 import type { Reference } from "./picture.ts";
 import type { Choice } from "./choices.ts";
 import { SELECTION_CHANGED } from "./host.ts";
-import type { DesignedTheme, KeptTheme, ThemeDesignerHost } from "./host.ts";
+import type { DesignedTheme, HostPick, KeptTheme, ThemeDesignerHost } from "./host.ts";
 
 /** Without a stated long wait the designer keeps its original limit. */
 export const ASK_TIME_LIMIT_MS = 90_000;
@@ -96,6 +97,9 @@ export const turnsFor = (state: DesignerState, target: string) =>
 
 export const selectedTheme = (host: ThemeDesignerHost) => host.themeId?.() ?? host.current().name;
 
+export const savedDuringEdit = (name: string, editing: string) =>
+  `Saved ${name}. Finish editing ${editing} to switch to it.`;
+
 export const NO_IMAGES =
   "This subscription can’t receive image references. Choose another model or remove the images.";
 
@@ -141,7 +145,11 @@ export type DesignerState = Draft & {
   /** New was pressed: the next question makes a new theme rather than refining one. */
   fresh: boolean;
   /** The themes this designer saved or changed, newest last, each with what puts back the one before. */
-  kept: (KeptTheme & { turn: number; updated?: true })[];
+  kept: (KeptTheme & {
+    turn: number;
+    updated?: true;
+    aside?: { after: HostPick | undefined; panel: number };
+  })[];
 };
 
 export const canSuggest = (state: DesignerState) =>
@@ -260,7 +268,7 @@ export type AskOptions = {
  */
 export type AskOutcome =
   | { kept: KeptTheme; turn: number }
-  | { saved: string; turn: number }
+  | { saved: string; turn: number; note?: string }
   | { failure: string }
   | { stopped: true }
   | { busy: true }
@@ -320,7 +328,8 @@ export function createDesignerSession(
    * a theme it made before (the window was opened again since), unless New was pressed.
    */
   const refining = (host?: ThemeDesignerHost) =>
-    !state.fresh && (explicitRefine || state.kept.length > 0 || host?.designed?.() === true);
+    !state.fresh &&
+    (explicitRefine || state.kept.some((each) => !each.aside) || host?.designed?.() === true);
 
   const stopAsking = () => void bridge.invoke({ type: "stopAskingAgent" }).catch(() => {});
 
@@ -335,7 +344,10 @@ export function createDesignerSession(
   ): Promise<AskOutcome> {
     const typed = options.words === undefined;
     const refine = options.fresh !== true && refining(host);
-    const images = typed ? state.references.map((item) => item.wire) : [];
+    // A moving wallpaper's reference is only ever local: never sent.
+    const images = typed
+      ? state.references.filter((item) => !item.moving).map((item) => item.wire)
+      : [];
     const fallback = picturePrompt(refine, images.length);
     const text = (options.words ?? state.question).trim().slice(0, QUESTION_MAX_CHARS) || fallback;
     if (text === "") return { empty: true };
@@ -518,13 +530,17 @@ export function createDesignerSession(
     // Follow newer writes even if their storage event has yet to reach this window.
     // Making room in a full gallery retries only the save. A newer choice still wins,
     // whether made during the question or while the answer waited for space.
+    const editing = themePanel.changedEdit();
     const changed =
       revision() !== started ||
+      editing !== null ||
       (retry !== undefined && (retry.galleryOnly || retry.mark !== host.mark()));
-    if (changed && (!host.saveAside || options.fromChat)) return failed(SELECTION_CHANGED);
+    if (changed && (!host.saveAside || (options.fromChat && !editing)))
+      return failed(SELECTION_CHANGED);
     // The host applies and saves in one synchronous operation.
     if (out !== asked) return { stopped: true };
     out = null;
+    if (!changed) themePanel.allowsChoice();
     const kept = changed
       ? host.saveAside!(theme, source, checkedPicture)
       : refine
@@ -587,23 +603,37 @@ export function createDesignerSession(
         });
       }
     }
+    // Clear only what was sent. Moving wallpapers stay in the box for local use.
+    const remaining = typed
+      ? { question: "", references: state.references.filter((item) => item.moving) }
+      : {};
     if ("target" in kept) {
       // Keep this turn with its own card. Its colours have never been in use, so neither
       // the header reveal nor the Undo for the newer choice belongs to this answer.
+      const note = editing ? savedDuringEdit(kept.name, editing.name) : SELECTION_CHANGED;
       change({
         asking: false,
         turns,
-        note: SELECTION_CHANGED,
+        note: editing ? "" : note,
+        ...(editing && {
+          kept: [
+            ...state.kept,
+            {
+              ...kept.reversal,
+              turn: id,
+              aside: { after: host.picks?.().at(-1), panel: editing.serial },
+            },
+          ],
+        }),
         fresh: false,
-        ...(typed ? blank : {}),
+        ...remaining,
       });
-      return { saved: kept.name, turn: id };
+      return { saved: kept.name, turn: id, ...(editing && { note }) };
     }
     change({
       asking: false,
       turns,
-      // What was sent from the box is done: it is clear for the next change.
-      ...(typed ? blank : {}),
+      ...remaining,
       fresh: false,
       kept: [
         ...state.kept,

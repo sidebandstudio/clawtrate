@@ -12,6 +12,7 @@ import {
   botReaders,
   checkBots,
   createBotResolver,
+  recheckFolder,
   taskFileReaders,
 } from "./bots/work.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
@@ -40,6 +41,7 @@ import {
   IMPORT_UNAVAILABLE,
   importEffectHandlers,
   importReaders,
+  retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
@@ -123,7 +125,7 @@ export interface StartEngineOptions {
   questionTimers?: Pick<AskerOptions, "after" | "firstReplyMs" | "longTotalMs">;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
-  /** The app's private channel to this Mac. */
+  /** The app or packaged engine’s private channel to this Mac. */
   computerHost?: ComputerHost;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
@@ -679,6 +681,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
+      // The packaged Mac helper is the only standalone host. An embedded app keeps its local path.
+      ...(options.control?.platform === "darwin" &&
+        options.computerHost?.preview &&
+        tools.computer && { macComputer: true as const }),
       readers: {
         ...botReaders({ record, botsRoot }),
         ...taskFileReaders({ record, botsRoot }),
@@ -738,6 +744,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const runWork = (): void => {
       const { record, namer, tools } = made;
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
+      retireGatewayGuides(record, botsRoot, clock.now());
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:
       // looked for now, which catches one whose date came while the engine was off, and once a day.
       const lookForExpired = (): void => {
@@ -796,7 +803,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         pools: namer.pools,
       });
       // The check-ins that come due from now on.
-      scheduler = createCheckInScheduler({ record, clock });
+      scheduler = createCheckInScheduler({
+        record,
+        clock,
+        recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+      });
       scheduler.start();
       markWorking();
     };

@@ -40,6 +40,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
 import { fieldMaxHeight } from "../src/presentation/composer.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
@@ -205,6 +206,8 @@ type Screen = {
   newTask?: boolean;
   /** New task's Back with its menu of other tasks. */
   backMenu?: boolean;
+  /** The screen's system navigation bar, which New task sets. */
+  bar?: NavBarScreenValue;
   dark?: boolean;
   bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -259,7 +262,11 @@ async function draw(
       createElement(
         ThemeContext.Provider,
         { value: themeFor(each.dark ? "dark" : "light", each.bubbles) },
-        createElement(Live, each),
+        createElement(
+          NavBarScreen.Provider,
+          { value: each.bar ?? null },
+          createElement(Live, each),
+        ),
       ),
     );
   let renderer!: ReactTestRenderer;
@@ -390,7 +397,9 @@ describe("sending (F-075, F-106, F-287)", () => {
     try {
       const colors = (id: string, fill: string, ink: string) => {
         const bubble = one(drawn, id);
-        expect(bubble.props.style).toMatchObject({
+        // A held bubble's look is its menu's, which lifts it whole as the menu's preview.
+        const held = bubble.parent!.props.testID === "held-menu";
+        expect((held ? bubble.parent! : bubble).props.style).toMatchObject({
           backgroundColor: fill,
           borderRadius: S["radius-lg"],
           maxWidth: "78%",
@@ -412,7 +421,7 @@ describe("sending (F-075, F-106, F-287)", () => {
           colors("outgoing-accepted", fill, ink);
           colors("turn-user", fill, ink);
           expect(one(drawn, "outgoing").props.style.alignItems).toBe("flex-end");
-          expect(one(drawn, "turn-user").props.style.alignSelf).toBe("flex-end");
+          expect(one(drawn, "turn-user").parent!.props.style.alignSelf).toBe("flex-end");
         }
       }
     } finally {
@@ -446,11 +455,16 @@ describe("sending (F-075, F-106, F-287)", () => {
       "Sent",
     ]);
     // Refused by the gateway: never Sent.
+    const accepted = gateway.handlers["chat.history"]!(null);
+    // A rejected request never appears in history if the client rereads after the refusal.
+    gateway.handlers["chat.history"] = () => accepted;
     native.announced = [];
     gateway.handlers["chat.send"] = () => {
       throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
     };
     await sendText(drawn, "Try this");
+    await settle(() => gateway.calls("chat.send").length === 2);
+    expect(gateway.handlers["chat.history"]!(null)).toEqual(accepted);
     await settle(() => transcript().outbox[0]?.status === "failed");
     // The run it would have started ended as the desktop says it (`lifecycleWords`).
     expect(native.announced).toEqual([
@@ -601,6 +615,14 @@ describe("Stop (F-097)", () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
     expect(all(drawn, "stop")).toHaveLength(0);
+    // The run goes on until the gateway says how it ended, and a history read meanwhile says so:
+    // one that said nothing runs would settle the Stop as stopped before the gateway's word.
+    let running = true;
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      sessionInfo: { hasActiveRun: running },
+    });
     await sendText(drawn, "Take your time");
     await settle(() => transcript().outbox[0]?.status === "sent");
     expect(buttons(drawn, "Stop Otto")).toHaveLength(1);
@@ -619,6 +641,7 @@ describe("Stop (F-097)", () => {
     expect(native.announced).toEqual(["Otto is working", "Sending", "Sent", "Stopping"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
+    running = false;
     gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });
     await settle(() => transcript().runs.at(-1)?.state === "stopped");
     expect(all(drawn, "stopping")).toHaveLength(0);
@@ -631,6 +654,12 @@ describe("Stop (F-097)", () => {
   it("typed as Stop now during a run, it stops and is not sent as words", async () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
+    // The run goes on: a history read while it stops says so, as in the case above.
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      sessionInfo: { hasActiveRun: true },
+    });
     await sendText(drawn, "Take your time");
     await settle(() => transcript().outbox[0]?.status === "sent");
     await sendText(drawn, "Stop now");
@@ -1001,6 +1030,30 @@ describe("a new task on the engine (F-282)", () => {
       (node) => typeof node !== "string" && node.props.testID === "round-fill",
     );
     expect(fills).toHaveLength(1);
+  });
+
+  it("#3418: in the system's navigation bar New task is titled New task, with the system's Back for its own and the bot picker kept", async () => {
+    const setOptions = vi.fn();
+    const drawn = await drawOn(await engineChat([]), {
+      newTask: true,
+      backMenu: true,
+      bar: { setOptions, holdBack: vi.fn() },
+    });
+    const bar = setOptions.mock.lastCall![0];
+    expect(bar).toMatchObject({ title: "New task", headerBackTitle: "" });
+    expect(bar.unstable_headerRightItems()).toEqual([]);
+    // The page's own Back and its heading give way to the bar's.
+    expect(all(drawn, "back")).toEqual([]);
+    const headings = drawn.renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "header",
+    );
+    expect(headings.map(textOf)).toEqual(["Otto"]);
+    expect(texts(drawn, "new-task-bot")).toEqual(["Otto"]);
+    // The page starts below the bar, so the composer's room for the keyboard is measured in the window.
+    expect(
+      drawn.renderer.root.findAll((node) => node.type === ("KeyboardAvoidingView" as never)),
+    ).toMatchObject([{ props: { automaticOffset: true } }]);
+    expect(drawn.backs).toEqual([]);
   });
 
   it("F-708: opens as the start of a conversation with the bot: its picture, its name and what Send does", async () => {

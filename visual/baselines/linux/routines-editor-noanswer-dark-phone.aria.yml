@@ -129,6 +129,7 @@
         - option "Once" [disabled]
       - text: Time New York
       - textbox "Time" [disabled]: 08:00
+      - slider "Time of day" [disabled]: "480"
       - group "Day of the week":
         - button "Monday" [disabled]: Mo
         - button "Tuesday" [disabled]: Tu

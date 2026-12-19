@@ -9,15 +9,21 @@
 // name and text is invented.
 
 import "./row-gestures.ts";
-import { taskLinkMarkdown, type BridgeCommand } from "@clawtrate/core";
+import { taskLinkMarkdown, type BridgeCommand, type ConnectionState } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements } from "../src/arrangements.ts";
 import { FOLDED_KEY, UNFOLDED_KEY } from "../src/folded.ts";
+import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { ConversationList } from "../src/screens/ConversationList.tsx";
+import { NavBarScreen } from "../src/components/NavBar.tsx";
+import { ScreenFrame } from "../src/components/ScreenFrame.tsx";
+import { homeWork } from "../src/lists.ts";
+import { LIGHT } from "../src/theme/tokens.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
@@ -226,6 +232,8 @@ type Drawn = {
   profiles: string[];
   /** The chats opened from under a bot on Home. */
   chats: Array<{ botId: string; key: string }>;
+  /** Home's Settings and Search, each time it was pressed. */
+  pressed: string[];
 };
 
 /**
@@ -241,21 +249,32 @@ async function draw(
     selectedKey?: string | null;
     unnamed?: boolean;
     hidden?: string[];
+    /** Home on a screen with the system's navigation bar, which takes what Home sets in it. */
+    bar?: (options: NativeStackNavigationOptions) => void;
+    /** Home's work-first rows: All tasks with `allTasks`; New task and the toggle call these. */
+    work?: { allTasks: boolean; start: (botId: string) => void; toggle: () => void };
+    connection?: Partial<ConnectionState>;
   } = {},
 ): Promise<Drawn> {
   const arrangements = createArrangements(settings());
   for (const botId of options.hidden ?? [])
     arrangements.change(made.gatewayId, { op: "hide", botId, hidden: true });
-  const runtime = made.chat.runtime({ arrangements } as never);
+  const runtime = made.chat.runtime({
+    arrangements,
+    redactExcerpt: (text: string) => text,
+  } as never);
   const newTasks: string[] = [];
   const profiles: string[] = [];
   const chats: Drawn["chats"] = [];
+  const pressed: string[] = [];
   const renderer = await drawOver(
     made.chat,
     (live) => {
       const state = options.unnamed
         ? { ...live, connection: { ...live.connection, gatewayId: null } }
-        : live;
+        : options.connection
+          ? { ...live, connection: { ...live.connection, ...options.connection } }
+          : live;
       const screen = options.list
         ? createElement(ConversationList, {
             state,
@@ -275,18 +294,29 @@ async function draw(
             kept: null,
             selectedKey: options.selectedKey ?? null,
             onOpenBot: () => {},
+            onDuplicate: () => {},
             onOpenChat: (target: { botId: string; key: string }) => void chats.push(target),
             onNewBot: () => {},
             onProfile: (botId: string) => void profiles.push(botId),
             onNewTask: (botId: string) => void newTasks.push(botId),
-            onSettings: () => {},
-            onSearch: () => {},
+            onSettings: () => void pressed.push("settings"),
+            onSearch: () => void pressed.push("search"),
+            ...(options.work && {
+              work: { ...homeWork(state, {}, new Map()), ...options.work, open: () => {} },
+            }),
           });
-      return createElement(
+      const framed = createElement(
         VerticalBarHost.Provider,
         { value: { shape: options.shape ?? null, BarView: NativeBar } },
         screen,
       );
+      return options.bar
+        ? createElement(
+            NavBarScreen.Provider,
+            { value: { setOptions: options.bar, holdBack: () => {} } },
+            framed,
+          )
+        : framed;
     },
     {
       runtime,
@@ -299,7 +329,7 @@ async function draw(
           : null,
     },
   );
-  return { renderer, commands: made.chat.commands, newTasks, profiles, chats };
+  return { renderer, commands: made.chat.commands, newTasks, profiles, chats, pressed };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -339,22 +369,16 @@ async function settle(check: () => boolean) {
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 
-/** Touch and hold a bot's row or tile: the sheet it opened, if any. */
-async function hold(drawn: Drawn, id: string): Promise<Sheet | undefined> {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(drawn, id);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  return native.sheets.length > before ? native.sheets.at(-1) : undefined;
-}
-const choose = (sheet: Sheet, words: string) =>
-  act(async () => {
-    const index = sheet.options.options.indexOf(words);
-    expect(index, words).toBeGreaterThanOrEqual(0);
-    sheet.choose(index);
-  });
+/** Touch and hold a bot's row or tile: the system's context menu it opened, if any. */
+const hold = async (drawn: Drawn, id: string) => heldMenu(one(drawn, id));
+const choose = (shown: HeldMenuShown | Sheet, words: string) =>
+  "titles" in shown
+    ? shown.choose(words)
+    : act(async () => {
+        const index = shown.options.options.indexOf(words);
+        expect(index, words).toBeGreaterThanOrEqual(0);
+        shown.choose(index);
+      });
 
 describe("a bot's job beside its name (F-017)", () => {
   it("F-017: a bot's job shows beside its name on Home only when it fits whole", async () => {
@@ -420,7 +444,7 @@ describe("holding a bot on Home", () => {
     const drawn = await draw(made);
     const main = made.chat.me.client.state.tasksByBot[made.otto]!.find((task) => task.isMain)!;
     const sheet = (await hold(drawn, "bot-otto"))!;
-    expect(sheet.options.options).toEqual([
+    expect(sheet.titles).toEqual([
       "New task",
       "Profile",
       "Move to…",
@@ -429,7 +453,6 @@ describe("holding a bot on Home", () => {
       "Duplicate…",
       "Share…",
       "Hide from sidebar",
-      "Cancel",
     ]);
     expect(one(drawn, "bot-otto").props.accessibilityActions).toContainEqual({
       name: "copy",
@@ -463,17 +486,6 @@ describe("holding a bot on Home", () => {
     await choose((await hold(drawn, "bot-pip"))!, "Profile");
     expect(drawn.profiles).toEqual(["pip"]);
     expect(drawn.commands).toEqual([]);
-  });
-
-  it("a hold Home scrolled during opens nothing", async () => {
-    const drawn = await draw(await phone());
-    await act(async () => {
-      const row = one(drawn, "bot-otto");
-      row.props.onPressIn({ nativeEvent: {} });
-      one(drawn, "home").props.onScrollBeginDrag();
-      row.props.onLongPress({ nativeEvent: {} });
-    });
-    expect(native.sheets).toEqual([]);
   });
 });
 
@@ -703,5 +715,96 @@ describe("a bot's chats under it on Home", () => {
     const made = await phone();
     const drawn = await draw(made, { unnamed: true });
     expect(has(drawn, `chats-toggle-${made.otto}`)).toBe(false);
+  });
+});
+
+describe("#3475: Home's top in the system's navigation bar", () => {
+  type Item = {
+    label: string;
+    icon: { name: string };
+    accessibilityLabel?: string;
+    badge?: { value: string; style: { backgroundColor: string } };
+    onPress: () => void;
+  };
+  /** Home drawn under the bar: what it last set there, and its items on each side. */
+  const inBar = async (options: Parameters<typeof draw>[1] = {}) => {
+    const bar = vi.fn<(options: NativeStackNavigationOptions) => void>();
+    const work = { allTasks: false, start: vi.fn(), toggle: vi.fn(), ...options.work };
+    const drawn = await draw(await phone(), { ...options, work, bar });
+    const set = () => bar.mock.lastCall![0];
+    const side = (which: "unstable_headerLeftItems" | "unstable_headerRightItems") =>
+      (set()[which]?.({}) ?? []) as unknown as Item[];
+    return {
+      drawn,
+      work,
+      set,
+      left: () => side("unstable_headerLeftItems"),
+      right: () => side("unstable_headerRightItems"),
+    };
+  };
+  const words = (items: Item[]) => items.map(({ label, icon }) => [label, icon.name]);
+
+  it("#3475: Home's bar has Settings on the left and Search and New task on the right, and no title shown", async () => {
+    const { drawn, set, left, right } = await inBar();
+    expect(set()).toMatchObject({ title: "Home", headerLargeTitleEnabled: false });
+    expect(typeof set().headerTitle).toBe("function");
+    expect(words(left())).toEqual([["Settings", "slider.horizontal.3"]]);
+    expect(words(right())).toEqual([
+      ["Search", "magnifyingglass"],
+      ["New task", "square.and.pencil"],
+    ]);
+    // The round buttons give way to the bar's; Sort and New bot stay beside the Bots heading.
+    for (const id of ["settings-button", "search-button", "home-new-task"])
+      expect(has(drawn, id), id).toBe(false);
+    expect(has(drawn, "new-bot-open")).toBe(true);
+  });
+
+  it("#3475: Settings in the bar shows the connection as its badge and says it to VoiceOver", async () => {
+    const connected = await inBar();
+    const [settings] = connected.left();
+    expect(settings!.accessibilityLabel).toMatch(/^Settings, Connected to .+$/);
+    expect(settings!.badge!.style.backgroundColor).toBe(LIGHT["accent-line"]);
+    const connecting = await inBar({ connection: { status: "connecting", retryAt: null } });
+    const [waiting] = connecting.left();
+    expect(waiting!.accessibilityLabel).toMatch(/^Settings, Connecting to .+$/);
+    expect(waiting!.badge!.style.backgroundColor).toBe(LIGHT.warn);
+  });
+
+  it("#3475: New task, Search and Settings in the bar press through to Home's own actions", async () => {
+    const { drawn, work, left, right } = await inBar();
+    await act(async () => [...left(), ...right()].forEach((item) => item.onPress()));
+    expect(drawn.pressed).toEqual(["settings", "search"]);
+    expect(work.start).toHaveBeenCalledOnce();
+  });
+
+  it("#3475: All tasks leaves the bar's left to the system's Back to Home, with New task on the right", async () => {
+    const { set, right } = await inBar({
+      work: { allTasks: true, start: vi.fn(), toggle: vi.fn() },
+    });
+    expect(set()).toMatchObject({ title: "All tasks" });
+    expect(set().unstable_headerLeftItems).toBeUndefined();
+    expect(words(right())).toEqual([["New task", "square.and.pencil"]]);
+  });
+
+  it("#3475: on the folded Duo, where iOS draws the bar's items in the vertical bar, Home keeps clear of it and draws no bar of its own", async () => {
+    const { drawn, left } = await inBar({ shape: DUO_FOLDED });
+    expect(words(left())).toEqual([["Settings", "slider.horizontal.3"]]);
+    expect(drawn.renderer.root.findAllByType(NativeBar)).toEqual([]);
+    expect(drawn.renderer.root.findByType(ScreenFrame).props).toMatchObject({
+      rail: true,
+      top: false,
+    });
+  });
+
+  it("#3475: with no system bar, as beside the chat on the open Duo, Home's vertical bar keeps Settings, Search and New task", async () => {
+    const drawn = await draw(await phone(), {
+      shape: DUO_FOLDED,
+      work: { allTasks: false, start: vi.fn(), toggle: vi.fn() },
+    });
+    expect(
+      drawn.renderer.root
+        .findAllByType(NativeBar)
+        .flatMap((bar) => (bar.props as BarProps).items.map((item) => item.id)),
+    ).toEqual(expect.arrayContaining(["settings-button", "search-button", "home-new-task"]));
   });
 });

@@ -839,7 +839,8 @@ describe('the "/" menu on iPhone, on the engine (F-071)', () => {
     await focus(drawn);
     await typeAt(drawn, "/");
     await waitFor(() => reads().length === 2);
-    await flush();
+    // Her read's answer comes from the engine: in its own time, not in a fixed one.
+    await waitFor(() => all(drawn, "composer-menu-empty").length === 1);
     expect(textOf(one(drawn, "composer-menu-empty"))).toBe("No matches");
     for (const each of chat.me.hold.frames.splice(0)) each.deliver();
     chat.me.hold.when = null;
@@ -1322,7 +1323,9 @@ describe("the menu closes, on the engine", () => {
     await focus(drawn);
     await typeAt(drawn, "@J");
     await waitFor(() => open(drawn));
-    await press(one(drawn, "attach"));
+    await act(async () =>
+      one(drawn, "attach").props.onChoose({ nativeEvent: { id: "attach:photos", offer: 0 } }),
+    );
     expect(open(drawn)).toBe(false);
     await typeAt(drawn, "@J");
     await waitFor(() => open(drawn));

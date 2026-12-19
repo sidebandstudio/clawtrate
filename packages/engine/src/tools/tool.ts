@@ -8,6 +8,11 @@ import type { FileStore } from "./files.ts";
 export interface ToolContext {
   readonly botId: string;
   readonly taskId: string;
+  /**
+   * The turn this call was made in: its ticket's, else the task's running turn when the call came;
+   * undefined with neither.
+   */
+  readonly turnId?: string;
   readonly record: EngineRecord;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
@@ -36,7 +41,7 @@ export interface ToolContext {
    */
   holdWait(): (() => void) | undefined;
   /** The tasks this token's turn has started so far, with `start_task` and `message_bot`. */
-  startedThisTurn(turnId: string): { count: number };
+  startedThisTurn(turnId: string): { count: number; handedOff?: boolean };
 }
 
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
@@ -67,6 +72,7 @@ export function startCounted(
   const result = context.commit("task.start", { ...payload, startedBy });
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
   started.count += 1;
+  if (tool === "start_task" && payload.handoff !== undefined) started.handedOff = true;
   return result.events;
 }
 

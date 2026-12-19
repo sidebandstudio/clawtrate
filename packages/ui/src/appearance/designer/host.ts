@@ -1,3 +1,4 @@
+import type { MovingRead } from "../moving-read.ts";
 // What the theme designer needs from the appearance store, handed in as a prop. The designer works
 // out no colours and keeps no themes of its own: making six colours into every token, keeping text
 // readable, naming a theme apart from the others, and saving are the store's.
@@ -69,10 +70,14 @@ export interface ThemeDesignerHost {
     saving: () => void,
     source?: Theme,
   ): Promise<ThemeSettings>;
-  /** The picture stays on this device. Commit only while its draft is still current. */
+  /**
+   * The picture stays on this device. Commit only while its draft is still current. With
+   * `moving`, `url` is its still frame and the wallpaper moves (#3353).
+   */
   wallpaper?(
     url: string,
     active: () => boolean,
+    moving?: MovingRead,
   ): Promise<KeptTheme | { refused: string } | undefined>;
   /** The original theme, including any local wallpaper, pinned for this refinement. */
   source?(): Theme;
@@ -82,15 +87,15 @@ export interface ThemeDesignerHost {
     theme: DesignedTheme,
     source?: Theme,
     pictureContrast?: ArtContrast,
-  ): { target: string; name: string; session: boolean } | { refused: string };
+  ): { target: string; name: string; session: boolean; reversal: KeptTheme } | { refused: string };
   /** Whether the theme in use is one the designer made, as the store keeps it. */
   designed?(): boolean;
   extended?(): boolean;
   chooseExtended?(on: boolean): { line: string } | undefined;
   /** The picks Undo can step back through, oldest first; the same list until one is made. */
   picks?(): readonly HostPick[];
-  /** What undoing the last pick brings back: the theme's name, or the mode's ("Dark"). */
-  backTo?(): string | undefined;
+  /** The change undoing the last pick takes back, as Undo names it: "theme switch" (#3376). */
+  undoes?(): string | undefined;
   /** The last pick undone: what was in use before it; with the store's line when for this session. */
   undoPick?(): void | { line: string };
   /** The appearance shown now, which the designer's header draws its swatches and light in. */

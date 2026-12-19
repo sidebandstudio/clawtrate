@@ -77,8 +77,8 @@ export interface Message {
   /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
   fromBot: string | null;
   /**
-   * On a bot's reply that came back to the task whose `message_bot` call started its task: that
-   * task, where the reply was written. Absent on every other message.
+   * The task where a returned reply or file was written, for both another bot's reply and
+   * a result this bot handed to a task of its own.
    */
   fromTask?: string;
   /** A file a bot's agent handed over with it, read with `task.file`. */
@@ -118,6 +118,135 @@ export interface Message {
    * (schema 42).
    */
   callsBefore?: number;
+  /**
+   * The call it was said in: a person's words sent during a call, and a bot's reply in a turn a
+   * call's words began or steered. Absent on every other message. An app from before calls reads
+   * such a message as any other.
+   */
+  call?: MessageCall;
+  /**
+   * On a bot's reply spoken on a call whose playback was cut (`call.heard`): how much of its text
+   * the person heard, in UTF-16 units. The reply is kept whole; past this it was cut off. Absent on
+   * every other message.
+   */
+  heardUpTo?: number;
+  /**
+   * On a brief routine's reply that `publish_brief` wrote: its sections, rows, checked sources and
+   * read summary. Absent on every other message. An app from before briefs reads only `text`.
+   */
+  brief?: Brief;
+}
+
+/** A brief's sections, in the order they are read. */
+export type BriefSection = "needsYou" | "today" | "overnight";
+
+/**
+ * A source as a row of a brief keeps it: something the engine holds, with its task and bot. A
+ * routine due today has no task: its routine (`checkInId`, which an app opens in Routines), its bot
+ * and `at`, when it is due: its next run as the brief was published, or the time it was due when
+ * the run got its list if it has run since. It places the routine in the day.
+ */
+export type BriefSource =
+  | { kind: "task"; taskId: string; botId: string }
+  | { kind: "message"; messageId: string; taskId: string; botId: string }
+  | { kind: "request"; turnId: string; requestId: string; taskId: string; botId: string }
+  | { kind: "file"; fileId: string; taskId: string; botId: string }
+  | { kind: "routine"; checkInId: string; botId: string; at: number };
+
+/** What a row of needs you does: answers a question a bot asked, with `request.answer`. */
+export interface BriefAction {
+  kind: "answer";
+  turnId: string;
+  requestId: string;
+  taskId: string;
+}
+
+export interface BriefItem {
+  text: string;
+  sources: BriefSource[];
+  actions?: BriefAction[];
+}
+
+/** How many entries of one kind a brief's run was handed, of how many the record held then. */
+export interface BriefCount {
+  handed: number;
+  total: number;
+}
+
+/**
+ * What the brief read: what the engine handed its run as the run's turn started, counted from the
+ * record then, never from the bot's words. Since when, how many bots were behind what it was
+ * handed, and for each kind its routine reads, how many entries it was handed of how many.
+ */
+export interface BriefSummary {
+  since: number;
+  bots: number;
+  /** Tasks with work since the last brief. */
+  overnight?: BriefCount;
+  /** Questions waiting on the person's answer. */
+  questions?: BriefCount;
+  /** Tasks waiting on the person's approval; with `failed`, what the routine's `tasks` reads. */
+  approvals?: BriefCount;
+  /** Tasks whose latest run failed and still shows it. */
+  failed?: BriefCount;
+  /** Routines due later that day, in the brief's time zone. */
+  routines?: BriefCount;
+}
+
+/**
+ * What a brief routine's run published with `publish_brief`, kept on its reply beside the text (a
+ * complete markdown brief, which an app that reads no `brief` shows).
+ */
+export interface Brief {
+  checkInId: string;
+  title: string;
+  sections: Record<BriefSection, BriefItem[]>;
+  read: BriefSummary;
+}
+
+/** A message's call, by its id. */
+export interface MessageCall {
+  id: string;
+}
+
+/**
+ * How a call ended: `hung-up` by a person, or `disconnected` when the device that started it had
+ * no connection to the engine for `CALL_DROP_MS`.
+ */
+export type CallEnd = "hung-up" | "disconnected";
+
+/** Where a call's speech ran. `local`: on the person's device, which sends the engine only text. */
+export type CallSpeech = "local";
+
+/** A person's word on a call, once given: Good call or Bad call. */
+export type CallFeedback = "good" | "bad";
+
+/**
+ * A call with a task's bot: what a person says is turned into text on their device and sent as
+ * the task's messages, and the bot's replies are spoken there. No audio reaches the engine, and
+ * none is kept.
+ */
+export interface Call {
+  id: string;
+  taskId: string;
+  botId: string;
+  startedAt: number;
+  /** Null while the call is on. */
+  endedAt: number | null;
+  ended: CallEnd | null;
+  /** It ended mid-sentence: the person's last words or the bot's reply were cut off. */
+  incomplete: boolean;
+  /**
+   * A few words about the call, asked of its bot's agent once it ends; null until then, and when
+   * no answer comes. An app shows `callSubjectFloor` of its first words meanwhile.
+   */
+  subject: string | null;
+  speech: CallSpeech;
+  /** The voice its replies were spoken in, by the device's name for it; null for the device's own. */
+  voice: string | null;
+  /** How fast its replies were spoken, 1 being the voice's own pace. */
+  pace: number;
+  feedback: CallFeedback | null;
 }
 
 export interface MessageQuote {
@@ -244,6 +373,8 @@ export interface HandedFile {
   /** When it was handed over, in milliseconds since the epoch. */
   at: number;
   ordinal: number;
+  /** The document it is one format of, as its message records it (`TaskFile.document`). */
+  document?: TaskDocument;
 }
 
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
@@ -254,6 +385,17 @@ export interface TaskFile {
   name: string;
   type: string;
   size: number;
+  /**
+   * The document this file is one format of, as the bot named it when it sent it: the files of one
+   * delivery with the same name share its id. Absent on every other file.
+   */
+  document?: TaskDocument;
+}
+
+/** One document a bot sent in several formats: its id in the task and the name the bot gave it. */
+export interface TaskDocument {
+  id: string;
+  name: string;
 }
 
 /** A task a person linked in a message: its bot may read it with `read_task` from that task. */
@@ -283,6 +425,43 @@ export const QUOTE_COMMENT_TOO_LONG = `Shorten the comment to ${MAX_QUOTE_CHARS.
 
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
+
+/** How long a call stays on after the device that started it has lost its connection. */
+export const CALL_DROP_MS = 30_000;
+/** A call's voice is a name of at most this many characters. */
+export const MAX_CALL_VOICE_CHARS = 100;
+/** The slowest and fastest pace a call's replies are spoken at. */
+export const CALL_PACE_MIN = 0.5;
+export const CALL_PACE_MAX = 2;
+/** A snapshot or a page of history carries at most this many calls, the newest. */
+export const MAX_PAGE_CALLS = 200;
+/** A call's subject is at most this many characters, as a task's name is. */
+export const MAX_CALL_SUBJECT_CHARS = 60;
+
+/**
+ * What a call is called until its subject is named, or when none is (`Call.subject` null): the
+ * first line of words of what the person first said in it, cut at a word to
+ * `MAX_CALL_SUBJECT_CHARS`, as a task is first named. Worked out by whoever shows it and written
+ * nowhere. Null when the call has no words yet.
+ */
+export function callSubjectFloor(said: string | undefined): string | null {
+  const line = (said ?? "")
+    .split("\n")
+    .map((each) => each.trim())
+    .find((each) => /[\p{L}\p{N}]/u.test(each));
+  if (line === undefined) return null;
+  const chars = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(line)].map(
+    (each) => each.segment,
+  );
+  if (chars.length <= MAX_CALL_SUBJECT_CHARS) return line;
+  let end = MAX_CALL_SUBJECT_CHARS - 1;
+  if (!/^\s+$/u.test(chars[end] ?? "")) {
+    let space = end - 1;
+    while (space > 0 && !/^\s+$/u.test(chars[space] ?? "")) space--;
+    if (space >= MAX_CALL_SUBJECT_CHARS / 2) end = space;
+  }
+  return `${chars.slice(0, end).join("").trimEnd()}…`;
+}
 
 // Why a message's links are refused, in the engine's words: a client that checks a message before
 // sending it says what the engine would.
@@ -401,6 +580,17 @@ export type TaskLine =
   | {
       kind: "tool-server-failed";
       name: string;
+    }
+  /**
+   * `tools-shadowed`: the program of the agent `agent` (Claude Code or Codex, the two that say
+   * their tool servers' state) said the tool server under the engine's tool server's name is up,
+   * and the engine never heard from that session: another server has the name, so the bot can't
+   * use the engine's tools, and none of that session's calls is recorded as the engine's. Once an
+   * agent session. The sentence is `toolsShadowedText`.
+   */
+  | {
+      kind: "tools-shadowed";
+      agent: "claude" | "codex";
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -507,6 +697,82 @@ export type FailureKind =
   | "choice-needed"
   | "other";
 
+/**
+ * Why a turn a restart found was not carried on, each a reason of its own: its bot's `model`, its
+ * `account` (another subscription, or its subscription's sign-in folder changed) or its working
+ * `folder` changed while the engine was off; its `time-limit` passed; or the engine `restarts`
+ * restarted three times in five minutes with nothing answered between.
+ */
+export type RecoveryReason = "model" | "account" | "folder" | "time-limit" | "restarts";
+export const RECOVERY_REASONS: readonly RecoveryReason[] = [
+  "model",
+  "account",
+  "folder",
+  "time-limit",
+  "restarts",
+];
+
+/**
+ * What a restart did to a turn that was at work when the engine stopped, kept on the turn:
+ * - `resumed`: its input had never gone to its agent; it went again, and the agent took it;
+ * - `not-resumed`: its input had never gone, but a limit (`reasons`) kept it from going again;
+ * - `unknown`: its input went, or may have gone: what the agent did with it is not known;
+ * - `waiting`: it was asking a question, which stays open for an answer.
+ */
+export type RecoveryOutcome = "resumed" | "not-resumed" | "unknown" | "waiting";
+export const RECOVERY_OUTCOMES: readonly RecoveryOutcome[] = [
+  "resumed",
+  "not-resumed",
+  "unknown",
+  "waiting",
+];
+
+export interface TurnRecovery {
+  /** The attempt it is about: 1 for the turn's first, one more for each a restart put back. */
+  generation: number;
+  outcome: RecoveryOutcome;
+  /** When the engine decided it. */
+  at: number;
+  /** Why it was not carried on, in this order; none when nothing else kept it back. */
+  reasons?: RecoveryReason[];
+  /** An action of it had started and had no result when the engine stopped. */
+  action?: true;
+  /**
+   * Where its work stood: the last action it started, by its `ordinal` among the turn's items, or
+   * else the last of its replies, by the message's `ordinal` in the task. Not there for none.
+   */
+  boundary?: { item: number } | { message: number };
+}
+
+/**
+ * A recovery summary read from anywhere (the record, an event, a frame): only its known shape, each
+ * reason once and in the known order; undefined for anything else.
+ */
+export function recoveryOf(value: unknown): TurnRecovery | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const { generation, outcome, at, reasons, action, boundary } = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(generation) || (generation as number) < 1) return undefined;
+  if (!RECOVERY_OUTCOMES.includes(outcome as RecoveryOutcome)) return undefined;
+  if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
+  const given = Array.isArray(reasons) ? reasons : [];
+  const kept = RECOVERY_REASONS.filter((reason) => given.includes(reason));
+  const where = (() => {
+    if (typeof boundary !== "object" || boundary === null) return undefined;
+    const { item, message } = boundary as Record<string, unknown>;
+    if (Number.isSafeInteger(item)) return { item: item as number };
+    if (Number.isSafeInteger(message)) return { message: message as number };
+    return undefined;
+  })();
+  return {
+    generation: generation as number,
+    outcome: outcome as RecoveryOutcome,
+    at,
+    ...(kept.length > 0 && { reasons: kept }),
+    ...(action === true && { action: true as const }),
+    ...(where !== undefined && { boundary: where }),
+  };
+}
+
 /** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
 export type StopReason = "limit";
 
@@ -548,6 +814,11 @@ export interface Turn {
    * end when it ended stopped. Null for a person's stop and every other end.
    */
   stopReason: StopReason | null;
+  /**
+   * What a restart did to it, when one found it at work (`TurnRecovery`); not there otherwise, nor
+   * on a turn an engine from before this field stopped at a restart.
+   */
+  recovery?: TurnRecovery;
   /**
    * Whether the message that started it was given to the agent's program: false until then, and
    * for a turn that ended without it. A person's message whose turn ended with it false can be
@@ -717,6 +988,8 @@ export interface AgentRequest {
   action?: RequestAction;
   /** When the person answered it. None before that, and on one answered before the engine kept it. */
   answeredAt?: number;
+  /** An approval open when the engine restarted, which the restart closed. */
+  closedByRestart?: true;
 }
 
 /**
@@ -834,6 +1107,15 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   kiro: "Kiro",
   copilot: "GitHub Copilot",
 };
+
+/**
+ * A `tools-shadowed` line's sentence: `bot` can't use the engine's tools, as the program `program`
+ * (by `AGENT_NAMES`) has another tool server under their server's name, and what to change.
+ */
+export const toolsShadowedText = (bot: string, program: string): string =>
+  `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
+  `Rename or remove that server in ${program}'s settings.`;
+
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];
@@ -1524,6 +1806,24 @@ export type ServerFrame =
       replyQuotes?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;
+      /**
+       * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
+       * once with Undo. An engine without it deletes for good, and an app confirms first.
+       */
+      routineRestore?: true;
+      /**
+       * It keeps calls: `call.start`, `call.end`, `call.heard` and `call.feedback`, and `call` on
+       * `message.send`. An app offers a call only after this welcome.
+       */
+      calls?: true;
+      /**
+       * `checkin.create` and `checkin.update` take a brief's `purpose`, `reads` and `deliver`, and
+       * routines carry them. An engine without it ignores them and makes a plain routine, so an app
+       * offers a brief only after this.
+       */
+      briefs?: true;
+      /** A paired manager can watch this Mac and manage its computer use. */
+      macComputer?: true;
       protocol: number;
       engineId: string;
       startId: string;
@@ -1573,6 +1873,8 @@ export type ServerFrame =
       items: WorkItem[];
       requests: AgentRequest[];
       earlier: boolean;
+      /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
+      calls?: Call[];
     }
   | ({ t: "task.live" } & LivePiece)
   /**

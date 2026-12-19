@@ -1,5 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
+import { TASK_ONLY } from "./task-result.ts";
 import type {
   AgentRequest,
   FailureKind,
@@ -16,7 +18,12 @@ import type {
   TurnStatus,
   WorkItem,
 } from "../types.ts";
-import type { RequestAction, TaskChange } from "../wire/frames.ts";
+import {
+  recoveryOf,
+  type RequestAction,
+  type TaskChange,
+  type TurnRecovery,
+} from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
 
@@ -84,7 +91,21 @@ export const toTurn = (row: Row): Turn => ({
   ...retryOfRow(row),
   ...(row.retry_of == null ? {} : { retryOf: String(row.retry_of) }),
   ...(row.works_on == null ? {} : { worksOn: String(row.works_on) }),
+  ...recoveryOfRow(row),
 });
+
+/** A row's recovery summary, kept as JSON; nothing when it has none, or one that can't be read. */
+function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
+  if (row.recovery_json == null) return {};
+  let said: unknown;
+  try {
+    said = JSON.parse(String(row.recovery_json));
+  } catch {
+    return {};
+  }
+  const recovery = recoveryOf(said);
+  return recovery === undefined ? {} : { recovery };
+}
 
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
@@ -172,6 +193,7 @@ export const toRequest = (row: Row): AgentRequest => ({
     ? {}
     : { action: JSON.parse(String(row.action_json)) as RequestAction }),
   ...(row.answered_at == null ? {} : { answeredAt: Number(row.answered_at) }),
+  ...(row.closed_by_restart === 1 ? { closedByRestart: true as const } : {}),
 });
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
@@ -194,6 +216,7 @@ type TurnView = Pick<
   | "turnsOfMessage"
   | "callCount"
   | "handoffsOf"
+  | "delegation"
   | "handoffTo"
   | "pendingHandoffsTo"
   | "handoffOf"
@@ -204,6 +227,7 @@ type TurnView = Pick<
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
+  | "turnOutput"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -245,6 +269,32 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare("SELECT * FROM handoffs WHERE source_turn_id = ? ORDER BY rowid")
         .all(turnId)
         .map(toHandoff),
+    delegation(turnId) {
+      const row = db
+        .prepare(
+          `SELECT task_id, turn_id FROM handoffs WHERE source_turn_id = ?
+           AND tool = 'start_task' AND reply_back IN (1, ?) AND turn_id IS NOT NULL`,
+        )
+        .get(turnId, TASK_ONLY);
+      if (!row) return undefined;
+      const taskId = String(row.task_id);
+      // A recorded receipt wins. Otherwise only reuse a running call the engine proved
+      // was its own. Neither the program's title nor its arguments identify that call.
+      const calls = db
+        .prepare(
+          `SELECT id, started_task_id, status FROM items WHERE turn_id = ? AND
+         (started_task_id = ? OR (started_task_id IS NULL AND status = 'running' AND engine_tool = 'start_task'))`,
+        )
+        .all(turnId, taskId);
+      const missingItemId = calls.some(
+        (call) => call.started_task_id === taskId && call.status === "completed",
+      )
+        ? null
+        : calls.length === 1
+          ? String(calls[0]!.id)
+          : `handoff:${taskId}`;
+      return { taskId, firstTurnId: String(row.turn_id), missingItemId };
+    },
     handoffTo(turnId) {
       const row = db.prepare("SELECT * FROM handoffs WHERE turn_id = ?").get(turnId);
       return row === undefined ? undefined : toHandoff(row);
@@ -302,6 +352,28 @@ export function turnView(db: DatabaseSync): TurnView {
           )
           .get(turnId, since, turnId)?.n,
       ),
+    turnOutput(turnId) {
+      const item = db
+        .prepare(
+          "SELECT ordinal FROM items WHERE turn_id = ? AND kind <> 'thinking' ORDER BY ordinal DESC LIMIT 1",
+        )
+        .get(turnId);
+      const unfinished = db
+        .prepare(
+          "SELECT ordinal FROM items WHERE turn_id = ? AND status = 'running' AND kind <> 'thinking' ORDER BY ordinal DESC LIMIT 1",
+        )
+        .get(turnId);
+      const message = db
+        .prepare(
+          "SELECT ordinal FROM messages WHERE turn_id = ? AND role = 'bot' ORDER BY ordinal DESC LIMIT 1",
+        )
+        .get(turnId);
+      return {
+        lastItem: item === undefined ? undefined : Number(item.ordinal),
+        unfinishedItem: unfinished === undefined ? undefined : Number(unfinished.ordinal),
+        lastMessage: message === undefined ? undefined : Number(message.ordinal),
+      };
+    },
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -325,6 +397,16 @@ const toAttempt = (row: Row): TurnAttempt => ({
   model: orNull(row.model, String),
   folder: orNull(row.folder, String),
 });
+
+/** Keeps a recovery summary on the turn's row, only one of its known shape. */
+function keepRecovery(db: DatabaseSync, turnId: string, given: unknown): void {
+  const recovery = recoveryOf(given);
+  if (recovery === undefined) return;
+  db.prepare("UPDATE turns SET recovery_json = ? WHERE id = ?").run(
+    JSON.stringify(recovery),
+    turnId,
+  );
+}
 
 /**
  * The turn's attempt begins, `claimed`: the one a restart put back when there is one, else a new
@@ -492,6 +574,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
     beginAttempt(db, event);
   },
+  /** What a restart did to a turn, told on its own: a put-back turn its agent took again. */
+  "turn.recovery"(db, event) {
+    keepRecovery(db, value(event, "turnId"), event.payload.recovery);
+  },
   /** A turn a restart put back while it ran, begun again: its attempt, not the turn, begins. */
   "turn.resumed"(db, event) {
     beginAttempt(db, event);
@@ -572,16 +658,18 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.stopReason === "limit" ? "limit" : null,
       turnId,
     );
+    keepRecovery(db, turnId, event.payload.recovery);
     attemptTo(db, turnId, "ended", event.occurredAt);
     // Whatever the turn left open ends with it, but a question: it never expires.
     db.prepare(
       `UPDATE items SET status = 'interrupted', ended_at = ?
        WHERE turn_id = ? AND status = 'running'`,
     ).run(event.occurredAt, turnId);
+    // An approval the engine's restart closed says so on its own row, every one of them.
     db.prepare(
-      `UPDATE requests SET status = 'closed'
+      `UPDATE requests SET status = 'closed', closed_by_restart = ?
        WHERE turn_id = ? AND status = 'open' AND kind = 'approval'`,
-    ).run(turnId);
+    ).run(event.payload.failureKind === "engine-restarted" ? 1 : null, turnId);
     db.prepare(
       "UPDATE messages SET status = 'whole' WHERE turn_id = ? AND role = 'bot' AND status = 'streaming'",
     ).run(turnId);
@@ -672,8 +760,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "bot.message"(db, event) {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
-         calls_before)
-       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?)
+         calls_before, call_id, brief_json)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
          WHERE messages.status <> 'whole'`,
     ).run(
@@ -685,6 +773,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.occurredAt,
       Number(event.payload.ordinal),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
+      callOf(event.payload.call),
+      event.payload.brief === undefined ? null : JSON.stringify(event.payload.brief),
     );
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },

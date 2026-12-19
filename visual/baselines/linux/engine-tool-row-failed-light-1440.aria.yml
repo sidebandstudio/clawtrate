@@ -73,7 +73,6 @@
     - alert:
       - paragraph: Otto couldn't finish this turn
       - button "Dismiss this error"
-      - paragraph: The reason is under Details.
       - button "Try again"
       - button "Details"
     - group: 2 actions 0:04 1 failed

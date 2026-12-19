@@ -1,0 +1,87 @@
+- status
+- region "Appearance":
+  - button "Back to settings"
+  - heading "Appearance" [level=3]
+  - radiogroup "Appearance":
+    - radio "System"
+    - radio "Light"
+    - radio "Dark" [checked]
+  - region "Studio":
+    - status: Current theme
+    - strong: Clawtrate
+    - button "Play animation"
+    - heading "Studio" [level=4]
+    - group "Theme action":
+      - button "Refine"
+      - button "New" [pressed]
+    - textbox "Describe a theme":
+      - /placeholder: Describe a color palette…
+      - text: A calm sea at dusk
+    - button "Attach image"
+    - 'button "Choose theme model: Claude Code, Sonnet"': Sonnet
+    - text: Quality High
+    - button "Faster, set quality to Low": Faster
+    - slider "Quality": "2"
+    - button "More detail, set quality to Max": More detail
+    - button "Surprise me" [disabled]
+    - button "Apply and save theme" [disabled]
+    - paragraph: Finish editing Clawtrate copy first.
+    - switch "Extended theme"
+  - heading "Themes" [level=4]
+  - button "Import theme"
+  - button "Add theme"
+  - list "Themes":
+    - listitem:
+      - button "Use Clawtrate" [pressed]: Clawtrate
+      - button "Options for Clawtrate"
+    - listitem:
+      - button "Use Sundown": Sundown
+      - button "Options for Sundown"
+    - listitem:
+      - button "Use Iris": Iris
+      - button "Options for Iris"
+    - listitem:
+      - button "Use Ocean": Ocean
+      - button "Options for Ocean"
+    - listitem:
+      - button "Use Grove": Grove
+      - button "Options for Grove"
+    - listitem:
+      - button "Use Ember": Ember
+      - button "Options for Ember"
+    - listitem:
+      - button "Use Downtown": Downtown
+      - button "Options for Downtown"
+    - listitem:
+      - button "Use Blossom": Blossom
+      - button "Options for Blossom"
+    - listitem:
+      - button "Use Moonrise": Moonrise
+      - button "Options for Moonrise"
+    - listitem:
+      - button "Use Lagoon": Lagoon
+      - button "Options for Lagoon"
+    - listitem:
+      - button "Use Solstice": Solstice
+      - button "Options for Solstice"
+    - listitem:
+      - button "Use Graphite": Graphite
+      - button "Options for Graphite"
+    - listitem:
+      - button "Use Orchid": Orchid
+      - button "Options for Orchid"
+    - listitem:
+      - button "Use Afterglow": Afterglow
+      - button "Options for Afterglow"
+  - heading "Your messages" [level=4]
+  - radiogroup "Your messages":
+    - radio "Accent" [checked]
+    - radio "Neutral"
+  - heading "Sidebar pictures" [level=4]
+  - radiogroup "Sidebar pictures":
+    - radio "Small"
+    - radio "Medium" [checked]
+    - radio "Large"
+  - status
+- 'button "Show Customize a copy: Clawtrate copy"': Customize a copy · Clawtrate copy
+- status

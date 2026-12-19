@@ -1,19 +1,17 @@
-// Touching and holding a message in a task's chat (F-067's reply, F-243, F-283): the system's own
-// sheet, headed by when the message was stored, with Reply, React, Copy and Select Text as
-// presentation/message-actions.ts orders them; React opens a second sheet with the desktop's
-// reactions. Under the message, its reactions as small badges with their counts: pressing one
-// adds yours or takes yours away, and a refused one goes back, with the gateway's words. Above
-// a reply, the line naming what it answers, from any device; above the composer, the bar naming
-// the message being replied to, with Clear. Your messages read their ">" lines as block quotes
-// (F-260). VoiceOver has the menu's choices as custom actions on the message. A hold opens the
-// sheet only when the conversation stayed still under the finger, and never moves it; the hold
-// is on the bubble alone, and a link in it takes its own touch first, so links and file rows
-// keep their own presses. A sheet acts only where it was opened: a choice made once the chat has
-// gone or left the front, or one that writes once the connection no longer does or isn't known to
-// be with the gateway it was opened on, does nothing, and leaving the chat or its gateway puts an
-// open sheet away. Copy and Select Text read a shortened message on request. A reply names
-// the same bubble, with the excerpt the composer already shows.
-
+// Touching and holding a message in a task's chat (F-067's reply, F-243, F-283): the system's
+// context menu (#3417), the bubble lifted as its preview, headed by when the message was stored,
+// with Reply, React, Copy and Select Text as presentation/message-actions.ts orders them; React is
+// a submenu of the desktop's reactions (VoiceOver's React, a sheet of them). Under the message,
+// its reactions as small badges with their counts: pressing one adds yours or takes yours away,
+// and a refused one goes back, with the gateway's words. Above a reply, the line naming what it
+// answers, from any device; above the composer, the bar naming the message being replied to, with
+// Clear. Your messages read their ">" lines as block quotes (F-260). VoiceOver has the menu's
+// choices as custom actions on the message. The system opens no menu for a hold the conversation
+// scrolled during; a link in the bubble keeps its own touch and hold, and file rows their presses.
+// A choice acts only where it was made: once the chat has gone or left the front, or one that
+// writes once the connection no longer does or isn't known to be with the gateway the chat was
+// opened on, it does nothing. Copy and Select Text read a shortened message on request. A reply
+// names the same bubble, with the excerpt the composer already shows.
 import {
   DRAFT_DISCARD_EMOJI,
   draftDiscarded,
@@ -41,7 +39,6 @@ import {
   Keyboard,
   Pressable,
   View,
-  type StyleProp,
   type ViewStyle,
 } from "react-native";
 import { inlineText, sentThreadLinks, shownSource } from "../markdown.ts";
@@ -70,6 +67,7 @@ import { ThreadLinksContext } from "../thread-links.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
+  messageMenu,
   messageTime,
   outboxQuoteWords,
   quoteParts,
@@ -96,6 +94,8 @@ import {
 export { useHeldPress, useHeldText } from "../screens/ReplyThread.tsx";
 export { HeldContent } from "./Markdown.tsx";
 import { VerticalBarHost } from "./VerticalBar.tsx";
+import { HeldMenu } from "./ChatMenuButton.tsx";
+import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -138,6 +138,8 @@ export type MessageEnv = {
   sheet: (title: string, choices: SheetChoice[]) => void;
   /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
   writable: () => boolean;
+  /** The chat is still here and in front, as a choice that only reads needs. */
+  shown: () => boolean;
   /**
    * The same object while what a message draws from this is the same: the bot's name, whether
    * the connection writes, the reactions, and the replies chosen here. A message is drawn again
@@ -550,6 +552,7 @@ export function useMessageActions({
           selectIncoming: (id, text) => select(id, text, undefined, true),
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),
+          shown: () => still({ taskKey, stamp: opened }, false),
           drawn,
         }
       : null,
@@ -666,7 +669,7 @@ type Held = {
   parts?: boolean;
   side: "user" | "bot";
   testID: string;
-  style: StyleProp<ViewStyle>;
+  style: ViewStyle;
   children: ReactNode;
   hasDraft?: boolean;
 };
@@ -690,8 +693,6 @@ function HeldBubble(props: Held) {
   const [refused, setRefused] = useState<string | null>(null);
   const counter = useRef(0);
   const writingDraft = useRef(false);
-  // How many times the conversation had scrolled when the finger went down.
-  const heldAt = useRef<number | null>(null);
   // What this bubble does as last drawn, for a sheet's choice made after: a reaction added or
   // taken away by what the message shows then, the words Copy takes then.
   const live = useRef<{ act: (action: MessageAction) => void; react: (emoji: string) => void }>(
@@ -761,28 +762,24 @@ function HeldBubble(props: Held) {
     else if (action === "copy") env.copy(messageId, bubbleText, bubbleKey);
     else env.select(messageId, bubbleText, bubbleKey);
   };
-  const openMenu = () =>
-    env.sheet(
-      messageTime(env.transcript, messageId),
-      actions.map((action) => ({
-        label: W[action],
-        writes: action === "reply" || action === "react",
-        act: () => live.current?.act(action),
-      })),
-    );
+  const menu = messageMenu(messageTime(env.transcript, messageId), actions);
+  const context: MenuActions = {
+    menu: { offer: 0, ...menu },
+    choose: ({ id }) => {
+      const writes = id.startsWith("react:") || id === "message:reply";
+      if (!(writes ? env.writable() : env.shown())) return;
+      if (id.startsWith("react:")) return live.current?.react(id.slice("react:".length));
+      const action = actions.find((each) => id === `message:${each}`);
+      if (action) live.current?.act(action);
+    },
+  };
   useLayoutEffect(() => {
     live.current = { act, react };
   });
-  const press: Press = {
-    delayLongPress: HOLD_MS,
-    onPressIn: () => {
-      heldAt.current = env.scrolls();
-    },
-    onLongPress: () => {
-      // The conversation moved under the finger: no menu, and it stays where it went.
-      if (heldAt.current === env.scrolls()) openMenu();
-    },
-  };
+  // The system's context menu takes the hold; the parts keep their own presses.
+  const press: Press = {};
+  // The menu lifts the bubble as it looks; the bubble's own box, padding and gap are its Pressable's.
+  const { alignSelf, maxWidth, backgroundColor, borderRadius, ...inner } = style;
   const spoken: Spoken = {
     accessibilityActions: actions.map((action) => ({ name: action, label: W[action] })),
     onAccessibilityAction: ({ nativeEvent }) => {
@@ -793,33 +790,43 @@ function HeldBubble(props: Held) {
 
   return (
     <>
-      <Pressable
-        testID={testID}
-        // Your words are one element; a bot's message, or your files, keep their parts, each with
-        // the same actions.
-        accessible={!parts}
-        {...(parts ? {} : spoken)}
-        {...press}
-        style={style}
+      <HeldMenu
+        context={context}
+        // A bot's words have no bubble: the radius only rounds the part of a long reply the menu lifts.
+        style={{
+          alignSelf,
+          maxWidth,
+          backgroundColor,
+          borderRadius: borderRadius ?? S["radius-lg"],
+        }}
       >
-        <HeldText.Provider value={parts ? spoken : null}>
-          <HeldPress.Provider value={parts ? press : null}>
-            {hasDraft ? (
-              <DraftReaction.Provider
-                value={{
-                  discarded: draftDiscarded(listed),
-                  busy: pending.some(({ emoji }) => emoji === DRAFT_DISCARD_EMOJI),
-                  change: reacts ? changeDraft : undefined,
-                }}
-              >
-                {children}
-              </DraftReaction.Provider>
-            ) : (
-              children
-            )}
-          </HeldPress.Provider>
-        </HeldText.Provider>
-      </Pressable>
+        <Pressable
+          testID={testID}
+          style={inner}
+          // Your words are one element; a bot's message, or your files, keep their parts, each with
+          // the same actions.
+          accessible={!parts}
+          {...(parts ? {} : spoken)}
+        >
+          <HeldText.Provider value={parts ? spoken : null}>
+            <HeldPress.Provider value={parts ? press : null}>
+              {hasDraft ? (
+                <DraftReaction.Provider
+                  value={{
+                    discarded: draftDiscarded(listed),
+                    busy: pending.some(({ emoji }) => emoji === DRAFT_DISCARD_EMOJI),
+                    change: reacts ? changeDraft : undefined,
+                  }}
+                >
+                  {children}
+                </DraftReaction.Provider>
+              ) : (
+                children
+              )}
+            </HeldPress.Provider>
+          </HeldText.Provider>
+        </Pressable>
+      </HeldMenu>
       <Reactions
         shown={reactionBadges(shown, hasDraft)}
         side={side}

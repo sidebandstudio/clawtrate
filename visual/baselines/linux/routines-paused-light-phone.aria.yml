@@ -3,6 +3,10 @@
   - button "Back to bots"
   - heading "Routines" [level=1]
   - button "New routine"
+  - status:
+    - text: Paused “Morning digest”
+    - button "Undo"
+    - button "Dismiss notice"
   - group "Routine views":
     - button "Schedule" [pressed]
     - button "Calendar"
@@ -95,5 +99,5 @@
       - strong: Weekly review
       - text: What changed and what’s next.
   - paragraph: Routines on this Mac run only while Clawtrate is open.
-  - status: Paused Morning digest
+  - status: Paused “Morning digest”
 - status

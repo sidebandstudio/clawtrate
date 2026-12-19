@@ -1,27 +1,43 @@
 // A followed task's record as the transcript an open task draws.
 import {
   type AnsweredQuestion,
+  boundHistoryBriefs,
+  type BriefRow,
+  type BriefSource,
+  type BriefSummary,
+  type ChatDocument,
+  chatDocument,
   cleanFileName,
   emptyActivity,
   type EngineLine,
   type InterSessionMessage,
-  isShownPictureType,
+  isDrawnPictureSize,
   isTerminal,
   type MessageReaction,
   MAX_HISTORY_ITEMS,
-  MAX_PICTURE_BYTES,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type RoutineBrief,
   type Run,
   type SentThreadLink,
+  type TaskCall,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
+import type {
+  AgentRequest,
+  Call,
+  Brief,
+  Message,
+  Task,
+  TaskFile,
+  Turn,
+  WorkItem,
+} from "@clawtrate/engine/wire";
 import { RESTARTED_LINE } from "@clawtrate/engine/wire";
 import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
-import { type Messaged, runOf } from "./runs.ts";
+import { type Messaged, recoveryReplies, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
 export const NO_SUCH_TASK = "This task no longer exists.";
@@ -49,10 +65,16 @@ const linksOf = (message: Message): SentThreadLink[] =>
 
 /**
  * Whether a file a bot handed over is drawn as a picture: a type a conversation draws (the engine
- * gives an SVG as text, never as one), at a size it shows. Anything else is a file.
+ * gives an SVG as text, never as one), at a size it draws, whole or from a reduced copy. Anything
+ * else is a file.
  */
-export const isHandedPicture = (file: TaskFile) =>
-  isShownPictureType(file.type) && file.size <= MAX_PICTURE_BYTES;
+export const isHandedPicture = (file: TaskFile) => isDrawnPictureSize(file.type, file.size);
+
+/** The document a handed file is one format of, kept only in the shape the client bounds. */
+function documentOf(file: { document?: unknown }): { document?: ChatDocument } {
+  const document = chatDocument(file.document);
+  return document ? { document } : {};
+}
 
 /**
  * The file a bot's message hands over, as a gateway's bot gives one: a picture, or a file to open
@@ -75,6 +97,7 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
             height: null,
             sizeBytes: file.size,
             ...sent,
+            ...documentOf(file),
           },
         ],
       }
@@ -87,6 +110,7 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
             sizeBytes: file.size,
             ...sent,
             ...(file.updates && { updates: file.updates }),
+            ...documentOf(file),
           },
         ],
       };
@@ -104,6 +128,8 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
+    case "tools-shadowed":
+      return { kind: line.kind, agent: line.agent };
     case "bot-made": {
       const { botId, name, makeId, job, jobCut, undone } = line;
       return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
@@ -236,6 +262,93 @@ function answerOf(
   return { answers: { id: cardId(request), question: request.prompt }, words };
 }
 
+// A brief is read as given, a field at a time: a newer engine can add a source's kind, an action's
+// or a section, and what this app can't read never breaks the fold or drops a row.
+type Fields = Record<string, unknown>;
+const fieldsOf = (value: unknown): Fields =>
+  typeof value === "object" && value !== null ? (value as Fields) : {};
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const words = (value: unknown): string => (typeof value === "string" ? value : "");
+const isId = (value: unknown): value is string => typeof value === "string" && value !== "";
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** The ids a source has, by its kind, each besides `kind`; the routine's `at` is a time. */
+const SOURCE_IDS = {
+  task: ["taskId", "botId"],
+  message: ["messageId", "taskId", "botId"],
+  request: ["turnId", "requestId", "taskId", "botId"],
+  file: ["fileId", "taskId", "botId"],
+} as const;
+
+/**
+ * A source of a brief's row as the app keeps it. One of a kind this app doesn't know, or that
+ * lacks what its kind needs, is `unknown`: it keeps its place, so the row still counts it.
+ */
+function briefSourceOf(value: unknown): BriefSource {
+  const source = fieldsOf(value);
+  const { kind } = source;
+  if (kind === "routine") {
+    const { checkInId, botId, at } = source;
+    return isId(checkInId) && isId(botId) && isCount(at)
+      ? { kind, routineId: checkInId, botId, at }
+      : { kind: "unknown" };
+  }
+  if (kind !== "task" && kind !== "message" && kind !== "request" && kind !== "file")
+    return { kind: "unknown" };
+  const ids = SOURCE_IDS[kind];
+  if (!ids.every((name) => isId(source[name]))) return { kind: "unknown" };
+  return Object.fromEntries([
+    ["kind", kind],
+    ...ids.map((name) => [name, source[name]]),
+  ]) as BriefSource;
+}
+
+/** A row: its words, every source, and the questions it answers; no other action is one. */
+function briefRowOf(value: unknown): BriefRow {
+  const row = fieldsOf(value);
+  return {
+    text: words(row.text),
+    sources: listOf(row.sources).map(briefSourceOf),
+    answers: listOf(row.actions).flatMap((each) => {
+      const { kind, turnId, requestId, taskId } = fieldsOf(each);
+      return kind === "answer" && isId(turnId) && isId(requestId) && isId(taskId)
+        ? [{ turnId, requestId, taskId }]
+        : [];
+    }),
+  };
+}
+
+/** A brief's summary as the engine counted it, with each kind its routine read. */
+function briefSummaryOf(value: unknown): BriefSummary {
+  const read = fieldsOf(value);
+  const summary: BriefSummary = {
+    since: isCount(read.since) ? read.since : 0,
+    bots: isCount(read.bots) ? read.bots : 0,
+  };
+  for (const kind of ["overnight", "questions", "approvals", "failed", "routines"] as const) {
+    const { handed, total } = fieldsOf(read[kind]);
+    if (isCount(handed) && isCount(total)) summary[kind] = { handed, total };
+  }
+  return summary;
+}
+
+/**
+ * A published brief (`Message.brief`) as the app keeps it beside its reply's words: its three
+ * sections, a section a newer engine adds being in its words only.
+ */
+export function routineBriefOf(brief: Brief): RoutineBrief {
+  const sections = fieldsOf(brief.sections);
+  return {
+    routineId: words(brief.checkInId),
+    title: words(brief.title),
+    needsYou: listOf(sections.needsYou).map(briefRowOf),
+    today: listOf(sections.today).map(briefRowOf),
+    overnight: listOf(sections.overnight).map(briefRowOf),
+    read: briefSummaryOf(brief.read),
+  };
+}
+
 /**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`).
@@ -284,6 +397,11 @@ function itemOf(
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),
     ...(answer === null ? {} : { answers: answer.answers }),
+    ...(message.call === undefined ? {} : { callId: message.call.id }),
+    ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
+    ...(bot && typeof message.brief === "object" && message.brief !== null
+      ? { routineBrief: routineBriefOf(message.brief) }
+      : {}),
   };
   items.set(message, item);
   return item;
@@ -486,6 +604,7 @@ function outgoing(
     attachments: attachmentsOf(message),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && { replyToId: message.replyTo.messageId }),
+    ...(message.call && { callId: message.call.id }),
   };
 }
 
@@ -664,6 +783,8 @@ type StaticFold = {
   startedByTurn: (string | null)[][];
   messaged: (item: WorkItem) => Messaged | null;
   started: (item: WorkItem) => string | null;
+  /** Each turn's replies, its bot messages in order, for what a restart did to it. */
+  repliesByTurn: Map<string, { id: string; ordinal: number }[]>;
 };
 
 const staticFoldCache = new WeakMap<readonly Message[], StaticFold>();
@@ -733,6 +854,7 @@ function staticFoldOf(
   const repliedFrom = new Set<string>();
   const storedStreamingByTurn = new Map<string, Message>();
   const lastBotByTurn = new Map<string, { message: Message; index: number }>();
+  const repliesByTurn = new Map<string, { id: string; ordinal: number }[]>();
   const lastSteerByTurn = new Map<string, Message>();
   const messageFirstIndex = new Map<string, number>();
 
@@ -744,6 +866,9 @@ function staticFoldOf(
     if (message.turnId !== null) {
       if (message.role === "bot") {
         lastBotByTurn.set(message.turnId, { message, index: i });
+        const replies = repliesByTurn.get(message.turnId) ?? [];
+        replies.push({ id: message.id, ordinal: message.ordinal });
+        repliesByTurn.set(message.turnId, replies);
         if (message.status === "streaming") storedStreamingByTurn.set(message.turnId, message);
       }
       if (message.status === "steered") lastSteerByTurn.set(message.turnId, message);
@@ -807,7 +932,22 @@ function staticFoldOf(
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
     staticRuns.push(
-      foldTurn(turn, work, reqs, reply, messagedList, startedList, limit, gave, messaged, started),
+      recoveryReplies(
+        foldTurn(
+          turn,
+          work,
+          reqs,
+          reply,
+          messagedList,
+          startedList,
+          limit,
+          gave,
+          messaged,
+          started,
+        ),
+        turn,
+        repliesByTurn.get(turn.id) ?? [],
+      ),
     );
   }
 
@@ -818,7 +958,11 @@ function staticFoldOf(
     const req = record.requests[i]!;
     const kind = drawnAs(req);
     if (kind === "question") questions.push(questionCard(req));
-    else if (kind === "approval") approvals.push(approvalCard(req, botId));
+    else if (kind === "approval") {
+      const card = approvalCard(req, botId);
+      // One the engine's restart closed says so, and only that one (`closedByRestart`).
+      approvals.push(req.closedByRestart ? { ...card, reason: "engine-restarted" } : card);
+    }
   }
   const unkept = unkeptAnswers(record);
   const finalItems = unkept.length === 0 ? shown : inTime(shown, unkept);
@@ -837,7 +981,7 @@ function staticFoldOf(
     record,
     turnIndexes,
     outbox,
-    finalItems,
+    finalItems: boundHistoryBriefs(finalItems),
     incoming,
     questions,
     approvals,
@@ -847,6 +991,7 @@ function staticFoldOf(
     gaveBackByTurn,
     messagedByTurn,
     startedByTurn,
+    repliesByTurn,
     messaged,
     started,
   };
@@ -892,17 +1037,21 @@ export function transcriptOf(
       const reqs = turnIndexes.requestsByTurn.get(turn.id) ?? EMPTY_REQUESTS;
       const reply = { ...livePiece, whole: false, first: false };
       const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
-      runs[i] = foldTurn(
+      runs[i] = recoveryReplies(
+        foldTurn(
+          turn,
+          work,
+          reqs,
+          reply,
+          sf.messagedByTurn[i]!,
+          sf.startedByTurn[i]!,
+          limit,
+          sf.gaveBackByTurn[i]!,
+          sf.messaged,
+          sf.started,
+        ),
         turn,
-        work,
-        reqs,
-        reply,
-        sf.messagedByTurn[i]!,
-        sf.startedByTurn[i]!,
-        limit,
-        sf.gaveBackByTurn[i]!,
-        sf.messaged,
-        sf.started,
+        sf.repliesByTurn.get(turn.id) ?? [],
       );
     }
   }
@@ -946,7 +1095,22 @@ export function transcriptOf(
     mcpTools: {},
     reactions: sf.reactions,
     loadedAt,
+    ...callsOf(held.calls),
   };
+}
+
+/** Each record's calls as a transcript shows them: the same calls always give the same list. */
+const shownCalls = new WeakMap<readonly Call[], TaskCall[]>();
+
+/** The task's calls as its transcript carries them; none when the record holds none. */
+function callsOf(calls: readonly Call[] | undefined): { calls?: TaskCall[] } {
+  if (calls === undefined || calls.length === 0) return {};
+  let shown = shownCalls.get(calls);
+  if (shown === undefined) {
+    shown = calls.map(({ taskId: _, botId: __, ...call }) => call);
+    shownCalls.set(calls, shown);
+  }
+  return { calls: shown };
 }
 
 /** What an open task shows before its record arrives. */

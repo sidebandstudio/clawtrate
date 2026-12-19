@@ -14,8 +14,9 @@ import type { Task } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -252,31 +253,16 @@ const notice = (renderer: ReactTestRenderer) => textOf(one(renderer, "task-notic
 
 /** Touch and hold a row, then choose Rename in its sheet. */
 async function rename(renderer: ReactTestRenderer, key: string, label?: string) {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(renderer, `task-${key}`);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  expect(native.sheets.length).toBe(before + 1);
-  const sheet = native.sheets.at(-1)!;
-  await act(async () => sheet.choose(sheet.options.options.indexOf("Rename")));
+  await (await hold(renderer, key)).choose("Rename");
   if (label === undefined) return;
   await act(async () => one(renderer, "rename-field").props.onChangeText(label));
   await press(one(renderer, "rename-save"));
 }
 /** Touch and hold a row, then choose Regenerate name in its sheet, which offers it after Rename. */
 async function regenerate(renderer: ReactTestRenderer, key: string) {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(renderer, `task-${key}`);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  expect(native.sheets.length).toBe(before + 1);
-  const { options, choose } = native.sheets.at(-1)!;
-  expect(options.options.slice(0, 2)).toEqual(["Rename", "Regenerate name"]);
-  await act(async () => choose(options.options.indexOf("Regenerate name")));
+  const menu = await hold(renderer, key);
+  expect(menu.titles.slice(0, 2)).toEqual(["Rename", "Regenerate name"]);
+  await menu.choose("Regenerate name");
 }
 /** A person's message in the chat, and the bot's reply to it. */
 async function talk(chat: EngineChat) {
@@ -450,24 +436,21 @@ const answer = (words: string) =>
     expect(button, words).toBeDefined();
     button!.onPress?.();
   });
-/** Touch and hold a row, and the sheet it opened. */
-async function hold(renderer: ReactTestRenderer, key: string): Promise<Sheet> {
-  const before = native.sheets.length;
-  await act(async () => {
-    const target = one(renderer, `task-${key}`);
-    target.props.onPressIn?.({ nativeEvent: {} });
-    target.props.onLongPress?.({ nativeEvent: {} });
-  });
-  expect(native.sheets.length).toBe(before + 1);
-  return native.sheets.at(-1)!;
+/** Touch and hold a row, and the system's context menu it opened. */
+async function hold(renderer: ReactTestRenderer, key: string): Promise<HeldMenuShown> {
+  const menu = heldMenu(one(renderer, `task-${key}`));
+  expect(menu).toBeDefined();
+  return menu!;
 }
-/** Choose a sheet's option by its words. */
-const choose = (sheet: Sheet, words: string) =>
-  act(async () => {
-    const index = sheet.options.options.indexOf(words);
-    expect(index, words).toBeGreaterThanOrEqual(0);
-    sheet.choose(index);
-  });
+/** Choose a sheet's option, or a menu's row, by its words. */
+const choose = (shown: HeldMenuShown | Sheet, words: string) =>
+  "titles" in shown
+    ? shown.choose(words)
+    : act(async () => {
+        const index = shown.options.options.indexOf(words);
+        expect(index, words).toBeGreaterThanOrEqual(0);
+        shown.choose(index);
+      });
 it("F-553: holding a task offers Open beside and sends no edit", async () => {
   const onOpenBeside = vi.fn();
   const { chat, renderer } = await listed({ onOpenBeside });
@@ -539,8 +522,8 @@ describe("Archive and Restore on the engine (F-277)", () => {
     await working(chat);
     await settle(() => chat.task().status === "running");
     const sheet = await hold(renderer, chat.key);
-    expect(sheet.options.options).toContain("Stop and archive…");
-    expect(sheet.options.message).toBeUndefined();
+    expect(sheet.titles).toContain("Stop and archive…");
+    expect(sheet.menu.rows.find((row) => row.id === "task:archive")?.subtitle).toBeUndefined();
     await choose(sheet, "Stop and archive…");
     // Asked at once, as the desktop asks, before anything is asked of the engine.
     expect(chat.sent("task.archive")).toEqual([]);
@@ -631,15 +614,10 @@ describe("Regenerate name on the engine (F-648)", () => {
     await regenerate(renderer, chat.key);
     await settle(() => chat.sent("task.name.again").length === 1);
     expect(spoken()).not.toContain("regenerate");
-    await act(async () => {
-      const target = one(renderer, `task-${chat.key}`);
-      target.props.onPressIn?.({ nativeEvent: {} });
-      target.props.onLongPress?.({ nativeEvent: {} });
-    });
-    const { options, choose } = native.sheets.at(-1)!;
-    const index = options.options.indexOf("Regenerate name");
-    expect(options.disabledButtonIndices).toEqual([index]);
-    await act(async () => choose(index));
+    const menu = await hold(renderer, chat.key);
+    expect(menu.menu.rows.find((row) => row.title === "Regenerate name")?.disabled).toBe(true);
+    // iOS sends nothing for a dimmed row; one sent all the same acts once.
+    await menu.choose("Regenerate name");
     expect(chat.sent("task.name.again")).toHaveLength(1);
     await act(() => chat.held.release());
     await settle(() => title() === "Free disk space check");
@@ -785,7 +763,7 @@ describe("Pin and Unpin on the engine (F-715)", () => {
 
     // Pin from the hold menu: moves first, shows pin icon, announces and reads ", pinned".
     const pinSheet = await hold(renderer, older);
-    expect(pinSheet.options.options).toContain("Pin");
+    expect(pinSheet.titles).toContain("Pin");
     await choose(pinSheet, "Pin");
     await settle(() => all(renderer, `task-pin-${older}`).length === 1);
     expect(chat.sent("task.pin")).toEqual([{ taskId: older, pinned: true }]);
@@ -795,7 +773,7 @@ describe("Pin and Unpin on the engine (F-715)", () => {
 
     // Unpin from the hold menu: offers Unpin, removes pin icon, restores recency order.
     const unpinSheet = await hold(renderer, older);
-    expect(unpinSheet.options.options).toContain("Unpin");
+    expect(unpinSheet.titles).toContain("Unpin");
     await choose(unpinSheet, "Unpin");
     await settle(() => all(renderer, `task-pin-${older}`).length === 0);
     expect(chat.sent("task.pin")).toEqual([
@@ -845,4 +823,51 @@ describe("Pin and Unpin on the engine (F-715)", () => {
     await settle(() => all(lost.renderer, "task-notice-text").length === 1);
     expect(notice(lost.renderer)).toMatch(/^Couldn't confirm the change\. Showing what .+ has\.$/);
   });
+});
+
+it("#3321: an open rename sheet stays open, with the words typed in it, when the bot's tasks move to another list, as folding the Duo moves them", async () => {
+  const chat = await engineChat([]);
+  let lists = ["folded"];
+  const renderer = await drawOver(
+    chat,
+    (state) =>
+      createElement(
+        Fragment,
+        null,
+        ...lists.map((key) =>
+          createElement(BotTasks, {
+            key,
+            state,
+            bot: state.bots.find((each) => each.id === chat.botId)!,
+            seen: {},
+            now: Date.now(),
+            openKey: null,
+            onBack: () => {},
+            onProfile: () => {},
+            onOpenTask: () => {},
+            onTaskGone: () => {},
+          }),
+        ),
+      ),
+    { runtime: chat.runtime() },
+  );
+  const show = (next: string[]) =>
+    act(async () => {
+      lists = next;
+      chat.me.client.store.set({ ...chat.me.client.store.get() });
+    });
+  await rename(renderer, chat.key);
+  await act(async () => one(renderer, "rename-field").props.onChangeText("Disk"));
+  // Unfolding: the folded list goes and the open pane's list starts.
+  await show(["open"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk");
+  await act(async () => one(renderer, "rename-field").props.onChangeText("Disk check"));
+  // Folding back: the folded list starts again while the open pane's stays, out of sight.
+  await show(["open", "folded"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk check");
+  await show(["folded"]);
+  expect(one(renderer, "rename-field").props.value).toBe("Disk check");
+  await press(one(renderer, "rename-save"));
+  await settle(() => chat.task().title === "Disk check");
+  expect(all(renderer, "rename-field")).toHaveLength(0);
 });

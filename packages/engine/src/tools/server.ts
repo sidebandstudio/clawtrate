@@ -34,6 +34,7 @@ import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { botNamed, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { previewPage, renderPage } from "./page.ts";
+import { publishBrief } from "./publish-brief.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
@@ -64,6 +65,7 @@ export const TOOLS: readonly Tool[] = [
   readTask,
   scheduleCheckIn,
   makeBot,
+  publishBrief,
 ];
 
 export interface ToolEndpointOptions {
@@ -99,13 +101,15 @@ interface Grant {
   /** Each request in flight, by its abort. */
   readonly calls: Set<AbortController>;
   /** `start_task`'s count, for the turn that last used it. */
-  started: { turnId: string; count: number } | undefined;
+  started: { turnId: string; count: number; handedOff?: boolean } | undefined;
   /** The tickets made for this session's calls and not yet taken, each with its work item. */
   readonly tickets: Map<string, { turnId: string; itemId: string }>;
   /** With receipts on: each answered call's receipt not yet taken, with what the call was. */
   readonly receipts: Map<string, { turnId: string; tool: string; title?: string }> | undefined;
   /** Told of each call of the engine's tool its handler took with its ticket. */
   readonly onCall: ((call: EngineCall) => void) | undefined;
+  /** A request has come with this session's token: its program reached the engine's tools. */
+  heard: boolean;
 }
 
 /** Random words the engine makes for one call, kept until taken; the oldest go past the limit. */
@@ -296,7 +300,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let title: string | undefined;
         let isError = false;
         try {
-          const result: ToolResult = await tool.run(input as never, context);
+          // Between acceptance and the program reporting the completed call, a parallel
+          // request on this session must not start the same work again.
+          if (grant.started?.handedOff) throw new ToolRefusal("This turn handed off its work.");
+          // This call's own turn, so a tool can hold what it does to the turn that asked for it.
+          const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
+          const call = turnId === undefined ? context : { ...context, turnId };
+          const result: ToolResult = await tool.run(input as never, call);
           ({ text, startedTaskId, png, title } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
@@ -350,6 +360,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const grant = closed ? undefined : authenticate(request.headers.authorization);
     // Nothing else is said to a caller without a live token.
     if (grant === undefined) return void response.writeHead(401).end();
+    grant.heard = true;
     // Stateless: no stream of the server's own to open, no session to end.
     if (request.method !== "POST") return void response.writeHead(405, { Allow: "POST" }).end();
     if (grant.calls.size >= MAX_CALLS_IN_FLIGHT) return void response.writeHead(429).end();
@@ -393,6 +404,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         tickets: new Map(),
         receipts: calls.receipts === true ? new Map() : undefined,
         onCall: calls.engineCall,
+        heard: false,
       };
       grants.set(hash.toString("hex"), grant);
       const ticket =
@@ -406,6 +418,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         revoke: () => {
           if (grants.get(hash.toString("hex")) === grant) end(grant);
         },
+        heard: () => grant.heard,
         redeem(turnId, receipt) {
           const call = take(grant.receipts, receipt);
           return call?.turnId === turnId ? call : undefined;

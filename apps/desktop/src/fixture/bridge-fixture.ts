@@ -90,6 +90,7 @@ import {
   fixtureTranscripts,
   withTaskStates,
 } from "./data.ts";
+import { withLongTask } from "./long-task.ts";
 import { FILE_COMMANDS, fileAnswers, withFileRuns, type FileParams } from "./files.ts";
 import {
   accountCommand,
@@ -125,6 +126,7 @@ import {
   BOT_FILE_SCENES,
   botFileAnswer,
   botFileSave,
+  botFileSaveHanded,
   botFileScene,
   isBotFileScene,
   type SavedFile,
@@ -136,6 +138,8 @@ import {
   withComputerRuns,
   type ComputerParams,
 } from "./computer.ts";
+import { callCommands } from "./calls.ts";
+import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
@@ -943,6 +947,8 @@ export function createFixtureBridge(
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
+    /** `long=<n>`: Otto's disk task holds n messages (`long-task.ts`). */
+    long?: number;
     /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
     fullPairing?: boolean;
     /**
@@ -969,6 +975,11 @@ export function createFixtureBridge(
     other?: string | null;
     /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
     engine?: boolean;
+    /**
+     * Briefs (`?briefs=on`, `briefs.ts`): an engine that keeps them, Marlow's brief routine, the
+     * briefs its runs published in Marlow's main chat, and the question one of them answers.
+     */
+    briefs?: boolean;
     /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
     wifi?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
@@ -985,6 +996,11 @@ export function createFixtureBridge(
      * what it was handed (`savedFiles`, `openedPictures`) and opening nothing (#1385).
      */
     desktopPictures?: boolean;
+    /**
+     * `handed=desktop`: the host saves a file a bot handed over by its ids, as the desktop app's
+     * does on the engine, recording what it was handed (`savedFiles`) and reading nothing.
+     */
+    desktopHanded?: boolean;
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -1183,6 +1199,9 @@ export function createFixtureBridge(
       accountParams,
     );
   if (options.taskModel) state = withTaskModels(state, options.taskModel);
+  // `delete=keep`: an engine that keeps a deleted routine to put back says so as it welcomes.
+  if (routineParams.remove === "keep")
+    state = { ...state, connection: { ...state.connection, routineRestore: true } };
   if (accountParams.openclaw)
     state = {
       ...state,
@@ -1204,6 +1223,7 @@ export function createFixtureBridge(
     save: null,
   };
   const checkInCommand = checkInCommands(checkInParams);
+  const callCommand = callCommands();
   if (state.bots.length > 0)
     state = {
       ...state,
@@ -1251,8 +1271,24 @@ export function createFixtureBridge(
   // The host keeps the choice across every state it sets, as it keeps the target below.
   let showGatewayBot = options.showGatewayBot ?? false;
   state = { ...state, showGatewayBot };
+  if (options.long)
+    state = { ...state, transcripts: withLongTask(state.transcripts, now, options.long) };
   const search = options.search ?? NO_SEARCH_PARAMS;
   if (search.ids) state = { ...state, transcripts: withMessageIds(state.transcripts) };
+  if (options.briefs) {
+    const held = (key: string) => state.transcripts[key] ?? emptyTranscript(key, now);
+    state = withBriefs(
+      {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [BRIEF_TASK]: held(BRIEF_TASK),
+          [ASKING_TASK]: held(ASKING_TASK),
+        },
+      },
+      now,
+    );
+  }
   // The histories a dropped or failed transcript is read again from; pairing loads its own.
   let histories = { ...searchHistories(search), ...state.transcripts };
   const listeners = new Set<(state: ClawtrateState) => void>();
@@ -1367,6 +1403,7 @@ export function createFixtureBridge(
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const routineCommand = routineCommands(now, routineParams);
+  const briefCommand = briefCommands();
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
     const searched = searchCommand(command, () => state);
@@ -1382,6 +1419,11 @@ export function createFixtureBridge(
     if (checkIn) {
       sent.push(command);
       return checkIn;
+    }
+    const called = callCommand(command, () => state, set);
+    if (called) {
+      sent.push(command);
+      return called;
     }
     // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
     if (command.type === "readBotJob") {
@@ -1524,6 +1566,11 @@ export function createFixtureBridge(
       sent.push(command);
       return routine;
     }
+    const brief = briefCommand(command, () => state, set);
+    if (brief) {
+      sent.push(command);
+      return brief;
+    }
     const usage = usageCommand(command, () => state, set, usageParams);
     if (usage) {
       sent.push(command);
@@ -1621,7 +1668,8 @@ export function createFixtureBridge(
     // scene with some answers it itself.
     if (command.type === "importHomes") return [];
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
-    if (command.type === "readChatPicture") return pictureAnswer(command.artifactId);
+    if (command.type === "readChatPicture")
+      return pictureAnswer(command.artifactId, command.offset);
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
@@ -2536,6 +2584,9 @@ export function createFixtureBridge(
             return save ? { save } : {};
           })()
         : {}),
+    ...(options.desktopHanded
+      ? { saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)) }
+      : {}),
     ...(options.desktopPictures
       ? {
           openPicture: async (file: { name: string; data: ArrayBuffer }) => {

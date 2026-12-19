@@ -5,7 +5,13 @@
 // protected address for the gateway.
 
 import { isUtf8 } from "node:buffer";
-import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawnSync,
+  type ChildProcess,
+  type ExecFileOptionsWithStringEncoding,
+} from "node:child_process";
 import {
   closeSync,
   copyFileSync,
@@ -139,7 +145,7 @@ export async function steps(
     // flow is run once more, with the runner installed afresh.
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const { stdout } = await run(
+        const { stdout } = await maestroRun(
           need("CLAWTRATE_IOS_MAESTRO"),
           [
             "--device",
@@ -156,7 +162,7 @@ export async function steps(
             timeout: options.timeoutMs ?? 25 * 60_000,
             killSignal: "SIGKILL",
           },
-        );
+        ).done;
         return stdout;
       } catch (error) {
         const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
@@ -227,6 +233,9 @@ export const see = (selector: Selector | string): Step => ({ assertVisible: sele
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
 export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 
+/** Put away an open context menu, as a tap outside it does: it has no Cancel. */
+export const closeMenu: Step = tap({ point: "5%,10%" });
+
 /** Open a secondary action from the chat's menu. */
 export const chatAction = (action: Selector | string): Step[] => [
   tap({ id: "chat-more" }),
@@ -241,9 +250,23 @@ export const openBotTasks = (botId: string): Step[] => [
   ...chatTasks(),
 ];
 
+/** The system navigation bar's Back on a pushed page, titled with the page beneath. */
+export const navBack = (title?: string): Step =>
+  tap({ id: "BackButton", ...(title === undefined ? {} : { text: title }) });
+
+/**
+ * Home's items in the system navigation bar on iPhone and the folded Duo, which carry no test id.
+ * Settings' words name the connection after it.
+ */
+export const homeBar = {
+  settings: { text: "Settings(?:[.,] .*)?" },
+  search: { text: "Search" },
+  newTask: { text: "New task" },
+} as const;
+
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [
-  tap({ id: "back" }),
+  navBack(),
   waitFor({ id: "chat-more" }),
   tap({ id: "back", text: "Back to bots" }),
 ];
@@ -471,14 +494,41 @@ export type MaestroChild = Pick<ChildProcess, "kill" | "exitCode" | "signalCode"
 export type MaestroRun = (
   file: string,
   args: string[],
-  options: { maxBuffer: number },
+  options: ExecFileOptionsWithStringEncoding,
 ) => { child: MaestroChild; done: Promise<{ stdout: string; stderr: string }> };
 
-/** `execFile`, whose promise settles once the process has exited and its output has closed. */
+/** Maestro processes this check started that haven't ended yet. */
+let maestroRunning = 0;
+
+/**
+ * `execFile`, whose promise settles once the process has exited and its output has closed. Once
+ * no Maestro process of this check's is running, the runner output each left in the run's own
+ * temp folder is removed (`removeRunnerOutput`), so none is removed while still in use.
+ */
 export const maestroRun: MaestroRun = (file, args, options) => {
+  const temp = need("CLAWTRATE_IOS_MAESTRO_TEMP");
+  maestroRunning += 1;
   const running = run(file, args, options);
+  running
+    .finally(() => {
+      maestroRunning -= 1;
+      if (maestroRunning === 0) removeRunnerOutput(temp);
+    })
+    // A folder that couldn't be removed now is removed after the next run, or with the temp folder.
+    .catch(() => {});
   return { child: running.child, done: running };
 };
+
+/**
+ * Remove the `maestro_xctestrunner_xcodebuild_output…` folders, about 670 MB each, that Maestro's
+ * iOS runner leaves in `temp` and never removes (#3443). The runner's `xcodebuild` outlives
+ * Maestro and can write its folder again for a minute or so; the next removal takes it.
+ */
+export function removeRunnerOutput(temp: string): void {
+  for (const name of readdirSync(temp))
+    if (name.startsWith("maestro_xctestrunner_xcodebuild_output"))
+      rmSync(join(temp, name), { recursive: true, force: true, maxRetries: 3 });
+}
 
 /** How long a run killed by its signal is waited for, at most, before the read says it didn't end. */
 export const KILLED_MS = 30_000;
@@ -549,6 +599,10 @@ async function hierarchy(
       [
         "--device",
         env.device,
+        // Without its own port, `hierarchy` asks Maestro's default one, where another check's
+        // device may answer, and reads that device's screen. `test` picks a free port itself.
+        "--driver-host-port",
+        need("CLAWTRATE_IOS_HIERARCHY_PORT"),
         "hierarchy",
         attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
       ],
@@ -581,7 +635,7 @@ export type LayoutMap = Map<string, LayoutBox[]>;
 /** Parse Maestro's `hierarchy` output into element bounds plus its raw JSON text. */
 export function parseLayout(
   stdout: string,
-  accessibleText?: string,
+  accessibleText?: string | RegExp,
 ): { boxes: LayoutMap; raw: string } {
   const start = stdout.indexOf("{");
   if (start === -1) {
@@ -594,8 +648,12 @@ export function parseLayout(
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    const key =
-      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    // A pattern keys what it matches by its own text, as `String(pattern)`.
+    const named =
+      accessibleText instanceof RegExp
+        ? accessibleText.test(a.accessibilityText ?? "")
+        : !!accessibleText && a.accessibilityText === accessibleText;
+    const key = named ? String(accessibleText) : a["resource-id"];
     if (key && m) {
       const list = found.get(key) ?? [];
       list.push({
@@ -613,8 +671,11 @@ export function parseLayout(
   return { boxes: found, raw };
 }
 
-/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
-export async function layout(accessibleText?: string): Promise<LayoutMap> {
+/**
+ * Bounds in points, keyed by element id, or by the requested accessible text (or pattern) for
+ * system views.
+ */
+export async function layout(accessibleText?: string | RegExp): Promise<LayoutMap> {
   return parseLayout(await hierarchy(), accessibleText).boxes;
 }
 
@@ -670,7 +731,7 @@ export async function waitForLayout<T>(
   pick: (at: LayoutMap) => T | null | undefined,
   options: {
     describe?: (at: LayoutMap) => string;
-    accessibleText?: string;
+    accessibleText?: string | RegExp;
     ms?: number;
     read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
     save?: (name: string, raw: string | null) => { png: string | null; json: string | null };
@@ -1061,6 +1122,38 @@ const appSimctl: SimctlRunner = (args, limitMs, input) =>
 let launchedAt = Date.now();
 
 /**
+ * Whether SpringBoard, as `launchctl print user/<uid>/com.apple.SpringBoard` lists it, listens on
+ * the service that answers each app's notification settings.
+ */
+export function notificationServiceUp(springBoard: string): boolean {
+  return /"com\.apple\.usernotifications\.usernotificationservice" = \{[^}]*\bactive = 1\b/.test(
+    springBoard,
+  );
+}
+
+const NOTIFICATION_SERVICE_MS = 3 * 60_000;
+
+/**
+ * Wait until iOS can answer the app's notification settings. An iOS 27 Simulator's SpringBoard
+ * often never starts the service that answers them, and then the app's read never returns, so
+ * Settings, which shows what iOS said, has no Notifications row (#2868).
+ */
+function waitForNotificationService() {
+  const user = `user/${process.getuid?.()}/com.apple.SpringBoard`;
+  const springBoard = ["spawn", env.device, "launchctl", "print", user];
+  const until = Date.now() + NOTIFICATION_SERVICE_MS;
+  while (!notificationServiceUp(simctlRead(springBoard))) {
+    if (Date.now() > until)
+      throw new Error(
+        `iOS on this Simulator did not start its notification service in ` +
+          `${NOTIFICATION_SERVICE_MS / 60_000} minutes, so it answers no app's notification ` +
+          `settings (#2868). iOS 27 Simulators often never start it; iOS 26.5 starts it at boot.`,
+      );
+    sleepSync(5_000);
+  }
+}
+
+/**
  * Start the app, naming the gateway the check runs as the development gateway
  * (so the pairing screen shows the dev tool's approve command), or on the engine
  * `pnpm mobile:check` started instead: its address and credential go in the app's
@@ -1080,6 +1173,7 @@ export function launch(
 ) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
+  if ("push" in options && options.push) waitForNotificationService();
   launchedAt = Date.now();
   const owner = "engine" in options && options.engine === true;
   const engine = owner ? env.engine : null;
