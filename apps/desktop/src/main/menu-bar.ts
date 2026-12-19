@@ -4,6 +4,7 @@
 // app, and there is no menu bar item. Windows and Linux quit when their last window closes.
 
 import { noticeName, type ClawtrateState, type NoticeTarget } from "@clawtrate/core";
+import type { ComputerActivity } from "@clawtrate/engine";
 
 /** What a line of the menu does when chosen. */
 export type MenuBarAction = "open" | "quit" | NoticeTarget;
@@ -100,4 +101,22 @@ export function menuBarTemplate(
       click: typeof action === "string" ? actions[action] : () => actions.choose(action),
     };
   });
+}
+
+/** A windowless session adds a local Stop above any menu the person already has. */
+export function computerMenuTemplate(
+  current: ComputerActivity | null,
+  usual: ReturnType<typeof menuBarTemplate>,
+) {
+  if (!current) return usual;
+  const name = noticeName(current.name ?? "");
+  const label =
+    current.kind === "bot"
+      ? `${name ?? "A bot"} is using this Mac`
+      : `${name ?? "A paired device"} is ${current.kind} this Mac`;
+  return [
+    { label, enabled: false },
+    { label: "Stop computer use", click: current.stop },
+    ...(usual.length ? [{ type: "separator" as const }, ...usual] : []),
+  ];
 }

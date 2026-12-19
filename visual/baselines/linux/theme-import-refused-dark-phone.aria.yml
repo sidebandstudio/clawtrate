@@ -67,7 +67,7 @@
   - dialog "Import theme":
     - heading "Import theme" [level=2]
     - button "Close"
-    - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors. A VS Code color theme opens in the theme editor first.
+    - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors. A VS Code color theme, or its light and dark files together, opens in the theme editor first.
     - text: Choose or drop a theme file
     - button "Choose or drop a theme file"
     - textbox "Theme JSON":

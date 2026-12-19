@@ -32,6 +32,10 @@ export const BRIEF_TASK = "agent:marlow:main";
 /** The task whose bot asked the question a brief lets the person answer, and that question. */
 export const ASKING_TASK = "agent:otto:backup-check";
 export const ASKED = { turnId: "turn-backup-ask", requestId: "call_keep_copies" };
+/** The task the Monday brief's Today row rests on, its message and the file it handed over. */
+export const HEAT_TASK = "agent:clawtrate-main-bot:heat-pump";
+export const HEAT_NOTES = "msg-heat-pump-questions";
+export const HEAT_FILE = "file-installer-quote";
 /** The question's card id in its task, as the engine client names it (`turnId:requestId`). */
 export const ASKED_CARD = `${ASKED.turnId}:${ASKED.requestId}`;
 
@@ -113,7 +117,7 @@ export function fixtureBriefs(now: number): TranscriptItem[] {
   // Read nothing: every count zero, no rows.
   const empty: RoutineBrief = {
     routineId: BRIEF_ROUTINE,
-    title: "Tuesday brief",
+    title: "Saturday brief",
     needsYou: [],
     today: [],
     overnight: [],
@@ -127,15 +131,17 @@ export function fixtureBriefs(now: number): TranscriptItem[] {
   // Nothing needs the person; overnight still shows.
   const quiet: RoutineBrief = {
     routineId: BRIEF_ROUTINE,
-    title: "Wednesday brief",
+    title: "Sunday brief",
     needsYou: [],
     today: [],
     overnight: [
       row("Otto cleared 38 GB of old transcodes from the media box.", [
         task("agent:otto:disk-space", "otto"),
       ]),
+      // A source of a kind added after this app: it counts, and opens nothing.
       row("Pip planned next week's dinners around what is in the fridge.", [
         task("agent:pip:week", "pip"),
+        { kind: "unknown" },
       ]),
     ],
     read: {
@@ -150,7 +156,7 @@ export function fixtureBriefs(now: number): TranscriptItem[] {
   // All three sections, one source and several, an answerable question, a capped read.
   const full: RoutineBrief = {
     routineId: BRIEF_ROUTINE,
-    title: "Thursday brief",
+    title: "Monday brief",
     needsYou: [
       row(
         "Otto asks whether to keep two copies of last night's backup or one.",
@@ -162,23 +168,23 @@ export function fixtureBriefs(now: number): TranscriptItem[] {
       ]),
     ],
     today: [
-      row("The heat pump service visit is at 2 PM; the notes and the last invoice are ready.", [
-        task("agent:clawtrate-main-bot:heat-pump", "clawtrate-main-bot"),
+      row("Before the installer visits, the five questions and the quote to check are ready.", [
+        task(HEAT_TASK, "clawtrate-main-bot"),
         {
           kind: "file",
-          fileId: "file-heat-pump-invoice",
-          taskId: "agent:clawtrate-main-bot:heat-pump",
+          fileId: HEAT_FILE,
+          taskId: HEAT_TASK,
           botId: "clawtrate-main-bot",
         },
         {
           kind: "message",
-          messageId: "msg-heat-pump-notes",
-          taskId: "agent:clawtrate-main-bot:heat-pump",
+          messageId: HEAT_NOTES,
+          taskId: HEAT_TASK,
           botId: "clawtrate-main-bot",
         },
       ]),
       // A routine due later today, which has no task: it opens in Routines.
-      row("Otto checks free space on the media box at 6 PM.", [
+      row("Otto checks free space on the media box.", [
         { kind: "routine", routineId: "routine-disk", botId: "otto", at: at(4) + 8 * HOUR },
       ]),
     ],
@@ -186,10 +192,13 @@ export function fixtureBriefs(now: number): TranscriptItem[] {
       row("Otto finished last night's backup check: 412 GB, in line with last week.", [
         task(ASKING_TASK, "otto"),
       ]),
-      row("Pip found three ebook apps that read the library's format and compared them.", [
-        task("agent:clawtrate-main-bot:ebook-apps", "clawtrate-main-bot"),
-        task("agent:pip:week", "pip"),
-      ]),
+      row(
+        "Juniper compared three library e-book apps; Pip planned the week around the library run.",
+        [
+          task("agent:clawtrate-main-bot:ebook-apps", "clawtrate-main-bot"),
+          task("agent:pip:week", "pip"),
+        ],
+      ),
     ],
     read: {
       since: since(4),
@@ -201,29 +210,44 @@ export function fixtureBriefs(now: number): TranscriptItem[] {
       routines: { handed: 1, total: 1 },
     },
   };
+  // Older than the two newest full briefs: the state cut its rows, so its words are drawn.
+  const older: RoutineBrief = {
+    ...full,
+    title: "Friday brief",
+    read: { ...full.read, since: since(76) },
+  };
   return [
+    {
+      ...briefItem(
+        "brief-friday",
+        at(76),
+        older,
+        "## Friday brief\n\n### Needs you\n\n- The DNS blocklist update failed twice and still shows failed. [1]\n\n### Overnight\n\n- Otto finished last night's backup check: 410 GB, in line with last week. [2]\n\nRead 1 bot's work since the last brief: 3 tasks and 1 failed task.\n\n1. DNS blocklist review\n2. Weekly backup check",
+      ),
+      cut: ["routineBrief.needsYou", "routineBrief.today", "routineBrief.overnight"],
+    },
     briefItem(
-      "brief-tuesday",
+      "brief-saturday",
       at(52),
       empty,
-      "## Tuesday brief\n\nNothing needs you.\n\nRead nothing.",
+      "## Saturday brief\n\nNothing needs you.\n\nRead nothing.",
     ),
     briefItem(
-      "brief-wednesday",
+      "brief-sunday",
       at(28),
       quiet,
-      "## Wednesday brief\n\nNothing needs you.\n\n### Overnight\n\n- Otto cleared 38 GB of old transcodes from the media box. [1]\n- Pip planned next week's dinners around what is in the fridge. [2]\n\nRead 2 bots' work since the last brief: 2 tasks.\n\n1. Disk space\n2. Plan the week",
+      "## Sunday brief\n\nNothing needs you.\n\n### Overnight\n\n- Otto cleared 38 GB of old transcodes from the media box. [1]\n- Pip planned next week's dinners around what is in the fridge. [2]\n\nRead 2 bots' work since the last brief: 2 tasks.\n\n1. Disk space\n2. Plan the week",
     ),
     briefItem(
-      "brief-thursday",
+      "brief-monday",
       at(4),
       full,
-      "## Thursday brief\n\n### Needs you\n\n- Otto asks whether to keep two copies of last night's backup or one. [1]\n- The DNS blocklist update failed twice and still shows failed. [2]\n\n### Today\n\n- The heat pump service visit is at 2 PM; the notes and the last invoice are ready. [3][4][5]\n- Otto checks free space on the media box at 6 PM. [6]\n\n### Overnight\n\n- Otto finished last night's backup check: 412 GB, in line with last week. [7]\n- Pip found three ebook apps that read the library's format and compared them. [8][9]\n\nRead 3 bots' work since the last brief: 20 of 21 tasks, 1 question waiting, 1 failed task and 1 routine due today.\n\n1. Keep two copies of the backup, or one?\n2. DNS blocklist\n3. Heat pump\n4. heat-pump-invoice.pdf\n5. Notes for the visit\n6. Disk space watch\n7. Backup check\n8. Ebook apps\n9. Plan the week",
+      "## Monday brief\n\n### Needs you\n\n- Otto asks whether to keep two copies of last night's backup or one. [1]\n- The DNS blocklist update failed twice and still shows failed. [2]\n\n### Today\n\n- Before the installer visits, the five questions and the quote to check are ready. [3][4][5]\n- Otto checks free space on the media box. [6]\n\n### Overnight\n\n- Otto finished last night's backup check: 412 GB, in line with last week. [7]\n- Juniper compared three library e-book apps; Pip planned the week around the library run. [8][9]\n\nRead 3 bots' work since the last brief: 20 of 21 tasks, 1 question waiting, 1 failed task and 1 routine due today.\n\n1. Keep two copies of the backup, or one?\n2. DNS blocklist\n3. Heat pump vs. gas furnace\n4. installer-quote.pdf\n5. Juniper in Heat pump vs. gas furnace\n6. Disk space watch\n7. Backup check\n8. Library e-book apps compared\n9. Plan the week",
     ),
   ];
 }
 
-/** The question the Thursday brief lets the person answer, waiting in its own task. */
+/** The question the Monday brief lets the person answer, waiting in its own task. */
 export function fixtureAskedQuestion(now: number): QuestionCard {
   return {
     id: ASKED_CARD,

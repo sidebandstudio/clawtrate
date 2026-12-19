@@ -31,7 +31,15 @@ export interface ComputerSession {
   close(): void;
 }
 
+/** Sent only to the Mac hosting this session. The Stop action belongs to that session alone. */
+export type ComputerActivity = (
+  | { kind: "bot"; name: string }
+  | { kind: "watching" | "controlling"; name: string | undefined }
+) & { stop(): void };
+
 export interface ComputerHost extends ComputerSession {
+  /** A windowless host can stop use at the Mac, even between pictures. */
+  activity?(current: ComputerActivity | null): void;
   /** One status-only capture after the person grants Screen Recording. */
   prepareCapture?(signal: AbortSignal): Promise<{
     status: "ready" | "capture-failed" | "locked" | "display" | "accessibility" | "recording";

@@ -3,10 +3,7 @@
 
 import { oklch, paletteFrom, type Mode } from "./colour.ts";
 import type { ThemePalette } from "./theme-overrides.ts";
-import type { Layout, ThemeSettings } from "./theme-settings.ts";
-
-/** Light or weather that moves beside the chat, as a layout's Atmosphere and Light name them. */
-export type Alive = Pick<Layout, "effect" | "aura">;
+import type { Alive, ThemeSettings } from "./theme-settings.ts";
 
 export type Theme = ThemeSettings & {
   id: string;
@@ -17,11 +14,6 @@ export type Theme = ThemeSettings & {
   saved?: true;
   /** Made by the theme designer here, which refines it rather than starting a new one. */
   designed?: true;
-  /**
-   * A gallery theme's light or weather for each appearance that has one, moving Gentle beside the
-   * chat over its full picture, with no layout. Never stored: a copy keeps only its record.
-   */
-  alive?: Partial<Record<Mode, Alive>>;
 };
 
 const glints: Alive = { effect: "none", aura: "glints" };

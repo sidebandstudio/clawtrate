@@ -5,6 +5,7 @@ import {
   contextFor,
   enableExtended,
   expect,
+  NOW,
   openFixture,
   OTTO_DISK,
   picture,
@@ -1293,7 +1294,7 @@ test.describe("light and weather", () => {
     }
   });
 
-  test("#3494: a copy saved without a Scene choice stores no layout and stays still", async ({
+  test("#3519: a copy saved without a Scene choice keeps its snow over its full picture, with no layout", async ({
     page,
   }) => {
     await adjustOn(page, "Ocean");
@@ -1305,12 +1306,11 @@ test.describe("light and weather", () => {
     await expect(sheet(page)).toHaveCount(0);
     const record = (JSON.parse((await saved(page))!) as Record<string, unknown>[])[0]!;
     expect(record).not.toHaveProperty("layout");
-    expect(record).not.toHaveProperty("alive");
+    expect(record.alive).toEqual({ dark: { effect: "snow", aura: "none" } });
     await escapeSettings(page);
-    await expect(html(page)).not.toHaveAttribute("data-scene-alive", /.*/);
-    await expect(html(page)).not.toHaveAttribute("data-scene-effect", /.*/);
-    await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
-    await expect(chat(page).locator(".scene-frame")).toBeHidden();
+    await expect(html(page)).toHaveAttribute("data-palette", record.id as string);
+    await wholeAndSnowing(page);
+    await snowMoving(chat(page).locator(".scene-frame"));
   });
 
   test("#3494: None chosen in Adjust's Scene tab is kept in the copy", async ({ page }) => {
@@ -1327,6 +1327,283 @@ test.describe("light and weather", () => {
     await expect(frame.locator(".scene-left .scene-weather")).toBeHidden();
     expect(await animationCount(frame)).toBe(0);
   });
+
+  /**
+   * Adjust open on gallery theme `name` in dark, on its Scene tab. The page's clock is installed
+   * and paused before the page loads, so nothing of the page's own runs on a timer before a check:
+   * light and weather are CSS animations and run on their own.
+   */
+  const adjustPaused = async (page: Page, name: string) => {
+    await page.clock.install({ time: NOW });
+    await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+    await page.goto(`/?${scene}&theme=dark`);
+    await page.locator(".app").waitFor();
+    await framesUntilDrawn(page);
+    await useTheme(page, name);
+    await framesUntilDrawn(page);
+    await appearance(page);
+    await adjust(page).click();
+    await expect(sheet(page)).toBeVisible();
+    await opened(sheet(page));
+    await press(page, "Scene");
+  };
+  /**
+   * The paused clock stepped a frame at a time until the chat's picture is drawn: it draws two
+   * frames after the chat is shown.
+   */
+  const framesUntilDrawn = async (page: Page) => {
+    const drawing = chat(page).locator(".chat-landscape > canvas");
+    for (let step = 0; step < 60 && (await drawing.count()) === 0; step++)
+      await page.clock.runFor(16);
+    await expect(drawing).toBeAttached();
+  };
+  /** Waits until the chat's one frame has its light or weather running. */
+  const ownMoving = (page: Page) =>
+    page.waitForFunction(() => {
+      const frames = document.querySelectorAll(".conversation .scene-frame");
+      if (frames.length !== 1) return false;
+      const animations = frames[0]!.getAnimations({ subtree: true });
+      return (
+        frames[0]!.getAttribute("data-moving") === "" &&
+        animations.length > 0 &&
+        animations.every((animation) => animation.playState === "running")
+      );
+    });
+  /** No layout and no light or weather marked, and nothing running in `where` or the chat. */
+  const wholeAndStill = async (page: Page, where: Locator) => {
+    for (const mark of ["data-scene-frame", "data-scene-alive", "data-scene-effect"])
+      await expect(html(page)).not.toHaveAttribute(mark, /.*/);
+    await expect(chat(page).locator(".scene-frame")).toBeHidden();
+    expect(await animationCount(where)).toBe(0);
+    expect(await animationCount(chat(page).locator(".chat-landscape"))).toBe(0);
+  };
+
+  for (const [name, row, own, effect, aura] of [
+    ["Ocean", "Atmosphere", "Snow", "snow", "none"],
+    ["Clawtrate", "Light", "Glints", "none", "glints"],
+  ] as const) {
+    /** Turns the row that holds the theme's own to `value`, as a person does. */
+    const set = (page: Page, value: string) =>
+      row === "Atmosphere"
+        ? atmosphere(page).selectOption({ label: value })
+        : choose(page, "Light", value);
+    const word = own.toLowerCase();
+
+    for (const rate of [6, 30]) {
+      test(`#3501: ${row} None alone on ${name} keeps the whole picture, stops its ${word} at once, and saves a still copy with no layout, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await adjustPaused(page, name);
+        await expect(html(page)).toHaveAttribute("data-scene-alive", "");
+        await expect(html(page)).toHaveAttribute("data-scene-effect", effect);
+        await expect(html(page)).toHaveAttribute("data-scene-aura", aura);
+        const sample = sheet(page).locator(".ap-sample");
+        await slowed(page, rate, async () => {
+          await set(page, "None");
+          // A change, so it can be saved; and the preview isn't framed.
+          await expect(sheet(page).getByRole("button", { name: "Save copy" })).toBeVisible();
+          await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+          await expect(sample.locator(".scene-frame")).toHaveCount(0);
+          await expect(sample.locator(".chat-landscape > canvas")).toBeVisible();
+          await wholeAndStill(page, sample);
+        });
+        await press(page, "Save copy");
+        await expect(sheet(page)).toHaveCount(0);
+        const [record] = JSON.parse((await saved(page))!) as Record<string, unknown>[];
+        expect(record).toMatchObject({ name: `${name} copy` });
+        expect(Object.keys(record!).sort()).toEqual([
+          "dark",
+          "id",
+          "light",
+          "look",
+          "name",
+          "scene",
+        ]);
+        await escapeSettings(page);
+        await expect(html(page)).toHaveAttribute("data-palette", record!.id as string);
+        // The chat shown again: its whole picture drawn, and still.
+        await framesUntilDrawn(page);
+        await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+      });
+
+      test(`#3501: on ${name}, ${own} chosen again is no change, and Cancel after None brings its ${word} back, moving, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await adjustPaused(page, name);
+        const sample = sheet(page).locator(".ap-sample");
+        await slowed(page, rate, async () => {
+          await set(page, "None");
+          await wholeAndStill(page, sample);
+          await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+          await set(page, own);
+          // Where it started: nothing to save, its own back, and still no framing.
+          await expect(sheet(page).getByRole("button", { name: "Done" })).toBeVisible();
+          await expect(html(page)).toHaveAttribute("data-scene-alive", "");
+          await expect(html(page)).toHaveAttribute("data-scene-effect", effect);
+          await expect(html(page)).toHaveAttribute("data-scene-aura", aura);
+          await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+          await set(page, "None");
+          await wholeAndStill(page, sample);
+          await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+        });
+        await press(page, "Cancel");
+        await expect(sheet(page)).toHaveCount(0);
+        expect(await saved(page)).toBeNull();
+        await expect(html(page)).toHaveAttribute("data-scene-alive", "");
+        await expect(html(page)).toHaveAttribute("data-scene-effect", effect);
+        await expect(html(page)).toHaveAttribute("data-scene-aura", aura);
+        await escapeSettings(page);
+        await slowed(page, rate, () => ownMoving(page));
+      });
+    }
+  }
+
+  /** Snow marked over the whole picture: no layout, and the picture drawn and unframed. */
+  const wholeAndSnowing = async (page: Page) => {
+    await expect(html(page)).toHaveAttribute("data-scene-alive", "");
+    await expect(html(page)).toHaveAttribute("data-scene-effect", "snow");
+    await expect(html(page)).toHaveAttribute("data-scene-motion", "slow");
+    await expect(html(page)).not.toHaveAttribute("data-scene-frame", /.*/);
+    await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+  };
+  /**
+   * Ocean's copy saved by Adjust with only a typeface, in dark, with the chat shown again and its
+   * whole picture drawn. The clock is paused before the page loads, and stepped only to draw.
+   */
+  const oceanCopy = async (page: Page) => {
+    await adjustPaused(page, "Ocean");
+    await press(page, "Interface");
+    await choose(page, "Typeface", "Mono");
+    await press(page, "Save copy");
+    await expect(sheet(page)).toHaveCount(0);
+    await escapeSettings(page);
+    await framesUntilDrawn(page);
+    const [record] = JSON.parse((await saved(page))!) as Record<string, unknown>[];
+    expect(record).toMatchObject({ name: "Ocean copy", scene: "alpine" });
+    expect(record).not.toHaveProperty("layout");
+    expect(record!.alive).toEqual({ dark: { effect: "snow", aura: "none" } });
+    await expect(html(page)).toHaveAttribute("data-palette", record!.id as string);
+    await wholeAndSnowing(page);
+    return { id: record!.id as string, frame: chat(page).locator(".scene-frame") };
+  };
+  /** A window of the app opened on what storage holds, its clock paused before it loads. */
+  const windowPaused = async (page: Page) => {
+    await page.clock.install({ time: NOW });
+    await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+    await page.goto(`/?${scene}&theme=dark`);
+    await page.locator(".app").waitFor();
+    await framesUntilDrawn(page);
+  };
+
+  for (const rate of [6, 30]) {
+    test(`#3519: a copy of Ocean keeps its snow moving beside the chat over its whole picture, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { frame } = await oceanCopy(page);
+      await slowed(page, rate, () => snowMoving(frame));
+    });
+
+    test(`#3519: a copy's snow holds with no room beside the column, and moves again with room, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { frame } = await oceanCopy(page);
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await slowed(page, rate, () => snowHeld(frame));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await slowed(page, rate, () => snowMoving(frame));
+    });
+
+    test(`#3519: a copy's snow holds in Low Power Mode and when the Mac runs hot, and moves again after, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { frame } = await oceanCopy(page);
+      const host = (name: "clawtrateLowPower" | "clawtrateThermal", value: unknown) =>
+        page.evaluate(
+          ([name, value]) =>
+            (window as unknown as Record<string, (v: unknown) => void>)[name as string]!(value),
+          [name, value] as const,
+        );
+      await slowed(page, rate, async () => {
+        await host("clawtrateLowPower", true);
+        await snowHeld(frame);
+        await host("clawtrateLowPower", false);
+        await snowMoving(frame);
+        await host("clawtrateThermal", "serious");
+        await snowHeld(frame);
+        await host("clawtrateThermal", "nominal");
+        await snowMoving(frame);
+      });
+    });
+
+    test(`#3519: a copy's snow holds while Settings covers the chat, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { frame } = await oceanCopy(page);
+      await appearance(page);
+      await expect(page.locator(".main-pane")).toHaveAttribute("data-settings", "true");
+      await slowed(page, rate, () => snowHeld(frame));
+      await escapeSettings(page);
+      await slowed(page, rate, () => snowMoving(frame));
+    });
+
+    test(`#3519: Adjust on a copy starts from its snow, and None alone saves it still over its whole picture, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { id } = await oceanCopy(page);
+      await appearance(page);
+      await adjust(page).click();
+      await expect(sheet(page)).toBeVisible();
+      await opened(sheet(page));
+      await press(page, "Scene");
+      await expect(atmosphere(page)).toHaveValue("snow");
+      await expect(light(page)).toHaveText("None");
+      const sample = sheet(page).locator(".ap-sample");
+      await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+      await slowed(page, rate, async () => {
+        await atmosphere(page).selectOption({ label: "None" });
+        await expect(sheet(page).getByRole("button", { name: "Save", exact: true })).toBeVisible();
+        await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+        await wholeAndStill(page, sample);
+      });
+      await press(page, "Save");
+      await expect(sheet(page)).toHaveCount(0);
+      const [record] = JSON.parse((await saved(page))!) as Record<string, unknown>[];
+      expect(record).toMatchObject({ id, scene: "alpine" });
+      expect(record).not.toHaveProperty("alive");
+      expect(record).not.toHaveProperty("layout");
+      await escapeSettings(page);
+      await framesUntilDrawn(page);
+      await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+    });
+
+    test(`#3519: a copy's snow moves in a second window and after a reload, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { id } = await oceanCopy(page);
+      // A second window on the same storage opens on the copy, moving.
+      const second = await page.context().newPage();
+      await windowPaused(second);
+      await expect(html(second)).toHaveAttribute("data-palette", id);
+      await wholeAndSnowing(second);
+      await slowed(second, rate, () => snowMoving(chat(second).locator(".scene-frame")));
+      await second.close();
+      // This window loaded again.
+      await page.reload();
+      await page.locator(".app").waitFor();
+      await framesUntilDrawn(page);
+      await expect(html(page)).toHaveAttribute("data-palette", id);
+      await wholeAndSnowing(page);
+      await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
+    });
+  }
 
   test.describe("the gallery's own under reduced motion", () => {
     test.use({ reducedMotion: "reduce" });
@@ -1430,6 +1707,20 @@ for (const [size, theme] of RECORDS)
   test.describe(`Adjust's scene tabs at ${size.name}, ${theme}`, () => {
     // Weather holds still, so nothing moves while a record is taken.
     test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+    test("#3501: turning off the light keeps the whole preview and its bot name", async ({
+      page,
+    }) => {
+      await start(page, theme);
+      const dialog = sheet(page);
+      await opened(dialog);
+      await press(page, "Scene");
+      await choose(page, "Light", "None");
+      await expect(dialog.getByRole("button", { name: "Save copy" })).toBeEnabled();
+      await dialog.locator(".ap-adjust-scroll").evaluate((el) => el.scrollTo({ top: 0 }));
+      await expect(dialog.getByRole("img", { name: "Conversation preview" })).toBeInViewport();
+      await picture(dialog, `adjust-none-${theme}-${size.name}.png`);
+    });
+
     test(`the Scene and Interface tabs with a framed preview, ${theme}`, async ({ page }) => {
       await start(page, theme);
       await press(page, "Scene");

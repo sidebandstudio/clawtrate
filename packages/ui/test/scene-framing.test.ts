@@ -13,6 +13,7 @@ import {
   layoutValue,
   pictureUrl,
   SCENE_CHOICES,
+  sceneDraft,
   styleLayout,
   type Framing,
 } from "../src/appearance/layout.ts";
@@ -26,6 +27,7 @@ import {
 } from "../src/appearance/theme-settings.ts";
 import { THEMES } from "../src/appearance/themes.ts";
 import { checkPixelsOverTheme } from "../src/appearance/wallpaper.ts";
+import { fullDesign } from "./studio-design.ts";
 
 vi.mock("../src/appearance/wallpaper-storage.ts", async (original) => ({
   ...(await original<object>()),
@@ -517,4 +519,145 @@ describe("the gallery's own light and weather, with no layout", () => {
         );
       }
     });
+});
+
+describe("#3501: Adjust's Scene tab, Atmosphere and Light both turned to None alone", () => {
+  /** Where the tab starts on a gallery theme with no layout: its own light or weather in dark. */
+  const start = (id: string): Layout => ({
+    ...DEFAULT_LAYOUT,
+    ...THEMES.find((each) => each.id === id)!.alive?.dark,
+  });
+  const none = { effect: "none", aura: "none" } as const;
+  /** Every other Scene choice and crop, each changed alone from where the tab started. */
+  const others = (from: Layout): Partial<Layout>[] => [
+    ...Object.entries(LAYOUT).flatMap(([field, values]) =>
+      field === "effect" || field === "aura"
+        ? []
+        : values
+            .filter((value) => value !== from[field as keyof Layout])
+            .map((value) => ({ [field]: value })),
+    ),
+    { leftFocus: 50 },
+    { rightFocus: 50 },
+    { heightFocus: 50 },
+  ];
+
+  for (const [id, own] of [
+    ["ocean", { effect: "snow", aura: "none" }],
+    ["clawtrate", { effect: "none", aura: "glints" }],
+  ] as const)
+    it(`gives ${id} no layout to preview or save, and stops its own ${own.effect === "none" ? own.aura : own.effect}`, () => {
+      const from = start(id);
+      expect(from).toMatchObject(own);
+      const stopped = { ...from, ...none };
+      expect(sceneDraft(from, stopped, false)).toEqual({ stilled: true });
+      // Nothing changed, or its own chosen again: no layout, and nothing stopped.
+      expect(sceneDraft(from, { ...from }, false)).toEqual({ stilled: false });
+      expect(sceneDraft(from, { ...stopped, ...own }, false)).toEqual({ stilled: false });
+      // Atmosphere or Light set to anything but None makes a layout, as before.
+      for (const change of [
+        ...LAYOUT.effect.filter((effect) => effect !== "none").map((effect) => ({ effect })),
+        ...LAYOUT.aura.filter((aura) => aura !== "none").map((aura) => ({ aura })),
+      ]) {
+        const chosen = { ...stopped, ...change };
+        if (!changedLayout(from, chosen)) continue;
+        expect(sceneDraft(from, chosen, false), JSON.stringify(change)).toEqual({
+          layout: chosen,
+          stilled: false,
+        });
+      }
+      // Any other change, alone or beside None, makes a layout from what was chosen.
+      for (const change of others(from))
+        for (const chosen of [
+          { ...from, ...change },
+          { ...stopped, ...change },
+        ])
+          expect(sceneDraft(from, chosen, false), JSON.stringify(change)).toEqual({
+            layout: chosen,
+            stilled: false,
+          });
+      // A theme with a layout keeps one, None included.
+      expect(sceneDraft(from, stopped, true)).toEqual({ layout: stopped, stilled: false });
+      expect(sceneDraft(from, { ...from }, true)).toEqual({ layout: from, stilled: false });
+    });
+
+  it("leaves a side with nothing of its own as it was: None there is no change", () => {
+    const light = {
+      ...DEFAULT_LAYOUT,
+      ...THEMES.find((each) => each.id === "ocean")!.alive?.light,
+    };
+    expect(sceneDraft(light, { ...light, ...none }, false)).toEqual({ stilled: false });
+  });
+});
+
+describe("a copy's stored light or weather, on the way in", () => {
+  const snow = { effect: "snow", aura: "none" };
+  const glints = { effect: "none", aura: "glints" };
+  const { art: drawing } = fullDesign;
+  /** Every shape a reader can meet that isn't one: each is left out read, and throws written. */
+  const bad: [string, unknown][] = [
+    ["null, the one-write mask", null],
+    ["a number", 1],
+    ["a word", "snow"],
+    ["a list", [snow]],
+    ["no side", {}],
+    ["a third key", { dark: snow, dusk: snow }],
+    ["a side that isn't one", { night: snow }],
+    ["a side that is null", { dark: null }],
+    ["a side as a list", { dark: ["snow", "none"] }],
+    ["a side with nothing", { dark: {} }],
+    ["a side without Light", { dark: { effect: "snow" } }],
+    ["a side with a pace", { dark: { ...snow, motion: "lively" } }],
+    ["an unknown Atmosphere, from a newer app", { dark: { effect: "hail", aura: "none" } }],
+    ["an unknown Light", { dark: { effect: "none", aura: "sunbeams" } }],
+    ["a number for Atmosphere", { dark: { effect: 1, aura: "none" } }],
+    [
+      "a still side, which is written by leaving it out",
+      { dark: { effect: "none", aura: "none" } },
+    ],
+    ["one good side beside a bad one", { light: glints, dark: { effect: "hail", aura: "none" } }],
+  ];
+
+  for (const [name, alive] of bad)
+    it(`#3519: leaves out ${name} on a read, with the rest, and throws on a write`, () => {
+      const source = { scene: "alpine", look: DEFAULT_LOOK, alive };
+      expect(themeSettings(source, "read")).toEqual({ scene: "alpine", look: DEFAULT_LOOK });
+      expect(() => themeSettings(source, "write")).toThrow("Invalid theme weather");
+    });
+
+  it("#3519: keeps each side named, over a drawn scene, as a new object", () => {
+    for (const alive of [{ dark: snow }, { light: glints }, { light: glints, dark: snow }]) {
+      const source = { scene: "alpine", alive };
+      for (const mode of ["read", "write"] as const) {
+        const settings = themeSettings(source, mode);
+        expect(settings, mode).toEqual({ scene: "alpine", alive });
+        expect(settings.alive).not.toBe(alive);
+      }
+    }
+  });
+
+  it("#3519: is left out with no drawn scene in both ways, and over a picture or a drawing", () => {
+    // A gallery theme's own, with no stored scene: Duplicate and export write it out of a theme.
+    for (const mode of ["read", "write"] as const) {
+      expect(themeSettings({ alive: { dark: snow } }, mode), mode).toEqual({});
+      // So is a gallery theme's own beside a picture of the person's.
+      const wallpaper = "a".repeat(64);
+      expect(themeSettings({ wallpaper, alive: { dark: snow } }, mode), mode).toEqual({
+        wallpaper,
+      });
+    }
+    for (const picture of [{ wallpaper: "a".repeat(64) }, { art: drawing }]) {
+      const source = { scene: "alpine", ...picture, alive: { dark: snow } };
+      expect(themeSettings(source, "read")).toMatchObject(picture);
+      expect(themeSettings(source, "read")).not.toHaveProperty("alive");
+      expect(() => themeSettings(source, "write")).toThrow("Invalid theme weather");
+    }
+  });
+
+  it("#3519: is the gallery's own, for every theme that has a scene in code", () => {
+    for (const theme of THEMES) {
+      const { alive } = themeSettings(theme, "write");
+      expect(alive, theme.id).toEqual(theme.scene ? theme.alive : undefined);
+    }
+  });
 });

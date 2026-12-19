@@ -82,8 +82,9 @@ describe("official credits and third-party notices", () => {
     const engine = generated["packages/engine/third-party-notices.txt"];
     expect(engine).toContain("croner 10.0.1");
     expect(engine).toContain("packages/engine/src/mac/driver.ts");
-    expect(engine).toContain("Cua Driver (ported code)");
-    expect(engine).toContain("apps/desktop/packaging/mac/engine-host.m");
+    expect(desktop).toContain("Cua Driver (ported code)");
+    expect(engine).not.toContain("Cua Driver (ported code)");
+    expect(engine).not.toContain("apps/desktop/packaging/");
     expect(desktop).not.toContain("apps/desktop/packaging/mac/engine-host.m");
   });
 
