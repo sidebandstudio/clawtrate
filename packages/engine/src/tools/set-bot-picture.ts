@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { PICTURE_MAX_BYTES, readBotBytes } from "../bots/index.ts";
+import { PICTURE_MAX_BYTES } from "../bots/index.ts";
+import { readToolFile } from "./send-file.ts";
 import { defineTool, refuse } from "./tool.ts";
 
 export const setBotPicture = defineTool({
@@ -26,9 +27,9 @@ export const setBotPicture = defineTool({
       file === undefined
         ? { creature, colour }
         : {
-            bytes: Buffer.from(
-              readBotBytes(context.botsRoot, context.botId, file, PICTURE_MAX_BYTES),
-            ).toString("base64"),
+            bytes: Buffer.from(readToolFile(context, file, PICTURE_MAX_BYTES).bytes).toString(
+              "base64",
+            ),
           };
     const { botId } = context;
     const result = context.commit("bot.picture", { botId, picture });

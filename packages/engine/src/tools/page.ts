@@ -1,8 +1,7 @@
 import { transform } from "sucrase";
 import { z } from "zod";
-import { readBotBytes } from "../bots/index.ts";
 import { previewInChrome } from "./page-preview.ts";
-import { deliver } from "./send-file.ts";
+import { deliver, readToolFile } from "./send-file.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 import type { PageRuntime } from "./page-runtime.ts";
@@ -47,7 +46,7 @@ export async function compilePage(
     return refuse("Give exactly one of path, html or jsx.");
   if (path && !/\.(?:html?|[jt]sx)$/i.test(path)) return refuse("Use a .html, .jsx or .tsx file.");
   const code = path
-    ? new TextDecoder().decode(readBotBytes(context.botsRoot, context.botId, path, limit))
+    ? new TextDecoder().decode(readToolFile(context, path, limit).bytes)
     : (jsx ?? html ?? "");
   if (!code.trim()) return refuse("The page is empty.");
   let content = code;

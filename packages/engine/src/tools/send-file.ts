@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, sep } from "node:path";
 import { z } from "zod";
 import { readBotBytes } from "../bots/index.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
@@ -51,6 +51,16 @@ export function typeOf(bytes: Uint8Array, name: string): string {
     : "application/octet-stream";
 }
 
+/** Keep every component for readBotBytes to check and use the same slash path for the record. */
+export function readToolFile(
+  context: Pick<ToolContext, "botsRoot" | "botId">,
+  input: string,
+  max: number,
+) {
+  const path = input.replaceAll(sep, "/");
+  return { path, bytes: readBotBytes(context.botsRoot, context.botId, path, max) };
+}
+
 export const sendFile = defineTool({
   name: "send_file",
   description:
@@ -78,8 +88,8 @@ export const sendFile = defineTool({
           "document's name, such as Trail report. Give every format of it the same name.",
       ),
   },
-  run({ path, caption, document }, context) {
-    const bytes = readBotBytes(context.botsRoot, context.botId, path, MAX_SENT_FILE_BYTES);
+  run({ path: input, caption, document }, context) {
+    const { path, bytes } = readToolFile(context, input, MAX_SENT_FILE_BYTES);
     const name = basename(path);
     return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },
