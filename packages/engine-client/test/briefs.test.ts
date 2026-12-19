@@ -391,3 +391,208 @@ describe("#3365: an engine whose welcome doesn't say it keeps briefs", () => {
     expect(me.client.state.routines.routines).toEqual([]);
   });
 });
+
+describe("#3558: a brief routine that names its chat", () => {
+  /** As an engine with both brief pieces says it in its welcome. */
+  const newer = (frame: Record<string, unknown>) => {
+    if (frame.t === "welcome") frame.briefRoutines = true;
+  };
+
+  /** The person's own chat with Wren, which the brief routine names. */
+  async function wrensChat(me: Peer, wren: string) {
+    const { key } = await me.apply({ type: "newTask", botId: wren, label: "Morning" });
+    return key;
+  }
+
+  it("#3558: sends its taskId on checkin.create to an engine whose welcome says briefRoutines", async () => {
+    const { me, wren } = await setUp({ reshape: newer });
+    expect(me.client.state.connection.briefRoutines).toBe(true);
+    const chat = await wrensChat(me, wren);
+    const before = routineWrites(me).length;
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: { ...briefRoutine(wren), taskId: chat },
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error(`not saved: ${JSON.stringify(made)}`);
+    expect(routineWrites(me).slice(before)).toEqual([
+      {
+        kind: "checkin.create",
+        payload: expect.objectContaining({ botId: wren, purpose: "brief", taskId: chat }),
+      },
+    ]);
+    // The engine keeps it: its runs go to that chat.
+    expect(made.routine.sharedSessionKey).toBe(chat);
+  });
+
+  it("#3558: leaves the taskId out for an engine whose welcome doesn't say briefRoutines, which would ignore it", async () => {
+    const { me, wren } = await setUp({
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.briefRoutines;
+      },
+    });
+    expect(me.client.state.connection.briefs).toBe(true);
+    expect(me.client.state.connection.briefRoutines).toBe(false);
+    const chat = await wrensChat(me, wren);
+    const before = routineWrites(me).length;
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: { ...briefRoutine(wren), taskId: chat },
+      stamp: stamp(me.client),
+    });
+    expect(made.status).toBe("saved");
+    const sent = routineWrites(me).slice(before);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.kind).toBe("checkin.create");
+    expect(sent[0]!.payload).not.toHaveProperty("taskId");
+    // So its first run makes a task of its own.
+    expect(made.status === "saved" && made.routine.sharedSessionKey).toBeFalsy();
+  });
+
+  for (const supported of [false, true]) {
+    it(`#3558: after a port change a quiet create ${supported ? "cannot lose phone support" : "retries on the same older engine"}`, async () => {
+      const first = await engine([]);
+      let moved = false;
+      const me = await peer(first.address, {
+        reconnect: false,
+        reshape(frame) {
+          if (frame.t !== "welcome") return;
+          if (supported && !moved) frame.briefRoutines = true;
+          else delete frame.briefRoutines;
+        },
+        withhold: (frame) => !moved && frame.kind === "checkin.create",
+      });
+      const wren = await bot(me, "Wren", "Writes the morning brief.");
+      const before = commands(me).length;
+      const pending = me.apply({
+        type: "createBriefRoutine",
+        input: { ...briefRoutine(wren), deliver: { chat: true, phone: false } },
+        stamp: stamp(me.client),
+      });
+      await expect.poll(() => commands(me).length).toBe(before + 1);
+      await first.close();
+      await until(me.client, (s) => s.connection.status === "reconnecting");
+      const again = await engine([], { home: first.home });
+      expect(again.address).not.toBe(first.address);
+      moved = true;
+      await me.client.connect({ url: again.address });
+      const result = await pending;
+      const sent = commands(me).slice(before);
+      expect(sent).toHaveLength(supported ? 1 : 2);
+      if (!supported) expect(sent[1]).toEqual(sent[0]);
+      expect(result.status).toBe(supported ? "unknown" : "saved");
+    });
+  }
+
+  for (const [choice, next, repeat] of [
+    ["named chat", "current", true],
+    ["named chat", "briefs only", false],
+    ["phone off", "briefs only", false],
+    ["phone off edit", "briefs only", false],
+    ["legacy phone off", "briefs only", true],
+    ["unnamed chat", "briefs only", true],
+    ["unnamed chat", "no briefs", false],
+  ] as const) {
+    it(`#3558: after a drop, ${choice} on an engine with ${next} support is ${repeat ? "retried once" : "left unconfirmed"}`, async () => {
+      let dropped = false;
+      let held = false;
+      const { me, wren } = await setUp({
+        reshape(frame) {
+          if (frame.t !== "welcome") return;
+          if ((!dropped && choice !== "legacy phone off") || next === "current")
+            frame.briefRoutines = true;
+          else delete frame.briefRoutines;
+          if (dropped && next === "no briefs") delete frame.briefs;
+        },
+        withhold: (frame) => held && frame.t === "command",
+      });
+      const taskId = await wrensChat(me, wren);
+      const input = briefRoutine(wren);
+      const stampNow = stamp(me.client);
+      let editId: string | undefined;
+      if (choice === "phone off edit") {
+        const made = await me.apply({ type: "createBriefRoutine", input, stamp: stampNow });
+        if (made.status !== "saved") throw new Error("Expected a saved routine");
+        editId = made.routine.id;
+      }
+      const before = commands(me).length;
+      const off = { chat: true, phone: false } as const;
+      held = true;
+      const pending = editId
+        ? me.apply({
+            type: "updateBriefRoutine",
+            id: editId,
+            edit: { deliver: off },
+            stamp: stampNow,
+          })
+        : me.apply({
+            type: "createBriefRoutine",
+            input: {
+              ...input,
+              ...(choice === "named chat" && { taskId }),
+              ...((choice === "phone off" || choice === "legacy phone off") && { deliver: off }),
+            },
+            stamp: stampNow,
+          });
+      await expect.poll(() => commands(me).length).toBe(before + 1);
+      me.sockets[0]!.socket.terminate();
+      await until(me.client, (s) => s.connection.status === "reconnecting");
+      held = false;
+      dropped = true;
+      me.clock.advance(RETRY_FIRST_MS);
+      const result = await pending;
+      const sent = commands(me).slice(before);
+      expect(sent).toHaveLength(repeat ? 2 : 1);
+      expect(result.status).toBe(repeat ? "saved" : "unknown");
+      if (repeat) expect(sent[1]).toEqual(sent[0]);
+    });
+  }
+
+  it("#3558: never sends a taskId with an edit or any other routine write, even on an engine that takes one", async () => {
+    const { me, wren } = await setUp({ reshape: newer });
+    const chat = await wrensChat(me, wren);
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: briefRoutine(wren),
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error(`not saved: ${JSON.stringify(made)}`);
+    const before = routineWrites(me).length;
+    // An edit that somehow carries one sends only the fields an edit has.
+    await me.apply({
+      type: "updateBriefRoutine",
+      id: made.routine.id,
+      edit: { deliver: { chat: true, phone: false }, taskId: chat } as never,
+      stamp: stamp(me.client),
+    });
+    const { routine } = made;
+    const original = {
+      name: routine.name,
+      text: routine.text,
+      schedule: routine.schedule,
+      target: routine.target,
+      delivery: routine.delivery,
+    };
+    await me.apply({
+      type: "updateRoutine",
+      id: routine.id,
+      original,
+      edit: { ...original, name: "Weekday brief" },
+      expected: { ...original, updatedAt: routine.updatedAt },
+      stamp: stamp(me.client),
+    });
+    await me.apply({
+      type: "createRoutine",
+      input: { ...original, botId: wren, name: "Plain one", taskId: chat } as never,
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    const sent = routineWrites(me).slice(before);
+    expect(sent.map((each) => each.kind)).toEqual([
+      "checkin.update",
+      "checkin.update",
+      "checkin.create",
+    ]);
+    for (const each of sent) expect(each.payload).not.toHaveProperty("taskId");
+  });
+});
