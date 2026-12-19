@@ -8126,7 +8126,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: who can ask a bot: on iPhone, a bot's profile offers all your bots, chosen bots or no bots, and the engine keeps the chosen ones",
+    "#3550: on the engine: messages from other bots: on iPhone, the foot of a bot's settings offers every bot, every bot except some, or no bot, and the engine keeps the bots left out",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -8140,37 +8140,38 @@ describe("the iOS app", () => {
       const kept = () => engineBotClosedTo(url, credential, burdock);
       // The system's menu reads as one button: the row's name, then the choice that is set.
       const value = (text: string) => ({
-        id: "who-can-ask",
-        text: `Who can ask this bot, ${text}`,
+        id: "bot-messages",
+        text: `Messages from other bots, ${text}`,
       });
+      const chicorySwitch = { id: `bot-messages-${chicory}` };
       launch({ fresh: true, engine: true });
-      await steps("engine-who-can-ask-open", [
+      await steps("engine-bot-messages-open", [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${burdock}` }),
         ...openBotTasks(burdock),
         waitFor({ id: `bot-tasks-${burdock}` }, 20_000),
         tap({ id: "bot-name", text: "Burdock" }),
         waitFor({ id: "bot-profile" }, 20_000),
-        scrollTo(value("All your bots"), "DOWN", SETTINGS_SCROLL_MS),
+        scrollTo(value("Every bot"), "DOWN", SETTINGS_SCROLL_MS),
         still,
       ]);
       expect(await kept()).toBeUndefined();
-      await shoot("engine-who-can-ask-all");
-      await steps("engine-who-can-ask-chosen", [
-        tap(value("All your bots")),
-        waitFor("Chosen bots"),
-        tap("Chosen bots"),
-        waitFor(value("Chosen bots"), 30_000),
-        scrollTo({ id: `who-can-ask-${chicory}`, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+      await shoot("engine-bot-messages-every");
+      await steps("engine-bot-messages-except", [
+        tap(value("Every bot")),
+        waitFor("Every bot except…"),
+        tap("Every bot except…"),
+        waitFor(value("Every bot except…"), 30_000),
+        scrollTo({ ...chicorySwitch, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+        await tapFastSwitch(chicorySwitch.id),
+        waitFor({ ...chicorySwitch, checked: false, enabled: true }, 30_000),
         still,
       ]);
-      await until("the engine keeps the bots that may ask now", async () => {
+      await until("the engine keeps Chicory left out", async () => {
         const closedTo = await kept();
-        return typeof closedTo === "object" && "except" in closedTo
-          ? closedTo.except.includes(chicory)
-          : false;
+        return Array.isArray(closedTo) && closedTo.includes(chicory);
       });
-      await shoot("engine-who-can-ask-chosen");
+      await shoot("engine-bot-messages-except");
     },
   );
 

@@ -110,8 +110,13 @@ const isLabel = (value: unknown): value is string =>
 export const withLabel = (label: string | null | undefined): { label?: string } =>
   label == null ? {} : { label };
 
-/** Ids of other bots, each once, at most `CLOSED_TO_MAX_BOTS`; undefined when not. */
-function otherIds(value: unknown, id: string): string[] | undefined {
+/**
+ * `closedTo` as a bot `id` keeps it: null for everyone (nothing, or an empty list), `all`, or the
+ * ids of other bots, each once; undefined when it is none of these.
+ */
+function closedToOf(value: unknown, id: string): BotClosedTo | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (value === "all") return "all";
   if (!Array.isArray(value) || value.length > CLOSED_TO_MAX_BOTS) return undefined;
   const ids = value as unknown[];
   const fine = ids.every(
@@ -122,24 +127,8 @@ function otherIds(value: unknown, id: string): string[] | undefined {
       each !== id &&
       ids.indexOf(each) === index,
   );
-  return fine ? (ids as string[]) : undefined;
-}
-
-/**
- * `closedTo` as a bot `id` keeps it: null for everyone (nothing, or an empty list), `all`, the ids
- * of other bots, or `{ except }` those of the only bots let in (none, for no bot); undefined when
- * it is none of these.
- */
-function closedToOf(value: unknown, id: string): BotClosedTo | null | undefined {
-  if (value === null || value === undefined) return null;
-  if (value === "all") return "all";
-  if (isObject(value)) {
-    if (Object.keys(value).length !== 1) return undefined;
-    const except = otherIds(value.except, id);
-    return except === undefined ? undefined : { except };
-  }
-  const ids = otherIds(value, id);
-  return ids === undefined ? undefined : ids.length === 0 ? null : ids;
+  if (!fine) return undefined;
+  return ids.length === 0 ? null : (ids as string[]);
 }
 
 /** The `closedTo` a person gives bot `id`, as `closedToOf` keeps it, or why it is refused. */
@@ -148,8 +137,7 @@ export function checkClosedTo(value: unknown, id: string): BotClosedTo | null {
   if (closedTo !== undefined) return closedTo;
   throw new BotError(
     "invalid",
-    `a bot is closed to "all", or to or open only to at most ${CLOSED_TO_MAX_BOTS} other bots, ` +
-      "each named once by its id",
+    `a bot is closed to "all" or to at most ${CLOSED_TO_MAX_BOTS} other bots, each named once by its id`,
   );
 }
 
@@ -158,16 +146,9 @@ export const withClosedTo = (
   closedTo: BotClosedTo | null | undefined,
 ): { closedTo?: BotClosedTo } => (closedTo == null ? {} : { closedTo });
 
-/** The ids a bot's `closedTo` names, closed out or let in. */
-export const closedToIds = (closedTo: BotClosedTo | null | undefined): readonly string[] =>
-  closedTo == null || closedTo === "all" ? [] : "except" in closedTo ? closedTo.except : closedTo;
-
 /** Whether a bot closed to `closedTo` takes no new task from the bot `botId`. */
 export const isClosedTo = (closedTo: BotClosedTo | null | undefined, botId: string): boolean =>
-  closedTo == null
-    ? false
-    : closedTo === "all" ||
-      ("except" in closedTo ? !closedTo.except.includes(botId) : closedTo.includes(botId));
+  closedTo === "all" || (closedTo?.includes(botId) ?? false);
 
 export function checkSetting(value: unknown, what: string): string | null {
   if (value === null || isText(value, TEXT_MAX_CHARS)) return value;

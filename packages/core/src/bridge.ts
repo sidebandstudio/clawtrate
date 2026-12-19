@@ -1059,7 +1059,7 @@ export type BridgeCommand =
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
-  /** On the engine: which other bots may ask the bot for help; null opens it to every bot. */
+  /** On the engine: which other bots may not message the bot; null opens it to every bot. */
   | { type: "setBotClosedTo"; botId: string; closedTo: BotClosedTo | null; stamp: GatewayStamp }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
@@ -2250,13 +2250,8 @@ function botId(value: unknown): string {
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
 function closedTo(value: unknown): BotClosedTo | null {
   if (value === null || value === "all") return value;
-  const ids = (list: unknown): string[] => {
-    if (!Array.isArray(list) || list.length > 64) throw new Error("invalid closedTo");
-    return list.map(botId);
-  };
-  if (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 1)
-    return { except: ids((value as { except?: unknown }).except) };
-  return ids(value);
+  if (!Array.isArray(value) || value.length > 64) throw new Error("invalid closedTo");
+  return value.map(botId);
 }
 
 /** A home as the engine names one: its product and a hash of its folder. */

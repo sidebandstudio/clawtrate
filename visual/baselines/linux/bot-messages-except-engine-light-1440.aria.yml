@@ -151,11 +151,13 @@
     - heading "Permissions" [level=3]
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
-    - text: Who can ask this bot Only the bots you pick can ask Otto for help.
-    - combobox "Who can ask this bot":
-      - option "All your bots"
-      - option "Chosen bots" [selected]
-      - option "No bots"
+    - heading "More" [level=3]
+    - button "Memory"
+    - text: Messages from other bots Bots switched off can't message Otto.
+    - combobox "Messages from other bots":
+      - option "Every bot"
+      - option "Every bot except…" [selected]
+      - option "No bot"
     - text: main
     - switch "main"
     - text: Juniper
@@ -166,8 +168,6 @@
     - switch "Pip" [checked]
     - text: Quartermaster of the Family Calendar and Errands
     - switch "Quartermaster of the Family Calendar and Errands" [checked]
-    - heading "More" [level=3]
-    - button "Memory"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

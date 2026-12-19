@@ -82,13 +82,13 @@
     - heading "Permissions" [level=3]
     - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
-    - text: Who can ask this bot Your other bots can ask Marlow for help.
-    - combobox "Who can ask this bot":
-      - option "All your bots" [selected]
-      - option "Chosen bots"
-      - option "No bots"
     - heading "More" [level=3]
     - button "Memory"
+    - text: Messages from other bots Any of your other bots can message Marlow.
+    - combobox "Messages from other bots":
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

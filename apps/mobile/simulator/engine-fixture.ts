@@ -1541,7 +1541,7 @@ export function engineBotSettings(url: string, credential: string, botId: string
   });
 }
 
-/** Which other bots may not ask the bot for help, as the engine keeps it; undefined for none. */
+/** Which other bots may not message the bot, as the engine keeps it; undefined for none. */
 export function engineBotClosedTo(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");

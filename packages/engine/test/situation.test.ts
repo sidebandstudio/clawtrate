@@ -712,10 +712,6 @@ describe("a bot through the engine", () => {
       "- Helper 2: Helps.",
       ...shown(4, OTHERS_SHOWN + 1),
     ]);
-    // Open only to the chosen: only they are told of it.
-    await closeTo({ except: [second] });
-    expect(await othersOf(second)).toContain("- Helper 1: Helps.");
-    expect(await othersOf(third)).not.toContain("- Helper 1: Helps.");
   });
 
   it("says a task a check-in started was started by it", async () => {

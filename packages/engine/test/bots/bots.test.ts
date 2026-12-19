@@ -129,13 +129,7 @@ describe("bot folders", () => {
     const bot = createBot(root, { name: "Ada", job: "", agent: "claude" });
     const json = join(root, bot.id, "bot.json");
     const many = Array.from({ length: CLOSED_TO_MAX_BOTS }, (_, i) => `bot-${i}`);
-    for (const closedTo of [
-      ["bo", "cy"],
-      "all",
-      many,
-      { except: ["bo"] },
-      { except: [] },
-    ] as const) {
+    for (const closedTo of [["bo", "cy"], "all", many] as const) {
       expect(writeBot(root, bot.id, { ...bot, closedTo }).bot).toEqual({ ...bot, closedTo });
       expect(readBot(root, bot.id)).toEqual({ ...bot, closedTo });
       expect(JSON.parse(readFileSync(json, "utf8"))).toMatchObject({ closedTo });
@@ -155,9 +149,6 @@ describe("bot folders", () => {
       ["bo/x"],
       ["con"],
       [...many, "one-more"],
-      { except: ["ada"] },
-      { except: "bo" },
-      { except: [], more: 1 },
     ];
     for (const closedTo of wrong) {
       expect(refusal(() => writeBot(root, bot.id, { ...bot, closedTo } as never))).toBe("invalid");

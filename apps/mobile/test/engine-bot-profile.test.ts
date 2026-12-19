@@ -243,7 +243,7 @@ describe("a bot's profile on the engine", () => {
     expect(toggle().props.disabled).toBe(true);
   });
 
-  it("Who can ask this bot: all your bots, the chosen ones, or none, each written to the bot's record", async () => {
+  it("#3550: Messages from other bots: every bot, every bot except those switched off, or no bot, each written to the bot's record", async () => {
     const chosen = await pip();
     const { client, session, botId, stamp } = chosen;
     const made = async (name: string) => {
@@ -262,45 +262,49 @@ describe("a bot's profile on the engine", () => {
     const moss = await made("Moss");
     const view = await profile(chosen);
     const record = () => client.state.bots.find((each) => each.id === botId)?.closedTo;
-    const value = () => view.root.findByProps({ testID: "who-can-ask-value" }).props.children;
-    const toggle = (id: string) => view.root.findAllByProps({ testID: `who-can-ask-${id}` })[0];
+    const value = () => view.root.findByProps({ testID: "bot-messages-value" }).props.children;
+    const toggle = (id: string) => view.root.findAllByProps({ testID: `bot-messages-${id}` })[0];
     const pick = async (who: string) => {
       const picker = view.root.find(
-        (n) => (n.type as unknown) === "Picker" && n.props.label === "Who can ask this bot",
+        (n) => (n.type as unknown) === "Picker" && n.props.label === "Messages from other bots",
       );
       await act(async () => picker.props.onSelectionChange(who));
     };
-    expect(value()).toBe("All your bots");
-    expect(tree(view)).toContain("Your other bots can ask Pip for help.");
+    expect(value()).toBe("Every bot");
+    expect(tree(view)).toContain("Any of your other bots can message Pip.");
     expect(toggle(wren)).toBeUndefined();
 
-    // Chosen: the bots that may ask now stay chosen, and only those may.
-    await pick("chosen");
-    const sorted = () => {
-      const now = record();
-      return now !== undefined && typeof now === "object" && "except" in now
-        ? [...now.except].sort()
-        : now;
-    };
-    await waitFor(() => JSON.stringify(sorted()) === JSON.stringify([moss, wren]));
-    expect(value()).toBe("Chosen bots");
+    // Every bot except…: each bot on until it is switched off, and only those off are left out.
+    await pick("except");
+    expect(value()).toBe("Every bot except…");
+    expect(record()).toBeUndefined();
     expect(toggle(moss)!.props.value).toBe(true);
     await act(async () => toggle(moss)!.props.onValueChange(false));
-    await waitFor(() => JSON.stringify(record()) === JSON.stringify({ except: [wren] }));
+    await waitFor(() => JSON.stringify(record()) === JSON.stringify([moss]));
     expect(toggle(moss)!.props.value).toBe(false);
-    // A bot made later is not chosen until it is picked.
+    expect(toggle(wren)!.props.value).toBe(true);
+    // A bot made later can message Pip.
     const fern = await made("Fern");
     await waitFor(() => toggle(fern) !== undefined);
-    expect(toggle(fern)!.props.value).toBe(false);
-    expect(record()).toEqual({ except: [wren] });
+    expect(toggle(fern)!.props.value).toBe(true);
+    expect(record()).toEqual([moss]);
+    // Every bot back on: the record is every bot again, and the list stays open.
+    await act(async () => toggle(moss)!.props.onValueChange(true));
+    await waitFor(() => record() === undefined);
+    expect(value()).toBe("Every bot except…");
 
     await pick("none");
     await waitFor(() => record() === "all");
-    expect(value()).toBe("No bots");
+    expect(value()).toBe("No bot");
     expect(toggle(wren)).toBeUndefined();
-    await pick("all");
+    // From No bot, every bot starts left out.
+    await pick("except");
+    await waitFor(() => Array.isArray(record()));
+    expect([...(record() as string[])].sort()).toEqual([fern, moss, wren].sort());
+    expect(toggle(wren)!.props.value).toBe(false);
+    await pick("every");
     await waitFor(() => record() === undefined);
-    expect(value()).toBe("All your bots");
+    expect(value()).toBe("Every bot");
   });
 
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {

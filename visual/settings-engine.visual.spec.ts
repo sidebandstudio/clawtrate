@@ -152,10 +152,10 @@ async function asksFirst(page: Page, permissions: "full" | "ask") {
 }
 
 /**
- * Otto's record says who can ask it; a `setBotClosedTo` the fixture takes is the record's from then
- * on. The ids of Otto's other bots, in the order the bots are listed.
+ * Otto's record says which bots may not message it; a `setBotClosedTo` the fixture takes is the
+ * record's from then on. The ids of Otto's other bots, in the order the bots are listed.
  */
-async function whoCanAskOtto(page: Page): Promise<string[]> {
+async function botMessagesOtto(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     type Command = { type: string; closedTo?: unknown };
     const fixture = (
@@ -707,54 +707,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
       });
 
-    test.describe(`Who can ask this bot on the engine at ${size.name}, ${theme}`, () => {
+    test.describe(`Messages from other bots on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
 
-      test("all your bots, chosen bots or no bots, each written to the bot's record", async ({
+      test("#3550: every bot, every bot except those switched off, or no bot, each written to the bot's record", async ({
         page,
       }) => {
         await openFixture(page, PANE, theme);
         await onEngine(page, true);
-        const others = await whoCanAskOtto(page);
+        const others = await botMessagesOtto(page);
         const tab = page.getByTestId("bot-settings");
-        const choice = tab.getByRole("combobox", { name: "Who can ask this bot" });
-        const line = tab.getByTestId("who-can-ask-line");
-        const switches = tab.getByTestId("who-can-ask-bot").getByRole("switch");
+        const choice = tab.getByRole("combobox", { name: "Messages from other bots" });
+        const line = tab.getByTestId("bot-messages-line");
+        const switches = tab.getByTestId("bot-messages-bot").getByRole("switch");
         const asked = () =>
           page.evaluate(() =>
             (window as unknown as { asked: { closedTo: unknown }[] }).asked.map(
               (command) => command.closedTo,
             ),
           );
-        await expect(choice).toHaveValue("all");
-        await expect(line).toHaveText("Your other bots can ask Otto for help.");
+        await expect(choice).toHaveValue("every");
+        await expect(line).toHaveText("Any of your other bots can message Otto.");
         await expect(switches).toHaveCount(0);
-        await tab.getByTestId("who-can-ask").scrollIntoViewIfNeeded();
-        await picture(page, `who-can-ask-all-engine-${theme}-${size.name}.png`);
+        await tab.getByTestId("bot-messages").scrollIntoViewIfNeeded();
+        await picture(page, `bot-messages-every-engine-${theme}-${size.name}.png`);
 
-        // Chosen: the bots that may ask now stay chosen; a switch takes one off.
-        await choice.selectOption("chosen");
-        await expect(choice).toHaveValue("chosen");
-        await expect(line).toHaveText("Only the bots you pick can ask Otto for help.");
+        // Every bot except…: each bot on; switching one off leaves it out.
+        await choice.selectOption("except");
+        await expect(choice).toHaveValue("except");
+        await expect(line).toHaveText("Bots switched off can't message Otto.");
         await expect(switches).toHaveCount(others.length);
         await expect(switches.first()).toBeChecked();
         await switches.first().click();
         await expect(switches.first()).not.toBeChecked();
         await expect(switches.nth(1)).toBeChecked();
-        await tab.getByTestId("who-can-ask").scrollIntoViewIfNeeded();
-        await picture(page, `who-can-ask-chosen-engine-${theme}-${size.name}.png`);
+        await tab.getByTestId("bot-messages").scrollIntoViewIfNeeded();
+        await picture(page, `bot-messages-except-engine-${theme}-${size.name}.png`);
 
         await choice.selectOption("none");
-        await expect(line).toHaveText("No other bot can ask Otto for help.");
+        await expect(line).toHaveText("No other bot can message Otto.");
         await expect(switches).toHaveCount(0);
-        await choice.selectOption("all");
-        await expect(choice).toHaveValue("all");
-        expect(await asked()).toEqual([
-          { except: others },
-          { except: others.slice(1) },
-          "all",
-          null,
-        ]);
+        await choice.selectOption("every");
+        await expect(choice).toHaveValue("every");
+        expect(await asked()).toEqual([[others[0]], "all", null]);
       });
     });
 
