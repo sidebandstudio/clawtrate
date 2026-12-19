@@ -34,7 +34,13 @@ async function main(): Promise<void> {
     const site = await browser.newPage({ javaScriptEnabled: false });
     await site.goto(pathToFileURL(SITE).href);
     const defs = await site.locator(".claw-defs").evaluate((node) => node.outerHTML);
-    const cast = await site.locator(".cast").evaluate((node) => node.innerHTML);
+    // The website wraps each Claw in a button. Only the drawing belongs on the card.
+    const cast = await site
+      .locator(".cast .pc .claw-art")
+      .evaluateAll((claws) =>
+        claws.map((claw) => `<div class="pc">${claw.outerHTML}</div>`).join(""),
+      );
+    if (!cast) throw new Error("The website has no Claws for the link preview.");
     await site.close();
 
     for (const card of CARDS) {
