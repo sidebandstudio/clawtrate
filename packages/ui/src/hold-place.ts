@@ -215,7 +215,9 @@ export function useHoldPlace(
     };
     record();
     observer.observe(element);
-    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    // The call strip can change the space above the first message without resizing the text.
+    if (element.firstElementChild)
+      observer.observe(element.firstElementChild, { box: "border-box" });
     element.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       observer.disconnect();

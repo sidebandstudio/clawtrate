@@ -362,10 +362,26 @@ button.call-row-pill:hover {
 }
 
 /* The strip: floating at the top of the chat, over the messages, with who hears under it. */
-/* Under the title pill, in the band the messages fade out under. */
+.call-top,
+.transcript-wrap:has(> .call-top) > .transcript {
+  --call-top: calc((var(--header-height) + var(--title-pill-height)) / 2 + 8px);
+}
+
+/* Leave the same space below the microphone line as above the strip. The mask and
+   scroll padding both follow this edge. */
+.transcript-wrap:has(> .call-top) > .transcript {
+  --under-pill: calc(var(--call-top) + var(--call-height) + 8px);
+}
+
+/* Scroll padding alone cannot bring the first message below the strip at scrollTop zero.
+   Give it room there too, and keep Find and the reading line at the same clear edge. */
+.transcript-wrap:has(> .call-top) > .transcript > .transcript-inner {
+  padding-top: var(--clear);
+}
+
 .call-top {
   position: absolute;
-  top: calc((var(--header-height) + var(--title-pill-height)) / 2 + 8px);
+  top: var(--call-top);
   left: 50%;
   z-index: 6;
   display: flex;
@@ -431,8 +447,7 @@ button.call-row-pill:hover {
   box-shadow: inset 0 0 0 1.5px var(--border-strong);
 }
 
-/* The bot's name never loses a letter (the standard, rule 7): on a narrow strip it and the state
-   under it wrap, and the meter gives way first. */
+/* The meter gives way before the controls. The name and microphone line each get two lines. */
 .call-who {
   display: flex;
   flex: 1 1 auto;
@@ -446,6 +461,16 @@ button.call-row-pill:hover {
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
   text-wrap: balance;
+}
+
+.call-name,
+.call-hears-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .call-state {
@@ -692,6 +717,12 @@ button.call-row-pill:hover {
     gap: var(--space-2);
   }
 
+  /* A single long word can otherwise leave only the microphone prefix on
+     the first line and push the end of the sentence off the second. */
+  .call-hears[data-unbroken] {
+    word-break: break-all;
+  }
+
   .call-button span:last-child {
     display: none;
   }
@@ -716,10 +747,4 @@ button.call-row-pill:hover {
   .call-face {
     transition: none;
   }
-}
-
-/* While the strip is up, the messages fade out under it as they do under the title pill, so no
-   words read beside or behind it; a message brought into view lands below it. */
-.transcript-wrap:has(> .call-top) > .transcript {
-  --under-pill: calc((var(--header-height) + var(--title-pill-height)) / 2 + 92px);
 }

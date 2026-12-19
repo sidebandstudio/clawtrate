@@ -53,7 +53,12 @@ async function duplicate(page: Page, settings: Locator, name: string) {
   await expect(page.locator("html")).not.toHaveAttribute("data-palette", name.toLowerCase());
 }
 
-/** Customize a copy of a gallery theme and save it as it opens, or under `rename`. */
+/**
+ * A colors-only copy of a gallery theme, saved as it opens or under `rename`, as Customize a copy
+ * kept one before #3568: its name and colours only, in the list and in its settings backup. Since
+ * #3568 a new Customize copy keeps the picture, so the copy is made and then put back to that
+ * record, and the page is opened again on it, Appearance shown.
+ */
 async function customize(page: Page, settings: Locator, name: string, rename?: string) {
   await settings.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
   await page.getByRole("menuitem", { name: "Customize a copy" }).click();
@@ -62,7 +67,27 @@ async function customize(page: Page, settings: Locator, name: string, rename?: s
   if (rename) await field.fill(rename);
   await panel(page).getByRole("button", { name: "Save theme", exact: true }).click();
   await expect(panel(page)).toHaveCount(0);
-  return rename ?? `${name} copy`;
+  const copy = rename ?? `${name} copy`;
+  await page.evaluate((copy) => {
+    const saved = JSON.parse(localStorage.getItem("clawtrate.saved-themes")!) as {
+      id: string;
+      name: string;
+    }[];
+    const id = saved.find((each) => each.name === copy)!.id;
+    for (const key of ["clawtrate.saved-themes", "clawtrate.theme-settings"]) {
+      const list = JSON.parse(localStorage.getItem(key) ?? "[]") as Record<string, unknown>[];
+      const kept = list.map((each) => {
+        if (each.id !== id) return each;
+        const { scene: _scene, look: _look, alive: _alive, ...rest } = each;
+        return rest;
+      });
+      localStorage.setItem(key, JSON.stringify(kept));
+    }
+  }, copy);
+  await page.reload();
+  await page.locator(".app").waitFor();
+  await appearance(page);
+  return copy;
 }
 
 test.describe("at 1440, dark", () => {

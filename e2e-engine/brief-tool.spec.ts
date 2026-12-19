@@ -26,5 +26,10 @@ test("#3365: without a hand-off the engine refuses publish_brief, and the conver
   await expect(call).toHaveCount(1);
   await expect(call).toHaveAttribute("data-call", "publish-brief");
   await expect(call).toHaveAttribute("data-status", "failed");
+  // #3571: read as any refused Clawtrate tool row, in view with the engine's reason.
+  const summary = call.locator(":scope > summary");
+  await expect(summary).toBeVisible();
+  await expect(summary).toHaveAccessibleName("Couldn't write your brief · Clawtrate");
+  await expect(summary).toHaveAccessibleDescription(/^Call start_brief before publish_brief\./);
   await expect(transcript.getByText("Quiet night")).toHaveCount(0);
 });

@@ -87,6 +87,7 @@ import {
 import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
+import { useClippedText } from "./clipped-text.ts";
 import {
   CardScope,
   CardSlot,
@@ -2245,6 +2246,7 @@ export function Conversation({
       // Storage may be unavailable: nothing old is read, and nothing is lost.
     }
   }
+  const [measureName, nameClipped] = useClippedText(bot?.name);
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -2252,6 +2254,15 @@ export function Conversation({
         : `${bot.name}, ${task.title}. Show details.`
       : `${bot.name}, no task selected. Show details.`
     : "";
+
+  const pillTitle =
+    task && !firstRun && task.isMain !== true
+      ? nameClipped && bot
+        ? `${bot.name} · ${task.title}`
+        : task.title
+      : (task && !firstRun) || nameClipped
+        ? bot?.name
+        : undefined;
 
   const active = currentRun(transcript);
   const { canApprove, canAnswer } = connection;
@@ -2785,11 +2796,13 @@ export function Conversation({
             aria-description={
               saved ? `${OTHER_WORDS.syncing} ${OTHER_WORDS.lastSynced(saved.at)}` : undefined
             }
-            title={task && !firstRun ? (task.isMain !== true ? task.title : bot.name) : undefined}
+            title={pillTitle}
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
-            <bdi className="title-pill-name">{bot.name}</bdi>
+            <bdi ref={measureName} className="title-pill-name">
+              {bot.name}
+            </bdi>
             {task && !firstRun && task.isMain !== true && (
               <span className="title-pill-task">{task.title}</span>
             )}

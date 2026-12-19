@@ -144,6 +144,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["remember", ["remember something", "Remembering", "Remembered"]],
   ["forget", ["forget something", "Forgetting", "Forgot"]],
   ["computer", ["use the computer", "Using the computer", "Used the computer"]],
+  ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
+  ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -256,6 +258,8 @@ const TOOL_NOUNS: Record<string, string> = {
   make_bot: "A new bot",
   remember: "A memory",
   forget: "A memory",
+  start_brief: "Your brief",
+  publish_brief: "Your brief",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */

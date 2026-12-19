@@ -18,6 +18,7 @@ import {
 import { createPortal } from "react-dom";
 import { Avatar } from "./Avatar.tsx";
 import { useBridge } from "./bridge.tsx";
+import { useClippedText } from "./clipped-text.ts";
 import { CallLines, CallRowContext, type CallRowScope } from "./CallRow.tsx";
 import { CALL_OFF, createCallSession, METER_BARS, type CallView } from "./call-session.ts";
 import { CALL_SCREEN_WORDS, CALL_WORDS, callOffer, callTime, type CallOffer } from "./calls.ts";
@@ -311,8 +312,47 @@ function CallingCard({ bot, onHangUp }: { bot: Bot; onHangUp: () => void }) {
   );
 }
 
+// The name and the microphone line can both wrap. Follow their combined height without
+// involving the chat in the meter's renders. The file reader has no transcript to fade.
+function followCallHeight(stack: HTMLDivElement | null) {
+  const wrap = stack?.parentElement;
+  if (!stack || !wrap?.classList.contains("transcript-wrap")) return;
+  const measure = () => {
+    const height = `${stack.offsetHeight}px`;
+    if (wrap.style.getPropertyValue("--call-height") !== height)
+      wrap.style.setProperty("--call-height", height);
+  };
+  measure();
+  const resize = new ResizeObserver(measure);
+  resize.observe(stack, { box: "border-box" });
+  return () => {
+    resize.disconnect();
+    wrap.style.removeProperty("--call-height");
+  };
+}
+
+const MIC_NAME_LIMIT = 40;
+
+/** Leave room for the end of the microphone sentence, keeping whole characters. */
+function microphoneName(name: string) {
+  if (name.length <= MIC_NAME_LIMIT) return name;
+  const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  let count = 0;
+  for (const { index } of characters.segment(name)) {
+    if (count === MIC_NAME_LIMIT) return `${name.slice(0, index).trimEnd()}…`;
+    count++;
+  }
+  return name;
+}
+
 function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope }) {
   const word = stateWord(view, bot.name);
+  const micName = useMemo(() => microphoneName(bot.name), [bot.name]);
+  const micLine = view.muted ? CALL_SCREEN_WORDS.mutedLine : CALL_SCREEN_WORDS.hears;
+  const [measureName, nameClipped] = useClippedText(bot.name);
+  const visibleLine = micLine(micName);
+  const [measureLine, lineClipped] = useClippedText(visibleLine);
+  const fullLine = micName === bot.name ? undefined : micLine(bot.name);
   const rest = view.muted
     ? view.phase !== "speaking"
     : view.phase === "working" || view.phase === "calling";
@@ -329,7 +369,7 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
     if (nudged !== 0) strip.current?.querySelector<HTMLButtonElement>(".call-hang-up")?.focus();
   }, [nudged]);
   return (
-    <div className="call-top" data-testid="call-top">
+    <div ref={followCallHeight} className="call-top" data-testid="call-top">
       <div
         ref={strip}
         key={nudged}
@@ -349,7 +389,9 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
           <Avatar bot={bot} />
         </span>
         <span className="call-who">
-          <bdi className="call-name">{bot.name}</bdi>
+          <bdi ref={measureName} className="call-name" title={nameClipped ? bot.name : undefined}>
+            {bot.name}
+          </bdi>
           <span className="call-state" data-testid="call-state">
             <span className="call-time" data-testid="call-time">
               <Elapsed since={view.since} />
@@ -394,15 +436,22 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
           </button>
         </span>
       </div>
-      <p className="call-hears" data-testid="call-hears" data-muted={view.muted || undefined}>
-        {view.muted ? (
-          CALL_SCREEN_WORDS.mutedLine(bot.name)
-        ) : (
-          <>
-            <span className="call-hears-dot" aria-hidden="true" />
-            {CALL_SCREEN_WORDS.hears(bot.name)}
-          </>
-        )}
+      <p
+        className="call-hears"
+        data-testid="call-hears"
+        data-muted={view.muted || undefined}
+        data-unbroken={!/\s/u.test(micName) || undefined}
+        title={fullLine ?? (lineClipped ? visibleLine : undefined)}
+      >
+        {!view.muted && <span className="call-hears-dot" aria-hidden="true" />}
+        <span
+          ref={measureLine}
+          className="call-hears-text"
+          aria-hidden={fullLine ? true : undefined}
+        >
+          {visibleLine}
+        </span>
+        {fullLine && <span className="visually-hidden">{fullLine}</span>}
       </p>
     </div>
   );

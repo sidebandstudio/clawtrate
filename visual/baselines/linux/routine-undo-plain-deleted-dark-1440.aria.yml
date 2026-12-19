@@ -134,6 +134,9 @@
     - button "Use the Reading roundup template":
       - strong: Reading roundup
       - text: This week's best writing on your work.
+    - button "Use the Weekly tidy-up template":
+      - strong: Weekly tidy-up
+      - text: Your bot cleans up its memory and skills.
   - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status: Deleted Plan the week
 - status
