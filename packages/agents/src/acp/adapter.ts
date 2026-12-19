@@ -89,6 +89,9 @@ export class AcpAdapter implements AgentAdapter {
     const { agent } = this.#options;
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
     const input: OpenSessionInput = { ...given, env: { ...given.env } };
+    // No hook here answers a call before it runs, so no rule is held: never run without them.
+    if (input.rules !== undefined)
+      throw new Error(`A bot's rules are not enforced on ${agent.name}.`);
     if (
       input.permissionMode !== undefined &&
       !(agent.permissionModes ?? []).includes(input.permissionMode)
