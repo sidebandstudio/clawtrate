@@ -1069,7 +1069,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
   },
   {
-    version: 62,
+    version: 63,
     // Each skill a bot made or changed in a turn (`bots/learned.ts`), with the hash its file had
     // then and, for a changed one, its earlier text, which Undo puts back.
     sql: `

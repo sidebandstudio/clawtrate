@@ -4,7 +4,7 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** No skill a bot learned in a turn was kept before migration 62. */
+/** No skill a bot learned in a turn was kept before migration 63. */
 export const BEFORE_SKILL_CHANGES = "DROP TABLE skill_changes;";
 /** A record from the release before the last migration: undoes that migration alone. */
 export const BEFORE_LAST_MIGRATION = BEFORE_SKILL_CHANGES;
