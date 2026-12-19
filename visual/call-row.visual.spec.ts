@@ -354,6 +354,99 @@ test("#3502: an opened row stays open when an earlier page moves it into another
   await expect(line(page, "straddle-1")).toContainText("Is the backup drive spinning?");
 });
 
+/**
+ * The open task as a chat that ends in a call of 60 messages, longer than a drawn batch, with the
+ * reader's place kept on its 51st message when `place`. Drawn anew by leaving and coming back.
+ */
+async function endsInLongCall(page: Page, place: boolean) {
+  await page.evaluate(
+    ({ key, place }) => {
+      const { clawtrateFixture: host } = window as unknown as Host;
+      host.setState((state) => {
+        const t = state.transcripts[key]!;
+        const base = Date.now() - 200 * 60_000;
+        const say = (id: string, at: number, text: string, role: "user" | "assistant") => ({
+          id,
+          role,
+          timestamp: at,
+          blocks: [{ kind: "text" as const, text }],
+          model: null,
+          messageId: id,
+        });
+        const before = Array.from({ length: 30 }, (_, i) =>
+          say(`before-${i}`, base + i * 60_000, `Before the call ${i}`, "user"),
+        );
+        const start = base + 40 * 60_000;
+        const said = Array.from({ length: 60 }, (_, i) => ({
+          ...say(
+            `long-${i}`,
+            start + i * 5_000,
+            `Line ${i} of the long call`,
+            i % 2 ? "assistant" : "user",
+          ),
+          callId: "long",
+        }));
+        const call = {
+          id: "long",
+          startedAt: start,
+          endedAt: start + 61 * 5_000,
+          ended: "hung-up" as const,
+          incomplete: false,
+          subject: "A long call",
+          speech: "local" as const,
+          voice: null,
+          pace: 1,
+          feedback: null,
+        };
+        return {
+          ...state,
+          connection: place
+            ? {
+                ...state.connection,
+                saved: {
+                  at: Date.now(),
+                  tasks: [key],
+                  url: state.connection.gatewayUrl,
+                  place: { item: "long-50", offset: 0 },
+                },
+              }
+            : state.connection,
+          transcripts: {
+            ...state.transcripts,
+            [key]: { ...t, items: [...before, ...said], hasMore: false, calls: [call] },
+          },
+        };
+      });
+    },
+    { key: TASK, place },
+  );
+  await reopen(page);
+}
+
+test("#3502: a chat that ends in a call longer than a drawn batch shows the call's row on its first paint", async ({
+  page,
+}) => {
+  await open(page);
+  await endsInLongCall(page, false);
+  // Before any batch after the first is drawn: the clock has not run since the chat opened.
+  await expect(row(page, "long")).toBeVisible();
+  await expect(row(page, "long").getByTestId("call-row-subject")).toHaveText(" · A long call");
+});
+
+test("#3502: a reading place kept deep in a long call opens its row at that line", async ({
+  page,
+}) => {
+  await open(page);
+  await endsInLongCall(page, true);
+  await expect(row(page, "long")).toHaveAttribute("data-open", "true");
+  await expect(line(page, "long-50")).toBeInViewport();
+  // The older rows drawn after it keep the line where it is, to within the scroller's rounding.
+  const at = await line(page, "long-50").evaluate((el) => el.getBoundingClientRect().top);
+  await run(page, 1_000);
+  const now = await line(page, "long-50").evaluate((el) => el.getBoundingClientRect().top);
+  expect(Math.abs(now - at)).toBeLessThan(1);
+});
+
 for (const rate of [6, 30]) {
   test.describe(`at ${rate}x CPU throttle`, () => {
     test.slow(rate === 30, "drawn at 30x CPU throttle");

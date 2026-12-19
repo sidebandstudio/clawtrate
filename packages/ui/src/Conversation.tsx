@@ -1129,11 +1129,18 @@ const TranscriptView = memo(function TranscriptView({
     };
     // Save each message's first row, including a stamp or group that introduces it.
     const starts = new Map<string, number>();
+    // Each call's first row: a message folded under it starts where its call's row does, so a
+    // window of drawn rows, or a section, never begins inside a call and leaves its row out.
+    const callStarts = new Map<string, number>();
     for (const [index, item] of items.entries()) {
       const start = rows.length;
       starts.set(item.id, start);
       if (exchanges.length) addExchanges(index);
-      if (calls.folded.has(item.id)) {
+      const callId = calls.folded.get(item.id);
+      if (callId !== undefined) {
+        const first = callStarts.get(callId);
+        if (first === undefined) callStarts.set(callId, start);
+        else starts.set(item.id, first);
         // What ended the turn before still shows; the message itself is under its call's row,
         // which its first message introduces with the time, as a message would be.
         const before = item.role === "user" ? endingsBefore.get(item.id) : undefined;
