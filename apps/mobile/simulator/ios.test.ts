@@ -4757,7 +4757,8 @@ describe("the iOS app", () => {
                 ]);
               } else {
                 tapDuo({ label: "Task details" });
-                tapDuo({ label: "Back to chat" });
+                // Beside the chat, Task info opens in the list's pane, whose Back says only Back.
+                tapDuo({ label: "Back" });
               }
               if (!tookPicture) break;
             }
