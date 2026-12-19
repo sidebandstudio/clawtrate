@@ -308,3 +308,12 @@
   --tp-shrink: none;
   transition: var(--tp-fade) !important;
 }
+
+/* An import: the line for a side made from the other, and code to judge its colors by. */
+.tp-made {
+  margin: 0;
+}
+
+.tp-sample > .reply-code {
+  margin: 0;
+}

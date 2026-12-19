@@ -50,7 +50,14 @@ const MODE_ICONS: Record<ModeChoice, ReactNode> = {
  * What a card's "…" menu and the dialog report: the words to show, and Undo when it applies.
  * `session` when it applies in this window but wasn't kept: not a success, so no check mark.
  */
-type Notice = { text: string; undo?: () => void; session?: true; refused?: true };
+type Notice = {
+  text: string;
+  undo?: () => void;
+  /** Undo is offered only while this says so. */
+  live?: () => boolean;
+  session?: true;
+  refused?: true;
+};
 
 const SESSION: Notice = { text: SESSION_LINE, session: true };
 
@@ -63,9 +70,12 @@ const saySession = () => {
   for (const say of noticeLines) say(SESSION);
 };
 
-/** Says `text` in Appearance's notice line, when it is open; false when it isn't. */
-export function sayInAppearance(text: string): boolean {
-  const notice: Notice = text === SESSION_LINE ? SESSION : { text };
+/** Says `text` in Appearance's notice line, when it is open, with Undo when given; false when it isn't. */
+export function sayInAppearance(text: string, undo?: () => void, live?: () => boolean): boolean {
+  const notice: Notice =
+    text === SESSION_LINE
+      ? SESSION
+      : { text, ...(undo ? { undo } : {}), ...(live ? { live } : {}) };
   for (const say of noticeLines) say(notice);
   return noticeLines.size > 0;
 }
@@ -354,8 +364,11 @@ export function NoticeLine({
   const [keyboard, setKeyboard] = useState(false);
   const front = useWindowInFront();
   const held = pointer || keyboard || !front;
+  // Read again as the appearance changes: an Undo that something has followed is no longer offered.
+  useAppearance();
+  const offered = notice.undo && (notice.live?.() ?? true);
   /** Undo: cleared first, since what Undo says (that it lasts for this session) is the next notice. */
-  const undoNow = notice.undo
+  const undoNow = offered
     ? () => {
         onDone(notice.at);
         notice.undo?.();
@@ -384,8 +397,8 @@ export function NoticeLine({
     >
       {!notice.session && !notice.refused && <CheckIcon />}
       <span>{notice.text}</span>
-      {notice.undo && (
-        <button type="button" onClick={undoNow ?? undefined}>
+      {undoNow && (
+        <button type="button" onClick={undoNow}>
           Undo
         </button>
       )}
