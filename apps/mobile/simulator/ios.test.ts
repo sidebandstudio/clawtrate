@@ -4632,13 +4632,16 @@ describe("the iOS app", () => {
     },
   );
 
+  // The menu's Settle row, read with the note under it.
+  const SETTLE_ROW = "Settle, .*";
+
   it(
     "on the engine: F-696: on iPhone, a left swipe on a task in a bot's Tasks list shows Archive, which archives it, the line after offers Restore, and the Archived group brings it back",
     { tags: ["engine"] },
     async () => {
       const { otto, backup } = await engineGarden();
       const row = { id: `task-${backup}` };
-      const archive = { id: `swipe-archive-${backup}` };
+      const archive = { id: `swipe-settle-${backup}` };
       launch({ fresh: true, engine: true });
       await steps("engine-task-swipe", [
         waitFor({ id: "home" }, 120_000),
@@ -4646,19 +4649,19 @@ describe("the iOS app", () => {
         ...openBotTasks(otto),
         waitFor({ id: `bot-tasks-${otto}` }, 20_000),
         { longPressOn: row },
-        waitFor("Archive", 10_000),
+        waitFor(SETTLE_ROW, 10_000),
       ]);
       await shoot("engine-task-held");
       await steps("engine-task-swiped", [
         closeMenu,
         waitGone("Rename", 10_000),
-        { swipe: { from: row, direction: "LEFT" } },
-        waitFor({ ...archive, text: "Archive" }, 10_000),
+        { swipe: { from: row, direction: "RIGHT" } },
+        waitFor({ ...archive, text: "Settle" }, 10_000),
       ]);
       await shoot("engine-task-swiped");
       // The line goes after the desktop's eight seconds, sooner than a picture in each appearance
       // or the end of a flow takes: it is drawn in dark from within the flow, and the task comes
-      // back from the Archived group.
+      // back from the Settled group.
       const shots = await shoot();
       if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
@@ -4666,7 +4669,7 @@ describe("the iOS app", () => {
           tap(archive),
           waitGone(row, 20_000),
           waitFor({ id: "task-notice-restore" }, 20_000),
-          see({ id: "task-notice-text", text: "Archived Backup check." }),
+          see({ id: "task-notice-text", text: lit("Settled “Backup check”") }),
           // Maestro writes it only within the flow's own output folder.
           ...(shots ? [{ takeScreenshot: "archived-line" }] : []),
         ]);
@@ -4684,13 +4687,113 @@ describe("the iOS app", () => {
       await steps("engine-task-restored", [
         tap({ id: "archived-toggle" }),
         waitFor({ id: `archived-task-${backup}` }, 20_000),
+        // A tap on a settled row reopens it.
         tap({ id: `archived-task-${backup}` }),
-        waitFor("Restore", 10_000),
-        tap("Restore"),
         waitFor(row, 20_000),
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: #3602: a task settles with the circle from Recent and Undo brings it back, a swipe right settles one from its bot's list, Settled reopens it, and on the open Duo the sidebar's circle settles too",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, disk, backup } = await engineGarden();
+      const recent = { id: `recent-${backup}` };
+      const circle = { id: `settle-${backup}` };
+      const undo = { id: "task-notice-restore" };
+      // Tapped, the circle checks; left alone it settles, and the line offers Undo. Drawn in each
+      // appearance from a settle of its own: the line goes after eight seconds.
+      const settleAndUndo = async (name: string) => {
+        const shots = await shoot();
+        for (const appearance of shots ? (["light", "dark"] as const) : (["light"] as const)) {
+          if (shots) simctlOnce(["ui", env.device, "appearance", appearance]);
+          await steps(`${name}-${appearance}`, [
+            waitFor(recent, 60_000),
+            see(circle),
+            ...(shots ? [still] : []),
+          ]);
+          await shoot(`${name}-circles`, appearance);
+          // One flow from the tap to Undo: a flow of its own takes longer to start than the line stays.
+          const flow = `${name}-settled-${appearance}`;
+          await steps(flow, [
+            tap(circle),
+            waitGone(recent, 20_000),
+            waitFor(undo, 20_000),
+            see({ id: "task-notice-text", text: lit("Settled “Backup check”") }),
+            // Shown as Undo, and read as what it does.
+            see({ ...undo, text: lit("Reopen Backup check") }),
+            // Maestro writes it only within the flow's own output folder.
+            ...(shots ? [{ takeScreenshot: "undo-line" }] : []),
+            tap(undo),
+            waitFor(recent, 20_000),
+          ]);
+          if (shots) {
+            const folder = join(import.meta.dirname, "../build/maestro", flow);
+            const taken = readdirSync(folder, { recursive: true, encoding: "utf8" }).find((file) =>
+              file.endsWith("undo-line.png"),
+            );
+            if (!taken) throw new Error(`No picture of the settle's line in ${folder}.`);
+            await shoot(`${name}-undo`, appearance, join(folder, taken));
+          }
+        }
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      };
+      launch({ fresh: true, engine: true });
+      await steps("engine-settle-home", [waitFor({ id: "home" }, 120_000)]);
+      await settleAndUndo("engine-settle-recent");
+
+      const row = { id: `task-${disk}` };
+      await steps("engine-settle-swipe", [
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto),
+        waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+        waitFor(row, 20_000),
+        // How far the swipe goes depends on the screen's width: past most of the row it is a full
+        // swipe, which settles as it lets go; short of that it opens Settle, which is tapped.
+        { swipe: { from: row, direction: "RIGHT" } },
+        { tapOn: { id: `swipe-settle-${disk}`, optional: true } },
+        waitGone(row, 20_000),
+        scrollTo({ id: "archived-toggle" }, "DOWN"),
+        still,
+        tap({ id: "archived-toggle" }),
+        waitFor({ id: `archived-task-${disk}` }, 20_000),
+        see({ id: "archived-count", text: "1" }),
+      ]);
+      await shoot("engine-settled-group");
+      await steps("engine-settle-reopen", [
+        tap({ id: `archived-task-${disk}` }),
+        waitGone({ id: `archived-task-${disk}` }, 20_000),
+        scrollTo(row, "UP"),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+
+      if (!canUnfold) return;
+      // Open, beside a chat: the sidebar is Home, and its Recent rows have their circles. The open
+      // Duo is read and touched through its posture tool.
+      await openEngineDuoChat(otto);
+      try {
+        await duoPosture("upright");
+        const shots = await shoot();
+        for (const appearance of shots ? (["light", "dark"] as const) : (["light"] as const)) {
+          if (shots) simctlOnce(["ui", env.device, "appearance", appearance]);
+          await waitForDuoLabels(recent, circle);
+          await shoot("engine-settle-duo-sidebar", appearance);
+          tapDuo(circle);
+          await waitForDuoGone(recent);
+          await waitForDuoLabels(undo);
+          await shoot("engine-settle-duo-undo", appearance);
+          tapDuo(undo);
+          await waitForDuoLabels(recent, circle);
+        }
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
     },
   );
 
@@ -5041,16 +5144,16 @@ describe("the iOS app", () => {
         await steps("engine-duo-list-swiped", [
           tap(fold),
           waitFor(row),
-          { swipe: { from: row, direction: "LEFT" } },
-          waitFor({ id: `swipe-archive-${backup}`, text: "Archive" }, 10_000),
+          { swipe: { from: row, direction: "RIGHT" } },
+          waitFor({ id: `swipe-settle-${backup}`, text: "Settle" }, 10_000),
         ]);
         await shoot("engine-duo-list-swiped");
         await steps("engine-duo-list-held", [
           // A tap on a row closes the one swiped open, and opens nothing.
           tap(row),
-          waitGone({ id: `swipe-archive-${backup}` }),
+          waitGone({ id: `swipe-settle-${backup}` }),
           { longPressOn: row },
-          waitFor("Archive", 10_000),
+          waitFor(SETTLE_ROW, 10_000),
           see("Rename"),
         ]);
         await shoot("engine-duo-list-held");
@@ -8454,7 +8557,7 @@ describe("the iOS app", () => {
           { longPressOn: row },
           waitFor("Mark as unread", 10_000),
           see("Rename"),
-          see("Archive"),
+          see(SETTLE_ROW),
           see(lit("Delete…")),
         ]);
         await shoot("engine-task-actions-menu", "dark");
@@ -8484,8 +8587,8 @@ describe("the iOS app", () => {
           waitGone("Mark as read", 10_000),
         ]);
 
-        // Archive: the task leaves the list for the bot's Archived group; Restore brings it back.
-        await holdTask("engine-task-actions-archive", "Archive");
+        // Settle: the task leaves the list for the bot's Settled group; Reopen brings it back.
+        await holdTask("engine-task-actions-archive", SETTLE_ROW);
         await steps("engine-task-actions-archived", [
           waitGone(row, 30_000),
           scrollTo({ id: "archived-toggle" }, "DOWN"),
@@ -8500,8 +8603,6 @@ describe("the iOS app", () => {
         await shoot("engine-task-actions-archived", "dark");
         await steps("engine-task-actions-restore", [
           tap({ id: `archived-task-${key}` }),
-          waitFor("Restore", 10_000),
-          tap("Restore"),
           waitGone({ id: `archived-task-${key}` }, 30_000),
           scrollTo(row, "UP"),
         ]);
