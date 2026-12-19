@@ -84,7 +84,6 @@
     - group:
       - text: 0:09 1 failed
       - paragraph:
-        - text: turn-1
         - button "Copy run id"
     - status
   - button "Attach files"

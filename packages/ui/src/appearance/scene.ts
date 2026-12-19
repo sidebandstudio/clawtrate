@@ -137,7 +137,7 @@ function checkBound(
   }
 }
 
-type Picture = {
+export type Picture = {
   canvas: HTMLCanvasElement;
   bound: string;
   step: ArtContrast;

@@ -103,7 +103,7 @@ const SCENES: Scene[] = [
     ready: async (page) => {
       await listed(page);
       // A larger text size than the bar was drawn for: its tabs no longer fit.
-      await page.addStyleTag({ content: ".work-panel .tab { font-size: 22px; }" });
+      await page.addStyleTag({ content: ".work-panel .tab { font-size: 40px; }" });
       await expect(page.getByTestId("work-tabs")).toHaveAttribute("data-fit", "scroll");
     },
   },

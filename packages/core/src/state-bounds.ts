@@ -1238,6 +1238,7 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   pushKinds: FLAG,
   routineRestore: FLAG,
+  routineGuards: FLAG,
   macComputer: FLAG,
   calls: FLAG,
   briefs: FLAG,
@@ -2184,6 +2185,7 @@ const routineSchedule = object<RoutineSchedule>()({
   name: NAME,
 });
 const routine = object<Routine>()({
+  change: ID,
   id: ID,
   botId: ID,
   name: NAME,

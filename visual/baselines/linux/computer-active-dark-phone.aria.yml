@@ -40,7 +40,6 @@
   - paragraph: research
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer, in use" [selected]: Computer
   - tabpanel "Computer, in use":

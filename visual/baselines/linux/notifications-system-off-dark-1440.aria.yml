@@ -127,22 +127,31 @@
   - button "About changing Otto's name"
   - paragraph: home server operations
   - region "Bot settings":
-    - heading "About" [level=3]
-    - term: What it's for
-    - definition: Looks after the home server and tells me when something needs me.
-    - heading "Model" [level=3]
-    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default" [disabled]': Codex's default
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes" [disabled]
-    - button "Rules None"
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition: Looks after the home server and tells me when something needs me.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes" [disabled]
+      - button "Rules None"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
+      - 'button "Model: Codex''s default" [disabled]': Codex's default
+    - region "Notifications":
+      - text: Notifications
+      - button "About Notifications" [expanded]
+      - switch "Notifications" [checked]
+      - note: Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. Kept on this device.
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
-    - text: Notifications
-    - button "About Notifications" [expanded]
-    - switch "Notifications" [checked]
-    - note: Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. Kept on this device.
     - text: Messages from other bots Any of your other bots can message Otto.
     - combobox "Messages from other bots" [disabled]:
       - option "Every bot" [selected]

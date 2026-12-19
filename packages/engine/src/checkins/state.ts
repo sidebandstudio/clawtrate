@@ -32,6 +32,8 @@ export type BriefDelivery = { chat: true; phone: boolean };
 
 /** A message sent to a bot by itself at set times. */
 export interface CheckIn {
+  /** The change a guarded edit or removal must still find. */
+  changeId?: string;
   id: string;
   botId: string;
   name: string;
@@ -116,6 +118,7 @@ const orNull = <T>(value: unknown, as: (value: unknown) => T): T | null =>
 
 export const toCheckIn = (row: Row): CheckIn => ({
   id: String(row.id),
+  ...(typeof row.change_id === "string" ? { changeId: row.change_id } : {}),
   botId: String(row.bot_id),
   name: String(row.name),
   text: String(row.text),
@@ -160,8 +163,7 @@ export interface CheckInView {
   /** When a check-in the person deleted was deleted; undefined for one not deleted. */
   removedAt(id: string): number | undefined;
   /**
-   * The id of a check-in's last pause, resume, delete or put-back, deleted or not; null before the
-   * first, undefined for none.
+   * The last change, even while deleted. Null for an unmarked routine, undefined for none.
    */
   changeOf(id: string): string | null | undefined;
   checkInOfSource(sourceId: string): CheckIn | undefined;
@@ -354,8 +356,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
-         chain_depth, purpose, reads_json, deliver_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         chain_depth, purpose, reads_json, deliver_json, change_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -375,6 +377,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.purpose ?? null,
       made.reads === undefined ? null : JSON.stringify(made.reads),
       made.deliver === undefined ? null : JSON.stringify(made.deliver),
+      // The id made by the create is also its first change, already on the receipt.
+      made.id,
     );
   },
   "checkin.changed"(db, event) {

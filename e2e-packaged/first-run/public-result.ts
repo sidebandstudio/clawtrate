@@ -57,6 +57,7 @@ export const OUTCOMES = [
   "version-mismatch",
   "connect-screen-on-engine",
   "engine-not-running",
+  "computer-link-not-idle",
   "unexpected-error",
 ] as const;
 export type Outcome = (typeof OUTCOMES)[number];

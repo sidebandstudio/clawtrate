@@ -700,6 +700,19 @@ describe("a bot's chats under it on Home", () => {
     expect(native.scrolls).toEqual([{ index: ottoAt, viewPosition: 0 }]);
   });
 
+  it("#3602: an unfolded bot's chats have their settle circles, the Main none, and a tap settles one", async () => {
+    const made = await phone({ errands: 1 });
+    const drawn = await draw(made);
+    await press(one(drawn, `chats-toggle-${made.otto}`));
+    const errand = made.errands[0]!;
+    const circle = one(drawn, `home-settle-${errand}`);
+    expect(circle.props.accessibilityLabel).toBe("Settle Errand 1");
+    expect(has(drawn, `home-settle-${chatKeys(drawn)[0]}`)).toBe(false);
+    await press(circle);
+    await settle(() => !chatKeys(drawn).includes(errand));
+    expect(made.chat.sent("task.archive")).toEqual([{ taskId: errand, stop: false }]);
+  });
+
   it("F-793: with Reduce Motion on, unfolding asks for no animation", async () => {
     native.reduceMotion = true;
     const made = await phone();

@@ -79,3 +79,38 @@ describe("check-ins on the wire", () => {
     });
   });
 });
+
+it("#3606: only a manager can read the routine made by a successful create command", async () => {
+  const { port } = await serve(testRecord());
+  const person = await owner(port);
+  person.send({ t: "command", id: "create", kind: "checkin.create", payload: CHECK_IN });
+  const { made } = (await person.next()) as Frame & { made: string[] };
+  person.send({
+    t: "command",
+    id: "pause",
+    kind: "checkin.disable",
+    payload: { checkInId: made[0] },
+  });
+  expect(await person.next()).toMatchObject({ ok: true });
+  person.send({ t: "command", id: "bad", kind: "checkin.create", payload: {} });
+  expect(await person.next()).toMatchObject({ ok: false });
+  const ask = (commandId: string) => ({
+    t: "read",
+    id: commandId,
+    kind: "checkin.created",
+    payload: { commandId },
+  });
+  for (const commandId of ["create", "pause", "bad", "missing"]) {
+    person.send(ask(commandId));
+    expect(await person.next()).toMatchObject({
+      t: "answer",
+      ok: true,
+      value: commandId === "create" ? made[0] : null,
+    });
+  }
+  const operator = await connect(port);
+  operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: OPERATOR });
+  expect(await operator.next()).toMatchObject({ t: "welcome" });
+  operator.send(ask("create"));
+  expect(await operator.next()).toMatchObject({ ok: false, reason: "not allowed" });
+});

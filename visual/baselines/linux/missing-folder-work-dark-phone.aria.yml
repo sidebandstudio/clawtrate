@@ -84,17 +84,16 @@
   - status
 - button "Close work panel"
 - dialog "Work":
-  - button "Bot settings"
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions" [selected]
-    - tab "Details"
-  - tabpanel "Instructions":
+  - region "Bot settings":
+    - button "Back to settings"
+    - heading "How it works" [level=3]
     - alert: Otto's folder is missing. Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.
   - status
 - status

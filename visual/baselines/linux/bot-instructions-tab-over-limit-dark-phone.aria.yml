@@ -79,17 +79,16 @@
   - status
 - button "Close work panel"
 - dialog "Work":
-  - button "Bot settings"
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions, unsaved changes" [selected]: Instructions
-    - tab "Details"
-  - tabpanel "Instructions, unsaved changes":
+  - region "Bot settings":
+    - button "Back to settings"
+    - heading "How it works" [level=3]
     - strong: AGENTS.md
     - text: Applies to all tasks
     - button "Preview formatting"
@@ -101,7 +100,5 @@
     - button "Cancel"
     - button "Save" [disabled]
     - button "Clawtrate guidance Read only"
-    - button "Personality SOUL.md"
-    - button "Memory MEMORY.md"
   - status
 - status
