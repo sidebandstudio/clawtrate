@@ -23,6 +23,7 @@ import {
   MAX_BRIEF_LISTED,
   MAX_BRIEF_SECTION_ITEMS,
   MAX_BRIEF_TITLE_CHARS,
+  MAX_TOOL_RESULT_CHARS,
   SCHEMA_VERSION,
   TOOLS_RULES,
   type EngineRecord,
@@ -81,13 +82,11 @@ type Listed = {
   routines_total?: number;
 };
 
-/** A tool's result as the agent reads it, its marks guarded by the tool server, read back. */
-const unguarded = (text: string): string => text.replace(/‹(\/?brief-material>)/gu, "<$1");
-
+// The tool server guards the outer marks too. Match only the delimiters on their own lines,
+// leaving any guarded marks inside the JSON untouched.
 const listedIn = (context: string | undefined): Listed => {
-  const at = context?.indexOf("<brief-material>") ?? -1;
-  if (context === undefined || at < 0) return {};
-  return JSON.parse(context.slice(at + 16, context.indexOf("</brief-material>"))) as Listed;
+  const json = /[<‹]brief-material>\n([\s\S]*?)\n[<‹]\/brief-material>/.exec(context ?? "")?.[1];
+  return json === undefined ? {} : (JSON.parse(json) as Listed);
 };
 
 /**
@@ -307,7 +306,7 @@ async function engine() {
     /** A call of `start_brief`: its text, and the list it hands, as a brief's run is told it. */
     const start = async (ticket?: string) => {
       const result = await callTool("start_brief", {}, ticket);
-      return { ...result, listed: listedIn(unguarded(result.text)) };
+      return { ...result, listed: listedIn(result.text) };
     };
     return { call, start };
   };
@@ -1009,7 +1008,7 @@ describe("publish_brief", () => {
     });
   });
 
-  it("#3365: publishes nothing outside a brief routine's run", async () => {
+  it("#3365: publishes nothing in an ordinary turn without start_brief", async () => {
     const e = await engine();
     const { call } = await e.ordinary();
     expect(await call({ title: "Brief", ...EMPTY })).toEqual({
@@ -1507,7 +1506,8 @@ describe("what a brief's run reads, on the record", () => {
     const ids = e.begin(fired);
     e.ok("checkin.remove", { checkInId: id });
     expect(e.record().readers()["brief.material"]?.(ids)).toEqual({
-      refused: "Only a run of a brief routine, or a turn that called start_brief, publishes a brief.",
+      refused:
+        "Only a run of a brief routine, or a turn that called start_brief, publishes a brief.",
     });
     expect(e.hand(ids)).toBeUndefined();
     expect(e.record().view((state) => state.briefHandoff(ids.turnId))).toBeUndefined();
@@ -2336,7 +2336,8 @@ describe("a brief asked for in an ordinary turn", () => {
   it("#3539: start_brief hands an ordinary turn every kind, from bots open to it only, and publish_brief stores a brief with no routine", async () => {
     const e = await engine();
     const { build, reply, fileId, question, approving, failed, secret } = e.ids;
-    // A routine of Bo's due later today, wherever this computer is.
+    // Leave room for the next half hour even in a zone just short of midnight.
+    if (new Date(e.clock.now()).getHours() === 23) e.clock.jump(3_600_000);
     const standup = e.commit("checkin.create", {
       botId: "bo",
       name: "Standup",
@@ -2435,7 +2436,7 @@ describe("a brief asked for in an ordinary turn", () => {
 
   it("#3539: overnight reads one day back with no earlier brief in the task, then from the last brief published in it, not one in another task", async () => {
     const e = await engine();
-    const first = await e.askFor("ada", undefined, [HOLD, HOLD]);
+    const first = await e.askFor("ada", undefined, [HOLD, HOLD, HOLD]);
     await first.client.start();
     expect((await first.client.call({ title: "First", ...EMPTY })).error).toBe(false);
     expect(e.briefs(first.taskId)[0]?.brief?.read.since).toBe(
@@ -2444,6 +2445,13 @@ describe("a brief asked for in an ordinary turn", () => {
     const done = until(e.record, (event) => ended(event) && event.taskId === first.taskId);
     e.held.shift()!();
     await done;
+    // A hand-off in the same task without a publication leaves the window alone.
+    e.clock.advance(30_000);
+    await e.send(first.taskId, "Start another brief.", (event) => event.kind === "turn.began");
+    expect((await first.client.start()).error).toBe(false);
+    const unpublished = until(e.record, (event) => ended(event) && event.taskId === first.taskId);
+    e.held.shift()!();
+    await unpublished;
     // A brief routine's run publishes later, in its own task: it moves nothing here.
     e.clock.advance(60_000);
     const run = await e.brief([{ kind: "overnight" }]);
@@ -2486,6 +2494,24 @@ describe("a brief asked for in an ordinary turn", () => {
       text: `The task ${swept} was not handed to this run.`,
       error: true,
     });
+  });
+
+  it("#3539: a bot closed after start_brief disappears on a second call and cannot be cited", async () => {
+    const e = await engine();
+    const asked = await e.askFor();
+    const first = await asked.client.start();
+    expect(first.text).toContain(e.ids.reply);
+    expect(e.commit("bot.update", { botId: "bo", closedTo: ["ada"] }).receipt.error).toBeNull();
+    const again = await asked.client.start();
+    expect(again.error).toBe(false);
+    expect(again.listed.overnight).toEqual([]);
+    expect(again.listed.questions).toEqual([]);
+    expect(again.listed.tasks).toEqual([]);
+    expect(await asked.client.call(row({ kind: "message", id: e.ids.reply }))).toEqual({
+      text: `No message ${e.ids.reply} is one this brief may read.`,
+      error: true,
+    });
+    expect(e.briefs(asked.taskId)).toEqual([]);
   });
 
   it("#3539: in a brief routine's own run, start_brief returns the run's own list, and the brief stays its routine's", async () => {
@@ -2601,7 +2627,9 @@ describe("a brief asked for in an ordinary turn", () => {
 
   it("#3539: a first-ever brief with nothing to report and no earlier brief in its task says so, and reads one day back", async () => {
     const e = await engine();
-    expect(e.commit("bot.create", { name: "Dee", job: "", agent: "codex" }).receipt.error).toBeNull();
+    expect(
+      e.commit("bot.create", { name: "Dee", job: "", agent: "codex" }).receipt.error,
+    ).toBeNull();
     await vi.waitFor(() =>
       expect(e.record.view((state) => state.bot("dee")?.status)).toBe("ready"),
     );
@@ -2686,6 +2714,32 @@ describe("a brief asked for in an ordinary turn", () => {
     };
     expect((await asked.client.call(most)).error).toBe(false);
     expect(e.briefs(asked.taskId)[0]?.brief?.sections.today).toHaveLength(MAX_BRIEF_SECTION_ITEMS);
+  });
+
+  it("#3539: start_brief returns complete lists even when long questions would exceed the tool result limit", async () => {
+    const e = await engine();
+    // A full list of tasks needing the person, then a full list of questions.
+    for (let i = 2; i < MAX_BRIEF_LISTED; i++) {
+      await e.task("bo", `Failed job ${i}`, failing("x".repeat(300)), ended);
+    }
+    // Quotation marks in the prompt and options take twice the space in JSON.
+    for (let i = 1; i < MAX_BRIEF_LISTED; i++) {
+      e.commit("turn.request", {
+        turnId: e.ids.question.turnId,
+        requestId: `question-${i}`,
+        status: "open",
+        kind: "question",
+        prompt: '"'.repeat(300),
+        options: Array.from({ length: 6 }, (_, id) => ({ id: String(id), label: '"'.repeat(200) })),
+      });
+    }
+    const asked = await e.askFor();
+    const { text, error, listed } = await asked.client.start();
+    expect(error).toBe(false);
+    expect(text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
+    expect(listed.questions).toHaveLength(MAX_BRIEF_LISTED);
+    expect(listed.tasks).toHaveLength(MAX_BRIEF_LISTED);
+    expect(listed.routines).toEqual([]);
   });
 
   it("#3539: one bot with 21 finished tasks: 20 handed, the 21st refused, and the summary says 20 of 21", async () => {

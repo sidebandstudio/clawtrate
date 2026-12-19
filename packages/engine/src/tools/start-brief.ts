@@ -7,6 +7,7 @@ import {
   type BriefMaterial,
 } from "../briefs/state.ts";
 import { usableTimeZone } from "../situation.ts";
+import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse, runningTurn } from "./tool.ts";
 
 export const startBrief = defineTool({
@@ -16,13 +17,14 @@ export const startBrief = defineTool({
     "a brief may be written from (the bots' work since the last brief in this task, questions " +
     "waiting on the person, tasks that need them and routines due later today) and returns it, " +
     "with the rules a brief follows. Then write the brief from that list and publish it with " +
-    "publish_brief, once. Calling it again in the same turn returns the same list.",
+    "publish_brief, once. Calling it again only returns sources this turn can still read from " +
+    "its first list.",
   input: {},
   run(_input, context) {
     const { botId, taskId, record } = context;
     // Held to the turn this call was made in: a call of a turn that has ended starts nothing.
-    const turnId = context.turnId ?? runningTurn(context);
-    if (runningTurn(context) !== turnId) refuse(TURN_OVER);
+    const turnId = runningTurn(context);
+    if (context.turnId !== undefined && context.turnId !== turnId) refuse(TURN_OVER);
     const ids = { botId, taskId, turnId };
     // A turn keeps the first list it is handed: a brief routine's run its own, already handed.
     if (record.view((state) => state.briefHandoff(turnId)) === undefined) {
@@ -37,6 +39,9 @@ export const startBrief = defineTool({
     // What the record holds now of what was handed: never more; nothing for a routine's run whose
     // routine an edit since made no brief's.
     const handed = handedBrief(record, ids);
-    return handed === undefined ? refuse(NOT_A_BRIEF_RUN) : briefRunText(handed);
+    if (handed === undefined) return refuse(NOT_A_BRIEF_RUN);
+    const text = briefRunText(handed, MAX_TOOL_RESULT_CHARS);
+    if (text.length > MAX_TOOL_RESULT_CHARS) return refuse("The brief's list is too long.");
+    return text;
   },
 });
