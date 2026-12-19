@@ -1333,6 +1333,101 @@ test.describe("#3534: answering a brief's question from its card", () => {
     ]);
   });
 
+  test("#3534: one row with two questions counts once until both are answered", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await open(page, "dark");
+    await twoQuestions(page);
+    await changeBrief(page, "brief-monday", (brief) => {
+      const [first, second] = brief.needsYou;
+      brief.needsYou = [
+        {
+          text: "Otto asks how many copies to keep and for how long.",
+          sources: [...first!.sources, ...second!.sources],
+          answers: [...first!.answers, ...second!.answers],
+        },
+      ];
+    });
+    const row = card(page, 0);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    await answerButton(row).click();
+    await questionCard(row).getByRole("radio", { name: "Two copies" }).click();
+    await run(page, 400);
+    await expect(questionCard(row).first()).toHaveAttribute("data-state", "answered");
+    await expect(countOf(page)).toHaveText("Needs you1");
+    await expect(answerButton(row)).toHaveAttribute("aria-expanded", "true");
+    await expect(questionCard(row).nth(1)).toHaveAttribute("data-state", "pending");
+    await needsYou(page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await still(page, "two-questions-dark-1440");
+    await questionCard(row).getByRole("radio", { name: "7 days" }).press("Escape");
+    await expect(answerButton(row)).toBeFocused();
+    await expect(questionCard(row)).toHaveCount(1);
+    await expect(questionCard(row)).toHaveAttribute("data-state", "answered");
+    await answerButton(row).click();
+    await questionCard(row).getByRole("radio", { name: "7 days" }).click();
+    await run(page, 400);
+    await expect(row.locator('[data-testid="question-card"][data-state="answered"]')).toHaveCount(
+      2,
+    );
+    await expect(countOf(page)).toHaveText("Needs you");
+    await expect(answerButton(row)).toHaveCount(0);
+    expect(await answerWrites(page)).toEqual([
+      expect.objectContaining({
+        type: "answerQuestion",
+        key: ASKING_TASK,
+        questionId: ASKED_CARD,
+        answers: { answer: [{ option: 0 }] },
+      }),
+      expect.objectContaining({
+        type: "answerQuestion",
+        key: ASKING_TASK,
+        questionId: DAYS_CARD,
+        answers: { answer: [{ option: 1 }] },
+      }),
+    ]);
+  });
+
+  test("#3534: a question settled in another task leaves the row's second question answerable", async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await heatNotHeld(page);
+    await changeBrief(page, "brief-monday", (brief) => {
+      const first = brief.needsYou[0]!;
+      const other = { taskId: HEAT_TASK, turnId: "turn-heat", requestId: "pick-day" };
+      first.sources.unshift({ kind: "request", ...other, botId: "clawtrate-main-bot" });
+      first.answers.unshift(other);
+    });
+    const row = card(page, 0);
+    await expect(countOf(page)).toHaveText("Needs you2");
+    await answerButton(row).click();
+    await expect(questionCard(row)).toHaveCount(1);
+    await questionCard(row).getByRole("radio", { name: "One copy" }).click();
+    await run(page, 400);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    await expect(row.getByRole("button", { name: /^Open task Heat pump/ })).toBeVisible();
+    expect(await heatHolds(page)).toBe(0);
+    expect(await answerWrites(page)).toEqual([
+      expect.objectContaining({ type: "answerQuestion", key: ASKING_TASK, questionId: ASKED_CARD }),
+    ]);
+  });
+
+  test("#3534: a repeated reference opens just one question", async ({ page }) => {
+    await open(page, "dark");
+    await changeBrief(page, "brief-monday", (brief) => {
+      const { answers } = brief.needsYou[0]!;
+      answers.push({ ...answers[0]! });
+    });
+    const row = card(page, 0);
+    await answerButton(row).click();
+    await expect(questionCard(row)).toHaveCount(1);
+    await questionCard(row).getByRole("radio", { name: "Two copies" }).click();
+    await run(page, 400);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    expect(await answerWrites(page)).toHaveLength(1);
+  });
+
   test("#3534: answered in its own task while the brief is open, the brief's card follows", async ({
     page,
   }) => {

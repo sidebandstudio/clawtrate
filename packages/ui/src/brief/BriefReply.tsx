@@ -448,25 +448,42 @@ function askedOf(state: ClawtrateState, answer: BriefAnswer): Asked {
   return { state: "card", card, transcript };
 }
 
-/** Whether a row still needs the person: its question waits, or is not read here yet. */
-function stillNeeds(state: ClawtrateState, row: BriefRow): boolean {
-  const answer = row.answers[0];
-  if (!answer) return true;
-  const asked = askedOf(state, answer);
-  if (asked.state === "card") return asked.card.status === "pending";
-  return asked.state === "unread" || asked.state === "loading";
+/** The row has one Answer button and counts once, however many questions it cites.
+ * A repeated reference to the same question must never offer a second write. */
+function resolveRow(state: ClawtrateState, row: BriefRow) {
+  const seen = new Set<string>();
+  const questions = row.answers.flatMap((answer) => {
+    const key = JSON.stringify([answer.taskId, answer.turnId, answer.requestId]);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const asked = askedOf(state, answer);
+    const waiting =
+      asked.state === "unread" ||
+      asked.state === "loading" ||
+      (asked.state === "card" && asked.card.status === "pending");
+    return [{ key, answer, asked, waiting }];
+  });
+  return { row, questions, waiting: questions.some((question) => question.waiting) };
 }
 
 /**
  * The question under its card, as its own task draws it: read through the task's shared hold, and
  * answered with that card's own write to that task. There is no × here: a brief only answers.
  */
-function BriefQuestion({ answer, row, env }: { answer: BriefAnswer; row: BriefRow; env: CardEnv }) {
+function BriefQuestion({
+  answer,
+  asked,
+  row,
+  env,
+}: {
+  answer: BriefAnswer;
+  asked: Asked;
+  row: BriefRow;
+  env: CardEnv;
+}) {
   const state = useClawtrateState();
-  const transcript = state.transcripts[answer.taskId];
-  const error = useHeldTask(answer.taskId, !transcript);
+  const error = useHeldTask(answer.taskId, asked.state === "unread");
   const domId = `brief-q${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
-  const asked = askedOf(state, answer);
   if (error !== null) return <p className="rbrief-quote-note">{error}</p>;
   if (asked.state === "unread" || asked.state === "elsewhere" || asked.state === "loading")
     return <p className="rbrief-quote-note">Loading…</p>;
@@ -505,12 +522,12 @@ function cardTask(row: BriefRow): { botId: string; taskId: string; several: bool
 }
 
 function NeedsYouCard({
-  row,
+  resolved,
   rowKey,
   quotes,
   at,
 }: {
-  row: BriefRow;
+  resolved: ReturnType<typeof resolveRow>;
   rowKey: string;
   quotes: Opened;
   at: number | undefined;
@@ -522,27 +539,23 @@ function NeedsYouCard({
   const [answering, setAnswering] = useState(false);
   const answerButton = useRef<HTMLButtonElement>(null);
   const whyNot = useId();
-  const answer = row.answers[0];
-  const asked = answer ? askedOf(state, answer) : null;
-  // Settled or gone in its record: shown so, with nothing left to press.
-  const settled =
-    asked !== null &&
-    (asked.state === "gone" || (asked.state === "card" && asked.card.status !== "pending"));
-  // Not read here, and its task no longer waits on a question: nothing to answer, so it opens
-  // the task where it was settled, as a card with nothing to answer does.
-  const elsewhere = asked?.state === "elsewhere" ? asked.row : null;
+  const { row, questions, waiting } = resolved;
+  // Once none is waiting, a question settled outside the tasks held here opens its own task.
+  const elsewhere = waiting
+    ? undefined
+    : questions.map(({ asked }) => asked).find((asked) => asked.state === "elsewhere")?.row;
   const readOnly = env !== null && readsOnly(env.connected, env.connection.canAnswer);
   const opens = elsewhere
-    ? { botId: elsewhere.botId, taskId: elsewhere.key, several: false }
-    : answer
-      ? null
-      : cardTask(row);
+    ? { botId: elsewhere.botId, taskId: elsewhere.key, several: cardTask(row)?.several }
+    : questions.length === 0
+      ? cardTask(row)
+      : null;
   // With sources in several tasks, the button names the one it opens, as its chip names it.
   const opensTitle =
     opens?.several === true
       ? sourceLabel(state, { kind: "task", taskId: opens.taskId, botId: opens.botId })
       : undefined;
-  const answers = answer !== undefined && env !== null && !settled && !elsewhere;
+  const answers = waiting && env !== null;
   // Nothing to press: no row of buttons, its sources beside the sentence's first line.
   const bare = !answers && !(opens && openTask);
   return (
@@ -603,21 +616,25 @@ function NeedsYouCard({
           <ChevronIcon className="unfold-chevron" />
         </button>
       </div>
-      {answer && env && ((answering && !readOnly && !elsewhere) || settled) && (
-        <div
-          className="rbrief-question"
-          data-testid="brief-question"
-          onKeyDown={(event) => {
-            // Esc closes a question still waiting and leaves focus on Answer.
-            if (event.key !== "Escape" || settled || event.defaultPrevented) return;
-            event.stopPropagation();
-            answerButton.current?.focus();
-            setAnswering(false);
-          }}
-        >
-          <BriefQuestion answer={answer} row={row} env={env} />
-        </div>
-      )}
+      {env &&
+        questions.map(({ key, answer, asked, waiting: pending }) => {
+          if (asked.state === "elsewhere" || (pending && (!answering || readOnly))) return null;
+          return (
+            <div
+              key={key}
+              className="rbrief-question"
+              data-testid="brief-question"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !waiting || event.defaultPrevented) return;
+                event.stopPropagation();
+                answerButton.current?.focus();
+                setAnswering(false);
+              }}
+            >
+              <BriefQuestion answer={answer} asked={asked} row={row} env={env} />
+            </div>
+          );
+        })}
       {sources && <Sources rowKey={rowKey} row={row} quotes={quotes} />}
     </div>
   );
@@ -700,6 +717,7 @@ export function BriefReply({
   const bot: Bot | undefined =
     env?.bot ??
     botOf(state, state.routines.routines.find((each) => each.id === brief.routineId)?.botId ?? "");
+  const needsYou = brief.needsYou.map((row) => resolveRow(state, row));
   const today = useMemo(() => inTimeOrder(brief.today), [brief.today]);
   const stored = useMemo(() => (words === null ? null : indexBrief(brief, words)), [brief, words]);
   const places = stored?.places;
@@ -745,16 +763,18 @@ export function BriefReply({
       </header>
       <Section
         name="Needs you"
-        count={brief.needsYou.filter((row) => stillNeeds(state, row)).length}
+        count={
+          needsYou.filter(({ questions, waiting }) => questions.length === 0 || waiting).length
+        }
       >
         {brief.needsYou.length === 0 ? (
           <p className="rbrief-empty">Nothing needs you.</p>
         ) : (
           <div className="rbrief-cards">
-            {brief.needsYou.map((row, index) => (
+            {needsYou.map((resolved, index) => (
               <NeedsYouCard
                 key={index}
-                row={row}
+                resolved={resolved}
                 rowKey={`needs-${index}`}
                 quotes={quotes}
                 at={places?.get(`needsYou:${index}`)}
