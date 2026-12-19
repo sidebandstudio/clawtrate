@@ -469,9 +469,8 @@ export type Task = {
    */
   startedBy?: TaskStarter;
   /**
-   * On the engine, a bot started this task, whichever bot: the id of the bot the engine's task row
-   * names, which may since have been deleted. Unlike `startedBy`, kept for a task another bot
-   * started too. Absent when the person started it, on a gateway, and from an engine before.
+   * The id of the bot the engine says started this task, even if it belongs to another bot
+   * or the starter has since been deleted. Absent on a gateway or when the row names no bot.
    */
   startedByBot?: string;
   /**

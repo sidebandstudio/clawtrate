@@ -91,13 +91,18 @@ function choiceOf(task: ShellTask, bot: ShellBot | undefined): Partial<Task> {
   };
 }
 
-/** The bot that started a task, any bot, as its row names it; nothing for a person's or an odd value. */
-function startedByBotOf(task: ShellTask): { startedByBot: string } | Record<string, never> {
-  const starter: unknown = task.startedBy;
-  if (starter === null || typeof starter !== "object" || !Object.hasOwn(starter, "botId"))
+/** Keep the starting bot even when it has since been deleted. */
+function starterOf(task: ShellTask): Pick<Task, "startedByBot" | "startedBy"> {
+  const starter = Object.hasOwn(task, "startedBy") ? task.startedBy : null;
+  if (typeof starter !== "object" || starter === null || !Object.hasOwn(starter, "botId"))
     return {};
-  const botId: unknown = (starter as { botId: unknown }).botId;
-  return typeof botId === "string" && botId !== "" ? { startedByBot: botId } : {};
+  const { botId } = starter;
+  if (typeof botId !== "string" || botId === "") return {};
+  // Only a task its own bot started gets the "started from" line. A message from another bot
+  // already names its sender and the task it came from.
+  return botId === task.botId
+    ? { startedByBot: botId, startedBy: { botId, fromKey: starter.taskId } }
+    : { startedByBot: botId };
 }
 
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
@@ -115,13 +120,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
-    // Only a task its own bot started: one another bot's `message_bot` started is drawn from that
-    // message, and listed as started from the sender's task its Messaged card would read "Sent to".
-    ...(task.startedBy === null || task.startedBy.botId !== task.botId
-      ? {}
-      : { startedBy: { botId: task.startedBy.botId, fromKey: task.startedBy.taskId } }),
-    // Whichever bot started it, read by the row's own fields: only a bot's id says one did.
-    ...startedByBotOf(task),
+    ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
   };

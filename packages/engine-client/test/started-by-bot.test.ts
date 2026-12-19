@@ -48,6 +48,20 @@ describe("#3579: who started a task, whichever bot", () => {
     expect(task).not.toHaveProperty("startedBy");
   });
 
+  it("#3579: a task row without its own starter keeps neither field", () => {
+    const missing = row(null);
+    Reflect.deleteProperty(missing, "startedBy");
+    const inherited = Object.assign(
+      Object.create({ startedBy: from("pip") }),
+      missing,
+    ) as ShellTask;
+    for (const source of [missing, inherited, row(Object.create(from("ada")))]) {
+      const task = taskOf(source, undefined);
+      expect(task).not.toHaveProperty("startedByBot");
+      expect(task).not.toHaveProperty("startedBy");
+    }
+  });
+
   it("#3579: names its own bot, and startedBy stays as it is", () => {
     const task = taskOf(row(from("ada")), undefined);
     expect(task.startedByBot).toBe("ada");
