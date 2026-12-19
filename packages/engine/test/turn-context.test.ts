@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
+import { TURN_MEMORY_MAX_BYTES, TURN_PROFILE_MAX_BYTES } from "../src/bots/index.ts";
 import { botEffectHandlers, createBotResolver } from "../src/bots/work.ts";
 import { startEngine } from "../src/index.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
@@ -112,6 +112,9 @@ describe("previewing a task's next turn", () => {
 
   it("#3561: of the main task when none is named, says what the size limit left out", async () => {
     const { home, agent, peer, botId, taskId } = await setUp();
+    // The profile takes at most its share, whatever is left of the limit.
+    mkdirSync(join(home, "profile"), { recursive: true });
+    writeFileSync(join(home, "profile", "USER.md"), `- ${"p".repeat(TURN_PROFILE_MAX_BYTES)}\n`);
     writeFileSync(
       join(home, "bots", botId, "MEMORY.md"),
       `- ${"a".repeat(TURN_MEMORY_MAX_BYTES)}\n`,
@@ -119,9 +122,12 @@ describe("previewing a task's next turn", () => {
 
     const context = (await read(peer, { botId })) as TurnContext;
     expect(context.taskId).not.toBe(taskId);
+    const profile = context.parts.find((part) => part.scope === "personal");
+    expect(profile).toMatchObject({ cut: true });
+    expect(/p{100,}/.exec(profile!.text)![0].length).toBeLessThan(TURN_PROFILE_MAX_BYTES);
     expect(context.parts.find((part) => part.file === "MEMORY.md")).toMatchObject({ cut: true });
-    expect(context.parts.find((part) => part.kind === "left-out")?.text).toContain(
-      "the rest of MEMORY.md",
+    expect(context.parts.find((part) => part.kind === "left-out")?.text).toBe(
+      "[Left out to fit: the rest of the person's profile; the rest of MEMORY.md.]\n\n",
     );
 
     // An untitled task takes its first message as its title, which no preview can know.
