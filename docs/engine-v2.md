@@ -204,6 +204,8 @@ A host with a local Stop action tracks the controlling device, the working bot o
 
 Only tests connect a Mac session to the menu bar so far. With no visible window, the menu shows who is using the Mac and offers “Stop computer use” between screenshots. It keeps the usual actions and work count. When the window appears or the session ends, the extra lines go away. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
 
+In the staged desktop connection, only one engine can use the Mac at a time. The app accepts a single verified invitation while idle. It discards competing invitations and those left over from before Stop, lock or sleep. A late Stop from a previous connection cannot end a new session.
+
 ### In the desktop app
 
 The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.
