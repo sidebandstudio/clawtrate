@@ -334,6 +334,12 @@ export type SendLimits = {
   files: number;
 };
 
+/**
+ * The other bots a bot takes no new task from, as the engine keeps it: `all`, their ids, or
+ * `{ except }`, every bot but those.
+ */
+export type BotClosedTo = "all" | readonly string[] | { readonly except: readonly string[] };
+
 export type Bot = {
   /** Where its folder should be on the engine's machine, only while the folder is missing. */
   missingFolder?: string;
@@ -359,6 +365,8 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  /** On the engine, the other bots that may not ask it for help; absent when every bot may. */
+  closedTo?: BotClosedTo;
   canUseMac?: boolean;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;

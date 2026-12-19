@@ -45,6 +45,7 @@ import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx"
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
+import { ProfileWhoCanAsk } from "../components/ProfileWhoCanAsk.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
@@ -727,6 +728,14 @@ export function BotProfile({
                 />
               )}
               {engine && <AskFirst key={bot.id} bot={bot} name={name} shown={identityStamp} />}
+              {engine && (
+                <ProfileWhoCanAsk
+                  key={`who-${bot.id}`}
+                  bot={bot}
+                  others={state.bots.filter((each) => each.id !== bot.id)}
+                  shown={identityStamp}
+                />
+              )}
               {runtime.push && <BotNotifications botId={bot.id} push={runtime.push} />}
             </View>
             {at === null ? (

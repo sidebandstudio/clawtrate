@@ -2101,6 +2101,32 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     expect(boTasks()).toHaveLength(3);
   });
 
+  it("lets only the chosen bots message a bot open only to them, never a bot made later", async () => {
+    const e = await engine();
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex" });
+    e.commit("bot.update", { botId: "bo", closedTo: { except: ["cy"] } });
+    e.commit("bot.create", { name: "Dee", job: "", agent: "codex" });
+    await e.worker.drain();
+    const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);
+    expect(shown("bo")).toMatchObject({ closedTo: { except: ["cy"] } });
+    const closed = { text: "You can't message Bo.", error: true };
+    const hi = { bot: "Bo", message: "Hi" };
+
+    const ada = await e.client((await e.working("ada")).token);
+    expect(await ada.call("message_bot", hi)).toEqual(closed);
+    // Dee was made after Bo was closed: it is not let in.
+    const dee = await e.client((await e.working("dee")).token);
+    expect(await dee.call("message_bot", hi)).toEqual(closed);
+    const cy = await e.client((await e.working("cy")).token);
+    expect(await cy.call("message_bot", hi)).toMatchObject({
+      text: expect.stringMatching(/^Started task \S+ of Bo\.$/),
+    });
+    // None chosen: no bot gets through.
+    e.commit("bot.update", { botId: "bo", closedTo: { except: [] } });
+    await vi.waitFor(() => expect(shown("bo")).toMatchObject({ closedTo: { except: [] } }));
+    expect(await cy.call("message_bot", hi)).toEqual(closed);
+  });
+
   it("never refuses a person's task, a routine's run or a bot's own task, and a started task replies", async () => {
     const e = await engine();
     const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);

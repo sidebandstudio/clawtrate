@@ -239,6 +239,7 @@ import {
   HELD_GROWN,
   heldDone,
   engineBotSettings,
+  engineBotClosedTo,
   engineTaskPlace,
   engineTaskSettings,
   engineModel,
@@ -8119,6 +8120,55 @@ describe("the iOS app", () => {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
+    },
+  );
+
+  it(
+    "on the engine: who can ask a bot: on iPhone, a bot's profile offers all your bots, chosen bots or no bots, and the engine keeps the chosen ones",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Burdock", "Chicory"]));
+      const [burdock, chicory] = (await engineBots(url, credential, ["Burdock", "Chicory"])) as [
+        string,
+        string,
+      ];
+      const kept = () => engineBotClosedTo(url, credential, burdock);
+      // The system's menu reads as one button: the row's name, then the choice that is set.
+      const value = (text: string) => ({
+        id: "who-can-ask",
+        text: `Who can ask this bot, ${text}`,
+      });
+      launch({ fresh: true, engine: true });
+      await steps("engine-who-can-ask-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${burdock}` }),
+        ...openBotTasks(burdock),
+        waitFor({ id: `bot-tasks-${burdock}` }, 20_000),
+        tap({ id: "bot-name", text: "Burdock" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo(value("All your bots"), "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      expect(await kept()).toBeUndefined();
+      await shoot("engine-who-can-ask-all");
+      await steps("engine-who-can-ask-chosen", [
+        tap(value("All your bots")),
+        waitFor("Chosen bots"),
+        tap("Chosen bots"),
+        waitFor(value("Chosen bots"), 30_000),
+        scrollTo({ id: `who-can-ask-${chicory}`, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      await until("the engine keeps the bots that may ask now", async () => {
+        const closedTo = await kept();
+        return typeof closedTo === "object" && "except" in closedTo
+          ? closedTo.except.includes(chicory)
+          : false;
+      });
+      await shoot("engine-who-can-ask-chosen");
     },
   );
 

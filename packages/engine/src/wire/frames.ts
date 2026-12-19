@@ -1120,10 +1120,11 @@ export const toolsShadowedText = (bot: string, program: string): string =>
 export const PERMISSIONS = ["full", "ask"] as const;
 export type BotPermissions = (typeof PERMISSIONS)[number];
 /**
- * The other bots a bot takes no new task from: `all`, or their ids. Absent, everyone may message
- * it. A person sets it with `bot.update`; `closedTo: []` opens the bot to everyone again.
+ * The other bots a bot takes no new task from: `all`, their ids, or `{ except }`, every bot but
+ * those, so a bot made later is closed out too. Absent, everyone may message it. A person sets it
+ * with `bot.update`; `closedTo: []` opens the bot to everyone again.
  */
-export type BotClosedTo = "all" | readonly string[];
+export type BotClosedTo = "all" | readonly string[] | { readonly except: readonly string[] };
 /** A bot's `closedTo` names at most this many bots. */
 export const CLOSED_TO_MAX_BOTS = 64;
 

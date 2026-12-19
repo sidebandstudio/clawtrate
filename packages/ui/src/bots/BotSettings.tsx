@@ -20,6 +20,7 @@ import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./s
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
+import { WhoCanAskRow } from "./WhoCanAsk.tsx";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -308,10 +309,33 @@ export function BotSettings({
     />
   );
 
+  const whoCanAsk = connection.engine && (
+    <WhoCanAskRow
+      key={`who-can-ask-${bot.id}`}
+      bot={bot}
+      others={bots.filter((each) => each.id !== bot.id)}
+      admin={admin}
+      save={async (closedTo) => {
+        await bridge.invoke({
+          type: "setBotClosedTo",
+          botId: bot.id,
+          closedTo,
+          stamp: await screenStamp(bridge, shownStamp(connection)),
+        });
+      }}
+    />
+  );
+
   // The engine keeps no account binding to wait for: until the bot's is read, its other rows.
   if (!binding) {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        {whoCanAsk && (
+          <>
+            <h3 className="b-tabgroup">Permissions</h3>
+            {whoCanAsk}
+          </>
+        )}
         <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
@@ -474,7 +498,9 @@ export function BotSettings({
         )}
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
-        {(asksFirst || computerSwitch) && <h3 className="b-tabgroup">Permissions</h3>}
+        {(asksFirst || computerSwitch || connection.engine) && (
+          <h3 className="b-tabgroup">Permissions</h3>
+        )}
         {asksFirst && (
           <BotAskFirst
             name={name}
@@ -507,6 +533,7 @@ export function BotSettings({
             }}
           />
         )}
+        {whoCanAsk}
         <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />

@@ -97,6 +97,11 @@
     - heading "Permissions" [level=3]
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
+    - text: Who can ask this bot Your other bots can ask Otto for help.
+    - combobox "Who can ask this bot":
+      - option "All your bots" [selected]
+      - option "Chosen bots"
+      - option "No bots"
     - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]

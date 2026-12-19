@@ -516,12 +516,20 @@ describe("bots in the record", () => {
     // Another change keeps it.
     await e.command("bot.update", { botId: "notes", model: "m-1" });
     expect(await e.settle("notes")).toMatchObject({ closedTo: ["pens"], model: "m-1" });
-    for (const closedTo of ["some", ["notes"], ["pens", "pens"], ["Pens"]]) {
+    for (const closedTo of [
+      "some",
+      ["notes"],
+      ["pens", "pens"],
+      ["Pens"],
+      { except: ["notes"] },
+      { except: "pens" },
+      { except: ["pens"], also: [] },
+    ]) {
       expect(await e.command("bot.update", { botId: "notes", closedTo })).toEqual(
         expect.objectContaining({
           ok: false,
           reason:
-            'A bot is closed to "all" or to at most 64 other bots, each named once by its id.',
+            'A bot is closed to "all", or to or open only to at most 64 other bots, each named once by its id.',
         }),
       );
     }
@@ -535,12 +543,22 @@ describe("bots in the record", () => {
 
     await e.command("bot.update", { botId: "notes", closedTo: "all" });
     expect(await e.settle("notes")).toMatchObject({ closedTo: "all" });
+    await e.command("bot.update", { botId: "notes", closedTo: { except: ["pens"] } });
+    expect(await e.settle("notes")).toMatchObject({ closedTo: { except: ["pens"] } });
+    expect(kept()).toMatchObject({ closedTo: { except: ["pens"] } });
     await e.command("bot.update", { botId: "notes", closedTo: [] });
     expect(Object.keys((await e.settle("notes")) ?? {})).not.toContain("closedTo");
     expect(Object.keys(kept())).not.toContain("closedTo");
     expect(e.row("notes")).toMatchObject({ closed_to_json: null });
     // Each change was one write of bot.json.
-    expect(e.calls).toEqual(["bot.change", "bot.change", "bot.create", "bot.change", "bot.change"]);
+    expect(e.calls).toEqual([
+      "bot.change",
+      "bot.change",
+      "bot.create",
+      "bot.change",
+      "bot.change",
+      "bot.change",
+    ]);
 
     // A deleted bot's id stays on the list, and a bot made later under its name gets another.
     await e.command("bot.update", { botId: "notes", closedTo: ["pens"] });
@@ -615,6 +633,31 @@ describe("bots in the record", () => {
     expect(shown("pens")).toMatchObject({ status: "ready" });
     expect(shown("notes")).toMatchObject({ closedTo: ["ink"] });
     expect(Object.keys(shown("ink") ?? {})).not.toContain("closedTo");
+  });
+
+  it("keeps a bot open only to chosen bots closed to one made later, and to a folder taken in", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.ready({ ...NOTES, name: "Pens" });
+    await e.command("bot.update", { botId: "notes", closedTo: { except: ["pens"] } });
+    await e.settle("notes");
+    await e.command("bot.remove", { botId: "pens" });
+    await e.settle("pens");
+    await e.command("bot.purge", { botId: "pens" });
+    await e.settle("pens");
+    const shown = (id: string) => e.record.shell().bots.find((each) => each.id === id);
+    // A bot made later under the chosen one's name does not take its place.
+    expect(await e.ready({ ...NOTES, name: "Pens" })).toBe("pens-2");
+    expect(shown("notes")).toMatchObject({ closedTo: { except: ["pens"] } });
+    // A pens folder put back while the engine was stopped is not let in either.
+    await e.command("bot.remove", { botId: "pens-2" });
+    await e.settle("pens-2");
+    await e.command("bot.purge", { botId: "pens-2" });
+    await e.settle("pens-2");
+    createBot(e.root, { name: "Pens", job: "", agent: "codex" });
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(shown("pens")).toMatchObject({ status: "ready" });
+    expect(shown("notes")).toMatchObject({ closedTo: { except: [] } });
   });
 
   it("holds a bot's settings in the record: the person's command sets them, a file never does", async () => {

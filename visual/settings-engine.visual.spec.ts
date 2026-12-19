@@ -6,6 +6,7 @@ import { pairedMac } from "./paired-mac.ts";
 import { test, type Page } from "@playwright/test";
 import {
   NO_FAST_MODE,
+  type Bot,
   type ClawtrateState,
   type GatewayAccount,
 } from "../packages/core/src/index.ts";
@@ -148,6 +149,47 @@ async function asksFirst(page: Page, permissions: "full" | "ask") {
       record(command.permissions!);
     };
   }, permissions);
+}
+
+/**
+ * Otto's record says who can ask it; a `setBotClosedTo` the fixture takes is the record's from then
+ * on. The ids of Otto's other bots, in the order the bots are listed.
+ */
+async function whoCanAskOtto(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    type Command = { type: string; closedTo?: unknown };
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: {
+          invoke(command: Command): Promise<unknown>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      }
+    ).clawtrateFixture;
+    const shown = window as unknown as { asked: Command[] };
+    shown.asked = [];
+    let others: string[] = [];
+    fixture.setState((state) => {
+      others = state.bots.filter((each) => each.id !== "otto").map((each) => each.id);
+      return state;
+    });
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      if (command.type !== "setBotClosedTo") return invoke(command);
+      shown.asked.push(command);
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((each) => {
+          if (each.id !== "otto") return each;
+          const { closedTo: _was, ...open } = each;
+          return command.closedTo === null
+            ? open
+            : { ...open, closedTo: command.closedTo as NonNullable<Bot["closedTo"]> };
+        }),
+      }));
+    };
+    return others;
+  });
 }
 
 const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", ...path);
@@ -664,6 +706,57 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect.poll(() => changes(page)).toEqual([off]);
         });
       });
+
+    test.describe(`Who can ask this bot on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("all your bots, chosen bots or no bots, each written to the bot's record", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        const others = await whoCanAskOtto(page);
+        const tab = page.getByTestId("bot-settings");
+        const choice = tab.getByRole("combobox", { name: "Who can ask this bot" });
+        const line = tab.getByTestId("who-can-ask-line");
+        const switches = tab.getByTestId("who-can-ask-bot").getByRole("switch");
+        const asked = () =>
+          page.evaluate(() =>
+            (window as unknown as { asked: { closedTo: unknown }[] }).asked.map(
+              (command) => command.closedTo,
+            ),
+          );
+        await expect(choice).toHaveValue("all");
+        await expect(line).toHaveText("Your other bots can ask Otto for help.");
+        await expect(switches).toHaveCount(0);
+        await tab.getByTestId("who-can-ask").scrollIntoViewIfNeeded();
+        await picture(page, `who-can-ask-all-engine-${theme}-${size.name}.png`);
+
+        // Chosen: the bots that may ask now stay chosen; a switch takes one off.
+        await choice.selectOption("chosen");
+        await expect(choice).toHaveValue("chosen");
+        await expect(line).toHaveText("Only the bots you pick can ask Otto for help.");
+        await expect(switches).toHaveCount(others.length);
+        await expect(switches.first()).toBeChecked();
+        await switches.first().click();
+        await expect(switches.first()).not.toBeChecked();
+        await expect(switches.nth(1)).toBeChecked();
+        await tab.getByTestId("who-can-ask").scrollIntoViewIfNeeded();
+        await picture(page, `who-can-ask-chosen-engine-${theme}-${size.name}.png`);
+
+        await choice.selectOption("none");
+        await expect(line).toHaveText("No other bot can ask Otto for help.");
+        await expect(switches).toHaveCount(0);
+        await choice.selectOption("all");
+        await expect(choice).toHaveValue("all");
+        expect(await asked()).toEqual([
+          { except: others },
+          { except: others.slice(1) },
+          "all",
+          null,
+        ]);
+      });
+    });
 
     test.describe(`Ask before changes on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));

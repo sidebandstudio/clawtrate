@@ -237,8 +237,11 @@ const cut = (value: unknown): string => cutAtWord(oneLine(String(value ?? "")), 
 
 /** The bots a brief of `botId` may read: not removed, and not closed to it. */
 const OPEN_BOT = `bots.status <> 'removed' AND (bots.closed_to_json IS NULL OR (
-    bots.closed_to_json <> '"all"' AND NOT EXISTS (
-      SELECT 1 FROM json_each(bots.closed_to_json) WHERE value = :brief)))`;
+    bots.closed_to_json <> '"all"' AND CASE json_type(bots.closed_to_json)
+      WHEN 'array' THEN NOT EXISTS (
+        SELECT 1 FROM json_each(bots.closed_to_json) WHERE value = :brief)
+      ELSE EXISTS (
+        SELECT 1 FROM json_each(bots.closed_to_json, '$.except') WHERE value = :brief) END))`;
 
 /**
  * Whether the turn `alias` names is a brief routine's run: one handed a brief, or one whose

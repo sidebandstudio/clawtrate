@@ -25,6 +25,7 @@ import {
   AGENTS,
   botJson,
   checkClosedTo,
+  closedToIds,
   checkFast,
   checkLabel,
   checkName,
@@ -324,11 +325,11 @@ const botIdOf = (command: Command): string => {
 
 /**
  * Whether a new bot may not take `id`: a bot has it, or a bot's `closedTo` names it (its bot was
- * deleted), so a bot made later is on no one's list.
+ * deleted), so a bot made later is on no one's list, closed out or let in.
  */
 const idTaken = (state: StateView, id: string): boolean =>
   state.bot(id) !== undefined ||
-  state.bots().some(({ closedTo }) => Array.isArray(closedTo) && closedTo.includes(id));
+  state.bots().some(({ closedTo }) => closedToIds(closedTo).includes(id));
 
 /**
  * Whether two bots' names are one name: another case of the same letters is the same, as
@@ -1018,11 +1019,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     // An adopted folder's id is a new bot's: no list that still named it keeps it.
     const adopted = new Set(unknown.keys());
     for (const { id, agent, closedTo } of state.bots()) {
-      if (!Array.isArray(closedTo) || !closedTo.some((each) => adopted.has(each))) continue;
+      const ids = closedToIds(closedTo);
+      if (!ids.some((each) => adopted.has(each))) continue;
       // A newer build's bot on an agent this one doesn't offer keeps its row as it is.
       if (!isOffered(agent)) continue;
-      const kept = closedTo.filter((each) => !adopted.has(each));
-      const payload = { botId: id, closedTo: kept.length === 0 ? null : kept };
+      const kept = ids.filter((each) => !adopted.has(each));
+      // Taken off a list of those let in, it stays closed to the rest.
+      const payload = {
+        botId: id,
+        closedTo: Array.isArray(closedTo) ? (kept.length === 0 ? null : kept) : { except: kept },
+      };
       events.push({ kind: "bot.closed", payload });
     }
     return { events, effects };

@@ -153,7 +153,7 @@ async function pip(options: { skills?: boolean } = {}) {
   /** The engine reads the phone asked for, of `kind`. */
   const reads = (kind: string) =>
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
-  return { client, engine: engineOf, botId, stamp, sent, reads };
+  return { client, session, engine: engineOf, botId, stamp, sent, reads };
 }
 
 /**
@@ -212,7 +212,8 @@ const ids = (view: ReactTestRenderer) =>
     .map((node) => node.props.testID as string);
 const tree = (view: ReactTestRenderer) =>
   JSON.stringify(view.toJSON(), (key, value: unknown) =>
-    key === "refreshControl" ? undefined : value,
+    // A system menu's label is an element of its own, which holds its renderer.
+    key === "refreshControl" || (key === "label" && typeof value === "object") ? undefined : value,
   );
 /** Polls `check` within act until it passes, or fails after a few seconds. */
 async function waitFor(check: () => boolean) {
@@ -240,6 +241,66 @@ describe("a bot's profile on the engine", () => {
       }));
     });
     expect(toggle().props.disabled).toBe(true);
+  });
+
+  it("Who can ask this bot: all your bots, the chosen ones, or none, each written to the bot's record", async () => {
+    const chosen = await pip();
+    const { client, session, botId, stamp } = chosen;
+    const made = async (name: string) => {
+      const bot = { name, avatar: null, account: null, provider: "codex", model: "garden-small" };
+      const done = await session.apply({
+        type: "createBot",
+        ...bot,
+        effort: null,
+        job: JOB,
+        stamp,
+      });
+      await until(chosen.engine, (state) => state.bots.some((each) => each.id === done.botId));
+      return done.botId;
+    };
+    const wren = await made("Wren");
+    const moss = await made("Moss");
+    const view = await profile(chosen);
+    const record = () => client.state.bots.find((each) => each.id === botId)?.closedTo;
+    const value = () => view.root.findByProps({ testID: "who-can-ask-value" }).props.children;
+    const toggle = (id: string) => view.root.findAllByProps({ testID: `who-can-ask-${id}` })[0];
+    const pick = async (who: string) => {
+      const picker = view.root.find(
+        (n) => (n.type as unknown) === "Picker" && n.props.label === "Who can ask this bot",
+      );
+      await act(async () => picker.props.onSelectionChange(who));
+    };
+    expect(value()).toBe("All your bots");
+    expect(tree(view)).toContain("Your other bots can ask Pip for help.");
+    expect(toggle(wren)).toBeUndefined();
+
+    // Chosen: the bots that may ask now stay chosen, and only those may.
+    await pick("chosen");
+    const sorted = () => {
+      const now = record();
+      return now !== undefined && typeof now === "object" && "except" in now
+        ? [...now.except].sort()
+        : now;
+    };
+    await waitFor(() => JSON.stringify(sorted()) === JSON.stringify([moss, wren]));
+    expect(value()).toBe("Chosen bots");
+    expect(toggle(moss)!.props.value).toBe(true);
+    await act(async () => toggle(moss)!.props.onValueChange(false));
+    await waitFor(() => JSON.stringify(record()) === JSON.stringify({ except: [wren] }));
+    expect(toggle(moss)!.props.value).toBe(false);
+    // A bot made later is not chosen until it is picked.
+    const fern = await made("Fern");
+    await waitFor(() => toggle(fern) !== undefined);
+    expect(toggle(fern)!.props.value).toBe(false);
+    expect(record()).toEqual({ except: [wren] });
+
+    await pick("none");
+    await waitFor(() => record() === "all");
+    expect(value()).toBe("No bots");
+    expect(toggle(wren)).toBeUndefined();
+    await pick("all");
+    await waitFor(() => record() === undefined);
+    expect(value()).toBe("All your bots");
   });
 
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
