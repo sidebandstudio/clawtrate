@@ -250,6 +250,12 @@
   color: var(--text-faint);
 }
 
+.rbrief .rbrief-source-face {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
 .rbrief-source-icon {
   width: 13px;
   height: 13px;

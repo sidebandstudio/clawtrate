@@ -31,7 +31,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext } from "../cards/context.tsx";
 import { clockTime, longDay, rowTime } from "../format.ts";
-import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, ReplyIcon } from "../icons.tsx";
+import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { itemText } from "../message-words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
@@ -119,7 +119,17 @@ function sourceLabel(state: ClawtrateState, source: BriefSource): string {
 }
 
 function SourceIcon({ source }: { source: BriefSource }) {
+  const state = useClawtrateState();
   switch (source.kind) {
+    case "task": {
+      // A whole task leads as a task's link does in a message: its bot's Clawling, else a link.
+      const bot = botOf(state, source.botId);
+      return bot ? (
+        <Avatar bot={bot} className="rbrief-source-face" />
+      ) : (
+        <LinkIcon className="rbrief-source-icon" />
+      );
+    }
     case "routine":
       return <ClockIcon className="rbrief-source-icon" />;
     case "file":
