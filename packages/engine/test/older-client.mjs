@@ -25,6 +25,8 @@
 //   retime <json>  the app's edit of a routine's time, as its editor saves it: `{ id, expr }`, the
 //                routine read whole, its cron schedule given `expr`, and every other field as read;
 //                answered with the save's outcome and the routine as the app read it first
+//   pause <id>   the app's switch turning a routine off, as its list sends it; answered with the
+//                outcome and the routine as the app read it first
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -225,6 +227,17 @@ for await (const line of createInterface({ input: process.stdin })) {
         expected: original,
       });
       out({ retimed: saved, read: routine, thrown });
+    } else if (what === "pause") {
+      const { gatewayStamp } = await import("@clawtrate/core");
+      const routine = await session.apply({ type: "readRoutine", id: arg });
+      const paused = await session.apply({
+        type: "setRoutineEnabled",
+        id: arg,
+        enabled: false,
+        listedOn: client.state.routines.listedOn,
+        stamp: gatewayStamp(client.state.connection),
+      });
+      out({ paused, read: routine, thrown });
     } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });
