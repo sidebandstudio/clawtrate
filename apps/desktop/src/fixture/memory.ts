@@ -1,4 +1,4 @@
-import type { BridgeCommand, MemoryDocument } from "@clawtrate/core";
+import type { BridgeCommand, MemoryDocument, MemoryEntry } from "@clawtrate/core";
 import { USER_TEMPLATES } from "@clawtrate/engine/memory-items";
 
 const hash = (revision: number) => `${revision}c7e9a4b`.repeat(8).slice(0, 64);
@@ -52,6 +52,117 @@ export function memoryCommands(now: number) {
         hash: hash(revision++),
         modifiedAt: now,
         content: command.content,
+      });
+  };
+}
+
+type Kept = MemoryEntry & {
+  /** Null for the profile, which every bot that uses it shares. */ botId: string | null;
+};
+
+/**
+ * The engine's memory items: the person's profile, Otto's own memory and the notes of two of its
+ * conversations, each with who saved it. Pip saved one to the profile in its own conversation.
+ */
+export function memoryItemCommands(now: number) {
+  const ago = (minutes: number) => now - minutes * 60_000;
+  let ids = 0;
+  const kept = (fields: Omit<Kept, "id">): Kept => ({ id: `memory-${++ids}`, ...fields });
+  const items: Kept[] = [
+    kept({
+      botId: null,
+      scope: "personal",
+      file: "USER.md",
+      text: "Accepted a summer internship in Lisbon, starting in June.",
+      source: { by: "bot", botId: "pip", taskId: "agent:pip:week", turnId: null },
+      updatedAt: ago(150),
+    }),
+    kept({
+      botId: null,
+      scope: "personal",
+      file: "USER.md",
+      text: "Prefers short answers with the steps numbered.",
+      source: { by: "person" },
+      updatedAt: ago(3 * 24 * 60),
+    }),
+    kept({
+      botId: "otto",
+      scope: "bot",
+      file: "MEMORY.md",
+      text: "Run the checks before opening a pull request.",
+      source: { by: "earlier" },
+      updatedAt: ago(12 * 24 * 60),
+    }),
+    kept({
+      botId: "otto",
+      scope: "bot",
+      file: "MEMORY.md",
+      text: "Keep the media box disk under 80% full.",
+      source: { by: "bot", botId: "otto", taskId: "agent:otto:disk-space", turnId: null },
+      updatedAt: ago(4),
+    }),
+    kept({
+      botId: "otto",
+      scope: "task",
+      taskId: "agent:otto:disk-space",
+      file: "memory/tasks/disk-space.md",
+      text: "Old episodes moved to the archive drive.",
+      source: { by: "bot", botId: "otto", taskId: "agent:otto:disk-space", turnId: null },
+      updatedAt: ago(5),
+    }),
+    kept({
+      botId: "otto",
+      scope: "task",
+      taskId: "agent:otto:backup-check",
+      file: "memory/tasks/backup-check.md",
+      text: "The nightly backup finishes around 3:25 AM.",
+      source: { by: "bot", botId: "otto", taskId: "agent:otto:backup-check", turnId: null },
+      updatedAt: ago(186),
+    }),
+  ];
+  const shown = ({ botId: _bot, ...item }: Kept): MemoryEntry => item;
+  const mine = (botId: string) => (item: Kept) => item.botId === null || item.botId === botId;
+  return async (
+    command: Extract<
+      BridgeCommand,
+      { type: "listMemoryItems" | "changeMemoryItem" | "addMemoryItem" }
+    >,
+  ) => {
+    const { botId } = command;
+    if (command.type === "listMemoryItems")
+      return { items: items.filter(mine(botId)).map(shown), unread: [] };
+    if (command.type === "addMemoryItem") {
+      const { scope, taskId, text } = command;
+      const at = scope === "personal" ? null : botId;
+      if (items.some((item) => item.botId === at && item.scope === scope && item.text === text))
+        return;
+      items.push(
+        kept({
+          botId: at,
+          scope,
+          ...(taskId === undefined ? {} : { taskId }),
+          file:
+            scope === "personal"
+              ? "USER.md"
+              : scope === "bot"
+                ? "MEMORY.md"
+                : `memory/tasks/${taskId}.md`,
+          text,
+          source: { by: "person" },
+          updatedAt: now,
+        }),
+      );
+      return;
+    }
+    const at = items.findIndex((item) => item.id === command.id && mine(botId)(item));
+    if (at < 0) throw new Error("That memory changed since it was listed.");
+    if (command.text === null) items.splice(at, 1);
+    else
+      items[at] = kept({
+        ...items[at]!,
+        text: command.text,
+        source: { by: "person" },
+        updatedAt: now,
       });
   };
 }

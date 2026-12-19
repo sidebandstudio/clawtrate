@@ -141,7 +141,7 @@ import {
 import { callCommands } from "./calls.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
-import { memoryCommands } from "./memory.ts";
+import { memoryCommands, memoryItemCommands } from "./memory.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -1402,6 +1402,7 @@ export function createFixtureBridge(
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
+  const memoryItems = memoryItemCommands(now);
   const routineCommand = routineCommands(now, routineParams);
   const briefCommand = briefCommands();
   let latestAccessRequest = 0;
@@ -1560,6 +1561,16 @@ export function createFixtureBridge(
       if (command.type === "writeMemory" && !state.connection.canAdmin)
         throw new Error("Changing memory requires admin access.");
       return memory(command);
+    }
+    if (
+      command.type === "listMemoryItems" ||
+      command.type === "changeMemoryItem" ||
+      command.type === "addMemoryItem"
+    ) {
+      sent.push(command);
+      if (command.type !== "listMemoryItems" && !state.connection.canAdmin)
+        throw new Error("Changing memory requires admin access.");
+      return memoryItems(command);
     }
     const routine = routineCommand(command, () => state, set);
     if (routine) {

@@ -18,6 +18,7 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryEntry,
+  type MemoryUnread,
   type MemoryFile,
 } from "@clawtrate/core";
 import {
@@ -270,15 +271,26 @@ export const BOT_COMMANDS = {
     return { files: memory, notesError: null, truncated: false };
   },
   async listMemoryItems(command, { client }) {
-    const { items } = (await client.read("bot.memory", { botId: command.botId })) as {
+    const { items, unread = [] } = (await client.read("bot.memory", { botId: command.botId })) as {
       items: MemoryEntry[];
+      unread?: MemoryUnread[];
     };
-    return items;
+    return { items, unread };
   },
   async changeMemoryItem(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, id, text } = command;
     await client.call("bot.memory.item", { botId, id, text });
+  },
+  async addMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, scope, taskId, text } = command;
+    await client.call("bot.memory.add", {
+      botId,
+      scope,
+      text,
+      ...(taskId === undefined ? {} : { taskId }),
+    });
   },
   async readMemory(command, { client }) {
     const { text, hash } = await readFile(client, command.botId, command.path);

@@ -157,6 +157,8 @@ export {
   type MemoryList,
   type MemoryScope,
   type MemorySource,
+  type MemoryItems,
+  type MemoryUnread,
 } from "./memory.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";

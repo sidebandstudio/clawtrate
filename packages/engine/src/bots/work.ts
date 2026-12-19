@@ -52,7 +52,7 @@ import {
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
-import { changeItem, listMemory, seeMemory, writtenByPerson } from "../memory/index.ts";
+import { addItem, changeItem, listMemory, seeMemory, writtenByPerson } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
 
@@ -502,7 +502,7 @@ export function botReaders(options: {
         return refusalOf(error);
       }
     },
-    "bot.memory": aboutReadyBot(record, (botId) => ({ items: listMemory(options, botId) })),
+    "bot.memory": aboutReadyBot(record, (botId) => listMemory(options, botId)),
     "bot.commands": commands,
     // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
     "bot.skill": aboutReadyBot(record, (botId, payload) => {
@@ -586,7 +586,7 @@ export function botReaders(options: {
 /**
  * The calls on a ready bot's own files. `bot.file.write` is held to the hash the caller read:
  * when the file changed since, it is refused with `stale` and nothing is written. Its memory
- * items, and those `bot.memory.item` changes, are the person's.
+ * items, and those `bot.memory.item` changes and `bot.memory.add` items, are the person's.
  */
 export function botCallers(options: {
   record: EngineRecord;
@@ -624,6 +624,22 @@ export function botCallers(options: {
       }
       changeItem(options, botId, payloadText(payload, "id"), text, Date.now());
       // As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it.
+      const id = `bot-file-written:${randomUUID()}`;
+      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return {};
+    }),
+    "bot.memory.add": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const { scope, taskId } = payload;
+      if (scope !== "personal" && scope !== "bot" && scope !== "task") {
+        throw new BotError("invalid", "the scope is personal, bot or task");
+      }
+      if (taskId !== undefined && typeof taskId !== "string") {
+        throw new BotError("invalid", "the task is the id of one of the bot's tasks");
+      }
+      addItem(options, botId, scope, payloadText(payload, "text"), taskId, Date.now());
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};

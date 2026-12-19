@@ -130,6 +130,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
+  // One memory item added, saved as the person's.
+  "bot.memory.add": "manage",
   // A skill a bot made or changed in a turn, archived, or put back as it was.
   "bot.skill.undo": "manage",
   "task.name.again": "operate",

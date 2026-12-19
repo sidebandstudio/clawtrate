@@ -1270,6 +1270,16 @@ export interface MemoryEntry {
   updatedAt: number;
 }
 
+/** A memory file `bot.memory` could not read, beside the items of those it could. */
+export interface MemoryUnread {
+  scope: MemoryScope;
+  /** The task whose notes it holds, for scope `task`. */
+  taskId?: string;
+  file: string;
+  /** Why, as a sentence: "The file is too large." */
+  reason: string;
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
