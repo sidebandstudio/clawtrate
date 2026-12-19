@@ -1,13 +1,20 @@
 // What a bot is told of where it is, whatever agent runs it: the text its session opens with, after
 // the bot's own files, and a short note ahead of each turn's message with the date and time and
 // whatever changed since the session was last told.
+import { join } from "node:path";
 import { isClosedTo } from "./bots/bot.ts";
 import { BOT_ENGINE_FILES, BOT_OWN_FILES, BOT_OWN_FOLDERS, readBotFile } from "./bots/index.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
 import type { Message, Task, UntoldUnlink } from "./types.ts";
-import { guardMarks, mark, OWN_SETTINGS_RULE, type PermissionMode } from "@clawtrate/agents";
+import {
+  guardMarks,
+  mark,
+  OWN_SETTINGS_RULE,
+  ruleRefusal,
+  type PermissionMode,
+} from "@clawtrate/agents";
 
 /** The computer the engine runs on. */
 export interface Computer {
@@ -74,7 +81,7 @@ export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4300;
+export const SITUATION_MAX_BYTES = 4400;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -117,7 +124,7 @@ const value = (text: string): string => cutBytes(data(text), VALUE_MAX_BYTES);
 const firstLine = (text: string): string =>
   text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
 
-/** The other bots, one a line, or the one line that says there are none. */
+/** The other bots it may ask, one a line, or the one line that says there are none. */
 function othersText(others: readonly OtherBot[]): string {
   if (others.length === 0) return "There are no other bots here.";
   const lines = others.slice(0, OTHERS_SHOWN).map(({ name, job }) => {
@@ -126,7 +133,10 @@ function othersText(others: readonly OtherBot[]): string {
   });
   const more = others.length - OTHERS_SHOWN;
   if (more > 0) lines.push(`- and ${more} more.`);
-  return `The other bots here:\n${lines.join("\n")}`;
+  return (
+    "Other bots you can ask. For a question in one's job, ask that bot with message_bot and " +
+    `wait for its answer:\n${lines.join("\n")}`
+  );
 }
 
 /** Whether this task is the bot's main conversation, as one line; `now` once it has changed. */
@@ -352,6 +362,12 @@ export function createSituation(options: {
         startedBy: startedBy(task, messages),
         rules: bot.rules ?? "",
         ...(bot.permissions === undefined ? {} : { permissions: bot.permissions }),
+        // Held to its rules as its program holds a write of a new skill.
+        writesSkills:
+          bot.botRules === undefined ||
+          ruleRefusal(bot.botRules, bot.folder, "Write", {
+            file_path: join(bot.folder, "skills", "new", "SKILL.md"),
+          }) === undefined,
         ...(messages.some((message) => message.line?.kind === "fresh-start")
           ? { imported: { taskId: task.id } }
           : {}),

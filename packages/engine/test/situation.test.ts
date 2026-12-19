@@ -106,7 +106,7 @@ describe("the text a bot's session starts with", () => {
     expect(text).not.toContain("This computer");
     expect(text).toContain('started by the check-in "Daily"');
     expect(lines(text)).toContain("There are no other bots here.");
-    expect(text).not.toContain("The other bots here");
+    expect(text).not.toContain("Other bots you can ask");
     expect(text.endsWith(ENGINE_RULES)).toBe(true);
   });
 
@@ -302,7 +302,7 @@ describe("the note at each turn", () => {
       "Your name is Ada.",
       'This task is "Plan".',
       "This is your main conversation.",
-      "The other bots here:",
+      "Other bots you can ask. For a question in one's job, ask that bot with message_bot and wait for its answer:",
       "- Bo: Keeps the calendar.",
     ]);
     const changed = buildTurnNote({

@@ -4,12 +4,14 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** No skill a bot learned in a turn was kept before migration 61. */
+/** No skill a bot learned in a turn was kept before migration 62. */
 export const BEFORE_SKILL_CHANGES = "DROP TABLE skill_changes;";
-/** Bots had no profile switch, nor memory items a source, before the memory's migration (60). */
-export const BEFORE_MEMORY_SOURCES = `${BEFORE_SKILL_CHANGES} ALTER TABLE bots DROP COLUMN uses_profile; DROP TABLE memory_items; DROP TABLE memory_files;`;
 /** A record from the release before the last migration: undoes that migration alone. */
 export const BEFORE_LAST_MIGRATION = BEFORE_SKILL_CHANGES;
+/** Bots had no rules before migration 61. */
+export const BEFORE_BOT_RULES = `${BEFORE_SKILL_CHANGES} ALTER TABLE bots DROP COLUMN rules_json;`;
+/** Bots had no profile switch, nor memory items a source, before the memory's migration (60). */
+export const BEFORE_MEMORY_SOURCES = `${BEFORE_BOT_RULES} ALTER TABLE bots DROP COLUMN uses_profile; DROP TABLE memory_items; DROP TABLE memory_files;`;
 /** Messages kept no brief, nor runs what they were handed, before the brief's migration (59). */
 export const BEFORE_PUBLISHED_BRIEFS = `${BEFORE_MEMORY_SOURCES} ALTER TABLE messages DROP COLUMN brief_json; DROP TABLE brief_handoffs;`;
 /** What a person heard of a reply spoken on a call wasn't kept before migration 58. */

@@ -1064,6 +1064,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 61,
+    // A bot's rules as a person set them with `bot.update`, as JSON; null when it has none. Kept
+    // here alone, never in its `bot.json`, which its agent can write.
+    sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
+  },
+  {
+    version: 62,
     // Each skill a bot made or changed in a turn (`bots/learned.ts`), with the hash its file had
     // then and, for a changed one, its earlier text, which Undo puts back.
     sql: `

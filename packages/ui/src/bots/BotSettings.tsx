@@ -4,6 +4,7 @@
 
 import {
   accountWord,
+  listedBots,
   type AccountsState,
   type Bot,
   type ConnectionState,
@@ -20,6 +21,7 @@ import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./s
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
+import { BotMessagesRow } from "./BotMessages.tsx";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -90,7 +92,8 @@ export function BotSettings({
   onPersonality?: (() => void) | null;
 }) {
   const bridge = useBridge();
-  const { engineAgents } = useClawtrateState();
+  const state = useClawtrateState();
+  const { engineAgents } = state;
   const [view, setView] = useState<View>("main");
   const [pick, setPick] = useState<string | null>(null);
   const [pickModel, setPickModel] = useState<string | null>(null);
@@ -308,6 +311,25 @@ export function BotSettings({
     />
   );
 
+  // The foot of the tab, above Manage: who may message this bot.
+  const botMessages = connection.engine && (
+    <BotMessagesRow
+      key={`bot-messages-${bot.id}`}
+      bot={bot}
+      // The bots the sidebar lists (F-562), by the same rule.
+      others={listedBots(state).filter((each) => each.id !== bot.id)}
+      admin={admin}
+      save={async (closedTo) => {
+        await bridge.invoke({
+          type: "setBotClosedTo",
+          botId: bot.id,
+          closedTo,
+          stamp: await screenStamp(bridge, shownStamp(connection)),
+        });
+      }}
+    />
+  );
+
   // The engine keeps no account binding to wait for: until the bot's is read, its other rows.
   if (!binding) {
     return (
@@ -318,6 +340,7 @@ export function BotSettings({
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
+        {botMessages}
         {manage}
       </div>
     );
@@ -513,6 +536,7 @@ export function BotSettings({
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
         {extraGroups}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
+        {botMessages}
         {manage}
       </div>
     );
