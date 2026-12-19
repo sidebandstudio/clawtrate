@@ -1222,6 +1222,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       "read_task",
       "schedule_check_in",
       "make_bot",
+      "start_brief",
       "publish_brief",
       "remember",
       "forget",

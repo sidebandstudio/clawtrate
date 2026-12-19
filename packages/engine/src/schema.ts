@@ -1069,7 +1069,36 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
   },
   {
+    version: 62,
+    // A call of the engine's own tool that found what it was to make already there (`remember`).
+    sql: `ALTER TABLE items ADD COLUMN engine_existed INTEGER;`,
+  },
+  {
     version: 63,
+    // A turn the bot handed a brief itself (`start_brief`), with no routine behind it: its
+    // hand-off's `check_in_id` is null, and `time_zone` is the zone its day is told in, which a
+    // routine's run takes from its routine (null there). Every hand-off before is a routine's.
+    sql: `
+      CREATE TABLE brief_handoffs_next (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        check_in_id TEXT,
+        time_zone TEXT,
+        sources_json TEXT NOT NULL,
+        read_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO brief_handoffs_next
+        (turn_id, task_id, check_in_id, sources_json, read_json, created_at)
+        SELECT turn_id, task_id, check_in_id, sources_json, read_json, created_at
+        FROM brief_handoffs;
+      DROP TABLE brief_handoffs;
+      ALTER TABLE brief_handoffs_next RENAME TO brief_handoffs;
+      CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
+    `,
+  },
+  {
+    version: 64,
     // Each skill a bot made or changed in a turn (`bots/learned.ts`), with the hash its file had
     // then and, for a changed one, its earlier text, which Undo puts back.
     sql: `

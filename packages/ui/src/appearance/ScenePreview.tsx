@@ -1,8 +1,19 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Mode } from "./colour.ts";
-import { seeded } from "./designer/light.ts";
+import type { ThemeColours } from "./designer/host.ts";
+import {
+  drawLight,
+  seeded,
+  sizeCanvas,
+  STILL_MOMENT,
+  STILL_SEED,
+  themeLight,
+  type LightColours,
+} from "./designer/light.ts";
 import { drawArt } from "./draw-art.ts";
 import { drawLandscape, landscape } from "./landscape.ts";
+import { ownPicture } from "./scene.ts";
+import { coloursOf } from "./store.ts";
 import type { Theme } from "./themes.ts";
 import { previewPhoto } from "./wallpaper.ts";
 
@@ -32,10 +43,51 @@ export const Postcard = memo(function Postcard({ theme, mode }: Preview) {
       aria-hidden="true"
       style={{ backgroundColor: theme[mode].canvas }}
     >
-      {near && <ScenePreview theme={theme} mode={mode} small />}
+      {near &&
+        // A theme with no picture of its own shows its own colours, never a picture guessed for it.
+        (ownPicture(theme) ? (
+          <ScenePreview theme={theme} mode={mode} small />
+        ) : (
+          <OwnColours six={coloursOf(theme[mode])} />
+        ))}
     </span>
   );
 });
+
+/** Six colours' light, the same object while the colours are the same. */
+export function useThemeLight(six: ThemeColours): LightColours {
+  const key = JSON.stringify(six);
+  return useMemo(() => themeLight(JSON.parse(key) as ThemeColours), [key]);
+}
+
+function OwnColours({ six }: { six: ThemeColours }) {
+  return <StillLight colours={useThemeLight(six)} className="ap-print" />;
+}
+
+/** One frame of the light, drawn again only when its colours or its size change. */
+export function StillLight({
+  colours,
+  className = "td-still",
+}: {
+  colours: LightColours;
+  className?: string;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const node = canvas.current;
+    const g = node?.getContext("2d", { alpha: false });
+    if (!node || !g) return;
+    const draw = () => {
+      if (sizeCanvas(node))
+        drawLight(g, node.width, node.height, STILL_MOMENT, colours, false, STILL_SEED);
+    };
+    const watch = new ResizeObserver(draw);
+    watch.observe(node);
+    draw();
+    return () => watch.disconnect();
+  }, [colours]);
+  return <canvas className={className} ref={canvas} aria-hidden="true" />;
+}
 
 export function usePreviewPhoto(id: string | undefined, small = false) {
   const [ready, setReady] = useState<{ id: string; url: string }>();

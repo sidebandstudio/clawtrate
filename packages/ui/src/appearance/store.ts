@@ -55,7 +55,7 @@ import {
 } from "./theme-settings.ts";
 import { styleLayout } from "./layout.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
-import { checkScene, hasScene } from "./scene.ts";
+import { checkScene, hasScene, ownPicture } from "./scene.ts";
 
 export type ModeChoice = Mode | "system";
 
@@ -107,7 +107,9 @@ const selection = ({ mode, light, dark, extendedChoice }: Selection): Selection 
 /** The most picks Undo can step back through. */
 const PICK_LIMIT = 24;
 
-const extendedFor = (choice: boolean | null, id: string) => choice ?? id !== DEFAULT_THEME_ID;
+/** Unset, the switch is on only for a theme with a picture of its own, never the default. */
+const extendedFor = (choice: boolean | null, theme: Theme | undefined) =>
+  choice ?? (!!theme && theme.id !== DEFAULT_THEME_ID && ownPicture(theme));
 
 /** Limit new saves only. Earlier builds or simultaneous changes in two windows can leave more. */
 const SAVED_LIMIT = 200;
@@ -446,7 +448,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   /** How many times another window changed or removed each saved theme, while this one was open. */
   const elsewhere = new Map<string, number>();
 
-  const find = (at: Appearance, id: string) =>
+  const find = (at: Pick<Appearance, "saved">, id: string) =>
     at.saved.find((theme) => theme.id === id) ?? builtIn(id);
 
   /** A new stamp, after every one this window has; it counts once it is kept. */
@@ -507,7 +509,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   }
 
   function resolveAppearance(at: Omit<Appearance, "extended">): Appearance {
-    return { ...at, extended: extendedFor(at.extendedChoice, at[shownMode(at)]) };
+    return { ...at, extended: extendedFor(at.extendedChoice, find(at, at[shownMode(at)])) };
   }
 
   const shownMode = (at: InUse = read()): Mode =>
@@ -935,7 +937,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     // A drawing can arrive for the gallery after the person switches to Colors only.
     const studioDrawing = source === "studio" && kept.art !== undefined;
     const extendedDesign =
-      (source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept.id);
+      (source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept);
     if (studioDrawing || extendedDesign) {
       const problem = checkWallpaper(at, kept);
       if (problem) return problem;

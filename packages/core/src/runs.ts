@@ -264,6 +264,11 @@ export type Step = {
    */
   engineTitle?: string;
   /**
+   * With `engineTool`: the call found its item already there and made nothing (`remember`), so the
+   * row offers nothing to undo it.
+   */
+  existed?: true;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge

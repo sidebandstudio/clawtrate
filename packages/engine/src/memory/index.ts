@@ -8,7 +8,13 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { addMemoryItem, changeMemoryItem, memoryItems } from "./items.ts";
-import { PROFILE_FILE, readBotFile, taskNotesFile, writeBotFile } from "../bots/index.ts";
+import {
+  PROFILE_FILE,
+  readBotFile,
+  removeTaskNotes,
+  taskNotesFile,
+  writeBotFile,
+} from "../bots/index.ts";
 import {
   BotError,
   codeOf,
@@ -160,9 +166,12 @@ function change(
   place.record.memoryRows().seen(keyOf(botId, file), next, at, { source, at });
 }
 
+/** A text as one line: how an item is saved, and how a text is matched to an item. */
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
 /** The text an item is saved with: one line, or a refusal the bot or the app reads. */
 export function itemText(text: string): string {
-  const line = text.replace(/\s+/g, " ").trim();
+  const line = oneLine(text);
   if (line === "") throw new BotError("invalid", "a memory needs some text");
   if (line.length > MEMORY_ITEM_MAX_CHARS) {
     throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
@@ -181,7 +190,10 @@ function fileFor(scope: MemoryScope, taskId: string): MemoryFile {
   return notesOf(taskId) ?? refuseNotes();
 }
 
-/** Adds `text` to the scope's file as `source`; the item's text as saved. One already there stays. */
+/**
+ * Adds `text` to the scope's file as `source`: the item's text as saved, and `existed` when the
+ * same item was already there, which then stays as it was.
+ */
 export function remember(
   place: MemoryPlace,
   botId: string,
@@ -190,17 +202,30 @@ export function remember(
   text: string,
   source: MemorySource,
   at: number,
-): string {
+): { text: string; existed: boolean } {
   const line = itemText(text);
-  let saved = line;
+  let saved = { text: line, existed: false };
   change(
     place,
     botId,
     fileFor(scope, taskId),
     (content) => {
+      const items = memoryItems(content);
       const next = addMemoryItem(content, line);
-      saved = memoryItems(next).at(-1)?.text ?? line;
-      return memoryItems(content).some((item) => item.text === saved) ? undefined : next;
+      const after = memoryItems(next);
+      // Compared as it would be saved: `**Likes tea.**` is saved as `Likes tea.`.
+      const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
+      const there = items.find((item) => oneLine(item.text) === oneLine(added ?? line));
+      if (there !== undefined) {
+        saved = { text: there.text, existed: true };
+        return undefined;
+      }
+      // Appended inside an open comment or fence, it would be no item at all.
+      if (added === undefined) {
+        throw new BotError("invalid", "the end of that file would hide a new item");
+      }
+      saved = { text: added, existed: false };
+      return next;
     },
     source,
     at,
@@ -221,7 +246,7 @@ export function forget(
   source: MemorySource,
   at: number,
 ): string | undefined {
-  const wanted = item.replace(/\s+/g, " ").trim();
+  const wanted = oneLine(item);
   const files = scope === "bot" ? [...BOT_FILES].reverse() : [fileFor(scope, taskId)];
   for (const file of files) {
     const key = keyOf(botId, file);
@@ -232,7 +257,7 @@ export function forget(
       file,
       (content) => {
         const found = memoryItems(content).find(
-          (each) => each.text === wanted || itemId(key, each.text) === wanted,
+          (each) => oneLine(each.text) === wanted || itemId(key, each.text) === wanted,
         );
         gone = found?.text;
         return found && changeMemoryItem(content, found, null);
@@ -255,16 +280,23 @@ function filesOf(place: MemoryPlace, botId: string): MemoryFile[] {
   }
   const notes = names.flatMap((name) => {
     const file = name.endsWith(".md") ? notesOf(name.slice(0, -3)) : undefined;
-    return file === undefined ? [] : [file];
+    // Only a task of this bot the record still has: a deleted task's notes are not its memory.
+    const kept = place.record.view((state) => state.task(file?.taskId ?? "")?.botId === botId);
+    return file === undefined || !kept ? [] : [file];
   });
   return [...(place.profile === undefined ? [] : [PROFILE]), ...BOT_FILES, ...notes];
 }
 
-/** The bot's memory items in every scope, each with who saved it and when. */
+/**
+ * The bot's memory items in every scope, each with who saved it and when. While a turn of the bot
+ * runs, its own files are read without being taken in, so what the turn edits is its at its end.
+ */
 export function listMemory(place: MemoryPlace, botId: string): MemoryEntry[] {
+  const turning = place.record.turnRunningFor(botId);
   return filesOf(place, botId).flatMap((file) => {
     const key = keyOf(botId, file);
-    const { text, time } = look(place, botId, file);
+    const { text, time } =
+      turning && file.scope !== "personal" ? read(place, botId, file) : look(place, botId, file);
     const kept = place.record.memoryRows().kept(key);
     return memoryItems(text).map((item): MemoryEntry => {
       const known = kept.get(item.text);
@@ -365,16 +397,38 @@ export function writtenByPerson<T>(
 
 /**
  * Takes in, at each turn's end, what the turn's bot changed in its memory files by editing them:
- * that turn's. A purged bot's records go. Returns what stops it.
+ * that turn's. A deleted task's notes and records go, and a purged bot's records. Returns what
+ * stops it.
  */
 export function watchMemory(place: MemoryPlace, now: () => number): () => void {
   const { record } = place;
+  const dropNotes = (botId: string, taskId: string, notes: MemoryFile) => {
+    record.memoryRows().forget(keyOf(botId, notes));
+    try {
+      removeTaskNotes(place.botsRoot, botId, taskId);
+    } catch {
+      // Its bot's folder is gone: nothing there to remove.
+    }
+  };
+  // Notes the engine recorded for a task deleted while it stopped before they went.
+  for (const key of record.memoryRows().files()) {
+    const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
+    const notes = notesOf(taskId);
+    const gone = record.view((state) => state.task(taskId)) === undefined;
+    if (botId !== undefined && notes !== undefined && gone) dropNotes(botId, taskId, notes);
+  }
   return record.subscribe((event) => {
     if (event.kind === "bot.purged") {
       record.memoryRows().forget(`bot/${String(event.payload.botId)}/`);
       return;
     }
     const taskId = event.taskId;
+    if (event.kind === "task.deleted" && taskId != null) {
+      const { botId } = event.payload;
+      const notes = notesOf(taskId);
+      if (typeof botId === "string" && notes !== undefined) dropNotes(botId, taskId, notes);
+      return;
+    }
     if (event.kind !== "turn.ended" || taskId == null) return;
     const botId = record.view((state) => state.task(taskId)?.botId);
     if (botId === undefined) return;

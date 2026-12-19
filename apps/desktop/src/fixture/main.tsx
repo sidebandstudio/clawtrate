@@ -25,6 +25,7 @@
 //   &long=400                                      Otto's disk task with 400 messages (long-task.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
 //   &calls=history, &calls=on                      past calls with the task's bot (call-scene.ts)
+//   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
@@ -51,6 +52,7 @@ import { fixtureNotifications } from "./notifications.ts";
 import { engineUpdateScene, isEngineUpdateScene } from "./engine-update.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
 import { callScene } from "./call-scene.ts";
+import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
 
 const params = new URLSearchParams(location.search);
@@ -192,6 +194,8 @@ const setLowPower = (on: boolean) => {
 // Dictate's scripted speech source, only where the address asks for it: no microphone otherwise.
 const speech = fixtureSpeech(params);
 if (speech) bridge.speech = speech;
+// A call's scripted listening and voice, only where the address asks for them.
+const callSpeech = fixtureCallSpeech(params, bridge);
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -236,6 +240,8 @@ Object.assign(window, {
   clawtrateThermal: setThermal,
   clawtrateLowPower: setLowPower,
   clawtrateSpeech: speech,
+  clawtrateCallSpeech: callSpeech?.speech ?? null,
+  clawtrateVoice: callSpeech?.voice ?? null,
 });
 
 // The sheet has no app around it to apply the theme from the address.

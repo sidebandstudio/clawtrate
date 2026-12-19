@@ -339,12 +339,14 @@ function briefSummaryOf(value: unknown): BriefSummary {
 
 /**
  * A published brief (`Message.brief`) as the app keeps it beside its reply's words: its three
- * sections, a section a newer engine adds being in its words only.
+ * sections, a section a newer engine adds being in its words only. Its routine is null for a brief
+ * with none behind it, and for an id that is not one.
  */
 export function routineBriefOf(brief: Brief): RoutineBrief {
   const sections = fieldsOf(brief.sections);
+  const routine: unknown = brief.checkInId;
   return {
-    routineId: words(brief.checkInId),
+    routineId: isId(routine) ? routine : null,
     title: words(brief.title),
     needsYou: listOf(sections.needsYou).map(briefRowOf),
     today: listOf(sections.today).map(briefRowOf),

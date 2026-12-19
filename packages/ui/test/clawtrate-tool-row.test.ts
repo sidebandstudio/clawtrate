@@ -18,7 +18,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { StatusLine } from "../src/StatusLine.tsx";
-import { clawtrateToolRow, engineToolOf, statusLineFor, type StatusLineView } from "../src/live.ts";
+import {
+  clawtrateToolName,
+  clawtrateToolRow,
+  engineToolOf,
+  statusLineFor,
+  type StatusLineView,
+} from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -197,6 +203,58 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
   });
 });
 
+describe("#3571: a brief's two calls", () => {
+  it.each([
+    ["start_brief", "gather your brief", "Gathering your brief", "Gathered your brief"],
+    ["publish_brief", "write your brief", "Writing your brief", "Wrote your brief"],
+  ])("%s gets its words on its row and on the live line", (tool, action, running, done) => {
+    const call = { name: `mcp__clawtrate__${tool}`, args: {}, engineTool: tool } as ActionCall;
+    expect(clawtrateToolRow(call, {}, true)).toEqual({ action, running, done, title: null });
+    const view = viewOf([own(tool)], { quiet: true });
+    expect(view).toMatchObject({ tool: "clawtrate", phrase: running });
+    expect(drawn(view, 1)).toContain('class="clawtrate-mark"');
+  });
+
+  it.each(["start_brief", "publish_brief"])(
+    "%s's opened row names what it acts on: Your brief, running and done",
+    (tool) => {
+      for (const status of ["running", "completed"] as const) {
+        const call = {
+          name: `mcp__clawtrate__${tool}`,
+          args: {},
+          status,
+          engineTool: tool,
+        } as unknown as ActionCall;
+        const row = clawtrateToolRow(call, {}, true)!;
+        expect(clawtrateToolName(row, call), status).toBe("Your brief");
+      }
+    },
+  );
+
+  it("names no title, whatever the record kept", () => {
+    const call = {
+      name: "mcp__clawtrate__publish_brief",
+      args: {},
+      engineTool: "publish_brief",
+      engineTitle: "Your brief",
+    } as ActionCall;
+    expect(clawtrateToolRow(call, {}, true)).toMatchObject({
+      running: "Writing your brief",
+      done: "Wrote your brief",
+      title: null,
+    });
+  });
+
+  it("another server's tool of the same name, and a gateway connection, keep their own line", () => {
+    for (const tool of ["start_brief", "publish_brief"]) {
+      const other = viewOf([step(`mcp__other__${tool}`)], { quiet: true });
+      expect(other.tool).toBeUndefined();
+      expect(other.phrase).not.toMatch(/brief/);
+      expect(viewOf([own(tool)], { engine: false }).tool).toBeUndefined();
+    }
+  });
+});
+
 describe("a Clawtrate tool row's title", () => {
   const row = (tool: string, engineTitle?: string, change: Partial<ActionCall> = {}) =>
     clawtrateToolRow(
@@ -237,6 +295,14 @@ describe("a Clawtrate tool row's title", () => {
     expect(row("read_task", "Harbour notes")).toMatchObject({
       done: "Read task “Harbour notes”",
       title: "Harbour notes",
+    });
+  });
+
+  it("#3546: says a remember that found its item already there made nothing", () => {
+    expect(row("remember", "Keeps a weekly plan.")?.done).toBe("Remembered “Keeps a weekly plan.”");
+    expect(row("remember", "Keeps a weekly plan.", { existed: true })).toMatchObject({
+      done: "Already remembered “Keeps a weekly plan.”",
+      title: "Keeps a weekly plan.",
     });
   });
 
