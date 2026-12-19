@@ -76,12 +76,31 @@ const sameItem = (a: Item | null | undefined, b: Item) =>
   a?.file.path === b.file.path && a.file.hash === b.file.hash && a.item.start === b.item.start;
 
 /** An item's text, its long end behind Show all. */
-export function MemoryText({ text }: { text: string }) {
+/** `placeholder`: text that stands in for what isn't known yet, set apart wherever it shows. */
+export function MemoryText({
+  text,
+  placeholder,
+}: {
+  text: string;
+  placeholder?: string | undefined;
+}) {
   const [all, setAll] = useState(false);
   const long = text.length > MEMORY_ITEM_CHARS;
+  const shown = long && !all ? `${text.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…` : text;
   return (
     <>
-      <p>{long && !all ? `${text.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…` : text}</p>
+      <p>
+        {placeholder === undefined
+          ? shown
+          : shown.split(placeholder).flatMap((piece, index) => [
+              index > 0 && (
+                <span key={index} className="ctx-placeholder">
+                  {placeholder}
+                </span>
+              ),
+              piece,
+            ])}
+      </p>
       {long && (
         <button
           type="button"
