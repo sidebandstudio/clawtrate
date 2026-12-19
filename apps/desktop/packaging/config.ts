@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
+import { buildLinkModule, LINK_MODULE } from "./computer-link.ts";
 import { buildHaptics } from "./haptics.ts";
 import { HAPTICS_FILE } from "../src/main/haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
@@ -50,13 +51,16 @@ export function afterPack(env: Env) {
   return async (context: AfterPackContext): Promise<void> => {
     const platform = context.electronPlatformName;
     await context.packager.addElectronFuses(context, fuses(platform));
-    // Built before the app is signed, so its signature covers the module and the helper too.
+    // Built before the app is signed, so its signature covers the modules and the speech helper too.
     if (platform === "darwin") {
-      buildHaptics(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
-      buildSpeech(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
+      const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
+      buildHaptics(helpers);
+      buildSpeech(helpers);
+      // The release passes the team it pinned for this engine. Other builds have no trusted peer.
+      const team = macSigningRequested(env) ? env.CLAWTRATE_ENGINE_TEAM_ID?.trim() : null;
+      buildLinkModule(helpers, team || null);
+      if (COMPUTER_USE) stageComputer(helpers);
     }
-    if (platform === "darwin" && COMPUTER_USE)
-      stageComputer(join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers"));
     if (platform === "darwin" && macSigningRequested(env)) {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       mkdirSync(helpers, { recursive: true });
@@ -86,6 +90,7 @@ export function afterPack(env: Env) {
       signAdHoc(join(context.appOutDir, `${PRODUCT_NAME}.app`), [
         HAPTICS_FILE,
         SPEECH_FILE,
+        LINK_MODULE,
         ...(COMPUTER_USE ? ["ClawtrateConsole", "cua-driver"] : []),
       ]);
   };
