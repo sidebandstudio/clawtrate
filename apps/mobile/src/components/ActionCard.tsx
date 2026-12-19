@@ -762,8 +762,8 @@ function ForgetMemory({
     if (forgot || !settled) return;
     let live = true;
     send({ type: "listMemoryItems", botId }).then(
-      (items) => {
-        if (live) setItem(forgetTarget(latest.current, items, taskKey));
+      (list) => {
+        if (live) setItem(forgetTarget(latest.current, list.items, taskKey));
       },
       // An engine before memory items, or a read that failed: no Forget, as for an item gone.
       () => {},

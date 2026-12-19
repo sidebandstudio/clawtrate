@@ -441,7 +441,11 @@ export function BotProfile({
   const [memorySaves, setMemorySaves] = useState(0);
   const itemsKey = engine && scope !== null ? JSON.stringify([scope, memorySaves]) : null;
   const [memoryItems, retryMemoryItems] = useKeyedRead(itemsKey, () =>
-    ask("memory-items", () => send({ type: "listMemoryItems", botId: bot.id }), itemsKey!),
+    ask(
+      "memory-items",
+      () => send({ type: "listMemoryItems", botId: bot.id }).then((list) => list.items),
+      itemsKey!,
+    ),
   );
   // Sample data and an engine before memory items keep the memory files.
   const withItems = engine && memoryItems.status !== "error";
