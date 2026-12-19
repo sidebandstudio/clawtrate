@@ -1296,6 +1296,38 @@ it("#3396: a bot's own list offers only Delete, to an admin, and a read-only lis
   expect(view!.root.findAllByType(nativeType("Toggle"))).toHaveLength(0);
 });
 
+it("#3540: a routine's page tints Run now and the More button, and leaves the menu of Edit and Delete in the system's colours", async () => {
+  send.mockResolvedValue(EMPTY);
+  await render(fixture(true));
+  const more = view!.root.findByProps({ testID: "routine-more" });
+  const row = more.parent!;
+  expect(row.type).toBe(nativeType("HStack"));
+  expect(modifierOf(row.props, "tint")).toBeUndefined();
+  expect(modifierOf(more.props, "tint")).toBeUndefined();
+  expect(modifierOf(more.props, "accessibilityLabel")).toBe("More");
+  expect(more.findByType(nativeType("Image")).props.color).toBe(DARK.accent);
+  const runNow = view!.root.find(
+    (node) => node.type === nativeType("Button") && node.props.testID === "routine-run-now",
+  );
+  expect(modifierOf(runNow.props, "tint")).toBe(DARK.accent);
+  expect(modifierOf(view!.root.findByProps({ testID: "routine-active" }).props, "tint")).toBe(
+    DARK.accent,
+  );
+});
+
+it("#3540: the routine list leaves its long-press menu in the system's colours and tints its switches", async () => {
+  await render(fixture(true), null, undefined, null);
+  expect(modifierOf(view!.root.findByType(nativeType("List")).props, "tint")).toBeUndefined();
+  const cell = cellOf(active.id);
+  expect(menu(cell).map((button) => modifierOf(button.props, "tint"))).toEqual([
+    undefined,
+    undefined,
+  ]);
+  const toggle = view!.root.findByProps({ testID: `routine-active-${active.id}` });
+  expect(modifierOf(toggle.props, "tint")).toBe(DARK.accent);
+  expect(modifierOf(swipe(cell, "leading")[0]!.props, "tint")).toBe(DARK.accent);
+});
+
 it("#3396: a routine's page puts Run now and a menu of Edit and Delete in its header, or in the folded Duo's vertical bar", async () => {
   send.mockResolvedValue(EMPTY);
   await render(fixture(true));
