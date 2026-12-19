@@ -34,6 +34,17 @@ import { HAPTICS_FILE } from "../../src/main/haptics.ts";
 import { macVoice } from "../../src/main/call-voice.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 
+// Compile the universal helper once. Each signing case still gets a private, untouched copy.
+const helperFolder = process.platform === "darwin" ? tempDir("speech-") : "";
+let builtHelper: string | undefined;
+function speechBinary(): string {
+  if (!builtHelper) {
+    buildSpeech(helperFolder);
+    builtHelper = join(helperFolder, SPEECH_FILE);
+  }
+  return builtHelper;
+}
+
 /** A small app with the helper and a stand-in for each other piece of nested code. */
 function app(): { app: string; helper: string } {
   const app = join(tempDir("speech-app-"), "Clawtrate.app");
@@ -51,7 +62,7 @@ function app(): { app: string; helper: string } {
 </dict></plist>
 `,
   );
-  buildSpeech(join(contents, "Helpers"));
+  copyFileSync(speechBinary(), join(contents, "Helpers", SPEECH_FILE));
   // Any Mach-O executable stands in for the app's own and for the trackpad module.
   copyFileSync("/usr/bin/true", join(contents, "MacOS", "Clawtrate"));
   copyFileSync("/usr/bin/true", join(contents, "Helpers", HAPTICS_FILE));
@@ -109,9 +120,7 @@ describe.runIf(process.platform === "darwin")(
   "the speech helper, built as packaging builds it",
   () => {
     it("is universal, carries both usage strings in its own Info.plist, and imports only what it should", () => {
-      const helpers = tempDir("speech-");
-      buildSpeech(helpers);
-      const file = join(helpers, SPEECH_FILE);
+      const file = speechBinary();
       execFileSync("/usr/bin/lipo", [file, "-verify_arch", "arm64", "x86_64"]);
       const binary = readFileSync(file, "latin1");
       for (const text of [SPEECH_ID, ...Object.values(USAGE_STRINGS)])
@@ -123,9 +132,7 @@ describe.runIf(process.platform === "darwin")(
     });
 
     it("answers --probe with one line, and does nothing without a mode", () => {
-      const helpers = tempDir("speech-");
-      buildSpeech(helpers);
-      const file = join(helpers, SPEECH_FILE);
+      const file = speechBinary();
       const probe = spawnSync(file, ["--probe"], { encoding: "utf8", timeout: 30_000 });
       expect(probe.status, probe.stderr).toBe(0);
       expect(probeLine(probe.stdout), probe.stdout).toBe(true);
