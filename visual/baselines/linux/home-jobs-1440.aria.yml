@@ -18,4 +18,4 @@
   - paragraph:
     - text: To add a download, open the machine menu in the Mac app’s sidebar and choose
     - link "Import a bot file…":
-      - /url: docs/#duplicate-export-and-delete-export-and-import-a-bot
+      - /url: docs/#import-bot-file

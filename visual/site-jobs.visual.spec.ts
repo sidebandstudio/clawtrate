@@ -57,5 +57,18 @@ for (const width of [390, 1440]) {
       "aria-selected",
       "true",
     );
+
+    const help = section.getByRole("link", { name: "Import a bot file…" });
+    await expect(help).toHaveAttribute("href", "docs/#import-bot-file");
+    // file: URLs need the directory's index file spelled out.
+    await page.goto(new URL("../site/docs/index.html#import-bot-file", import.meta.url).href);
+    const guide = page.locator("#local-engine #import-bot-file");
+    await expect(guide.getByRole("heading")).toBeInViewport();
+    await expect(guide).toContainText("Import a bot file…");
+    await expect(guide).toContainText("Add Bot");
+    await expect(guide.getByRole("link", { name: "download a starter bot" })).toHaveAttribute(
+      "href",
+      "../#jobs",
+    );
   });
 }
