@@ -1674,6 +1674,8 @@ describe("the iOS app", () => {
           waitGone({ id: "inputView" }),
           see({ id: "routine-tz-list" }),
           see({ text: "GMT \\(GMT\\)" }),
+          // On the folded Duo search closes with the keyboard; opened again, it still holds the query.
+          tap({ text: "Search" }),
           see({ text: "GMT" }),
           // While search is open, its close takes the place of Back.
           tap({ text: "close|Cancel" }),
