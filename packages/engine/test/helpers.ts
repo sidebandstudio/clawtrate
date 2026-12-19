@@ -262,7 +262,7 @@ export function testRecord(path = recordPath(), options: RecordOptions = {}): En
 export function testConnection(record: EngineRecord, botId?: string) {
   const account = {
     provider: "google",
-    address: "notes@example.invalid",
+    address: "notes@example.com",
     state: "connected",
     scopes: ["gmail.readonly"],
     connectedAt: 500,

@@ -24,12 +24,12 @@ import {
 
 const account = {
   provider: "google",
-  address: "desk@example.invalid",
+  address: "desk@example.com",
   state: "connected",
   scopes: ["gmail.readonly", "gmail.compose", "calendar.events.readonly", "calendar.events"],
   connectedAt: 500,
 };
-const other = { ...account, address: "club@example.invalid" };
+const other = { ...account, address: "club@example.com" };
 const read = { botId: "bot-1", capability: "read", mode: "allow" };
 function idOf(record: EngineRecord, address = account.address) {
   const id = record.shell().connections?.find((c) => c.address === address)?.id;
@@ -138,7 +138,7 @@ it("#3616: refuses unknown or mismatched accounts, missing bots, malformed grant
     { connectedAt: -1 },
     { address: other.address, id: idOf(record) },
     { id: "wrong-id" },
-    { address: "two lines\n@example.invalid" },
+    { address: "two lines\n@example.com" },
   ])
     expect(save({ ...account, ...fields }).receipt.status).toBe("refused");
   expect(grants()).toEqual([]);
@@ -354,9 +354,9 @@ it("#3616: a case change in an address cannot suppress a scope loss or disconnec
   for (const fields of [{ scopes: [] }, { state: "disconnected" }]) {
     expect(grant().receipt.status).toBe("accepted");
     expect(grants()).toEqual([read]);
-    expect(save({ ...account, ...fields, address: "desk@EXAMPLE.INVALID" }).receipt.status).toBe(
-      "accepted",
-    );
+    expect(
+      save({ ...account, ...fields, address: account.address.toUpperCase() }).receipt.status,
+    ).toBe("accepted");
     expect(grants()).toEqual([]);
     expect(save(account).receipt.status).toBe("accepted");
   }
@@ -413,7 +413,7 @@ for (const change of ["restore", "replace"]) {
 
 for (const [field, value] of [
   ["id", { id: "UnrelatedText", ifChange: 0 }],
-  ["mailbox URL", { connectedBy: new ConnectionPerson(), address: "https://desk@example.invalid" }],
+  ["mailbox URL", { connectedBy: new ConnectionPerson(), address: "https://desk@example.com" }],
   ["missing person", {}],
   ["role as person", { connectedBy: "owner" }],
   ["object as person", { connectedBy: {} }],
