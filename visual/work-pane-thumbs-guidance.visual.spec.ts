@@ -4,6 +4,7 @@
 // notice the file carries.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { openInstructions } from "./bots-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=files&files=loaded`;
@@ -111,7 +112,7 @@ test("F-772: Clawtrate's guidance reads as formatted text, without its markers",
   page,
 }) => {
   await openFixture(page, PANE);
-  await page.getByRole("tab", { name: "Instructions" }).click();
+  await openInstructions(page);
   await page.getByRole("button", { name: /^Clawtrate guidance/ }).click();
   const guidance = page.locator("#instructions-guidance-text");
   await expect(guidance).toContainText(

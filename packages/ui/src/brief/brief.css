@@ -20,13 +20,33 @@
   gap: var(--space-2);
 }
 
+/* Its right end is kept for the message's actions (conversation.css), at rest too, so the name and
+   the time wrap before it and nothing moves when they show. */
 .rbrief-from {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  padding-right: calc(var(--msg-actions-width) + var(--space-2));
   font-size: var(--text-sm);
   color: var(--text-faint);
+}
+
+/* At phone width the day goes without its weekday. Only drawn so: what is read out, found and
+   copied, and the tooltip, keep the whole date. */
+@container app (max-width: 687px) {
+  .rbrief-sent::before {
+    content: attr(data-short) / "";
+  }
+
+  .rbrief-sent-whole {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 
 .rbrief-from b {
