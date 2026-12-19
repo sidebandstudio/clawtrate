@@ -1,12 +1,5 @@
-// Turns from a call (#3340), end to end on an engine, through the app as it is today: no screen
-// starts a call yet, so the check sends the call's commands as the owner's own app would, and the
-// page shows what came of them. The words said on the call run a real turn of a scripted agent,
-// which is told they were spoken and its reply will be read aloud; the page folds the exchange
-// under one row for the call, which opens in place; what the person heard of the cut reply and the
-// call's subject, asked of the agent at hang-up, are kept and shown. A scripted agent and scripted words only: no speech is heard or made.
-//
-// The engine is this file's own, in its process, as e2e-engine/accounts-engine.ts starts one: the
-// shared engine's host speaks only the app's bridge, which has no command for calls yet.
+// Calls on the scripted engine, both through the owner's commands and from the composer.
+// The owner, listener, voice and agent use only this check's data. No device audio is involved.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -282,6 +275,12 @@ test("#3535: a call made from the screen on scripted listening and voice: Call, 
       );
     expect(await spoken()).toEqual([REPLY]);
     await expect(state).toContainText("Listening", { timeout: 20_000 });
+    // A reply to a typed message during this call stays in the chat and out of the voice.
+    await composer.getByTestId("composer-input").fill("Also save the agenda");
+    await composer.getByTestId("send").click();
+    await expect(page.getByTestId("transcript").getByText("Noted.", { exact: true })).toBeVisible();
+    expect(await spoken()).toEqual([REPLY]);
+    expect(engine.given[1]!.context).not.toContain(SPOKEN_NOTE);
     await page.getByTestId("call-strip").getByRole("button", { name: "Hang up" }).click();
     await expect(composer.getByTestId("call-line")).toHaveText(
       "Call ended. The microphone is off.",

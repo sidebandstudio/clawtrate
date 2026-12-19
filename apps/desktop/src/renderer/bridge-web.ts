@@ -13,7 +13,8 @@ import {
  * connection and the device key; the browser only sees state and sends commands.
  */
 export async function createWebBridge(): Promise<ClawtrateBridge> {
-  return withScriptedCall(await remoteBridge());
+  const bridge = await remoteBridge();
+  return import.meta.env.MODE === "engine-test" ? withScriptedCall(bridge) : bridge;
 }
 
 /**
