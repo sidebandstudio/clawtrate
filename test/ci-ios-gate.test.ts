@@ -279,8 +279,9 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       if: "matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       run: [
         'echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"',
+        'echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"',
         "xcrun simctl list runtimes -j | jq -e '",
-        "  .runtimes[] | select(.isAvailable and .identifier == env.CLAWTRATE_IOS_RUNTIME)",
+        '  .runtimes[] | select(.isAvailable and .identifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-1")',
         '  | .supportedDeviceTypes[] | select(.identifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")',
         "' > /dev/null",
         "",

@@ -41,6 +41,10 @@ on:
 permissions:
   contents: read
 
+# On this runner iOS 27.0 stalls (#1479) and 27.1 only offers the Duo.
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
 # A newer push to a pull request replaces the older run; nightly and hand-started runs keep
 # their own.
 concurrency:
@@ -94,8 +98,7 @@ jobs:
     timeout-minutes: ${{ matrix.job == 'pr' && 120 || 180 }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      # On the December runner image, iOS 27.0 can stall before the first check (#1479).
-      CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-1
+      CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2
       # F-724's check builds with the notification extension (apps/mobile/config/with-briefs.mjs).
       EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}
     steps:
@@ -207,8 +210,9 @@ jobs:
         if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)
         run: |
           echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"
+          echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"
           xcrun simctl list runtimes -j | jq -e '
-            .runtimes[] | select(.isAvailable and .identifier == env.CLAWTRATE_IOS_RUNTIME)
+            .runtimes[] | select(.isAvailable and .identifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-1")
             | .supportedDeviceTypes[] | select(.identifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")
           ' > /dev/null
       # The named check's pattern, before anything is built: jobs.ts lists the checks with Vitest
