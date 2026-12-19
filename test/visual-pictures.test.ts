@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { afterAll, describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
+const PLAYWRIGHT = join(ROOT, "node_modules/@playwright/test/cli.js");
 mkdirSync(join(ROOT, "test-results"), { recursive: true });
 // Inside the checkout, so the spec below resolves @playwright/test.
 const dir = mkdtempSync(join(ROOT, "test-results", "visual-pictures-"));
@@ -78,8 +79,8 @@ test("a changed word", async () => {
 /** The run's output, and whether it passed. */
 const run = (pictures?: string) =>
   promisify(execFile)(
-    join(ROOT, "node_modules/.bin/playwright"),
-    ["test", "-c", join(dir, "playwright.config.ts")],
+    process.execPath,
+    [PLAYWRIGHT, "test", "-c", join(dir, "playwright.config.ts")],
     {
       cwd: ROOT,
       env: {

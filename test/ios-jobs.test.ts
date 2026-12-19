@@ -26,6 +26,14 @@ import {
 const ROOT = join(import.meta.dirname, "..");
 /** Collecting the one Simulator file takes seconds idle; leave room for a loaded machine. */
 const LISTING = 240_000;
+const LIST_ARGS = [
+  join(ROOT, "node_modules/vitest/vitest.mjs"),
+  "list",
+  "--json",
+  "--staticParse=false",
+  "--root",
+  join(ROOT, "apps/mobile/simulator"),
+];
 
 /** The checks a job's pattern selects, as Vitest matches it: against "<block> > <title>". */
 const selected = (pattern: string, titles: readonly string[]) =>
@@ -34,11 +42,7 @@ const selected = (pattern: string, titles: readonly string[]) =>
 /** The Simulator checks' titles, listed once for the tests that need them. */
 let listing: Promise<string[][]> | undefined;
 const listChecks = () =>
-  (listing ??= promisify(execFile)(
-    join(ROOT, "node_modules/.bin/vitest"),
-    ["list", "--json", "--staticParse=false", "--root", join(ROOT, "apps/mobile/simulator")],
-    { cwd: ROOT },
-  ).then(({ stdout }) =>
+  (listing ??= promisify(execFile)(process.execPath, LIST_ARGS, { cwd: ROOT }).then(({ stdout }) =>
     (JSON.parse(stdout) as { name: string }[]).map(({ name }) => name.split(" > ")),
   ));
 
@@ -84,11 +88,9 @@ describe("the iOS job lists", () => {
   it(
     "runs the folded checks only on Duo and lists the open checks on both kinds of job",
     async () => {
-      const { stdout } = await promisify(execFile)(
-        join(ROOT, "node_modules/.bin/vitest"),
-        ["list", "--json", "--staticParse=false", "--root", join(ROOT, "apps/mobile/simulator")],
-        { env: { ...process.env, CLAWTRATE_IOS_FORM: "duo" } },
-      );
+      const { stdout } = await promisify(execFile)(process.execPath, LIST_ARGS, {
+        env: { ...process.env, CLAWTRATE_IOS_FORM: "duo" },
+      });
       const titles = (JSON.parse(stdout) as { name: string }[]).map(({ name }) =>
         name.slice(`${SUITE} > `.length),
       );

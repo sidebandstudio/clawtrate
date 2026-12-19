@@ -14,11 +14,14 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { specPattern } from "./spec-pattern.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+const PLAYWRIGHT = createRequire(import.meta.url).resolve("@playwright/test/cli");
 
 function collectSpecs(dir: string, prefix = "visual"): string[] {
   const specs: string[] = [];
@@ -59,7 +62,7 @@ export function recordedDurations(root = ROOT): Map<string, number> {
   const map = new Map<string, number>();
   for (const [file, seconds] of Object.entries(parsed)) {
     if (typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0) {
-      map.set(file, seconds);
+      map.set(file.replaceAll("\\", "/"), seconds);
     }
   }
   return map;
@@ -70,20 +73,14 @@ export function recordedDurations(root = ROOT): Map<string, number> {
  * titles list, so the subsequent Playwright run does not spawn additional `--list` subprocesses.
  */
 function listSpecsOnce(root = ROOT): { counts: Map<string, number>; twins: string[] } {
-  const bin = join(
-    root,
-    "node_modules/.bin",
-    process.platform === "win32" ? "playwright.cmd" : "playwright",
-  );
   const out = execFileSync(
-    bin,
-    ["test", "-c", "playwright.visual.config.ts", "--list", "--reporter=json"],
+    process.execPath,
+    [PLAYWRIGHT, "test", "-c", "playwright.visual.config.ts", "--list", "--reporter=json"],
     {
       cwd: root,
       encoding: "utf8",
       env: { ...process.env, CLAWTRATE_VISUAL_LIGHT: "", CLAWTRATE_VISUAL_TWINS_FILE: "" },
       maxBuffer: 256 * 1024 * 1024,
-      shell: process.platform === "win32",
     },
   );
   const parsed = JSON.parse(out) as { suites?: ListedSuite[] };
@@ -99,9 +96,8 @@ function listSpecsOnce(root = ROOT): { counts: Map<string, number>; twins: strin
   };
   for (const fileSuite of parsed.suites ?? []) {
     if (fileSuite.file) {
-      const rel = fileSuite.file.startsWith("visual/")
-        ? fileSuite.file
-        : `visual/${fileSuite.file}`;
+      const file = fileSuite.file.replaceAll("\\", "/");
+      const rel = file.startsWith("visual/") ? file : `visual/${file}`;
       counts.set(rel, (counts.get(rel) ?? 0) + countSuiteTests(fileSuite));
     }
     if (fileSuite.title !== undefined) addTitles(fileSuite, ["chromium", fileSuite.title]);
@@ -182,19 +178,20 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     // The exit code is set, never exited on, so the twins' folder is removed below either way.
     if (files.length === 0) process.exitCode = 0;
     else {
-      const bin = join(
-        ROOT,
-        "node_modules/.bin",
-        process.platform === "win32" ? "playwright.cmd" : "playwright",
-      );
       const result = spawnSync(
-        bin,
-        ["test", "-c", "playwright.visual.config.ts", ...extra, ...files],
+        process.execPath,
+        [
+          PLAYWRIGHT,
+          "test",
+          "-c",
+          "playwright.visual.config.ts",
+          ...extra,
+          specPattern(ROOT, files),
+        ],
         {
           cwd: ROOT,
           stdio: "inherit",
           env: twinsFile ? { ...process.env, CLAWTRATE_VISUAL_TWINS_FILE: twinsFile } : process.env,
-          shell: process.platform === "win32",
         },
       );
       process.exitCode = result.status ?? 1;

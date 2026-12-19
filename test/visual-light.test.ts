@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { afterAll, describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
+const PLAYWRIGHT = join(ROOT, "node_modules/@playwright/test/cli.js");
 const cache = mkdtempSync(join(tmpdir(), "visual-light-"));
 afterAll(() => rmSync(cache, { recursive: true, force: true }));
 
@@ -17,8 +18,8 @@ type Listed = { title: string; specs: { title: string }[]; suites?: Listed[] };
 /** Each test's file and titles, joined with › . */
 async function list(light: string): Promise<string[]> {
   const { stdout } = await promisify(execFile)(
-    join(ROOT, "node_modules/.bin/playwright"),
-    ["test", "-c", "playwright.visual.config.ts", "--list", "--reporter=json"],
+    process.execPath,
+    [PLAYWRIGHT, "test", "-c", "playwright.visual.config.ts", "--list", "--reporter=json"],
     {
       cwd: ROOT,
       maxBuffer: 256 * 1024 * 1024,

@@ -10,7 +10,7 @@ const SCANNED_DIRS = ["e2e-engine", "e2e-updates", "visual", "test", "packages",
 
 const scannedFiles = () =>
   SCANNED_DIRS.flatMap((dir) => testFiles(join(ROOT, dir))).filter(
-    (file) => relative(ROOT, file) !== "test/parity.test.ts",
+    (file) => relative(ROOT, file) !== join("test", "parity.test.ts"),
   );
 
 describe("behaviour-titled tests", () => {

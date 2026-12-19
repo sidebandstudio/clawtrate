@@ -7,6 +7,11 @@ import ts from "typescript";
 
 const ROOT = join(import.meta.dirname, "..");
 
+export const lintBins = {
+  oxlint: join(ROOT, "node_modules/oxlint/bin/oxlint"),
+  oxfmt: join(ROOT, "node_modules/oxfmt/bin/oxfmt"),
+};
+
 const TRANSPORT_METHODS = new Set(["run", "resolve", "known", "forward"]);
 
 /**
@@ -45,15 +50,14 @@ export function checkMachinesBoxGuard(dir = join(ROOT, "packages/machines/src"))
   return failures;
 }
 
-function runBin(label: string, bin: string, args: string[]): Promise<number> {
+function runBin(label: keyof typeof lintBins, args: string[]): Promise<number> {
   return new Promise((resolve) => {
-    const ext = process.platform === "win32" ? ".cmd" : "";
-    const child = spawn(join(ROOT, "node_modules/.bin", `${bin}${ext}`), args, {
+    const child = spawn(process.execPath, [lintBins[label], ...args], {
       cwd: ROOT,
       stdio: ["ignore", "pipe", "pipe"],
-      shell: process.platform === "win32",
     });
     const chunks: Buffer[] = [];
+    child.on("error", (error) => chunks.push(Buffer.from(error.message)));
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
     child.on("close", (code) => {
@@ -69,10 +73,7 @@ function runBin(label: string, bin: string, args: string[]): Promise<number> {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   // Started first, so the guard's own walk overlaps them.
-  const running = Promise.all([
-    runBin("oxlint", "oxlint", ["."]),
-    runBin("oxfmt", "oxfmt", ["--check", "."]),
-  ]);
+  const running = Promise.all([runBin("oxlint", ["."]), runBin("oxfmt", ["--check", "."])]);
   const guardFailures = checkMachinesBoxGuard();
   if (guardFailures.length > 0) {
     process.stderr.write(`\n[machines-guard] failed:\n${guardFailures.join("\n")}\n`);
