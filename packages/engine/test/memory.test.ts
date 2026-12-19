@@ -322,6 +322,55 @@ describe("the archive of what a bot forgot", () => {
     );
   });
 
+  it("#3563: Undo puts a bot's archive entry back only into the bot's own files, never the profile", () => {
+    const { place, record, botsRoot, id, home } = setUp();
+    const forgetter = { ...READER, botId: id };
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 1000);
+    forget(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 2000);
+    // The bot's program edits its own archive to aim the entry at the profile.
+    const archive = join(botsRoot, id, "archive", "memory.md");
+    const aim = (from: string, to: string) =>
+      writeFileSync(archive, readFileSync(archive, "utf8").replace(from, to));
+    aim('"scope":"bot"', '"scope":"personal"');
+    expect(restore(place, id, "turn-2", "Keeps a weekly plan.")).toBe("Keeps a weekly plan.");
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toContain("weekly plan");
+    forget(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 2000);
+    aim('"file":"MEMORY.md"', '"file":"../profile/USER.md"');
+    expect(() => restore(place, id, "turn-2", "Keeps a weekly plan.")).toThrow(
+      /no longer in the archive/,
+    );
+    expect(existsSync(join(home, "profile", "USER.md"))).toBe(false);
+
+    // A profile entry is not put back for a bot the person turned the profile off for.
+    remember(place, id, TASK, "personal", "Lives in Lisbon.", forgetter, 1000);
+    forget(place, id, TASK, "personal", "Lives in Lisbon.", forgetter, 2000);
+    record.commit({
+      id: "off",
+      kind: "bot.update",
+      payload: { botId: id, usesProfile: false },
+      at: 3000,
+    });
+    expect(() => restore(place, id, "turn-2", "Lives in Lisbon.")).toThrow(
+      /no longer uses your profile/,
+    );
+    expect(readFileSync(join(home, "profile", "USER.md"), "utf8")).not.toContain("Lisbon");
+  });
+
+  it("#3563: deleting a task drops what the bot forgot from its notes from the archive too", () => {
+    const { place, record, botsRoot, id } = setUp();
+    const forgetter = { ...READER, botId: id };
+    remember(place, id, TASK, "task", "Draft the cover letter.", forgetter, 1000);
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 1000);
+    forget(place, id, TASK, "task", "Draft the cover letter.", forgetter, 2000);
+    forget(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 2000);
+    // Deleted with nothing watching: the sweep at the next start drops them.
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 3000 });
+    watchMemory(place, () => 4000)();
+    const archive = readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8");
+    expect(archive).not.toContain("cover letter");
+    expect(archive).toContain("- Keeps a weekly plan.");
+  });
+
   it("#3563: a forget whose file changed meanwhile keeps the item, and the archive without it", () => {
     const { place, botsRoot, id } = setUp();
     const memory = join(botsRoot, id, "MEMORY.md");

@@ -286,7 +286,8 @@ function changeArchive(
   edit: (content: string) => string,
 ): void {
   const { text, hash } = read(place, botId, archive);
-  write(place, botId, archive, edit(text), hash);
+  const next = edit(text);
+  if (next !== text) write(place, botId, archive, next, hash);
 }
 
 const withoutLine = (content: string, line: string): string => {
@@ -382,8 +383,14 @@ export function restore(place: MemoryPlace, botId: string, turnId: string, title
       turns.find(({ entry }) => title !== "" && entry.text.startsWith(title));
     if (found === undefined) continue;
     const { entry } = found;
-    const file = entry.scope === "personal" ? PROFILE : memoryFileAt(entry.file);
+    // The bot can edit its own archive: where an entry goes back follows the archive it is in,
+    // never what the entry says, so a bot's entry never reaches the profile.
+    const toProfile = archive === PROFILE_ARCHIVE;
+    const file = toProfile ? PROFILE : memoryFileAt(entry.file);
     if (file === undefined) break;
+    if (toProfile && !place.record.view((state) => state.bot(botId)?.usesProfile === true)) {
+      throw new BotError("invalid", "this bot no longer uses your profile");
+    }
     const { taskId } = file;
     if (taskId !== undefined && place.record.view((state) => state.task(taskId)) === undefined) {
       throw new BotError("not-found", "that memory's task was deleted, and its notes with it");
@@ -591,6 +598,12 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
     record.memoryRows().forget(keyOf(botId, notes));
     try {
       removeTaskNotes(place.botsRoot, botId, taskId);
+      // What the bot forgot from them goes too: the person deleted the task with its notes.
+      changeArchive(place, botId, BOT_ARCHIVE, (text) =>
+        archived(text)
+          .filter(({ entry }) => entry.file === notes.path)
+          .reduce((rest, { line }) => withoutLine(rest, line), text),
+      );
     } catch {
       // Its bot's folder is gone: nothing there to remove.
     }
