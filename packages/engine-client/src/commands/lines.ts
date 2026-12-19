@@ -1,6 +1,8 @@
-// Undo on a line the engine wrote in a task: a bot a bot made, removed (`bot.make.undo`), and a
-// bot's own rename, put back (`bot.rename.undo`). Each resolves once its line says it is undone,
-// or once the work failed, when the line keeps its Undo; a refusal is the engine's, in its words.
+// Undo on a line the engine wrote in a task: a bot a bot made, removed (`bot.make.undo`), a bot's
+// own rename, put back (`bot.rename.undo`), and a skill it learned, archived (`bot.skill.undo`).
+// The first two resolve once their line says it is undone, or once the work failed, when the line
+// keeps its Undo; a skill's resolves once the engine has archived it. A refusal is the engine's,
+// in its words.
 import type { EngineLine } from "@clawtrate/core";
 import type { ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
@@ -77,5 +79,10 @@ export const LINE_COMMANDS = {
         bot === undefined ||
         (bot.renameId !== renameId && undoneOrUnseen(shownLine(client, renamed))),
     );
+  },
+  async undoLearnedSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, changeId } = command;
+    await client.call("bot.skill.undo", { botId, changeId });
   },
 } satisfies Handlers;
