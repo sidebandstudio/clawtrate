@@ -161,7 +161,7 @@ export function SwipeRow({
             flexDirection: "row",
           }}
         >
-          {actions.map((action, index) => (
+          {actions.map((action) => (
             <Pressable
               key={action.testID}
               testID={action.testID}
