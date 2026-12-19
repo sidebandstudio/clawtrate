@@ -94,8 +94,7 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "read_task",
   // Writes a brief routine's brief as the bot's own reply in its own task.
   "publish_brief",
-  // Save to and remove from the bot's own memory, its task's notes or the person's profile, each
-  // shown as a card in the turn.
+  // Save to and remove from the bot's own memory, its task's notes or the person's profile.
   "remember",
   "forget",
 ]);
