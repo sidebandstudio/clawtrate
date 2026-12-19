@@ -35,6 +35,22 @@ export function useScreenBottomInset() {
   return useContext(VerticalBarHost)?.insets?.bottom ?? 0;
 }
 
+/**
+ * Scroll view props for a list in the side pane beside the chat. UIKit gives every screen of a
+ * nested native stack the vertical bar's inset, even the side pane's, which never reaches the bar,
+ * so the scroll bar would sit a bar's width in from the pane's edge (#3491). The frame already keeps
+ * the list clear of the other edges; a list that runs to the window's foot keeps that inset.
+ */
+export function useSidePaneIndicators(besideChat: boolean, reachesBottom = false) {
+  const bottom = useScreenBottomInset();
+  return besideChat
+    ? {
+        automaticallyAdjustsScrollIndicatorInsets: false,
+        scrollIndicatorInsets: { bottom: reachesBottom ? bottom : 0 },
+      }
+    : {};
+}
+
 type FrameProps = Omit<
   ComponentProps<typeof SafeAreaView>,
   "edges" | "mode" | "cornerAdaptation" | "children"
