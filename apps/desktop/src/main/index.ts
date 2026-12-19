@@ -9,7 +9,6 @@ import {
   type ClawtrateState,
   type HandedSaveResult,
   type HostInfo,
-  type NoticeTarget,
   NOT_OPEN_IN_VIEW,
   PendingSaves,
 } from "@clawtrate/core";
@@ -31,7 +30,6 @@ import {
   powerMonitor,
   session,
   shell,
-  Tray,
   utilityProcess,
   type WebContents,
   webContents as allWebContents,
@@ -85,14 +83,8 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
-import {
-  menuBarOf,
-  menuBarTemplate,
-  quitQuestion,
-  staysOnLastClose,
-  type MenuBar,
-} from "./menu-bar.ts";
-import { MENU_BAR_IMAGE } from "./menu-bar-image.ts";
+import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
+import { createMenuBarItem } from "./menu-bar-item.ts";
 import {
   answerOtherComputerCommand,
   isOtherComputerCommand,
@@ -204,6 +196,7 @@ let started = false;
 let quitting = false;
 let endingSession = false;
 let keepingWork = false;
+let refreshMenuBar: (() => void) | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
 const links = new LinkInbox(() => {
@@ -352,8 +345,16 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
   });
   rememberWindowBounds(win, boundsPath);
+  if (process.platform === "darwin") {
+    win.on("show", menuItem.windowChanged);
+    win.on("hide", menuItem.windowChanged);
+    win.on("minimize", menuItem.windowChanged);
+    win.on("restore", menuItem.windowChanged);
+  }
   win.on("closed", () => {
-    if (window === win) window = null;
+    if (window !== win) return;
+    window = null;
+    menuItem.windowChanged();
   });
   // The Dock icon comes back with a window (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
@@ -625,6 +626,7 @@ async function main(): Promise<void> {
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
       quitting = true;
+      menuItem.quit();
     });
   }
   const menu = applicationMenu(
@@ -1005,7 +1007,12 @@ async function main(): Promise<void> {
   // While bots live on this Mac, Clawtrate is in the menu bar, and goes from it on a switch.
   if (engine) {
     const refresh = () =>
-      showMenuBar(menuBarOf(process.platform, menuState()), notifications.choose);
+      menuItem.show(menuBarOf(process.platform, menuState()), {
+        open: openWindow,
+        quit: () => app.quit(),
+        choose: notifications.choose,
+      });
+    refreshMenuBar = refresh;
     batchSnapshots(engine.client.store.subscribe, () => refresh());
     if (thisMac) {
       batchSnapshots(thisMac.store.subscribe, () => {
@@ -1030,39 +1037,21 @@ function menuState(): ClawtrateState | null {
   return (keepingWork ? thisMac : engine?.client)?.state ?? null;
 }
 
+const menuItem = createMenuBarItem(
+  () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
+  () => {
+    // The session may have been the only reason to stay after the last window closed.
+    if (!started || window || quitting) return;
+    if (!staysOnLastClose(process.platform, menuState())) app.quit();
+    else if (!menuItem.present) void app.dock?.show();
+  },
+);
+
 app.on("window-all-closed", () => {
-  // Bots on this Mac keep working with the window closed; only the Dock icon goes (`menu-bar.ts`).
-  const stays = staysOnLastClose(process.platform, menuState());
+  const stays = staysOnLastClose(process.platform, menuState(), menuItem.active);
   if (stays && !process.env.CLAWTRATE_SCREENSHOT) app.dock?.hide();
   else app.quit();
 });
-
-/** The menu bar item, and what it last showed: it is drawn again only when that changes. */
-let tray: Tray | null = null;
-let trayShows = "null";
-
-function showMenuBar(bar: MenuBar | null, choose: (target: NoticeTarget) => void): void {
-  const shows = JSON.stringify(bar);
-  if (shows === trayShows) return;
-  trayShows = shows;
-  if (bar === null) {
-    tray?.destroy();
-    tray = null;
-    return;
-  }
-  if (!tray) {
-    const image = nativeImage.createFromBuffer(Buffer.from(MENU_BAR_IMAGE[1], "base64"));
-    image.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(MENU_BAR_IMAGE[2], "base64") });
-    image.setTemplateImage(true);
-    tray = new Tray(image);
-  }
-  tray.setTitle(bar.count, { fontType: "monospacedDigit" });
-  tray.setContextMenu(
-    Menu.buildFromTemplate(
-      menuBarTemplate(bar, { open: openWindow, quit: () => app.quit(), choose }),
-    ),
-  );
-}
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
 function openWindow(): void {
@@ -1099,9 +1088,16 @@ app.on("before-quit", (event) => {
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
+      // Stop can request a quit after the last window has already closed. No close
+      // event remains to show local work, and the temporary item has gone.
+      if (!window) {
+        if (choice === "keep") refreshMenuBar?.();
+        if (!menuItem.present) void app.dock?.show();
+      }
       return;
     }
     quitting = true;
+    menuItem.quit();
   }
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
