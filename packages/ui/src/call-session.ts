@@ -61,7 +61,9 @@ export const CALL_OFF: CallView = { phase: "off", line: null };
 /** What the chat holds of the call: its record, its replies so far, and whether its bot works. */
 export type CallRecord = {
   call: TaskCall | undefined;
+  /** The transcript's stored items, including the person's messages. Never include live text. */
   replies: readonly TranscriptItem[];
+  /** True while the task has a running or queued turn, including one waiting on the person. */
   working: boolean;
 };
 
@@ -83,8 +85,11 @@ export type CallSession = {
 type On = Exclude<CallView, { phase: "off" }>;
 
 type Reply = { messageId: string; text: string };
+type SpokenSend = { messageId?: string; observed?: string };
 type Active = {
   asked: boolean;
+  endedWhileStarting?: TaskCall;
+  sent?: SpokenSend;
   early: string[];
   taken: Set<string>;
   queue: Reply[];
@@ -179,15 +184,35 @@ export function createCallSession({
     set({ phase: "off", line });
   };
 
+  const recordedEnd = (mine: Active, call: TaskCall) =>
+    end(mine, call.ended === "disconnected" ? { kind: "dropped" } : { kind: "ended" }, true);
+
+  // A silent turn can start and end between two views of the task. Once the engine's answer and
+  // the idle transcript agree on this send, in either order, we can listen again.
+  const resume = (mine: Active) => {
+    const sent = mine.sent;
+    if (current !== mine || mine.working || view.phase !== "working") return;
+    if (sent?.messageId && sent.messageId === sent.observed)
+      change({ phase: "listening", levels: [] });
+  };
+
   const send = (mine: Active, callId: string, text: string) => {
     if (current !== mine) return;
-    void invoke({ type: "sendSpoken", key, callId, text }).catch((error: unknown) => {
-      end(mine, { kind: "failed", message: messageOf(error) });
-    });
+    const sent: SpokenSend = {};
+    mine.sent = sent;
+    void invoke({ type: "sendSpoken", key, callId, text }).then(
+      ({ messageId }) => {
+        if (current !== mine || mine.sent !== sent) return;
+        sent.messageId = messageId;
+        resume(mine);
+      },
+      (error: unknown) => end(mine, { kind: "failed", message: messageOf(error) }),
+    );
   };
 
   const listen = (mine: Active) => {
     if (current !== mine || listening || on()?.muted) return;
+    let discarding = false;
     const events = reports<SpeechEvent>();
     const open = { handle: speech.listen(events.report) };
     listening = open;
@@ -204,14 +229,19 @@ export function createCallSession({
           change({ levels: [...was.levels, clamp(event.level)].slice(-METER_BARS) });
           return;
         case "words": {
-          // Heard while the bot works or speaks: dropped, until talking over it is built.
-          if (was.muted || (was.phase !== "listening" && was.phase !== "calling")) return;
+          // A partial heard over the bot can settle after it stops. Drop the whole utterance.
+          if (discarding || was.muted || was.phase === "working" || was.phase === "speaking") {
+            discarding = !event.final;
+            if (was.hearing) change({ hearing: "" });
+            return;
+          }
           if (!event.final) return change({ hearing: event.text });
           const text = event.text.trim();
           if (!text || was.callId === null) {
             if (text) mine.early.push(text);
             return change({ hearing: "" });
           }
+          delete mine.sent;
           mine.working = false;
           change({ phase: "working", levels: [], hearing: "" });
           send(mine, was.callId, text);
@@ -229,6 +259,8 @@ export function createCallSession({
     mine.asked = true;
     void invoke({ type: "startCall", key, voice: settings.voice, pace: settings.pace }).then(
       ({ callId }) => {
+        if (mine.endedWhileStarting?.id === callId)
+          return recordedEnd(mine, mine.endedWhileStarting);
         // Hung up while the engine was asked: the call it made ends at once, in one write.
         if (current !== mine) {
           void invoke({ type: "endCall", key, callId }).catch(() => {});
@@ -326,16 +358,18 @@ export function createCallSession({
     sync({ call, replies, working }) {
       const mine = current;
       const was = on();
-      if (!mine || !was || was.callId === null || call === undefined || call.id !== was.callId)
-        return;
-      if (call.ended !== null) {
-        end(mine, call.ended === "disconnected" ? { kind: "dropped" } : { kind: "ended" }, true);
+      if (!mine || !was || !call) return;
+      if (was.callId === null) {
+        if (mine.asked && call.ended !== null) mine.endedWhileStarting = call;
         return;
       }
+      if (call.id !== was.callId) return;
+      if (call.ended !== null) return recordedEnd(mine, call);
       for (const item of replies) {
         const id = item.messageId;
-        if (item.role !== "assistant" || item.callId !== call.id || !id || mine.taken.has(id))
-          continue;
+        if (item.callId !== call.id || !id) continue;
+        if (mine.sent && item.role === "user") mine.sent.observed = id;
+        if (item.role !== "assistant" || mine.taken.has(id)) continue;
         // The engine client puts a stored reply's original text in one block. Its spaces count.
         const block = item.blocks[0];
         if (block?.kind !== "text") continue;
@@ -349,6 +383,7 @@ export function createCallSession({
       // A snapshot before the turn starts cannot tell us that it ended without a reply.
       if (was.phase === "working" && wasWorking && !working)
         change({ phase: "listening", levels: [] });
+      else resume(mine);
     },
     clearLine() {
       if (view.phase === "off" && view.line) set(CALL_OFF);

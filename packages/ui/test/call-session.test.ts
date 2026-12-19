@@ -562,3 +562,141 @@ it("#3530: hanging up before words settle marks the call incomplete without send
   h.off(ended);
   expect(h.sent).toEqual([start, cut]);
 });
+
+it.each(["working", "speaking"] as const)(
+  "#3530: words heard while %s and settled after listening resumes never go to the bot",
+  async (phase) => {
+    const h = harness();
+    await h.open();
+    if (phase === "working") {
+      h.speech.say("Hello");
+      await run(SAY_WORD_MS + SAY_PAUSE_MS);
+      h.sync([], true);
+    } else h.sync([reply("r1", "Welcome")]);
+    const before = [...h.sent];
+    h.speech.say("Ignored");
+    await run(SAY_WORD_MS);
+    expect(h.session.view().phase).toBe(phase);
+    if (phase === "working") h.sync([]);
+    await run(SAY_PAUSE_MS);
+    expect(h.sent).toEqual(before);
+    expect(h.session.view()).toMatchObject({ phase: "listening", hearing: "" });
+    h.speech.say("Next");
+    await run(SAY_WORD_MS + SAY_PAUSE_MS);
+    expect(h.sent).toEqual([...before, said("Next")]);
+    h.session.hangUp();
+    h.off(ended);
+  },
+);
+
+it.each(["answer", "history"] as const)(
+  "#3530: a silent turn completed between updates lets the person speak again, %s first",
+  async (first) => {
+    const sent = Promise.withResolvers<{ messageId: string }>();
+    const h = harness({ sendSpoken: () => sent.promise });
+    await h.open();
+    h.speech.say("Quiet");
+    await run(SAY_WORD_MS + SAY_PAUSE_MS);
+    const message = { ...reply("m1", "Quiet"), role: "user" as const };
+    const answer = async () => {
+      sent.resolve({ messageId: "m1" });
+      await run();
+    };
+    h.sync([{ ...message, id: "old", messageId: "old" }]);
+    if (first === "answer") await answer();
+    else h.sync([message]);
+    expect(h.session.view().phase).toBe("working");
+    if (first === "answer") h.sync([message]);
+    else await answer();
+    expect(h.session.view().phase).toBe("listening");
+    h.speech.say("Again");
+    await run(SAY_WORD_MS + SAY_PAUSE_MS);
+    expect(h.sent).toEqual([start, said("Quiet"), said("Again")]);
+    h.session.hangUp();
+    h.off(ended);
+  },
+);
+
+it("#3530: seeing the spoken message while its turn still runs keeps the session working", async () => {
+  const h = harness();
+  await h.open();
+  h.speech.say("Wait");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  const message = { ...reply("m1", "Wait"), role: "user" as const };
+  h.sync([message], true);
+  expect(h.session.view().phase).toBe("working");
+  h.sync([message]);
+  expect(h.session.view().phase).toBe("listening");
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3530: a disconnect recorded before the start answer releases the mic and drops pending words", async () => {
+  const pending = Promise.withResolvers<{ callId: string }>();
+  const h = harness({ startCall: () => pending.promise });
+  await h.open();
+  h.speech.say("Wait");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  h.session.sync({
+    call: call({ ended: "disconnected", endedAt: 2 }),
+    replies: [],
+    working: false,
+  });
+  pending.resolve({ callId: "c1" });
+  await run();
+  expect(h.sent).toEqual([start]);
+  h.off({ kind: "dropped" });
+});
+
+it("#3530: a different call ending before the start answer leaves this call listening", async () => {
+  const pending = Promise.withResolvers<{ callId: string }>();
+  const h = harness({ startCall: () => pending.promise });
+  await h.open();
+  h.session.sync({
+    call: call({ id: "older", ended: "hung-up", endedAt: 2 }),
+    replies: [],
+    working: false,
+  });
+  pending.resolve({ callId: "c1" });
+  await run();
+  expect(h.session.view().phase).toBe("listening");
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3530: a previous message in the idle history cannot settle the next send", async () => {
+  const message = { ...reply("m1", "Quiet"), role: "user" as const };
+  let id = 0;
+  const h = harness({
+    sendSpoken: async () => ({ messageId: "m" + ++id }),
+    onChange(view) {
+      if (view.phase === "working" && id === 1) h.sync([message]);
+    },
+  });
+  await h.open();
+  h.speech.say("Quiet");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  h.sync([message]);
+  expect(h.session.view().phase).toBe("listening");
+  h.speech.say("Next");
+  await run(SAY_WORD_MS + SAY_PAUSE_MS);
+  expect(h.session.view().phase).toBe("working");
+  h.session.hangUp();
+  h.off(ended);
+});
+
+it("#3530: leaving after a recorded disconnect sends no second end when the start answer arrives", async () => {
+  const pending = Promise.withResolvers<{ callId: string }>();
+  const h = harness({ startCall: () => pending.promise });
+  await h.open();
+  h.session.sync({
+    call: call({ ended: "disconnected", endedAt: 2 }),
+    replies: [],
+    working: false,
+  });
+  h.session.hangUp();
+  pending.resolve({ callId: "c1" });
+  await run();
+  expect(h.sent).toEqual([start]);
+  h.off(ended);
+});
