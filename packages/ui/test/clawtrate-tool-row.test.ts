@@ -240,6 +240,14 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
+  it("#3546: says a remember that found its item already there made nothing", () => {
+    expect(row("remember", "Keeps a weekly plan.")?.done).toBe("Remembered “Keeps a weekly plan.”");
+    expect(row("remember", "Keeps a weekly plan.", { existed: true })).toMatchObject({
+      done: "Already remembered “Keeps a weekly plan.”",
+      title: "Keeps a weekly plan.",
+    });
+  });
+
   it("#3190: is never read from the call's arguments or result", () => {
     const args = { title: "Tide tables" };
     expect(row("render_page", undefined, { args })?.running).toBe("Rendering an HTML page");

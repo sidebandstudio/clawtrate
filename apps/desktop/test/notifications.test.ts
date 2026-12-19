@@ -291,6 +291,26 @@ describe("the desktop host's notifications", () => {
     expect(shown).toHaveLength(1);
   });
 
+  it("#3535: call replies stay quiet until hang-up while approvals still notify", async () => {
+    for (const focused of [true, false]) {
+      const { notifications, shown, armed } = await host({ focused });
+      const key = "agent:marlow:a";
+      const finish = () => {
+        notifications.update(state([task(key, { status: "running" })]), true);
+        notifications.update(state([task(key, { status: "done" })]), true);
+        for (const timer of armed()) timer.run();
+      };
+      notifications.calling(key);
+      finish();
+      expect(shown).toHaveLength(0);
+      notifications.update(state([asking(key)]), true);
+      expect(shown).toHaveLength(1);
+      notifications.calling(null);
+      finish();
+      expect(shown).toHaveLength(2);
+    }
+  });
+
   it("F-202 nothing is compared until the switches are read: a bot switched off stays off from the start", async () => {
     let answer: (text: string) => void = () => {};
     const shown: string[] = [];
@@ -746,6 +766,7 @@ describe("the desktop host's notifications", () => {
     const call = (channel: string, caller: string, ...args: unknown[]) =>
       handlers.get(`clawtrate:notifications:${channel}`)!(caller, ...args);
     expect([...handlers.keys()].sort()).toEqual([
+      "clawtrate:notifications:calling",
       "clawtrate:notifications:enabled",
       "clawtrate:notifications:get",
       "clawtrate:notifications:quiet",

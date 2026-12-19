@@ -73,6 +73,13 @@ export const BRIEF_READS = ["overnight", "questions", "routines", "tasks"] as co
 export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
 /** Where a brief goes: always its bot's chat, the routine's task; with `phone`, a notification too. */
 export type BriefDelivery = { chat: true; phone: boolean };
+/**
+ * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, the engine wasn't running when it
+ * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
+ * `no-subscription`, its bot has no subscription chosen on this machine.
+ */
+export const ROUTINE_SKIPS = ["missed", "busy", "too-soon", "no-subscription"] as const;
+export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
 
 export type RoutineSchedule = {
   kind: "cron" | "every" | "at" | "other";
@@ -120,6 +127,8 @@ export type Routine = {
   /** When the last run ended: its start plus its duration, when the gateway gives both. */
   lastEndedAt?: number | null;
   lastStatus: "ok" | "error" | "skipped" | null;
+  /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
+  lastSkip?: RoutineSkip;
   lastError: string | null;
   /**
    * On the engine: how the turn its last run started went, while that turn is kept. A failed one is
@@ -192,6 +201,8 @@ export type RoutineRun = {
   runId: string | null;
   runAt: number;
   status: "ok" | "error" | "skipped" | "other";
+  /** On the engine, for a skipped run: why. */
+  skip?: RoutineSkip;
   completion: "succeeded" | "failed" | "unknown" | null;
   error: string | null;
   summary: string | null;
@@ -620,6 +631,11 @@ export type NewRoutine = RoutineFields & { botId: string };
 export type NewBriefRoutine = Omit<NewRoutine, "delivery"> & {
   reads: BriefRead[];
   deliver: BriefDelivery;
+  /**
+   * The bot's own task its briefs go to ("This chat"), for a routine whose runs stay in one task;
+   * absent, its first run makes one. Sent only to an engine that takes it (`briefRoutines`).
+   */
+  taskId?: string;
 };
 
 /**

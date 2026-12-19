@@ -594,6 +594,7 @@ export const STEP: Bound = flagged<Step>()({
   // one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at most 122.
   engineTool: id(66),
   engineTitle: text(128),
+  existed: FLAG,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -1223,6 +1224,7 @@ const connection = object<ConnectionState>()({
   macComputer: FLAG,
   calls: FLAG,
   briefs: FLAG,
+  briefRoutines: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
@@ -2180,6 +2182,7 @@ const routine = object<Routine>()({
   lastRunAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
+  lastSkip: ENUM,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitingSessionKey: ID,

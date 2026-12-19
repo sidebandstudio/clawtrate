@@ -124,6 +124,8 @@ export const BOT_COPY_MAX_BYTES = 40 * 1024 * 1024;
 export const BOT_COPY_DEPTH_MAX = 8;
 /** How much of the memory files, together, the start-of-turn text carries. */
 export const TURN_MEMORY_MAX_BYTES = 16 * 1024;
+/** Of it, the person's profile takes at most this much, so it never crowds out the bot's own. */
+export const TURN_PROFILE_MAX_BYTES = TURN_MEMORY_MAX_BYTES / 4;
 /** The person's profile: this file in the profile's folder, beside the bots' folders. */
 export const PROFILE_FILE = "USER.md";
 /** A task's notes, in its bot's folder. */
@@ -1305,7 +1307,8 @@ export function readBotPicture(
  * What an agent is told from the bot's own files when its session opens: with `agentsMd`, for an
  * agent whose program doesn't read the folder's `AGENTS.md` itself, that first; `SOUL.md`; then its
  * memory, as notes, each part named with its scope and closed by a line that ends them: the
- * person's profile in the folder `profile` (when given), `USER.md`, `MEMORY.md`, and the notes of
+ * person's profile in the folder `profile` (when given, at most `TURN_PROFILE_MAX_BYTES` of it),
+ * `USER.md`, `MEMORY.md`, and the notes of
  * the task `taskId` (when given), together up to `TURN_MEMORY_MAX_BYTES`, saying what was left
  * out. A file that is missing or cannot be read is skipped. The caller appends its own text, the
  * bot's name in it.
@@ -1334,7 +1337,12 @@ export function turnText(
     const soul = read("SOUL.md", BOT_FILE_MAX_BYTES, false)?.text.trim() ?? "";
     if (soul !== "") parts.push(soul);
     const { profile, taskId } = options;
-    const memory: (readonly [string, string, (max: number) => ReadResult | undefined])[] = [
+    const memory: (readonly [
+      string,
+      string,
+      (max: number) => ReadResult | undefined,
+      share?: number,
+    ])[] = [
       ...(profile === undefined
         ? []
         : [
@@ -1348,6 +1356,7 @@ export function turnText(
                   return undefined;
                 }
               },
+              TURN_PROFILE_MAX_BYTES,
             ] as const,
           ]),
       [
@@ -1369,13 +1378,19 @@ export function turnText(
     let left = TURN_MEMORY_MAX_BYTES;
     const shown: string[] = [];
     const cut: string[] = [];
-    for (const [heading, name, readPart] of memory) {
-      const file = readPart(left);
+    for (const [heading, name, readPart, share = left] of memory) {
+      const max = Math.min(left, share);
+      const file = readPart(max);
       if (file === undefined) continue;
-      left -= Buffer.byteLength(file.text);
-      const text = file.text.trim();
+      // Bytes that are not UTF-8 decode to more bytes than were read: cut back to `max`.
+      const over = Buffer.byteLength(file.text) > max;
+      const whole = over
+        ? new TextDecoder().decode(Buffer.from(file.text).subarray(0, max), { stream: true })
+        : file.text;
+      left -= Buffer.byteLength(whole);
+      const text = whole.trim();
       if (text !== "") shown.push(`${heading}\n\n${text}`);
-      if (file.cut) cut.push(`the rest of ${name}`);
+      if (file.cut || over) cut.push(`the rest of ${name}`);
     }
     if (shown.length > 0 || cut.length > 0) {
       const leftOut = cut.length === 0 ? [] : [`[Left out to fit: ${cut.join("; ")}.]`];
@@ -1385,6 +1400,15 @@ export function turnText(
       );
     }
     return parts.length === 0 ? "" : `${parts.join("\n\n")}\n`;
+  });
+}
+
+/** Removes the notes of the task `taskId` from the bot's folder, when they are there. */
+export function removeTaskNotes(root: string, id: string, taskId: string): void {
+  guard(label(id), () => {
+    const folders = walk(botFolder(root, id).folder, ["memory", "tasks"], false);
+    const path = folders && join(folders.at(-1)!.path, `${taskId}.md`);
+    if (path !== undefined && entryAt(path)?.isFile()) rmSync(path);
   });
 }
 

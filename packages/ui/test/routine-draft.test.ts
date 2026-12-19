@@ -520,21 +520,19 @@ describe("the form's Repeats, to and from the engine's schedules", () => {
   });
 
   it("fills the form from a template, in the bot's usual zone, and makes nothing", () => {
-    const [morning, reading] = ROUTINE_TEMPLATES;
+    const [reading] = ROUTINE_TEMPLATES;
     const usual = [routine({ botId: "otto" })];
-    const filled = templateDraft(morning!, "otto", usual, NOW);
+    const filled = templateDraft(reading!, "otto", usual, NOW);
     expect(filled).toMatchObject({
       botId: "otto",
-      name: "Morning briefing",
-      when: "weekdays",
-      time: "08:00",
+      name: "Reading roundup",
+      text: "Find this week's best writing on what I'm working on. List five pieces, with a line on why each is worth reading.",
+      when: "weekly",
+      time: "17:00",
       tz: NY,
       from: null,
     });
-    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 8 * * 1-5");
-    expect(fieldsOfDraft(templateDraft(reading!, "otto", usual, NOW)).schedule.expr).toBe(
-      "0 17 * * 3",
-    );
+    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 17 * * 3");
     expect(problems(filled, NOW)).toEqual({});
   });
 });

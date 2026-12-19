@@ -189,6 +189,48 @@ describe("#3503: whether a brief can be drawn", () => {
     expect(kept.map((each) => drawnBrief(each) !== null)).toEqual([false, true, true]);
   });
 
+  it("#3558: draws a brief with no routine behind it, which the state keeps whole and counts like any other", () => {
+    const row: BriefRow = {
+      text: "Otto cleared the cache.",
+      sources: [{ kind: "task", taskId: "t1", botId: "otto" }],
+      answers: [],
+    };
+    const rows = Array.from({ length: 8 }, () => row);
+    const asked = { ...brief, routineId: null, needsYou: rows, today: rows, overnight: rows };
+    const items: TranscriptItem[] = [1, 2, 3].map((n) => ({
+      id: `m${n}`,
+      role: "assistant",
+      timestamp: n,
+      blocks: [{ kind: "text", text: "## Brief", messageId: `m${n}` }],
+      model: null,
+      routineBrief: n === 2 ? { ...asked, routineId: "routine-1" } : asked,
+    }));
+    // The page's row limit is shared the same way: the oldest loses its rows.
+    const kept = boundHistoryBriefs(items);
+    expect(kept.map((each) => drawnBrief(each) !== null)).toEqual([false, true, true]);
+    const newest = enforceState({
+      ...initialState,
+      transcripts: {
+        chat: {
+          ...emptyActivity,
+          sessionKey: "chat",
+          status: "ready",
+          items: kept,
+          error: null,
+          hasMore: false,
+          live: null,
+          linkedRuns: {},
+          interSession: [],
+          mcpTools: {},
+          loadedAt: 1,
+        },
+      },
+    }).transcripts.chat!.items[2]!;
+    expect(newest.routineBrief).toEqual(asked);
+    expect(newest.cut).toBeUndefined();
+    expect(drawnBrief(newest)).toEqual(asked);
+  });
+
   it("#3503: is none for a reply with no brief, or a path that only starts the same way", () => {
     expect(drawnBrief({})).toBeNull();
     expect(drawnBrief(item(["routineBriefs"]))).toBe(brief);

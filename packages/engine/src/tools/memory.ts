@@ -38,7 +38,7 @@ export const rememberTool = defineTool({
     "Saves one thing to remember, in a scope: personal for what is true of the person, bot for " +
     "what you should know next time, task for what matters only in this task. Each is given to " +
     "you at the start of your turns, and personal to each of the person's bots that uses their " +
-    "profile. Returns the text as saved, or why it was refused.",
+    "profile. Returns the text as saved, that it was already there, or why it was refused.",
   input: {
     scope: SCOPE,
     text: z
@@ -50,7 +50,14 @@ export const rememberTool = defineTool({
     const { botId, taskId } = context;
     const place = placeFor(context, scope);
     const saved = remember(place, botId, taskId, scope, text, sourceOf(context), Date.now());
-    return { text: `Remembered in ${WHERE[scope]}: ${saved}`, title: saved };
+    if (saved.existed) {
+      return {
+        text: `Already remembered in ${WHERE[scope]}: ${saved.text}`,
+        title: saved.text,
+        existed: true,
+      };
+    }
+    return { text: `Remembered in ${WHERE[scope]}: ${saved.text}`, title: saved.text };
   },
 });
 

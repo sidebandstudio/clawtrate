@@ -1281,7 +1281,7 @@ const RUNNER: Record<string, Decider> = {
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
     // A call of the engine's own tool, as the runner proved it: the tool's name, and the record's
     // title it gave, cut to the limit.
-    const { engineTool, engineTitle } = command.payload;
+    const { engineTool, engineTitle, engineExisted } = command.payload;
     const engine =
       typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
         ? {
@@ -1289,6 +1289,7 @@ const RUNNER: Record<string, Decider> = {
             ...(typeof engineTitle === "string" && engineTitle !== ""
               ? { engineTitle: engineTitle.slice(0, MAX_ENGINE_TITLE_CHARS) }
               : {}),
+            ...(engineExisted === true ? { engineExisted } : {}),
           }
         : {};
     // Only a task this turn's task started is named: the engine's own record says so. Its first

@@ -206,7 +206,9 @@ export function clawtrateToolRow(
   const title = titled ? titleText(call.engineTitle) : null;
   if (!titled || title === null) return { action, running, done, title: null };
   const [now, then] = titled;
-  return { action, running: `${now} “${title}”`, done: `${then} “${title}”`, title };
+  // A save that found its item already there says so: the row made nothing.
+  const said = call.existed === true && code === "remember" ? "Already remembered" : then;
+  return { action, running: `${now} “${title}”`, done: `${said} “${title}”`, title };
 }
 
 /**

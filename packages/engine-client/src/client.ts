@@ -197,7 +197,7 @@ export interface EngineClient extends HostClient {
    * no socket takes it now or a command under that id still waits. It is never sent again: when
    * its connection ends before the answer, on a drop, a silence, another engine or the end of the
    * client, it fails with `OutcomeUnknownError`, with the ids it made when only the shell was
-   * lost. Only bringing bots over's start and its settle use it.
+   * lost. Used for import starts and settles, and to avoid starting a call again on reconnect.
    */
   commandOnce(kind: string, payload: Payload, id: string): Promise<Committed>;
   call(kind: string, payload: Payload): Promise<unknown>;
@@ -285,7 +285,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const preview = hideOwnExcerpt(task.preview);
     return preview === task.preview ? task : { ...task, preview };
   };
-  const requests = createRequests(randomId());
+  const requests = createRequests(randomId(), () => store.get().connection);
   const follows = new Map<string, number>();
   const records = new Map<string, TaskRecord>();
   let bots: readonly ShellBot[] = [];
@@ -498,7 +498,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const taskId of follows.keys()) send(followFrame(taskId));
         // What waits goes again before anything sees the connection, so a request a listener of
         // the connected state makes is sent once, never again with it.
-        requests.resend(send, frame.replyQuotes === true);
+        requests.resend(send, frame);
         updates.welcomed(frame.startId, frame.version);
         // Connected, and in the same state each task followed behind until its follow on this
         // connection is answered: nothing reads it as in sync in between.
