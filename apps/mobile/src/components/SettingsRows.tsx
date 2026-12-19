@@ -4,7 +4,6 @@ import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { NameValueRow, StateValue } from "./NameValueRow.tsx";
-import { ClockRow } from "./ScreenFrame.tsx";
 import { Txt, type DotTone } from "./ui.tsx";
 
 export const settingsColumn = {
@@ -13,25 +12,6 @@ export const settingsColumn = {
   maxWidth: 560,
   paddingHorizontal: S["space-4"],
 } as const;
-
-/** `top`: its buttons start level with the top of a title on more than one line (UI rule 24). */
-export function SettingsHeader({ children, top = false }: { children: ReactNode; top?: boolean }) {
-  return (
-    <ClockRow>
-      <View
-        style={{
-          ...settingsColumn,
-          flexDirection: "row",
-          alignItems: top ? "flex-start" : "center",
-          paddingVertical: S["space-4"],
-          gap: S["space-3"],
-        }}
-      >
-        {children}
-      </View>
-    </ClockRow>
-  );
-}
 
 export function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
   const { c } = useTheme();
