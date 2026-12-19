@@ -33,6 +33,7 @@ it("#3348: the native Mac computer code never accesses the keychain", () => {
     "link-policy.h",
     "link-module.m",
     "permission-probe.h",
+    "paired-frame.h",
   ]) {
     expect(native(name)).not.toMatch(/keychain|SecItem|SecAccessControl|dlsym|dlopen/i);
   }
@@ -52,6 +53,9 @@ it("#3348: paired checks and previews require the signed parent even in a build 
   expect(consoleSource).toContain("if (includeApp) return check(display);");
   expect(native("permission-probe.h")).toContain("AXIsProcessTrusted()");
   expect(preview).toMatch(/while \(getchar.*previewBlocked\(display, includeApp\).*puts\(blocked/s);
+  expect(preview).toContain("if (includeApp && full) output.paired = [PairedFrame new]");
+  expect(preview).toMatch(/SCStreamFrameInfoDisplayTime.*receive:frame idle:NO sampled:sampled/s);
+  expect(preview).toMatch(/while \(getchar.*after:mach_absolute_time\(\).*: output.frame/s);
 });
 
 it("#3348: only the embedded child can ask macOS for confirmation in its private home", () => {
