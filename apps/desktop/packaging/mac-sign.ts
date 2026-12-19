@@ -12,7 +12,7 @@
 // with its own and without --deep, so nothing signed after the helper re-signs it.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { PRODUCT_NAME } from "../src/main/identity.ts";
@@ -71,22 +71,55 @@ export async function signDeveloperId<T extends SignOptions>(
   checkMicrophone(options.app, "developer-id");
 }
 
-/** The entitlements' keys a signature carries, for one architecture when `arch` is given. */
-export function entitlementKeys(target: string, arch?: "arm64" | "x86_64"): string[] {
-  const shown = execFileSync(
-    "codesign",
-    ["--display", "--entitlements", "-", "--xml", ...(arch ? ["--arch", arch] : []), target],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-  );
-  return [...shown.matchAll(/<key>([^<]+)<\/key>/g)].map(([, key]) => key!).sort();
+/** What codesign says of a file that has no signature; any other failure is an error. */
+const NOT_SIGNED = "code object is not signed at all";
+
+/** Whether `file` has no signature at all. Throws on any other failure to read it. */
+export function unsigned(file: string): boolean {
+  const shown = spawnSync("codesign", ["--display", file], { encoding: "utf8" });
+  if (shown.status === 0) return false;
+  if (shown.stderr.includes(NOT_SIGNED)) return true;
+  throw new Error(`codesign could not read ${file}: ${shown.stderr.trim()}`);
 }
 
-/** The keys of an entitlements file. */
-export function fileKeys(file: string): string[] {
-  const text = execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", "-", file], {
+/** The keys of a property list whose value is true, sorted. */
+function trueKeys(plist: string): string[] {
+  if (!plist.trim()) return [];
+  const json = execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "-"], {
+    input: plist,
     encoding: "utf8",
   });
-  return [...text.matchAll(/<key>([^<]+)<\/key>/g)].map(([, key]) => key!).sort();
+  const values = JSON.parse(json) as Record<string, unknown>;
+  return Object.keys(values)
+    .filter((key) => values[key] === true)
+    .sort();
+}
+
+/**
+ * The entitlements a signature turns on (set to true), for one architecture when `arch` is given.
+ * Code with no signature at all carries none; any other failure to read one throws.
+ */
+export function entitlementKeys(target: string, arch?: string): string[] {
+  const shown = spawnSync(
+    "codesign",
+    ["--display", "--entitlements", "-", "--xml", ...(arch ? ["--arch", arch] : []), target],
+    { encoding: "utf8" },
+  );
+  if (shown.status !== 0) {
+    if (shown.stderr.includes(NOT_SIGNED)) return [];
+    throw new Error(`codesign could not read ${target}'s entitlements: ${shown.stderr.trim()}`);
+  }
+  return trueKeys(shown.stdout);
+}
+
+/** The architectures of a Mach-O file's slices. */
+export function slices(file: string): string[] {
+  return execFileSync("/usr/bin/lipo", ["-archs", file], { encoding: "utf8" }).trim().split(/\s+/);
+}
+
+/** The entitlements an entitlements file turns on. */
+export function fileKeys(file: string): string[] {
+  return trueKeys(readFileSync(file, "utf8"));
 }
 
 const MACH_O = new Set(["feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca"]);
@@ -101,8 +134,11 @@ function machO(file: string): boolean {
   }
 }
 
-/** Every bundle and Mach-O file inside an app, the app itself excluded; links are not followed. */
-export function nestedCode(app: string): string[] {
+/**
+ * Every bundle and Mach-O file inside `folder` (an app's Contents by default), each listed after
+ * what it encloses; links are not followed.
+ */
+export function nestedCode(app: string, folder = join(app, "Contents")): string[] {
   const found: string[] = [];
   const walk = (folder: string) => {
     for (const entry of readdirSync(folder)) {
@@ -114,8 +150,8 @@ export function nestedCode(app: string): string[] {
       } else if (stat.isFile() && machO(path)) found.push(path);
     }
   };
-  walk(join(app, "Contents"));
-  return found.sort();
+  walk(folder);
+  return found;
 }
 
 const same = (a: readonly string[], b: readonly string[]) =>
@@ -129,18 +165,27 @@ const same = (a: readonly string[], b: readonly string[]) =>
  */
 export function checkMicrophone(app: string, plan: "developer-id" | "ad-hoc"): void {
   const helper = speechHelper(app);
-  if (!same(entitlementKeys(app), fileKeys(APP_ENTITLEMENTS)))
-    throw new Error(`${app} is not signed with the app's entitlements.`);
+  const executable = resolve(app, "Contents", "MacOS", PRODUCT_NAME);
+  for (const arch of [undefined, ...slices(executable)])
+    if (!same(entitlementKeys(arch ? executable : app, arch), fileKeys(APP_ENTITLEMENTS)))
+      throw new Error(
+        `${app}${arch ? ` (${arch})` : ""} is not signed with the app's entitlements.`,
+      );
   for (const arch of ["arm64", "x86_64"] as const)
     if (!same(entitlementKeys(helper, arch), [AUDIO_INPUT]))
       throw new Error(`${SPEECH_FILE} (${arch}) carries more or less than the microphone.`);
   // The app's own executable carries the app's signature.
-  const itself = [helper, resolve(app, "Contents", "MacOS", PRODUCT_NAME)];
+  const itself = [helper, executable];
+  // Every slice of every Mach-O file, and each bundle as codesign shows it.
   for (const code of nestedCode(app)) {
     if (itself.includes(resolve(code))) continue;
-    const keys = entitlementKeys(code);
-    if (plan === "ad-hoc" ? keys.length > 0 : keys.includes(AUDIO_INPUT))
-      throw new Error(`${code} carries ${plan === "ad-hoc" ? "entitlements" : "the microphone"}.`);
+    for (const arch of lstatSync(code).isFile() ? slices(code) : [undefined]) {
+      const keys = entitlementKeys(code, arch);
+      if (plan === "ad-hoc" ? keys.length > 0 : keys.includes(AUDIO_INPUT))
+        throw new Error(
+          `${code}${arch ? ` (${arch})` : ""} carries ${plan === "ad-hoc" ? "entitlements" : "the microphone"}.`,
+        );
+    }
   }
   if (plan === "ad-hoc") return;
   const signature = (target: string, arch?: string) => {
@@ -171,8 +216,10 @@ export function checkMicrophone(app: string, plan: "developer-id" | "ad-hoc"): v
 /**
  * Sign an unsigned build ad hoc ("-": no certificate, no keychain). `helpers` is every file
  * afterPack put in Contents/Helpers; anything there or elsewhere that is not accounted for stops
- * the build. Inside out, the app last: each helper file, the speech helper with the microphone,
- * each bundle in Frameworks with everything inside it, then the app with its own entitlements.
+ * the build. Inside out, the app last: each helper file, the speech helper with the microphone;
+ * in each bundle in Frameworks, each Mach-O file with no signature at all (Electron's Intel
+ * libraries and Squirrel's ShipIt come so), then the bundle with everything inside it; then the
+ * app with its own entitlements. Only the app and the speech helper get entitlements.
  */
 export function signAdHoc(app: string, helpers: readonly string[]): void {
   const contents = join(app, "Contents");
@@ -220,8 +267,12 @@ export function signAdHoc(app: string, helpers: readonly string[]): void {
       ...(entry === SPEECH_FILE ? ["--entitlements", SPEECH_ENTITLEMENTS] : []),
       join(contents, "Helpers", entry),
     ]);
-  for (const entry of frameworks)
-    codesign(["--force", "--deep", "--sign", "-", join(contents, "Frameworks", entry)]);
+  for (const entry of frameworks) {
+    const bundle = join(contents, "Frameworks", entry);
+    for (const code of nestedCode(app, bundle))
+      if (lstatSync(code).isFile() && unsigned(code)) codesign(["--force", "--sign", "-", code]);
+    codesign(["--force", "--deep", "--sign", "-", bundle]);
+  }
   codesign(["--force", "--sign", "-", "--entitlements", APP_ENTITLEMENTS, app]);
   codesign(["--verify", "--deep", "--strict", app]);
 }

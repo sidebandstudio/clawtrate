@@ -50,7 +50,11 @@ const STEPS: { step: string; uses: string[] }[] = [
   },
   {
     step: "vitest run apps/desktop/test/mac/speech-helper.test.ts",
-    uses: ["vitest.config.ts", "apps/desktop/packaging/mac"],
+    uses: [
+      "vitest.config.ts",
+      "apps/desktop/packaging/mac",
+      "apps/desktop/test/mac/fixtures/speech-session-driver.m",
+    ],
   },
   {
     step: "vitest run apps/mobile/test/brief-open.test.ts",

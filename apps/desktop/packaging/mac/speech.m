@@ -22,17 +22,13 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 #import <Speech/Speech.h>
-#import <errno.h>
 #import <math.h>
 #import <os/lock.h>
 #import <stdio.h>
 #import <string.h>
 #import <unistd.h>
+#import "speech-session.h"
 
-/** How long "stop" waits for the recognizer's settled words before it sends the last ones heard. */
-static const double FINAL_WAIT_SECONDS = 1.0;
-/** The shortest time between two levels. */
-static const double LEVEL_SECONDS = 0.05;
 /** The level of silence, in decibels: anything quieter reads as 0. */
 static const float LEVEL_FLOOR_DB = -50;
 
@@ -86,17 +82,13 @@ static int probe(void) {
 }
 
 // Listening. Everything below runs on the main queue, except the audio tap, which only hands the
-// audio to the current request and measures its level.
+// audio to the current request and measures its level. The session (speech-session.m) holds the
+// output, the commands and the ways out.
+static SpeechSession *session;
 static AVAudioEngine *engine;
 static SFSpeechRecognizer *recognizer;
 static SFSpeechAudioBufferRecognitionRequest *request;
 static os_unfair_lock requestLock = OS_UNFAIR_LOCK_INIT;
-/** The words settled by earlier pieces of this listening, and all the words heard so far. */
-static NSString *settled = @"";
-static NSString *heard = @"";
-/** "stop" came: nothing new starts, and the next settled words end the helper. */
-static BOOL stopping;
-static CFAbsoluteTime lastLevel;
 
 static void setRequest(SFSpeechAudioBufferRecognitionRequest *next) {
     os_unfair_lock_lock(&requestLock);
@@ -111,25 +103,6 @@ static SFSpeechAudioBufferRecognitionRequest *currentRequest(void) {
     return current;
 }
 
-static void refused(NSString *what) __attribute__((noreturn));
-static void failed(NSString *why) __attribute__((noreturn));
-static void finished(void) __attribute__((noreturn));
-
-static void refused(NSString *what) {
-    say(@{@"refused": what});
-    exit(0);
-}
-
-static void failed(NSString *why) {
-    say(@{@"failed": why});
-    exit(0);
-}
-
-static void finished(void) {
-    say(@{@"final": heard});
-    exit(0);
-}
-
 /** The microphone off at once: no more audio reaches the recognizer. */
 static void endAudio(void) {
     if (!engine) return;
@@ -137,29 +110,6 @@ static void endAudio(void) {
     [engine stop];
     engine = nil;
     [currentRequest() endAudio];
-}
-
-static void stop(void) {
-    if (stopping) return;
-    stopping = YES;
-    // Still asking or checking: nothing was heard, and a yes that comes later starts nothing.
-    if (!engine) finished();
-    endAudio();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(FINAL_WAIT_SECONDS * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ finished(); });
-}
-
-static void hear(NSString *piece) {
-    NSString *words = settled.length && piece.length
-        ? [NSString stringWithFormat:@"%@ %@", settled, piece]
-        : (piece.length ? piece : settled);
-    if ([words isEqualToString:heard]) return;
-    heard = words;
-    say(@{@"words": words});
-}
-
-static BOOL silence(NSError *error) {
-    return [error.domain isEqualToString:@"kAFAssistantErrorDomain"] && error.code == 1110;
 }
 
 /**
@@ -170,25 +120,15 @@ static void listenPiece(void) {
     SFSpeechAudioBufferRecognitionRequest *piece = [SFSpeechAudioBufferRecognitionRequest new];
     piece.requiresOnDeviceRecognition = YES;
     piece.shouldReportPartialResults = YES;
+    if (@available(macOS 13.0, *)) piece.addsPunctuation = YES;
     setRequest(piece);
     [recognizer recognitionTaskWithRequest:piece
                              resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
         if (currentRequest() != piece) return;
-        if (result) {
-            NSString *text = result.bestTranscription.formattedString;
-            hear(text);
-            if (!result.isFinal) return;
-            if (stopping) finished();
-            if (!text.length)
-                failed(heard.length ? @"It stopped listening after a pause." : @"Nothing was heard.");
-            settled = heard;
-            listenPiece();
-            return;
-        }
-        if (stopping) finished();
-        if (silence(error))
-            failed(heard.length ? @"It stopped listening after a pause." : @"Nothing was heard.");
-        failed(@"Speech recognition stopped.");
+        [session recognized:result ? result.bestTranscription.formattedString : nil
+                      final:result.isFinal
+                      error:error
+                  nextPiece:^{ listenPiece(); }];
     }];
 }
 
@@ -202,13 +142,6 @@ static float levelOf(AVAudioPCMBuffer *buffer) {
     return fminf(1, fmaxf(0, (db - LEVEL_FLOOR_DB) / -LEVEL_FLOOR_DB));
 }
 
-static void level(float value) {
-    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (stopping || !engine || now - lastLevel < LEVEL_SECONDS) return;
-    lastLevel = now;
-    say(@{@"level": @(round(value * 100) / 100)});
-}
-
 /** After both yeses: the recognizer checked on the device, then the microphone on. */
 static void start(void) {
     NSLocale *locale = language();
@@ -216,87 +149,72 @@ static void start(void) {
     if (!recognizer) {
         NSString *name = [[NSLocale localeWithLocaleIdentifier:@"en"]
             localizedStringForLocaleIdentifier:locale.localeIdentifier] ?: locale.localeIdentifier;
-        failed([NSString stringWithFormat:@"This Mac can’t recognize %@ on the device.", name]);
+        [session fail:[NSString stringWithFormat:@"This Mac can’t recognize %@.", name]];
+        return;
     }
-    if (!recognizer.isAvailable) failed(@"Speech recognition isn’t available right now.");
+    if (!recognizer.isAvailable) {
+        [session fail:@"Speech recognition isn’t available right now."];
+        return;
+    }
     recognizer.queue = NSOperationQueue.mainQueue;
     engine = [AVAudioEngine new];
     AVAudioInputNode *input = engine.inputNode;
     AVAudioFormat *format = [input outputFormatForBus:0];
-    if (format.sampleRate <= 0 || format.channelCount == 0) failed(@"There’s no microphone.");
+    if (format.sampleRate <= 0 || format.channelCount == 0) {
+        [session fail:@"There’s no microphone."];
+        return;
+    }
     listenPiece();
     [input installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
         [currentRequest() appendAudioPCMBuffer:buffer];
         float value = levelOf(buffer);
-        dispatch_async(dispatch_get_main_queue(), ^{ level(value); });
+        dispatch_async(dispatch_get_main_queue(), ^{ [session level:value]; });
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification
                                                     object:engine
                                                      queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *note) {
-        if (stopping) return;
-        endAudio();
-        failed(@"The microphone changed.");
+        if (!session.over) [session fail:@"The microphone changed."];
     }];
     [engine prepare];
     NSError *error = nil;
-    if (![engine startAndReturnError:&error]) failed(@"The microphone didn’t start.");
-    say(@{@"ready": @YES});
+    if (![engine startAndReturnError:&error]) {
+        [session fail:@"The microphone didn’t start."];
+        return;
+    }
+    [session ready];
 }
 
 static void ask(void) {
     // An answer already given is not asked again: the system would say no without asking.
     AVAuthorizationStatus microphone = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
-    if (microphone == AVAuthorizationStatusDenied || microphone == AVAuthorizationStatusRestricted)
-        refused(@"microphone");
+    if (microphone == AVAuthorizationStatusDenied || microphone == AVAuthorizationStatusRestricted) {
+        [session refused:@"microphone"];
+        return;
+    }
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (stopping) return;
-            if (!granted) refused(@"microphone");
+            if (session.over) return;
+            if (!granted) {
+                [session refused:@"microphone"];
+                return;
+            }
             [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (stopping) return;
-                    if (status != SFSpeechRecognizerAuthorizationStatusAuthorized) refused(@"speech");
-                    start();
+                    if (session.over) return;
+                    if (status == SFSpeechRecognizerAuthorizationStatusAuthorized) start();
+                    else [session refused:@"speech"];
                 });
             }];
         });
     }];
 }
 
-/** "stop" on standard input finishes; standard input closing ends the helper at once. */
-static dispatch_source_t commands;
-
-static void readCommands(void) {
-    commands =
-        dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, STDIN_FILENO, 0, dispatch_get_main_queue());
-    NSMutableData *pending = [NSMutableData new];
-    dispatch_source_set_event_handler(commands, ^{
-        char buffer[256];
-        ssize_t count = read(STDIN_FILENO, buffer, sizeof buffer);
-        if (count < 0 && errno == EINTR) return;
-        if (count <= 0) exit(0);
-        [pending appendBytes:buffer length:(NSUInteger)count];
-        for (;;) {
-            const char *bytes = pending.bytes;
-            const char *end = memchr(bytes, '\n', pending.length);
-            if (!end) break;
-            NSUInteger length = (NSUInteger)(end - bytes);
-            BOOL isStop = length == 4 && !memcmp(bytes, "stop", 4);
-            [pending replaceBytesInRange:NSMakeRange(0, length + 1) withBytes:NULL length:0];
-            if (isStop) stop();
-        }
-    });
-    dispatch_resume(commands);
-}
-
 static int listening(void) {
-    // Ended with the app: once a second, a helper whose parent is gone exits.
-    pid_t parent = getppid();
-    [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
-        if (getppid() != parent) exit(0);
-    }];
-    readCommands();
+    session = [[SpeechSession alloc] initWithOutput:[[SpeechOutput alloc] initWithDescriptor:STDOUT_FILENO]
+                                        stopCapture:^{ endAudio(); }];
+    [session watchParent];
+    [session readCommands:STDIN_FILENO];
     ask();
     [NSRunLoop.mainRunLoop run];
     return 0;

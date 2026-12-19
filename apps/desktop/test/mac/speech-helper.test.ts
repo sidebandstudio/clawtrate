@@ -1,10 +1,25 @@
 // The speech helper on a Mac, built as packaging builds it, and the ad hoc signing of an app that
 // carries it. The helper's listening mode is never run: it asks the system for the microphone. Its
-// probe reads the system's current answers and asks for nothing. The macos job runs this file.
+// probe reads the system's current answers and asks for nothing. The helper's own session (its
+// output, commands, ways out and words) runs here in a driver built from the same source files,
+// with stand-ins for the microphone and the recognizer (fixtures/speech-session-driver.m). The
+// macos job runs this file.
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import type { Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { checkMicrophone, entitlementKeys, signAdHoc } from "../../packaging/mac-sign.ts";
 import {
@@ -40,6 +55,49 @@ function app(): { app: string; helper: string } {
   copyFileSync("/usr/bin/true", join(contents, "MacOS", "Clawtrate"));
   copyFileSync("/usr/bin/true", join(contents, "Helpers", HAPTICS_FILE));
   return { app, helper: join(contents, "Helpers", SPEECH_FILE) };
+}
+
+/** Compile C from `source` with clang, for `arch` alone, into `output`. */
+function compileC(source: string, output: string, arch: string, extra: string[] = []) {
+  execFileSync("/usr/bin/xcrun", ["clang", "-arch", arch, ...extra, "-x", "c", "-", "-o", output], {
+    input: source,
+  });
+}
+
+const signedAtAll = (file: string) =>
+  spawnSync("codesign", ["--display", file], { encoding: "utf8" }).status === 0;
+
+/**
+ * A framework in the app's Frameworks the way Electron's Intel build comes: its own code signed
+ * by nobody yet, a library in Libraries and an executable in Resources with no signature at all.
+ */
+function intelFramework(contents: string): string[] {
+  const framework = join(contents, "Frameworks", "Leafy.framework");
+  const version = join(framework, "Versions", "A");
+  for (const folder of ["Libraries", "Resources"])
+    mkdirSync(join(version, folder), { recursive: true });
+  writeFileSync(
+    join(version, "Resources", "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.clawtrate.test.leafy</string>
+<key>CFBundleExecutable</key><string>Leafy</string>
+<key>CFBundlePackageType</key><string>FMWK</string>
+</dict></plist>
+`,
+  );
+  compileC("int leafy(void) { return 0; }", join(version, "Leafy"), "x86_64", ["-dynamiclib"]);
+  const leaves = [
+    join(version, "Libraries", "libleaf.dylib"),
+    join(version, "Resources", "Shipper"),
+  ];
+  compileC("int leaf(void) { return 0; }", leaves[0]!, "x86_64", ["-dynamiclib"]);
+  compileC("int main(void) { return 0; }", leaves[1]!, "x86_64");
+  symlinkSync("A", join(framework, "Versions", "Current"));
+  symlinkSync("Versions/Current/Leafy", join(framework, "Leafy"));
+  symlinkSync("Versions/Current/Resources", join(framework, "Resources"));
+  return leaves;
 }
 
 describe.runIf(process.platform === "darwin")(
@@ -89,6 +147,48 @@ describe.runIf(process.platform === "darwin")("an app signed ad hoc with the spe
     expect(() => checkMicrophone(bundle, "ad-hoc")).toThrow(/ClawtrateSpeech/);
   });
 
+  it("signs nested Intel code that comes with no signature, with no entitlements, before its framework", () => {
+    const { app: bundle } = app();
+    const leaves = intelFramework(join(bundle, "Contents"));
+    for (const leaf of leaves) expect(signedAtAll(leaf), leaf).toBe(false);
+    signAdHoc(bundle, [HAPTICS_FILE, SPEECH_FILE]);
+    for (const leaf of leaves) {
+      expect(signedAtAll(leaf), leaf).toBe(true);
+      expect(entitlementKeys(leaf, "x86_64"), leaf).toEqual([]);
+    }
+    expect(() => checkMicrophone(bundle, "ad-hoc")).not.toThrow();
+    execFileSync("codesign", ["--verify", "--deep", "--strict", bundle]);
+  });
+
+  it("reads an entitlement as on only when it is true, and stops on any codesign failure but no signature", () => {
+    const folder = tempDir("entitlements-");
+    const file = join(folder, "tool");
+    copyFileSync("/usr/bin/true", file);
+    writeFileSync(
+      join(folder, "e.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>com.apple.security.device.audio-input</key><false/>
+<key>com.apple.security.cs.allow-jit</key><true/>
+</dict></plist>
+`,
+    );
+    execFileSync("codesign", [
+      "--force",
+      "--sign",
+      "-",
+      "--entitlements",
+      join(folder, "e.plist"),
+      file,
+    ]);
+    expect(entitlementKeys(file)).toEqual(["com.apple.security.cs.allow-jit"]);
+    compileC("int main(void) { return 0; }", join(folder, "bare"), "x86_64");
+    expect(entitlementKeys(join(folder, "bare"), "x86_64")).toEqual([]);
+    expect(() => entitlementKeys(join(folder, "missing"))).toThrow(/codesign could not read/);
+    expect(() => entitlementKeys(file, "ppc")).toThrow(/codesign could not read/);
+  });
+
   it("stops before signing anything that is not accounted for", () => {
     const cases: [string, (contents: string) => void, RegExp][] = [
       [
@@ -121,3 +221,323 @@ describe.runIf(process.platform === "darwin")("an app signed ad hoc with the spe
     );
   });
 });
+
+/** The session driver, built once for this file from the helper's own session and words files. */
+const driverFolder = process.platform === "darwin" ? tempDir("speech-driver-") : "";
+let built: string | undefined;
+function sessionDriver(): string {
+  if (built) return built;
+  const output = join(driverFolder, "driver");
+  const mac = join(import.meta.dirname, "../../packaging/mac");
+  execFileSync("/usr/bin/xcrun", [
+    "clang",
+    "-fobjc-arc",
+    "-Wall",
+    "-Werror",
+    `-I${mac}`,
+    "-framework",
+    "Foundation",
+    join(mac, "speech-words.m"),
+    join(mac, "speech-session.m"),
+    join(import.meta.dirname, "fixtures", "speech-session-driver.m"),
+    "-o",
+    output,
+  ]);
+  return (built = output);
+}
+
+type Session = {
+  child: ChildProcess;
+  out: string;
+  err: string;
+  exit: Promise<number | null>;
+  event(line: string): void;
+  stop(): void;
+  /** The helper's lines, each parsed; a last line cut off at exit is left out. */
+  lines(): unknown[];
+  /** What the stand-ins noted on standard error. */
+  notes(): Record<string, unknown>[];
+};
+
+let sinks = 0;
+
+/**
+ * A session on the driver. With `stalled`, its output goes to a FIFO nothing reads until `drain`,
+ * after the session ended: a reader that stopped reading.
+ */
+function session({ stalled = false } = {}): Session & { drain(): Promise<void> } {
+  let sink: number | undefined;
+  if (stalled) {
+    const fifo = join(driverFolder, `sink-${(sinks += 1)}`);
+    execFileSync("/usr/bin/mkfifo", [fifo]);
+    // Opened for writing too, so it never reads as closed, and without waiting for a reader.
+    sink = openSync(fifo, constants.O_RDWR | constants.O_NONBLOCK);
+  }
+  const child = spawn(sessionDriver(), [], {
+    stdio: ["pipe", sink ?? "pipe", "pipe", "pipe"],
+  });
+  const run = {
+    child,
+    out: "",
+    err: "",
+    exit: new Promise<number | null>((done) => child.on("exit", (code) => done(code))),
+    event: (line: string) => (child.stdio[3] as Writable).write(`${line}\n`),
+    stop: () => child.stdin!.write("stop\n"),
+    lines: () =>
+      run.out
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => JSON.parse(line) as unknown),
+    notes: () =>
+      run.err
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>),
+    drain: async () => {
+      const buffer = Buffer.alloc(65_536);
+      for (;;) {
+        let count: number;
+        try {
+          count = readSync(sink!, buffer);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EAGAIN") break;
+          throw error;
+        }
+        if (count === 0) break;
+        run.out += buffer.subarray(0, count).toString();
+      }
+      closeSync(sink!);
+    },
+  };
+  // A session that ended has closed its end of these: a late write is dropped.
+  for (const input of [child.stdin!, child.stdio[3] as Writable]) input.on("error", () => {});
+  if (!stalled) child.stdout!.on("data", (data: Buffer) => (run.out += data.toString()));
+  child.stderr!.on("data", (data: Buffer) => (run.err += data.toString()));
+  return run;
+}
+
+async function until(check: () => boolean, what: string, ms = 5_000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`waited ${ms} ms for ${what}`);
+    await sleep(2);
+  }
+}
+
+/** Every event sent so far has been taken. */
+async function marked(run: Session) {
+  run.event("mark");
+  await until(() => run.notes().some((note) => note.mark), "the events taken");
+}
+
+const capture = (run: Session) => run.notes().find((note) => note.capture === "stopped");
+
+/** Events, then "stop" once the lines so far are out, then more events once the microphone is off. */
+async function script(
+  before: string[],
+  after?: string[],
+): Promise<{ lines: unknown[]; run: Session }> {
+  const run = session();
+  for (const line of before) run.event(line);
+  if (after) {
+    await marked(run);
+    run.stop();
+    await until(() => capture(run) !== undefined, "the microphone off");
+    for (const line of after) run.event(line);
+  }
+  expect(await run.exit).toBe(0);
+  return { lines: run.lines(), run };
+}
+
+describe.runIf(process.platform === "darwin")("the speech helper's words, on stand-ins", () => {
+  const ready = { ready: true };
+  it.each([
+    [
+      "an empty settle after words keeps them",
+      ["ready", "words new phrase", "final"],
+      undefined,
+      [ready, { words: "new phrase" }, { failed: "There was a long pause." }],
+    ],
+    [
+      "an empty settle after a settled piece keeps both",
+      ["ready", "final first phrase", "words new phrase", "final"],
+      undefined,
+      [
+        ready,
+        { words: "first phrase" },
+        { words: "first phrase new phrase" },
+        { failed: "There was a long pause." },
+      ],
+    ],
+    [
+      "an empty settle after Done sends the words heard",
+      ["ready", "words new phrase"],
+      ["final"],
+      [ready, { words: "new phrase" }, { final: "new phrase" }],
+    ],
+    [
+      "an empty settle after Done keeps the settled piece too",
+      ["ready", "final first phrase", "words new phrase"],
+      ["final"],
+      [
+        ready,
+        { words: "first phrase" },
+        { words: "first phrase new phrase" },
+        { final: "first phrase new phrase" },
+      ],
+    ],
+    [
+      "the word that comes after Done still lands",
+      ["ready", "words new phrase"],
+      ["final new phrase complete"],
+      [
+        ready,
+        { words: "new phrase" },
+        { words: "new phrase complete" },
+        { final: "new phrase complete" },
+      ],
+    ],
+    [
+      "a revision replaces the words, and Done's wait ends with them",
+      ["ready", "words new frase", "words new phrase"],
+      [],
+      [ready, { words: "new frase" }, { words: "new phrase" }, { final: "new phrase" }],
+    ],
+    [
+      "silence at the start",
+      ["ready", "silence"],
+      undefined,
+      [ready, { failed: "Nothing was heard." }],
+    ],
+    [
+      "an empty settle at the start",
+      ["ready", "final"],
+      undefined,
+      [ready, { failed: "Nothing was heard." }],
+    ],
+    [
+      "a recognizer error",
+      ["ready", "words hello", "error"],
+      undefined,
+      [ready, { words: "hello" }, { failed: "Speech recognition ran into a problem." }],
+    ],
+    [
+      "words that come with an error",
+      ["ready", "words+error hello"],
+      undefined,
+      [ready, { words: "hello" }, { failed: "Speech recognition ran into a problem." }],
+    ],
+    ["a refusal", ["refused microphone"], undefined, [{ refused: "microphone" }]],
+  ])("%s", async (_, before, after, expected) => {
+    const { lines } = await script(before, after);
+    expect(lines).toEqual(expected);
+  });
+
+  it("starts a new piece when the recognizer settles one at a pause", async () => {
+    const { run } = await script(["ready", "final first phrase", "words second", "final"]);
+    expect(run.notes().filter((note) => note.piece)).toHaveLength(1);
+  });
+
+  it("Done before the microphone is on sends nothing heard at once", async () => {
+    const run = session();
+    run.stop();
+    expect(await run.exit).toBe(0);
+    expect(run.lines()).toEqual([{ final: "" }]);
+  });
+
+  it("turns the microphone off before it reports a failure or the settled words", async () => {
+    for (const [before, after, last] of [
+      [
+        ["ready", "words hello", "fail The microphone changed."],
+        undefined,
+        { failed: "The microphone changed." },
+      ],
+      [
+        ["ready", "words hello", "error"],
+        undefined,
+        { failed: "Speech recognition ran into a problem." },
+      ],
+      [["ready", "words hello"], ["final hello there"], { final: "hello there" }],
+    ] as const) {
+      const { lines, run } = await script([...before], after && [...after]);
+      expect(lines.at(-1)).toEqual(last);
+      // When the microphone went off, the last line was not yet queued.
+      expect(capture(run)!.queued).toBeLessThan(lines.length);
+    }
+  });
+});
+
+describe.runIf(process.platform === "darwin")(
+  "the speech helper's output, read slowly or not at all",
+  () => {
+    /** Enough words, each a different line, to fill the pipe many times over. */
+    const flood = "flood 64 16384";
+
+    async function stopAfterFlood(stalled: boolean) {
+      const run = session({ stalled });
+      run.event("ready");
+      run.event(flood);
+      run.event("words flooded");
+      await marked(run);
+      const asked = performance.now();
+      run.stop();
+      await until(() => capture(run) !== undefined, "the microphone off");
+      const off = performance.now() - asked;
+      expect(await run.exit).toBe(0);
+      const ended = performance.now() - asked;
+      if (stalled) await run.drain();
+      return { run, off, ended };
+    }
+
+    it("turns the microphone off on Done at once, and ends in bounded time, whether the output is read or not", async () => {
+      const read = await stopAfterFlood(false);
+      const unread = await stopAfterFlood(true);
+      console.log(
+        `Done to microphone off: read ${read.off.toFixed(1)} ms, unread ${unread.off.toFixed(1)} ms; to exit: read ${read.ended.toFixed(0)} ms, unread ${unread.ended.toFixed(0)} ms`,
+      );
+      for (const { off, ended } of [read, unread]) {
+        expect(off).toBeLessThan(250);
+        // One second for the settled words, half a second for the last line, and room for a busy runner.
+        expect(ended).toBeLessThan(3_000);
+      }
+      // Read, the last words and the settled ones arrive whole.
+      expect(read.run.lines().slice(-2)).toEqual([{ words: "flooded" }, { final: "flooded" }]);
+      // Unread, the lines that were written are whole and in order, and newer words replaced unsent ones.
+      const lines = unread.run.lines();
+      expect(lines[0]).toEqual({ ready: true });
+      const words = lines.filter((line) => (line as { words?: string }).words !== undefined);
+      expect(words.length).toBeLessThan(64);
+      const numbers = words.map((line) => Number((line as { words: string }).words.split(" ")[0]));
+      expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    });
+
+    it("ends at once when its input closes, whether the output is read or not", async () => {
+      const times: number[] = [];
+      for (const stalled of [false, true]) {
+        const run = session({ stalled });
+        run.event("ready");
+        run.event(flood);
+        await marked(run);
+        const asked = performance.now();
+        run.child.stdin!.end();
+        expect(await run.exit).toBe(0);
+        times.push(performance.now() - asked);
+        expect(capture(run)).toBeDefined();
+        if (stalled) await run.drain();
+        expect(run.lines().some((line) => (line as { final?: string }).final !== undefined)).toBe(
+          false,
+        );
+      }
+      console.log(
+        `Input closed to exit: read ${times[0]!.toFixed(1)} ms, unread ${times[1]!.toFixed(1)} ms`,
+      );
+      for (const time of times) expect(time).toBeLessThan(250);
+    });
+
+    it("sends a long final line whole to a reader that drains", async () => {
+      const long = "word ".repeat(20_000).trim();
+      const { lines } = await script(["ready", "words start"], [`final ${long}`]);
+      expect(lines.at(-1)).toEqual({ final: long });
+    });
+  },
+);

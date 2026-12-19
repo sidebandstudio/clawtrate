@@ -77,6 +77,8 @@ export function buildSpeech(helpers: string): void {
         "__info_plist",
         join(scratch, "Info.plist"),
         join(import.meta.dirname, "mac", "speech.m"),
+        join(import.meta.dirname, "mac", "speech-words.m"),
+        join(import.meta.dirname, "mac", "speech-session.m"),
         "-o",
         join(helpers, SPEECH_FILE),
       ],
