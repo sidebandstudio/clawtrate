@@ -35,13 +35,13 @@ import {
   listBotFolder,
   listBots,
   moveBot,
+  ownSkillFiles,
   ownSkills,
   purgeRemovedBot,
   readBot,
   readBotFile,
   readBotPicture,
   readBotPiece,
-  readBotSkill,
   removeBot,
   restoreBot,
   searchBotFolder,
@@ -56,6 +56,7 @@ import {
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
+import { addSkill, descriptionOf, removeSkill, restoreSkill } from "./skill-edits.ts";
 import {
   addItem,
   changeItem,
@@ -597,10 +598,15 @@ export function botReaders(options: {
         "value" in listed
           ? (listed.value.commands as BotCommand[]).find((each) => each.name === name)
           : undefined;
-      if (entry === undefined) throw new BotError("not-found", "that bot has no such skill");
-      const text = entry.source === "bot" ? readBotSkill(botsRoot, botId, name) : undefined;
-      if (text === undefined) throw new BotError("invalid", AGENTS_OWN_SKILL);
-      return { name, description: entry.description ?? "", text };
+      // A skill of the bot's own is read whether or not its agent has reported it yet.
+      const [file] = ownSkillFiles(botsRoot, botId, [name]);
+      if (file === undefined && entry === undefined) {
+        throw new BotError("not-found", "that bot has no such skill");
+      }
+      const read = file === undefined ? undefined : readBotFile(botsRoot, botId, file);
+      if (read?.hash == null) throw new BotError("invalid", AGENTS_OWN_SKILL);
+      const description = descriptionOf(read.text) ?? entry?.description ?? "";
+      return { name, description, text: read.text, hash: read.hash, file };
     }),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.
     // One read of a folder at a time a connection: a second is refused while the first reads.
@@ -736,10 +742,53 @@ export function botCallers(options: {
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};
     }),
-    // Archives a skill the bot made or changed in a turn: nothing outside the bot's folder changes.
+    // A new skill of the bot's own, from its settings: refused for a name it or its agent has.
+    "bot.skill.add": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const listed = record.readers()["bot.commands"]?.({ botId });
+      const reported =
+        listed !== undefined && "value" in listed
+          ? (listed.value as { commands: BotCommand[] }).commands.map((each) => each.name)
+          : [];
+      const skill = {
+        name: payloadText(payload, "name"),
+        description: payloadText(payload, "description"),
+        text: payloadText(payload, "text"),
+      };
+      addSkill(botsRoot, botId, skill, reported);
+      const id = `bot-file-written:${randomUUID()}`;
+      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return {};
+    }),
+    // Archives one of the bot's own skills, never deleting it; `bot.skill.undo` puts it back.
+    "bot.skill.remove": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const name = payloadText(payload, "name");
+      const at = Date.now();
+      const archived = removeSkill(botsRoot, botId, name, at);
+      record.commit({
+        id: `skill-removed:${botId}:${archived}`,
+        kind: "bot.skill.removed",
+        payload: { botId, name },
+        at,
+      });
+      return { archived };
+    }),
+    // Archives a skill the bot made or changed in a turn, or puts back one Remove archived (by the
+    // `archived` it answered): nothing outside the bot's folder changes.
     "bot.skill.undo": aboutReadyBot(record, (botId, payload) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      if (payload.archived !== undefined) {
+        const name = restoreSkill(botsRoot, botId, payloadText(payload, "archived"));
+        const id = `bot-file-written:${randomUUID()}`;
+        record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+        return { name };
       }
       const changeId = payloadText(payload, "changeId");
       const kept = record.readers()["skill.change"]?.({ changeId });

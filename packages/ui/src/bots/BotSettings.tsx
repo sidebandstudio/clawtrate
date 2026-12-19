@@ -38,6 +38,7 @@ import { NameChanges } from "./NameLine.tsx";
 import { JobRow } from "./JobRow.tsx";
 import { useHasUnsaved } from "./Instructions.tsx";
 import { InstructionsTab } from "../work/InstructionsTab.tsx";
+import { AddSkillPage, SkillPage, SkillsSection, type RemovedSkill } from "./BotSkills.tsx";
 import {
   BOT_SETTINGS_SECTIONS,
   HOW_IT_WORKS,
@@ -58,7 +59,16 @@ import {
 import { availableMac, engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
 
-type View = "main" | "account" | "change" | "memory" | "rules" | "AGENTS.md" | "SOUL.md";
+type View =
+  | "main"
+  | "account"
+  | "change"
+  | "memory"
+  | "rules"
+  | "AGENTS.md"
+  | "SOUL.md"
+  | "skill"
+  | "skill-add";
 
 const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
 
@@ -122,6 +132,9 @@ export function BotSettings({
   const [effortNote, setEffortNote] = useState<string | null>(null);
   // The sheet that moves the bot to another subscription.
   const [moving, setMoving] = useState(false);
+  // The skill its page shows, and the one Remove archived last, which Undo puts back.
+  const [skill, setSkill] = useState<string | null>(null);
+  const [removedSkill, setRemovedSkill] = useState<RemovedSkill | null>(null);
   // The page's clock: an account's state ages while the page stays open, and with every change of
   // the connection.
   const [now, setNow] = useState(() => Date.now());
@@ -184,6 +197,8 @@ export function BotSettings({
     setForBot(bot.id);
     setView("main");
     setPick(null);
+    setSkill(null);
+    setRemovedSkill(null);
     // Another bot's save may still be out: its error and its wait are that bot's, not this one's.
     setError(null);
     setSaving(false);
@@ -325,6 +340,47 @@ export function BotSettings({
     );
   }
 
+  // The agent program the bot runs on, by the name the app shows, for the Skills group.
+  const agentName = binding?.provider ? providerName(binding.provider) : "The agent";
+  if (view === "skill" && skill !== null)
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <SkillPage
+          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${skill}`}
+          botId={bot.id}
+          name={name}
+          agent={agentName}
+          skill={skill}
+          admin={admin}
+          connection={connection}
+          announce={announce}
+          onBack={() => go("main", `[data-bs='skill-${skill}']`)}
+          onRemoved={(removed) => {
+            setRemovedSkill(removed);
+            go("main", "[data-testid='bot-skills'] h3");
+          }}
+        />
+      </div>
+    );
+  if (view === "skill-add")
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <AddSkillPage
+          key={`${bot.id}\n${connection.gatewayId ?? ""}`}
+          botId={bot.id}
+          admin={admin}
+          connection={connection}
+          announce={announce}
+          onBack={() => go("main", "[data-testid='bot-skills'] h3")}
+          onAdded={(added) => {
+            setSkill(added);
+            setRemovedSkill(null);
+            go("skill");
+          }}
+        />
+      </div>
+    );
+
   if (view === "AGENTS.md" || view === "SOUL.md")
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
@@ -457,6 +513,28 @@ export function BotSettings({
     />
   );
 
+  // The bot's own skills and its agent program's, after More and before Manage: only the engine
+  // keeps them.
+  const skills = connection.engine && (
+    <SkillsSection
+      key={`skills-${bot.id}`}
+      botId={bot.id}
+      name={name}
+      agent={agentName}
+      commandsRev={bot.commandsRev ?? 0}
+      admin={admin}
+      connection={connection}
+      removed={removedSkill}
+      onOpen={(opened) => {
+        setSkill(opened);
+        go("skill");
+      }}
+      onAdd={() => go("skill-add", "[data-testid='skill-add'] input")}
+      onUndone={() => setRemovedSkill(null)}
+      announce={announce}
+    />
+  );
+
   // What is changed less often, after the sections.
   const more = (
     <>
@@ -465,6 +543,7 @@ export function BotSettings({
       {extraGroups}
       <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
       {botMessages}
+      {skills}
       {manage}
     </>
   );
