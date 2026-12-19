@@ -395,6 +395,45 @@ for (const [size, mode] of [
       await expect(dialog.getByRole("alert")).toHaveCount(0);
     });
 
+    test("#3507: among two files, one of neither kind is named; two of one name each get their line", async ({
+      page,
+    }) => {
+      const errors: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text());
+      });
+      await start(page, mode);
+      const dialog = await importDialog(page);
+      const notes = { name: "notes.json", text: '{"name": "notes"}' };
+      await choose(dialog, [FILES.dark, notes]);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "notes.json isn't a Clawtrate or VS Code theme file.",
+      );
+      // One file, and pasted text, say it as the reader does.
+      await choose(dialog, [notes]);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "That isn't a Clawtrate or VS Code theme file.",
+      );
+      await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(notes.text);
+      await dialog.getByRole("button", { name: "Import and apply" }).click();
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "That isn't a Clawtrate or VS Code theme file.",
+      );
+      await dialog.getByRole("textbox", { name: "Theme JSON" }).fill("");
+      // Two dropped files of one name, neither stating a side: both listed, a line each.
+      await drop(dialog.getByTestId("theme-drop"), [FILES.unsided, FILES.unsided]);
+      const files = dialog.getByRole("list", { name: "Files to import" });
+      await expect(files.getByRole("listitem")).toHaveCount(2);
+      const line =
+        "harbour.json doesn't say whether it's light or dark, so it's set by its background.";
+      await expect(dialog.getByRole("status").locator("p")).toHaveText([
+        line,
+        line,
+        "Both files are dark. Choose one for each side.",
+      ]);
+      expect(errors).toEqual([]);
+    });
+
     test("#3507: two files pair by keyboard alone, from the chooser to the preview", async ({
       page,
     }) => {

@@ -12,7 +12,15 @@ import { CloseIcon, UploadIcon } from "../icons.tsx";
 import type { Mode } from "./colour.ts";
 import { Segments } from "./Segments.tsx";
 import { appearanceStore, SESSION_LINE } from "./store.ts";
-import { fileKind, importDraft, pair, readFile, sideOf, type ReadFile } from "./theme-import.ts";
+import {
+  fileKind,
+  importDraft,
+  NEITHER_LINE,
+  pair,
+  readFile,
+  sideOf,
+  type ReadFile,
+} from "./theme-import.ts";
 import { themePanel } from "./theme-panel.ts";
 import { BUNDLE_LIMIT, unpackTheme, RENDER_ERROR } from "./wallpaper.ts";
 
@@ -27,6 +35,7 @@ export const IMPORT_LINES = {
   noSide: (file: string) =>
     `${file} doesn't say whether it's light or dark, so it's set by its background.`,
   sameSide: (side: Mode) => `Both files are ${side}. Choose one for each side.`,
+  neither: (file: string) => `${file} isn't a Clawtrate or VS Code theme file.`,
 };
 
 const SIDES = [
@@ -84,7 +93,13 @@ export function ThemeDialog({
   const take = (files: Array<{ name: string; text: string }>) => {
     const read = files.map(({ name, text }) => readFile(name, text));
     const refused = read.find((each) => "line" in each);
-    if (refused && "line" in refused) return setError(refused.line);
+    if (refused && "line" in refused)
+      // With two files, a file of neither kind is named; one file says it as the reader does.
+      return setError(
+        files.length === 2 && refused.line === NEITHER_LINE
+          ? IMPORT_LINES.neither(refused.file)
+          : refused.line,
+      );
     const ok = read as ReadFile[];
     // A file that names no side starts at the one its background suggests, said and changeable.
     const sides = ok.map((each) => sideOf(each).side);
@@ -201,7 +216,8 @@ export function ThemeDialog({
         <div className="ap-import">
           <p>
             Exported Studio themes include their wallpaper. Other compatible themes import their
-            name and colors. A VS Code color theme opens in the theme editor first.
+            name and colors. A VS Code color theme, or its light and dark files together, opens in
+            the theme editor first.
           </p>
           <label
             className="ap-file"
@@ -275,8 +291,9 @@ export function ThemeDialog({
         </div>
         {lines.length > 0 && (
           <div className="ap-lines" role="status">
-            {lines.map((line) => (
-              <p key={line} className="ap-dim">
+            {/* By position: two files of one name with no side each say the same line. */}
+            {lines.map((line, at) => (
+              <p key={at} className="ap-dim">
                 {line}
               </p>
             ))}
