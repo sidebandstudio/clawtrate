@@ -234,6 +234,7 @@ export function startNotifications(options: {
   let tasks: TaskNotifyChoice[] = [];
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
+  let calling: string | null = null;
   let pending: NoticeTarget | null = null;
   let loaded = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first: at most
@@ -350,6 +351,7 @@ export function startNotifications(options: {
     view: () => ({
       enabled,
       onScreenBot: showing,
+      calling,
       focused: options.focused(),
       off,
       tasks,
@@ -493,6 +495,10 @@ export function startNotifications(options: {
     showing(raw: unknown): void {
       showing = raw === null ? null : parseBotId(raw);
     },
+    /** The task the window has a call on, from the window; anything else is none. */
+    calling(raw: unknown): void {
+      calling = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
+    },
     /** The notification the person chose, once, while it still names that very task. */
     take(): NoticeTarget | null {
       const target = pending;
@@ -560,6 +566,9 @@ export function serveNotifications<Caller>(
   );
   ipc.on("clawtrate:notifications:showing", (caller, botId) => {
     if (fromAppPage(caller)) notifications.showing(botId);
+  });
+  ipc.on("clawtrate:notifications:calling", (caller, taskKey) => {
+    if (fromAppPage(caller)) notifications.calling(taskKey);
   });
   ipc.handle("clawtrate:notifications:take", (caller) =>
     fromAppPage(caller) ? notifications.take() : null,

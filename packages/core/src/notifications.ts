@@ -109,6 +109,8 @@ export type NoticeView = {
   tasks?: readonly TaskNotifyChoice[];
   /** Quiet hours are in force: nothing is shown. */
   quiet?: boolean;
+  /** The task the app has a call on, by its key: its replies are heard, so none is shown. */
+  calling?: string | null;
 };
 
 /** The system's answer for Clawtrate: not asked yet (or not known), showing them, or off. */
@@ -140,6 +142,8 @@ export type DesktopNotifications = {
   subscribe(listener: (snapshot: NotificationsSnapshot) => void): () => void;
   /** The bot whose conversation is on screen, or null. */
   showing(botId: string | null): void;
+  /** The task the window has a call on, by its key, or null: nothing of it is shown meanwhile. */
+  calling?(taskKey: string | null): void;
   /** Each notification the person chose, once. */
   onOpen(listener: (target: NoticeTarget) => void): () => void;
 };
@@ -289,6 +293,8 @@ export function noticesBetween(
     for (const task of tasks) {
       // Without its session's id, choosing it couldn't prove it opens this very task.
       if (task.sessionId === null) continue;
+      // On a call with the person: what its bot says is heard, not shown.
+      if (view.calling === task.key) continue;
       if (!taskNotifies(view, gatewayId, botId, task)) continue;
       const was = earlier.find((each) => each.key === task.key);
       if (!was || was.sessionId !== task.sessionId) continue;
@@ -381,7 +387,8 @@ export function createNotifier(options: NotifierOptions) {
         key: notice.taskKey,
         sessionId: notice.sessionId,
       }) &&
-      !(view.focused && view.onScreenBot === notice.botId)
+      !(view.focused && view.onScreenBot === notice.botId) &&
+      view.calling !== notice.taskKey
     );
   };
   return {

@@ -34,11 +34,13 @@ export function badgeCount(
   seen: SeenMap,
   onScreenKey: string | null,
   atHide: Pick<Task, "key" | "updatedAt"> | null = null,
+  /** The task this window has a call on: its replies are heard, hidden or not. */
+  calling: string | null = null,
 ): number {
   let count = 0;
   for (const tasks of Object.values(tasksByBot)) {
     for (const task of tasks) {
-      if (task.key === onScreenKey) continue;
+      if (task.key === onScreenKey || task.key === calling) continue;
       const unread =
         task.key === atHide?.key
           ? (task.updatedAt ?? 0) > (atHide.updatedAt ?? 0)

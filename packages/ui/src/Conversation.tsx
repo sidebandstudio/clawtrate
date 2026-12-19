@@ -177,6 +177,7 @@ import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx
 import { openFoldsAround } from "./folds.ts";
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
+import { CallLayer, CallProvider } from "./Call.tsx";
 
 /** No task confirmed: a conversation drawn without the shell's confirmations. */
 const NO_CONFIRMATIONS: Confirmations = new Map();
@@ -2745,7 +2746,7 @@ export function Conversation({
     </>
   );
 
-  return (
+  const section = (
     <section
       ref={sectionRef}
       className="conversation"
@@ -2914,6 +2915,30 @@ export function Conversation({
           </p>
         </div>
       )}
+      {task && bot && !firstRun && (
+        <CallLayer
+          bot={bot}
+          transcript={transcript}
+          connection={connection}
+          interactive={interactive}
+          wrap={transcriptWrap}
+        />
+      )}
     </section>
+  );
+  // A call belongs to the task: another task is another scope, and leaving one hangs up.
+  return task && bot && !firstRun ? (
+    <CallProvider
+      key={task.key}
+      taskKey={task.key}
+      transcript={transcript}
+      connection={connection}
+      interactive={interactive && !!hasComposer}
+      announce={onAnnounce}
+    >
+      {section}
+    </CallProvider>
+  ) : (
+    section
   );
 }

@@ -286,6 +286,18 @@ describe("who is looking (section 2)", () => {
     expect(shown.map((each) => each.botId)).toEqual(["pip"]);
   });
 
+  it("#3535: the task the app has a call on notifies nothing, focused or not; its bot's others do", () => {
+    for (const focused of [true, false]) {
+      const shown = noticesBetween(before, after, {
+        onScreenBot: null,
+        focused,
+        off: [],
+        calling: A,
+      });
+      expect(shown.map((each) => each.taskKey)).toEqual([B]);
+    }
+  });
+
   it("F-204 a window in the background silences nothing, the bot on screen included", () => {
     const shown = noticesBetween(before, after, { onScreenBot: "marlow", focused: false, off: [] });
     expect(shown.map((each) => each.botId)).toEqual(["marlow", "pip"]);

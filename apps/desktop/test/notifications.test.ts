@@ -291,6 +291,26 @@ describe("the desktop host's notifications", () => {
     expect(shown).toHaveLength(1);
   });
 
+  it("#3535: the task the window has a call on notifies nothing, hidden or not, until the window says none", async () => {
+    for (const focused of [true, false]) {
+      const { notifications, shown } = await host({ focused });
+      notifications.calling("agent:marlow:a");
+      const b = { title: "Check the backups" };
+      notifications.update(state([task("agent:marlow:a"), task("agent:marlow:b", b)]), true);
+      notifications.update(
+        state([asking("agent:marlow:a"), { ...asking("agent:marlow:b"), ...b }]),
+        true,
+      );
+      expect(shown.map((each) => each.text.body)).toEqual([
+        "Check the backups\nNeeds your approval.",
+      ]);
+      notifications.calling(null);
+      notifications.update(state([task("agent:marlow:a")]), true);
+      notifications.update(state([asking("agent:marlow:a")]), true);
+      expect(shown).toHaveLength(2);
+    }
+  });
+
   it("F-202 nothing is compared until the switches are read: a bot switched off stays off from the start", async () => {
     let answer: (text: string) => void = () => {};
     const shown: string[] = [];
@@ -746,6 +766,7 @@ describe("the desktop host's notifications", () => {
     const call = (channel: string, caller: string, ...args: unknown[]) =>
       handlers.get(`clawtrate:notifications:${channel}`)!(caller, ...args);
     expect([...handlers.keys()].sort()).toEqual([
+      "clawtrate:notifications:calling",
       "clawtrate:notifications:enabled",
       "clawtrate:notifications:get",
       "clawtrate:notifications:quiet",

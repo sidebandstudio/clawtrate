@@ -148,6 +148,7 @@ import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
+import { useCallingTask } from "./Call.tsx";
 import { openFoldsAround } from "./folds.ts";
 
 /**
@@ -823,11 +824,14 @@ export function Shell({
   const [atHide, setAtHide] = useState(hiddenTask);
   if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
+  // This window's own call: its replies are heard, so they count for nothing, hidden or not.
+  const calling = useCallingTask();
   const badge = badgeCount(
     listedTasksOf(state, selection.kept),
     selection.unreadSeen,
     conversationVisible ? (task?.key ?? null) : null,
     atHide,
+    calling,
   );
   useEffect(() => {
     onUnreadCount?.(badge);
@@ -1197,6 +1201,9 @@ export function Shell({
     notifyHost?.showing(showingBot);
   }, [notifyHost, showingBot]);
   useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+  useEffect(() => {
+    notifyHost?.calling?.(calling);
+  }, [notifyHost, calling]);
   const [, setNoticesChosen] = useState(0);
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
