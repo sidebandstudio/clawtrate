@@ -137,6 +137,7 @@ import {
   navBack,
   homeBar,
   chatAction,
+  chatMore,
   chatTasks,
   openBotTasks,
   tapsTaken,
@@ -886,7 +887,7 @@ describe("the iOS app", () => {
       see({ id: "title-pill", text: "Marram" }),
       // The task's own chat, which holds the message found, not the bot's main one.
       waitFor(lit(asked), 20_000),
-      tap({ id: "back", text: "Back to Search" }),
+      navBack("Search"),
       waitFor(message, 20_000),
       see(searchField("transcode")),
       tap(searchCancel),
@@ -1071,9 +1072,9 @@ describe("the iOS app", () => {
     }
     await steps("task-info-restored", [
       waitGone({ id: "status-strip" }, 120_000),
-      tap({ id: "back", text: "Back to chat" }),
-      waitFor({ id: "chat-more" }),
-      tap({ id: "back" }),
+      navBack(),
+      waitFor(chatMore),
+      navBack(),
       waitFor({ id: `bot-tasks-${bot}` }),
       ...backToBots(),
       waitFor({ id: "home" }),
@@ -1086,7 +1087,7 @@ describe("the iOS app", () => {
         homeRow({ id: `home-chat-${lit(key)}` }),
         tap({ id: `home-chat-${lit(key)}` }),
         waitFor(lit(ENGINE_REPLY), 60_000),
-        tap({ id: "back" }),
+        navBack(),
         homeRow({ id: `chats-toggle-${bot}` }),
         homeRow({ id: `home-chat-${lit(key)}` }),
         tap({ id: `chats-toggle-${bot}` }),
@@ -2483,12 +2484,12 @@ describe("the iOS app", () => {
         see("Cleared transcode cache"),
         see("Share"),
         see("Save to Files"),
-        tap({ id: "back", text: "Back to changes" }),
-        tap({ id: "back", text: "Back to Heath's workspace" }),
-        tap({ id: "back", text: "Back to this task's files" }),
-        tap({ id: "back", text: "Back to chat" }),
+        navBack("changes"),
+        navBack("Heath's workspace"),
+        navBack("this task's files"),
+        navBack(),
         see({ id: "transcript" }),
-        tap({ id: "back", text: "Back to Heath's tasks" }),
+        navBack("Tasks"),
         ...backToBots(),
         waitFor({ id: "home" }),
       ]);
@@ -2769,7 +2770,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-messaged-recipient", "dark");
         await steps("engine-messaged-back", [
-          tap({ id: "back" }),
+          navBack(),
           // Bunting's task, the card still open.
           waitFor(line, 20_000),
           see(card),
@@ -2915,7 +2916,7 @@ describe("the iOS app", () => {
           await steps("sample-chat-large", [still]);
         }
         await steps("sample-task-send", [
-          tap({ id: "back", text: "Back to bots" }),
+          navBack("Home"),
           waitFor({ id: "home" }),
           ...openBotTasks("pip"),
           waitFor({ id: "bot-tasks-pip" }),
@@ -2930,7 +2931,7 @@ describe("the iOS app", () => {
           still,
           waitFor(lit(SAMPLE_REPLY)),
           see(lit(errandSent)),
-          tap({ id: "back", text: "Back to Pip's tasks" }),
+          navBack("Tasks"),
           waitFor({ id: "bot-tasks-pip" }),
         ]);
         const pipTasks = await layout();
@@ -2980,7 +2981,7 @@ describe("the iOS app", () => {
           waitFor({ id: "composer-field" }),
           notSee(lit(sent)),
           notSee(lit(SAMPLE_REPLY)),
-          tap({ id: "back", text: "Back to bots" }),
+          navBack("Home"),
           waitFor({ id: "home" }),
           tap({ id: "leave-sample-bots" }),
           waitFor(entry),
@@ -3417,7 +3418,7 @@ describe("the iOS app", () => {
         });
         const effort = { id: "profile-effort" };
         await steps("value-bot-profile", [
-          tap({ id: "back", text: "Back to chat" }),
+          navBack(),
           waitFor({ id: "title-pill", text: "Mallow" }),
           tap({ id: "title-pill", text: "Mallow" }),
           waitFor({ id: "bot-profile" }),
@@ -3992,7 +3993,7 @@ describe("the iOS app", () => {
         await steps("frame-close-reply-thread", [tap({ id: "thread-close" })]);
         if (pictures)
           await open("task-info", [
-            waitFor({ id: "chat-more" }),
+            waitFor(chatMore),
             ...chatAction("Task details"),
             waitFor({ id: "task-info" }),
           ]);
@@ -4461,7 +4462,7 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${otto}` }),
         tap({ id: `bot-${otto}` }),
-        waitFor({ id: "chat-more" }),
+        waitFor(chatMore),
         see({ id: "title-pill", text: "Otto" }),
         notSee({ id: `bot-tasks-${otto}` }),
         waitFor(lit("Ask Otto anything, or to put work in a task.")),
@@ -4469,8 +4470,8 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${otto}` }),
         notSee({ id: `task-${main.key}` }),
         navBack("Otto"),
-        waitFor({ id: "chat-more" }),
-        tap({ id: "back", text: "Back to bots" }),
+        waitFor(chatMore),
+        navBack("Home"),
         waitFor({ id: "home" }),
       ]);
       // Opening the bot made no other main conversation.
@@ -4557,7 +4558,7 @@ describe("the iOS app", () => {
         waitFor({ id: "transcript" }, 20_000),
         see({ id: "title-pill", text: "Otto" }),
         see({ id: "task-line", text: "Disk almost full on the media box" }),
-        tap({ id: "back", text: "Back to Otto's tasks" }),
+        navBack("Tasks"),
         waitFor({ id: `bot-tasks-${otto}` }, 20_000),
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
@@ -4571,7 +4572,7 @@ describe("the iOS app", () => {
         tap({ id: `task-${trip}` }),
         waitFor({ id: "transcript" }, 20_000),
         see({ id: "title-pill", text: "Pip" }),
-        tap({ id: "back", text: "Back to Pip's tasks" }),
+        navBack("Tasks"),
         waitFor({ id: `bot-tasks-${pip}` }, 20_000),
         see({ id: `task-${trip}` }),
         ...backToBots(),
@@ -4662,7 +4663,7 @@ describe("the iOS app", () => {
         swipeBack,
         waitFor({ id: `bot-tasks-${otto}` }),
         swipeBack,
-        waitFor({ id: "chat-more" }),
+        waitFor(chatMore),
         swipeBack,
         waitFor({ id: "home" }),
       ]);
@@ -4689,7 +4690,8 @@ describe("the iOS app", () => {
               left = Math.min(left, x);
               right = Math.max(right, x);
             }
-        expect(right - left).toBeGreaterThan(TOUCH.avatarRow * 1.25);
+        // Drawn and centred; how wide its colour spreads depends on the bot's creature.
+        expect(right - left).toBeGreaterThan(TOUCH.avatarRow);
         expect(Math.abs(left + right - box.x1 - box.x2)).toBeLessThanOrEqual(8);
       };
       launch({ fresh: true, engine: true });
@@ -4698,29 +4700,31 @@ describe("the iOS app", () => {
         homeRow({ id: `bot-${otto}` }),
         tap({ id: `bot-${otto}` }),
         waitFor(profile),
-        see({ id: "back" }),
-        see({ id: "chat-more" }),
+        see({ id: "BackButton", text: "Home" }),
+        see(chatMore),
         notSee({ id: "conversation-tasks" }),
       ]);
-      // A fresh engine's main conversation is empty: the large creature is its face.
+      // A fresh engine's main conversation is empty: the large creature is its face, in the page
+      // below the system navigation bar that holds Back, the pill and More (#3490).
       const chat = await layout();
       const pill = chat.get("title-pill")![0]!;
+      const [face] = chat.get("chat-header-overlay")!;
       expect(chat.get("chat-header-overlay")).toHaveLength(1);
-      expectFace(chat.get("chat-header")![0]!.x2, pill);
-      const back = chat.get("back")![0]!;
-      // The folded Duo puts Back beside More, away from its hinge side.
-      if (isDuo) expect(back.x1).toBeGreaterThan(pill.x2);
-      else expect(back.x2).toBeLessThan(pill.x1);
-      expect(chat.get("chat-more")![0]!.x1).toBeGreaterThan(pill.x2);
+      expect(face!.y1).toBeGreaterThanOrEqual(pill.y2);
+      expectFace(chat.get("chat-header")![0]!.x2, face!);
+      const large = chat.get("chat-face")!.find((each) => each.y1 >= pill.y2)!;
+      expect(large.x2 - large.x1).toBeGreaterThan(TOUCH.avatarRow * 1.25);
+      // The folded Duo draws Back in its vertical bar.
+      if (!isDuo) expect(chat.get("BackButton")![0]!.x2).toBeLessThan(pill.x1);
       await shoot("engine-chat-face");
       await steps("engine-chat-more", [
-        tap({ id: "chat-more" }),
+        tap(chatMore),
         waitFor("Other tasks \\(\\d+\\)"),
         see("Task details"),
         notSee("Cancel"),
         tap("Task details"),
         waitFor({ id: "task-info" }),
-        tap({ id: "back", text: "Back to chat" }),
+        navBack(),
         waitFor(profile),
       ]);
       await steps("engine-chat-profile", [
@@ -4728,7 +4732,7 @@ describe("the iOS app", () => {
         waitFor({ id: "profile-name", text: "Otto" }),
         navBack("Otto"),
         waitFor(profile),
-        tap({ id: "back", text: "Back to bots" }),
+        navBack("Home"),
         homeRow({ id: `bot-${otto}` }),
       ]);
       // A task with messages gives them the room: a compact header, and nothing under it at rest.
@@ -4748,11 +4752,12 @@ describe("the iOS app", () => {
       const small = history.get("title-pill")![0]!;
       expect(small.y2 - small.y1).toBeLessThan(TOUCH.avatarRow);
       expect(header.y2).toBeLessThanOrEqual(history.get("transcript")![0]!.y1 + 1);
-      // The first message sits in the top fifth of the whole screen, read from a screenshot.
+      // The first message sits in the top quarter of the whole screen, read from a screenshot:
+      // below the system navigation bar and the task's name, with nothing else above it (#3490).
       const shot = frame();
       const scale = shot.width / (shot.pointsWide ?? header.x2);
       const tall = shot.data.length / 4 / shot.width / scale;
-      expect(history.get("turn-user")![0]!.y1).toBeLessThanOrEqual(tall / 5);
+      expect(history.get("turn-user")![0]!.y1).toBeLessThanOrEqual(tall / 4);
     },
   );
 
@@ -4761,7 +4766,7 @@ describe("the iOS app", () => {
     { tags: ["engine"] },
     async () => {
       const { otto } = await engineGarden();
-      const more = { id: "chat-more" };
+      const more = chatMore;
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
       if (canUnfold && !duoTouchTool)
         throw new Error("Set CLAWTRATE_IOS_SIM_USE to check the chat menu on the inner display.");
@@ -4790,7 +4795,8 @@ describe("the iOS app", () => {
                   notSee("Cancel"),
                 ]);
               } else {
-                tapDuo(more);
+                // Open, the chat beside the list keeps its own header and More.
+                tapDuo({ id: "chat-more" });
                 await waitForDuoLabels(/^Other tasks \(\d+\)$/, /^Task details$/);
               }
               const tookPicture = await shoot(name, appearance);
@@ -4798,12 +4804,13 @@ describe("the iOS app", () => {
                 await steps(`${name}-${appearance}-close`, [
                   tap("Task details"),
                   waitFor({ id: "task-info" }),
-                  tap({ id: "back", text: "Back to chat" }),
+                  navBack(),
                   waitFor(more),
                 ]);
               } else {
                 tapDuo({ label: "Task details" });
-                tapDuo({ label: "Back to chat" });
+                // Beside the chat, Task info opens in the list's pane, whose Back says only Back.
+                tapDuo({ label: "Back" });
               }
               if (!tookPicture) break;
             }
@@ -5021,25 +5028,21 @@ describe("the iOS app", () => {
           homeRow({ id: `bot-${otto}` }),
           tap({ id: `bot-${otto}` }),
           waitFor({ id: "title-pill", text: "Otto" }),
-          see({ id: "back" }),
-          see({ id: "chat-more" }),
+          see({ id: "BackButton" }),
+          see(chatMore),
         ]);
-        // Folded, Back and More stand in the vertical bar, Back above.
+        // Folded, the system navigation bar's Back and More stand in the vertical bar (#3490).
         const boxes = await layout();
-        for (const id of ["back", "chat-more", "title-pill", "chat-header", "transcript"]) {
+        for (const id of ["BackButton", "title-pill", "chat-header", "transcript"]) {
           expect(boxes.get(id), id).toHaveLength(1);
         }
-        const [back] = boxes.get("back")!;
-        const [more] = boxes.get("chat-more")!;
+        const [back] = boxes.get("BackButton")!;
         const [pill] = boxes.get("title-pill")!;
         const [header] = boxes.get("chat-header")!;
         const [transcript] = boxes.get("transcript")!;
-        const center = (box: typeof header) => (box!.x1 + box!.x2) / 2;
-        expect(Math.abs(center(pill) - center(header))).toBeLessThanOrEqual(1);
         expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
         expect(boxes.has("conversation-tasks")).toBe(false);
-        expect(Math.abs(center(back) - center(more))).toBeLessThanOrEqual(2);
-        expect(back!.y1).toBeLessThan(more!.y1);
+        expect(back!.x2 < pill!.x1 || back!.x1 > pill!.x2).toBe(true);
         await shoot("engine-duo-chat-controls-folded");
         if (canUnfold) {
           // Open, the list toggle stands in Back's place.
@@ -5070,9 +5073,9 @@ describe("the iOS app", () => {
         await steps("engine-duo-chat-controls-open-menu", [
           ...chatAction("Task details"),
           waitFor({ id: "task-info" }),
-          tap({ id: "back", text: "Back to chat" }),
-          waitFor({ id: "chat-more" }),
-          tap({ id: "back" }),
+          navBack(),
+          waitFor(chatMore),
+          navBack(),
           waitFor({ id: "home" }),
         ]);
       },
@@ -5121,24 +5124,26 @@ describe("the iOS app", () => {
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }, 20_000),
           tap({ id: `bot-${otto}` }),
-          waitFor({ id: "chat-more" }, 20_000),
+          waitFor(chatMore, 20_000),
           see({ id: "title-pill", text: "Otto" }),
         ]);
-        await inBar("back", "chat-more");
+        // The chat's Back and More are the system navigation bar's, in the vertical bar (#3490).
+        await inBar("BackButton");
         await shoot("engine-duo-bar-conversation");
         await steps("engine-duo-bar-task-details", [
           ...chatAction("Task details"),
           waitFor({ id: "task-info" }),
-          tap({ id: "back", text: "Back to chat" }),
-          waitFor({ id: "chat-more" }),
+          navBack(),
+          waitFor(chatMore),
         ]);
-        await inBar("back", "chat-more");
+        // The chat's Back and More are the system navigation bar's, in the vertical bar (#3490).
+        await inBar("BackButton");
         await steps("engine-duo-bar-back-and-tasks", [
           ...chatTasks(),
           waitFor({ id: `bot-tasks-${otto}` }, 20_000),
           navBack(),
-          waitFor({ id: "chat-more" }, 20_000),
-          tap({ id: "back" }),
+          waitFor(chatMore, 20_000),
+          navBack(),
           waitFor({ id: "home" }, 20_000),
         ]);
       },
@@ -5189,12 +5194,12 @@ describe("the iOS app", () => {
           tap({ id: `task-${disk}` }),
           waitFor({ id: "turn-bot" }, 60_000),
           notSee({ id: `bot-tasks-${otto}` }),
-          see({ id: "back", text: "Back to Otto's tasks" }),
+          see({ id: "BackButton", text: "Tasks" }),
         ]);
         await fills("transcript");
         await shoot("engine-duo-folded-chat");
         await steps("engine-duo-folded-back", [
-          tap({ id: "back", text: "Back to Otto's tasks" }),
+          navBack("Tasks"),
           waitFor({ id: `bot-tasks-${otto}` }, 20_000),
           ...backToBots(),
           waitFor({ id: "home" }, 20_000),
@@ -5225,7 +5230,7 @@ describe("the iOS app", () => {
         waitFor({ id: "turn-bot" }, 120_000),
       ];
       const leaveChat = [
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${otto}` }),
         ...backToBots(),
         waitFor({ id: "home" }),
@@ -5742,7 +5747,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("bot-copy-opened", "dark");
         await steps("bot-copy-import", [
-          tap({ id: "back", text: "Back to bots" }),
+          navBack("Home"),
           waitFor({ id: "new-bot-open" }, 20_000),
           tap({ id: "new-bot-open" }),
           waitFor({ id: "new-bot-import" }, 20_000),
@@ -5857,7 +5862,7 @@ describe("the iOS app", () => {
       );
 
       await steps("engine-draft-user-stays-text", [
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${quill}` }),
         ...backToBots(),
         homeRow({ id: `bot-${sorrel}` }),
@@ -6163,7 +6168,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
+    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the navigation bar, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
     // Ten minutes between its two messages, on a runner four times slower than here.
     { tags: ["engine"], timeout: 60 * 60_000 },
     async ({ annotate }) => {
@@ -6235,6 +6240,8 @@ describe("the iOS app", () => {
       onTestFinished(() => proxy.stop());
       const through = new URL(url);
       through.port = String(proxy.port);
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(url, credential)));
       launch({ fresh: true, engine: "joined" });
       const link = await engineLink(url, credential, through.host);
       await withSetupCode("engine-reading-join", link, () =>
@@ -6263,7 +6270,7 @@ describe("the iOS app", () => {
         waitFor({ id: "turn-bot" }, 60_000),
       ];
       const backHome = [
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${rue}` }, 20_000),
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
@@ -6567,9 +6574,9 @@ describe("the iOS app", () => {
           navBack(),
           waitFor({ id: `bot-tasks-${otto}` }),
           navBack(),
-          waitFor({ id: "chat-more" }),
+          waitFor(chatMore),
           see({ id: "title-pill", text: lit(LONG_BOT) }),
-          tap({ id: "back", text: "Back to bots" }),
+          navBack("Home"),
           waitFor({ id: "home" }, 20_000),
           // The long name may be taller than the screen: in view in part is enough to read it.
           {
@@ -7369,7 +7376,7 @@ describe("the iOS app", () => {
       const changed = "Keeps my reading list and notes.";
       const draft = "Keeps my reading list";
       await steps("engine-new-bot-job-settings", [
-        tap({ id: "back", text: "Back to bots" }),
+        navBack("Home"),
         homeRow({ id: `bot-${made.id}` }),
         ...openBotTasks(made.id),
         tap({ id: "bot-name", text: lit(name) }),
@@ -8391,8 +8398,8 @@ describe("the iOS app", () => {
           async () => (await kept()).fast === false,
         );
         await steps("engine-task-fast-lines", [
-          tap({ id: "back", text: "Back to task info" }),
-          tap({ id: "back", text: "Back to chat" }),
+          navBack(),
+          navBack(),
           waitFor({ id: "task-model-change", text: "Fast mode off · from the next turn" }, 30_000),
           see({ id: "task-model-change", text: "Fast mode on · from the next turn" }),
         ]);
@@ -8410,7 +8417,7 @@ describe("the iOS app", () => {
           async () => (await kept()).model === "codex/garden-small",
         );
         await steps("engine-task-model-line", [
-          tap({ id: "back", text: "Back to chat" }),
+          navBack(),
           waitFor({ id: "task-model-change", text: "Model changed to Garden Small.*" }, 30_000),
         ]);
         await shoot("engine-task-model-line", "dark");
@@ -8475,7 +8482,7 @@ describe("the iOS app", () => {
           await composerMenuTap(/^\/review, Review the changes$/, command),
           waitFor(chip, 10_000),
           notSee({ id: "composer-menu" }),
-          tap({ id: "back", text: "Back to bots" }),
+          navBack("Home"),
           homeRow(main),
           tap(main),
           waitFor(chip, 20_000),
@@ -8942,7 +8949,7 @@ describe("the iOS app", () => {
         const before = await promptTop();
         expect(before).toBeDefined();
         await steps("engine-task-recent", [
-          tap({ id: "back" }),
+          navBack(),
           ...backToBots(),
           waitFor({ id: `recent-${task}` }),
           tap({ id: `recent-${task}` }),
@@ -9495,7 +9502,7 @@ describe("the iOS app", () => {
       );
       const approval = await engineTask(url, credential, otto!, "Tidy the shed", "Garden tools");
       const recent = await engineTask(url, credential, ada!, "Two packets of beans", "Seed order");
-      const back = { id: "back" };
+      const back = { id: "BackButton" };
       const home = { id: "home" };
       const field = { id: "composer-field" };
       const start = homeBar.newTask;
@@ -9645,15 +9652,12 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field", text: `.*${words}.*` }),
         tap({ id: "send" }),
         waitFor(lit(`Noted: ${words}`), 90_000),
+        // The system's Back: held, it lists the pages beneath (#3490).
         { longPressOn: back },
         waitFor("Home"),
-        see(".*Seed order.*"),
       ]);
       await shoot("home-back-menu", "dark");
       await steps("home-switch", [
-        tap(".*Seed order.*"),
-        waitFor({ id: "composer-field", text: ".*Add another packet.*" }),
-        { longPressOn: back },
         tap("Home"),
         waitFor(start),
         tap(start),
@@ -10291,7 +10295,7 @@ describe("the iOS app", () => {
       // The other bot's run waits on its question: the card shows, its activity closed.
       const bed = { id: "question-title", text: lit(ENGINE_BED) };
       await steps("engine-activity-question", [
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${briar}` }, 60_000),
         ...backToBots(),
         waitFor({ id: "home" }, 120_000),
@@ -10470,7 +10474,7 @@ describe("the iOS app", () => {
 
       // F-429: leaving the task and coming back, it is still open, on Raw.
       await steps("engine-action-kept", [
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${yarrow}` }, 20_000),
         tap({ id: `task-${key}` }),
         // It opens at its end: the open card's line is above, with its Raw under it.
@@ -10558,12 +10562,12 @@ describe("the iOS app", () => {
       await shoot("engine-thought-raw");
       // Another task, then this one again: the thought is still open.
       await steps("engine-thought-return", [
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${fennel}` }, 20_000),
         tap({ id: `task-${other}` }),
         waitFor({ id: "turn-bot" }, 60_000),
         notSee(body),
-        tap({ id: "back" }),
+        navBack(),
         waitFor(task),
         tap(task),
         ...scrollToChat(body, "UP", TRANSCRIPT_SCROLL_MS),
@@ -10687,7 +10691,7 @@ describe("the iOS app", () => {
       await steps("reopened-run-finished", [
         waitGone({ id: "running" }, 300_000),
         waitFor(lit(heldDone(again)), 60_000),
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: taskRow }),
         notSee({ id: taskRow, text: `${lit(title)}, working, now` }),
         ...backToBots(),
@@ -10738,7 +10742,7 @@ describe("the iOS app", () => {
         // the turn wrote it whole.
         scrollTo({ text: lit(heldDone(asked)) }, "DOWN", 180_000),
         { scrollUntilVisible: { element: { text: reply }, direction: "UP", timeout: 60_000 } },
-        tap({ id: "back" }),
+        navBack(),
         waitFor(taskRow, 20_000),
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
@@ -10807,7 +10811,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-late-question-answered");
       await steps("engine-late-question-answered-task", [
-        tap({ id: "back", text: "Back to Teal's tasks" }),
+        navBack("Tasks"),
         waitFor(task, 60_000),
         notSee({ ...task, text: lit("Route question, needs you") + ROW_TIME }),
       ]);
@@ -10852,7 +10856,7 @@ describe("the iOS app", () => {
       await steps("parallel-send-trail", send(trail.message));
       await until("the first run before sending in the other task", () => working(trail.key));
       await steps("parallel-send-picnic", [
-        tap({ id: "back", text: "Back to Chervil's tasks" }),
+        navBack("Tasks"),
         waitFor(picnic.row),
         tap(picnic.row),
         waitFor({ id: "composer-field" }),
@@ -10861,7 +10865,7 @@ describe("the iOS app", () => {
       await until("both tasks to run on the engine", both);
       const since = Date.now();
       await steps("parallel-working", [
-        tap({ id: "back", text: "Back to Chervil's tasks" }),
+        navBack("Tasks"),
         ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working, now`) })),
       ]);
       await shoot("parallel-tasks-working");
@@ -10887,10 +10891,7 @@ describe("the iOS app", () => {
         expect(await engineSent(url, credential, task.key)).toEqual([
           { text: task.message, files: [], links: [] },
         ]);
-        await steps("parallel-back", [
-          tap({ id: "back", text: "Back to Chervil's tasks" }),
-          waitFor(task.row),
-        ]);
+        await steps("parallel-back", [navBack("Tasks"), waitFor(task.row)]);
       }
     },
   );
@@ -11000,7 +11001,7 @@ describe("the iOS app", () => {
       await shoot("modes-original-chat");
       const newRow = { id: `task-${lit(newKey)}` };
       await steps("modes-open-new-task", [
-        tap({ id: "back", text: "Back to Clove's tasks" }),
+        navBack("Tasks"),
         waitFor({ id: `bot-tasks-${bot}` }, 20_000),
         waitFor(newRow, 60_000),
         tap(newRow),
@@ -11134,14 +11135,14 @@ describe("the iOS app", () => {
       // back here the field has it again. Nothing was sent: the engine holds only the first message.
       await steps("engine-composer-draft", [
         typeInto("composer-field", draft),
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${bot}` }, 20_000),
         waitFor(otherRow, 60_000),
         tap(otherRow),
         waitFor({ id: "task-line", text: "Seedling order" }, 60_000),
         waitFor({ id: "composer-field" }, 60_000),
         notSee({ id: "composer-field", text: lit(draft) }),
-        tap({ id: "back" }),
+        navBack(),
         waitFor({ id: `bot-tasks-${bot}` }, 20_000),
         tap(taskRow),
         waitFor({ id: "task-line", text: "Composer check" }, 60_000),

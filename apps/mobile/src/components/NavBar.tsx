@@ -8,7 +8,16 @@ import type {
   NativeStackHeaderItemButton,
   NativeStackNavigationOptions,
 } from "@react-navigation/native-stack";
-import { createContext, createElement, useContext, useLayoutEffect, useRef } from "react";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { View } from "react-native";
 
 export type NavBarScreenValue = {
@@ -43,6 +52,7 @@ export function useNavBar(): boolean {
 
 export function NavBar({
   title,
+  titleView,
   large = false,
   titleShown = true,
   leading = [],
@@ -50,6 +60,8 @@ export function NavBar({
   inner,
 }: {
   title: string;
+  /** Drawn in the title's place; `title` still names the page for the system's Back above it. */
+  titleView?: ReactNode;
   large?: boolean;
   /** Hidden, the title still names the screen for the Back of the page above. */
   titleShown?: boolean;
@@ -62,6 +74,10 @@ export function NavBar({
   const latest = useRef({ leading, items, inner });
   latest.current = { leading, items, inner };
   const back = inner?.back;
+  // The bar draws the title view once; the page's later draws reach it through this store.
+  const [view] = useState(viewStore);
+  useLayoutEffect(() => view.set(titleView));
+  const titled = titleView !== undefined;
   // A press reads the page as it is now, not as it was when the bar was drawn.
   const press = (id: string) => () =>
     [...latest.current.leading, ...latest.current.items]
@@ -108,7 +124,7 @@ export function NavBar({
     const right = shown(latest.current.items);
     screen.setOptions({
       title,
-      headerTitle: titleShown ? title : blank,
+      headerTitle: titled ? () => <TitleView store={view} /> : titleShown ? title : blank,
       headerLargeTitleEnabled: large,
       // A large title makes the bar see-through by default, and the page would start under it.
       headerTransparent: false,
@@ -118,7 +134,7 @@ export function NavBar({
       ...(left.length && { unstable_headerLeftItems: () => left }),
       unstable_headerRightItems: () => right,
     });
-  }, [screen, title, large, titleShown, back, words]);
+  }, [screen, title, titled, view, large, titleShown, back, words]);
   const held = back !== undefined;
   useLayoutEffect(() => {
     if (!screen || !held) return;
@@ -126,6 +142,27 @@ export function NavBar({
     return () => screen.holdBack(null);
   }, [screen, held]);
   return null;
+}
+
+function viewStore() {
+  let node: ReactNode = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => node,
+    set: (next: ReactNode) => {
+      if (next === node) return;
+      node = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
+function TitleView({ store }: { store: ReturnType<typeof viewStore> }) {
+  return useSyncExternalStore(store.subscribe, store.get);
 }
 
 // An empty view in the title's place: the bar shows no title, and the screen keeps its name.
