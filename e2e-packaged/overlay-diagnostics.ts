@@ -24,12 +24,16 @@ export type AppExit =
   | "not reported"
   | "unavailable";
 
-/** One step of the check: the overlay it waits for, since when, whether the badge call returned, and its reads. */
+/** The only descriptions the check accepts, in order. */
+const EXPECTED = { set: "3 tasks need attention", clear: "" } as const;
+
+/** One step of the check, when it began, whether the badge call returned, and its reads. */
 export type OverlayStep = {
-  phase: "set" | "clear";
-  expected: string;
+  phase: keyof typeof EXPECTED;
   started: number;
   badgeCallReturned: boolean;
+  before?: OverlayRead;
+  matchedWithButtonText?: boolean;
   reads: OverlayRead[];
 };
 
@@ -73,19 +77,69 @@ export function reportedExit(file: string): AppExit {
   return "unavailable";
 }
 
-/** The description the app gives its overlay (apps/desktop/src/main/badge.ts). */
-const APP_DESCRIPTION = /^\d{1,6} unread$/;
+/** The poll and the report can share the outcome, never the taskbar's help text. */
+function describeValue(value: string | null, expected: string) {
+  if (value === expected) return { outcome: "expected" };
+  if (value === null) return { outcome: "no button" };
+  if (value === "") return { outcome: "empty" };
+  return { outcome: "other text", length: value.length };
+}
 
-/** A read as the report gives it: other text than the app's own description by its length alone. */
-function described(read: OverlayRead, expected: string) {
-  const { at, ms } = read;
-  if ("error" in read) return { at, ms, outcome: read.error };
-  if (read.value === null) return { at, ms, outcome: "no button" };
-  if (read.value === expected) return { at, ms, outcome: "expected" };
-  if (read.value === "") return { at, ms, outcome: "empty" };
-  return APP_DESCRIPTION.test(read.value)
-    ? { at, ms, outcome: "other text", text: read.value }
-    : { at, ms, outcome: "other text", length: read.value.length };
+/** Check the set and clear calls, recording each step before waiting on the app. */
+export async function checkOverlay(
+  steps: OverlayStep[],
+  setBadge: (count: number) => Promise<void>,
+  read: (reads: OverlayRead[]) => string | null | undefined,
+  timeout = 15_000,
+) {
+  // Global setup also imports this module. Only the test worker needs Playwright's assertions.
+  const { expect } = await import("@playwright/test");
+  // Some taskbars include the button's own description before the overlay. Measure
+  // it on this button before touching the badge. Accept it on clear only if the set
+  // phase showed exactly that same description plus the entire expected label.
+  let baseline: string | undefined;
+  let prefixed = false;
+  const phase = async (name: OverlayStep["phase"], count: number) => {
+    const expected = EXPECTED[name];
+    const step: OverlayStep = {
+      phase: name,
+      started: Date.now(),
+      badgeCallReturned: false,
+      reads: [],
+    };
+    steps.push(step);
+    if (name === "set") {
+      const before: OverlayRead[] = [];
+      const idle = read(before);
+      if (before[0]) step.before = before[0];
+      if (idle && !/\d+ tasks? needs? attention/.test(idle)) baseline = idle;
+    }
+    await setBadge(count);
+    step.badgeCallReturned = true;
+    // Playwright prints the poll's last return value and keeps it in error-context.md.
+    await expect
+      .poll(
+        () => {
+          const value = read(step.reads);
+          if (value === undefined) return undefined;
+          const matches =
+            name === "set"
+              ? baseline !== undefined && value === baseline + ", " + expected
+              : prefixed && value === baseline;
+          if (matches) {
+            if (name === "set") prefixed = true;
+            step.matchedWithButtonText = true;
+            return expected;
+          }
+          const { outcome } = describeValue(value, expected);
+          return outcome === "expected" ? expected : outcome;
+        },
+        { timeout },
+      )
+      .toBe(expected);
+  };
+  await phase("set", 3);
+  await phase("clear", 0);
 }
 
 /**
@@ -102,12 +156,25 @@ export function overlayReport(
   now = Date.now(),
 ) {
   const phases = steps.map((step, index) => {
-    const reads = step.reads.map((read) => described(read, step.expected));
+    const expected = EXPECTED[step.phase];
+    const describe = (read: OverlayRead, withButtonText = false) => ({
+      at: read.at,
+      ms: read.ms,
+      ...("error" in read
+        ? { outcome: read.error }
+        : withButtonText
+          ? { outcome: "expected with button text" }
+          : describeValue(read.value, expected)),
+    });
+    const reads = step.reads.map((read, i) =>
+      describe(read, step.matchedWithButtonText && i === step.reads.length - 1),
+    );
     const outcomes: Record<string, number> = {};
     for (const { outcome } of reads) outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
     return {
       phase: step.phase,
-      expected: step.expected,
+      ...(step.before && { before: describe(step.before) }),
+      expected,
       ms: (steps[index + 1]?.started ?? now) - step.started,
       badgeCallReturned: step.badgeCallReturned,
       outcomes,

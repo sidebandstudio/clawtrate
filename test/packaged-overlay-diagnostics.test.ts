@@ -429,17 +429,12 @@ function denyReads(file: string, error: Error): void {
 }
 
 /** A step as the check records it. */
-function step(
-  phase: OverlayStep["phase"],
-  expected: string,
-  started: number,
-  reads: OverlayRead[],
-) {
-  return { phase, expected, started, badgeCallReturned: true, reads };
+function step(phase: OverlayStep["phase"], started: number, reads: OverlayRead[]): OverlayStep {
+  return { phase, started, badgeCallReturned: true, reads };
 }
 
 describe("the taskbar overlay report", () => {
-  it("tells each kind of read apart, the app's own text whole and any other by its length", () => {
+  it("#448: tells each kind of read apart and keeps only the length of unexpected help text", () => {
     const other = "Another window, C:\\Users\\someone";
     const reads: OverlayRead[] = [
       { at: AT, ms: 5_003, error: "timed out" },
@@ -447,18 +442,17 @@ describe("the taskbar overlay report", () => {
       { at: AT, ms: 800, error: "no output" },
       { at: AT, ms: 700, value: null },
       { at: AT, ms: 650, value: "" },
+      { at: AT, ms: 645, value: "2 tasks need attention" },
       { at: AT, ms: 640, value: "2 unread" },
       { at: AT, ms: 630, value: other },
-      { at: AT, ms: 620, value: "3 unread" },
+      { at: AT, ms: 620, value: "3 tasks need attention" },
     ];
-    expect(
-      overlayReport([step("set", "3 unread", 1_000, reads)], "catch", "not reported", 16_000),
-    ).toEqual({
+    expect(overlayReport([step("set", 1_000, reads)], "catch", "not reported", 16_000)).toEqual({
       endedIn: "set",
       phases: [
         {
           phase: "set",
-          expected: "3 unread",
+          expected: "3 tasks need attention",
           ms: 15_000,
           badgeCallReturned: true,
           outcomes: {
@@ -467,7 +461,7 @@ describe("the taskbar overlay report", () => {
             "no output": 1,
             "no button": 1,
             empty: 1,
-            "other text": 2,
+            "other text": 3,
             expected: 1,
           },
           lastReads: [
@@ -476,7 +470,8 @@ describe("the taskbar overlay report", () => {
             { at: AT, ms: 800, outcome: "no output" },
             { at: AT, ms: 700, outcome: "no button" },
             { at: AT, ms: 650, outcome: "empty" },
-            { at: AT, ms: 640, outcome: "other text", text: "2 unread" },
+            { at: AT, ms: 645, outcome: "other text", length: "2 tasks need attention".length },
+            { at: AT, ms: 640, outcome: "other text", length: "2 unread".length },
             { at: AT, ms: 630, outcome: "other text", length: other.length },
             { at: AT, ms: 620, outcome: "expected" },
           ],
@@ -487,19 +482,32 @@ describe("the taskbar overlay report", () => {
     });
   });
 
+  it("#448: only empty help text confirms the overlay cleared", () => {
+    const stillSet = "3 tasks need attention";
+    const clear = step("clear", 0, [
+      { at: AT, ms: 4, value: stillSet },
+      { at: AT, ms: 3, value: " " },
+      { at: AT, ms: 2, value: null },
+      { at: AT, ms: 1, value: "" },
+    ]);
+    const report = overlayReport([clear], "catch", "not reported", 10);
+    expect(report.phases[0]!.expected).toBe("");
+    expect(report.phases[0]!.lastReads).toEqual([
+      { at: AT, ms: 4, outcome: "other text", length: stillSet.length },
+      { at: AT, ms: 3, outcome: "other text", length: 1 },
+      { at: AT, ms: 2, outcome: "no button" },
+      { at: AT, ms: 1, outcome: "expected" },
+    ]);
+  });
+
   it("keeps the set phase that passed beside a clear phase that failed before any read", () => {
     const reads: OverlayRead[] = Array.from({ length: 12 }, (_, index) => ({
       at: AT,
       ms: index,
-      value: index < 11 ? "2 unread" : "3 unread",
+      value: index < 11 ? "2 unread" : "3 tasks need attention",
     }));
-    const clear = { ...step("clear", "", 4_000, []), badgeCallReturned: false };
-    const report = overlayReport(
-      [step("set", "3 unread", 1_000, reads), clear],
-      "catch",
-      "unavailable",
-      5_000,
-    );
+    const clear = { ...step("clear", 4_000, []), badgeCallReturned: false };
+    const report = overlayReport([step("set", 1_000, reads), clear], "catch", "unavailable", 5_000);
     expect(report.endedIn).toBe("clear");
     expect(
       report.phases.map(({ phase, ms, badgeCallReturned, outcomes }) => ({
@@ -565,12 +573,7 @@ describe("the taskbar overlay report", () => {
       writeFileSync(exitFile, '{"code": 0, "signal": "C:\\\\Users\\\\someone');
       const info = { outputPath: (name: string) => join(dir, name) };
       const reads: OverlayRead[] = [{ at: AT, ms: 5_001, error: "timed out" }];
-      writeOverlayReport(
-        info as unknown as TestInfo,
-        [step("set", "3 unread", 0, reads)],
-        "catch",
-        exitFile,
-      );
+      writeOverlayReport(info as unknown as TestInfo, [step("set", 0, reads)], "catch", exitFile);
       const text = readFileSync(join(dir, OVERLAY_REPORT), "utf8");
       expect(JSON.parse(text)).toMatchObject({
         phases: [{ outcomes: { "timed out": 1 } }],
@@ -594,7 +597,7 @@ describe("the taskbar overlay report", () => {
         const { path, error } = fakeError(code);
         failWrites(join(dir, OVERLAY_REPORT), error);
         const overlay = overlayEvidence("");
-        overlay.begin().push(step("set", "3 unread", 0, []));
+        overlay.begin().push(step("set", 0, []));
         await expect(overlay.failed(info as unknown as TestInfo)).resolves.toBeUndefined();
         expect(printed).toHaveBeenLastCalledWith(warning);
         expect(JSON.stringify(printed.mock.calls)).not.toContain(path);
@@ -628,7 +631,7 @@ describe("the taskbar overlay report", () => {
         return realFs.writeFileSync(file, ...rest);
       });
       const overlay = overlayEvidence("");
-      overlay.begin().push(step("set", "3 unread", 0, []));
+      overlay.begin().push(step("set", 0, []));
       await expect(overlay.failed(info)).resolves.toBeUndefined();
       expect(existsSync(join(dir, OVERLAY_REPORT))).toBe(false);
       expect(attach).not.toHaveBeenCalled();
@@ -667,7 +670,7 @@ describe("the taskbar overlay report", () => {
         return realFs.writeFileSync(file, ...rest);
       });
       const overlay = overlayEvidence("");
-      overlay.begin().push(step("set", "3 unread", 0, []));
+      overlay.begin().push(step("set", 0, []));
       await expect(overlay.failed(info)).resolves.toBeUndefined();
       await expect(overlay.after(info)).resolves.toBeUndefined();
       expect(writes).toBe(1);
@@ -690,7 +693,7 @@ describe("the taskbar overlay report", () => {
       const exitFile = join(dir, "app-exit.json");
       const { info } = failedInfo(dir);
       const overlay = overlayEvidence(exitFile);
-      overlay.begin().push({ ...step("set", "3 unread", 0, []), badgeCallReturned: false });
+      overlay.begin().push({ ...step("set", 0, []), badgeCallReturned: false });
       // The test timed out with no exit reported; the app ended before afterEach ran.
       expect(reportedExit(exitFile)).toBe("not reported");
       writeFileSync(exitFile, JSON.stringify({ code: 0, signal: null }));
@@ -856,7 +859,7 @@ describe("the taskbar overlay report", () => {
     }
   });
 
-  it("is kept in the failed test's own output folder under the list reporter: at the failure, after a badge call that never returns, and never for a test that passed", async () => {
+  it("#448: keeps reports only for failures and keeps unexpected help text out of Playwright output and files", async () => {
     // The launch check's own reporter, in a Playwright run of the overlay
     // check with stand-ins for the badge call and the taskbar read, while a
     // stand-in app keeps running.
@@ -890,43 +893,59 @@ describe("the taskbar overlay report", () => {
           testDir: ".",
           testMatch: "overlay.spec.ts",
           outputDir: "out",
-          reporter: packaged.reporter,
+          reporter: [...(packaged.reporter as unknown[]), ["json", { outputFile: "run.json" }]],
           workers: 1,
         })};\n`,
       );
+      // Error contexts quote the spec. Assemble the help text only when the read runs.
+      const setMarker = "3 tasks need attention private-label\nsecond-private-line";
+      const clearMarker = "654321 unread";
       writeFileSync(
         join(dir, "overlay.spec.ts"),
         `import { expect, test } from "@playwright/test";
-import { overlayEvidence, type OverlayStep } from "../../e2e-packaged/overlay-diagnostics.ts";
+import { checkOverlay, overlayEvidence } from "../../e2e-packaged/overlay-diagnostics.ts";
 import type { OverlayRead } from "../../e2e-packaged/windows.ts";
 
 // As e2e-packaged/launch.spec.ts runs its overlay check, with stand-ins for its badge call and taskbar read.
 const overlay = overlayEvidence(process.env.CLAWTRATE_PACKAGED_EXIT ?? "");
 test.afterEach(() => overlay.after(test.info()));
 
-type Read = (reads: OverlayRead[], expected: string) => string | null | undefined;
+type Read = (reads: OverlayRead[], count: number) => string | null | undefined;
 async function check(setBadge: (count: number) => Promise<void>, read: Read) {
-  const steps = overlay.begin();
-  const phase = async (name: OverlayStep["phase"], count: number, expected: string) => {
-    const step: OverlayStep = { phase: name, expected, started: Date.now(), badgeCallReturned: false, reads: [] };
-    steps.push(step);
-    await setBadge(count);
-    step.badgeCallReturned = true;
-    await expect.poll(() => read(step.reads, expected), { timeout: 1_000 }).toBe(expected);
-  };
+  const calls: number[] = [];
   try {
-    await phase("set", 3, "3 unread");
-    await phase("clear", 0, "");
+    await checkOverlay(overlay.begin(), (count) => {
+      calls.push(count);
+      return setBadge(count);
+    }, (reads) => read(reads, calls.at(-1)!), 1_000);
+    expect(calls).toEqual([3, 0]);
   } catch (error) {
     await overlay.failed(test.info());
     throw error;
   }
 }
 const at = () => new Date().toISOString();
-const answers: Read = (reads, expected) => (reads.push({ at: at(), ms: 1, value: expected }), expected);
+function answer(reads: OverlayRead[], value: string) {
+  reads.push({ at: at(), ms: 1, value });
+  return value;
+}
+const answers: Read = (reads, count) => answer(reads, count === 3 ? "3 tasks need attention" : "");
 const timesOut: Read = (reads) => (reads.push({ at: at(), ms: 5000, error: "timed out" }), undefined);
 
 test("passes", () => check(async () => {}, answers));
+
+const buttonText = ["button", "only", "private"].join("-");
+test("passes with the same button text before and after", () =>
+  check(async () => {}, (reads, count) =>
+    answer(reads, count === 3 ? buttonText + ", 3 tasks need attention" : buttonText)));
+
+test("rejects a different prefix", () =>
+  check(async () => {}, (reads, count) =>
+    answer(reads, count === 3 ? "another, 3 tasks need attention" : buttonText)));
+
+test("rejects a changed button after clearing", () =>
+  check(async () => {}, (reads, count) =>
+    answer(reads, count === 3 ? buttonText + ", 3 tasks need attention" : count === 0 ? "changed" : buttonText)));
 
 test("waits on a badge call that never returns", async () => {
   test.setTimeout(1_500);
@@ -939,6 +958,13 @@ test("fails to clear before any clear read", () =>
   }, answers));
 
 test("reads only time out", () => check(async () => {}, timesOut));
+
+test("#448: set rejects extra text", () =>
+  check(async () => {}, (reads) => answer(reads, ${JSON.stringify(setMarker.split("-"))}.join("-"))));
+
+test("#448: clear rejects an unread count", () =>
+  check(async () => {}, (reads, count) =>
+    count === 0 ? answer(reads, ${JSON.stringify(clearMarker.split(" "))}.join(" ")) : answers(reads, count)));
 
 test("attaches a report by its body alone", async () => {
   // Joined here: the error context quotes this source.
@@ -966,11 +992,12 @@ test("attaches a report by its body alone", async () => {
       expect(run.status, output).toBe(1);
       expect(existsSync(cache), "the runner's cache is in the test's folder").toBe(true);
       // The tests' own failures, as before.
-      expect(output).toContain('Expected: "3 unread"');
+      expect(output).toContain('Expected: "3 tasks need attention"');
       expect(output).toContain("Received: undefined");
+      expect(output).toContain('Received: "other text"');
       expect(output).toContain("Test timeout of 1500ms exceeded");
       expect(output).toContain("stand-in: the page closed");
-      expect(output).toContain("1 passed");
+      expect(output).toContain("2 passed");
 
       const out = join(dir, "out");
       const folder = (title: string) => {
@@ -979,12 +1006,23 @@ test("attaches a report by its body alone", async () => {
       };
       const report = (title: string) =>
         JSON.parse(readFileSync(join(folder(title), OVERLAY_REPORT), "utf8"));
-      const kept = readdirSync(out, { recursive: true, withFileTypes: true })
+      const entries = readdirSync(out, { recursive: true, withFileTypes: true });
+      const kept = entries
         .filter((entry) => entry.name === OVERLAY_REPORT)
         .map((entry) => entry.parentPath)
         .sort();
       expect(kept).toEqual(
-        ["waits-on-a-badge", "fails-to-clear", "reads-only-time-out"].map(folder).sort(),
+        [
+          "waits-on-a-badge",
+          "fails-to-clear",
+          "reads-only-time-out",
+          "rejects-a-different-prefix",
+          "rejects-a-changed-button",
+          "set-rejects",
+          "clear-rejects",
+        ]
+          .map(folder)
+          .sort(),
       );
       // Beside Playwright's own error context, which is all CI's artifact held.
       for (const each of kept) expect(existsSync(join(each, "error-context.md")), each).toBe(true);
@@ -1017,10 +1055,56 @@ test("attaches a report by its body alone", async () => {
       expect(timedOut.phases[0].lastReads.length).toBe(timedOut.phases[0].outcomes["timed out"]);
 
       // A body-only attachment leaves no file: why the report was missing before.
-      const files = readdirSync(out, { recursive: true, withFileTypes: true })
+      const files = entries
         .filter((entry) => entry.isFile())
-        .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"));
-      expect(files.some((text) => text.includes("kept-in-memory-only"))).toBe(false);
+        .map((entry) => ({
+          name: entry.name,
+          text: readFileSync(join(entry.parentPath, entry.name), "utf8"),
+        }));
+      expect(files.some(({ text }) => text.includes("kept-in-memory-only"))).toBe(false);
+
+      const json = readFileSync(join(dir, "run.json"), "utf8");
+      expect(JSON.parse(json).stats.expected).toBe(2);
+      for (const marker of ["button-only-private", "private-label", "second-private-line"]) {
+        const leaked = [output, json, ...files.map(({ text }) => text)].some((text) =>
+          text.includes(marker),
+        );
+        expect(leaked).toBe(false);
+      }
+      expect(report("rejects-a-changed-button").phases[0].outcomes).toEqual({
+        "expected with button text": 1,
+      });
+      for (const [title, phase, marker] of [
+        ["set-rejects", "set", setMarker],
+        ["clear-rejects", "clear", clearMarker],
+      ] as const) {
+        const disclosed = [
+          { name: "list reporter", text: output },
+          { name: "json", text: json },
+          ...files,
+        ]
+          .filter(({ text }) => text.includes(marker))
+          .map(({ name }) => name);
+        expect(disclosed, phase).toEqual([]);
+        const failure = report(title);
+        expect(failure.endedIn).toBe(phase);
+        const attachments = join(folder(title), "attachments");
+        const copies = readdirSync(attachments).filter((name) =>
+          name.startsWith("taskbar-overlay-"),
+        );
+        expect(copies).toHaveLength(1);
+        expect(JSON.parse(readFileSync(join(attachments, copies[0]!), "utf8"))).toEqual(failure);
+        const last = failure.phases.at(-1);
+        expect(last.outcomes).toEqual({ "other text": expect.any(Number) });
+        expect(last.lastReads.length).toBeGreaterThan(0);
+        for (const read of last.lastReads)
+          expect(read).toEqual({
+            at: expect.any(String),
+            ms: 1,
+            outcome: "other text",
+            length: marker.length,
+          });
+      }
 
       // The runner sees the app end after the worker that failed is gone.
       const beforeClose = exitOf(app);

@@ -15,14 +15,25 @@ beforeEach(() => {
 });
 
 it("bounds each taskbar overlay read with a timeout", () => {
-  vi.mocked(execFileSync).mockReturnValueOnce("found:3 unread\r\n");
+  vi.mocked(execFileSync).mockReturnValueOnce("found:3 tasks need attention\r\n");
   const reads: OverlayRead[] = [];
-  expect(taskbarOverlayDescription("app.id", reads)).toBe("3 unread");
+  expect(taskbarOverlayDescription("app.id", reads)).toBe("3 tasks need attention");
   expect(vi.mocked(execFileSync).mock.calls[0]![2]).toMatchObject({
     timeout: 5_000,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "ignore"],
     killSignal: "SIGKILL",
   });
-  expect(reads).toEqual([{ at: expect.any(String), ms: expect.any(Number), value: "3 unread" }]);
+  expect(reads).toEqual([
+    { at: expect.any(String), ms: expect.any(Number), value: "3 tasks need attention" },
+  ]);
+});
+
+it("#448: removes only the reader's line ending, including when the badge is blank", () => {
+  for (const value of ["", " ", "3 tasks need attention ", "3 tasks need attention\r\n"]) {
+    vi.mocked(execFileSync).mockReturnValueOnce("found:" + value + "\r\n");
+    expect(taskbarOverlayDescription("app.id", [])).toBe(value);
+  }
 });
 
 it("counts a timed-out read as not yet, and records it", () => {
@@ -102,6 +113,7 @@ it("records a failed read by its exit status or error code, never its script or 
     }),
     Object.assign(new Error("spawnSync powershell.exe ENOENT"), { code: "ENOENT" }),
     Object.assign(new Error("killed"), { status: null, signal: "SIGKILL" }),
+    Object.assign(new Error("unknown code"), { code: "HIDDEN_LABEL" }),
     Object.assign(new Error("odd"), { code: "not a code: C:\\Users\\someone" }),
   ];
   const reads: OverlayRead[] = [];
@@ -115,6 +127,7 @@ it("records a failed read by its exit status or error code, never its script or 
     "failed with exit 1",
     "failed with ENOENT",
     "failed with SIGKILL",
+    "failed",
     "failed",
   ]);
   expect(JSON.stringify(reads)).not.toMatch(/Add-Type|powershell|Users|\$env/i);
@@ -149,7 +162,7 @@ it("throws when the process list times out or fails, never returns a list", () =
   }
 });
 
-it("bounds the process list's query by the time it is given, at most 5 seconds and never none, and drops what it writes to stderr, alone of the PowerShell calls", () => {
+it("bounds the process list's query by the time it is given, at most 5 seconds and never none, and drops what it writes to stderr", () => {
   for (const [given, limit] of [
     [undefined, 5_000],
     [9_999, 5_000],
@@ -170,8 +183,9 @@ it("bounds the process list's query by the time it is given, at most 5 seconds a
   vi.mocked(execFileSync).mockReturnValueOnce("title").mockReturnValueOnce("absent");
   mainWindowTitle(4);
   taskbarOverlayDescription("app.id", []);
-  for (const call of vi.mocked(execFileSync).mock.calls.slice(4))
-    expect(call[2]).toMatchObject({ stdio: ["ignore", "pipe", "inherit"] });
+  const [title, overlay] = vi.mocked(execFileSync).mock.calls.slice(4);
+  expect(title![2]).toMatchObject({ stdio: ["ignore", "pipe", "inherit"] });
+  expect(overlay![2]).toMatchObject({ stdio: ["ignore", "pipe", "ignore"] });
 });
 
 // A real Windows PowerShell, with Get-CimInstance replaced by a stand-in that
