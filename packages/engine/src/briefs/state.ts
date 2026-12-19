@@ -304,18 +304,6 @@ function ownTurn(db: DatabaseSync, botId: string, taskId: string, turnId: string
     .get(turnId, taskId, botId);
 }
 
-/** The routine and zone of the hand-off kept for `turnId`, or undefined for a turn handed none. */
-function keptOf(db: DatabaseSync, turnId: string) {
-  const row = db
-    .prepare("SELECT check_in_id, time_zone FROM brief_handoffs WHERE turn_id = ?")
-    .get(turnId);
-  if (row === undefined) return undefined;
-  return {
-    checkInId: row.check_in_id == null ? null : String(row.check_in_id),
-    timeZone: row.time_zone == null ? undefined : String(row.time_zone),
-  };
-}
-
 /**
  * Since when a run reads: when the last run that published a brief began (its turn's start, even
  * if that turn failed after publishing; a run that published nothing moves nothing), else a day
@@ -360,7 +348,7 @@ export function briefMaterial(
   turnId: string,
   asked?: { timeZone: string },
 ): BriefMaterial | undefined {
-  const kept = keptOf(db, turnId);
+  const kept = briefView(db).briefHandoff(turnId);
   const ofRoutine = kept === undefined ? asked === undefined : kept.checkInId !== null;
   const checkIn = ofRoutine ? briefOf(db, botId, taskId, turnId) : undefined;
   if (ofRoutine ? checkIn === undefined : ownTurn(db, botId, taskId, turnId) === undefined) {
@@ -380,11 +368,25 @@ export function briefMaterial(
     checkIn === undefined
       ? (kept?.timeZone ?? asked?.timeZone ?? "UTC")
       : lineZone(JSON.parse(String(checkIn.schedule_json)) as Schedule);
+  // Filter before each limit. A later reply, file or task could otherwise displace a live
+  // source from the first list before asHanded gets to check it. A null list is the first read.
+  const ids = (kind: HandedSource["kind"], list?: TaskList) => {
+    if (kept === undefined) return null;
+    const sources = kept.sources.filter(
+      (s) =>
+        s.kind === kind && (list === undefined || s.from === undefined || s.from.includes(list)),
+    );
+    return JSON.stringify(sources.map((s) => (kind === "request" ? [s.turnId, s.id] : s.id)));
+  };
   const params: Record<string, string | number | null> = {
     brief: botId,
     since,
     task: taskId,
     routine: checkInId,
+    handedWork: ids("task", "overnight"),
+    handedTasks: ids("task", "tasks"),
+    handedQuestions: ids("request"),
+    handedRoutines: ids("routine"),
     started,
     midnight: endOfDay(started, timeZone),
     limit: MAX_BRIEF_LISTED,
@@ -409,12 +411,15 @@ export function briefMaterial(
   });
   if (reads.includes("overnight")) {
     // The last words of finished work inside the window, never an older reply.
+    const replies = { handed: ids("message") };
+    const attachments = { handed: ids("file") };
     const reply = db.prepare(
       `SELECT messages.id, substr(messages.text, 1, ${4 * BRIEF_LISTED_CHARS}) AS text
        FROM messages JOIN turns ON turns.id = messages.turn_id
        WHERE messages.task_id = ? AND messages.role = 'bot' AND messages.status = 'whole'
          AND messages.text <> '' AND turns.status = 'finished' AND turns.ended_at >= ?
          AND NOT ${briefTurn("turns")}
+         AND (:handed IS NULL OR messages.id IN (SELECT value FROM json_each(:handed)))
        ORDER BY messages.ordinal DESC LIMIT 1`,
     );
     const files = db.prepare(
@@ -422,13 +427,16 @@ export function briefMaterial(
          AND NOT EXISTS (SELECT 1 FROM messages AS sent JOIN turns AS sent_turn
            ON sent_turn.id = sent.turn_id WHERE sent.id = files.message_id
            AND ${briefTurn("sent_turn")})
+         AND (:handed IS NULL OR files.id IN (SELECT value FROM json_each(:handed)))
        ORDER BY created_at DESC, id LIMIT 3`,
     );
     out.overnight = all(
       `SELECT tasks.id, tasks.title, tasks.bot_id, bots.name, MAX(turns.ended_at) AS ended
-       ${OVERNIGHT} GROUP BY tasks.id ORDER BY ended DESC, tasks.id LIMIT :limit`,
+       ${OVERNIGHT}
+         AND (:handedWork IS NULL OR tasks.id IN (SELECT value FROM json_each(:handedWork)))
+       GROUP BY tasks.id ORDER BY ended DESC, tasks.id LIMIT :limit`,
     ).map((row) => {
-      const last = reply.get(String(row.id), since);
+      const last = reply.get(replies, String(row.id), since);
       return {
         taskId: String(row.id),
         title: cut(row.title),
@@ -439,7 +447,7 @@ export function briefMaterial(
           ? {}
           : { reply: { messageId: String(last.id), text: cut(last.text) } }),
         files: files
-          .all(String(row.id), since)
+          .all(attachments, String(row.id), since)
           .map((file) => ({ fileId: String(file.id), name: String(file.name) })),
       };
     });
@@ -449,7 +457,10 @@ export function briefMaterial(
     out.questions = all(
       `SELECT requests.turn_id, requests.id, requests.prompt, requests.options_json,
          tasks.id AS task_id, tasks.title, tasks.bot_id, bots.name
-       ${QUESTIONS} ORDER BY requests.created_at, requests.id LIMIT :limit`,
+       ${QUESTIONS}
+         AND (:handedQuestions IS NULL OR (requests.turn_id, requests.id) IN (
+           SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(:handedQuestions)))
+       ORDER BY requests.created_at, requests.id LIMIT :limit`,
     ).map((row) => ({
       turnId: String(row.turn_id),
       requestId: String(row.id),
@@ -472,6 +483,7 @@ export function briefMaterial(
          (SELECT failure_message FROM turns WHERE task_id = tasks.id
            ORDER BY rowid DESC LIMIT 1) AS failure
        ${NEEDING}
+         AND (:handedTasks IS NULL OR tasks.id IN (SELECT value FROM json_each(:handedTasks)))
        -- Approvals first, so failures never crowd one out of the list; then the newest.
        ORDER BY (tasks.status = 'waiting') DESC, tasks.updated_at DESC, tasks.id LIMIT :limit`,
     ).map((row): NeedingEntry => {
@@ -503,18 +515,11 @@ export function briefMaterial(
     );
   }
   if (reads.includes("routines")) {
-    // Once the turn has its list, refresh only those routines before taking the first 20.
-    // An earlier one added while the session opens must not push a handed one out.
-    params.turn = turnId;
     out.routines = all(
       `SELECT check_ins.id, check_ins.name, check_ins.bot_id, bots.name AS bot,
          check_ins.next_run_at
        ${ROUTINES}
-         AND (NOT EXISTS (SELECT 1 FROM brief_handoffs WHERE turn_id = :turn)
-           OR check_ins.id IN (
-             SELECT json_extract(source.value, '$.id')
-             FROM brief_handoffs AS h, json_each(h.sources_json) AS source
-             WHERE h.turn_id = :turn AND json_extract(source.value, '$.kind') = 'routine'))
+         AND (:handedRoutines IS NULL OR check_ins.id IN (SELECT value FROM json_each(:handedRoutines)))
        ORDER BY check_ins.next_run_at, check_ins.id LIMIT :limit`,
     ).map((row) => ({
       checkInId: String(row.id),

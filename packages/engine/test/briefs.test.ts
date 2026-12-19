@@ -2553,6 +2553,57 @@ describe("a brief asked for in an ordinary turn", () => {
     });
   });
 
+  it("#3539: new work cannot crowd the original tasks and files out of a second start_brief", async () => {
+    const e = await engine();
+    const asked = await e.askFor();
+    const first = await asked.client.start();
+    expect(first.text).toContain(e.ids.reply);
+    expect(first.text).toContain(e.ids.fileId);
+    e.clock.advance(1000);
+    for (let i = 0; i < 3; i++) {
+      e.commit("file.send", {
+        taskId: e.ids.build,
+        name: `later-${i}.md`,
+        type: "text/plain",
+        size: 3,
+        hash: "a".repeat(64),
+      });
+    }
+    const withFiles = await asked.client.start();
+    expect.soft(withFiles.text).toContain(e.ids.fileId);
+    expect(withFiles.text).not.toContain("later-");
+    for (let i = 0; i < MAX_BRIEF_LISTED; i++) {
+      await e.task("bo", `Task ${i}`, [[{ type: "say", pieces: ["New work."] }]], ended);
+    }
+    const again = await asked.client.start();
+    expect(again.listed.overnight).toEqual(first.listed.overnight);
+  });
+
+  it("#3539: a second start_brief keeps its earlier failures and questions when new ones fill both lists", async () => {
+    const e = await engine();
+    const asked = await e.askFor();
+    const first = await asked.client.start();
+    expect(first.listed.tasks).toHaveLength(2);
+    expect(first.listed.questions).toHaveLength(1);
+    for (let i = 0; i < MAX_BRIEF_LISTED; i++) {
+      e.commit("turn.request", {
+        turnId: e.ids.question.turnId,
+        requestId: `a-${i}`,
+        status: "open",
+        kind: "question",
+        prompt: `Question ${i}?`,
+        options: [{ id: "yes", label: "Yes" }],
+      });
+    }
+    e.clock.advance(1000);
+    for (let i = 0; i < MAX_BRIEF_LISTED; i++) {
+      await e.task("bo", `Failure ${i}`, failing("Stopped."), ended);
+    }
+    const again = await asked.client.start();
+    expect(again.listed.questions).toEqual(first.listed.questions);
+    expect(again.listed.tasks).toEqual(first.listed.tasks);
+  });
+
   it("#3539: a bot closed after start_brief disappears on a second call and cannot be cited", async () => {
     const e = await engine();
     const asked = await e.askFor();
