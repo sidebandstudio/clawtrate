@@ -5,7 +5,7 @@
 // behind `SystemNotifier`, so a test uses a stand-in and never shows a real one.
 
 import { constants } from "node:fs";
-import { open, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, open, rename, rm, writeFile } from "node:fs/promises";
 import {
   createNotifier,
   inQuietHours,
@@ -20,12 +20,14 @@ import {
   noticeStillOpens,
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
+  taskNotifies,
   type ClockTime,
   type NoticeState,
   type NoticeTarget,
   type NotificationsSnapshot,
   type NotifyTask,
   type QuietHours,
+  type ReadStamp,
   type SystemNotifications,
   type TaskNotice,
   type TaskNotifyChoice,
@@ -208,6 +210,98 @@ export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have
 const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
   platform === "darwin" || platform === "win32" ? platform : "other";
 
+/** Give the engine a few seconds to come back before the click would interrupt other work. */
+const CLICK_WAIT_MS = 5_000;
+
+type WindowsAlert = { event: TaskNotice["event"]; owner: boolean };
+type Choice = {
+  target: NoticeTarget;
+  alert: WindowsAlert | null;
+  at: number;
+  wait?: { timer: unknown; read: ReadStamp; target: number };
+  wake?: () => void;
+};
+
+function taskForAlert(state: NoticeState, target: NoticeTarget, event: TaskNotice["event"]) {
+  const row = state.tasksByBot[target.botId]?.find((each) => each.key === target.taskKey);
+  if (!row || row.botId !== target.botId || row.sessionId !== target.sessionId) return null;
+  const matches =
+    event === "finished"
+      ? row.status === "done"
+      : event === "failed"
+        ? row.status === "failed"
+        : row.status === "waiting" && row.waitingFor === event;
+  return matches ? row : null;
+}
+
+type QueuedNotice = {
+  notice: TaskNotice;
+  runStartedAt: number | undefined;
+  waitingSince: number | undefined;
+};
+
+/** An unsent notice belongs to one run and, for a question or approval, one request. */
+function stillApplies({ notice, runStartedAt, waitingSince }: QueuedNotice, state: NoticeState) {
+  const row = taskForAlert(state, notice, notice.event);
+  return (
+    row !== null &&
+    row.runStartedAt === runStartedAt &&
+    (notice.card === null || row.waitingSince === waitingSince)
+  );
+}
+
+/** Only a Windows toast from a known engine can wait for the first list after a drop. */
+function opening(choice: Choice, state: NoticeState, now: number): "open" | "wait" | "drop" {
+  const { target, alert, wait } = choice;
+  const live = noticeStillOpens(target, state);
+  if (!alert) return live ? "open" : "drop";
+  const { connection, discovery } = state;
+  if (
+    !connection.engine ||
+    !connection.gatewayId ||
+    connection.gatewayId !== target.gatewayId ||
+    connection.scopes.includes("owner") !== alert.owner
+  )
+    return "drop";
+  // A click which needs no wait opens the same conversation even if its card has moved on.
+  if (!wait && live) return "open";
+
+  const read = discovery.tasksRead;
+  if (
+    now < choice.at ||
+    now - choice.at >= CLICK_WAIT_MS ||
+    connection.error ||
+    connection.saved ||
+    connection.wait?.gaveUp ||
+    connection.wait?.stopped ||
+    !read ||
+    read.connectedAt === null ||
+    read.gatewayId !== target.gatewayId ||
+    discovery.status === "error"
+  )
+    return "drop";
+
+  if (!taskForAlert(state, target, alert.event)) return "drop";
+
+  // Only the desktop host dialing its own bundled engine again may advance the target.
+  const previous = wait?.read ?? read;
+  const reattaching =
+    alert.owner &&
+    connection.bundledEngine &&
+    connection.target === previous.target + 1 &&
+    (!wait || connection.status === "connecting");
+  if (connection.target !== (wait?.target ?? read.target) && !reattaching) return "drop";
+
+  // The first new list decides. Don't wait for a second list to undo a mismatch.
+  if (read.target !== previous.target || read.connectedAt !== previous.connectedAt)
+    return live ? "open" : "drop";
+  return connection.status === "connecting" ||
+    connection.status === "reconnecting" ||
+    connection.status === "connected"
+    ? "wait"
+    : "drop";
+}
+
 export function startNotifications(options: {
   system: SystemNotifier;
   file: NotificationFile;
@@ -235,7 +329,7 @@ export function startNotifications(options: {
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
   let calling: string | null = null;
-  let pending: NoticeTarget | null = null;
+  let pending: Choice | null = null;
   let loaded = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first: at most
   // `MAX_NOTICES_SHOWN`, the oldest that is up closed first. Kept so each stays alive for its
@@ -249,7 +343,7 @@ export function startNotifications(options: {
   const shown: Kept[] = [];
   // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
   // that many notices and that many handles, no more.
-  const waiting: TaskNotice[] = [];
+  const waiting: QueuedNotice[] = [];
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
@@ -279,21 +373,74 @@ export function startNotifications(options: {
       shown.splice(at, 1)[0]!.handle!.close();
     }
   };
+  // Only Windows queues notices. By the time a slot opens the person may have switched
+  // machines, muted the task or brought it on screen. A skipped notice leaves the slot free.
   const next = () => {
-    while (waiting.length > 0 && room()) show(waiting.shift()!);
+    while (waiting.length > 0 && room()) {
+      const queued = waiting.shift()!;
+      const { notice } = queued;
+      const state = options.current();
+      const { gatewayId, botId, taskKey, sessionId, event } = notice;
+      if (
+        clockSaysQuiet() ||
+        (showing === botId && options.focused()) ||
+        (event === "finished" && calling === taskKey) ||
+        !taskNotifies({ off, tasks }, gatewayId, botId, { key: taskKey, sessionId }) ||
+        !noticeStillOpens(notice, state) ||
+        !stillApplies(queued, state)
+      )
+        continue;
+      show(notice);
+    }
+  };
+
+  // One click and at most one outstanding IPC reply. A second click or a quit ends the first.
+  const clearChoice = () => {
+    const choice = pending;
+    pending = null;
+    if (choice?.wait) options.clearTimer(choice.wait.timer);
+    choice?.wake?.();
+  };
+
+  // The window asks once, as soon as it comes forward. Wake that request from the states
+  // we already follow, without bringing the window forward again.
+  const checkChoice = (state: NoticeState) => {
+    const choice = pending;
+    if (!choice) return;
+    const now = options.now();
+    const result = opening(choice, state, now);
+    if (result === "drop") return clearChoice();
+    if (result === "open") {
+      choice.wake?.();
+      return choice.target;
+    }
+    if (choice.wait) choice.wait.target = state.connection.target;
+    else {
+      const timer = options.setTimer(
+        () => {
+          if (pending === choice) clearChoice();
+        },
+        CLICK_WAIT_MS - (now - choice.at),
+      );
+      choice.wait = { timer, read: state.discovery.tasksRead!, target: state.connection.target };
+    }
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
-  const choose = (target: NoticeTarget) => {
+  const choose = (target: NoticeTarget, alert: WindowsAlert | null = null) => {
     if (stopped) return;
-    pending = target;
+    clearChoice();
+    pending = { target, alert, at: options.now() };
+    if (alert) checkChoice(options.current());
     options.chosen();
   };
 
   const show = (notice: TaskNotice) => {
     if (stopped || !enabled) return;
     if (!room()) {
-      waiting.push(notice);
+      const row = taskForAlert(options.current(), notice, notice.event);
+      if (!row) return;
+      waiting.push({ notice, runStartedAt: row.runStartedAt, waitingSince: row.waitingSince });
       if (waiting.length > MAX_NOTICES_SHOWN) waiting.shift();
       return;
     }
@@ -304,6 +451,10 @@ export function startNotifications(options: {
       sessionId: notice.sessionId,
       card: notice.card,
     };
+    const connection = windows ? options.current().connection : null;
+    const alert = connection?.engine
+      ? { event: notice.event, owner: connection.scopes.includes("owner") }
+      : null;
     // The events can come before `show` returns.
     const kept: Kept = { handle: null, up: !windows, gone: false };
     const done = () => {
@@ -314,8 +465,9 @@ export function startNotifications(options: {
       { title: notice.title, body: notice.body },
       {
         chosen: () => {
+          if (windows && kept.gone) return;
           done();
-          choose(target);
+          choose(target, alert);
         },
         shown: () => {
           kept.up = true;
@@ -435,6 +587,11 @@ export function startNotifications(options: {
     choose,
     /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
     update(state: NoticeState, live: boolean): void {
+      if (pending?.alert) checkChoice(state);
+      // Without timestamps, a task can leave and return to the same status before a slot opens.
+      for (let i = waiting.length - 1; i >= 0; i--) {
+        if (!stillApplies(waiting[i]!, state)) waiting.splice(i, 1);
+      }
       if (loaded) notifier.update(state, live);
       else early = state;
     },
@@ -500,13 +657,27 @@ export function startNotifications(options: {
       calling = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
     },
     /** The notification the person chose, once, while it still names that very task. */
-    take(): NoticeTarget | null {
-      const target = pending;
-      pending = null;
-      return target && noticeStillOpens(target, options.current()) ? target : null;
+    take() {
+      const choice = pending;
+      if (!choice || choice.wake) return null;
+      const ready = checkChoice(options.current());
+      if (ready) {
+        clearChoice();
+        return ready;
+      }
+      if (!pending) return null;
+      return new Promise<void>((resolve) => {
+        choice.wake = resolve;
+      }).then(() => {
+        // Another click, a switch or a task change can arrive before the reply goes back.
+        if (pending !== choice) return null;
+        clearChoice();
+        return opening(choice, options.current(), options.now()) === "open" ? choice.target : null;
+      });
     },
     stop(): void {
       stopped = true;
+      clearChoice();
       early = null;
       waiting.splice(0);
       notifier.stop();
@@ -570,9 +741,13 @@ export function serveNotifications<Caller>(
   ipc.on("clawtrate:notifications:calling", (caller, taskKey) => {
     if (fromAppPage(caller)) notifications.calling(taskKey);
   });
-  ipc.handle("clawtrate:notifications:take", (caller) =>
-    fromAppPage(caller) ? notifications.take() : null,
-  );
+  ipc.handle("clawtrate:notifications:take", (caller) => {
+    if (!fromAppPage(caller)) return null;
+    const taken = notifications.take();
+    return taken instanceof Promise
+      ? taken.then((target) => (fromAppPage(caller) ? target : null))
+      : taken;
+  });
 }
 
 /**
@@ -586,7 +761,14 @@ export function notificationFileAt(path: string): NotificationFile {
     // file is as no file.
     async read() {
       let file;
+      let entry;
       try {
+        // Windows lacks O_NOFOLLOW. Reject links before opening and check that the handle
+        // still names the same regular file before reading any settings from it.
+        if (process.platform === "win32") {
+          entry = await lstat(path, { bigint: true });
+          if (!entry.isFile()) return null;
+        }
         file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -594,7 +776,8 @@ export function notificationFileAt(path: string): NotificationFile {
         throw error;
       }
       try {
-        const info = await file.stat();
+        const info = await file.stat({ bigint: true });
+        if (entry && (entry.dev !== info.dev || entry.ino !== info.ino)) return null;
         if (!info.isFile() || info.size > MAX_NOTIFICATION_FILE_BYTES) return null;
         return await file.readFile("utf8");
       } finally {

@@ -522,6 +522,378 @@ describe("the desktop host's notifications", () => {
     });
   });
 
+  function engineRows(rows: Task[], connectedAt = 1, target = 1): NoticeState {
+    const base = state(rows);
+    const read = { gatewayId: GATEWAY, target, connectedAt };
+    return {
+      ...base,
+      connection: {
+        ...base.connection,
+        ...read,
+        engine: true,
+        bundledEngine: true,
+        scopes: ["owner"],
+        hello: connectedAt,
+      },
+      discovery: { ...base.discovery, tasksRead: read, botsRead: read },
+    };
+  }
+
+  async function inCenter(...rows: Task[]) {
+    const windows = windowsToasts();
+    const run = await host({ platform: "win32", system: windows.system });
+    const before = engineRows(rows);
+    run.notifications.update(engineRows(rows.map(({ key }) => task(key))), false);
+    run.notifications.update(before, true);
+    for (const timer of run.armed()) timer.run();
+    windows.make();
+    for (const toast of windows.toasts) windows.timeOut(toast);
+    expect(windows.states()).toEqual(rows.map(() => "center"));
+    run.notifications.update(
+      {
+        ...before,
+        connection: { ...before.connection, status: "reconnecting" },
+      },
+      false,
+    );
+    return { ...run, windows, before };
+  }
+
+  it("#312: a Windows Action Center click brings the window once and waits for this engine's fresh rows", async () => {
+    const row = asking(TARGET_A.taskKey);
+    const { notifications, windows, before, chosen, armed } = await inCenter(row);
+    windows.click(windows.toasts[0]!);
+    expect(chosen()).toBe(1);
+    windows.toasts[0]!.events.chosen();
+    const opening = notifications.take();
+    expect(notifications.take()).toBeNull();
+    // The desktop host dials its own engine again. The welcome still carries the old rows.
+    const fresh = engineRows([row], 2, 2);
+    notifications.update(
+      { ...before, connection: { ...before.connection, target: 2, status: "connecting" } },
+      false,
+    );
+    notifications.update({ ...before, connection: fresh.connection }, false);
+    notifications.update(fresh, false);
+    expect(await opening).toEqual({ ...TARGET_A, botId: "marlow", card: "approval" });
+    notifications.update(fresh, true);
+    expect(notifications.take()).toBeNull();
+    expect(chosen()).toBe(1);
+    expect(armed()).toHaveLength(0);
+  });
+
+  it("#312: Windows drops the click if access ends, the machine changes or the alert no longer applies", async () => {
+    const row = asking(TARGET_A.taskKey);
+    const fresh = engineRows([row], 2);
+    const changed = (change: Partial<NoticeState["connection"]>) => ({
+      ...fresh,
+      connection: { ...fresh.connection, ...change },
+    });
+    for (const invalid of [
+      changed({ status: "disconnected" }),
+      changed({ status: "error" }),
+      changed({ gatewayId: null }),
+      changed({ gatewayId: "other" }),
+      changed({ scopes: ["operate"] }),
+      // A different target without the desktop host reattaching its own engine.
+      engineRows([row], 2, 2),
+      state([row]),
+      {
+        ...fresh,
+        discovery: {
+          ...fresh.discovery,
+          tasksRead: { ...fresh.discovery.tasksRead!, connectedAt: 3 },
+        },
+      },
+      changed({ saved: { at: CLOCK, tasks: [row.key], url: null, engineId: GATEWAY } }),
+      engineRows([], 2),
+      engineRows([{ ...row, botId: "pip" }], 2),
+      engineRows([{ ...row, sessionId: "another" }], 2),
+      engineRows([{ ...row, waitingFor: "question" }], 2),
+      engineRows([task(row.key)], 2),
+    ]) {
+      const { notifications, windows, before, armed } = await inCenter(row);
+      windows.click(windows.toasts[0]!);
+      const opening = notifications.take();
+      // A welcome alone cannot authorize the rows carried over from before.
+      notifications.update({ ...before, connection: fresh.connection }, false);
+      notifications.update(invalid, false);
+      notifications.update(fresh, false);
+      expect(await opening).toBeNull();
+      expect(notifications.take()).toBeNull();
+      expect(armed()).toHaveLength(0);
+    }
+  });
+
+  it("#312: Windows can take a click between the welcome and the new task list", async () => {
+    const row = task(TARGET_A.taskKey, { status: "failed" });
+    const { notifications, windows, before } = await inCenter(row);
+    const fresh = engineRows([row], 2);
+    notifications.update({ ...before, connection: fresh.connection }, false);
+    windows.click(windows.toasts[0]!);
+    const opening = notifications.take();
+    notifications.update(fresh, false);
+    expect(await opening).toEqual({ ...TARGET_A, botId: "marlow", card: null });
+  });
+
+  it("#312: a Windows click expires from the click, even after sleep, and quit cancels the wait", async () => {
+    const row = asking(TARGET_A.taskKey);
+    for (const end of ["timeout", "sleep", "quit", "late take"]) {
+      const { notifications, windows, clock, armed } = await inCenter(row);
+      windows.click(windows.toasts[0]!);
+      const opening = end === "late take" ? null : notifications.take();
+      const [timer] = armed();
+      expect(timer!.ms).toBeGreaterThan(0);
+      expect(timer!.ms).toBeLessThanOrEqual(5_000);
+      if (end === "quit") notifications.stop();
+      else if (end === "timeout") timer!.run();
+      else clock.at += timer!.ms;
+      notifications.update(engineRows([row], 2), false);
+      expect(await opening).toBeNull();
+      expect(notifications.take()).toBeNull();
+      expect(armed()).toHaveLength(0);
+    }
+  });
+
+  it("#312: only the latest Windows click can open a task after a reconnect", async () => {
+    const rows = [asking(TARGET_A.taskKey), asking("agent:pip:b")];
+    const { notifications, windows, armed, chosen } = await inCenter(...rows);
+    windows.click(windows.toasts[0]!);
+    const first = notifications.take();
+    const oldTimer = armed()[0]!;
+    windows.click(windows.toasts[1]!);
+    const second = notifications.take();
+    expect(await first).toBeNull();
+    expect(oldTimer.cleared).toBe(true);
+    oldTimer.run();
+    expect(armed()).toHaveLength(1);
+    notifications.update(engineRows(rows, 2), false);
+    expect(await second).toMatchObject({ taskKey: rows[1]!.key });
+    expect(chosen()).toBe(2);
+    expect(armed()).toHaveLength(0);
+  });
+
+  it("#312: only the app page can claim and receive a Windows click across a reconnect", async () => {
+    const row = asking(TARGET_A.taskKey);
+    const { notifications, windows } = await inCenter(row);
+    let app = "original";
+    let take!: (caller: string) => unknown;
+    serveNotifications(notifications, (caller: string) => caller === app, {
+      handle(channel, answer) {
+        if (channel === "clawtrate:notifications:take") take = answer;
+      },
+      on() {},
+    });
+    windows.click(windows.toasts[0]!);
+    expect(take("other")).toBeNull();
+    const opening = take("original");
+    app = "replacement";
+    notifications.update(engineRows([row], 2), false);
+    expect(await opening).toBeNull();
+    expect(take("replacement")).toBeNull();
+  });
+
+  it("#312: a Windows click checks the latest task again before returning the deferred reply", async () => {
+    const row = asking(TARGET_A.taskKey);
+    const { notifications, windows, engineNow } = await inCenter(row);
+    windows.click(windows.toasts[0]!);
+    const opening = notifications.take();
+    notifications.update(engineRows([row], 2), false);
+    engineNow(engineRows([{ ...row, sessionId: "replacement" }], 2));
+    expect(await opening).toBeNull();
+  });
+
+  it("#312: a Windows click on a live task keeps the immediate handoff even after an approval was answered", async () => {
+    const row = asking(TARGET_A.taskKey);
+    const { notifications, windows, armed } = await inCenter(row);
+    notifications.update(engineRows([task(row.key)], 2), false);
+    windows.click(windows.toasts[0]!);
+    expect(notifications.take()).toEqual({ ...TARGET_A, botId: "marlow", card: "approval" });
+    expect(armed()).toHaveLength(0);
+  });
+
+  it("#312: a Windows click waiting on the engine needs the same question or outcome", async () => {
+    const key = TARGET_A.taskKey;
+    const done = task(key, { status: "done" });
+    const failed = task(key, { status: "failed" });
+    const question = task(key, { status: "waiting", waitingFor: "question" });
+    for (const [original, replacement] of [
+      [done, failed],
+      [failed, done],
+      [question, asking(key)],
+    ] as const) {
+      const { notifications, windows } = await inCenter(original);
+      windows.click(windows.toasts[0]!);
+      const opening = notifications.take();
+      notifications.update(engineRows([replacement], 2), false);
+      expect(await opening).toBeNull();
+    }
+  });
+
+  it("#312: a Windows click cannot follow a change of engine access before the window takes it", async () => {
+    const row = asking(TARGET_A.taskKey);
+    const fresh = engineRows([row], 2);
+    const { notifications, windows, engineNow } = await inCenter(row);
+    notifications.update(fresh, false);
+    windows.click(windows.toasts[0]!);
+    engineNow({ ...fresh, connection: { ...fresh.connection, scopes: ["operate"] } });
+    expect(notifications.take()).toBeNull();
+  });
+
+  /** Every toast slot is taken and Windows has not made any of them yet. */
+  async function queued(...waiting: Task[]) {
+    const windows = windowsToasts();
+    const run = await host({ platform: "win32", system: windows.system, focused: true });
+    const first = Array.from({ length: MAX_NOTICES_SHOWN }, (_, n) => asking(`agent:marlow:${n}`));
+    const all = [...first, ...waiting];
+    run.notifications.update(state(all.map(({ key }) => task(key))), false);
+    run.notifications.update(state(all), true);
+    for (const timer of run.armed()) timer.run();
+    expect(windows.states()).toEqual(Array(MAX_NOTICES_SHOWN).fill("coming"));
+    return { ...run, windows };
+  }
+
+  it("#312: Windows drops a queued approval once it has been answered", async () => {
+    const { engineNow, windows } = await queued(asking(TARGET_A.taskKey));
+    engineNow(state([task(TARGET_A.taskKey)]));
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+  });
+
+  it("#312: Windows shows only the question that replaced a queued approval", async () => {
+    const key = TARGET_A.taskKey;
+    const { notifications, windows } = await queued(asking(key));
+    notifications.update(state([task(key, { status: "waiting", waitingFor: "question" })]), true);
+    windows.fail(windows.toasts[0]!);
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + 1);
+    windows.click(windows.toasts[MAX_NOTICES_SHOWN]!);
+    expect(notifications.take()).toMatchObject({ taskKey: key, card: "question" });
+  });
+
+  it("#312: Windows drops a queued completion when the task starts another run", async () => {
+    const key = TARGET_A.taskKey;
+    const { engineNow, windows } = await queued(task(key, { status: "done" }));
+    engineNow(state([task(key)]));
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+  });
+
+  it("#312: Windows checks the request and run behind a queued alert even when the status is unchanged", async () => {
+    const key = TARGET_A.taskKey;
+    const approval = { ...asking(key), waitingSince: 1, runStartedAt: 0 };
+    const question = task(key, { status: "waiting", waitingFor: "question", waitingSince: 1 });
+    const done = task(key, { status: "done", runStartedAt: 1 });
+    const failed = task(key, { status: "failed", runStartedAt: 1 });
+    for (const [original, replacement] of [
+      [approval, { ...approval, waitingSince: 2 }],
+      [approval, { ...approval, runStartedAt: 1 }],
+      [question, { ...question, waitingSince: 2 }],
+      [done, { ...done, runStartedAt: 2 }],
+      [failed, { ...failed, runStartedAt: 2 }],
+    ] as const) {
+      const { engineNow, windows } = await queued(original);
+      engineNow(state([replacement]));
+      windows.make();
+      expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+    }
+    const { engineNow, windows } = await queued(approval);
+    engineNow(state([{ ...approval, updatedAt: 2, unread: true }]));
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + 1);
+  });
+
+  it("#312: Windows cannot revive an answered approval when the task asks again without timestamps", async () => {
+    const key = TARGET_A.taskKey;
+    for (const live of [true, false]) {
+      const { notifications, windows } = await queued(asking(key));
+      notifications.update(state([task(key)]), true);
+      notifications.update(state([asking(key)]), live);
+      windows.make();
+      expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + (live ? 1 : 0));
+    }
+  });
+
+  it("#312: Windows drops a queued alert when its task is muted before delivery", async () => {
+    const { notifications, windows } = await queued(asking(TARGET_A.taskKey));
+    await notifications.setTask(TARGET_A, "off");
+    windows.make();
+    expect(windows.states()).toEqual(Array(MAX_NOTICES_SHOWN).fill("banner"));
+  });
+
+  it("#312: Windows skips a muted bot and keeps task overrides and other alerts in order", async () => {
+    const { notifications, windows } = await queued(
+      asking("agent:marlow:b"),
+      asking(TARGET_A.taskKey),
+      task("agent:pip:c", { status: "failed" }),
+    );
+    await notifications.setBot("marlow", false);
+    await notifications.setTask(TARGET_A, "on");
+    windows.fail(windows.toasts[0]!);
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + 1);
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + 2);
+    windows.click(windows.toasts[MAX_NOTICES_SHOWN]!);
+    expect(notifications.take()).toMatchObject({ taskKey: TARGET_A.taskKey, card: "approval" });
+    windows.click(windows.toasts[MAX_NOTICES_SHOWN + 1]!);
+    expect(notifications.take()).toMatchObject({ taskKey: "agent:pip:c", card: null });
+  });
+
+  it("#312: Windows drops waiting alerts when the clock reaches quiet hours and never replays them", async () => {
+    const { notifications, clock, windows } = await queued(
+      asking(TARGET_A.taskKey),
+      asking("agent:pip:b"),
+    );
+    await notifications.setQuiet({ ...QUIET_HOURS_DEFAULT, on: true });
+    clock.at = at(21, 59);
+    windows.make(windows.toasts[0]!);
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + 1);
+    clock.at = at(22);
+    windows.make(windows.toasts[1]!);
+    clock.at = at(8, 0, 31);
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + 1);
+  });
+
+  it("#312: Windows skips a queued alert for the bot now on screen in the focused window", async () => {
+    const { notifications, windows } = await queued(asking(TARGET_A.taskKey));
+    notifications.showing("marlow");
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+  });
+
+  it("#312: a call started while Windows waits silences only its completion", async () => {
+    const key = TARGET_A.taskKey;
+    for (const event of [
+      task(key, { status: "done" }),
+      task(key, { status: "failed" }),
+      task(key, { status: "waiting", waitingFor: "question" }),
+      asking(key),
+    ]) {
+      const { notifications, windows } = await queued(event);
+      notifications.calling(key);
+      windows.make();
+      expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + (event.status === "done" ? 0 : 1));
+    }
+  });
+
+  it("#312: Windows drops a queued alert unless the current machine still lists that session", async () => {
+    const row = asking(TARGET_A.taskKey);
+    const now = state([row]);
+    for (const next of [
+      state([row], "d".repeat(64)),
+      { ...now, connection: { ...now.connection, connectedAt: 2 } },
+      { ...now, connection: { ...now.connection, status: "disconnected" as const } },
+      state([{ ...row, sessionId: "s-new" }]),
+      state([]),
+    ]) {
+      const { engineNow, windows } = await queued(row);
+      engineNow(next);
+      windows.make();
+      expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+    }
+  });
+
   it("F-204 on Windows one chosen or failed is let go at once; one dismissed stays in Action Center, and is closed in its turn", async () => {
     const windows = windowsToasts();
     const run = await host({ platform: "win32", system: windows.system });
