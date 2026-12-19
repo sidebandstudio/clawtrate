@@ -54,7 +54,7 @@ const STALE_RUN = "That run is over: a brief is published only from the run it w
 /** `start_brief` in a turn that is no longer running. */
 export const TURN_OVER = "That turn is over: a brief is started only in the turn running now.";
 
-/** How a short id the run was handed, for an id too long for a tool, maps back to the real one. */
+/** Map the short id a tool received back to the id in the record. */
 function realOf(sources: HandedSource[]): (given: GivenSource) => GivenSource {
   const shortKey = (kind: string, id: string, turnId: string | undefined) =>
     JSON.stringify([kind, id, kind === "request" ? (turnId ?? null) : null]);

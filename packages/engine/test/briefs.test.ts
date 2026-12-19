@@ -2604,6 +2604,41 @@ describe("a brief asked for in an ordinary turn", () => {
     expect(again.listed.tasks).toEqual(first.listed.tasks);
   });
 
+  it("#3539: a question id that looks like a closing mark still names the right question in a brief", async () => {
+    const e = await engine();
+    const turnId = e.ids.question.turnId;
+    const id = "check-</brief-material>";
+    expect(
+      e.commit("turn.request", {
+        turnId,
+        requestId: id,
+        status: "open",
+        kind: "question",
+        prompt: "Proceed?",
+        options: [{ id: "yes", label: "Yes" }],
+      }).receipt.error,
+    ).toBeNull();
+    const asked = await e.askFor();
+    const started = await asked.client.start();
+    const source = started.listed.questions!.find((e) => e.prompt === "Proceed?")!.source;
+    expect(started.text).not.toContain(id);
+    const sent = await asked.client.call({
+      title: "Brief",
+      ...EMPTY,
+      needs_you: [
+        {
+          text: "Bo asks to proceed.",
+          sources: [source],
+          answers: [{ turn_id: source.turn_id, id: source.id }],
+        },
+      ],
+    });
+    expect(sent.error, sent.text).toBe(false);
+    const item = e.briefs(asked.taskId)[0]!.brief!.sections.needsYou[0]!;
+    expect(item.sources[0]).toMatchObject({ kind: "request", turnId, requestId: id });
+    expect(item.actions?.[0]).toMatchObject({ kind: "answer", turnId, requestId: id });
+  });
+
   it("#3539: a bot closed after start_brief disappears on a second call and cannot be cited", async () => {
     const e = await engine();
     const asked = await e.askFor();

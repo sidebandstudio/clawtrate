@@ -152,11 +152,11 @@ export const sourceKey = (source: HandedSource): string =>
   ]);
 
 /**
- * The id the run is handed for a source: its own, or for one longer than a tool takes (an agent
- * program's request ids can be), a short one made from its kind, id and turn, which maps back.
+ * Use a short id if the tool cannot take the original or the guard on the list would change
+ * it. A question from an agent program can have either kind of id.
  */
 export const shortIdOf = (source: HandedSource): string =>
-  source.id.length <= MAX_BRIEF_ID_CHARS
+  source.id.length <= MAX_BRIEF_ID_CHARS && guardMark(source.id) === source.id
     ? source.id
     : `long-${createHash("sha256").update(sourceKey(source)).digest("hex").slice(0, 24)}`;
 
