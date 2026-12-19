@@ -1457,7 +1457,9 @@ export function createAppearanceStore(host: AppearanceHost) {
       | { ok: false; line: string; full?: true } {
       const file = readThemeFile(text);
       if (!file.ok) return file;
-      const result = saveTheme({ id: "", ...file, ...picture });
+      // Light or weather moves only over a drawn scene: a file's picture replaces it.
+      const { alive, ...rest } = file;
+      const result = saveTheme({ id: "", ...rest, ...(picture ?? (alive && { alive })) });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
       const colorsOnly =
