@@ -544,8 +544,7 @@ button.call-row-pill:hover {
   background: color-mix(in srgb, var(--danger) 88%, var(--text));
 }
 
-.call-hears,
-.call-live {
+.call-hears {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -562,13 +561,6 @@ button.call-row-pill:hover {
   background: var(--warn-soft);
   box-shadow: inset 0 0 0 1px var(--warn-line);
   color: var(--warn);
-}
-
-.call-live {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Calling: a card in the middle of the chat until the call is on. */

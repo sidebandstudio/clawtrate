@@ -2922,8 +2922,6 @@ export function Conversation({
         <CallLayer
           bot={bot}
           transcript={transcript}
-          connection={connection}
-          interactive={interactive}
           wrap={readingSlot?.parentElement ?? transcriptWrap}
         />
       )}

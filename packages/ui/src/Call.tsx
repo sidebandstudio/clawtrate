@@ -4,13 +4,7 @@
 // it. The call belongs to the task: opening another task or bot, or closing the window, hangs up;
 // a window hidden or behind another keeps it. Only the meter and the Clawling move, on transform
 // alone, and they hold still under reduced motion.
-import type {
-  Bot,
-  ConnectionState,
-  ReadingContext,
-  Transcript,
-  TranscriptItem,
-} from "@clawtrate/core";
+import type { Bot, ConnectionState, Transcript, TranscriptItem } from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -29,7 +23,7 @@ import { CALL_OFF, createCallSession, METER_BARS, type CallView } from "./call-s
 import { CALL_SCREEN_WORDS, CALL_WORDS, callOffer, callTime, type CallOffer } from "./calls.ts";
 import { DictationNote } from "./Dictation.tsx";
 import { CaptionsIcon, CloseIcon, HangUpIcon, MicIcon } from "./icons.tsx";
-import { currentRun, statusLineFor } from "./live.ts";
+import { currentRun } from "./live.ts";
 import { stillMotion } from "./rail-motion.ts";
 
 export type CallScope = {
@@ -248,16 +242,10 @@ function stateWord(view: On, bot: string): string {
 export function CallLayer({
   bot,
   transcript,
-  connection,
-  interactive,
-  reading,
   wrap,
 }: {
   bot: Bot;
   transcript: Transcript | undefined;
-  connection: ConnectionState;
-  interactive: boolean;
-  reading?: ReadingContext;
   wrap: HTMLElement | null;
 }) {
   const call = useCall();
@@ -272,12 +260,7 @@ export function CallLayer({
       <CallingCard bot={bot} onHangUp={call.hangUp} />
     ) : (
       <>
-        <CallStrip
-          bot={bot}
-          view={view}
-          call={call}
-          live={liveLine(transcript, connection, interactive, reading)}
-        />
+        <CallStrip bot={bot} view={view} call={call} />
         {call.sheet && (
           <CallSheet
             bot={bot.name}
@@ -290,23 +273,6 @@ export function CallLayer({
     ),
     wrap,
   );
-}
-
-/** The chat's own live line while the bot works, as its status line says it. */
-function liveLine(
-  transcript: Transcript | undefined,
-  connection: ConnectionState,
-  interactive: boolean,
-  reading: ReadingContext | undefined,
-): string | null {
-  const run = currentRun(transcript);
-  if (!run || !transcript) return null;
-  return statusLineFor(run, transcript, {
-    connected: connection.status === "connected",
-    engine: connection.engine === true,
-    interactive,
-    reading,
-  }).phrase;
 }
 
 function CallingCard({ bot, onHangUp }: { bot: Bot; onHangUp: () => void }) {
@@ -340,17 +306,7 @@ function CallingCard({ bot, onHangUp }: { bot: Bot; onHangUp: () => void }) {
   );
 }
 
-function CallStrip({
-  bot,
-  view,
-  call,
-  live,
-}: {
-  bot: Bot;
-  view: On;
-  call: CallScope;
-  live: string | null;
-}) {
+function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope }) {
   const word = stateWord(view, bot.name);
   const rest = view.muted
     ? view.phase !== "speaking"
@@ -439,11 +395,6 @@ function CallStrip({
           </button>
         </span>
       </div>
-      {view.phase === "working" && live && (
-        <p className="call-live" data-testid="call-live">
-          {live}
-        </p>
-      )}
       <p className="call-hears" data-testid="call-hears" data-muted={view.muted || undefined}>
         {view.muted ? (
           CALL_SCREEN_WORDS.mutedLine(bot.name)

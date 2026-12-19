@@ -217,6 +217,16 @@ test.describe("Call in the composer", () => {
   });
 });
 
+/** Away from the end of the chat, its jump button carries the running turn's phrase. */
+async function expectThinkingJump(page: Page) {
+  await page.getByTestId("transcript").evaluate((el) => {
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await run(page, 100);
+  await expect(page.getByRole("button", { name: "Jump to latest: Thinking" })).toBeVisible();
+}
+
 test.describe("a call", () => {
   test("#3535: Call to Listening: Calling first, then the strip with who hears; Dictate waits for the call", async ({
     page,
@@ -238,7 +248,35 @@ test.describe("a call", () => {
     await expect(page.getByTestId("call-time")).toHaveText("0:01");
   });
 
-  test("#3535: Speaking to Listening: what is said goes as the task's message, the bot works with the chat's live line, its reply is read, then the call listens", async ({
+  test("#3535: the strip says who is working without repeating Thinking, and Hang up leaves the chat working", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    expect(await say(page)).toBe(true);
+    await run(page, SAY_MS + 50);
+    await expect(state(page)).toContainText("Otto is working");
+    const thinking = page.getByTestId("status-line").getByTestId("status-phrase");
+    await expect(thinking).toHaveText("Thinking");
+    await expect(thinking).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Otto is working" })).toHaveCount(1);
+    await expect(page.getByTestId("call-top").getByText("Thinking")).toHaveCount(0);
+
+    await hangUp(page).click();
+    await expect(strip(page)).toHaveCount(0);
+    await expect(thinking).toHaveText("Thinking");
+    await expectThinkingJump(page);
+  });
+
+  test("#3535: without a call, scrolling back still shows the chat's Thinking button", async ({
+    page,
+  }) => {
+    await open(page, "", SCENE.replace("scene=main", "scene=run-thinking"));
+    await run(page, 200);
+    await expectThinkingJump(page);
+  });
+
+  test("#3535: Speaking to Listening: what is said goes as the task's message, its reply is read, then the call listens", async ({
     page,
   }) => {
     await open(page);
@@ -247,7 +285,6 @@ test.describe("a call", () => {
     await run(page, SAY_MS + 50);
     expect((await sent(page)).at(-1)).toMatchObject({ type: "sendSpoken", key: TASK, text: FREE });
     await expect(state(page)).toContainText("Otto is working");
-    await expect(page.getByTestId("call-live")).toBeVisible();
     await expect(page.getByTestId("call-meter")).toHaveAttribute("data-rest", "true");
     await run(page, WORK_MS + 100);
     await expect(state(page)).toContainText("Speaking");
