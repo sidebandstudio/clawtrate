@@ -222,6 +222,18 @@ export class EngineRecord {
     );
   }
 
+  /** Whether a turn of one of the bot's tasks is running. */
+  turnRunningFor(botId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+           WHERE tasks.bot_id = ? AND turns.status = 'running' LIMIT 1`,
+        )
+        .get(botId) !== undefined
+    );
+  }
+
   /** The machines bots work on that some bot works on, by their sessions' ids. */
   machinesWorkedOn(): string[] {
     return this.#db

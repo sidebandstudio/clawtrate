@@ -243,6 +243,41 @@ describe("the task record", () => {
     ]);
   });
 
+  it("#3546: keeps that an engine call found its item already there, only with its tool", () => {
+    const remember = (itemId: string, more: Record<string, unknown>) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId,
+        kind: "tool_call",
+        status: "completed",
+        title: "clawtrate: remember",
+        ...more,
+      });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      remember("i1", { engineTool: "remember", engineTitle: "Likes tea." }),
+      // Marked once it answered: a later change that says so adds it.
+      remember("i1", { engineTool: "remember", engineTitle: "Likes tea.", engineExisted: true }),
+      remember("i2", { engineTool: "remember", engineTitle: "Likes tea." }),
+      remember("i3", { engineExisted: true }),
+    ]);
+    expect(record.items.map(({ id, existed }) => [id, existed])).toEqual([
+      ["i1", true],
+      ["i2", undefined],
+      ["i3", undefined],
+    ]);
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const calls = record.items.map((item) => callFromStep(stepOf(item), run));
+    expect(calls.map(({ existed }) => existed)).toEqual([true, undefined, undefined]);
+  });
+
   it("#3190: hides what the display filter hides in the title of the record an engine call acted on", () => {
     const record = applyEvents(empty, [
       event("message.sent", {

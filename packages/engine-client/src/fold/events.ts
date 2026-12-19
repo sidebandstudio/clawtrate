@@ -77,16 +77,22 @@ const startedTask = (
     : {};
 
 /**
- * An item's call of the engine's own tool and its title as an event names them; nothing for any
- * other, and a title only with its tool.
+ * An item's call of the engine's own tool, its title and whether it found its item already there,
+ * as an event names them; nothing for any other, and a title or `existed` only with its tool.
  */
-const engineCallOf = (payload: Payload): Pick<WorkItem, "engineTool" | "engineTitle"> => {
+const engineCallOf = (
+  payload: Payload,
+): Pick<WorkItem, "engineTool" | "engineTitle" | "existed"> => {
   const tool = payload.engineTool;
   if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
   const title = payload.engineTitle;
   const titled =
     typeof title === "string" && title !== "" && title.length <= MAX_ENGINE_TITLE_CHARS;
-  return { engineTool: tool, ...(titled ? { engineTitle: title } : {}) };
+  return {
+    engineTool: tool,
+    ...(titled ? { engineTitle: title } : {}),
+    ...(payload.engineExisted === true ? { existed: true } : {}),
+  };
 };
 
 /** A message's command id as the engine gave it; null for a value that is not one. */
@@ -646,6 +652,11 @@ export const PROJECT: Record<string, Projector> = {
           engine.engineTool === item.engineTool &&
           engine.engineTitle !== undefined
             ? { engineTitle: engine.engineTitle }
+            : {}),
+          ...(item.engineTool !== undefined &&
+          engine.engineTool === item.engineTool &&
+          engine.existed === true
+            ? { existed: true as const }
             : {}),
           ...(item.endedAt === undefined ? ended : {}),
         }),
