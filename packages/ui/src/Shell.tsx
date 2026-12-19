@@ -1610,8 +1610,9 @@ export function Shell({
     (questionId?: string) => {
       const fromDrawer = drawerOpen;
       const reveal = () => {
+        // The conversation's own cards, never one a brief draws to answer from.
         const cards = document.querySelectorAll<HTMLElement>(
-          '.transcript [data-testid="question-card"]',
+          '.transcript [data-testid="question-card"]:not(.rbrief *)',
         );
         const card = questionId
           ? document.querySelector<HTMLElement>(

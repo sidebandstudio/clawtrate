@@ -58,7 +58,10 @@ export function NewTask({
 }) {
   const { c } = useTheme();
   const navBar = useNavBar();
-  const vertical = useVerticalBar(!navBar);
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const rail = useVerticalBar();
+  const vertical = rail && !navBar;
   const { send, redact, drafts } = useRuntime();
   const [choosing, setChoosing] = useState(false);
   const [draft, setDraft] = useState(`new:${bot.id}`);
@@ -81,7 +84,7 @@ export function NewTask({
   const dismiss = (creationId: string) =>
     void send({ type: "dismissCreation", creationId }).catch(() => {});
   return (
-    <ScreenFrame top={!navBar} rail={vertical} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame top={!navBar} rail={rail} style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         {vertical && <VerticalBar actions={[barBack(back, onBack, "back", backMenu)]} />}
         {navBar && <NavBar title={COMPOSER_WORDS.newTask} />}

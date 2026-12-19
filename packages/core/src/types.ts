@@ -469,6 +469,11 @@ export type Task = {
    */
   startedBy?: TaskStarter;
   /**
+   * The id of the bot the engine says started this task, even if it belongs to another bot
+   * or the starter has since been deleted. Absent on a gateway or when the row names no bot.
+   */
+  startedByBot?: string;
+  /**
    * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
    * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
    */
@@ -1224,6 +1229,18 @@ export type EngineLine =
       renameId: string;
       from: string;
       to: string;
+      undone: boolean;
+    }
+  /**
+   * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
+   * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
+   */
+  | {
+      kind: "skill-learned";
+      botId: string;
+      changeId: string;
+      name: string;
+      change: "made" | "changed";
       undone: boolean;
     };
 

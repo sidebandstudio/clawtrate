@@ -25,6 +25,8 @@ export const ASKED_BRIEF_TITLE = "Your brief";
 export const BRIEF_ROW = "The beds were watered overnight, and the shed door was left open.";
 /** What a bot says once it has saved something about the person. */
 export const REMEMBERED = "I'll remember that.";
+/** The needs-you row of a brief written from the questions waiting, which lets the person answer the first. */
+export const BRIEF_QUESTION_ROW = "A bot asks which bed to water.";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
@@ -74,6 +76,27 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
         input: { title: ASKED_BRIEF_TITLE, needs_you: [], today: [], overnight: [] },
       },
     ];
+  // "write this morning's brief from the questions waiting": a brief routine's run that publishes
+  // one needs-you row citing the first question its list hands it, which the person may answer.
+  if (/\bwrite this morning's brief from the questions waiting\b/i.test(text)) {
+    const asked =
+      /"source":\s*\{\s*"kind":\s*"request",\s*"id":\s*"([^"]+)",\s*"turn_id":\s*"([^"]+)"/.exec(
+        context,
+      );
+    const row = asked && {
+      text: BRIEF_QUESTION_ROW,
+      sources: [{ kind: "request", id: asked[1], turn_id: asked[2] }],
+      answers: [{ turn_id: asked[2], id: asked[1] }],
+    };
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: BRIEF_TITLE, needs_you: row ? [row] : [], today: [], overnight: [] },
+      },
+    ];
+  }
   // "write this morning's brief": a brief routine's run that publishes its brief and says nothing
   // after, so the brief is the run's reply; "… and wait" keeps the run going after it, until Stop.
   if (/\bwrite this morning's brief\b/i.test(text))

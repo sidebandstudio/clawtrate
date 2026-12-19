@@ -73,6 +73,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file": "read",
   // A bot's memory items in every scope, the person's profile among them, with who saved each.
   "bot.memory": "read",
+  // What a bot gets when its next turn starts in a task: its memory and instructions among it.
+  "task.context": "read",
   "bot.picture": "read",
   "tasks.archived": "read",
   "messages.search": "read",
@@ -132,6 +134,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.item": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
+  // A skill a bot made or changed in a turn, archived, or put back as it was.
+  "bot.skill.undo": "manage",
   "task.name.again": "operate",
   // One question asked of a subscription's agent outside any bot or task, its stop, and which
   // subscriptions can answer one: what lets a person send a message.

@@ -90,6 +90,8 @@
     - button "Back to settings"
     - heading "Otto's memory" [level=3]
     - button "About Otto's memory"
+    - paragraph:
+      - button "Preview context"
     - paragraph: Otto doesn't use your profile, so About you isn't shown here.
     - heading "Otto remembers" [level=4]
     - paragraph: Only Otto sees these.

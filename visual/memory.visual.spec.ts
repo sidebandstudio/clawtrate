@@ -83,6 +83,42 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page).toHaveScreenshot(`memory-items-${size.name}.png`);
     });
 
+    test("F-211: a file the engine couldn't read says so in its own group, and the others stay usable", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      // The engine lists Otto's MEMORY.md as unread, too large, and the other files' items.
+      await page.evaluate(() => {
+        type Listed = { items: Array<{ file: string }>; unread: unknown[] };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & {
+          invoke(command: { type: string }): Promise<unknown>;
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type !== "listMemoryItems") return answer;
+          const { items } = answer as Listed;
+          return {
+            items: items.filter((item) => item.file !== "MEMORY.md"),
+            unread: [{ scope: "bot", file: "MEMORY.md", reason: "The file is too large." }],
+          };
+        };
+      });
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const memory = page.getByTestId("memory-page");
+      const remembers = group(page, "Otto remembers");
+      await expect(remembers.getByRole("alert")).toHaveText(
+        "Couldn't read this. The file is too large. Try again",
+      );
+      await expect(remembers.getByText("Nothing saved yet.")).toHaveCount(0);
+      await expect(memory.getByRole("alert")).toHaveCount(1);
+      await expect(group(page, "About you").getByText(PROFILE_ITEM)).toBeVisible();
+      await expect(group(page, "This conversation").getByRole("listitem")).toHaveCount(2);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-unread-${size.name}.png`);
+    });
+
     test("F-211: a connection that only reads sees the items and no controls", async ({ page }) => {
       const memory = await openMemory(page, "read");
       await expect(memory.getByText(PROFILE_ITEM)).toBeVisible();

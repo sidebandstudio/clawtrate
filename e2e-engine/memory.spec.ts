@@ -66,7 +66,10 @@ const group = (page: Page, name: string) =>
 const memoryFile = async (path: string) => (await seedReadMemory(own.url, botId, path)).content;
 const profileFile = () => readFileSync(join(own.home, "profile", "USER.md"), "utf8");
 const itemsOf = (id: string) =>
-  seedCommand<MemoryEntry[]>(own.url, () => ({ type: "listMemoryItems", botId: id }));
+  seedCommand<{ items: MemoryEntry[] }>(own.url, () => ({
+    type: "listMemoryItems",
+    botId: id,
+  })).then(({ items }) => items);
 
 test("#3546: a bot remembers something about you, another bot's page shows it under About you with who saved it, and Forget takes it away", async ({
   page,
@@ -217,10 +220,20 @@ test("F-212: an item another editor changed meanwhile is refused, and the draft 
   expect(await memoryFile("MEMORY.md")).toBe(newer);
 });
 
-test("F-211: a memory file too large to read says so, with Try again", async ({ page }) => {
-  // The bot's agent may write its own files: one past what the engine reads can't be listed.
+test("F-211: a memory file too large to read says so in its own group, and the others stay usable", async ({
+  page,
+}) => {
+  // The bot's agent may write its own files: one past what the engine reads fails that file alone.
   writeFileSync(join(own.home, "bots", botId, "MEMORY.md"), "x".repeat(1024 * 1024 + 1));
   const memory = await openMemory(page);
-  await expect(memory.getByRole("alert")).toContainText("too large");
-  await expect(memory.getByRole("button", { name: "Try again" })).toBeVisible();
+  const remembers = group(page, "Otto remembers");
+  await expect(remembers.getByRole("alert")).toHaveText(
+    "Couldn't read this. The file is too large. Try again",
+  );
+  await expect(remembers.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(memory.getByRole("alert")).toHaveCount(1);
+  // About you was read: its item and its controls are there.
+  const about = group(page, "About you").getByRole("listitem").filter({ hasText: known });
+  await expect(about.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
+  await expect(memory.getByRole("button", { name: "Add something about you" })).toBeVisible();
 });

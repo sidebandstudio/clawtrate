@@ -8,6 +8,7 @@ import {
   type HostInfo,
   type MemoryEntry,
   type MemoryScope,
+  type MemoryUnread,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -15,6 +16,7 @@ import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
+import { ContextPreview } from "./ContextPreview.tsx";
 import {
   ABOUT_YOU,
   ABOUT_YOU_LINE,
@@ -60,11 +62,14 @@ export function EngineMemory({
   const title = useRef<HTMLHeadingElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
+  // The files the engine couldn't read: each says so in its own group, the others stay usable.
+  const [unread, setUnread] = useState<MemoryUnread[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [previewing, setPreviewing] = useState(false);
   const online = connection.status === "connected";
   const canEdit = online && connection.canAdmin && !info.readOnly && !missingFolder;
   const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;
@@ -76,7 +81,8 @@ export function EngineMemory({
         .find((task) => task.key === id)?.title ?? null,
   };
 
-  useEffect(() => title.current?.focus(), []);
+  // Back from Preview context too.
+  useEffect(() => title.current?.focus(), [previewing]);
   const editing = draft !== null;
   useEffect(() => editor.current?.focus(), [editing]);
   useEffect(() => {
@@ -85,7 +91,8 @@ export function EngineMemory({
     bridge.invoke({ type: "listMemoryItems", botId }).then(
       (list) => {
         if (!active) return;
-        setItems(list);
+        setItems(list.items);
+        setUnread(list.unread);
         setLoadError(null);
       },
       (error: unknown) => {
@@ -240,6 +247,17 @@ export function EngineMemory({
     !list.some((item) => item.id === draft.item.id) &&
     form(draft, true);
 
+  /** Why the group's files couldn't be read, with Try again; nothing when they all were. */
+  const couldnt = (files: MemoryUnread[]) =>
+    files.length > 0 && (
+      <p role="alert">
+        Couldn't read this. {[...new Set(files.map((file) => file.reason))].join(" ")}{" "}
+        <button type="button" className="button" onClick={() => setRevision((v) => v + 1)}>
+          Try again
+        </button>
+      </p>
+    );
+
   /** One group: its heading, who sees it, its items, and its Add when it takes new ones. */
   const group = (
     key: string,
@@ -249,6 +267,7 @@ export function EngineMemory({
     scope?: { scope: "personal" | "bot"; label: string },
   ): ReactNode => {
     const adding = scope && draft && "scope" in draft && draft.scope === scope.scope;
+    const failed = unread.filter((file) => file.scope === key);
     const addButton = scope && canEdit && !draft && (
       <button
         type="button"
@@ -268,11 +287,13 @@ export function EngineMemory({
       <section key={key} data-group={key}>
         <h4 className="b-group">{heading}</h4>
         <p className="b-hint">{line}</p>
+        {couldnt(failed)}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
           <MemoryList rows={list.map(row)} />
         ) : (
-          !adding && (
+          !adding &&
+          failed.length === 0 && (
             <div className="facts m-empty">
               <div>
                 <span>{NOTHING_SAVED}</span>
@@ -286,11 +307,24 @@ export function EngineMemory({
     );
   };
 
+  if (previewing)
+    return (
+      <ContextPreview
+        botId={botId}
+        name={name}
+        connection={connection}
+        onBack={() => setPreviewing(false)}
+      />
+    );
+
   const groups = items && memoryGroups(items, usesProfile);
   // A conversation whose last note was changed elsewhere while being edited keeps its edit.
   const editedTask = draft && "item" in draft ? draft.item.taskId : undefined;
-  if (groups && editedTask && !groups.tasks.some((each) => each.taskId === editedTask))
-    groups.tasks.push({ taskId: editedTask, items: [] });
+  // So does one whose notes couldn't be read, which says so under its name.
+  const unreadTasks = unread.flatMap((file) => (file.taskId === undefined ? [] : [file.taskId]));
+  for (const taskId of [editedTask, ...unreadTasks])
+    if (groups && taskId && !groups.tasks.some((each) => each.taskId === taskId))
+      groups.tasks.push({ taskId, items: [] });
   return (
     <div data-testid="memory-page">
       {missingFolder && (
@@ -299,6 +333,18 @@ export function EngineMemory({
         </p>
       )}
       <MemoryHead name={name} title={title} busy={busy} onBack={onBack} />
+      {!missingFolder && (
+        <p>
+          <button
+            type="button"
+            className="link-button"
+            disabled={busy}
+            onClick={() => setPreviewing(true)}
+          >
+            Preview context
+          </button>
+        </p>
+      )}
       {notices.notice && (
         <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} onHold={notices.hold} />
       )}
@@ -335,6 +381,7 @@ export function EngineMemory({
               {groups.tasks.map(({ taskId, items: notes }) => (
                 <section key={taskId}>
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
+                  {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}
                   <MemoryList rows={notes.map(row)} />
                 </section>

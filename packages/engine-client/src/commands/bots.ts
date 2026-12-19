@@ -18,7 +18,9 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryEntry,
+  type MemoryUnread,
   type MemoryFile,
+  type TurnContext,
 } from "@clawtrate/core";
 import {
   BOT_NAME_CHANGED,
@@ -270,10 +272,14 @@ export const BOT_COMMANDS = {
     return { files: memory, notesError: null, truncated: false };
   },
   async listMemoryItems(command, { client }) {
-    const { items } = (await client.read("bot.memory", { botId: command.botId })) as {
+    const { items, unread = [] } = (await client.read("bot.memory", { botId: command.botId })) as {
       items: MemoryEntry[];
+      unread?: MemoryUnread[];
     };
-    return items;
+    return { items, unread };
+  },
+  async readTurnContext(command, { client }) {
+    return (await client.read("task.context", { botId: command.botId })) as TurnContext;
   },
   async changeMemoryItem(command, { client }) {
     heldTo(client, command.stamp);

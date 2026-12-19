@@ -141,7 +141,7 @@ import {
 import { callCommands } from "./calls.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
-import { memoryCommands, memoryItemCommands } from "./memory.ts";
+import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -1561,6 +1561,11 @@ export function createFixtureBridge(
       if (command.type === "writeMemory" && !state.connection.canAdmin)
         throw new Error("Changing memory requires admin access.");
       return memory(command);
+    }
+    if (command.type === "readTurnContext") {
+      sent.push(command);
+      const bot = state.bots.find((each) => each.id === command.botId);
+      return turnContext(bot?.name ?? command.botId);
     }
     if (
       command.type === "listMemoryItems" ||
