@@ -21,6 +21,7 @@ import type {
   Bot,
   BriefRow,
   BriefSource,
+  ClawtrateBridge,
   ClawtrateState,
   QuestionCard,
   RoutineBrief,
@@ -142,47 +143,59 @@ function SourceIcon({ source }: { source: BriefSource }) {
   }
 }
 
-/**
- * The tasks quotes hold open in this window: how many quotes read each, and those whose last
- * quote just let go, closed once the commit that let go has run unless a quote takes it again.
- */
-const holding = new Map<string, number>();
-const lettingGo = new Set<string>();
+/** The host counts one open per view. All quotes of a task in that view share its answer. */
+type Hold = {
+  readers: Set<(error: string | null) => void>;
+  error: string | null;
+  unsubscribe?: (() => void) | undefined;
+};
+const holding = new WeakMap<ClawtrateBridge, Map<string, Hold>>();
 
-/**
- * The task a quote reads, held open to look at while its quote is open, as Search's preview holds
- * one; never a task this view already holds, which stays as it is. Quotes reading one task share
- * its hold: the first opens it and the last lets it go, once the commit that ends it has run, and
- * not at all if the shell shows it by then: the person opened it meanwhile, and it is theirs.
- */
-function useHeldTask(taskId: string | null): Transcript | undefined {
+function openSource(bridge: ClawtrateBridge, key: string): Hold {
+  const hold: Hold = { readers: new Set(), error: null };
+  const refused = (error: string) => {
+    hold.error = error;
+    for (const reader of hold.readers) reader(error);
+  };
+  hold.unsubscribe = bridge.onReopenRefused?.((task, error) => {
+    if (task === key) refused(error);
+  });
+  void bridge
+    .send({ type: "openSession", key, preview: true })
+    .catch((error: unknown) => refused(error instanceof Error ? error.message : String(error)));
+  return hold;
+}
+
+/** Borrow a task while another preview has it. If that preview lets go and the transcript
+ * disappears, the quotes still on screen take their own hold. A refusal ends the wait. */
+function useHeldTask(taskId: string | null, missing: boolean): string | null {
   const bridge = useBridge();
-  const state = useClawtrateState();
   const shell = useContext(BriefShellContext);
-  const held = taskId === null ? undefined : state.transcripts[taskId];
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (taskId === null) return;
-    const readers = holding.get(taskId) ?? 0;
-    const retaken = lettingGo.delete(taskId);
-    // A task this view holds without a quote is left as it is.
-    if (readers === 0 && !retaken && state.transcripts[taskId] !== undefined) return;
-    holding.set(taskId, readers + 1);
-    if (readers === 0 && !retaken)
-      void bridge.send({ type: "openSession", key: taskId, preview: true }).catch(() => undefined);
+    const tasks = holding.get(bridge) ?? new Map<string, Hold>();
+    const previous = tasks.get(taskId);
+    if (!previous && !missing) return;
+    const hold = previous ?? openSource(bridge, taskId);
+    holding.set(bridge, tasks);
+    tasks.set(taskId, hold);
+    hold.readers.add(setError);
+    setError(hold.error);
     return () => {
-      const left = (holding.get(taskId) ?? 1) - 1;
-      if (left > 0) return void holding.set(taskId, left);
-      holding.delete(taskId);
-      lettingGo.add(taskId);
+      hold.readers.delete(setError);
+      if (hold.readers.size) return;
+      // Let the next chip or the chat itself take over in the same commit.
       queueMicrotask(() => {
-        if (!lettingGo.delete(taskId) || shell?.shownTask() === taskId) return;
-        void bridge.send({ type: "closeSession", key: taskId }).catch(() => undefined);
+        if (hold.readers.size || tasks.get(taskId) !== hold) return;
+        tasks.delete(taskId);
+        hold.unsubscribe?.();
+        if (shell?.shownTask() !== taskId)
+          void bridge.send({ type: "closeSession", key: taskId }).catch(() => undefined);
       });
     };
-    // Opened once a quote asks for it; what the state holds after doesn't open it again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridge, taskId]);
-  return held;
+  }, [bridge, taskId, missing, shell]);
+  return missing ? error : null;
 }
 
 /** A quote's head and words, from the record; `note` says why there are no words. */
@@ -248,7 +261,8 @@ function quoteOf(
 function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
   const state = useClawtrateState();
   const reads = source.kind === "message" || source.kind === "request" || source.kind === "file";
-  const transcript = useHeldTask(reads && !leaving ? source.taskId : null);
+  const transcript = reads ? state.transcripts[source.taskId] : undefined;
+  const error = useHeldTask(reads && !leaving ? source.taskId : null, !transcript);
   let quoted: Quoted;
   if (source.kind === "task") {
     const task = listedTask(state, source.botId, source.taskId);
@@ -261,7 +275,7 @@ function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
         }
       : { head: "", when: "", words: null, note: "This task is no longer there." };
   } else if (reads) {
-    quoted = quoteOf(state, source, transcript ?? state.transcripts[source.taskId]);
+    quoted = error ? { ...LOADING, note: error } : quoteOf(state, source, transcript);
   } else return null;
   return (
     <div

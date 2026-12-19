@@ -605,6 +605,93 @@ test.describe("#3523: quotes sharing a task's hold", () => {
   });
 });
 
+type SourceHost = Host & {
+  send(command: Host["sent"][number]): Promise<void>;
+  refuseReopen(key: string, error: string): void;
+};
+const FULL = "A view can hold 4 tasks open at once.";
+
+test("#3523: a source can take over a preview that lets go while its words are open", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await open(page, "dark");
+  await heatNotHeld(page);
+  const preview = (hold: boolean) =>
+    page.evaluate(
+      ({ key, hold }) => {
+        const host = (window as unknown as { clawtrateFixture: SourceHost }).clawtrateFixture;
+        void host.send(
+          hold ? { type: "openSession", key, preview: true } : { type: "closeSession", key },
+        );
+      },
+      { key: HEAT_TASK, hold },
+    );
+  await preview(true);
+  await run(page, 200);
+  const sources = await openHeatRow(page);
+  const message = sources.getByRole("button", { name: /^Juniper in / });
+  await message.click();
+  await expect(quotes(page)).toContainText("rating at your coldest week");
+  await preview(false);
+  await run(page, 400);
+  await expect(quotes(page)).toContainText("rating at your coldest week");
+  expect(await heatHolds(page)).toBe(1);
+  await message.click();
+  await run(page, 200);
+  expect(await heatHolds(page)).toBe(0);
+});
+
+for (const when of ["opening", "reconnecting"] as const) {
+  test(`#3523: a source refused while ${when} shows why and can be opened again`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    const message = sources.getByRole("button", { name: /^Juniper in / });
+    if (when === "opening")
+      await page.evaluate(
+        ({ key, error }) => {
+          const host = (window as unknown as { clawtrateFixture: SourceHost }).clawtrateFixture;
+          const send = host.send;
+          host.send = async (command) => {
+            if (command.type === "openSession" && command.key === key) {
+              host.send = send;
+              throw new Error(error);
+            }
+            await send(command);
+          };
+        },
+        { key: HEAT_TASK, error: FULL },
+      );
+    await message.click();
+    await run(page, 200);
+    if (when === "reconnecting") {
+      await expect(quotes(page)).toContainText("rating at your coldest week");
+      await page.evaluate(
+        ({ key, error }) => {
+          (window as unknown as { clawtrateFixture: SourceHost }).clawtrateFixture.refuseReopen(
+            key,
+            error,
+          );
+        },
+        { key: HEAT_TASK, error: FULL },
+      );
+    }
+    await run(page, 400);
+    await expect(quotes(page)).toContainText(FULL);
+    expect(await heatHolds(page)).toBe(0);
+    await message.click();
+    await run(page, 200);
+    await message.click();
+    await run(page, 200);
+    await expect(quotes(page)).toContainText("rating at your coldest week");
+    expect(await heatHolds(page)).toBe(1);
+  });
+}
+
 test.describe("#3523: quoting a drawn brief", () => {
   test("#3523: selected words of a card are quoted at their place in the stored words, and lit there again", async ({
     page,
