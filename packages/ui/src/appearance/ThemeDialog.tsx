@@ -22,6 +22,7 @@ import {
   type ReadFile,
 } from "./theme-import.ts";
 import { themePanel } from "./theme-panel.ts";
+import { VSCODE_THEME_LINES } from "./vscode-theme.ts";
 import { BUNDLE_LIMIT, unpackTheme, RENDER_ERROR } from "./wallpaper.ts";
 
 /** What the dialog reports as it closes; `session` when storage didn't keep it. */
@@ -36,6 +37,16 @@ export const IMPORT_LINES = {
     `${file} doesn't say whether it's light or dark, so it's set by its background.`,
   sameSide: (side: Mode) => `Both files are ${side}. Choose one for each side.`,
   neither: (file: string) => `${file} isn't a Clawtrate or VS Code theme file.`,
+  namedRefusal: (file: string, line: string) => {
+    if (line === NEITHER_LINE) return IMPORT_LINES.neither(file);
+    if (line === VSCODE_THEME_LINES.notTheme) return `${file} isn't a VS Code color theme file.`;
+    if (line === VSCODE_THEME_LINES.tooComplex)
+      return `${file} is too large or too complex to read.`;
+    if (line === VSCODE_THEME_LINES.twice)
+      return `${file} gives the same setting two different values.`;
+    if (line === VSCODE_THEME_LINES.noColours) return `${file} has no colors Clawtrate can use.`;
+    return line;
+  },
 };
 
 const SIDES = [
@@ -86,19 +97,15 @@ export function ThemeDialog({
   };
 
   /**
-   * VS Code files, read: refused with the reader's own sentence, opened, or listed with their
-   * sides. One file that states its side opens at once; two are always listed, in the order they
-   * came, so the person sees both sides before the preview.
+   * With two files, name the first one refused. Otherwise list both in the order they came,
+   * so the person sees both sides before the preview. One file that states its side opens at once.
    */
   const take = (files: Array<{ name: string; text: string }>) => {
     const read = files.map(({ name, text }) => readFile(name, text));
     const refused = read.find((each) => "line" in each);
     if (refused && "line" in refused)
-      // With two files, a file of neither kind is named; one file says it as the reader does.
       return setError(
-        files.length === 2 && refused.line === NEITHER_LINE
-          ? IMPORT_LINES.neither(refused.file)
-          : refused.line,
+        files.length === 2 ? IMPORT_LINES.namedRefusal(refused.file, refused.line) : refused.line,
       );
     const ok = read as ReadFile[];
     // A file that names no side starts at the one its background suggests, said and changeable.
