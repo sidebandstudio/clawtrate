@@ -1528,11 +1528,16 @@ describe("the iOS app", () => {
       const newRoutine = duo
         ? { text: "New routine", rightOf: { id: "routines-empty", text: "No routines yet" } }
         : { text: "New routine", above: { id: "routines-empty" } };
-      // A menu held open, dark first, since it may not outlast the change of appearance.
-      const shootOpen = async (name: string) => {
+      // A menu held open in dark, then opened again in light: a change of appearance closes it.
+      const shootOpen = async (name: string, open: Step[], shown: string) => {
         if (!(await shoot(name, "dark"))) return;
         simctlOnce(["ui", env.device, "appearance", "light"]);
         await pause(1500);
+        await steps(`${name}-light`, [
+          { runFlow: { when: { notVisible: shown }, commands: open } },
+          waitFor(shown),
+          still,
+        ]);
         await shoot(name, "light");
         simctlOnce(["ui", env.device, "appearance", "dark"]);
         await pause(1500);
@@ -1644,7 +1649,7 @@ describe("the iOS app", () => {
 
         // #3540: the menu's icons in the system's colours, as its words are.
         await steps("engine-routine-more", [tap({ text: "More" }), waitFor("Edit"), still]);
-        await shootOpen(`engine-routine-more-${form}`);
+        await shootOpen(`engine-routine-more-${form}`, [tap({ text: "More" })], "Edit");
         await steps("engine-routine-edit", [
           { runFlow: { when: { notVisible: "Edit" }, commands: [tap({ text: "More" })] } },
           tap("Edit"),
@@ -1683,17 +1688,23 @@ describe("the iOS app", () => {
           schedule: { kind: "cron", expression: "0 12 * * 1-5" },
         });
 
+        // A bot's own list offers only Delete from a routine's menu (#3396).
         const row = { id: `routine-${lit(created.id)}` };
+        const hold = (label: string) => holdUntilShown(row, "Delete", label);
         await steps("engine-routine-list-menu", [
           navBack("Routines"),
           waitFor(row, 30_000),
-          ...holdUntilShown(row, "Pause", "the routine's menu"),
+          ...hold("the routine's menu"),
           still,
         ]);
-        await shootOpen(`engine-routine-list-menu-${form}`);
+        await shootOpen(
+          `engine-routine-list-menu-${form}`,
+          hold("the routine's menu, in light"),
+          "Delete",
+        );
         await steps("engine-routine-reopen", [
-          { runFlow: { when: { visible: "Pause" }, commands: [{ tapOn: { point: "50%,8%" } }] } },
-          waitGone("Pause"),
+          { runFlow: { when: { visible: "Delete" }, commands: [{ tapOn: { point: "50%,8%" } }] } },
+          waitGone("Delete"),
           tap(row),
           waitFor({ text: "Run now" }, 30_000),
         ]);
