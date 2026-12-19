@@ -51,7 +51,9 @@ import { useReasonInView } from "./actions/feed.tsx";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { useMessageEnv } from "./Messages.tsx";
+import { useMessageEnv, useMessageTranscript } from "./Messages.tsx";
+import { BriefReply } from "./brief/BriefReply.tsx";
+import { drawnBrief } from "./brief/words.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { transcriptInSync } from "./live-flags.ts";
@@ -178,12 +180,24 @@ export function OutgoingBubble({
  */
 export function RunReply({ run }: { run: Run }) {
   const botName = useMessageEnv()?.botName;
+  const transcript = useMessageTranscript();
   if (!run.text || echoesRunError(run.text, run)) return null;
   // Written until the gateway reports the reply complete or the run is over: pressing Stop does
   // not end the reply; the confirmation does.
   const streaming = !run.textComplete && !isTerminal(run.state);
   const id = run.textItemId ?? `run:${run.id}`;
   if (streaming) return <ReplyWriting id={id} />;
+  // A brief its run published is drawn as the brief, from the reply's item.
+  const item = run.textItemId
+    ? transcript?.items.find((each) => each.id === run.textItemId)
+    : undefined;
+  const brief = item && drawnBrief(item);
+  if (item && brief)
+    return (
+      <WholeReply id={id}>
+        <BriefReply brief={brief} sentAt={item.timestamp} />
+      </WholeReply>
+    );
   // Cut off only if the reply was not complete when the run stopped or failed.
   const cut = replyCutOff(run);
   const gatewayCut = run.cut?.includes("text") ?? false;

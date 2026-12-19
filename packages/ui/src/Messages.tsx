@@ -121,6 +121,9 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
 
 const useMessages = () => useContext(MessageContext);
 
+/** The transcript a message is drawn in; null outside one. */
+export const useMessageTranscript = () => useContext(MessageContext)?.transcript ?? null;
+
 /** The task a message is drawn in, and what may be done there; null outside a transcript. */
 export const useMessageEnv = () => useContext(ControlsContext);
 
