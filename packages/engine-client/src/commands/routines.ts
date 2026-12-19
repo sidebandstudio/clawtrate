@@ -2,6 +2,7 @@
 // screens read, its runs as routine runs. Every run goes to the bot as a message, in a new task each
 // run or in the same task every time, and nothing is delivered anywhere else.
 import {
+  BRIEF_READS,
   callFromStep,
   changedFields,
   fieldsOf,
@@ -13,6 +14,8 @@ import {
   MAX_ROUTINES,
   sameStamp,
   savedAs,
+  type BriefDelivery,
+  type BriefRead,
   type GatewayStamp,
   type Routine,
   type RoutineFields,
@@ -22,7 +25,7 @@ import {
   type RoutineWrite,
 } from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { shownRecord } from "../fold/record.ts";
 import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
@@ -70,6 +73,10 @@ interface CheckIn {
   madeBy: "person" | "bot" | "import";
   /** For one the import brought over: the product it came from. */
   importedFrom?: "openclaw" | "hermes";
+  /** A brief's, on an engine that keeps briefs; absent on every other routine. */
+  purpose?: "brief";
+  reads?: BriefRead[];
+  deliver?: BriefDelivery;
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = {
@@ -124,6 +131,14 @@ const lastOf = (status: string | null): Routine["lastStatus"] =>
 const turnOf = (turn: Turn) =>
   turn === null || turn.state === "failed" ? {} : { state: turn.state };
 
+/** A brief's purpose, reads and delivery, as `checkin.get` gave them; none for any other. */
+function briefFieldsOf(checkIn: CheckIn): Pick<Routine, "purpose" | "reads" | "deliver"> {
+  const { purpose, reads, deliver } = checkIn;
+  if (purpose !== "brief" || reads === undefined || deliver === undefined) return {};
+  const kinds = reads.flatMap(({ kind }) => (BRIEF_READS.includes(kind) ? [{ kind }] : []));
+  return { purpose, reads: kinds, deliver: { chat: true, phone: deliver.phone === true } };
+}
+
 /** A check-in as a routine, with the turn its last run started. */
 export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
@@ -152,6 +167,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
     ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
+    ...briefFieldsOf(checkIn),
     runningAt: null,
     deleteAfterRun: false,
     gated: false,
@@ -413,6 +429,15 @@ function checkInFields(fields: RoutineFields, keys: readonly (keyof RoutineField
 }
 const EVERY_FIELD = ["name", "text", "schedule", "target", "delivery"] as const;
 
+/**
+ * The client, once its engine has said it keeps briefs (`ConnectionState.briefs`): any other is
+ * sent nothing of one, as it would make a plain routine of it.
+ */
+function briefing(client: EngineClient): EngineClient {
+  if (client.state.connection.briefs !== true) throw new NotAvailable();
+  return client;
+}
+
 /** The routine as written, once the list is read again. */
 async function saved(client: EngineClient, id: string) {
   await refresh(client);
@@ -590,6 +615,45 @@ export const ROUTINE_COMMANDS = {
       return failed(error);
     }
     return readBack(client, made);
+  },
+  // A brief routine: a routine whose runs write the person a brief, with what it reads and where
+  // it goes. Its runs never go anywhere but its task.
+  async createBriefRoutine(command, { client }) {
+    briefing(client);
+    const held = notSent(client, command.stamp, "canAdmin");
+    if (held !== null) return held;
+    let made: string;
+    try {
+      const { botId, reads, deliver, ...input } = command.input;
+      const fields = checkInFields({ ...input, delivery: "none" }, EVERY_FIELD);
+      const brief = { purpose: "brief", reads, deliver };
+      const committed = await client.command("checkin.create", { botId, ...fields, ...brief });
+      made = committed.made[0]!;
+    } catch (error) {
+      return failed(error);
+    }
+    return readBack(client, made);
+  },
+  // Only the fields the edit gives are sent: the engine keeps the rest, a brief's reads included.
+  async updateBriefRoutine(command, { client }) {
+    briefing(client);
+    const held = notSent(client, command.stamp, "canAdmin");
+    if (held !== null) return held;
+    const { name, text, schedule, reads, deliver } = command.edit;
+    try {
+      const payload = {
+        ...(name === undefined ? {} : { name }),
+        ...(text === undefined ? {} : { text }),
+        ...(schedule === undefined ? {} : { schedule: engineSchedule(schedule, Date.now()) }),
+        ...(reads === undefined ? {} : { reads }),
+        ...(deliver === undefined ? {} : { deliver }),
+      };
+      if (Object.keys(payload).length > 0)
+        await client.command("checkin.update", { checkInId: command.id, ...payload });
+    } catch (error) {
+      return failed(error);
+    }
+    return readBack(client, command.id);
   },
   // The engine keeps no draft's key: a create in doubt is the routine that reads as its fields.
   // An "every" with no anchor was given the time it was made: then any anchor matches.

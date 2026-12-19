@@ -139,6 +139,7 @@ import {
   type ComputerParams,
 } from "./computer.ts";
 import { callCommands } from "./calls.ts";
+import { briefCommands } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
@@ -1383,6 +1384,7 @@ export function createFixtureBridge(
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const routineCommand = routineCommands(now, routineParams);
+  const briefCommand = briefCommands();
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
     const searched = searchCommand(command, () => state);
@@ -1544,6 +1546,11 @@ export function createFixtureBridge(
     if (routine) {
       sent.push(command);
       return routine;
+    }
+    const brief = briefCommand(command, () => state, set);
+    if (brief) {
+      sent.push(command);
+      return brief;
     }
     const usage = usageCommand(command, () => state, set, usageParams);
     if (usage) {
