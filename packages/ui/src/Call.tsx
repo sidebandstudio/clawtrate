@@ -311,6 +311,25 @@ function CallingCard({ bot, onHangUp }: { bot: Bot; onHangUp: () => void }) {
   );
 }
 
+// The name and the microphone line can both wrap. Follow their combined height without
+// involving the chat in the meter's renders. The file reader has no transcript to fade.
+function followCallHeight(stack: HTMLDivElement | null) {
+  const wrap = stack?.parentElement;
+  if (!stack || !wrap?.classList.contains("transcript-wrap")) return;
+  const measure = () => {
+    const height = `${stack.offsetHeight}px`;
+    if (wrap.style.getPropertyValue("--call-height") !== height)
+      wrap.style.setProperty("--call-height", height);
+  };
+  measure();
+  const resize = new ResizeObserver(measure);
+  resize.observe(stack, { box: "border-box" });
+  return () => {
+    resize.disconnect();
+    wrap.style.removeProperty("--call-height");
+  };
+}
+
 function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope }) {
   const word = stateWord(view, bot.name);
   const rest = view.muted
@@ -329,7 +348,7 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
     if (nudged !== 0) strip.current?.querySelector<HTMLButtonElement>(".call-hang-up")?.focus();
   }, [nudged]);
   return (
-    <div className="call-top" data-testid="call-top">
+    <div ref={followCallHeight} className="call-top" data-testid="call-top">
       <div
         ref={strip}
         key={nudged}

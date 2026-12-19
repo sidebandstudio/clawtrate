@@ -653,6 +653,75 @@ test("#3535: every key and control on the composer's row during a call, and what
   expect(await after(() => hangUp(page).click())).toEqual(["endCall"]);
 });
 
+for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
+  test.describe(`the call strip at ${size.width}`, () => {
+    test.use(contextFor(size));
+    test("#3566: messages fade in below the microphone line and scroll into full view as the strip wraps", async ({
+      page,
+    }) => {
+      await open(page);
+      const chat = page.getByTestId("transcript");
+      const mask = () => chat.evaluate((el) => getComputedStyle(el).maskImage);
+      const original = await mask();
+      await callOn(page);
+      const message = chat.locator(".bubble").filter({ hasText: "Is the archive disk still" });
+      let gap: number | undefined;
+      // The name field allows 40 characters. A bot can give itself an 80-character name.
+      for (const name of ["Otto", "W".repeat(40), "W".repeat(80)]) {
+        await page.evaluate((name) => {
+          (window as unknown as Host).clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, name } : bot)),
+          }));
+        }, name);
+        for (const muted of [false, true]) {
+          if (muted) await mute(page).click();
+          await expect(hears(page)).toHaveText(
+            muted ? `You're muted · ${name} waits for you` : `Mic on · only ${name} hears you`,
+          );
+          const band = await message.evaluate(async (bubble) => {
+            // Text can change before the browser delivers the new layout to resize observers.
+            const stack = document.querySelector(".call-top")!;
+            await new Promise<void>((resolve) => {
+              const resize = new ResizeObserver(() => {
+                resize.disconnect();
+                resolve();
+              });
+              resize.observe(stack);
+            });
+            bubble.scrollIntoView({ block: "start", behavior: "instant" });
+            const chat = bubble.closest(".transcript")!;
+            const view = chat.getBoundingClientRect();
+            const style = getComputedStyle(chat);
+            const stops = [...style.maskImage.matchAll(/([\d.]+)px/g)].map((m) => Number(m[1]));
+            const bottom = stack.querySelector(".call-hears")!.getBoundingClientRect().bottom;
+            const box = bubble.getBoundingClientRect();
+            return {
+              gap: stops[0]! - Math.round(bottom - view.top),
+              clear: stops.at(-1)!,
+              padding: Number.parseFloat(style.scrollPaddingTop),
+              top: Math.round(box.top - view.top),
+              fits: box.bottom <= view.bottom,
+            };
+          });
+          expect(band.gap).toBeGreaterThan(0);
+          gap ??= band.gap;
+          expect(band.gap).toBe(gap);
+          expect(band.padding).toBe(band.clear);
+          expect(band.top).toBe(Math.round(band.clear));
+          expect(band.fits).toBe(true);
+        }
+        await mute(page).click();
+      }
+      const place = await chat.evaluate((el) => el.scrollTop);
+      await hangUp(page).click();
+      await expect(strip(page)).toHaveCount(0);
+      expect(await mask()).toBe(original);
+      expect(await chat.evaluate((el) => el.scrollTop)).toBe(place);
+    });
+  });
+}
+
 test.describe("at phone width", () => {
   test.use(contextFor(PHONE, "dark"));
   test("#3535: the longest bot name, a long subject and a long voice stay inside the strip, the sheet and the row", async ({
