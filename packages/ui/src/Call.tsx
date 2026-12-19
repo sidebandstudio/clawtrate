@@ -28,7 +28,7 @@ import { stillMotion } from "./rail-motion.ts";
 
 export type CallScope = {
   offer: Exclude<CallOffer, { shown: false }>;
-  view: CallView;
+  on: boolean;
   start(): void;
   mute(): void;
   unmute(): void;
@@ -40,6 +40,9 @@ export type CallScope = {
 };
 
 const CallContext = createContext<CallScope | null>(null);
+// Only the call display needs each meter sample. Keep the composer and past rows
+// subscribed to the controls, which stay the same while the voice plays.
+const CallViewContext = createContext<CallView>(CALL_OFF);
 
 /** This window's call in the open task, for the composer: null where Call isn't offered. */
 export const useCall = () => useContext(CallContext);
@@ -141,7 +144,7 @@ export function CallProvider({
       offer.shown
         ? {
             offer,
-            view,
+            on,
             start: () => {
               if (!disabled || on) session?.made.start();
             },
@@ -156,7 +159,7 @@ export function CallProvider({
         : null,
     // What the offer says, not the object made each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [offer.shown, disabled, reason, view, session, sheet, on],
+    [offer.shown, disabled, reason, session, sheet, on],
   );
   const rows = useMemo<CallRowScope>(
     () => ({
@@ -168,7 +171,9 @@ export function CallProvider({
   );
   return (
     <CallContext.Provider value={scope}>
-      <CallRowContext.Provider value={rows}>{children}</CallRowContext.Provider>
+      <CallRowContext.Provider value={rows}>
+        <CallViewContext.Provider value={view}>{children}</CallViewContext.Provider>
+      </CallRowContext.Provider>
     </CallContext.Provider>
   );
 }
@@ -249,8 +254,8 @@ export function CallLayer({
   wrap: HTMLElement | null;
 }) {
   const call = useCall();
-  if (!call || call.view.phase === "off" || !wrap) return null;
-  const view = call.view;
+  const view = useContext(CallViewContext);
+  if (!call || view.phase === "off" || !wrap) return null;
   const closeSheet = () => {
     call.setSheet(false);
     wrap.querySelector<HTMLButtonElement>(".call-controls [aria-pressed]")?.focus();
@@ -487,8 +492,9 @@ function CallSheet({
 export function CallNote() {
   const call = useCall();
   const bridge = useBridge();
-  if (!call || call.view.phase !== "off" || !call.view.line) return null;
-  const line = call.view.line;
+  const view = useContext(CallViewContext);
+  if (!call || view.phase !== "off" || !view.line) return null;
+  const line = view.line;
   if (line.kind === "refused")
     return (
       <DictationNote line={line} openSettings={bridge.speech?.openSettings?.bind(bridge.speech)} />

@@ -793,7 +793,7 @@ export function Composer({
   // Call, where the host listens and speaks on this device and the engine keeps calls. During one
   // the microphone is the call's: Dictate waits, and pressing Call again nudges the strip.
   const call = useCall();
-  const onCall = call !== null && call.view.phase !== "off";
+  const onCall = call?.on ?? false;
   const reportDictation = call?.setDictating;
   useLayoutEffect(() => {
     reportDictation?.(listening);
