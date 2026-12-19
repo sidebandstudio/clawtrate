@@ -25,6 +25,7 @@ import {
   NavigationLink,
   NavigationStack,
   Picker,
+  RNHostView,
   Section,
   Spacer,
   Text,
@@ -64,6 +65,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   draftOf,
   ENGINE_TARGETS,
@@ -87,7 +89,8 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
-import { useTheme } from "../theme/index.ts";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { RoutineTime } from "./RoutineTime.tsx";
 
 export type RoutineEditorTarget =
   | { mode: "new"; botId: string }
@@ -127,21 +130,12 @@ const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
 const pad = (value: number) => String(value).padStart(2, "0");
 
-// The pickers carry the draft's wall-clock time and date in this device's zone, and give them back
-// as the same "HH:MM" and "YYYY-MM-DD" the engine is sent.
-function pickerDate(date: string, time: string): Date | undefined {
+// The date picker carries the draft's day in this device's zone, and gives it back as the same
+// "YYYY-MM-DD" the engine is sent.
+function pickerDate(date: string): Date | undefined {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date);
-  const clock = /^([01]?\d|2[0-3]):([0-5]\d)$/u.exec(time.trim());
-  if (!day && !clock) return undefined;
-  return new Date(
-    day ? Number(day[1]) : 2000,
-    day ? Number(day[2]) - 1 : 0,
-    day ? Number(day[3]) : 1,
-    clock ? Number(clock[1]) : 12,
-    clock ? Number(clock[2]) : 0,
-  );
+  return day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]), 12) : undefined;
 }
-const timeOf = (picked: Date) => `${pad(picked.getHours())}:${pad(picked.getMinutes())}`;
 const dateOf = (picked: Date) =>
   `${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}`;
 
@@ -505,6 +499,13 @@ export function RoutineEditor({
   const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
   const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
 
+  const normalizeTime = () => {
+    setDraft((each) => {
+      const match = /^(\d):(\d{2})$/u.exec(each.time.trim());
+      return match ? { ...each, time: `0${match[1]}:${match[2]}` } : each;
+    });
+  };
+
   const close = () => {
     if (!saving) setPresented(false);
   };
@@ -746,20 +747,34 @@ export function RoutineEditor({
               testID="routine-date"
               title="On"
               displayedComponents={["date"]}
-              {...withSelection(pickerDate(draft.date, ""))}
+              {...withSelection(pickerDate(draft.date))}
               onDateChange={(picked) => set({ date: dateOf(picked) })}
               modifiers={off}
             />
           )}
           {draft.when !== "every" && (
-            <DatePicker
-              testID="routine-time"
-              title="At"
-              displayedComponents={["hourAndMinute"]}
-              {...withSelection(pickerDate("", draft.time))}
-              onDateChange={(picked) => set({ time: timeOf(picked) })}
-              modifiers={off}
-            />
+            // The lighthouse scene is React Native: its drag, ticks and sun stay as they are.
+            // Presented in the sheet, it needs its own root for its gestures.
+            <RNHostView matchContents={{ vertical: true }}>
+              <GestureHandlerRootView>
+                <RoutineTime
+                  editable={!saving}
+                  value={draft.time}
+                  onChangeText={(time) => set({ time })}
+                  onBlur={normalizeTime}
+                  style={{
+                    minHeight: TOUCH.large,
+                    paddingHorizontal: S["space-3"],
+                    paddingVertical: S["space-3"],
+                    borderRadius: S["radius-md"],
+                    backgroundColor: c["bg-inset"],
+                    color: c.text,
+                    fontFamily: FONTS.regular,
+                    fontSize: TOUCH.bodyText,
+                  }}
+                />
+              </GestureHandlerRootView>
+            </RNHostView>
           )}
         </>
       )}
