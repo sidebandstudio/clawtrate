@@ -23,8 +23,6 @@ import type { FolderWords } from "../live.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { PartArt } from "../work/art/PartArt.tsx";
-import { ContextPreview } from "./ContextPreview.tsx";
-import { MemoryText } from "./MemoryText.tsx";
 
 export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   return (
@@ -42,8 +40,9 @@ export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-/** Items and note rows shown before "Show all". */
+/** Items and note rows shown before "Show all", and an item's characters before its own. */
 export const MEMORY_SHOWN = 10;
+export const MEMORY_ITEM_CHARS = 300;
 
 export const memoryInfo = (name: string) =>
   `Changes reach ${name}'s new tasks. A task already open keeps what it had.`;
@@ -76,6 +75,27 @@ function errorText(error: unknown): string {
 const sameItem = (a: Item | null | undefined, b: Item) =>
   a?.file.path === b.file.path && a.file.hash === b.file.hash && a.item.start === b.item.start;
 
+/** An item's text, its long end behind Show all. */
+export function MemoryText({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const long = text.length > MEMORY_ITEM_CHARS;
+  return (
+    <>
+      <p>{long && !all ? `${text.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…` : text}</p>
+      {long && (
+        <button
+          type="button"
+          className="link-button"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+        >
+          {all ? "Show less" : "Show all"}
+        </button>
+      )}
+    </>
+  );
+}
+
 /** A list whose rows past the first few wait behind Show all; the button stays where it was.
  * `facts`: rows that open something (`dl.facts`), not items. */
 export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?: boolean }) {
@@ -94,6 +114,42 @@ export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?:
           {all ? "Show fewer" : `Show all ${rows.length}`}
         </button>
       )}
+    </>
+  );
+}
+
+/** The page's head: Back, its name and the "i" that says when a change takes effect. */
+export function MemoryHead({
+  name,
+  title,
+  busy,
+  onBack,
+}: {
+  name: string;
+  title?: Ref<HTMLHeadingElement> | undefined;
+  busy: boolean;
+  onBack: () => void;
+}) {
+  return (
+    <>
+      <div className="b-subhead">
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Back to settings"
+          onClick={onBack}
+          disabled={busy}
+        >
+          <BackIcon />
+        </button>
+        <PartArt part="memory" size={33} />
+        <h3 ref={title} tabIndex={-1}>
+          {name}'s memory
+        </h3>
+        <InfoTip id="memory-info" about={`${name}'s memory`} />
+      </div>
+      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
     </>
   );
 }
@@ -146,8 +202,6 @@ export function MemoryView({
     remove: (item: Item) => void;
     keep: () => void;
     confirmRemove: () => void;
-    /** Opens Preview context; on the engine only. */
-    preview?: () => void;
   };
 }) {
   const locked = busy || !!missingFolder;
@@ -292,31 +346,7 @@ export function MemoryView({
           {missingFolder.title} {missingFolder.reason}
         </p>
       )}
-      <div className="b-subhead">
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Back to settings"
-          onClick={on.back}
-          disabled={busy}
-        >
-          <BackIcon />
-        </button>
-        <PartArt part="memory" size={33} />
-        <h3 ref={title} tabIndex={-1}>
-          {name}'s memory
-        </h3>
-        <InfoTip id="memory-info" about={`${name}'s memory`} />
-      </div>
-      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
-      {on.preview && !missingFolder && (
-        <p>
-          <button type="button" className="link-button" disabled={busy} onClick={on.preview}>
-            Preview context
-          </button>
-        </p>
-      )}
+      <MemoryHead name={name} title={title} busy={busy} onBack={on.back} />
       {!online && <p className="b-hint">Connect to {where} to read memory.</p>}
       {online && !missingFolder && !data && <p role="status">Loading memory…</p>}
       {data && (
@@ -387,12 +417,10 @@ export function BotMemory({
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [previewing, setPreviewing] = useState(false);
   const online = connection.status === "connected";
   const canEdit = online && connection.canAdmin && !info.readOnly;
 
-  // Back from Preview context too.
-  useEffect(() => title.current?.focus(), [previewing]);
+  useEffect(() => title.current?.focus(), []);
   const editing = draft !== null;
   useEffect(() => editor.current?.focus(), [editing]);
   useEffect(() => {
@@ -473,16 +501,6 @@ export function BotMemory({
     }
   }
 
-  if (previewing)
-    return (
-      <ContextPreview
-        botId={botId}
-        name={name}
-        connection={connection}
-        onBack={() => setPreviewing(false)}
-      />
-    );
-
   return (
     <MemoryView
       name={name}
@@ -527,7 +545,6 @@ export function BotMemory({
         confirmRemove: () => {
           if (deleting) void save(deleting.item.file.path, null, deleting.item, deleting.stamp);
         },
-        ...(connection.engine && { preview: () => setPreviewing(true) }),
       }}
     />
   );

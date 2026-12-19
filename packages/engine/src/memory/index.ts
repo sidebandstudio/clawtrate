@@ -30,6 +30,7 @@ import {
   type MemoryEntry,
   type MemoryScope,
   type MemorySource,
+  type MemoryUnread,
 } from "../wire/frames.ts";
 
 /** The folder of the engine's home that holds the person's profile. */
@@ -288,15 +289,33 @@ function filesOf(place: MemoryPlace, botId: string): MemoryFile[] {
 }
 
 /**
- * The bot's memory items in every scope, each with who saved it and when. While a turn of the bot
+ * The bot's memory items in every scope, each with who saved it and when, and each file that could
+ * not be read with why, so one file too large leaves the others listed. While a turn of the bot
  * runs, its own files are read without being taken in, so what the turn edits is its at its end.
  */
-export function listMemory(place: MemoryPlace, botId: string): MemoryEntry[] {
+export function listMemory(
+  place: MemoryPlace,
+  botId: string,
+): { items: MemoryEntry[]; unread: MemoryUnread[] } {
   const turning = place.record.turnRunningFor(botId);
-  return filesOf(place, botId).flatMap((file) => {
+  const unread: MemoryUnread[] = [];
+  const items = filesOf(place, botId).flatMap((file) => {
     const key = keyOf(botId, file);
-    const { text, time } =
-      turning && file.scope !== "personal" ? read(place, botId, file) : look(place, botId, file);
+    let found;
+    try {
+      found =
+        turning && file.scope !== "personal" ? read(place, botId, file) : look(place, botId, file);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      unread.push({
+        scope: file.scope,
+        ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
+        file: file.path,
+        reason: `${why.charAt(0).toUpperCase()}${why.slice(1)}.`,
+      });
+      return [];
+    }
+    const { text, time } = found;
     const kept = place.record.memoryRows().kept(key);
     return memoryItems(text).map((item): MemoryEntry => {
       const known = kept.get(item.text);
@@ -311,6 +330,26 @@ export function listMemory(place: MemoryPlace, botId: string): MemoryEntry[] {
       };
     });
   });
+  return { items, unread };
+}
+
+/**
+ * Adds the person's `text` to the scope's file as `remember` does: the profile, `MEMORY.md`, or the
+ * notes of `taskId`, which has to be one of the bot's tasks.
+ */
+export function addItem(
+  place: MemoryPlace,
+  botId: string,
+  scope: MemoryScope,
+  text: string,
+  taskId: string | undefined,
+  at: number,
+): void {
+  const own = (id: string) => place.record.view((state) => state.task(id)?.botId === botId);
+  if (scope === "task" && (taskId === undefined || !own(taskId))) {
+    throw new BotError("not-found", "that conversation is gone");
+  }
+  remember(place, botId, taskId ?? "", scope, text, PERSON, at);
 }
 
 /**

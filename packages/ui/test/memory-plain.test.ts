@@ -8,13 +8,13 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
+  MEMORY_ITEM_CHARS,
   MEMORY_SHOWN,
   MemoryView,
   editDraft,
   NOTHING_SAVED,
   memoryInfo,
 } from "../src/memory/BotMemory.tsx";
-import { MEMORY_ITEM_CHARS } from "../src/memory/MemoryText.tsx";
 import { knowsHeading, remembersHeading } from "../src/bots/file-words.ts";
 import { PART_ART } from "../src/work/art/PartArt.tsx";
 

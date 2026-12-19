@@ -8,7 +8,7 @@ import { size } from "../file-limits.ts";
 import { machineName } from "../format.ts";
 import { BackIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { MemoryText } from "./MemoryText.tsx";
+import { MemoryText } from "./BotMemory.tsx";
 
 export const previewInfo = (name: string) =>
   `What ${name} is given when its next turn starts in its main conversation, in order. Reading it sends nothing.`;
