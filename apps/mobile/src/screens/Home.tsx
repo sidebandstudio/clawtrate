@@ -18,7 +18,7 @@ import {
   type FlatListProps,
 } from "react-native";
 import { useHomeRefresh } from "../components/HomeRefresh.tsx";
-import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
 import { FirstBot } from "./FirstBot.tsx";
 import { StarterCard } from "../components/StarterCard.tsx";
@@ -55,7 +55,9 @@ import {
   settingsButtonValue,
   Top,
 } from "../components/Top.tsx";
-import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { NavBar, useNavBar } from "../components/NavBar.tsx";
+import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
 import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
@@ -705,7 +707,11 @@ export function Home({
   const { c } = useTheme();
   const refresh = useHomeRefresh<Entry>(active);
   const actions = useBotActions({ state, kept, onNewTask, onProfile, onDuplicate, active });
-  const vertical = useVerticalBar();
+  const navBar = useNavBar();
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the list keeps clear of it.
+  const rail = useVerticalBar();
+  const vertical = rail && !navBar;
   const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);
   // The engine has no Main Bot: there Home starts with the list, as the sample bots' Home does.
@@ -716,6 +722,7 @@ export function Home({
   const main = mainGroup?.find(({ bot }) => bot.id === mainId);
   const [visible, setVisible] = useState<Set<string>>(() => new Set());
   const list = useRef<FlatList<Entry>>(null);
+  const indicators = useSidePaneIndicators(besideChat, !work);
   const { ref: scenery } = refresh;
   // Pull-to-refresh attaches its scenery through the list's ref, so both go through one callback.
   const listRef = useCallback(
@@ -999,10 +1006,12 @@ export function Home({
       )}
     </>
   );
+  const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
   if (actions.orderEditor) return actions.orderEditor;
   return (
     <ScreenFrame
-      rail={vertical}
+      top={!navBar}
+      rail={rail}
       pane={besideChat ? "list" : undefined}
       bottom={!!work}
       style={{ flex: 1, backgroundColor: c.bg }}
@@ -1038,8 +1047,80 @@ export function Home({
           ]}
         />
       )}
+      {navBar && (
+        <NavBar
+          title={all ? "All tasks" : "Home"}
+          titleShown={false}
+          leading={
+            all
+              ? []
+              : [
+                  {
+                    id: "settings-button",
+                    label: "Settings",
+                    symbol: "slider.horizontal.3",
+                    onPress: onSettings,
+                    ...(!sample && {
+                      spoken: [settingsButtonLabel(state), settingsValue]
+                        .filter(Boolean)
+                        .join(", "),
+                      // The system's badge in place of the round button's dot.
+                      badge: {
+                        value: " ",
+                        style: {
+                          backgroundColor: dotColor(c, dot === "disconnected" ? "off" : dot),
+                        },
+                      },
+                    }),
+                  },
+                ]
+          }
+          items={[
+            ...(!work && sort
+              ? [
+                  {
+                    id: "home-sort",
+                    label: "Sort",
+                    symbol: "line.3.horizontal.decrease",
+                    onPress: sort,
+                  },
+                ]
+              : []),
+            ...(!work && newBot
+              ? [
+                  {
+                    id: "new-bot-open",
+                    label: "New bot",
+                    symbol: "plus",
+                    onPress: () => onNewBot?.(),
+                  },
+                ]
+              : []),
+            ...(all
+              ? []
+              : [
+                  {
+                    id: "search-button",
+                    label: "Search",
+                    symbol: "magnifyingglass",
+                    onPress: onSearch,
+                  },
+                ]),
+            ...(start
+              ? [
+                  {
+                    id: "home-new-task",
+                    label: "New task",
+                    symbol: "square.and.pencil",
+                    onPress: start,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
       <Top
-        vertical={vertical}
+        vertical={vertical || navBar}
         state={state}
         showStatus={showStatus}
         left={
@@ -1152,6 +1233,7 @@ export function Home({
         hosts={hosts}
         testID={all ? "all-tasks" : "home"}
         keyboardShouldPersistTaps={besideChat ? "handled" : "never"}
+        {...indicators}
         accessibilityLabel={all ? "All tasks" : work ? "Home" : "Bots"}
         data={entries}
         keyExtractor={(entry) => entry.id}

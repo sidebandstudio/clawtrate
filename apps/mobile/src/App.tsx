@@ -990,6 +990,8 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       </StackBack>
     </VerticalBarScope>
   );
+  // Settings over the folded Duo covers Home's stack: the vertical bar is Settings' alone.
+  const homeBar = !split && !settingsInline;
   // Folded and on iPhone, pushed pages show the system's navigation bar; the open Duo's panes don't.
   const barOptions = (props: Parameters<typeof paneOptions>[0]): NativeStackNavigationOptions => ({
     ...paneOptions(props),
@@ -1254,15 +1256,19 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           }}
         >
           <Stack.Navigator screenOptions={NO_HEADER} initialRouteName={split ? "none" : "home"}>
-            <Stack.Screen name="home" options={{ title: "Home" }}>
-              {({ navigation }) => screen((focused) => showHome(false, focused), navigation)}
+            <Stack.Screen name="home" options={{ title: "Home", headerShown: homeBar }}>
+              {({ navigation }) => screen((focused) => showHome(false, focused), navigation, true)}
             </Stack.Screen>
             <Stack.Screen name="none">
               {({ navigation }) => screen(() => <NoChat />, navigation)}
             </Stack.Screen>
-            <Stack.Screen name="all" options={{ title: "All tasks" }}>
+            <Stack.Screen name="all" options={{ title: "All tasks", headerShown: homeBar }}>
               {({ navigation }) =>
-                screen((focused) => (split ? <NoChat /> : showHome(true, focused)), navigation)
+                screen(
+                  (focused) => (split ? <NoChat /> : showHome(true, focused)),
+                  navigation,
+                  true,
+                )
               }
             </Stack.Screen>
             <Stack.Screen name="search" options={{ title: SEARCH_SCREEN_WORDS.search }}>
