@@ -890,6 +890,198 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain("private-view");
   });
 
+  async function pairViewer(port: number, taskId: string, name: string) {
+    const here = await owner(port);
+    here.send({ t: "call", kind: "device.code.create", id: "pair", payload: {} });
+    const { code } = (await here.next()).value as { code: string };
+    const desk = await connect(port);
+    desk.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+    expect(await desk.next()).toMatchObject({ t: "welcome", macComputer: true });
+    const request = async (kind: string, fields: Frame) => {
+      const id = randomUUID();
+      desk.send({ t: "call", id, kind, payload: { taskId, view: "window", ...fields } });
+      const answer = await desk.next();
+      expect(answer).toMatchObject({ t: "answer", id });
+      return answer;
+    };
+    const call = async (kind: string, fields: Frame) => {
+      const answer = await request(kind, fields);
+      expect(answer.ok).toBe(true);
+      return answer.value;
+    };
+    return { call, request, socket: desk.socket };
+  }
+
+  it.each(["completed", "cancelled"])(
+    "#3348: stopping at the Mac drops a late %s screenshot and cancels the rest of the turn",
+    async (result) => {
+      const started = Promise.withResolvers<AbortSignal>();
+      const finish = Promise.withResolvers<void>();
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const perform = vi.fn<ComputerHost["perform"]>(async (_action, signal) => {
+        started.resolve(signal);
+        await finish.promise;
+        if (result === "cancelled") signal.throwIfAborted();
+        return { status: "picture", width: 160, height: 90, png: PNG.toString("base64") };
+      });
+      const close = vi.fn();
+      const e = await engine({ computerHost: { activity, perform, close } });
+      for (const botId of ["ada", "bo"]) e.commit("computer.permission", { botId, on: true });
+      const { taskId, token } = await e.working();
+      const a = await e.client(token);
+      const photo = a.call("computer", { action: "screenshot" });
+      const signal = await started.promise;
+      const first = activity.mock.lastCall![0]!;
+      expect(first).toMatchObject({ kind: "bot", name: "Ada" });
+      first.stop();
+      expect(signal.aborted).toBe(true);
+      expect(close).toHaveBeenCalledOnce();
+      expect(activity.mock.lastCall).toEqual([null]);
+      const stopped = { error: true, text: "Computer use stopped." };
+      // A second call can arrive before the old screenshot has unwound.
+      expect(await a.call("computer", { action: "key", keys: "enter" })).toEqual(stopped);
+      finish.resolve();
+      expect(await photo).toEqual(stopped);
+      expect(await a.call("computer", { action: "screenshot" })).toEqual(stopped);
+      expect(perform).toHaveBeenCalledOnce();
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(true);
+
+      e.commit("turn.stop", { turnId: e.record.snapshot(taskId).turns[0]!.id });
+      const next = await e.working("bo");
+      const b = await e.client(next.token);
+      expect((await b.call("computer", { action: "screenshot" })).error).toBe(false);
+      expect(activity.mock.lastCall![0]).toMatchObject({ kind: "bot", name: "Bo" });
+      first.stop();
+      expect((await b.call("computer", { action: "screenshot" })).error).toBe(false);
+      expect(perform).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("#3348: stopping a watcher blocks the bot’s first action for that turn only", async () => {
+    const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+    const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "confirmed" }));
+    const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({
+      status: "frame",
+      jpeg: "test-frame",
+    }));
+    const e = await engine({
+      computerHost: { activity, perform, preview, close: vi.fn(), controller: vi.fn() },
+    });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const desk = await pairViewer(e.server.port, taskId, "Desk");
+    await desk.call("computer.view", { full: false });
+    activity.mock.lastCall![0]!.stop();
+    const { call } = await e.client(token);
+    expect(await call("computer", { action: "key", keys: "enter" })).toEqual({
+      error: true,
+      text: "Computer use stopped.",
+    });
+    expect(await desk.call("computer.view", { full: true })).toEqual({
+      status: "failed",
+      control: false,
+      working: false,
+    });
+    expect(perform).not.toHaveBeenCalled();
+    expect(preview).toHaveBeenCalledOnce();
+    expect(activity.mock.lastCall).toEqual([null]);
+
+    const ended = until(e.record, (ev) => ev.kind === "turn.ended" && ev.taskId === taskId);
+    e.commit("turn.stop", { turnId: e.record.snapshot(taskId).turns[0]!.id });
+    await ended;
+    const began = until(e.record, (ev) => ev.kind === "turn.began" && ev.taskId === taskId);
+    e.commit("message.send", { taskId, text: "Continue" });
+    await began;
+    const next = await e.client(e.opening.at(-1)!.toolServer!.bearerToken);
+    expect((await next.call("computer", { action: "screenshot" })).error).toBe(false);
+    expect(await desk.call("computer.view", { full: true })).toMatchObject({
+      status: "frame",
+      control: false,
+      working: true,
+    });
+  });
+
+  it("#3348: a local Stop cannot hand control back or restart capture through a paired view", async () => {
+    const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+    const latest = () => activity.mock.lastCall?.[0];
+    const bot = vi.fn<ComputerHost["perform"]>(async () => ({
+      status: "picture",
+      width: 160,
+      height: 90,
+      png: PNG.toString("base64"),
+    }));
+    const person = vi.fn<ComputerHost["perform"]>(async () => ({
+      status: "picture",
+      width: 160,
+      height: 90,
+      png: "bound",
+    }));
+    const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({
+      status: "frame",
+      jpeg: "test-frame",
+    }));
+    const closePreview = vi.fn();
+    const closeControl = vi.fn();
+    const e = await engine({
+      computerHost: {
+        activity,
+        perform: bot,
+        close: vi.fn(),
+        preview,
+        closePreview,
+        controller: () => ({ perform: person, close: closeControl }),
+      },
+    });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const a = await e.client(token);
+    const desk = await pairViewer(e.server.port, taskId, "Desk");
+    const other = await pairViewer(e.server.port, taskId, "Office");
+    await desk.call("computer.view", { full: true });
+    expect(latest()).toMatchObject({ kind: "watching", name: "Desk" });
+    await a.call("computer", { action: "screenshot" });
+    expect(latest()).toMatchObject({ kind: "bot", name: "Ada" });
+    await desk.call("computer.control", { take: true });
+    expect(latest()).toMatchObject({ kind: "controlling", name: "Desk" });
+    await other.call("computer.view", { full: true });
+    await other.call("computer.control", { take: true });
+    expect(latest()).toMatchObject({ kind: "controlling", name: "Office" });
+    const { frameId } = (await other.call("computer.view", { full: true })) as { frameId: string };
+    expect(frameId).toBeTruthy();
+    const key = a.call("computer", { action: "key", keys: "enter" });
+    const reading = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    preview.mockImplementationOnce(async () => {
+      reading.resolve();
+      await finish.promise;
+      return { status: "frame", jpeg: "late-frame" };
+    });
+    const late = desk.call("computer.view", { full: true });
+    await reading.promise;
+    latest()!.stop();
+    expect(latest()).toBeNull();
+    expect(closeControl).toHaveBeenCalledTimes(2);
+    expect(closePreview).toHaveBeenCalledOnce();
+    finish.resolve();
+    const ended = { status: "failed", control: false, working: false };
+    expect(await late).toEqual(ended);
+    expect(await other.call("computer.view", { full: true })).toEqual(ended);
+    expect(await key).toEqual({ error: true, text: "Computer use stopped." });
+    expect(bot).toHaveBeenCalledOnce();
+    expect(
+      await other.request("computer.input", {
+        frameId,
+        input: { action: "type", text: "late" },
+      }),
+    ).toMatchObject({ ok: false });
+    expect(person).toHaveBeenCalledTimes(2);
+    expect(await desk.request("computer.control", { take: true })).toMatchObject({ ok: false });
+    const joined = await pairViewer(e.server.port, taskId, "Study");
+    expect(await joined.call("computer.view", { full: false })).toEqual(ended);
+    expect(preview).toHaveBeenCalledTimes(4);
+    expect(latest()).toBeNull();
+  });
+
   it("#3348: a bot waits while a paired app has control and must look again after disconnect", async () => {
     const bot = vi.fn<ComputerHost["perform"]>(async () => ({
       status: "picture",
@@ -913,24 +1105,8 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     e.commit("computer.permission", { botId: "ada", on: true });
     const { taskId, token } = await e.working();
     const a = await e.client(token);
-    const pair = async (name: string) => {
-      const here = await owner(e.server.port);
-      here.send({ t: "call", kind: "device.code.create", id: "pair", payload: {} });
-      const { code } = (await here.next()).value as { code: string };
-      const desk = await connect(e.server.port);
-      desk.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
-      expect(await desk.next()).toMatchObject({ t: "welcome", macComputer: true });
-      const call = async (kind: string, fields: Frame) => {
-        const id = randomUUID();
-        desk.send({ t: "call", id, kind, payload: { taskId, view: "window", ...fields } });
-        const answer = await desk.next();
-        expect(answer).toMatchObject({ t: "answer", id, ok: true });
-        return answer.value;
-      };
-      return { call, socket: desk.socket };
-    };
-    const { call: fromView, socket: first } = await pair("Desk");
-    const { call: secondView, socket: second } = await pair("Office");
+    const { call: fromView, socket: first } = await pairViewer(e.server.port, taskId, "Desk");
+    const { call: secondView, socket: second } = await pairViewer(e.server.port, taskId, "Office");
     await fromView("computer.view", { full: true });
     expect(await fromView("computer.control", { take: true })).toBe(true);
     let resumed = false;

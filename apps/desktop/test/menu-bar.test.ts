@@ -1,7 +1,7 @@
 import type { Task, TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { menuBarOf, staysOnLastClose } from "../src/main/menu-bar.ts";
+import { describe, expect, it, vi } from "vitest";
+import { computerMenuTemplate, menuBarOf, staysOnLastClose } from "../src/main/menu-bar.ts";
 
 type Engine = NonNullable<Parameters<typeof menuBarOf>[1]>;
 
@@ -133,4 +133,25 @@ describe("bots on this Mac keep working with the window closed", () => {
       /if \(link === null\) openWindow\(\);\n\s+else openLink\(link\);$/,
     );
   });
+});
+
+it.each([
+  [{ kind: "bot", name: "Otto" }, "Otto is using this Mac"],
+  [{ kind: "watching", name: "Desk" }, "Desk is watching this Mac"],
+  [{ kind: "controlling", name: "Studio\nMac" }, "Studio Mac is controlling this Mac"],
+  [{ kind: "watching", name: undefined }, "A paired device is watching this Mac"],
+  [{ kind: "controlling", name: "  " }, "A paired device is controlling this Mac"],
+] as const)("#3348: a windowless session shows %j with a local Stop", (actor, label) => {
+  const stop = vi.fn();
+  const current = { ...actor, stop };
+  const lines = [
+    { label, enabled: false },
+    { label: "Stop computer use", click: stop },
+  ];
+  const usual = [{ label: "Open Clawtrate", click: vi.fn() }];
+  expect(computerMenuTemplate(current, [])).toEqual(lines);
+  expect(computerMenuTemplate(current, usual)).toEqual([...lines, { type: "separator" }, ...usual]);
+  expect(computerMenuTemplate(null, usual)).toBe(usual);
+  expect(computerMenuTemplate(null, [])).toEqual([]);
+  expect(stop).not.toHaveBeenCalled();
 });
