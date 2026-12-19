@@ -28,6 +28,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ConnectionPerson } from "../src/connections/record.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAsker, type EngineRecord } from "../src/index.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
@@ -449,6 +450,7 @@ describe.each(BEFORE_RETRIES)(
         ).run(id, id, agent, agent);
       db.close();
       const [connectionId] = e.ok("connection.record", {
+        connectedBy: new ConnectionPerson(),
         provider: "google",
         address: "notes@example.invalid",
         state: "connected",

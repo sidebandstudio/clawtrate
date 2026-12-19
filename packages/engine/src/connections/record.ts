@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Decider, Payload, Projector } from "../types.ts";
 import type {
@@ -46,6 +46,15 @@ function mailbox(address: unknown): address is string {
     domain.includes(".") &&
     domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
   );
+}
+
+/** An engine-issued reference for one person, independent of their role and devices. */
+export class ConnectionPerson {
+  readonly #id = randomUUID();
+
+  static idOf(person: unknown): string | undefined {
+    return typeof person === "object" && person !== null && #id in person ? person.#id : undefined;
+  }
 }
 
 export interface ConnectionView {
@@ -103,8 +112,10 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
   // The engine's own report of the scopes actually held, never a client command.
   "connection.record"(state, { payload }, newId) {
     const { id, provider, address, state: status, scopes, connectedAt } = payload;
+    const connectedBy = ConnectionPerson.idOf(payload.connectedBy);
     if (
-      Object.keys(payload).length !== (id === undefined ? 5 : 6) ||
+      Object.keys(payload).length !== 6 ||
+      (id === undefined ? !connectedBy : "connectedBy" in payload) ||
       (id !== undefined && typeof id !== "string") ||
       provider !== "google" ||
       !mailbox(address) ||
@@ -126,6 +137,7 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
           kind: "connection.recorded",
           payload: {
             id: known ?? newId(),
+            ...(connectedBy && { connectedBy }),
             provider,
             address: address.toLowerCase(),
             state: status,
@@ -177,21 +189,19 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
 
 export const CONNECTION_PROJECTORS: Record<string, Projector> = {
   "connection.recorded"(db, { payload, sequence }) {
-    const { id, provider, address, state, scopes, connectedAt } = payload as Omit<
+    const { id, provider, address, state, scopes, connectedAt, connectedBy } = payload as Omit<
       ShellConnection,
       "grants"
-    >;
-    db.prepare(`INSERT INTO connections (id, provider, address, state, scopes_json, connected_at, revision)
-      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
-      state = excluded.state, scopes_json = excluded.scopes_json, connected_at = excluded.connected_at, revision = excluded.revision`).run(
-      id,
-      provider,
-      address,
-      state,
-      JSON.stringify(scopes),
-      connectedAt,
-      sequence,
-    );
+    > & { connectedBy?: string };
+    const report = [state, JSON.stringify(scopes), connectedAt, sequence];
+    if (connectedBy) {
+      db.prepare(`INSERT INTO connections
+        (id, provider, address, connected_by, state, scopes_json, connected_at, revision)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, connectedBy, ...report);
+    } else {
+      db.prepare(`UPDATE connections SET state = ?, scopes_json = ?, connected_at = ?, revision = ?
+        WHERE id = ?`).run(...report, id);
+    }
     const drop = db.prepare(
       "DELETE FROM connection_grants WHERE connection_id = ? AND capability = ?",
     );

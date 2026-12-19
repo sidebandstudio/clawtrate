@@ -2,6 +2,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ConnectionPerson } from "../src/connections/record.ts";
 import {
   DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
@@ -894,7 +895,7 @@ async function grantPeers() {
   const [connectionId] = record.commit({
     id: "add",
     kind: "connection.record",
-    payload: account,
+    payload: { ...account, connectedBy: new ConnectionPerson() },
     at: 500,
   }).receipt.made;
   if (!connectionId) throw new Error("Missing account");

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { ConnectionPerson } from "../src/connections/record.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   botEffectHandlers,
@@ -47,11 +48,12 @@ function setup() {
   let next = 0;
   const commit = (kind: string, payload: Payload) =>
     record.commit({ id: `test-${++next}`, kind, payload, at: 1000 + next });
+  const connector = new ConnectionPerson();
   const save = (value: Payload) => {
     const id = record
       .shell()
       .connections?.find((c) => c.address === String(value.address).toLowerCase())?.id;
-    return commit("connection.record", { ...(id && { id }), ...value });
+    return commit("connection.record", { ...(id ? { id } : { connectedBy: connector }), ...value });
   };
   const grant = (fields: Payload = {}) =>
     commit("grant.set", {
@@ -64,7 +66,7 @@ function setup() {
     record.shell().connections?.find((c) => c.id === id)?.grants;
   const log = (fields: Payload = {}) =>
     record.readers()["connection.log"]!({ connectionId: idOf(record), ...fields });
-  return { path, record, db, commit, save, grant, grants, log };
+  return { path, record, db, commit, save, grant, grants, log, connector };
 }
 
 it("#3616: migrates an existing record with its tasks intact and every account grant off", () => {
@@ -78,7 +80,12 @@ it("#3616: migrates an existing record with its tasks intact and every account g
   const after = testRecord(path, { newId: randomUUID });
   expect(after.shell().tasks.map((t) => t.id)).toContain(task);
   expect(after.shell().connections).toEqual([]);
-  after.commit({ kind: "connection.record", payload: account, at: 500, id: "add" });
+  after.commit({
+    kind: "connection.record",
+    payload: { ...account, connectedBy: new ConnectionPerson() },
+    at: 500,
+    id: "add",
+  });
   expect(after.shell().connections).toEqual([{ ...account, id: idOf(after), grants: [] }]);
 });
 
@@ -237,7 +244,7 @@ it("#3616: keeps only account metadata, grants and access counts and ids in stor
   } as const;
   record.logConnectionAccess(entry);
   expect(record.eventsAfter(0).map((e) => e.payload)).toEqual([
-    { ...account, id: idOf(record) },
+    { ...account, id: idOf(record), connectedBy: expect.any(String) },
     { ...read, connectionId: idOf(record) },
   ]);
   expect(record.shell().connections).toEqual([{ ...account, id: idOf(record), grants: [read] }]);
@@ -522,4 +529,36 @@ it("#3616: a delayed grant cannot undo a newer revocation", () => {
     record.commit({ id: "late", kind: "grant.set", payload: delayed, at: 2000 }).receipt.status,
   ).toBe("refused");
   expect(grants()).toEqual([]);
+});
+
+it("#3616: refuses to create an account without a person or with a caller-supplied identity", () => {
+  const { commit } = setup();
+  for (const fields of [{}, { connectedBy: "owner" }, { connectedBy: {} }])
+    expect(commit("connection.record", { ...account, ...fields }).receipt.status).toBe("refused");
+});
+
+it("#3616: keeps the connecting person through scope changes and reopening and never treats Ask as approval", () => {
+  const { db, path, record, save, grant, connector } = setup();
+  const person = () =>
+    db.prepare("SELECT * FROM connections WHERE address = ?").get(account.address)?.connected_by;
+  const created = save(account);
+  const original = person();
+  expect(original).toEqual(expect.any(String));
+  expect(original).toBe(ConnectionPerson.idOf(connector));
+  expect(save({ ...account, connectedBy: new ConnectionPerson() }).receipt.status).toBe("refused");
+  expect(save({ ...other, connectedBy: new ConnectionPerson() }).receipt.status).toBe("accepted");
+  expect(
+    db.prepare("SELECT connected_by FROM connections WHERE address = ?").get(other.address)
+      ?.connected_by,
+  ).not.toBe(original);
+  expect(created.events[0]?.payload.connectedBy).toBe(original);
+  expect(save({ ...account, state: "needs-reconnect" }).receipt.status).toBe("accepted");
+  expect(save(account).receipt.status).toBe("accepted");
+  const ask = { capability: "send", mode: "ask" };
+  expect(grant({ ...ask, approved: true }).receipt.status).toBe("refused");
+  expect(grant(ask).events.map((event) => event.kind)).toEqual(["grant.changed"]);
+  record.close();
+  const reopened = testRecord(path);
+  expect(reopened.shell().connections?.[0]).not.toHaveProperty("connectedBy");
+  expect(person()).toBe(original);
 });

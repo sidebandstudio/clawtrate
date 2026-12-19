@@ -1133,6 +1133,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bots ADD COLUMN bot_sequence INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE bots ADD COLUMN grant_since INTEGER NOT NULL DEFAULT 0;
       CREATE TABLE connections (
+        connected_by TEXT NOT NULL,
         revision INTEGER NOT NULL,
         id TEXT PRIMARY KEY,
         provider TEXT NOT NULL CHECK (provider = 'google'),
