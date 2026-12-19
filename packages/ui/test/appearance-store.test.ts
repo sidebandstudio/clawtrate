@@ -525,7 +525,7 @@ describe("F-774: themes made on this device", () => {
     ["damaged value", { "--text": "damaged" }],
   ] as const) {
     it(`#3438: a stored ${problem} survives a preference, rename and another save without being painted or exported`, () => {
-      // As a record keeps it: a gallery theme's own light and weather is never stored.
+      // Without Iris's own stars: a picture never keeps a gallery theme's light or weather.
       const { alive: _alive, ...iris } = THEMES.find((t) => t.id === "iris")!;
       const theme = {
         ...iris,

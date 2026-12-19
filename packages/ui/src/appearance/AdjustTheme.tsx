@@ -242,6 +242,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
       revision,
       theme.wallpaper ? check.step : undefined,
       presentation,
+      stilled,
     );
     if ("refused" in result) return setError(result.refused);
     haptic("confirm");
