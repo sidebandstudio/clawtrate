@@ -1890,6 +1890,79 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
     });
 
+    test(`#3533: with the Extended switch unset, Duplicate of Clawtrate leaves the chat as it was, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      // The switch left unset, as on a first launch: the app's own theme is plain.
+      await page.addInitScript(() => localStorage.removeItem("clawtrate.extended"));
+      await page.clock.install({ time: NOW });
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      await page.goto(`/?${scene}&theme=dark`);
+      await page.locator(".app").waitFor();
+      await page.clock.runFor(100);
+      /** The page's marks but for which theme is in use, whether a picture is drawn, and the chat. */
+      const shown = async () => ({
+        marks: await page.evaluate(() =>
+          Object.fromEntries(
+            [...document.documentElement.attributes]
+              .filter(
+                (each) =>
+                  !["data-palette", "data-theme-switch", "style", "class"].includes(each.name),
+              )
+              .map((each) => [each.name, each.value]),
+          ),
+        ),
+        pictures: await chat(page).locator(".chat-landscape").count(),
+        colors: await chat(page).evaluate((element) => {
+          const style = getComputedStyle(element);
+          return ["--bg", "--text", "--accent"].map((name) => style.getPropertyValue(name).trim());
+        }),
+        chat: (await chat(page).screenshot({ animations: "disabled" })).toString("base64"),
+      });
+      const before = await slowed(page, rate, shown);
+      expect(before.pictures).toBe(0);
+      const record = await duplicate(page, "Clawtrate", false);
+      expect(Object.keys(record).sort()).toEqual(["dark", "id", "light", "name"]);
+      // Duplicate writes nothing about the switch.
+      expect(await page.evaluate(() => localStorage.getItem("clawtrate.extended"))).toBeNull();
+      // The switch's colour fade, run to its end a frame at a time.
+      for (let step = 0; step < 40; step++) await page.clock.runFor(16);
+      await expect(html(page)).not.toHaveClass(/ts-switching/);
+      // Closing Settings focuses the message box; the first look had nothing focused.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      const after = await slowed(page, rate, shown);
+      expect(after.marks).toEqual(before.marks);
+      expect(after.pictures).toBe(0);
+      expect(after.colors).toEqual(before.colors);
+      // The same chat: no picture, look or weather. The copy paints the colours its palette
+      // derives from Clawtrate's own, which differ from the stylesheet's in muted text, borders and
+      // the warning colours, as any colours-only copy of it does; those move only text and lines,
+      // where a picture would change nearly every pixel.
+      const changed = await page.evaluate(
+        async ([a, b]) => {
+          const pixels = async (png: string) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${png}`;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = image.width;
+            canvas.height = image.height;
+            const context = canvas.getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            return context.getImageData(0, 0, canvas.width, canvas.height).data;
+          };
+          const [x, y] = await Promise.all([pixels(a), pixels(b)]);
+          let count = 0;
+          for (let i = 0; i < x.length; i += 4)
+            if ([0, 1, 2].some((c) => Math.abs(x[i + c]! - y[i + c]!) > 8)) count++;
+          return count / (x.length / 4);
+        },
+        [before.chat, after.chat] as const,
+      );
+      expect(changed, "the share of the chat's pixels that changed").toBeLessThan(0.02);
+    });
+
     test(`#3533: a copy Duplicate made before stays plain, with no picture or look, after a reload and in a second window, at ${rate}x`, async ({
       page,
     }) => {

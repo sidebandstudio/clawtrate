@@ -1312,12 +1312,18 @@ export function createAppearanceStore(host: AppearanceHost) {
      * whether it was kept.
      */
     duplicateTheme(id: string): Theme | Refusal | null {
-      const theme = find(read(), id);
+      // The switch as another window may have just set it.
+      follow(STAMP_KEY);
+      const at = read();
+      const theme = find(at, id);
       if (!theme) return null;
+      // With the switch unset the app's own theme is plain, and a copy is not: its copy keeps
+      // colours only, so Duplicate brings no picture, look or weather the original didn't show.
+      const plain = at.extendedChoice === null && theme.id === DEFAULT_THEME_ID;
       const result = saveTheme({
         id: "",
         name: uniqueName(copyStem(theme.name)),
-        ...(theme.saved ? themeSettings(theme, "write") : galleryCopy(theme)),
+        ...(theme.saved ? themeSettings(theme, "write") : plain ? {} : galleryCopy(theme)),
         light: theme.light,
         dark: theme.dark,
       });

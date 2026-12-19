@@ -2313,7 +2313,7 @@ describe("a gallery theme's own light and weather", () => {
         dataset["look" + field[0]!.toUpperCase() + field.slice(1)],
       ]),
     );
-  const plain = Object.fromEntries(LOOK_FIELDS.map((field) => [field, undefined]));
+  const plainLooks = Object.fromEntries(LOOK_FIELDS.map((field) => [field, undefined]));
   const gallery = (id: string) => THEMES.find((theme) => theme.id === id)!;
   /** What `theme` draws in the chat, in both appearances. */
   const pictures = (theme: Theme) =>
@@ -2455,7 +2455,7 @@ describe("a gallery theme's own light and weather", () => {
       alive: { dark: snow },
     });
     expect(marks(dataset)).toEqual(none);
-    expect(looks(dataset)).toEqual(plain);
+    expect(looks(dataset)).toEqual(plainLooks);
     store.chooseExtended(true);
     expect(marks(dataset)).toEqual(moving(snow));
     expect(looks(dataset)).toEqual(DEFAULT_LOOK);
@@ -2478,7 +2478,7 @@ describe("a gallery theme's own light and weather", () => {
     for (const mode of ["dark", "light"] as const) {
       store.chooseMode(mode);
       expect(marks(dataset), mode).toEqual(none);
-      expect(looks(dataset), mode).toEqual(plain);
+      expect(looks(dataset), mode).toEqual(plainLooks);
     }
     store.chooseExtended(false);
     store.chooseExtended(true);
@@ -2486,7 +2486,7 @@ describe("a gallery theme's own light and weather", () => {
     // Its own Duplicate stays a colours-only copy.
     expect(store.duplicateTheme(before.theme.id)).toMatchObject({ name: "Ocean copy copy" });
     expect(Object.keys(records(here)[0]!).sort()).toEqual(["dark", "id", "light", "name"]);
-    expect(looks(dataset)).toEqual(plain);
+    expect(looks(dataset)).toEqual(plainLooks);
   });
 
   it("#3533: Delete and Undo, another window and a reload keep a Duplicate's picture, look and snow", () => {
@@ -2510,6 +2510,57 @@ describe("a gallery theme's own light and weather", () => {
     expect(reloaded.store.shownTheme()).toEqual(first.store.shownTheme());
     expect(marks(reloaded.dataset)).toEqual(moving(snow));
     expect(looks(reloaded.dataset)).toEqual(DEFAULT_LOOK);
+  });
+
+  for (const [id, alive] of [
+    ["clawtrate", { light: glints, dark: glints }],
+    ["ocean", { dark: snow }],
+  ] as const)
+    for (const choice of [null, true, false] as const)
+      it(`#3533: Duplicate of ${id} with the Extended switch ${choice === null ? "unset" : choice ? "on" : "off"} leaves the page as it was`, () => {
+        const here = device();
+        const { store, dataset } = here.window();
+        if (choice !== null) store.chooseExtended(choice);
+        store.chooseTheme(id);
+        store.chooseMode("dark");
+        const before = { marks: marks(dataset), looks: looks(dataset) };
+        expect(store.duplicateTheme(id)).toMatchObject({ name: `${gallery(id).name} copy` });
+        expect({ marks: marks(dataset), looks: looks(dataset) }).toEqual(before);
+        // Unset, the app's own theme is plain, so its copy keeps colours only, as before. Any
+        // other gallery theme, or the switch set either way: the picture, look and weather.
+        const plain = choice === null && id === "clawtrate";
+        const [record] = records(here);
+        if (plain) {
+          expect(Object.keys(record!).sort()).toEqual(["dark", "id", "light", "name"]);
+          expect(before).toEqual({ marks: none, looks: plainLooks });
+        } else {
+          const { id: _id, name: _name, light: _light, dark: _dark, ...settings } = record!;
+          expect(settings).toEqual({
+            scene: landscape(gallery(id), "dark").scene,
+            look: DEFAULT_LOOK,
+            alive,
+          });
+          expect(before).toEqual(
+            choice === false
+              ? { marks: none, looks: plainLooks }
+              : { marks: moving(alive.dark), looks: DEFAULT_LOOK },
+          );
+        }
+      });
+
+  it("#3533: with the switch unset, Clawtrate's colours-only copy stays plain once Extended is on", () => {
+    const here = device();
+    const { store, dataset } = here.window();
+    const copy = store.duplicateTheme("clawtrate");
+    if (!copy || "refused" in copy) throw new Error("not copied");
+    store.chooseExtended(true);
+    expect(store.shownTheme().id).toBe(copy.id);
+    expect({ marks: marks(dataset), looks: looks(dataset) }).toEqual({
+      marks: none,
+      looks: plainLooks,
+    });
+    store.chooseTheme("clawtrate");
+    expect(marks(dataset)).toEqual(moving(glints));
   });
 
   it("#3533: a Duplicate's theme file carries its subject, look and snow", () => {
