@@ -188,6 +188,8 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. A standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices.
 
+The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Neither the engine nor the app starts it. Its tests use a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
+
 The following behavior applies to tests with a Mac host attached.
 
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
@@ -309,6 +311,7 @@ node packages/engine/src/bin.ts service status [--home <folder>]
   ```text
   <root>/<version>/bin/clawtrate-engine   a launcher that runs ../lib/node ../lib/engine.mjs
   <root>/<version>/lib/node               the Node program
+  <root>/<version>/lib/ClawtrateLink      the inactive connector in Mac-built Mac packages
   <root>/<version>/lib/engine.mjs         the built file
   <root>/current                          a link to the version in use
   ```
