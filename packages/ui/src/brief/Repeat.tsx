@@ -402,7 +402,9 @@ async function createBrief(
   if (unknown && after) {
     const created = await receipt(commandId);
     const made = after.find((each) => each.id === created);
-    if (made) return settle(made, true);
+    // A receipt for the replay proves the same create as its direct answer.
+    // A fresh create, including a replacement after deletion, still only reads back.
+    if (made) return settle(made, commandId !== retry);
   }
   // A bot-started chat has no taskId in the request. Its brief can still
   // identify the routine to show, but never proves who created it.

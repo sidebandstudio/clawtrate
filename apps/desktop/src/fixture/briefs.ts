@@ -424,6 +424,7 @@ export function briefCommands(turnOn: string | null = null) {
   let made = 0;
   let attempts = 0;
   const omit = turnOn === "omitted" || turnOn === "omitted-edit" || turnOn === "omitted-pause";
+  const lostReplay = turnOn === "lost-replay";
   const removed = turnOn === "removed" || turnOn === "removed-twice";
   const receipts = new Map<string, string>();
   const landing = new Map<string, () => void>();
@@ -460,6 +461,9 @@ export function briefCommands(turnOn: string | null = null) {
       publish();
       return Promise.resolve();
     }
+    // Neither the first answer nor its receipt reaches the card until after the replay.
+    if (command.type === "readRoutineCreate" && lostReplay && attempts === 1)
+      return Promise.resolve(null);
     if (command.type === "readRoutineCreate")
       return Promise.resolve(
         get().connection.routineGuards && !routineBlocked(get().connection, command)
@@ -493,6 +497,8 @@ export function briefCommands(turnOn: string | null = null) {
       if (commandId) landing.get(commandId)?.();
       const id = commandId && receipts.get(commandId);
       if (id) {
+        if (lostReplay && attempts === 2)
+          return later({ status: "unknown", error: "The engine didn't answer in time." });
         const routine = [...get().routines.routines, ...unlisted].find((each) => each.id === id);
         if (!routine) return later({ status: "deleted" });
         return later(
@@ -600,6 +606,7 @@ export function briefCommands(turnOn: string | null = null) {
       if (turnOn === "removed-twice" && attempts > 1) return later({ status: "deleted" });
       if (
         turnOn === "unknown" ||
+        lostReplay ||
         turnOn === "unlisted" ||
         omit ||
         (removed && attempts === 1) ||
@@ -611,7 +618,7 @@ export function briefCommands(turnOn: string | null = null) {
         // available when the same create reads back its own result.
         const land = once(() => {
           if (removed) return;
-          if (turnOn === "unknown") put([...get().routines.routines, routine]);
+          if (turnOn === "unknown" || lostReplay) put([...get().routines.routines, routine]);
           else if (turnOn === "omitted-pause")
             unlisted.push({ ...routine, enabled: false, change: "later", nextRunAt: null });
           else unlisted.push(turnOn === "unlisted" || turnOn === "omitted" ? routine : edited());

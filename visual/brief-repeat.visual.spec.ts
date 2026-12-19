@@ -856,6 +856,39 @@ test.describe("Repeat this brief", () => {
       });
     });
 
+    test("#3604: a receipt after a lost replay saves the new phone choice once for another bot", async ({
+      page,
+    }) => {
+      await otherBot(page, "lost-replay");
+      await run(page, 1_000);
+      await card(page).getByRole("button", { name: "Phone notification" }).click();
+      await turnOn(page);
+      const sent = await sentOf(page);
+      expect(sent.map((each) => each.type)).toEqual([
+        "createBriefRoutine",
+        "createBriefRoutine",
+        "updateBriefRoutine",
+      ]);
+      const [first, retry] = await creates(page);
+      expect(first!.commandId).toBeTruthy();
+      expect(retry!.commandId).toBe(first!.commandId);
+      expect(sent[2]).toMatchObject({
+        id: "routine-brief-1",
+        ifChange: "routine-brief-1",
+        edit: { deliver: { chat: true, phone: false } },
+      });
+      expect(await briefList(page)).toMatchObject([{ botId: "otto", deliver: { phone: false } }]);
+      await expect(notice(page)).toContainText("in Otto's chat.");
+      await undo(page);
+      expect((await sentOf(page)).at(-1)).toMatchObject({
+        type: "updateBriefRoutine",
+        id: "routine-brief-1",
+        ifChange: "edit-2",
+        edit: { deliver: { chat: true, phone: true } },
+      });
+      expect(await briefList(page)).toMatchObject([{ botId: "otto", deliver: { phone: true } }]);
+    });
+
     test("#3604: another bot keeps its request id across a reattachment to the same engine", async ({
       page,
     }) => {
