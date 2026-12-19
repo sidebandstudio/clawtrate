@@ -1,19 +1,21 @@
 // A bot's own line in its task on the engine: one it made ("Otto made Pip.", its job in grey, Open
-// and Undo) or its own rename ("Disk Bot renamed itself to Otto.", "Undo: back to Disk Bot"), as
-// the desktop's `MadeLine` and `OwnRenameLine` draw them. The words and when each part shows are
+// and Undo), its own rename ("Disk Bot renamed itself to Otto.", "Undo: back to Disk Bot"), as
+// the desktop's `MadeLine` and `OwnRenameLine` draw them, or a skill it learned ("Learned a skill:
+// tide-table", Undo), drawn as a finished run's row is, as the desktop's `SkillLine`. The words and when each part shows are
 // the shared ones (`engineLineWords`, `line-words.ts`); the look is `EngineLine`'s quiet centred
 // line, its buttons wrapped under it. A line is part of the task's record: no Close.
 
 import { botMainConversationKey, gatewayStamp } from "@clawtrate/core";
 import { useContext, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { engineLineWords } from "../../../../packages/ui/src/engine-lines.ts";
+import { engineLineWords, skillLineWords } from "../../../../packages/ui/src/engine-lines.ts";
 import {
   canChangeBots,
   madeJobWords,
   madeLineShows,
   OPEN,
   renameLineShows,
+  skillLineShows,
   UNDO,
   undoBackWords,
   undoRefusedWords,
@@ -27,7 +29,7 @@ import {
 import type { BotOwnLine } from "../presentation/engine-lines.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { S } from "../theme/index.ts";
+import { S, TOUCH } from "../theme/index.ts";
 import { Button, Txt } from "./ui.tsx";
 
 /** This view's Undo of one line: which line, and what it came to. */
@@ -39,7 +41,12 @@ export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
   const state = useClawtrateState();
   const links = useContext(ThreadLinksContext);
   const [pressed, setPressed] = useState<Pressed | null>(null);
-  const id = line.kind === "bot-made" ? line.makeId : line.renameId;
+  const id =
+    line.kind === "bot-made"
+      ? line.makeId
+      : line.kind === "bot-renamed"
+        ? line.renameId
+        : line.changeId;
   const mine = pressed?.id === id ? pressed : null;
   // The phone has no read-only host of its own: the connection says it all.
   const canChange = canChangeBots(state.connection, false);
@@ -49,7 +56,9 @@ export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
     void send(
       line.kind === "bot-made"
         ? { type: "undoNewBot", run: line.makeId, stamp }
-        : { type: "undoBotName", botId: line.botId, run: line.renameId, from: line.from, stamp },
+        : line.kind === "bot-renamed"
+          ? { type: "undoBotName", botId: line.botId, run: line.renameId, from: line.from, stamp }
+          : { type: "undoLearnedSkill", botId: line.botId, changeId: line.changeId, stamp },
     ).then(
       () => setPressed(null),
       (error: unknown) =>
@@ -100,6 +109,42 @@ export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
           </Buttons>
         )}
       </Frame>
+    );
+  }
+  if (line.kind === "skill-learned") {
+    const shows = skillLineShows(line, mine, canChange);
+    const words = skillLineWords(line, shows.undoing);
+    return (
+      <View
+        testID="skill-line"
+        style={{
+          minHeight: TOUCH.taskRow,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-2"],
+          paddingHorizontal: 14,
+        }}
+      >
+        <Txt
+          testID="bot-line-words"
+          accessibilityRole="text"
+          accessibilityLiveRegion="polite"
+          size={S["text-sm"]}
+          color="text-muted"
+          style={{ flexShrink: 1 }}
+        >
+          {redact(shows.refused === null ? words : `${words} ${undoRefusedWords(shows.refused)}`)}
+        </Txt>
+        {shows.undo && (
+          <Button
+            testID="skill-line-undo"
+            label={UNDO}
+            spoken={redact(`${UNDO}: ${words}`)}
+            small
+            onPress={undo}
+          />
+        )}
+      </View>
     );
   }
   const shows = renameLineShows(line, mine, state.bots, canChange);

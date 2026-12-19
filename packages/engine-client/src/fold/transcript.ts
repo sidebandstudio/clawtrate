@@ -138,6 +138,10 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       const { botId, renameId, from, to, undone } = line;
       return { kind: line.kind, botId, renameId, from, to, undone };
     }
+    case "skill-learned": {
+      const { botId, changeId, name, change, undone } = line;
+      return { kind: line.kind, botId, changeId, name, change, undone };
+    }
     default:
       return null;
   }

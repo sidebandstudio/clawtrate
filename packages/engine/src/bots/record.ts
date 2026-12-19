@@ -1266,6 +1266,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       "messages",
       "calls",
       "brief_handoffs",
+      "skill_changes",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }

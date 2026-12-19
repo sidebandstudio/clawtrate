@@ -53,6 +53,8 @@ export interface SituationFacts extends Told {
   readonly imported?: { readonly taskId: string };
   /** How the bot's program runs it: in `ask`, it is told what it may do without asking. */
   readonly permissions?: PermissionMode;
+  /** False when the bot may not write its `skills/`: it is not told to write skills. */
+  readonly writesSkills?: boolean;
 }
 
 /**
@@ -64,8 +66,15 @@ export const ASKS_FIRST_TEXT =
   "Before you change anything or run a command that changes something, the person is asked " +
   `first. ${OWN_SETTINGS_RULE}`;
 
+/** What a bot is told of saving what it learns as it works. Every turn pays for these words. */
+export const LEARN_TEXT =
+  "Save a correction or preference with remember when you get it, in the narrowest scope that fits.";
+/** And of writing a skill, when it may write its `skills/`. */
+export const SKILL_TEXT =
+  "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
+
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4200;
+export const SITUATION_MAX_BYTES = 4300;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -187,6 +196,8 @@ export function buildSituation(facts: SituationFacts): string {
       "person: it gives the date and time and what has changed. Use it silently.",
   );
   if (facts.permissions === "ask") lines.push(ASKS_FIRST_TEXT);
+  lines.push(LEARN_TEXT);
+  if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
   if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
   return lines.join("\n");

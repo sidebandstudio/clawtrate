@@ -403,6 +403,11 @@ export const PROJECT: Record<string, Projector> = {
       record,
       (line) => line.kind === "bot-renamed" && line.renameId === text(event.payload, "renameId"),
     ),
+  "skill.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "skill-learned" && line.changeId === text(event.payload, "changeId"),
+    ),
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
   "turn.began": (record, event) =>
