@@ -39,6 +39,7 @@ import {
   type Payload,
   type Shell,
 } from "../src/index.ts";
+import { SUBSCRIPTION_PROJECTORS } from "../src/subscriptions/record.ts";
 import { identityOf as folderIdentity } from "../src/subscriptions/home.ts";
 import { BEFORE_MADE_HOME, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -585,16 +586,16 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
   const byHome = agentByHome(scripts);
   const adapter = agent ?? byHome.adapter;
   const { opened, named } = byHome;
+  const agents = new Map([[adapter.kind, adapter]]);
   const resolveBot = createBotResolver({ record, botsRoot: root, rules: "" });
   const runner = createTurnRunner({
     record,
-    agents: new Map([["codex", adapter]]),
+    agents,
     resolveBot,
     live: new Live(),
     clock,
     env: { ENGINE_TEST: "yes" },
   });
-  const agents = new Map([["codex", adapter]]);
   const namer = createNamer({ record, agents, resolveBot, env: { ENGINE_TEST: "yes" } });
   onTestFinished(() => (namer.close(), runner.close()));
   const worker = record.startWorker({
@@ -611,7 +612,7 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
     const made = commit(record, "bot.create", {
       name,
       job: "Helps.",
-      agent: "codex",
+      agent: adapter.kind,
       subscription,
     });
     await worker.drain();
@@ -1086,44 +1087,216 @@ describe("limits", () => {
     record.eventsAfter(0).filter((event) => event.kind === "subscription.limits.seen");
 
   const window = (id: string, usedPercent: number) => ({ id, usedPercent });
-  const storedOf = (record: EngineRecord, id = "codex") => {
-    const found = record.shell().subscriptions.find((each) => each.id === id)?.limits;
-    if (!found) return found;
-    const { seenAt: _seenAt, ...limits } = found;
-    return limits;
-  };
+  const at = Date.parse("2026-12-07T19:00:00.000Z");
+  const storedOf = (record: EngineRecord, time = at, id = "codex") =>
+    record.shell(time).subscriptions.find((each) => each.id === id)?.limits;
+  const report = (record: EngineRecord, time: number, limits: Payload) =>
+    commit(record, "subscription.limits", { subscriptionId: "codex", limits }, time).events;
+  const measured = (id: string, value: number, recordedAt: number) => ({
+    id,
+    usedPercent: value,
+    recordedAt,
+    reading: { value, unit: "percent" },
+  });
 
-  it("merges what each session reports by window, keeping what it did not repeat", async () => {
-    const fiveHour = window("five_hour", 10);
-    const weekly = window("seven_day", 40);
-    // Each session plays these from the first: the second reports only the five-hour window.
+  it("#3609: records each single-window change on its own Claude Code subscription", async () => {
+    const step = (id: string, value: number): ScriptStep => ({
+      type: "limits",
+      limits: { windows: [window(id, value)] },
+    });
+    const scripts = {
+      default: [
+        [step("five_hour", 10), SAY],
+        [step("seven_day", 40), SAY],
+        [step("five_hour", 20.25), SAY],
+      ],
+    };
+    const e = engine(scripts, { ...agentByHome(scripts).adapter, kind: "claude" });
+    const task = await e.bot("Iris");
+    await e.turn(task);
+    e.clock.advance(100);
+    await e.turn(task);
+    const weeklyAt = e.clock.now();
+    e.clock.advance(100);
+    await e.turn(task);
+    expect(storedOf(e.record, e.clock.now(), "claude")).toEqual({
+      windows: [measured("five_hour", 20.25, e.clock.now()), measured("seven_day", 40, weeklyAt)],
+      seenAt: e.clock.now(),
+    });
+    expect(storedOf(e.record)).toBeNull();
+    expect(seen(e.record)).toHaveLength(3);
+  });
+
+  it("#3609: keeps equal-length Codex windows distinct across sessions and partial reports", async () => {
+    const primary = { ...window("primary", 10), windowMinutes: 300 };
+    const secondary = { ...window("secondary", 40), windowMinutes: 300 };
     const e = engine({
-      default: [[{ type: "limits", limits: { windows: [fiveHour, weekly] } }, SAY]],
+      default: [[{ type: "limits", limits: { windows: [primary, secondary], plan: "plus" } }, SAY]],
     });
     const first = await e.bot("Ada");
     const second = await e.bot("Bob");
     await e.turn(first);
-    e.scripts.default = [[{ type: "limits", limits: { windows: [window("five_hour", 20)] } }, SAY]];
+    const firstAt = e.clock.now();
+    e.clock.advance(100);
+    e.scripts.default = [
+      [{ type: "limits", limits: { windows: [{ ...primary, usedPercent: 20 }] } }, SAY],
+    ];
     await e.turn(second);
-    expect(storedOf(e.record)).toEqual({ windows: [window("five_hour", 20), weekly] });
+    expect(storedOf(e.record)).toEqual({
+      windows: [
+        { ...measured("primary", 20, e.clock.now()), windowMinutes: 300 },
+        { ...measured("secondary", 40, firstAt), windowMinutes: 300 },
+      ],
+      plan: "plus",
+      seenAt: e.clock.now(),
+    });
     expect(seen(e.record)).toHaveLength(2);
   });
 
-  it("commits nothing for the same windows in another order, and keeps a plan not repeated", () => {
-    const record = testRecord(recordPath());
-    const report = (limits: AgentLimits) =>
-      commit(record, "subscription.limits", { subscriptionId: "codex", limits }).events.length;
-    const primary = { ...window("primary", 10), windowMinutes: 300 };
-    const secondary = { ...window("secondary", 40), windowMinutes: 10080 };
-    expect(report({ windows: [secondary, primary], plan: "plus" })).toBe(1);
-    expect(report({ windows: [primary, secondary], plan: "plus" })).toBe(0);
-    expect(report({ windows: [secondary, primary] })).toBe(0);
-    // A sparse update: one window, no plan.
-    expect(report({ windows: [{ ...primary, usedPercent: 30 }] })).toBe(1);
-    expect(storedOf(record)).toEqual({
-      windows: [{ ...primary, usedPercent: 30 }, secondary],
-      plan: "plus",
+  it("#3609: repeats, reordering and a plan change leave each unchanged window's time alone", () => {
+    const record = testRecord();
+    const primary = window("primary", 10);
+    const secondary = window("secondary", 40);
+    expect(report(record, at, { windows: [secondary, primary], plan: "plus" })).toHaveLength(1);
+    expect(report(record, at + 1, { windows: [primary, secondary], plan: "plus" })).toEqual([]);
+    expect(report(record, at + 2, { windows: [secondary] })).toEqual([]);
+    report(record, at + 3, { windows: [secondary, window("primary", 30)] });
+    report(record, at + 4, { windows: [], plan: "pro" });
+    expect(storedOf(record, at + 4)).toEqual({
+      windows: [measured("primary", 30, at + 3), measured("secondary", 40, at)],
+      plan: "pro",
+      seenAt: at + 4,
     });
+  });
+
+  it("#3609: a window without a percentage replaces a reading without inventing a value or unit", () => {
+    const record = testRecord();
+    report(record, at, { windows: [window("primary", 99.6)] });
+    const descriptor = { id: "primary", windowMinutes: 300, resetsAt: "2026-12-07T20:00:00Z" };
+    report(record, at + 1, { windows: [descriptor] });
+    expect(storedOf(record, at + 1)?.windows).toEqual([{ ...descriptor, recordedAt: at + 1 }]);
+    expect(record.shell(at + 1).subscriptions[0]?.out).toBeNull();
+  });
+
+  it("#3609: a late period cannot replace a later reset and a passed reset retires the reading", () => {
+    const record = testRecord();
+    const reset = at + 3600000;
+    const current = { ...window("primary", 100), resetsAt: new Date(reset).toISOString() };
+    const earlier = { ...window("primary", 3), resetsAt: new Date(reset - 1000).toISOString() };
+    report(record, at, { windows: [current, window("secondary", 0)] });
+    expect(report(record, at + 1, { windows: [earlier] })).toEqual([]);
+    expect(storedOf(record, reset - 1)?.windows[0]).toEqual({
+      ...measured("primary", 100, at),
+      resetsAt: current.resetsAt,
+    });
+    expect(record.shell(reset - 1).subscriptions[0]?.out).toBeNull();
+    expect(storedOf(record, reset)?.windows).toEqual([measured("secondary", 0, at)]);
+    expect(report(record, reset, { windows: [current] })).toEqual([]);
+    report(record, reset + 1, { windows: [{ ...current, resetsAt: "2026-12-07T22:00:00+01:00" }] });
+    expect(storedOf(record, reset + 1)?.windows[0]).toMatchObject(
+      measured("primary", 100, reset + 1),
+    );
+  });
+
+  it("#3609: invalid numbers and implausible or unzoned dates cannot displace a valid reading", () => {
+    const record = testRecord();
+    const primary = window("primary", 30);
+    report(record, at, { windows: [primary] });
+    for (const bad of [
+      ...[NaN, Infinity, -1, 101, "4"].map((usedPercent) => ({ usedPercent })),
+      ...[-1, 0, 0.5, Infinity, 1e12].map((windowMinutes) => ({ windowMinutes })),
+      ...[0, -1, Infinity].map((denominator) => ({ denominator })),
+      ...[
+        "soon",
+        "2027-02-29T12:00:00Z",
+        "2026-12-07T20:00:00",
+        "2026-12-09T20:00:00+23:00",
+        "2099-12-07T20:00:00Z",
+        "9999-12-07T20:00:00Z",
+        "1970-01-01T00:00:00Z",
+        "2026-12-07T20:00:00Z extra",
+      ].map((resetsAt) => ({ resetsAt })),
+    ]) {
+      expect(report(record, at + 1, { windows: [{ ...primary, ...bad }] })).toEqual([]);
+    }
+    expect(storedOf(record)?.windows).toEqual([measured("primary", 30, at)]);
+  });
+
+  it("#3609: only approved window fields reach the event, stored row and shell", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const secret = "private-sample";
+    const windows = [
+      {
+        ...window("primary", 12.5),
+        token: secret,
+        recordedAt: 42,
+        denominator: 100,
+        reading: { unit: secret, value: 1, extra: secret },
+      },
+      window(secret, 10),
+      window("x".repeat(1024), 20),
+    ];
+    report(record, at, { windows, plan: secret, key: secret });
+    const expected = {
+      windows: [
+        {
+          ...measured("primary", 12.5, at),
+          reading: { unit: "percent", value: 12.5, denominator: 100 },
+        },
+      ],
+    };
+    expect(seen(record)[0]?.payload).toEqual({ subscriptionId: "codex", limits: expected });
+    const db = new DatabaseSync(path);
+    try {
+      const row = db
+        .prepare("SELECT limits_json FROM subscription_state WHERE subscription_id = 'codex'")
+        .get();
+      expect(JSON.parse(String(row?.limits_json))).toEqual(expected);
+    } finally {
+      db.close();
+    }
+    expect(storedOf(record)).toEqual({ ...expected, seenAt: at });
+    expect(JSON.stringify(record.shell(at))).not.toContain(secret);
+  });
+
+  it("#3609: restart and replay leave old windows undated until each is reported again", () => {
+    const path = recordPath();
+    const legacy = { windows: [window("primary", 10), window("secondary", 40)], plan: "plus" };
+    const original = testRecord(path, {
+      deciders: {
+        "legacy.report": () => ({
+          events: [
+            {
+              kind: "subscription.limits.seen",
+              payload: { subscriptionId: "codex", limits: legacy },
+            },
+          ],
+          effects: [],
+        }),
+      },
+    });
+    const [event] = commit(original, "legacy.report", {}, at).events;
+    original.close();
+    const record = testRecord(path, { newId: randomUUID });
+    expect(storedOf(record)).toEqual({ ...legacy, seenAt: at });
+    const replay = new DatabaseSync(path);
+    try {
+      SUBSCRIPTION_PROJECTORS["subscription.limits.seen"]!(replay, event!);
+    } finally {
+      replay.close();
+    }
+    report(record, at + 1, { windows: [], plan: "pro" });
+    expect(storedOf(record, at + 1)).toEqual({ ...legacy, plan: "pro", seenAt: at + 1 });
+    report(record, at + 2, { windows: [window("primary", 10)] });
+    const expected = {
+      windows: [measured("primary", 10, at + 2), window("secondary", 40)],
+      plan: "pro",
+      seenAt: at + 2,
+    };
+    expect(storedOf(record, at + 2)).toEqual(expected);
+    record.close();
+    expect(storedOf(testRecord(path), at + 2)).toEqual(expected);
   });
 
   it("commits limits a deleted task's session reported from another task's", async () => {
@@ -1186,9 +1359,10 @@ describe("limits", () => {
     expect(seen(e.record)).toHaveLength(1);
     await e.turn(taskId);
     expect(seen(e.record)).toHaveLength(2);
-    const shown = e.record.shell().subscriptions;
+    const shown = e.record.shell(e.clock.now()).subscriptions;
     expect(shown.find((each) => each.id === "codex")?.limits).toEqual({
-      ...limits(25, "plus"),
+      plan: "plus",
+      windows: [{ ...limits(25).windows[0], ...measured("primary", 25, e.clock.now()) }],
       seenAt: e.clock.now(),
     });
     expect(shown.find((each) => each.id === work.id)?.limits).toBeNull();
@@ -1200,10 +1374,10 @@ describe("limits", () => {
     expect(again.events).toEqual([]);
   });
 
-  it("lands each on its own subscription when two of one agent run at once", async () => {
+  it("#3609: concurrent subscriptions on the same plan keep their own readings", async () => {
     const asking: ScriptStep = { type: "ask", id: "q", kind: "question", prompt: "Go on?" };
-    const one = { type: "limits", limits: limits(10) } as const;
-    const two = { type: "limits", limits: limits(90) } as const;
+    const one = { type: "limits", limits: limits(10, "plus") } as const;
+    const two = { type: "limits", limits: limits(90, "plus") } as const;
     const homes = { a: folder("codex-a-"), b: folder("codex-b-") };
     const e = engine({ [homes.a]: [[one, asking]], [homes.b]: [[two, asking]] });
     const a = madeId(
@@ -1224,10 +1398,10 @@ describe("limits", () => {
     e.send(onB);
     void e.worker.drain();
     await bothAsked;
-    const limitsOf = (id: string) =>
-      e.record.shell().subscriptions.find((each) => each.id === id)?.limits?.windows[0]
-        ?.usedPercent;
-    expect([limitsOf(a), limitsOf(b), limitsOf("codex")]).toEqual([10, 90, undefined]);
+    const limitsOf = (id: string) => storedOf(e.record, e.clock.now(), id)?.windows[0];
+    expect(limitsOf(a)).toMatchObject(measured("primary", 10, e.clock.now()));
+    expect(limitsOf(b)).toMatchObject(measured("primary", 90, e.clock.now()));
+    expect(limitsOf("codex")).toBeUndefined();
   });
 
   it("takes a reset time only with its zone, rather than guess the computer's", async () => {

@@ -404,6 +404,45 @@ async function holding(older: App): Promise<Held> {
   }
 }
 
+describe.each(PINNED)("$tag, reading subscription limits", ({ tag, commit }) => {
+  it("#3609: reads both percentages and their resets after a partial update", async () => {
+    const dir = release(tag, commit);
+    const e = engine();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    const clock = manualClock();
+    clock.advance(Date.parse("2026-12-07T19:00:00Z"));
+    const primary = {
+      id: "primary",
+      usedPercent: 10,
+      windowMinutes: 300,
+      resetsAt: "2026-12-07T20:00:00Z",
+    };
+    const secondary = {
+      id: "secondary",
+      usedPercent: 40,
+      windowMinutes: 10080,
+      resetsAt: "2026-12-12T20:00:00Z",
+    };
+    const report = (windows: (typeof primary)[]) =>
+      e.ok("subscription.limits", { subscriptionId: "codex", limits: { windows } }, clock.now());
+    report([primary, secondary]);
+    clock.advance(100);
+    report([{ ...primary, usedPercent: 12.5 }]);
+    const { port } = await serve(e.record(), { clock });
+    const older = await app(dir, port, taskId);
+    expect((await holding(older)).thrown).toEqual([]);
+    expect((await older.ask("limits")).providers).toContainEqual(
+      expect.objectContaining({
+        account: "codex:codex",
+        windows: [
+          { label: "5-hour", usedPercent: 12.5, resetAt: Date.parse(primary.resetsAt) },
+          { label: "Weekly", usedPercent: 40, resetAt: Date.parse(secondary.resetsAt) },
+        ],
+      }),
+    );
+  });
+});
+
 /** The conversation's details once `ready` holds of them, or something thrown. */
 async function details(older: App, ready: (got: Details) => boolean): Promise<Details> {
   for (let tries = 0; ; tries++) {

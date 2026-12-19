@@ -9,6 +9,7 @@
 //   stop <run>   the app's Stop of a run
 //   again <id>   the app's Try again of a message; refused by the app itself before anything is
 //                sent, it says so by the release's own refusal (`NOT_TO_RETRY`), not by its words
+//   limits       the usage windows the app kept from the shell
 //   sent         frames the app sent and the codes the engine sent back on refused questions
 //   state        what the app holds of the bots: their ids, the accounts, each bot's tasks, the
 //                agents' rows, and any error its code threw
@@ -133,6 +134,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       await session.apply({ type: "stopAskingAgent" });
       out({ done: true });
     } else if (what === "look") out({ look: look() });
+    else if (what === "limits") out({ providers: client.state.usage?.limits.providers });
     else if (what === "sent") out({ sent, refusalKinds, reads, asks });
     else if (what === "state") {
       const { state } = client;

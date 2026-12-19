@@ -4,7 +4,7 @@
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
 import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
-import { cleanText } from "@clawtrate/agents";
+import { CLAUDE_PLANS, CODEX_PLANS, cleanText } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { shownList } from "../agents/models.ts";
@@ -227,8 +227,7 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
   const startsHere = new Set(AGENTS.map((agent) => newBotSubscription(db, agent) ?? agent));
   return listSubscriptions(db).map(({ id, agent, name, home, homeChanged, isDefault }) => {
     const state = states.get(id);
-    const seen =
-      state?.limits_json == null ? null : (JSON.parse(String(state.limits_json)) as Payload);
+    const seen = state?.limits_json == null ? null : storedLimits(String(state.limits_json));
     const until = state?.out_until == null ? null : Number(state.out_until);
     const out = state?.out_at != null && (until === null || until > at) ? { until } : null;
     return {
@@ -242,7 +241,13 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       limits:
         seen === null
           ? null
-          : ({ ...seen, seenAt: Number(state!.limits_seen_at) } as SubscriptionLimits),
+          : {
+              ...seen,
+              windows: seen.windows.filter(
+                (window) => window.resetsAt === undefined || Date.parse(window.resetsAt) > at,
+              ),
+              seenAt: Number(state!.limits_seen_at),
+            },
       out,
       ...(isDefault
         ? shownList(null, null)
@@ -386,28 +391,143 @@ type StoredLimits = Omit<SubscriptionLimits, "seenAt">;
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-/** A window as reported, with only the fields a window has, in one order; undefined if it is none. */
-function windowOf(value: unknown): LimitWindow | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const { id, usedPercent, resetsAt, windowMinutes } = value as Payload;
-  if (typeof id !== "string" || id === "") return undefined;
-  return {
-    id,
-    ...(finite(usedPercent) ? { usedPercent } : {}),
-    ...(typeof resetsAt === "string" ? { resetsAt } : {}),
-    ...(finite(windowMinutes) ? { windowMinutes } : {}),
-  };
+// The two programs' window names. Never keep arbitrary program text as an id or plan.
+const WINDOW_IDS = new Set([
+  "primary",
+  "secondary",
+  "five_hour",
+  "seven_day",
+  "seven_day_opus",
+  "seven_day_sonnet",
+  "seven_day_overage_included",
+  "overage",
+]);
+const MAX_WINDOW_MINUTES = 366 * 1440;
+
+const planOf = (value: unknown): string | undefined =>
+  typeof value === "string" &&
+  (CODEX_PLANS.includes(value) || CLAUDE_PLANS.includes(value) || value === "unknown")
+    ? value
+    : undefined;
+
+/** A zoned instant in this century. Date.parse alone rolls an impossible day into the next month. */
+function isReset(value: unknown, recordedAt: number | undefined): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^20\d{2}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:(?:0\d|1[0-3]):?[0-5]\d|14:?00))$/.test(
+      value,
+    )
+  )
+    return false;
+  const reset = Date.parse(value);
+  if (!Number.isFinite(reset)) return false;
+  // A distant reset would block all later reports. Compare only with a clock in the same century.
+  if (
+    recordedAt !== undefined &&
+    recordedAt >= Date.UTC(2000, 0, 1) &&
+    reset - recordedAt > MAX_WINDOW_MINUTES * 60_000
+  )
+    return false;
+  const day = value.slice(0, 10);
+  return new Date(day).toISOString().startsWith(day);
 }
 
 /**
- * The stored limits with a report folded in: a window reported replaces the stored one of its id,
- * one not reported stays, and the plan stays unless reported. Windows are kept in order of id.
+ * Read only the fields a window can carry. A new report takes its time from the command and its
+ * unit from the percentage field. A saved window has only the time the engine actually kept.
  */
-function mergeLimits(stored: StoredLimits | null, reported: Payload): StoredLimits {
+function windowOf(value: unknown, at?: number): LimitWindow | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const given = value as Payload;
+  const { id, usedPercent, resetsAt, windowMinutes } = given;
+  if (typeof id !== "string" || !WINDOW_IDS.has(id)) return undefined;
+  if (usedPercent !== undefined && (!finite(usedPercent) || usedPercent < 0 || usedPercent > 100))
+    return undefined;
+  if (
+    windowMinutes !== undefined &&
+    (!finite(windowMinutes) ||
+      !Number.isInteger(windowMinutes) ||
+      windowMinutes <= 0 ||
+      windowMinutes > MAX_WINDOW_MINUTES)
+  )
+    return undefined;
+  const recordedAt = at ?? given.recordedAt;
+  if (
+    resetsAt !== undefined &&
+    (!isReset(resetsAt, finite(recordedAt) ? recordedAt : undefined) ||
+      (at !== undefined && Date.parse(resetsAt) <= at))
+  )
+    return undefined;
+
+  const denominator =
+    at === undefined ? (given.reading as Payload | undefined)?.denominator : given.denominator;
+  if (denominator !== undefined && (!finite(denominator) || denominator <= 0)) return undefined;
+  const window: LimitWindow = { id };
+  if (usedPercent !== undefined) window.usedPercent = usedPercent;
+  if (resetsAt !== undefined) window.resetsAt = resetsAt;
+  if (windowMinutes !== undefined) window.windowMinutes = windowMinutes;
+  if (finite(recordedAt) && Number.isSafeInteger(recordedAt) && recordedAt >= 0) {
+    window.recordedAt = recordedAt;
+    if (usedPercent !== undefined) {
+      window.reading = { value: usedPercent, unit: "percent" };
+      if (denominator !== undefined) window.reading.denominator = denominator;
+    }
+  }
+  return window;
+}
+
+/** Older rows can carry a subscription time but no individual times. Never backfill them. */
+function storedLimits(json: string): StoredLimits {
+  const saved = JSON.parse(json) as Payload;
+  const windows: LimitWindow[] = [];
+  if (Array.isArray(saved.windows)) {
+    for (const value of saved.windows) {
+      const window = windowOf(value);
+      if (window !== undefined) windows.push(window);
+    }
+  }
+  const plan = planOf(saved.plan);
+  return { windows, ...(plan === undefined ? {} : { plan }) };
+}
+
+function mergeLimits(
+  stored: StoredLimits | null,
+  reported: Payload,
+  at: number,
+): StoredLimits | null {
   const windows = new Map((stored?.windows ?? []).map((each) => [each.id, each]));
   const listed = Array.isArray(reported.windows) ? reported.windows : [];
-  for (const each of listed.map(windowOf)) if (each !== undefined) windows.set(each.id, each);
-  const plan = typeof reported.plan === "string" ? reported.plan : stored?.plan;
+  for (const value of listed) {
+    const next = windowOf(value, at);
+    if (next === undefined) continue;
+    const prior = windows.get(next.id);
+    if (prior !== undefined) {
+      if (
+        prior.resetsAt !== undefined &&
+        next.resetsAt !== undefined &&
+        Date.parse(next.resetsAt) < Date.parse(prior.resetsAt)
+      )
+        continue;
+      // A repeat, even in a changed report, is not a new observation.
+      if (
+        prior.recordedAt !== undefined &&
+        prior.usedPercent === next.usedPercent &&
+        prior.windowMinutes === next.windowMinutes &&
+        prior.resetsAt === next.resetsAt &&
+        prior.reading?.denominator === next.reading?.denominator
+      )
+        continue;
+    }
+    windows.set(next.id, next);
+  }
+  const plan = planOf(reported.plan) ?? stored?.plan;
+  // An explicit empty list is still a report. Invalid input alone is not.
+  if (
+    windows.size === 0 &&
+    plan === undefined &&
+    (listed.length > 0 || reported.plan !== undefined || !Array.isArray(reported.windows))
+  )
+    return null;
   const sorted = [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { windows: sorted, ...(plan === undefined ? {} : { plan }) };
 }
@@ -642,9 +762,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       }
       if (typeof reported !== "object" || reported === null) return NOTHING;
       const stored = state.subscriptionState(subscriptionId)?.limits ?? null;
-      const before = stored === null ? null : (JSON.parse(stored) as StoredLimits);
-      const limits = mergeLimits(before, reported as Payload);
-      if (stored === JSON.stringify(limits)) return NOTHING;
+      const before = stored === null ? null : storedLimits(stored);
+      const limits = mergeLimits(before, reported as Payload, command.at);
+      if (limits === null || stored === JSON.stringify(limits)) return NOTHING;
       const payload = { subscriptionId, limits };
       return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
     },
