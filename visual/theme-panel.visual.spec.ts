@@ -399,6 +399,86 @@ test.describe("theme panel behaviour", () => {
     await expect(panel(page).getByRole("textbox", { name: "Theme name" })).toHaveValue("Harbour");
   });
 
+  test("#3568: Customize a copy of Ocean with a new accent keeps its picture: the chat snows in dark over the copy's colors and is still in light", async ({
+    page,
+  }) => {
+    await enableExtended(page);
+    // Ocean in use on the first load only; the copy stays in use after a reload.
+    await page.addInitScript(() => {
+      if (localStorage.getItem("clawtrate.themes") === null)
+        localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: "ocean", light: "ocean" }));
+    });
+    // The clock paused before the page loads, and stepped a frame at a time to draw.
+    await page.clock.install({ time: NOW });
+    await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+    const canvas = page.locator(".conversation .chat-landscape > canvas");
+    const drawn = async () => {
+      for (let step = 0; step < 60 && (await canvas.count()) === 0; step++)
+        await page.clock.runFor(16);
+      await expect(canvas).toBeAttached();
+    };
+    /** The chat's picture, as a digest of every pixel. */
+    const picture = () =>
+      canvas.evaluate(async (element: HTMLCanvasElement) => {
+        const context = element.getContext("2d")!;
+        const { data } = context.getImageData(0, 0, element.width, element.height);
+        const digest = await crypto.subtle.digest("SHA-256", data);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      });
+    const html = page.locator("html");
+    const visit = async (theme: "dark" | "light") => {
+      await page.goto(`/?${SCENE}&theme=${theme}`);
+      await page.locator(".app").waitFor();
+      await drawn();
+    };
+    await visit("dark");
+    await expect(html).toHaveAttribute("data-scene-effect", "snow");
+    const original = await picture();
+    const settings = await appearance(page);
+    await settings.getByRole("button", { name: "Options for Ocean", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Customize a copy" }).click();
+    await expect(panel(page).getByRole("textbox", { name: "Theme name" })).toHaveValue(
+      "Ocean copy",
+    );
+    await panel(page).getByLabel("Accent color").fill("#d94f8a");
+    // Editing, as before: the new colors over Ocean's own picture, its snow stopped.
+    await settings.locator("#b-section-title").click();
+    await escapeSettings(page);
+    await expect(panel(page)).toBeVisible();
+    await expect(html).toHaveAttribute("data-palette", "preview");
+    await drawn();
+    expect(await picture()).toBe(original);
+    await expect(html).not.toHaveAttribute("data-scene-alive", /.*/);
+    await panel(page).getByRole("button", { name: "Save theme" }).click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect(
+      page.getByTestId("rail-notice").filter({ hasText: "Saved Ocean copy" }),
+    ).toBeVisible();
+    const [record] = JSON.parse(
+      (await page.evaluate(() => localStorage.getItem("clawtrate.saved-themes")))!,
+    ) as Record<string, unknown>[];
+    expect(record).toMatchObject({
+      name: "Ocean copy",
+      scene: "alpine",
+      look: { font: "rounded" },
+      alive: { dark: { effect: "snow", aura: "none" } },
+      dark: { accent: "#d94f8a" },
+    });
+    await expect(html).toHaveAttribute("data-palette", record!.id as string);
+    await drawn();
+    // The same subject in the copy's own colors, snowing.
+    const copied = await picture();
+    expect(copied).not.toBe(original);
+    await expect(html).toHaveAttribute("data-scene-alive", "");
+    await expect(html).toHaveAttribute("data-scene-effect", "snow");
+    await expect(html).toHaveAttribute("data-look-font", "rounded");
+    await visit("light");
+    await expect(html).toHaveAttribute("data-palette", record!.id as string);
+    await expect(canvas).toBeVisible();
+    await expect(html).not.toHaveAttribute("data-scene-alive", /.*/);
+    await expect(html).toHaveAttribute("data-look-font", "rounded");
+  });
+
   test("#3384: the editor shortcut leaves an import alone and a theme pick preserves its JSON", async ({
     page,
   }) => {
