@@ -76,19 +76,20 @@ function briefItem(id: string, at: number, brief: RoutineBrief, words: string): 
 
 /** The brief routine, on: weekdays at 7:30 in New York, to its bot's chat and the phone. */
 export function fixtureBriefRoutine(now: number): Routine {
+  const schedule: Routine["schedule"] = {
+    kind: "cron",
+    expr: "30 7 * * 1-5",
+    tz: NY,
+    everyMs: null,
+    at: null,
+    name: null,
+  };
   return {
     id: BRIEF_ROUTINE,
     botId: BRIEF_BOT,
     name: "Morning brief",
     enabled: true,
-    schedule: {
-      kind: "cron",
-      expr: "30 7 * * 1-5",
-      tz: NY,
-      everyMs: null,
-      at: null,
-      name: null,
-    },
+    schedule,
     payload: "agentTurn",
     text: "Write my morning brief.",
     textCut: false,
@@ -97,7 +98,7 @@ export function fixtureBriefRoutine(now: number): Routine {
     sharedSessionKey: BRIEF_TASK,
     delivery: "none",
     deliveryChannel: null,
-    nextRunAt: now + 20 * HOUR,
+    nextRunAt: nextBriefAt(schedule, now),
     lastRunAt: now - 4 * HOUR,
     lastStatus: "ok",
     lastError: null,

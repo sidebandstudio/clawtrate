@@ -81,6 +81,18 @@ async function change(page: Page, kind: string, arg: unknown = null) {
                 },
               ];
             });
+          case "spring":
+            return put(
+              routines.map((each) =>
+                each.purpose === "brief"
+                  ? {
+                      ...each,
+                      schedule: { ...each.schedule, expr: "30 2 * * *" },
+                      nextRunAt: Date.parse("2027-03-14T03:30:00-04:00"),
+                    }
+                  : each,
+              ),
+            );
           case "moved":
           case "no-change":
             return put(
@@ -154,6 +166,8 @@ async function change(page: Page, kind: string, arg: unknown = null) {
                 gatewayId: typeof arg === "string" ? arg : "another",
               },
             };
+          case "flag-on":
+            return { ...state, connection: { ...state.connection, briefRoutines: true } };
           case "flag-off":
             // An engine from before: its brief routines can't name their chat.
             return { ...state, connection: { ...state.connection, briefRoutines: false } };
@@ -525,6 +539,7 @@ test.describe("Repeat this brief", () => {
             {
               ...state.routines.routines[0]!,
               id: "routine-brief-paused",
+              change: "routine-brief-paused",
               name: "Marlow's brief",
               purpose: "brief",
               enabled: false,
@@ -948,6 +963,194 @@ test.describe("Repeat this brief", () => {
       await run(page, 300);
     };
 
+    for (const missing of ["no-guards", "no-change", "flag-off"]) {
+      test(`#3604: losing protection closes Edit and leaves only the schedule (${missing})`, async ({
+        page,
+      }) => {
+        await open(page, "dark", SIZES[0]);
+        await edit(page);
+        await change(page, missing);
+        await expect(card(page)).toHaveCount(0);
+        await expect(page.getByTestId("repeat-on")).toContainText(
+          "Marlow sends this brief weekdays",
+        );
+        await expect(repeat(page).getByRole("button")).toHaveCount(0);
+        if (missing === "flag-off") {
+          await change(page, "flag-on");
+          await expect(
+            page.getByTestId("repeat-on").getByRole("button", { name: "Edit" }),
+          ).toBeVisible();
+          await expect(card(page)).toHaveCount(0);
+        }
+        expect(await writes(page)).toEqual([]);
+      });
+      test(`#3604: the paused line alone remains when resume is unsafe (${missing})`, async ({
+        page,
+      }) => {
+        await open(page, "dark", SIZES[0]);
+        await change(page, "paused");
+        await change(page, missing);
+        await expect(page.getByTestId("repeat-paused")).toHaveText("Marlow's brief is paused.");
+        await expect(repeat(page).getByRole("button")).toHaveCount(0);
+      });
+    }
+
+    test("#3604: Save holds the days, time, zone and phone until the answer", async ({ page }) => {
+      await open(page, "dark", SIZES[0]);
+      await edit(page);
+      const phone = card(page).getByRole("button", { name: "Phone notification" });
+      await phone.click();
+      await card(page).getByRole("button", { name: "Save" }).click();
+      for (const field of [
+        phone,
+        card(page).getByRole("button", { name: "Monday" }),
+        card(page).getByLabel("Time", { exact: true }),
+        card(page).getByLabel("Time zone"),
+      ])
+        await expect(field).toBeDisabled();
+      await run(page, 400);
+      await expect(notice(page)).toContainText("Saved");
+    });
+
+    test("#3604: Edit keeps the recorded next brief across a clock change until the schedule changes", async ({
+      page,
+    }) => {
+      await open(page, "dark", SIZES[0]);
+      await page.clock.setSystemTime(new Date("2027-03-13T16:00:00-05:00"));
+      await change(page, "new-brief");
+      await change(page, "spring");
+      await edit(page);
+      const footer = card(page).getByTestId("repeat-first");
+      await expect(footer).toContainText("Next brief tomorrow at 3:30 AM New York");
+      await card(page).getByRole("button", { name: "Phone notification" }).click();
+      await expect(footer).toContainText("Next brief tomorrow at 3:30 AM New York");
+      const time = card(page).getByLabel("Time", { exact: true });
+      await time.fill("06:00");
+      await expect(footer).toContainText("Next brief tomorrow at 6:00 AM New York");
+      await time.fill("02:30");
+      await expect(footer).toContainText("Next brief tomorrow at 3:30 AM New York");
+    });
+
+    for (const action of ["Turn off", "Turn on"])
+      test(`#3604: ${action} stops if support disappears during the read`, async ({ page }) => {
+        await open(page, "dark", SIZES[0]);
+        if (action === "Turn off") await edit(page);
+        else await change(page, "paused");
+        await repeat(page).getByRole("button", { name: action, exact: true }).click();
+        await change(page, action === "Turn off" ? "no-guards" : "flag-off");
+        await run(page, 700);
+        expect(await writes(page)).toEqual([]);
+        await expect(card(page)).toHaveCount(0);
+        await expect(
+          page.getByTestId(action === "Turn off" ? "repeat-on" : "repeat-paused"),
+        ).toBeVisible();
+      });
+
+    for (const when of ["before sending", "after refusal", "after a lost answer"])
+      test(`#3604: Turn on explains a one-time brief occupying this chat ${when}`, async ({
+        page,
+      }) => {
+        await open(
+          page,
+          "dark",
+          SIZES[0],
+          when === "after a lost answer" ? "&briefon=lost" : "&briefon=refuse",
+        );
+        await change(page, "completed");
+        const [once] = await briefList(page);
+        await change(page, "no-routine");
+        await openCard(page);
+        await card(page).getByRole("button", { name: "Turn on" }).click();
+        if (when !== "before sending") await run(page, 650);
+        await page.evaluate((routine) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            routines: { ...state.routines, routines: [...state.routines.routines, routine] },
+          }));
+        }, once!);
+        await run(page, 1000);
+        await expect(notice(page)).toHaveText(
+          "Couldn't turn it on: That chat already has a brief routine.",
+        );
+        await expect(card(page)).toHaveCount(0);
+        await expect(page.getByTestId("repeat-paused")).toHaveCount(0);
+        expect(await creates(page)).toHaveLength(when === "before sending" ? 0 : 1);
+      });
+
+    for (const mode of ["saved", "refuse", "edited-before-read"])
+      test(`#3604: the newest brief receives Otto's late create result (${mode})`, async ({
+        page,
+      }) => {
+        await open(page, "dark", SIZES[0], `&briefon=${mode}`);
+        await change(page, "no-routine");
+        await openCard(page);
+        await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+        await card(page).getByRole("button", { name: "Turn on" }).click();
+        await run(page, 350);
+        expect(await creates(page)).toHaveLength(1);
+        await change(page, "new-brief");
+        await run(page, 1000);
+        await expect(card(page)).toHaveCount(0);
+        if (mode === "refuse") {
+          await expect(notice(page)).toHaveText("Couldn't turn it on: Otto isn't ready yet.");
+          return;
+        }
+        await expect(notice(page)).toContainText("in Otto's chat.");
+        expect(await briefList(page)).toMatchObject([{ botId: "otto" }]);
+        if (mode === "saved") {
+          await undo(page);
+          expect(await briefList(page)).toHaveLength(0);
+        } else await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+      });
+
+    test("#3604: an answer while no brief is mounted waits for this chat to return", async ({
+      page,
+    }) => {
+      await open(page, "dark", SIZES[0]);
+      await change(page, "no-routine");
+      await openCard(page);
+      await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+      await card(page).getByRole("button", { name: "Turn on" }).click();
+      await run(page, 350);
+      await page.evaluate((chat) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        const prior = clawtrateFixture.getState().transcripts[chat]!;
+        const show = (items: TranscriptItem[]) =>
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            transcripts: { ...state.transcripts, [chat]: { ...prior, items } },
+          }));
+        show([]);
+        setTimeout(() => show(prior.items), 800);
+      }, CHAT);
+      await run(page, 600);
+      await expect(repeat(page)).toHaveCount(0);
+      await run(page, 300);
+      await expect(notice(page)).toContainText("in Otto's chat.");
+      await undo(page);
+      expect(await briefList(page)).toHaveLength(0);
+    });
+
+    test("#3604: overlapping retries replace a deleted Otto brief just once", async ({ page }) => {
+      await otherBot(page, "removed");
+      await run(page, 1000);
+      await card(page).getByRole("button", { name: "Turn on" }).click();
+      await run(page, 100);
+      await change(page, "new-brief");
+      await page.getByRole("button", { name: "Repeat this brief" }).click();
+      await card(page).getByLabel("Bot").selectOption({ label: "Otto" });
+      await card(page).getByRole("button", { name: "Turn on" }).click();
+      await run(page, 1500);
+      const sent = await creates(page);
+      expect(new Set(sent.map((each) => each.commandId)).size).toBe(2);
+      expect(await briefList(page)).toMatchObject([{ botId: "otto" }]);
+      await expect(card(page)).toHaveCount(0);
+      await expect(notice(page)).toContainText("in Otto's chat.");
+      await undo(page);
+      expect(await briefList(page)).toHaveLength(0);
+    });
+
     test("#3604: a newer brief in this chat retries the previous brief's unanswered create", async ({
       page,
     }) => {
@@ -994,7 +1197,7 @@ test.describe("Repeat this brief", () => {
     });
 
     for (const action of ["Turn off", "Turn on"] as const) {
-      for (const reason of ["no change", "failed read", "changed again"])
+      for (const reason of ["failed read", "changed again"])
         test(`#3604: ${action} sends nothing and explains a missing safeguard (${reason})`, async ({
           page,
         }) => {
@@ -1004,7 +1207,6 @@ test.describe("Repeat this brief", () => {
             SIZES[0],
             reason === "failed read" ? "&routinefail=routine-brief" : "",
           );
-          if (reason === "no change") await change(page, "no-change");
           const pause = action === "Turn off";
           if (pause) {
             await edit(page);
@@ -1082,40 +1284,34 @@ test.describe("Repeat this brief", () => {
         expect(await writes(page)).toEqual([]);
       });
 
-    for (const guards of [true, false])
-      test(`#3604: a phone-only Save keeps a later schedule ${guards ? "with" : "without"} guards`, async ({
-        page,
-      }) => {
-        await open(page, "dark", SIZES[0]);
-        if (!guards) await change(page, "no-guards");
-        const [original] = await briefList(page);
-        await edit(page);
-        const save = card(page).getByRole("button", { name: "Save" });
-        await change(page, "reschedule");
-        await expect(save).toBeDisabled();
-        const phone = card(page).getByRole("button", { name: "Phone notification" });
-        await phone.click();
-        await save.click();
-        await run(page, 400);
-        const sent = await sentOf(page);
-        expect(sent).toHaveLength(1);
-        expect(sent[0]).toMatchObject({ type: "updateBriefRoutine", id: original!.id });
-        expect((sent[0] as { edit: object }).edit).toEqual({
-          deliver: { chat: true, phone: false },
-        });
-        if (guards) {
-          expect(original!.change).toBeTruthy();
-          expect(sent[0]).toMatchObject({ ifChange: original!.change });
-          await expect(card(page)).toContainText("Couldn't save: it changed meanwhile.");
-          await expect(phone).toHaveAttribute("aria-pressed", "false");
-        } else {
-          expect(sent[0]).not.toHaveProperty("ifChange");
-          await expect(card(page)).toHaveCount(0);
-        }
-        expect(await briefList(page)).toMatchObject([
-          { schedule: { expr: "0 9 * * 1-5" }, deliver: { phone: guards } },
-        ]);
+    test("#3604: a phone-only Save guards the original schedule against a later edit", async ({
+      page,
+    }) => {
+      await open(page, "dark", SIZES[0]);
+      const [original] = await briefList(page);
+      await edit(page);
+      const save = card(page).getByRole("button", { name: "Save" });
+      await change(page, "reschedule");
+      await expect(save).toBeDisabled();
+      const phone = card(page).getByRole("button", { name: "Phone notification" });
+      await phone.click();
+      await save.click();
+      await run(page, 400);
+      const sent = await sentOf(page);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ type: "updateBriefRoutine", id: original!.id });
+      expect((sent[0] as { edit: object }).edit).toEqual({
+        deliver: { chat: true, phone: false },
       });
+
+      expect(original!.change).toBeTruthy();
+      expect(sent[0]).toMatchObject({ ifChange: original!.change });
+      await expect(card(page)).toContainText("Couldn't save: it changed meanwhile.");
+      await expect(phone).toHaveAttribute("aria-pressed", "false");
+      expect(await briefList(page)).toMatchObject([
+        { schedule: { expr: "0 9 * * 1-5" }, deliver: { phone: true } },
+      ]);
+    });
 
     test("#3604: a schedule changed during Save stays changed and the card keeps the draft", async ({
       page,
@@ -1231,15 +1427,6 @@ test.describe("Repeat this brief", () => {
         await change(page, "edited");
         await expect(notice(page)).toHaveCount(0);
         expect(await writes(page)).toHaveLength(1);
-      });
-
-      test(`#3604: ${action} on an existing brief offers no Undo without routine guards`, async ({
-        page,
-      }) => {
-        await open(page, "dark", SIZES[0]);
-        await change(page, "no-guards");
-        await act(page, action);
-        await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
       });
     }
 

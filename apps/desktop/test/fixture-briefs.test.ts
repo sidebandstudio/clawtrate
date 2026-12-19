@@ -339,6 +339,10 @@ describe("#3604: the fixture's brief routine writes", () => {
     expect(fixture.state.routines.routines[0]).toBe(paused);
   });
 
+  it("#3604: the listed brief records the next weekday morning after Friday's run", () => {
+    expect(state.routines.routines[0]!.nextRunAt).toBe(Date.parse("2026-12-21T07:30:00-05:00"));
+  });
+
   it("#3604: resuming after Friday's brief schedules Monday morning in its zone", async () => {
     vi.useFakeTimers({ now: NOW });
     try {
