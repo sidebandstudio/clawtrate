@@ -976,6 +976,11 @@ export interface WorkItem {
    * Never one of the call's arguments. None on a failed call, or a tool without such a record.
    */
   engineTitle?: string;
+  /**
+   * With `engineTool`: the call found what it was to make already there and made nothing, as
+   * `remember` does for an item the file already holds. Nothing of it is the call's to undo.
+   */
+  existed?: true;
 }
 
 /**
