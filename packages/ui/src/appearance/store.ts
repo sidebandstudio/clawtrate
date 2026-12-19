@@ -503,7 +503,11 @@ export function createAppearanceStore(host: AppearanceHost) {
     return tokensFor(at, side)["--bg"] ?? DEFAULT_BACKGROUND[side];
   }
 
-  function paintLook(root: NonNullable<ReturnType<AppearanceHost["root"]>>, theme: Theme) {
+  function paintLook(
+    root: NonNullable<ReturnType<AppearanceHost["root"]>>,
+    theme: Theme,
+    side: Mode,
+  ) {
     const draft = lookDraft?.revision === themeRevision ? lookDraft : null;
     const shown = read().extended && (draft || theme.wallpaper || hasScene(theme));
     const look = shown ? (draft?.look ?? theme.look ?? DEFAULT_LOOK) : null;
@@ -512,7 +516,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (!look) delete root.dataset[key];
       else if (root.dataset[key] !== look[field]) root.dataset[key] = look[field];
     }
-    styleLayout(root, shown ? ((draft ? draft.layout : theme.layout) ?? null) : null);
+    // A gallery theme's own light or weather, for the side shown, moves while it has no layout.
+    styleLayout(
+      root,
+      shown ? ((draft ? draft.layout : theme.layout) ?? null) : null,
+      shown ? (theme.alive?.[side] ?? null) : null,
+    );
   }
 
   /**
@@ -558,7 +567,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     root.dataset.theme = preview ? side : at.mode;
     root.dataset.palette = preview ? "preview" : theme.id;
     root.dataset.sidebarPictures = at.sidebarPictures;
-    paintLook(root, theme);
+    paintLook(root, theme, side);
     if (at.bubbles === "neutral") root.dataset.bubbles = "neutral";
     else delete root.dataset.bubbles;
     // A preview is not what the window opens on.
@@ -1214,7 +1223,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     previewLook(look: Look | null, revision = themeRevision, layout?: Layout) {
       lookDraft = look ? { look, layout, revision } : null;
       const root = host.root();
-      if (root) paintLook(root, themeOf(read(), shownMode()));
+      if (root) paintLook(root, themeOf(read(), shownMode()), shownMode());
     },
     adjustTheme(
       look: Look,
@@ -1280,6 +1289,47 @@ export function createAppearanceStore(host: AppearanceHost) {
         undefined,
         undo.unreadable,
       );
+    },
+    /**
+     * Undo for an install, only while nothing has followed it: `live` turns false for good once any
+     * theme or mode is picked or any saved theme changes (each moves `themeRevision`), or once
+     * anything else is written to the appearance on this device, in this window or another (each
+     * write makes a new stamp). Another window that switches away and back leaves the same choice
+     * but not the same stamp. So Undo never takes back later work. `undo` checks again, after
+     * taking in another window's saves, just before it applies, and does nothing once it isn't live.
+     */
+    installUndo(installed: KeptTheme): { live: () => boolean; undo: () => boolean } {
+      // Use the stamp this window wrote. Storage may already hold a later edit by the time the
+      // notice opens. Its render must never follow a write, repaint or notify other subscribers.
+      const stamp = applied;
+      const at = themeRevision;
+      const live = () => {
+        if (themeRevision !== at || applied !== stamp || !read().saved.includes(installed.theme))
+          return false;
+        const latest = host.read(STAMP_KEY);
+        return stamp ? sameStamp(stamp, readStamp(latest)) : latest === null;
+      };
+      return { live, undo: () => this.uninstallTheme(installed, live) };
+    },
+    /**
+     * Undo for an install: the theme it saved taken away, and what was in use before back (a theme
+     * removed since then gives way to the default). False when it lasts for this session.
+     */
+    uninstallTheme(installed: KeptTheme, live?: () => boolean): boolean {
+      follow(STAMP_KEY);
+      if (live && !live()) return false;
+      const at = read();
+      if (!at.saved.some((theme) => theme.id === installed.theme.id)) return true;
+      const saved = at.saved.filter((theme) => theme.id !== installed.theme.id);
+      const back = (id: string) =>
+        saved.some((theme) => theme.id === id) || builtIn(id) ? id : DEFAULT_THEME_ID;
+      return change({
+        ...at,
+        saved,
+        mode: installed.before.mode,
+        light: back(installed.before.light),
+        dark: back(installed.before.dark),
+      });
     },
     /**
      * Paint `theme` over the one in use, in `side`, keeping nothing; null puts the one in use back.

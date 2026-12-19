@@ -159,9 +159,14 @@ import {
   type CheckInRead,
 } from "./check-ins.ts";
 import {
+  BRIEF_READS,
   MAX_DRAFT_KEY_CHARS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
+  type BriefDelivery,
+  type BriefRead,
+  type BriefRoutineEdit,
+  type NewBriefRoutine,
   type CalendarRuns,
   type RoutineRuns,
   type RoutineHistory,
@@ -652,6 +657,16 @@ export type BridgeCommand =
   // Changing routines (automation.md sections 9 and 10). The engine refuses each below admin.
   // `stamp` is where a draft was opened: a write waits for it to match.
   | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
+   * `checkin.create` with its `purpose`, `reads` and `deliver`. Answered as a routine's write.
+   */
+  | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps briefs: change a brief routine's name, message, schedule, reads or
+   * delivery, the engine's `checkin.update` with only the fields `edit` gives.
+   */
+  | { type: "updateBriefRoutine"; id: string; edit: BriefRoutineEdit; stamp: GatewayStamp }
   /**
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
@@ -1483,6 +1498,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
+  createBriefRoutine: RoutineWrite;
+  updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: Routine | null;
@@ -2691,6 +2708,26 @@ function readValueOf(value: unknown): ReadValue {
   return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
 }
 
+/** A brief's reads as a command gives them: each kind once, at least one, and nothing else. */
+function briefReads(value: unknown): BriefRead[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > BRIEF_READS.length)
+    throw new Error("invalid brief reads");
+  const kinds = value.map((each) => {
+    const read = record(each, "brief read");
+    if (Object.keys(read).length !== 1) throw new Error("invalid brief read");
+    return oneOf(read.kind, BRIEF_READS, "brief read");
+  });
+  if (new Set(kinds).size !== kinds.length) throw new Error("invalid brief reads");
+  return kinds.map((kind) => ({ kind }));
+}
+
+/** Where a brief goes as a command gives it: its bot's chat always, the phone or not. */
+function briefDelivery(value: unknown): BriefDelivery {
+  const { chat, phone, ...rest } = record(value, "brief delivery");
+  if (chat !== true || Object.keys(rest).length > 0) throw new Error("invalid brief delivery");
+  return { chat: true, phone: flag(phone) };
+}
+
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
     name: shortText(value.name, 256, "name"),
@@ -2845,6 +2882,41 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "createRoutine",
         input: { ...routineFields(input), botId: botId(input.botId) },
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "createBriefRoutine": {
+      const input = record(command.input, "brief routine");
+      const { delivery: _, ...fields } = routineFields({ ...input, delivery: "none" });
+      return {
+        type: "createBriefRoutine",
+        input: {
+          ...fields,
+          botId: botId(input.botId),
+          reads: briefReads(input.reads),
+          deliver: briefDelivery(input.deliver),
+        },
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "updateBriefRoutine": {
+      const edit = record(command.edit, "brief routine edit");
+      const known = ["name", "text", "schedule", "reads", "deliver"];
+      if (Object.keys(edit).some((each) => !known.includes(each)))
+        throw new Error("invalid brief routine edit");
+      const { name, text, schedule, reads, deliver } = edit;
+      return {
+        type: "updateBriefRoutine",
+        id: id(command.id, "routine id"),
+        edit: {
+          ...(name === undefined ? {} : { name: shortText(name, 256, "name") }),
+          ...(text === undefined
+            ? {}
+            : { text: shortText(text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction") }),
+          ...(schedule === undefined ? {} : { schedule: routineSchedule(schedule) }),
+          ...(reads === undefined ? {} : { reads: briefReads(reads) }),
+          ...(deliver === undefined ? {} : { deliver: briefDelivery(deliver) }),
+        },
         stamp: gatewayStampOf(command.stamp),
       };
     }
@@ -4819,6 +4891,10 @@ class ViewerSession implements BridgeSession {
         );
       case "createRoutine":
         return client.createRoutine(command.input, command.key, owner, command.stamp);
+      case "createBriefRoutine":
+      case "updateBriefRoutine":
+        // Only the engine keeps briefs.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "checkRoutineCreate":
         return client.checkRoutineCreate(command.key, command.input, command.stamp);
       case "checkRoutineUpdate":

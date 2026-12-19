@@ -140,12 +140,18 @@ export interface Message {
 /** A brief's sections, in the order they are read. */
 export type BriefSection = "needsYou" | "today" | "overnight";
 
-/** A source as a row of a brief keeps it: something the engine holds, with its task and bot. */
+/**
+ * A source as a row of a brief keeps it: something the engine holds, with its task and bot. A
+ * routine due today has no task: its routine (`checkInId`, which an app opens in Routines), its bot
+ * and `at`, when it is due: its next run as the brief was published, or the time it was due when
+ * the run got its list if it has run since. It places the routine in the day.
+ */
 export type BriefSource =
   | { kind: "task"; taskId: string; botId: string }
   | { kind: "message"; messageId: string; taskId: string; botId: string }
   | { kind: "request"; turnId: string; requestId: string; taskId: string; botId: string }
-  | { kind: "file"; fileId: string; taskId: string; botId: string };
+  | { kind: "file"; fileId: string; taskId: string; botId: string }
+  | { kind: "routine"; checkInId: string; botId: string; at: number };
 
 /** What a row of needs you does: answers a question a bot asked, with `request.answer`. */
 export interface BriefAction {
@@ -183,6 +189,8 @@ export interface BriefSummary {
   approvals?: BriefCount;
   /** Tasks whose latest run failed and still shows it. */
   failed?: BriefCount;
+  /** Routines due later that day, in the brief's time zone. */
+  routines?: BriefCount;
 }
 
 /**

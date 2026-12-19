@@ -1283,7 +1283,7 @@ describe.each(ROWS)(
 
 // A brief routine's run publishes its brief as the bot's reply: its text a whole markdown brief,
 // its structure in `brief`. An app from before briefs drops `brief` and shows the text as any
-// bot reply, with nothing it can't read.
+// bot reply, with nothing it can't read: a routine due today it cites is a numbered note there.
 describe.each(ROWS)(
   "$tag, reading the brief a routine's run published",
   { timeout: 120_000 },
@@ -1300,13 +1300,20 @@ describe.each(ROWS)(
       const replyId = randomUUID();
       e.ok("turn.message", { turnId: work.id, messageId: replyId, text: "Planned.", whole: true });
       e.ok("turn.end", { turnId: work.id, status: "finished" });
+      // A routine of Ada's due later today, in the brief's time zone.
+      const standup = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Standup",
+        text: "Standup notes.",
+        schedule: { kind: "cron", expression: "0 23 * * *", timeZone: "America/New_York" },
+      }).receipt.made[0]!;
       const checkInId = e.ok("checkin.create", {
         botId: "ada",
         name: "Morning brief",
         text: "Write my brief.",
         schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
         purpose: "brief",
-        reads: [{ kind: "overnight" }],
+        reads: [{ kind: "overnight" }, { kind: "routines" }],
         deliver: { chat: true, phone: false },
       }).receipt.made[0]!;
       const ran = e.ok("checkin.run", { checkInId });
@@ -1335,7 +1342,7 @@ describe.each(ROWS)(
             title: "Your morning",
             sections: {
               needsYou: [],
-              today: [],
+              today: [{ text: "Standup at 11 pm.", sources: [{ kind: "routine", id: standup }] }],
               overnight: [{ text: "Ada planned the week.", sources }],
             },
           },
@@ -1366,7 +1373,14 @@ describe.each(ROWS)(
         .record()
         .snapshot(taskId)
         .messages.find((message) => message.brief !== undefined)!;
-      expect(published.text).toContain("## Overnight\n\n- Ada planned the week. [1, 2]");
+      expect(published.text).toContain("## Today\n\n- Standup at 11 pm. [1]");
+      expect(published.text).toContain("## Overnight\n\n- Ada planned the week. [2, 3]");
+      expect(published.text).toContain(
+        "Read 1 bot's work since the last brief: 1 task and 1 routine due today.",
+      );
+      expect(published.text).toContain(
+        "1. Ada's routine “Standup”, due 1969-12-31 23:00 (America/New_York)",
+      );
 
       const { port } = await serve(e.record());
       const older = await app(dir, port, taskId);
