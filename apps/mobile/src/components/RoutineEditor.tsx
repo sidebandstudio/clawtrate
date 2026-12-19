@@ -55,7 +55,6 @@ import {
   onSubmit,
   pickerStyle,
   presentationBackground,
-  presentationSizing,
   scrollContentBackground,
   scrollDismissesKeyboard,
   searchable,
@@ -892,9 +891,6 @@ export function RoutineEditor({
           modifiers={[
             environment("colorScheme", scheme),
             presentationBackground(c.bg),
-            // A form sheet rises over the keyboard, and on the folded Duo's short screen it rose
-            // past the top and stayed there, bar and all. A page sheet keeps its place.
-            presentationSizing("page"),
             interactiveDismissDisabled(saving),
             tint(c.accent),
           ]}

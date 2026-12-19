@@ -35,7 +35,6 @@ export const navigationTitle = modifier("navigationTitle");
 export const onSubmit = modifier("onSubmit");
 export const pickerStyle = modifier("pickerStyle");
 export const presentationBackground = modifier("presentationBackground");
-export const presentationSizing = modifier("presentationSizing");
 export const progressViewStyle = modifier("progressViewStyle");
 export const scrollContentBackground = modifier("scrollContentBackground");
 export const scrollDismissesKeyboard = modifier("scrollDismissesKeyboard");
