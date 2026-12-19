@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   MEMORY_ITEM_CHARS,
   MEMORY_SHOWN,
+  MemoryText,
   MemoryView,
   editDraft,
   NOTHING_SAVED,
@@ -222,6 +223,16 @@ describe("a bot's memory page", () => {
     expect(words(one)).not.toContain(long);
     expect(words(one)).toContain(`${long.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…`);
     expect(buttons(one)).toContain("Show all");
+  });
+});
+
+describe("a long item with a placeholder", () => {
+  it("#3650: is cut before a placeholder the limit would cut through, never inside it", () => {
+    const placeholder = "[task name]";
+    const text = `${"x".repeat(MEMORY_ITEM_CHARS - 5)}${placeholder} and the rest.`;
+    const html = renderToStaticMarkup(createElement(MemoryText, { text, placeholder }));
+    expect(html).toContain(`${"x".repeat(MEMORY_ITEM_CHARS - 5)}…</p>`);
+    expect(html).not.toContain("[task");
   });
 });
 

@@ -86,7 +86,13 @@ export function MemoryText({
 }) {
   const [all, setAll] = useState(false);
   const long = text.length > MEMORY_ITEM_CHARS;
-  const shown = long && !all ? `${text.slice(0, MEMORY_ITEM_CHARS).trimEnd()}…` : text;
+  // A cut never splits the placeholder: it falls before one the limit would cut through.
+  const at = placeholder ? text.lastIndexOf(placeholder, MEMORY_ITEM_CHARS - 1) : -1;
+  const cut =
+    placeholder && at !== -1 && at + placeholder.length > MEMORY_ITEM_CHARS
+      ? at
+      : MEMORY_ITEM_CHARS;
+  const shown = long && !all ? `${text.slice(0, cut).trimEnd()}…` : text;
   return (
     <>
       <p>
