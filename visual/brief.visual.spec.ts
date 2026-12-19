@@ -1,20 +1,27 @@
 // A brief in its bot's chat: a bot's reply that carries a brief a brief routine published is drawn
 // as the brief, on the fixture's briefs (`briefs=on`, `fixture/briefs.ts`): its head, the line
 // saying what it read with its "i", what needs the person with its count, today in time order and
-// overnight. Cards and rows show their words. A brief the state did not keep whole, and a reply
-// with no brief, are drawn as their words. The page clock is held before every load.
+// overnight. A card's and a row's sources open in place, one quote at a time (#3523), and a row's
+// words can be quoted at their place in the reply's stored words. A brief the state did not keep
+// whole, and a reply with no brief, are drawn as their words. The page clock is held before every
+// load, and only it moves the quote that closes as the next opens.
 //
-// With BRIEF_PICTURES naming a folder, each state's still is saved there too.
+// With BRIEF_PICTURES naming a folder, each state's still is saved there too, and with
+// BRIEF_RECORDINGS also three recordings at normal speed with a counter on screen.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { test, type Page } from "@playwright/test";
+import { test, type Browser, type Page } from "@playwright/test";
 import { expect, NOW, picture, settle, type Theme } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 const OUT = process.env.BRIEF_PICTURES;
 if (OUT) mkdirSync(OUT, { recursive: true });
 
-const SCENE = "briefs=on&access=admin&bot=marlow&task=agent:marlow:main";
+const SCENE = "briefs=on&access=admin&routines=on&bot=marlow&task=agent:marlow:main";
+const CHAT = "agent:marlow:main";
+const HEAT_TASK = "agent:clawtrate-main-bot:heat-pump";
+/** How long a closing quote stays drawn, as `BriefReply` keeps it. */
+const LEAVE_MS = 120;
 
 const SIZES = [
   { name: "1440", width: 1440, height: 1500 },
@@ -83,7 +90,7 @@ test.describe("#3510: a brief in its bot's chat", () => {
     await expect(monday.getByRole("note")).toHaveText("Since Sunday, Nov 15, 1:40 PM.");
     const needs = section(page, "Monday brief", "Needs you");
     await expect(needs.getByRole("heading")).toHaveText("Needs you2");
-    await expect(needs.getByTestId("brief-card")).toHaveText([
+    await expect(needs.getByTestId("brief-card").locator(".rbrief-card-text")).toHaveText([
       "Otto asks whether to keep two copies of last night's backup or one.",
       "The DNS blocklist update failed twice and still shows failed.",
     ]);
@@ -97,8 +104,10 @@ test.describe("#3510: a brief in its bot's chat", () => {
     const overnight = section(page, "Monday brief", "Overnight").getByTestId("brief-row");
     await expect(overnight).toHaveCount(2);
     await expect(overnight.locator(".avatar")).toHaveCount(2);
-    // Cards and rows show their words: the "i" is the brief's one control.
-    await expect(monday.getByRole("button")).toHaveCount(1);
+    // Each card's sources fold behind "N sources"; each row is a button that unfolds its own.
+    await expect(needs.getByRole("button", { name: "1 source" })).toHaveCount(2);
+    await expect(today.first()).toHaveRole("button");
+    await expect(monday.getByTestId("brief-sources")).toHaveCount(0);
     await expect(monday.getByRole("link")).toHaveCount(0);
   });
 
@@ -233,6 +242,674 @@ test.describe("#3510: a brief in its bot's chat", () => {
         });
 });
 
+// Sources and quotes (#3523) -------------------------------------------------------------------
+
+type Host = Fixture & { reads: string[]; holds: (key: string) => number };
+
+const quotes = (page: Page) => page.getByTestId("brief-quote");
+const quoteButton = (page: Page) => page.getByRole("button", { name: "Quote", exact: true });
+const monday = (page: Page) => brief(page, "Monday brief");
+const sent = (page: Page) =>
+  page.evaluate(() => (window as unknown as { clawtrateFixture: Host }).clawtrateFixture.sent);
+/** How many times the page read the heat pump task's history. */
+const heatReads = (page: Page) =>
+  page.evaluate(
+    (key) =>
+      (window as unknown as { clawtrateFixture: Host }).clawtrateFixture.reads.filter(
+        (each) => each === key,
+      ).length,
+    HEAT_TASK,
+  );
+/** How many views hold the heat pump task open. */
+const heatHolds = (page: Page) =>
+  page.evaluate(
+    (key) => (window as unknown as { clawtrateFixture: Host }).clawtrateFixture.holds(key),
+    HEAT_TASK,
+  );
+
+/** The heat pump task as no view of this page holds it: a quote of it holds it to look at. */
+async function heatNotHeld(page: Page) {
+  await page.evaluate((key) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const transcripts = { ...state.transcripts };
+      delete transcripts[key];
+      return { ...state, transcripts };
+    });
+  }, HEAT_TASK);
+}
+
+/** The Monday brief's Today row of the heat pump task, opened to its sources. */
+async function openHeatRow(page: Page) {
+  const today = section(page, "Monday brief", "Today");
+  await today.getByTestId("brief-row").nth(1).click();
+  return today.getByTestId("brief-sources");
+}
+
+/** On an engine that takes quotes of a bot's reply. */
+async function quotesOn(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, engine: true, replyQuotes: true },
+    }));
+  });
+}
+
+/** Select `words` inside `element`'s words, from their first letter, as a person's drag does. */
+async function selectWords(element: ReturnType<Page["locator"]>, words: string) {
+  await element.evaluate((node, words) => {
+    const text = node.firstChild as Text;
+    const at = text.data.indexOf(words);
+    const range = document.createRange();
+    range.setStart(text, at);
+    range.setEnd(text, at + words.length);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  }, words);
+}
+
+/** Words lit as a quote's original, in the order lit. */
+const lit = (page: Page) =>
+  page.evaluate(() =>
+    [
+      ...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get("quoted") ??
+        []),
+    ].map((range) => range.toString()),
+  );
+
+/** A message the person sent with `quotes` of a brief, as the engine records it. */
+async function sentWithQuotes(
+  page: Page,
+  quoted: { at: number; text: string }[],
+  messageId = "brief-monday",
+) {
+  await page.evaluate(
+    ({ quoted, key, messageId }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const chat = state.transcripts[key]!;
+        const message = {
+          id: "sent-quotes",
+          messageId: "sent-quotes",
+          role: "user" as const,
+          blocks: [],
+          model: null,
+          timestamp: Date.now(),
+          quotes: quoted.map((each) => ({
+            messageId,
+            from: "Marlow",
+            comment: "",
+            ...each,
+          })),
+        };
+        return {
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [key]: { ...chat, items: [...chat.items, message] },
+          },
+        };
+      });
+    },
+    { quoted, key: CHAT, messageId },
+  );
+  return page.locator(".sent-quotes .quoted-passage button");
+}
+
+/**
+ * Where the reviewer's quote of the DNS card starts in the Monday brief's stored words: its title,
+ * the heading, the first row with its source's number, then "The ".
+ */
+const DNS_AT =
+  "Monday brief\nNeeds you\nOtto asks whether to keep two copies of last night's backup or one. [1]\nThe "
+    .length;
+
+test.describe("#3523: a brief's sources", () => {
+  test("#3523: the arrows and long source names stay inside the brief at phone width", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await open(page, "light");
+    const title = "T".repeat(100);
+    await page.evaluate(
+      ({ key, title }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        const bot = "clawtrate-main-bot";
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            [bot]: state.tasksByBot[bot]!.map((task) =>
+              task.key === key ? { ...task, title } : task,
+            ),
+          },
+        }));
+      },
+      { key: HEAT_TASK, title },
+    );
+    const sources = await openHeatRow(page);
+    await expect(sources).toContainText(title);
+    const brief = monday(page);
+    expect(await brief.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
+  test("#3523: a card's and a row's sources open in place, one quote at a time; Esc closes it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const needs = section(page, "Monday brief", "Needs you");
+    const more = needs.getByRole("button", { name: "1 source" }).first();
+    await more.click();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    const question = needs.getByRole("button", { name: "Otto's question" });
+    await question.click();
+    await expect(question).toHaveAttribute("aria-expanded", "true");
+    await expect(quotes(page)).toHaveText(
+      "Otto asked · 11:40 AMKeep two copies of last night's backup, or one?",
+    );
+    // A row's sources: a task, a file and a message, each a chip.
+    const sources = await openHeatRow(page);
+    await expect(sources.locator(".rbrief-source")).toHaveText([
+      "Heat pump vs. gas furnace",
+      "File in Heat pump vs. gas furnace",
+      "Juniper in Heat pump vs. gas furnace",
+    ]);
+    // Another source opens: the first one's quote fades while the next rises, then is gone.
+    const file = sources.getByRole("button", { name: /^File in / });
+    await file.click();
+    await expect(question).toHaveAttribute("aria-expanded", "false");
+    await expect(quotes(page)).toHaveCount(2);
+    await expect(page.locator('[data-testid="brief-quote"][data-leaving]')).toHaveCount(1);
+    await run(page, LEAVE_MS);
+    await expect(quotes(page)).toHaveCount(1);
+    await expect(quotes(page)).toContainText("installer-quote.pdf");
+    await sources.getByRole("button", { name: /^Juniper in / }).click();
+    await run(page, LEAVE_MS);
+    await expect(quotes(page)).toHaveText(
+      "Juniper · YesterdayAsk about the heat pump's rating at your coldest week, the warranty on the compressor, and what the quote leaves out.",
+    );
+    // Esc closes it and leaves focus on its source.
+    const message = sources.getByRole("button", { name: /^Juniper in / });
+    await page.keyboard.press("Escape");
+    await run(page, LEAVE_MS);
+    await expect(quotes(page)).toHaveCount(0);
+    await expect(message).toBeFocused();
+    await expect(message).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("#3523: a source's task not held yet says Loading… until its history comes", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    await sources.getByRole("button", { name: /^Juniper in / }).click();
+    await expect(quotes(page)).toHaveText("Loading…");
+    await run(page, 200);
+    await expect(quotes(page)).toContainText("rating at your coldest week");
+    expect(await heatReads(page)).toBe(1);
+  });
+
+  test("#3523: a routine due today opens that routine in Routines", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const today = section(page, "Monday brief", "Today");
+    await today.getByTestId("brief-row").first().click();
+    await today.getByRole("button", { name: "Disk space watch · 9:40 PM" }).click();
+    await expect(page.getByRole("heading", { name: "Disk space watch" }).first()).toBeVisible();
+  });
+
+  test("#3523: a source this app can't read counts, and opens nothing", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const overnight = section(page, "Sunday brief", "Overnight");
+    await overnight.getByTestId("brief-row").nth(1).click();
+    const sources = overnight.getByTestId("brief-sources");
+    await expect(sources.locator(".rbrief-source")).toHaveCount(2);
+    await expect(sources.locator('[data-kind="unknown"]')).toHaveText("Can't be shown here");
+    await expect(sources.getByRole("button")).toHaveCount(1);
+  });
+
+  test("#3523: under reduced motion the quote before closes at once, with nothing left fading", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const sources = await openHeatRow(page);
+    await sources.getByRole("button", { name: /^Juniper in / }).click();
+    await sources.getByRole("button", { name: /^File in / }).click();
+    await expect(page.locator('[data-testid="brief-quote"][data-leaving]')).toHaveCount(0);
+    await expect(quotes(page)).toHaveCount(1);
+    await expect(quotes(page)).toHaveCSS("animation-name", "none");
+  });
+
+  test("#3523: opening a source at the end of the chat keeps the brief where it is", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "dark");
+    const transcript = page.locator(".transcript");
+    // At the end of the chat, following it.
+    const end = () =>
+      transcript.evaluate((element) =>
+        Math.round(element.scrollHeight - element.scrollTop - element.clientHeight),
+      );
+    await expect.poll(end).toBeLessThan(2);
+    const row = section(page, "Monday brief", "Today").getByTestId("brief-row").nth(1);
+    const top = async () => Math.round((await row.boundingBox())!.y);
+    const before = await top();
+    const sources = await openHeatRow(page);
+    await run(page, 100);
+    expect(await top()).toBe(before);
+    await sources.getByRole("button", { name: /^Juniper in / }).click();
+    await run(page, 400);
+    await expect(quotes(page)).toContainText("rating at your coldest week");
+    expect(await top()).toBe(before);
+  });
+
+  test("#3523: a quote's hold on its task leaves the task open when the person opens it meanwhile", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "dark");
+    // The heat pump task, not held by this page: its quote holds it open to look at.
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    await sources.getByRole("button", { name: /^Juniper in / }).click();
+    await run(page, 200);
+    await expect(quotes(page)).toContainText("rating at your coldest week");
+    expect(await heatHolds(page)).toBe(1);
+    const readsBefore = await heatReads(page);
+    const sentBefore = (await sent(page)).length;
+    // The person opens that task while its quote is open.
+    const rail = page.getByRole("navigation", { name: "Bots" });
+    await rail.getByRole("button", { name: "Juniper's chats" }).click();
+    await rail
+      .getByRole("list", { name: "Juniper's tasks" })
+      .getByRole("button", { name: /^Heat pump vs\. gas furnace/ })
+      .click();
+    await run(page, 400);
+    await expect(page.locator("h1.task-line")).toContainText("Heat pump vs. gas furnace");
+    await expect(
+      page.getByTestId("transcript").getByText("Ask about the heat pump's rating"),
+    ).toBeVisible();
+    // Held all along, never closed and read again.
+    const after = (await sent(page)).slice(sentBefore);
+    expect(after).not.toContainEqual(
+      expect.objectContaining({ type: "closeSession", key: HEAT_TASK }),
+    );
+    expect(await heatHolds(page)).toBe(1);
+    expect(await heatReads(page)).toBe(readsBefore);
+  });
+
+  test("#3523: a quote's hold ends when its quote closes", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    const message = sources.getByRole("button", { name: /^Juniper in / });
+    await message.click();
+    await run(page, 200);
+    expect(await heatHolds(page)).toBe(1);
+    await message.click();
+    await run(page, 200);
+    expect(await heatHolds(page)).toBe(0);
+  });
+});
+
+test.describe("#3523: quotes sharing a task's hold", () => {
+  test("#3523: the next chip of the same task keeps reading it as the one before closes", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    await sources.getByRole("button", { name: /^Juniper in / }).click();
+    await run(page, 200);
+    await expect(quotes(page)).toContainText("rating at your coldest week");
+    // The file is in the same task: its quote takes over the hold as the message's closes.
+    await sources.getByRole("button", { name: /^File in / }).click();
+    await run(page, 400);
+    await expect(quotes(page)).toHaveCount(1);
+    await expect(quotes(page)).toContainText("installer-quote.pdf");
+    expect(await heatHolds(page)).toBe(1);
+    expect(await heatReads(page)).toBe(1);
+  });
+
+  test("#3523: two briefs' quotes of one task share its hold until the last closes", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    // The Sunday brief's second overnight row rests on the heat pump task's message too.
+    await page.evaluate(
+      ({ chat, key }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const items = state.transcripts[chat]!.items.map((item) => {
+            if (item.messageId !== "brief-sunday") return item;
+            const brief = structuredClone(item.routineBrief!);
+            brief.overnight[1]!.sources = [
+              {
+                kind: "message",
+                messageId: "msg-heat-pump-questions",
+                taskId: key,
+                botId: "clawtrate-main-bot",
+              },
+            ];
+            return { ...item, routineBrief: brief };
+          });
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [chat]: { ...state.transcripts[chat]!, items } },
+          };
+        });
+      },
+      { chat: CHAT, key: HEAT_TASK },
+    );
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    const monday = sources.getByRole("button", { name: /^Juniper in / });
+    await monday.click();
+    await run(page, 200);
+    const sunday = section(page, "Sunday brief", "Overnight");
+    await sunday.getByTestId("brief-row").nth(1).click();
+    await sunday.getByRole("button", { name: /^Juniper/ }).click();
+    await run(page, 200);
+    await expect(quotes(page)).toHaveCount(2);
+    expect(await heatHolds(page)).toBe(1);
+    // The Monday brief's quote closes; the Sunday brief's still reads the task.
+    await monday.click();
+    await run(page, 400);
+    await expect(sunday.getByTestId("brief-quote")).toContainText("rating at your coldest week");
+    expect(await heatHolds(page)).toBe(1);
+    expect(await heatReads(page)).toBe(1);
+    // The last closes: the hold goes.
+    await sunday.getByRole("button", { name: /^Juniper/ }).click();
+    await run(page, 400);
+    expect(await heatHolds(page)).toBe(0);
+  });
+});
+
+type SourceHost = Host & {
+  send(command: Host["sent"][number]): Promise<void>;
+  refuseReopen(key: string, error: string): void;
+};
+const FULL = "A view can hold 4 tasks open at once.";
+
+test("#3523: a source can take over a preview that lets go while its words are open", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await open(page, "dark");
+  await heatNotHeld(page);
+  const preview = (hold: boolean) =>
+    page.evaluate(
+      ({ key, hold }) => {
+        const host = (window as unknown as { clawtrateFixture: SourceHost }).clawtrateFixture;
+        void host.send(
+          hold ? { type: "openSession", key, preview: true } : { type: "closeSession", key },
+        );
+      },
+      { key: HEAT_TASK, hold },
+    );
+  await preview(true);
+  await run(page, 200);
+  const sources = await openHeatRow(page);
+  const message = sources.getByRole("button", { name: /^Juniper in / });
+  await message.click();
+  await expect(quotes(page)).toContainText("rating at your coldest week");
+  await preview(false);
+  await run(page, 400);
+  await expect(quotes(page)).toContainText("rating at your coldest week");
+  expect(await heatHolds(page)).toBe(1);
+  await message.click();
+  await run(page, 200);
+  expect(await heatHolds(page)).toBe(0);
+});
+
+for (const when of ["opening", "reconnecting"] as const) {
+  test(`#3523: a source refused while ${when} shows why and can be opened again`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await heatNotHeld(page);
+    const sources = await openHeatRow(page);
+    const message = sources.getByRole("button", { name: /^Juniper in / });
+    if (when === "opening")
+      await page.evaluate(
+        ({ key, error }) => {
+          const host = (window as unknown as { clawtrateFixture: SourceHost }).clawtrateFixture;
+          const send = host.send;
+          host.send = async (command) => {
+            if (command.type === "openSession" && command.key === key) {
+              host.send = send;
+              throw new Error(error);
+            }
+            await send(command);
+          };
+        },
+        { key: HEAT_TASK, error: FULL },
+      );
+    await message.click();
+    await run(page, 200);
+    if (when === "reconnecting") {
+      await expect(quotes(page)).toContainText("rating at your coldest week");
+      await page.evaluate(
+        ({ key, error }) => {
+          (window as unknown as { clawtrateFixture: SourceHost }).clawtrateFixture.refuseReopen(
+            key,
+            error,
+          );
+        },
+        { key: HEAT_TASK, error: FULL },
+      );
+    }
+    await run(page, 400);
+    await expect(quotes(page)).toContainText(FULL);
+    expect(await heatHolds(page)).toBe(0);
+    await message.click();
+    await run(page, 200);
+    await message.click();
+    await run(page, 200);
+    await expect(quotes(page)).toContainText("rating at your coldest week");
+    expect(await heatHolds(page)).toBe(1);
+  });
+}
+
+test("#3523: a selection across an unquotable row and another row offers no Quote", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await open(page, "dark");
+  await quotesOn(page);
+  // One row no longer matches its stored words. It still counts towards the selection.
+  await page.evaluate((key) => {
+    const host = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    host.setState((state) => {
+      const chat = state.transcripts[key]!;
+      const items = chat.items.map((item) => {
+        if (item.messageId !== "brief-monday") return item;
+        const brief = structuredClone(item.routineBrief!);
+        brief.needsYou[0]!.text = "These words differ from the stored reply.";
+        return { ...item, routineBrief: brief };
+      });
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+    });
+  }, CHAT);
+  const cards = section(page, "Monday brief", "Needs you").locator(".rbrief-card-text");
+  await expect(cards.first()).toHaveText("These words differ from the stored reply.");
+  await cards.first().evaluate((first) => {
+    const second = first.closest(".rbrief-cards")!.querySelectorAll(".rbrief-card-text")[1]!;
+    const range = document.createRange();
+    range.setStart(first.firstChild!, 5);
+    range.setEnd(second.firstChild!, 5);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+  await run(page, 100);
+  await expect(quoteButton(page)).toHaveCount(0);
+});
+
+test("#3523: an existing quote can return to the stored title and read line without offering them to quote", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await open(page, "dark");
+  await quotesOn(page);
+  const beforeRead = "Saturday brief\nNothing needs you.\n";
+  const passages = await sentWithQuotes(
+    page,
+    [
+      { at: 0, text: "Saturday brief" },
+      { at: beforeRead.length, text: "Read nothing." },
+    ],
+    "brief-saturday",
+  );
+  await passages.first().click();
+  await run(page, 100);
+  expect(await lit(page)).toEqual(["Saturday brief"]);
+  await passages.nth(1).click();
+  await run(page, 100);
+  expect(await lit(page)).toEqual(["Read nothing."]);
+});
+
+test.describe("#3523: quoting a drawn brief", () => {
+  test("#3523: selected words of a card are quoted at their place in the stored words, and lit there again", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "dark");
+    await quotesOn(page);
+    const card = section(page, "Monday brief", "Needs you").locator(".rbrief-card-text").nth(1);
+    await selectWords(card, "DNS blocklist update failed twice");
+    await quoteButton(page).click();
+    await page.locator(".quote-action").getByRole("button", { name: "Send" }).click();
+    await run(page, 200);
+    const message = (await sent(page)).find((each) => each.type === "sendMessage");
+    expect(message).toMatchObject({
+      quotes: [
+        { messageId: "brief-monday", at: DNS_AT, text: "DNS blocklist update failed twice" },
+      ],
+    });
+    // Sent: its quote finds its words again in the drawn brief.
+    const passage = await sentWithQuotes(page, [
+      { at: DNS_AT, text: "DNS blocklist update failed twice" },
+    ]);
+    await passage.click();
+    await run(page, 100);
+    expect(await lit(page)).toEqual(["DNS blocklist update failed twice"]);
+    await expect(page.getByText("Original unavailable.", { exact: true })).toHaveCount(0);
+  });
+
+  test("#3523: a row's words selected with the pointer are quoted without opening the row", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "dark");
+    await quotesOn(page);
+    const row = section(page, "Monday brief", "Today").getByTestId("brief-row").first();
+    const words = row.locator(".rbrief-row-text");
+    const box = (await words.boundingBox())!;
+    await page.mouse.move(box.x + 1, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await expect(quoteButton(page)).toBeVisible();
+    await expect(row).toHaveAttribute("aria-expanded", "false");
+    await quoteButton(page).click();
+    await page.locator(".quote-action").getByRole("button", { name: "Add to draft" }).click();
+    await expect(page.locator(".composer .quoted-passage")).toContainText("Otto checks");
+  });
+
+  test("#3523: an earlier quote of the stored words lights its exact words in the drawn brief", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "dark");
+    await quotesOn(page);
+    // Made where the brief was drawn as its words: offsets into the stored words. The second runs
+    // from a card past its source's number and the heading into Today's untimed row.
+    const passages = await sentWithQuotes(page, [
+      { at: DNS_AT, text: "DNS blocklist update failed twice" },
+      {
+        at: DNS_AT + "DNS blocklist update failed twice and ".length,
+        text: "still shows failed. [2]\nToday\nBefore the installer",
+      },
+      { at: DNS_AT, text: "DNS blocklist update failed three times" },
+    ]);
+    await passages.nth(0).click();
+    await run(page, 100);
+    expect(await lit(page)).toEqual(["DNS blocklist update failed twice"]);
+    await passages.nth(1).click();
+    await run(page, 100);
+    expect(await lit(page)).toEqual(["still shows failed.", "Before the installer"]);
+    // Words the reply doesn't have at that place: as any quote's.
+    await passages.nth(2).click();
+    await run(page, 100);
+    await expect(page.getByText("Original unavailable.", { exact: true })).toBeVisible();
+  });
+
+  test("#3523: headings, dates, times, labels and the count are not offered to quote", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "dark");
+    await quotesOn(page);
+    const article = monday(page);
+    for (const label of [
+      article.locator(".rbrief-from > span:last-child"),
+      article.locator(".rbrief-title"),
+      article.getByTestId("brief-read"),
+      section(page, "Monday brief", "Needs you").getByRole("heading"),
+      section(page, "Monday brief", "Today").locator(".rbrief-lead").first(),
+    ]) {
+      await label.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(range);
+      });
+      await run(page, 40);
+      await expect(quoteButton(page)).toHaveCount(0);
+    }
+    // A row's time with its words: only the words are quoted.
+    const row = section(page, "Monday brief", "Today").getByTestId("brief-row").first();
+    await row.evaluate((element) => {
+      const range = document.createRange();
+      range.setStart(element.querySelector(".rbrief-lead")!.firstChild!, 0);
+      range.setEnd(element.querySelector(".rbrief-row-text")!.firstChild!, 11);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await quoteButton(page).click();
+    await page.locator(".quote-action").getByRole("button", { name: "Send" }).click();
+    await run(page, 200);
+    const message = (await sent(page)).find((each) => each.type === "sendMessage");
+    expect(message).toMatchObject({ quotes: [{ text: "Otto checks" }] });
+    // Words of two rows are not one passage of the stored reply.
+    const cards = section(page, "Monday brief", "Needs you").locator(".rbrief-card-text");
+    await cards.first().evaluate((first) => {
+      const second = first.closest(".rbrief-cards")!.querySelectorAll(".rbrief-card-text")[1]!;
+      const range = document.createRange();
+      range.setStart(first.firstChild!, 5);
+      range.setEnd(second.firstChild!, 5);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await run(page, 40);
+    await expect(quoteButton(page)).toHaveCount(0);
+  });
+});
+
 /** The CPU slowed `rate` times while `step` runs, and back to full speed after. */
 async function slowed(page: Page, rate: number, step: () => Promise<void>) {
   const cdp = await page.context().newCDPSession(page);
@@ -265,3 +942,159 @@ for (const rate of [6, 30]) {
     });
   });
 }
+
+for (const rate of [6, 30]) {
+  test(`#3523: the quote before closes when the page clock passes its fade, at ${rate}x`, async ({
+    page,
+  }) => {
+    if (rate === 30) test.slow();
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await slowed(page, rate, async () => {
+      const sources = await openHeatRow(page);
+      await sources.getByRole("button", { name: /^Juniper in / }).click();
+      await expect(quotes(page)).toContainText("rating at your coldest week");
+      await sources.getByRole("button", { name: /^File in / }).click();
+      // Held by the clock: the fading quote stays until the clock passes its fade.
+      await expect(quotes(page)).toHaveCount(2);
+      await run(page, LEAVE_MS - 20);
+      await expect(quotes(page)).toHaveCount(2);
+      await run(page, 20);
+      await expect(quotes(page)).toHaveCount(1);
+      await expect(quotes(page)).toContainText("installer-quote.pdf");
+    });
+  });
+}
+
+/** Where the Today row of the heat pump task starts in the Monday brief's stored words. */
+const HEAT_AT =
+  DNS_AT + "DNS blocklist update failed twice and still shows failed. [2]\nToday\n".length;
+
+// Pictures only when asked for: no check rests on them.
+if (OUT)
+  test.describe("#3523: pictures", () => {
+    for (const theme of ["dark", "light"] as const)
+      for (const size of SIZES)
+        test(`#3523: a source open, ${theme} at ${size.name}`, async ({ page }) => {
+          await page.setViewportSize({ width: size.width, height: size.height });
+          await open(page, theme);
+          const sources = await openHeatRow(page);
+          await sources.getByRole("button", { name: /^Juniper in / }).click();
+          await expect(quotes(page)).toContainText("rating at your coldest week");
+          await run(page, 400);
+          await section(page, "Monday brief", "Today").evaluate((element) =>
+            element.scrollIntoView({ block: "start" }),
+          );
+          await still(page, `source-open-${theme}-${size.name}`);
+        });
+
+    for (const theme of ["dark", "light"] as const)
+      for (const size of [SIZES[0], SIZES[2]])
+        test(`#3523: quotes lit in the drawn brief, ${theme} at ${size.name}`, async ({ page }) => {
+          await page.setViewportSize({ width: size.width, height: size.height });
+          await open(page, theme);
+          await quotesOn(page);
+          const card = section(page, "Monday brief", "Needs you")
+            .locator(".rbrief-card-text")
+            .nth(1);
+          await card.scrollIntoViewIfNeeded();
+          await selectWords(card, "DNS blocklist update failed twice");
+          await expect(quoteButton(page)).toBeVisible();
+          if (theme === "dark" && size.name === "1440") {
+            await settle(page);
+            await page.screenshot({
+              path: join(OUT, "quote-offered-card-dark-1440.png"),
+              animations: "disabled",
+            });
+          }
+          await quoteButton(page).click();
+          await page.locator(".quote-action").getByRole("button", { name: "Send" }).click();
+          await run(page, 200);
+          // The quote made here, sent, then found again in the drawn brief.
+          const passages = await sentWithQuotes(page, [
+            { at: DNS_AT, text: "DNS blocklist update failed twice" },
+            { at: HEAT_AT + "Before the installer visits, ".length, text: "the five questions" },
+          ]);
+          await passages.nth(0).click();
+          await run(page, 100);
+          expect(await lit(page)).toEqual(["DNS blocklist update failed twice"]);
+          await still(page, `quote-made-lit-${theme}-${size.name}`);
+          // An earlier quote of the stored words, made where the brief was drawn as its words.
+          await passages.nth(1).click();
+          await run(page, 100);
+          expect(await lit(page)).toEqual(["the five questions"]);
+          await still(page, `saved-quote-lit-${theme}-${size.name}`);
+        });
+  });
+
+// Recordings at normal speed, with a counter on screen: the page clock is left alone.
+if (OUT)
+  test.describe("#3523: recordings", () => {
+    /** A counter of milliseconds since the page drew, in the top corner. */
+    const counter = (page: Page) =>
+      page.addInitScript(() => {
+        const start = performance.now();
+        const draw = () => {
+          let tag = document.getElementById("brief-counter");
+          if (!tag && document.body) {
+            tag = document.createElement("div");
+            tag.id = "brief-counter";
+            tag.style.cssText =
+              "position:fixed;top:8px;right:60px;z-index:99999;font:600 14px monospace;background:#000;color:#ff0;padding:4px 8px;border-radius:6px";
+            document.body.append(tag);
+          }
+          if (tag) tag.textContent = `${Math.round(performance.now() - start)} ms`;
+          requestAnimationFrame(draw);
+        };
+        requestAnimationFrame(draw);
+      });
+
+    /** A page of its own context, recording at 1440 by 1000, with the config's address and zone. */
+    async function recording(browser: Browser, reducedMotion: "reduce" | "no-preference") {
+      const { baseURL, locale, timezoneId } = test.info().project.use;
+      const context = await browser.newContext({
+        ...(baseURL === undefined ? {} : { baseURL }),
+        ...(locale === undefined ? {} : { locale }),
+        ...(timezoneId === undefined ? {} : { timezoneId }),
+        colorScheme: "dark",
+        reducedMotion,
+        viewport: { width: 1440, height: 1000 },
+        recordVideo: { dir: test.info().outputPath("video"), size: { width: 1440, height: 1000 } },
+      });
+      return context.newPage();
+    }
+
+    for (const [name, motion, interrupted] of [
+      ["recording-source-open", "no-preference", false],
+      ["recording-source-interrupted", "no-preference", true],
+      ["recording-source-reduced-motion", "reduce", false],
+    ] as const)
+      test(`#3523: ${name}`, async ({ browser }) => {
+        const page = await recording(browser, motion);
+        await counter(page);
+        await page.goto(`/?${SCENE}&theme=dark`);
+        await expect(briefs(page)).toHaveCount(3);
+        await section(page, "Monday brief", "Today").evaluate((element) =>
+          element.scrollIntoView({ block: "start" }),
+        );
+        await page.waitForTimeout(600);
+        const sources = await openHeatRow(page);
+        await page.waitForTimeout(500);
+        await sources.getByRole("button", { name: /^Juniper in / }).click();
+        await page.waitForTimeout(900);
+        await sources.getByRole("button", { name: /^File in / }).click();
+        await page.waitForTimeout(interrupted ? 40 : 900);
+        if (interrupted) {
+          // Pressed again during the fade, then once more.
+          await sources.getByRole("button", { name: /^Juniper in / }).click();
+          await page.waitForTimeout(40);
+          await sources.getByRole("button", { name: /^File in / }).click();
+          await page.waitForTimeout(900);
+        }
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(800);
+        const video = page.video();
+        await page.context().close();
+        await video?.saveAs(join(OUT!, `${name}.webm`));
+      });
+  });

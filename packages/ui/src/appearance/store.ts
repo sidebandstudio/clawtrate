@@ -48,6 +48,7 @@ import {
   DEFAULT_LOOK,
   LOOK_FIELDS,
   themeSettings,
+  type Alive,
   type Layout,
   type Look,
   type ThemeSettings,
@@ -255,6 +256,17 @@ const KEYS = [
   "paint",
 ] as const;
 
+/**
+ * A theme's own light or weather with `side`'s as Adjust changed it alone (`own`; null stops that
+ * side, undefined leaves it), as a setting: nothing when no side moves.
+ */
+function aliveWith(alive: Theme["alive"], side: Mode, own: Alive | null | undefined) {
+  const sides = { ...alive };
+  if (own) sides[side] = own;
+  else if (own === null) delete sides[side];
+  return Object.keys(sides).length ? { alive: sides } : {};
+}
+
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
 
@@ -357,8 +369,11 @@ export function createAppearanceStore(host: AppearanceHost) {
   let lookDraft: {
     look: Look;
     layout: Layout | undefined;
-    /** Adjust's Atmosphere and Light both None alone: the theme's own light or weather stopped. */
-    stilled: boolean;
+    /**
+     * Adjust's Atmosphere and Light changed alone on a side where the theme's own moves: that
+     * side's own as tried, or null for stopped. Undefined leaves it as it is.
+     */
+    own: Alive | null | undefined;
     revision: number;
   } | null = null;
   let preview: { theme: Theme; side: Mode } | null = null;
@@ -527,7 +542,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     styleLayout(
       root,
       shown ? ((draft ? draft.layout : theme.layout) ?? null) : null,
-      shown && !draft?.stilled ? (theme.alive?.[side] ?? null) : null,
+      shown ? ((draft?.own !== undefined ? draft.own : theme.alive?.[side]) ?? null) : null,
     );
   }
 
@@ -1237,8 +1252,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     uniqueName,
     saveTheme,
     // A trial changes only the presentation, never the selection, Undo list or storage.
-    previewLook(look: Look | null, revision = themeRevision, layout?: Layout, stilled = false) {
-      lookDraft = look ? { look, layout, stilled, revision } : null;
+    previewLook(look: Look | null, revision = themeRevision, layout?: Layout, own?: Alive | null) {
+      lookDraft = look ? { look, layout, own, revision } : null;
       const root = host.root();
       if (root) paintLook(root, themeOf(read(), shownMode()), shownMode());
     },
@@ -1247,12 +1262,15 @@ export function createAppearanceStore(host: AppearanceHost) {
       revision: number,
       wallpaperContrast?: ArtContrast,
       layout?: Layout,
-      /** Atmosphere and Light both turned to None alone: its own light or weather stopped. */
-      stilled = false,
+      /** The shown side's own light or weather as changed alone; null stops it. */
+      own?: Alive | null,
+      openedOn?: Mode,
     ): KeptTheme | Refusal {
       follow(STAMP_KEY);
-      if (themeRevision !== revision || !read().extended) return { refused: SELECTION_CHANGED };
       const side = shownMode();
+      // The system can switch sides before its change event advances the revision.
+      if (themeRevision !== revision || !read().extended || (openedOn && openedOn !== side))
+        return { refused: SELECTION_CHANGED };
       const theme = themeOf(read(), side);
       const { alive, ...copy } = theme.saved
         ? theme
@@ -1265,8 +1283,9 @@ export function createAppearanceStore(host: AppearanceHost) {
       return saveTheme(
         {
           ...copy,
-          // A copy keeps its own light or weather over its whole picture; a layout replaces it.
-          ...(alive && !layout && !stilled ? { alive } : {}),
+          // A copy keeps its own light or weather over its whole picture, with the shown side's as
+          // changed alone; a layout replaces it.
+          ...(layout ? {} : aliveWith(alive, side, own)),
           look,
           ...(layout ? { layout } : {}),
           ...(theme.wallpaper && wallpaperContrast ? { wallpaperContrast } : {}),
@@ -1438,7 +1457,9 @@ export function createAppearanceStore(host: AppearanceHost) {
       | { ok: false; line: string; full?: true } {
       const file = readThemeFile(text);
       if (!file.ok) return file;
-      const result = saveTheme({ id: "", ...file, ...picture });
+      // Light or weather moves only over a drawn scene: a file's picture replaces it.
+      const { alive, ...rest } = file;
+      const result = saveTheme({ id: "", ...rest, ...(picture ?? (alive && { alive })) });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
       const colorsOnly =

@@ -19,11 +19,32 @@ export const STEERED = "Steered: ";
 export const BRIEF_TRIED = "I tried to publish a brief.";
 /** The title of the brief a brief routine's run publishes when asked for this morning's brief. */
 export const BRIEF_TITLE = "Garden brief";
+/** The overnight row of a brief written from its sources, which cites the first reply it is handed. */
+export const BRIEF_ROW = "The beds were watered overnight, and the shed door was left open.";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
-/** The script a turn plays, by a word in its message. */
-export function scriptFor(text: string): ScriptStep[] {
+/**
+ * The script a turn plays, by a word in its message; with what the turn is told beside it, for a
+ * brief routine's run, the list of what it may read.
+ */
+export function scriptFor(text: string, context = ""): ScriptStep[] {
+  // "write this morning's brief from its sources": a brief routine's run that publishes one
+  // overnight row citing the first reply its list hands it, the reply's id as the list gives it.
+  if (/\bwrite this morning's brief from its sources\b/i.test(text)) {
+    const reply = /"reply":\s*\{\s*"source":\s*\{\s*"kind":\s*"message",\s*"id":\s*"([^"]+)"/.exec(
+      context,
+    )?.[1];
+    const row = reply && { text: BRIEF_ROW, sources: [{ kind: "message", id: reply }] };
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: BRIEF_TITLE, needs_you: [], today: [], overnight: row ? [row] : [] },
+      },
+    ];
+  }
   // "write this morning's brief": a brief routine's run that publishes its brief and says nothing
   // after, so the brief is the run's reply; "… and wait" keeps the run going after it, until Stop.
   if (/\bwrite this morning's brief\b/i.test(text))
@@ -192,7 +213,7 @@ export function scriptedAgents({ canSteer = false } = {}): Map<string, AgentAdap
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
-          turns.push(scriptFor(turn.text));
+          turns.push(scriptFor(turn.text, turn.context));
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),

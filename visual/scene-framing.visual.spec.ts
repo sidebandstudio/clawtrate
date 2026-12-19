@@ -751,12 +751,17 @@ test.describe("light and weather", () => {
           controls.length > 0 && controls.every((each) => each.bottom <= frame.top + top),
       };
     });
-  /** Snow and Glints saved on side crops, drawn, and moving where they have room. */
+  /**
+   * Snow and Glints saved on side crops, drawn, and moving where they have room. Lively makes them
+   * a layout: on the default theme's dark side, which glints already, Atmosphere and Light alone
+   * would change only its own.
+   */
   const lit = async (page: Page, moving = true) => {
     await start(page);
     await saveScene(page, [
       ["Atmosphere", "Snow"],
       ["Light", "Glints"],
+      ["Motion", "Lively"],
     ]);
     await escapeSettings(page);
     const frame = chat(page).locator(".scene-frame");
@@ -986,6 +991,36 @@ test.describe("light and weather", () => {
     for (const rate of [6, 30])
       test.describe(`painted in Adjust's preview at ${size.name}, ${rate}x`, () => {
         test.use({ ...contextFor(size), reducedMotion: "reduce" });
+        test("#3522: a side's own light and weather paint beside the preview text over the whole picture", async ({
+          page,
+        }) => {
+          if (rate === 30) test.slow();
+          await start(page);
+          await press(page, "Scene");
+          const sample = sheet(page).locator(".ap-sample");
+          await slowed(page, rate, async () => {
+            // Try a different light, then weather alone, on a side that starts with Glints.
+            await choose(page, "Light", "Warm");
+            for (const [effect, aura] of [
+              ["none", "lantern"],
+              ["snow", "none"],
+            ] as const) {
+              if (effect === "snow") {
+                await choose(page, "Light", "None");
+                await atmosphere(page).selectOption({ label: "Snow" });
+              }
+              await expect(sample.locator(".scene-motion")).toHaveCount(2);
+              await standing(page, ".ap-sample .scene-frame", effect, aura);
+              await expect(sample.locator(".chat-landscape > canvas")).toBeVisible();
+              await expect(html(page)).not.toHaveAttribute("data-scene-frame", /.*/);
+              const paint = await paintOf(page, sample, [...SAMPLE_TEXT, ".ap-sample-bot"]);
+              expect(paint.left).toBeGreaterThan(0);
+              expect(paint.right).toBeGreaterThan(0);
+              expect(paint.under).toEqual([0, 0, 0, 0]);
+            }
+          });
+        });
+
         test(`#3445: each light and each weather paints beside the sample's column, never under its text`, async ({
           page,
         }) => {
@@ -1037,9 +1072,12 @@ test.describe("light and weather", () => {
       }) => {
         if (rate === 30) test.slow();
         await start(page);
+        // Lively makes it a layout on side crops; Atmosphere and Light alone would change only the
+        // default theme's own glints.
         await saveScene(page, [
           ["Atmosphere", "Snow"],
           ["Light", "Glints"],
+          ["Motion", "Lively"],
         ]);
         await escapeSettings(page);
         const frame = chat(page).locator(".scene-frame");
@@ -1329,14 +1367,14 @@ test.describe("light and weather", () => {
   });
 
   /**
-   * Adjust open on gallery theme `name` in dark, on its Scene tab. The page's clock is installed
+   * Adjust open on gallery theme `name` in `mode`, on its Scene tab. The page's clock is installed
    * and paused before the page loads, so nothing of the page's own runs on a timer before a check:
    * light and weather are CSS animations and run on their own.
    */
-  const adjustPaused = async (page: Page, name: string) => {
+  const adjustPaused = async (page: Page, name: string, mode: Theme = "dark") => {
     await page.clock.install({ time: NOW });
     await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
-    await page.goto(`/?${scene}&theme=dark`);
+    await page.goto(`/?${scene}&theme=${mode}`);
     await page.locator(".app").waitFor();
     await framesUntilDrawn(page);
     await useTheme(page, name);
@@ -1390,7 +1428,7 @@ test.describe("light and weather", () => {
     const word = own.toLowerCase();
 
     for (const rate of [6, 30]) {
-      test(`#3501: ${row} None alone on ${name} keeps the whole picture, stops its ${word} at once, and saves a still copy with no layout, at ${rate}x`, async ({
+      test(`#3501: ${row} None alone on ${name} keeps the whole picture, stops its ${word} at once, and saves a copy still on that side with no layout, at ${rate}x`, async ({
         page,
       }) => {
         if (rate === 30) test.slow();
@@ -1412,14 +1450,11 @@ test.describe("light and weather", () => {
         await expect(sheet(page)).toHaveCount(0);
         const [record] = JSON.parse((await saved(page))!) as Record<string, unknown>[];
         expect(record).toMatchObject({ name: `${name} copy` });
-        expect(Object.keys(record!).sort()).toEqual([
-          "dark",
-          "id",
-          "light",
-          "look",
-          "name",
-          "scene",
-        ]);
+        expect(record).not.toHaveProperty("layout");
+        // Dark's own stopped; light keeps its own where it has one (Clawtrate's glints).
+        expect(record!.alive).toEqual(
+          name === "Clawtrate" ? { light: { effect: "none", aura: "glints" } } : undefined,
+        );
         await escapeSettings(page);
         await expect(html(page)).toHaveAttribute("data-palette", record!.id as string);
         // The chat shown again: its whole picture drawn, and still.
@@ -1489,10 +1524,10 @@ test.describe("light and weather", () => {
     return { id: record!.id as string, frame: chat(page).locator(".scene-frame") };
   };
   /** A window of the app opened on what storage holds, its clock paused before it loads. */
-  const windowPaused = async (page: Page) => {
+  const windowPaused = async (page: Page, mode: Theme = "dark") => {
     await page.clock.install({ time: NOW });
     await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
-    await page.goto(`/?${scene}&theme=dark`);
+    await page.goto(`/?${scene}&theme=${mode}`);
     await page.locator(".app").waitFor();
     await framesUntilDrawn(page);
   };
@@ -1604,6 +1639,307 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
     });
   }
+
+  /** Adjust open again on the theme in use, on its Scene tab. */
+  const adjustAgain = async (page: Page) => {
+    await appearance(page);
+    await adjust(page).click();
+    await expect(sheet(page)).toBeVisible();
+    await opened(sheet(page));
+    await press(page, "Scene");
+  };
+  /**
+   * The appearance chosen in Settings, and the chat shown again with its picture drawn. The window
+   * opens again first without the address's appearance, which would otherwise hold it.
+   */
+  const useMode = async (page: Page, mode: "Light" | "Dark") => {
+    if (new URL(page.url()).searchParams.has("theme")) {
+      await page.goto(`/?${scene}`);
+      await page.locator(".app").waitFor();
+      await framesUntilDrawn(page);
+    }
+    await appearance(page);
+    const modes = page.getByRole("radiogroup", { name: "Appearance" });
+    await modes.getByRole("radio", { name: mode }).click();
+    await expect(modes.getByRole("radio", { name: mode })).toBeChecked();
+    await escapeSettings(page);
+    await expect(html(page)).toHaveAttribute("data-theme", mode.toLowerCase());
+    await framesUntilDrawn(page);
+  };
+  /** The theme's own `effect` and `aura` marked over its whole picture, with no layout. */
+  const ownMarked = async (page: Page, effect: string, aura: string) => {
+    await expect(html(page)).toHaveAttribute("data-scene-alive", "");
+    await expect(html(page)).toHaveAttribute("data-scene-effect", effect);
+    await expect(html(page)).toHaveAttribute("data-scene-aura", aura);
+    await expect(html(page)).not.toHaveAttribute("data-scene-frame", /.*/);
+  };
+  /** The newest saved record. */
+  const newest = async (page: Page) =>
+    (JSON.parse((await saved(page))!) as Record<string, unknown>[])[0]!;
+  const glints = { effect: "none", aura: "glints" } as const;
+
+  for (const rate of [6, 30]) {
+    for (const from of ["Save copy", "Save"] as const)
+      test(`#3522: None alone on Lagoon's dark, by ${from}, stops dark at once over the whole picture with no layout, and light keeps its glints after a switch, a reload and in a second window, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await adjustPaused(page, "Lagoon");
+        if (from === "Save") {
+          // A copy first, with only a typeface: both sides glint.
+          await press(page, "Interface");
+          await choose(page, "Typeface", "Mono");
+          await press(page, "Save copy");
+          await expect(sheet(page)).toHaveCount(0);
+          expect((await newest(page)).alive).toEqual({ dark: glints, light: glints });
+          await escapeSettings(page);
+          await framesUntilDrawn(page);
+          await adjustAgain(page);
+        }
+        await ownMarked(page, "none", "glints");
+        const sample = sheet(page).locator(".ap-sample");
+        await slowed(page, rate, async () => {
+          await choose(page, "Light", "None");
+          await expect(sheet(page).getByRole("button", { name: from, exact: true })).toBeVisible();
+          await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+          await wholeAndStill(page, sample);
+        });
+        await press(page, from);
+        await expect(sheet(page)).toHaveCount(0);
+        const record = await newest(page);
+        expect(record).toMatchObject({ scene: "isle", alive: { light: glints } });
+        expect(record).not.toHaveProperty("layout");
+        expect(record.alive).not.toHaveProperty("dark");
+        await escapeSettings(page);
+        await framesUntilDrawn(page);
+        await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+        // Light, switched to here: its own glints, moving over the whole picture.
+        await useMode(page, "Light");
+        await ownMarked(page, "none", "glints");
+        await slowed(page, rate, () => ownMoving(page));
+        // A second window, in each appearance.
+        const second = await page.context().newPage();
+        await windowPaused(second, "light");
+        await expect(html(second)).toHaveAttribute("data-palette", record.id as string);
+        await ownMarked(second, "none", "glints");
+        await slowed(second, rate, () => ownMoving(second));
+        await second.goto(`/?${scene}&theme=dark`);
+        await second.locator(".app").waitFor();
+        await framesUntilDrawn(second);
+        await slowed(second, rate, () =>
+          wholeAndStill(second, chat(second).locator(".chat-landscape")),
+        );
+        await second.close();
+        // This window loaded again.
+        await page.reload();
+        await page.locator(".app").waitFor();
+        await framesUntilDrawn(page);
+        await ownMarked(page, "none", "glints");
+        await slowed(page, rate, () => ownMoving(page));
+      });
+
+    test(`#3522: on Clawtrate, None alone on dark and then on light leaves a copy with no light or weather stored, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await adjustPaused(page, "Clawtrate");
+      await choose(page, "Light", "None");
+      await press(page, "Save copy");
+      await expect(sheet(page)).toHaveCount(0);
+      const { id } = await newest(page);
+      expect(await newest(page)).toMatchObject({ alive: { light: glints } });
+      await escapeSettings(page);
+      await useMode(page, "Light");
+      await ownMarked(page, "none", "glints");
+      await adjustAgain(page);
+      const sample = sheet(page).locator(".ap-sample");
+      await slowed(page, rate, async () => {
+        await choose(page, "Light", "None");
+        await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+        await wholeAndStill(page, sample);
+      });
+      await press(page, "Save");
+      await expect(sheet(page)).toHaveCount(0);
+      const record = await newest(page);
+      expect(record).toMatchObject({ id, scene: "harbor" });
+      expect(record).not.toHaveProperty("alive");
+      expect(record).not.toHaveProperty("layout");
+      await escapeSettings(page);
+      await framesUntilDrawn(page);
+      await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+      await useMode(page, "Dark");
+      await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+    });
+
+    test(`#3522: Atmosphere changed alone on Ocean's dark is saved for dark only, over the whole picture with no layout, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await adjustPaused(page, "Ocean");
+      const sample = sheet(page).locator(".ap-sample");
+      await slowed(page, rate, async () => {
+        await atmosphere(page).selectOption({ label: "Rain" });
+        // The chat changes at once, and the preview isn't framed.
+        await ownMarked(page, "rain", "none");
+        await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+      });
+      await press(page, "Save copy");
+      await expect(sheet(page)).toHaveCount(0);
+      const record = await newest(page);
+      expect(record).toMatchObject({
+        scene: "alpine",
+        alive: { dark: { effect: "rain", aura: "none" } },
+      });
+      expect(record).not.toHaveProperty("layout");
+      expect(record.alive).not.toHaveProperty("light");
+      await escapeSettings(page);
+      await framesUntilDrawn(page);
+      await ownMarked(page, "rain", "none");
+      await slowed(page, rate, () => ownMoving(page));
+      await useMode(page, "Light");
+      await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+    });
+
+    test(`#3522: on Ocean's light, where nothing moves, Atmosphere alone still gives a layout, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await adjustPaused(page, "Ocean", "light");
+      await expect(atmosphere(page)).toHaveValue("none");
+      const sample = sheet(page).locator(".ap-sample");
+      await slowed(page, rate, async () => {
+        await atmosphere(page).selectOption({ label: "Snow" });
+        await expect(sample).toHaveAttribute("data-stage", "");
+        await expect(html(page)).toHaveAttribute("data-scene-frame", "wings");
+      });
+      await press(page, "Save copy");
+      await expect(sheet(page)).toHaveCount(0);
+      const record = await newest(page);
+      expect(record).toMatchObject({ layout: { frame: "wings", effect: "snow", aura: "none" } });
+      expect(record).not.toHaveProperty("alive");
+    });
+  }
+
+  /** The theme in use's file, exported from its card's Export JSON, as the download holds it. */
+  const exported = async (page: Page, name: string) => {
+    await appearance(page);
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: `Options for ${name}` }).click();
+    const downloading = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Export JSON" }).click();
+    const file = await downloading;
+    const text = await (await import("node:fs/promises")).readFile(await file.path(), "utf8");
+    await escapeSettings(page);
+    return text;
+  };
+  /** Another device: a page in a new browser context, Extended on, its clock paused first. */
+  const anotherDevice = async (page: Page) => {
+    const { baseURL } = test.info().project.use;
+    const context = await page
+      .context()
+      .browser()!
+      .newContext({
+        ...(baseURL === undefined ? {} : { baseURL }),
+        viewport: { width: 1440, height: 900 },
+        colorScheme: "dark",
+      });
+    const there = await context.newPage();
+    await enableExtended(there);
+    await windowPaused(there);
+    return there;
+  };
+  /** Import theme's dialog, open in Settings › Appearance. */
+  const importDialog = async (page: Page) => {
+    await appearance(page);
+    await settingsPage(page).getByRole("button", { name: "Import theme" }).click();
+    const dialog = page.getByTestId("theme-dialog");
+    await expect(dialog.getByTestId("theme-drop")).toBeVisible();
+    return dialog;
+  };
+  /** `text` given to Import theme as a person does: a chosen file, pasted text or a drop. */
+  const give = async (dialog: Locator, how: string, texts: string[]) => {
+    const files = texts.map((text) => ({ name: "ocean-copy.json", text }));
+    if (how === "pasted") await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(texts[0]!);
+    else if (how === "chosen")
+      await dialog.locator('input[type="file"]').setInputFiles(
+        files.map((each) => ({
+          name: each.name,
+          mimeType: "application/json",
+          buffer: Buffer.from(each.text),
+        })),
+      );
+    else {
+      const target = dialog.getByTestId("theme-drop");
+      const transfer = await target.page().evaluateHandle((list) => {
+        const data = new DataTransfer();
+        for (const each of list)
+          data.items.add(new File([each.text], each.name, { type: "application/json" }));
+        return data;
+      }, files);
+      await target.dispatchEvent("dragenter", { dataTransfer: transfer });
+      await target.dispatchEvent("dragover", { dataTransfer: transfer });
+      await target.dispatchEvent("drop", { dataTransfer: transfer });
+    }
+  };
+
+  for (const rate of [6, 30])
+    for (const how of ["chosen", "pasted", "dropped"] as const)
+      test(`#3528: an Ocean copy's exported file, ${how} on another device, snows in dark over its whole picture and light is still, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await oceanCopy(page);
+        const text = await exported(page, "Ocean copy");
+        expect(JSON.parse(text)).toMatchObject({
+          scene: "alpine",
+          alive: { dark: { effect: "snow", aura: "none" } },
+        });
+        const there = await anotherDevice(page);
+        const dialog = await importDialog(there);
+        await give(dialog, how, [text]);
+        await dialog.getByRole("button", { name: "Import and apply" }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(settingsPage(there).locator(".ap-notice")).toHaveText("Imported Ocean copy.");
+        const [record] = JSON.parse(
+          (await there.evaluate(() => localStorage.getItem("clawtrate.saved-themes")))!,
+        ) as Record<string, unknown>[];
+        expect(record).toMatchObject({
+          scene: "alpine",
+          alive: { dark: { effect: "snow", aura: "none" } },
+        });
+        expect(record).not.toHaveProperty("layout");
+        await escapeSettings(there);
+        await framesUntilDrawn(there);
+        await expect(html(there)).toHaveAttribute("data-palette", record!.id as string);
+        await wholeAndSnowing(there);
+        await slowed(there, rate, () => snowMoving(chat(there).locator(".scene-frame")));
+        await useMode(there, "Light");
+        await slowed(there, rate, () =>
+          wholeAndStill(there, chat(there).locator(".chat-landscape")),
+        );
+        await there.context().close();
+      });
+
+  test("#3528: a file with light or weather is still a Clawtrate file: alone it imports, with a second file it is refused", async ({
+    page,
+  }) => {
+    await oceanCopy(page);
+    const text = await exported(page, "Ocean copy");
+    expect(JSON.parse(text)).toHaveProperty("alive");
+    for (const how of ["chosen", "dropped"]) {
+      const dialog = await importDialog(page);
+      await give(dialog, how, [text, text]);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "Choose one theme file, or the light and dark files of one theme.",
+      );
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await escapeSettings(page);
+    }
+    const dialog = await importDialog(page);
+    await give(dialog, "chosen", [text]);
+    await expect(dialog.getByRole("button", { name: "Import and apply" })).toBeEnabled();
+    await expect(dialog.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(text);
+  });
 
   test.describe("the gallery's own under reduced motion", () => {
     test.use({ reducedMotion: "reduce" });
