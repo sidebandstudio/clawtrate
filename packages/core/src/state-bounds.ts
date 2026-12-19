@@ -2204,6 +2204,8 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,
+  lastFailure: ENUM,
+  lastDueAt: NUMBER,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitingSessionKey: ID,

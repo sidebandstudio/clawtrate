@@ -12,7 +12,7 @@ export const TEXT_BLOCKS =
   ".bubble :is(p, li, h1, h2, h3, h4, h5, h6, pre, td, th, blockquote), " +
   ".rbrief :is(.rbrief-from, .rbrief-title, .rbrief-read, .rbrief-section-name, .rbrief-empty, " +
   ".rbrief-card-text, .rbrief-acts, .rbrief-row-text, .rbrief-quote-words, .rbrief-quote-note, " +
-  ".rrepeat-offer, .rrepeat-on, .rrepeat-card-head, .rrepeat-field, .rrepeat-foot)";
+  ".rrepeat-offer, .rrepeat-on, .rrepeat-status, .rrepeat-card-head, .rrepeat-field, .rrepeat-foot)";
 
 /**
  * A jump can cross hundreds of turns after a change of width. Lay out the

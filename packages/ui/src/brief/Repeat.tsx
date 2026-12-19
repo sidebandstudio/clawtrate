@@ -1,9 +1,6 @@
-// Under the newest brief in a chat: the offer to repeat it, the card that turns it into a brief
-// routine for the brief's bot, and once one is on, the line that says who sends it, when and the
-// next one. What shows as on or next comes from the routine the engine lists, never from words: a
-// chat with a brief routine, on or paused, is offered nothing more. Turn on reads the bot's
-// routines first, then writes once, and says so in a notice with Undo. Offered only on an engine
-// whose brief routines can name their chat and honour the phone (`briefRoutines`).
+// Under the newest brief in a chat: the offer to repeat it with any bot, or the routine
+// already here. The engine's record says when it runs, whether it is paused and why it missed
+// a brief. Only the create's own answer or receipt can settle a Turn on whose reply was lost.
 import {
   BRIEF_READS,
   gatewayStamp,
@@ -11,10 +8,12 @@ import {
   sameStamp,
   type Bot,
   type BriefRoutineEdit,
+  type ClawtrateBridge,
   type GatewayStamp,
   type NewBriefRoutine,
   type Routine,
   type RoutineBrief,
+  type RoutineFailure,
   type RoutineWrite,
 } from "@clawtrate/core";
 import {
@@ -29,8 +28,9 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
+import { machineName } from "../format.ts";
 import { CloseIcon, RepeatIcon } from "../icons.tsx";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import {
@@ -44,7 +44,7 @@ import {
 } from "../routines/draft.ts";
 import { scheduleWords, viewerZone, zoneCity } from "../routines/schedule.ts";
 import { notSentNote } from "../routines/refusals.ts";
-import { UNDO } from "../routines/words.ts";
+import { ROUTINE_SAID, UNDO } from "../routines/words.ts";
 import { botZones, ZoneSelect } from "../routines/ZoneSelect.tsx";
 import { useWholeReadsContext } from "../whole-text.tsx";
 
@@ -66,8 +66,24 @@ const RISE_MS = 200;
 /** What the card chooses: the days, the time and zone, and whether the phone is told. */
 type Choice = { botId: string; days: number[]; time: string; tz: string; phone: boolean };
 
+/** The routine as it was when Edit opened, on the engine that listed it. */
+type Editor = { routine: Routine; stamp: GatewayStamp };
+type OpenCard = { creating: true } | Editor | null;
+
 /** Only this command's receipt on this engine can confirm a lost Turn on. */
-type Doubt = { commandId: string; stamp: GatewayStamp };
+type Doubt = { botId: string; commandId: string; stamp: GatewayStamp };
+
+// A new brief replaces the message with the card. Its retry still belongs to this
+// viewer, on this engine, in this chat and for this bot.
+const unresolved = new WeakMap<ClawtrateBridge, Map<string, Doubt>>();
+const pendingCreates = (bridge: ClawtrateBridge) => {
+  let pending = unresolved.get(bridge);
+  if (!pending) {
+    pending = new Map();
+    unresolved.set(bridge, pending);
+  }
+  return pending;
+};
 
 /** Only a recurring brief can promise another brief. */
 const repeats = (routine: Routine) =>
@@ -76,13 +92,11 @@ const repeats = (routine: Routine) =>
   !routine.deleteAfterRun;
 
 /** The brief routines whose briefs come to this chat, by the record: its own, or one kept here. */
-function briefRoutinesHere(routines: Routine[], brief: RoutineBrief, taskKey: string): Routine[] {
-  return routines.filter(
-    (each) =>
-      each.purpose === "brief" &&
-      (each.id === brief.routineId || each.sharedSessionKey === taskKey),
-  );
-}
+const briefHere = (routine: Routine, brief: RoutineBrief, taskKey: string) =>
+  routine.purpose === "brief" &&
+  (routine.id === brief.routineId || routine.sharedSessionKey === taskKey);
+
+const pausedLine = (name: string) => `${name}'s brief is paused.`;
 
 /** "HH:MM" of `ms` on the wall clock in `tz`. */
 function wallTime(ms: number, tz: string): string {
@@ -143,6 +157,22 @@ function dayWords(ms: number, now: number, tz: string): string {
   }).format(ms);
 }
 
+/** "today", "yesterday", else the weekday's name ("Saturday"), of a past `ms` in `tz`. */
+function pastDayWords(ms: number, now: number, tz: string): string {
+  const key = (at: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: tz, dateStyle: "short" }).format(at);
+  if (key(ms) === key(now)) return "today";
+  if (key(ms) === key(now - DAY)) return "yesterday";
+  return new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long" }).format(ms);
+}
+
+/**
+ * The failures this line is for, with their reason said, the engine's own sentence for a person: a
+ * run it could not start (its bot not ready, its agent unable to run here). A run whose turn started
+ * and failed is already in the chat as a failed run, and adds nothing here.
+ */
+const LINED_FAILURES: ReadonlySet<RoutineFailure> = new Set(["not-started"]);
+
 const clockIn = (ms: number, tz: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
 
@@ -170,12 +200,16 @@ function onLine(routine: Routine, bot: string, now: number): { lead: string; res
   };
 }
 
+const CHANGED_SINCE = "the routine has changed since.";
+
 /** What a write that wasn't saved says. */
 function writeNote(word: string, result: RoutineWrite): string | null {
   switch (result.status) {
     case "saved":
       return null;
     case "refused":
+      if (word === "save" && result.error === CHANGED_SINCE)
+        return "Couldn't save: it changed meanwhile.";
       return `Couldn't ${word}: ${result.error}`;
     case "unknown":
       return `Not confirmed. ${result.error}`;
@@ -184,7 +218,7 @@ function writeNote(word: string, result: RoutineWrite): string | null {
     case "deleted":
       return `Couldn't ${word}: it was deleted.`;
     case "conflict":
-      return `Couldn't ${word}: it changed meanwhile.`;
+      return `Couldn't ${word}: ${word === "undo" ? CHANGED_SINCE : "it changed meanwhile."}`;
   }
 }
 
@@ -386,7 +420,8 @@ function useKeptRoom(items: { length: number; lastRole: string | null }) {
 function RepeatCard({
   env,
   start,
-  botName,
+  editing,
+  bots,
   routines,
   ownChat,
   now,
@@ -394,10 +429,14 @@ function RepeatCard({
   note,
   onClose,
   onTurnOn,
+  onSave,
+  onTurnOff,
 }: {
   env: CardEnv;
   start: Choice;
-  botName: string;
+  /** The routine on here, when the card edits it rather than making one. */
+  editing: Routine | null;
+  bots: Bot[];
   routines: Routine[];
   /** This chat can take the brief's runs: the person started it, and it is listed open. */
   ownChat: boolean;
@@ -406,6 +445,8 @@ function RepeatCard({
   note: string | null;
   onClose: () => void;
   onTurnOn: (choice: Choice) => void;
+  onSave: (choice: Choice) => void;
+  onTurnOff: () => void;
 }) {
   const [choice, setChoice] = useState(start);
   const ids = useId();
@@ -423,8 +464,18 @@ function RepeatCard({
   const tz = zoneOf(draft);
   const first = choice.days.length ? nextRuns(draft, now)[0] : undefined;
   const away = !env.connected;
-  const chat = ownChat ? "this chat" : `${botName}'s chat`;
-  const where = `${chat}${choice.phone ? " and your phone" : ""}`;
+  const botName = bots.find((each) => each.id === choice.botId)?.name ?? "This bot";
+  // This chat only for the brief's own bot: another bot's briefs go to that bot's chat.
+  const here = editing
+    ? editing.sharedSessionKey === env.taskKey
+    : choice.botId === start.botId && ownChat;
+  // One whose runs each go to a new task: the chip keeps the Routines page's name for that target,
+  // and the footer, about the next brief alone, says the one new task it goes to.
+  const fresh = editing?.target === "isolated";
+  const chat = here ? "this chat" : `${botName}'s chat`;
+  const chip = fresh ? "A new task each run" : chat.replace(/^./u, (first) => first.toUpperCase());
+  const where = `${fresh ? "a new task" : chat}${choice.phone ? " and your phone" : ""}`;
+  const changed = editing && Object.keys(changesFrom(editing, choice, now)).length > 0;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
@@ -440,7 +491,7 @@ function RepeatCard({
     >
       <header className="rrepeat-card-head">
         <h3 id={`${ids}-title`} ref={head} tabIndex={-1}>
-          Repeat this brief
+          {editing ? "Edit this brief" : "Repeat this brief"}
         </h3>
         <button
           type="button"
@@ -453,12 +504,31 @@ function RepeatCard({
         </button>
       </header>
       <div className="rrepeat-field">
-        <span className="rrepeat-label" id={`${ids}-bot`}>
+        <label className="rrepeat-label" id={`${ids}-bot-name`} htmlFor={`${ids}-bot`}>
           Bot
-        </span>
-        <span className="rrepeat-value" aria-labelledby={`${ids}-bot`} data-testid="repeat-bot">
-          {botName}
-        </span>
+        </label>
+        {editing ? (
+          <span
+            className="rrepeat-value"
+            aria-labelledby={`${ids}-bot-name`}
+            data-testid="repeat-bot"
+          >
+            {botName}
+          </span>
+        ) : (
+          <select
+            className="b-select rrepeat-bot"
+            id={`${ids}-bot`}
+            value={choice.botId}
+            onChange={(event) => set({ botId: event.target.value })}
+          >
+            {bots.map((each) => (
+              <option key={each.id} value={each.id}>
+                {each.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
       <div className="rrepeat-field">
         <span className="rrepeat-label" id={`${ids}-to`}>
@@ -466,7 +536,7 @@ function RepeatCard({
         </span>
         <div className="rrepeat-chips" role="group" aria-labelledby={`${ids}-to`}>
           <span className="rrepeat-chip" data-on="" data-fixed="">
-            {chat.replace(/^t/u, "T")}
+            {chip}
           </span>
           <button
             type="button"
@@ -534,7 +604,7 @@ function RepeatCard({
             "Choose at least one day."
           ) : (
             <>
-              First brief{" "}
+              {editing ? "Next brief " : "First brief "}
               <b>
                 {dayWords(first, now, tz)} at {clockIn(first, tz)} {zoneCity(tz)}
               </b>
@@ -543,14 +613,19 @@ function RepeatCard({
           )}
         </p>
         <div className="rrepeat-acts">
+          {editing && (
+            <button type="button" className="button" disabled={busy || away} onClick={onTurnOff}>
+              Turn off
+            </button>
+          )}
           <button
             type="button"
             className="button"
             data-variant="primary"
-            disabled={busy || away || first === undefined}
-            onClick={() => onTurnOn(choice)}
+            disabled={busy || away || first === undefined || (editing !== null && !changed)}
+            onClick={() => (editing ? onSave(choice) : onTurnOn(choice))}
           >
-            Turn on
+            {editing ? "Save" : "Turn on"}
           </button>
         </div>
       </footer>
@@ -609,28 +684,29 @@ function RepeatHere({
   sentAt: number | null;
 }) {
   const state = useClawtrateState();
-  const [open, setOpenState] = useState(false);
+  const [open, setOpenState] = useState<OpenCard>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const runner = useActionRunner(() => {});
   const offer = useRef<HTMLButtonElement>(null);
-  // Whether the card is open now, for an answer that comes after it was closed.
+  const edit = useRef<HTMLButtonElement>(null);
+  // Each opening has its own identity. A late answer belongs to the opening that asked.
   const shown = useRef(open);
-  const doubt = useRef<Doubt | null>(null);
+  const bridge = useBridge();
   const items = env.transcript.items;
   const [box, keepRoom, hold] = useKeptRoom({
     length: items.length,
     lastRole: items.at(-1)?.role ?? null,
   });
-  const setOpen = (next: boolean) => {
+  const setOpen = (next: OpenCard) => {
     shown.current = next;
     setOpenState(next);
   };
 
   const now = useHourClock();
   const { routines } = state.routines;
-  // On or paused, a brief routine here is the chat's: nothing more is offered.
-  const here = briefRoutinesHere(routines, brief, env.taskKey);
+  // On or paused, a brief routine here is the chat's: it is shown, and no other is offered.
+  const here = routines.filter((each) => briefHere(each, brief, env.taskKey));
   const routine = here.find((each) => each.enabled) ?? here[0] ?? null;
   const admin = env.connection.canAdmin;
   const away = !env.connected;
@@ -638,6 +714,8 @@ function RepeatHere({
   const offered = env.connection.briefRoutines === true;
   const owner = (routine && env.bots.find((each) => each.id === routine.botId)) ?? bot;
   const stamp = () => gatewayStamp(env.connection);
+  const doubtKey = (botId: string) =>
+    JSON.stringify([env.connection.gatewayId, env.taskKey, botId]);
   const listedOn = useRef(state.routines.listedOn);
   const undoing = useRef<{
     id: string;
@@ -676,26 +754,56 @@ function RepeatHere({
   const ownChat =
     task !== undefined && task.startedBy === undefined && task.startedByBot === undefined;
 
-  /** The card gives way, its room kept, and focus goes to the offer if it is what takes its place. */
+  /** The card gives way, its room kept, and focus goes to what takes its place. */
   const close = () => {
-    if (!shown.current) return;
+    if (!open || shown.current !== open) return;
     keepRoom();
-    setOpen(false);
+    setOpen(null);
     setNote(null);
-    requestAnimationFrame(() => offer.current?.focus());
+    requestAnimationFrame(() => (edit.current ?? offer.current)?.focus({ preventScroll: true }));
   };
 
   // A brief routine listed for this chat while the card is open (one that landed, or one made
   // elsewhere): the chat has one, so the card goes.
   // A Turn on under way closes it itself, with its notice in the same frame.
+  const editor = open && "routine" in open ? open : null;
+  const creating = open !== null && "creating" in open;
   useLayoutEffect(() => {
-    if (open && routine && !busy) close();
+    if (creating && routine && !busy) close();
+    if (editor && (editor.routine.id !== routine?.id || !sameStamp(editor.stamp, stamp()))) close();
   });
+
+  const tell = (tone: "danger" | "info", text: string) => {
+    undoing.current = null;
+    runner.tell({ tone, text });
+  };
+
+  /** Only offer to undo a change this engine can still identify and guard. */
+  const savedNotice = (
+    made: Routine,
+    change: string | null | undefined,
+    text: string,
+    undo: (ifChange: string) => void,
+  ) => {
+    if (!env.connection.routineGuards || !change || made.change !== change)
+      return tell("info", text);
+    undoing.current = {
+      id: made.id,
+      change,
+      stamp: stamp(),
+      listed: false,
+    };
+    runner.tell({
+      tone: "info",
+      text,
+      action: { label: UNDO, undo: true, onSelect: () => undo(change) },
+    });
+  };
 
   /** Why a write didn't happen: in the card while it is open, else in the notice. */
   const say = (text: string) => {
-    if (shown.current) setNote(text);
-    else runner.tell({ tone: "danger", text });
+    if (open && shown.current === open) setNote(text);
+    else tell("danger", text);
   };
 
   /**
@@ -725,13 +833,10 @@ function RepeatHere({
     } catch (error) {
       reason = errorText(error) || null;
     }
-    runner.tell({
-      tone: "danger",
-      text: reason ? `Couldn't undo: ${reason}` : "Couldn't undo. The brief still repeats.",
-    });
+    tell("danger", reason ? `Couldn't undo: ${reason}` : "Couldn't undo. The brief still repeats.");
   };
 
-  /** Undo of an edit onto the routine that landed: what had landed is put back. */
+  /** Put back only the fields the edit changed. */
   const putBack = async (id: string, edit: BriefRoutineEdit, ifChange: string) => {
     stay();
     let result: RoutineWrite;
@@ -741,44 +846,52 @@ function RepeatHere({
       result = { status: "unknown", error: errorText(error) };
     }
     const why = writeNote("undo", result);
-    if (why) runner.tell({ tone: "danger", text: why });
+    if (why) tell("danger", why);
   };
 
   /** The bot's routines as the engine has them now. */
   const readRoutines = async (botId: string) =>
     (await env.invoke({ type: "readBotRoutines", botId })).routines;
 
+  const resolved = (asked: Doubt) => {
+    const pending = pendingCreates(bridge);
+    const key = doubtKey(asked.botId);
+    if (pending.get(key)?.commandId === asked.commandId) pending.delete(key);
+  };
+
   /** On: the card gives way, and the notice says when, and where when it isn't this chat. */
-  const turnedOn = (made: Routine, change: string | null | undefined, back?: BriefRoutineEdit) => {
-    doubt.current = null;
+  const turnedOn = (
+    asked: Doubt,
+    made: Routine,
+    change: string | null | undefined,
+    back?: BriefRoutineEdit,
+  ) => {
+    resolved(asked);
     close();
     // A receipt proves who made it. Only the routine as it stands can say it still repeats.
     if (!repeats(made))
-      return runner.tell({
-        tone: "danger",
-        text: writeNote("turn it on", { status: "conflict", current: made })!,
-      });
-    if (!made.enabled) return runner.tell({ tone: "info", text: `${bot.name}'s brief is paused.` });
+      return tell("danger", writeNote("turn it on", { status: "conflict", current: made })!);
+    const name = env.bots.find((each) => each.id === made.botId)?.name ?? bot.name;
+    if (!made.enabled) {
+      if (!briefHere(made, brief, env.taskKey)) return tell("info", pausedLine(name));
+      // The line here already says it is paused and offers Turn on.
+      undoing.current = null;
+      return runner.dismiss();
+    }
     const tz = made.schedule.tz ?? viewerZone();
     const days = cadenceWords(made).replace(/ at .*$/u, "");
-    const elsewhere = made.sharedSessionKey === env.taskKey ? "" : ` in ${bot.name}'s chat`;
+    const elsewhere = made.sharedSessionKey === env.taskKey ? "" : ` in ${name}'s chat`;
     const text =
       made.nextRunAt === null
         ? `Repeats ${days}${elsewhere}.`
         : `Repeats ${days}. Next brief ${dayWords(made.nextRunAt, Date.now(), tz)} at ${clockIn(made.nextRunAt, tz)}${elsewhere}.`;
-    if (!change || made.change !== change) return runner.tell({ tone: "info", text });
-    undoing.current = {
-      id: made.id,
-      change,
-      stamp: stamp(),
-      listed: false,
-    };
-    const undo = () => (back ? void putBack(made.id, back, change) : void remove(made, change));
-    runner.tell({ tone: "info", text, action: { label: UNDO, undo: true, onSelect: undo } });
+    savedNotice(made, change, text, (ifChange) =>
+      back ? void putBack(made.id, back, ifChange) : void remove(made, ifChange),
+    );
   };
 
-  const receipt = (asked: Doubt) =>
-    env.invoke({ type: "readRoutineCreate", ...asked }).catch(() => null);
+  const receipt = ({ commandId, stamp }: Doubt) =>
+    env.invoke({ type: "readRoutineCreate", commandId, stamp }).catch(() => null);
 
   // A receipt and a replay both identify the original create. A later edit ends
   // our claim to its choices, even when all the fields came back the same.
@@ -788,16 +901,17 @@ function RepeatHere({
     choice: Choice,
     readOnly = false,
   ) => {
-    if (!made) return void (await env.invoke({ type: "refreshRoutines" }));
+    if (!made || made.botId !== asked.botId)
+      return void (await env.invoke({ type: "refreshRoutines" }));
     if (made.change !== made.id || !made.enabled || !repeats(made)) {
       await env.invoke({ type: "refreshRoutines" });
-      return turnedOn(made, null);
+      return turnedOn(asked, made, null);
     }
     const edit = changesFrom(made, choice, Date.now());
     const same = Object.keys(edit).length === 0;
     if (same || readOnly) {
       await env.invoke({ type: "refreshRoutines" });
-      if (same) turnedOn(made, made.change);
+      if (same) turnedOn(asked, made, made.change);
       return;
     }
     const back: BriefRoutineEdit = {
@@ -818,28 +932,28 @@ function RepeatHere({
     }
     if (result.status !== "saved") return say(writeNote("turn it on", result)!);
     await env.invoke({ type: "refreshRoutines" });
-    turnedOn(result.routine, result.change, back);
+    turnedOn(asked, result.routine, result.change, back);
   };
 
   const turnOn = async (choice: Choice) => {
-    const input = newRoutine(choice, bot.name, ownChat ? env.taskKey : null, Date.now());
+    const name = env.bots.find((each) => each.id === choice.botId)?.name ?? bot.name;
+    const chat = choice.botId === bot.id && ownChat ? env.taskKey : null;
+    const input = newRoutine(choice, name, chat, Date.now());
     setBusy(true);
     setNote(null);
     try {
       // The desktop host can reattach to the same engine on another port. Its
       // target changes, but that engine still holds the original command's receipt.
       const at = stamp();
-      const pending = doubt.current;
-      const asked =
-        pending && at.gatewayId !== null && pending.stamp.gatewayId === at.gatewayId
-          ? { commandId: pending.commandId, stamp: at }
-          : null;
-      doubt.current = asked;
+      const key = doubtKey(choice.botId);
+      const doubts = pendingCreates(bridge);
+      const pending = doubts.get(key);
+      const asked = pending && at.gatewayId !== null ? { ...pending, stamp: at } : null;
       const id = asked && (await receipt(asked));
       if (!asked || id) {
         let before: Routine[];
         try {
-          before = await readRoutines(bot.id);
+          before = await readRoutines(choice.botId);
         } catch (error) {
           return say(`Couldn't turn it on: ${errorText(error)}`);
         }
@@ -852,23 +966,27 @@ function RepeatHere({
 
       // A routine missing from the list may still exist. Only a replay under
       // the original id can tell us it was deleted and we can start over once.
-      const fresh = () => ({ commandId: randomId(), stamp: stamp() });
-      const create = async (attempt: Doubt): Promise<RoutineWrite> => {
+      const fresh = () => ({ botId: choice.botId, commandId: randomId(), stamp: stamp() });
+      const create = async ({ commandId, stamp }: Doubt): Promise<RoutineWrite> => {
         try {
-          return await env.invoke({ type: "createBriefRoutine", input, ...attempt });
+          return await env.invoke({ type: "createBriefRoutine", input, commandId, stamp });
         } catch (error) {
           return { status: "unknown", error: errorText(error) };
         }
       };
-      let attempt = asked ?? fresh();
+      // Another card may have sent this create while we read the list.
+      const sent = doubts.get(key);
+      let attempt = asked ?? (sent && at.gatewayId !== null ? { ...sent, stamp: at } : fresh());
+      const retry = sent?.commandId;
+      doubts.set(key, attempt);
       let result = await create(attempt);
-      if (asked && result.status === "deleted") {
-        doubt.current = null;
+      if (attempt.commandId === retry && result.status === "deleted") {
         attempt = fresh();
+        doubts.set(key, attempt);
         result = await create(attempt);
       }
       if (result.status === "saved") {
-        if (attempt.commandId === asked?.commandId) {
+        if (attempt.commandId === retry) {
           const made = result.routine;
           if (env.connection.routineGuards) return await settle(attempt, made, choice);
           // An older engine replays the first result but can't guard a follow-up edit.
@@ -877,19 +995,23 @@ function RepeatHere({
             repeats(made) &&
             Object.keys(changesFrom(made, choice, Date.now())).length
           ) {
-            doubt.current = null;
+            resolved(attempt);
             close();
-            return runner.tell({
-              tone: "danger",
-              text: `${bot.name}'s brief was already on, so your changes weren't saved. Make them in Routines.`,
-            });
+            return tell(
+              "danger",
+              `${name}'s brief was already on, so your changes weren't saved. Make them in Routines.`,
+            );
           }
         }
-        return turnedOn(result.routine, result.change);
+        return turnedOn(attempt, result.routine, result.change);
       }
-      if (result.status === "refused") doubt.current = null;
-      if (result.status === "unknown") doubt.current = attempt;
-      const after = await readRoutines(bot.id).catch(() => null);
+      if (
+        result.status === "refused" ||
+        result.status === "deleted" ||
+        (result.status === "not-sent" && attempt.commandId !== retry)
+      )
+        resolved(attempt);
+      const after = await readRoutines(choice.botId).catch(() => null);
       if (result.status === "unknown") {
         // Without another press, only read. A matching listing alone proves nothing.
         if (after) {
@@ -901,8 +1023,8 @@ function RepeatHere({
             true,
           );
         }
-        if (shown.current && doubt.current && !goesThere(after ?? [], input))
-          setNote(writeNote("turn it on", result));
+        if (doubts.get(key)?.commandId === attempt.commandId && !goesThere(after ?? [], input))
+          say(writeNote("turn it on", result)!);
         return;
       }
       if (after && goesThere(after, input))
@@ -913,6 +1035,134 @@ function RepeatHere({
     }
   };
 
+  /** A write's result, said in the card while it is open, else in the notice. */
+  const write = async (word: string, send: () => Promise<RoutineWrite>) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const result = await send();
+      const why = writeNote(word, result);
+      if (why) say(why);
+      return result.status === "saved" ? result : null;
+    } catch (error) {
+      say(`Couldn't ${word}: ${errorText(error)}`);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Save: one edit with only what changed, and Undo puts back what was there. */
+  const save = async ({ routine: target, stamp: at }: Editor, choice: Choice) => {
+    const changes = changesFrom(target, choice, Date.now());
+    if (!Object.keys(changes).length) return;
+    const guarded = env.connection.routineGuards === true;
+    if (guarded && !target.change)
+      return say(writeNote("save", { status: "conflict", current: target })!);
+    const back: BriefRoutineEdit = {
+      ...(changes.schedule ? { schedule: target.schedule } : {}),
+      ...(changes.deliver && target.deliver ? { deliver: target.deliver } : {}),
+    };
+    const saved = await write("save", () =>
+      env.invoke({
+        type: "updateBriefRoutine",
+        id: target.id,
+        edit: changes,
+        stamp: at,
+        ...(guarded && target.change ? { ifChange: target.change } : {}),
+      }),
+    );
+    if (!saved) return;
+    close();
+    savedNotice(
+      saved.routine,
+      saved.change,
+      `Saved “${target.name}”`,
+      (ifChange) => void putBack(target.id, back, ifChange),
+    );
+  };
+
+  /** A list can lag behind an edit, including one that made this a different job. */
+  const checkToggle = async (target: Routine, at: GatewayStamp): Promise<RoutineWrite | null> => {
+    if (env.connection.routineGuards && !target.change)
+      return { status: "conflict", current: target };
+    let current: Routine | null;
+    try {
+      current = await env.invoke({ type: "readRoutine", id: target.id, stamp: at });
+    } catch {
+      return { status: "not-sent", reason: "offline" };
+    }
+    if (
+      current?.id === target.id &&
+      current.purpose === "brief" &&
+      current.change === target.change &&
+      current.enabled === target.enabled
+    )
+      return null;
+    await env.invoke({ type: "refreshRoutines" }).catch(() => undefined);
+    return current ? { status: "conflict", current } : { status: "deleted" };
+  };
+
+  /** Turn off pauses it, and Turn on resumes it; each with Undo, which undoes only that change. */
+  const setEnabled = async (target: Routine, enabled: boolean, at: GatewayStamp, undo?: string) => {
+    if (undo !== undefined) stay();
+    // A press while the last is unanswered writes nothing.
+    else if (!holdPress()) return;
+    let result: RoutineWrite;
+    try {
+      const blocked = undo === undefined ? await checkToggle(target, at) : null;
+      const ifChange = undo ?? (env.connection.routineGuards ? target.change : undefined);
+      result =
+        blocked ??
+        (await env.invoke({
+          type: "setRoutineEnabled",
+          id: target.id,
+          enabled,
+          ...(ifChange === undefined ? {} : { ifChange }),
+          listedOn: listedOn.current,
+          stamp: at,
+        }));
+    } catch (error) {
+      result = { status: "unknown", error: errorText(error) };
+    } finally {
+      if (undo === undefined) letGo();
+    }
+    if (
+      undo !== undefined &&
+      (result.status === "deleted" ||
+        (result.status === "refused" && result.error === "That routine does not exist."))
+    )
+      return tell("danger", `Couldn't undo: ${CHANGED_SINCE}`);
+    const why = writeNote(
+      undo !== undefined ? "undo" : enabled ? "turn it on" : "turn it off",
+      result,
+    );
+    if (why) return undo !== undefined ? tell("danger", why) : say(why);
+    if (undo !== undefined || result.status !== "saved") return;
+    close();
+    const text = enabled ? ROUTINE_SAID.resumed(target.name) : ROUTINE_SAID.paused(target.name);
+    savedNotice(
+      result.routine,
+      result.change,
+      text,
+      (change) => void setEnabled(target, !enabled, at, change),
+    );
+  };
+
+  // One press at a time for Turn off and Turn on: held from the press, before any
+  // drawing, until its answer.
+  const pressing = useRef(false);
+  const holdPress = () => {
+    if (pressing.current) return false;
+    pressing.current = true;
+    setBusy(true);
+    return true;
+  };
+  const letGo = () => {
+    pressing.current = false;
+    setBusy(false);
+  };
+
   const start: Choice = {
     botId: bot.id,
     days: WEEKDAYS,
@@ -920,16 +1170,51 @@ function RepeatHere({
     tz: usualZone(routines, bot.id) ?? "auto",
     phone: true,
   };
+  const tz = routine?.schedule.tz ?? viewerZone();
+  // The last run, by the record, since this brief: skipped as missed while the machine was away, or
+  // failed. A run skipped as busy, too soon or for no subscription says nothing here.
+  const since =
+    routine !== null &&
+    routine.enabled &&
+    routine.lastRunAt !== null &&
+    routine.lastRunAt > (sentAt ?? 0);
+  const missed = since && routine.lastStatus === "skipped" && routine.lastSkip === "missed";
+  const failed =
+    since &&
+    routine.lastStatus === "error" &&
+    routine.lastFailure !== undefined &&
+    LINED_FAILURES.has(routine.lastFailure);
+  const reason = failed && routine.lastError ? routine.lastError : null;
+  // The time a machine came back cannot tell us when a missed brief was due.
+  const due = routine?.lastDueAt;
+  const editing = editor && choiceOf(editor.routine, now);
   // Still drawn as the record lists a routine here, so the guard above measures it as it goes.
-  const card = offered && open;
+  const card = offered && (creating || editing !== null);
 
   return (
     <div className="rrepeat" data-testid="repeat" ref={box} tabIndex={-1}>
+      {due !== undefined && (missed || failed) && (
+        <div
+          className="rrepeat-status"
+          role="status"
+          data-testid={missed ? "repeat-missed" : "repeat-failed"}
+        >
+          <p>
+            {owner.name} couldn&apos;t write {pastDayWords(due, now, tz)}&apos;s brief
+            {missed
+              ? `: ${machineName(env.connection)} was away at ${clockIn(due, tz)}.`
+              : reason
+                ? `: ${reason}`
+                : "."}
+          </p>
+        </div>
+      )}
       {card ? (
         <RepeatCard
           env={env}
-          start={start}
-          botName={bot.name}
+          start={editing ?? start}
+          editing={editor?.routine ?? null}
+          bots={env.bots}
           routines={routines}
           ownChat={ownChat}
           now={now}
@@ -937,13 +1222,43 @@ function RepeatHere({
           note={note}
           onClose={close}
           onTurnOn={(choice) => void turnOn(choice)}
+          onSave={(choice) => editor && void save(editor, choice)}
+          onTurnOff={() => editor && void setEnabled(editor.routine, false, editor.stamp)}
         />
-      ) : routine ? (
-        routine.enabled &&
+      ) : routine?.enabled ? (
         repeats(routine) && (
           <div className="rrepeat-on" data-testid="repeat-on">
             <RepeatIcon className="rrepeat-on-icon" />
             <OnLine routine={routine} bot={owner.name} now={now} />
+            {admin && !away && offered && choiceOf(routine, now) !== null && (
+              <button
+                ref={edit}
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => setOpen({ routine, stamp: stamp() })}
+              >
+                Edit
+              </button>
+            )}
+          </div>
+        )
+      ) : routine ? (
+        repeats(routine) && (
+          <div className="rrepeat-offer" data-testid="repeat-paused">
+            <p>{pausedLine(owner.name)}</p>
+            {admin && !away && (
+              <button
+                ref={offer}
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={busy}
+                onClick={() => void setEnabled(routine, true, stamp())}
+              >
+                Turn on
+              </button>
+            )}
           </div>
         )
       ) : admin && offered ? (
@@ -958,7 +1273,7 @@ function RepeatHere({
             type="button"
             className="button"
             disabled={away}
-            onClick={() => setOpen(true)}
+            onClick={() => setOpen({ creating: true })}
           >
             <RepeatIcon />
             Repeat this brief
