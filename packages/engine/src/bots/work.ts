@@ -31,6 +31,7 @@ import {
   FOLDER_PAGE,
   FOLDER_PIECE_BYTES,
   botPathFacts,
+  folderIdentity,
   listBotFiles,
   listBotFolder,
   listBots,
@@ -236,27 +237,24 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   });
 }
 
-function folderChanged(record: EngineRecord, botId: string, missing: boolean): void {
+function folderChanged(
+  record: EngineRecord,
+  botId: string,
+  identity: ReturnType<typeof folderIdentity>,
+): void {
   record.commit({
     id: `bot-folder:${randomUUID()}`,
     kind: "bot.folder",
-    payload: { botId, missing },
+    payload: { botId, missing: identity === "missing", unverified: identity === "unverified" },
     at: Date.now(),
   });
-}
-
-function ownFolder(root: string, row: Pick<Bot, "id" | "createdAt">): boolean {
-  try {
-    return readBot(root, row.id).createdAt === row.createdAt;
-  } catch {
-    return false;
-  }
 }
 
 /** Marks a bot that was missing its folder ready again once its own folder is back at its path. */
 export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
   const row = record.view((state) => state.bot(botId));
-  if (row?.failure === "missing" && ownFolder(botsRoot, row)) folderChanged(record, botId, false);
+  if (row?.failure === "missing" && folderIdentity(botsRoot, row) === "own")
+    folderChanged(record, botId, "own");
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
@@ -337,10 +335,9 @@ export function createBotResolver(options: {
     if (settings === undefined) return undefined;
     const row = record.view((state) => state.bot(botId));
     if (!row) return undefined;
-    if (!ownFolder(botsRoot, row)) {
-      if (look) folderChanged(record, botId, true);
-      return undefined;
-    }
+    const identity = folderIdentity(botsRoot, row);
+    if (look && identity !== "own") folderChanged(record, botId, identity);
+    if (identity === "missing") return undefined;
     let parts: ContextPart[];
     try {
       // What changed in its memory since the engine last looked is not this turn's.
@@ -354,7 +351,7 @@ export function createBotResolver(options: {
       });
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
-        folderChanged(record, botId, true);
+        folderChanged(record, botId, "missing");
       return undefined;
     }
     return {
@@ -542,11 +539,11 @@ export function botReaders(options: {
         // A folder put back under the same name must still belong to this bot.
         const own = row.failure === "missing" ? row.createdAt : undefined;
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own);
-        if (row.failure === "missing") folderChanged(record, botId, false);
+        if (row.failure === "missing") folderChanged(record, botId, "own");
         return { value };
       } catch (error) {
         if (error instanceof BotError && error.code === "not-found") {
-          if (row.status === "ready") folderChanged(record, botId, true);
+          if (row.status === "ready") folderChanged(record, botId, "missing");
           return missing();
         }
         return refusalOf(error);

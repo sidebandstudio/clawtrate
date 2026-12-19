@@ -741,13 +741,23 @@ export function writeBot(root: string, id: string, bot: Bot): { bot: Bot; own: b
  * refused as not found, so a folder put at this bot's path is never taken for it; one gone or
  * broken is no bot's.
  */
-function ownBotJson(folders: Folder[], bot: Bot): boolean {
+function ownBotJson(folders: Folder[], bot: Pick<Bot, "id" | "createdAt">): boolean {
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
+  confirmFolders(folders);
   const found = read === undefined ? undefined : parseBot(read.text, bot.id, KNOWN_AGENTS);
   if (found !== undefined && found.createdAt !== bot.createdAt) {
     throw new BotError("not-found", "no such bot");
   }
   return found !== undefined;
+}
+
+/** A damaged settings file can be rewritten, but cannot establish the bot's identity. */
+export function folderIdentity(root: string, bot: Pick<Bot, "id" | "createdAt">) {
+  try {
+    return ownBotJson(botFolder(root, bot.id).folders, bot) ? "own" : "unverified";
+  } catch {
+    return "missing";
+  }
 }
 
 /** `bot` under `id`, as `parseBot` reads it back, or refused when it is no bot. */

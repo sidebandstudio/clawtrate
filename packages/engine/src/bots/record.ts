@@ -622,6 +622,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     else if (work === "change" && row.failure === "missing")
       Object.assign(patch, ok && own === true ? { status: "ready" } : { failure: "missing" });
   }
+  if (work === "change" && own === false) patch.unverified = true;
   // The command the work was for, so what waits on it knows its own report.
   if (typeof requestId === "string") patch.requestId = requestId;
   if (ok && bot !== undefined) patch.bot = bot;
@@ -1040,6 +1041,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.folder"(state, { payload }) {
     const botId = String(payload.botId);
     const row = state.bot(botId);
+    if (row?.status === "ready" && payload.unverified) return settled({ botId, unverified: true });
     if (row === undefined || state.botWorkWaiting(botId)) return NOTHING;
     if (payload.missing && row.status === "ready") {
       return settled({ botId, status: "failed", failure: "missing" });
@@ -1355,9 +1357,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     // Its check-ins stop while it is removed and start again, from now, when it is back.
     const is = payload.status;
-    if (is !== undefined && is !== was)
+    if ((is !== undefined && is !== was) || payload.unverified)
       db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
-    if (is === "removed" || payload.failure === "missing")
+    if (is === "removed" || payload.failure === "missing" || payload.unverified)
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);

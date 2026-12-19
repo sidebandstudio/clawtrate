@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type * as fs from "node:fs";
-import { readFileSync, renameSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
@@ -245,5 +245,31 @@ it.each([1, 2, MAX_ATTEMPTS])(
     await worker.drain();
     expect(record.view((s) => s.bot(BOT_ID)?.status)).toBe("ready");
     expect(record.shell().connections?.[0]?.grants).toEqual([]);
+  },
+);
+
+it.each(["turn", "repair"])(
+  "#3616: a broken settings file permits a %s without keeping grants or accepting an older Allow",
+  async (step) => {
+    const botsRoot = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot });
+    putBack(botsRoot, true);
+    const { connectionId } = testConnection(record, BOT_ID);
+    const grant = {
+      connectionId,
+      botId: BOT_ID,
+      mode: "allow",
+      capability: "read",
+      reviewed: record.shell().sequence,
+    };
+    writeFileSync(join(botsRoot, BOT_ID, "bot.json"), "not json");
+    if (step === "repair") {
+      commit(record, "bot.update", { botId: BOT_ID, model: "small" }, "edit");
+      await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+    }
+    const resolve = createBotResolver({ record, botsRoot, rules: "" });
+    expect(await resolve(BOT_ID)).toBeDefined();
+    expect(record.shell().connections?.[0]?.grants).toEqual([]);
+    expect(commit(record, "grant.set", grant, "late").receipt.status).toBe("refused");
   },
 );
