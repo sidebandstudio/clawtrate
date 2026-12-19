@@ -1374,6 +1374,17 @@ describe("the iOS app", () => {
         tap(first),
         waitFor({ id: "routine-active" }),
         see({ text: "Morning notes" }),
+        tap({ text: "More" }),
+        tap("Edit"),
+        waitFor({ id: "routine-name" }, 30_000),
+        see("Edit routine"),
+        see("Cancel"),
+        see({ text: "Save", enabled: false }),
+      ]);
+      await shoot(`routine-editor-${phonePosture}`);
+      await steps("routine-editor-cancel", [
+        tap("Cancel"),
+        waitGone({ id: "routine-name" }),
         navBack("Routines"),
         waitFor(second),
         navBack("Home"),
