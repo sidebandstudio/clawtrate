@@ -1333,7 +1333,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     // Its check-ins stop while it is removed and start again, from now, when it is back.
     const is = payload.status;
-    if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
+    if (is === "removed" && was !== "removed") {
+      db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
+      botChanged(db, id, "removed", event.occurredAt);
+    }
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
   },
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */

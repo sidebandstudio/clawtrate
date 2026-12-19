@@ -17,7 +17,7 @@ describe("the engine's server", () => {
     const told = await serve(testRecord(), { computer });
     const peer = await connect(told.port);
     peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
-    expect(await peer.next()).toMatchObject({ t: "welcome", computer });
+    expect(await peer.next()).toMatchObject({ t: "welcome", computer, connections: true });
 
     const untold = await serve(testRecord());
     const other = await connect(untold.port);

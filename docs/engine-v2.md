@@ -505,6 +505,21 @@ Where a change goes:
 - A new call kind: its scope in `CALL_SCOPES`, and a caller in the `callers` passed in `start.ts`.
 - A new field on anything a client sees: its type in `src/wire/frames.ts`.
 
+### Account connections
+
+The owner's `welcome` includes `connections: true`. Only the owner gets `shell.connections`. Older apps can ignore both fields. Without the welcome flag, a client must leave the commands and reads below alone.
+
+Each entry in `connections` has an `id`, a `provider` (`google`), an `address`, a `state` (`connected`, `needs-reconnect` or `disconnected`), the granted `scopes`, `connectedAt` in milliseconds and a list of `grants`. Each grant names a `botId`, a `capability` and a `mode`. The engine omits grants for bots whose agent the app cannot display.
+
+- `grant.set` (command, `owner`) takes `{ connectionId, botId, capability, mode }`. A missing grant means `off`, including for a new bot. Only a ready bot on a connected account can gain access. Reading mail (`read`), drafting (`draft`) and reading events (`calendar-read`) take `off`, `ask` or `allow`. Sending (`send`) and changing events (`calendar-change`) take only `off` or `ask`. Enabling Send sets Draft to Ask if it was off. Turning Draft off turns Send off.
+- `connection.log` (read, `owner`) takes `{ connectionId, before? }` and returns `{ entries, before? }`. Pass the returned `before` to read the next page. Each page holds up to 100 entries, newest first. An entry has an increasing `id`, `at` in milliseconds, `connectionId`, `botId`, `capability`, `outcome` (`ok`, `blocked`, `asked`, `denied` or `failed`), `count` and up to 50 `itemIds` of at most 256 characters each. It carries no message or event text.
+
+Migration 66 adds three tables. The engine alone records the account in `connections` through `connection.record`. Its `connection.recorded` event replaces the scope list and clears any grants that lost their scope in the same transaction. Read needs `gmail.readonly`, Draft and Send need `gmail.compose`, and reading and changing events each need their own scope, `calendar.events.readonly` and `calendar.events` respectively. No scope implies another. The `grant.changed` event updates `connection_grants`. Removing a bot or losing the connection clears the affected grants. Restoring either leaves access off.
+
+The engine writes `connection_log` directly so entries leave no copy in the event stream. It keeps the latest 1,000 entries across all accounts. Reads exclude entries older than 30 days. Appending an entry or pruning the record deletes expired rows. Removing a bot leaves its past actions in this history.
+
+The record and wire carry no account credentials. [ConnectionKeychain](../packages/engine/src/connections/keychain.ts) names entries by connection id on the engine's machine. Only a test stand-in exists. The engine makes no provider requests and offers no account sign-in.
+
 ### Machines bots work on
 
 A machine bots work on is another computer that joins this engine, its home, so the home's bots can work there ([docs/design/machines.md](design/machines.md) §3). The home keeps the bots; the machine keeps its own rules. No turn runs on a machine yet (#2531).

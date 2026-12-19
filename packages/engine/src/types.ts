@@ -4,6 +4,7 @@ import type { BotView } from "./bots/record.ts";
 import type { BriefView } from "./briefs/state.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
+import type { ConnectionView } from "./connections/record.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
@@ -120,6 +121,7 @@ export interface StateView
     MakeView,
     CheckInView,
     CallView,
+    ConnectionView,
     ImportView,
     SubscriptionView,
     SettingsView {

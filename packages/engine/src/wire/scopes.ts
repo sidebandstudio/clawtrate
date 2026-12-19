@@ -62,6 +62,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "call.end": "operate",
   "call.heard": "operate",
   "call.feedback": "operate",
+  "grant.set": "owner",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
@@ -96,6 +97,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
+  "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.

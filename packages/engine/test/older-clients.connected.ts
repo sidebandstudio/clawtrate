@@ -432,7 +432,7 @@ describe.each(BEFORE_RETRIES)(
   "the app released as $tag, on an engine offering every agent it knows",
   { timeout: 120_000 },
   ({ tag, commit }) => {
-    it("lists, opens and sends on its own bots, and is sent nothing of a kind it can't read", async () => {
+    it("lists, opens and sends on its own bots, ignores account grants and sees only kinds it reads", async () => {
       offerUnreleased(true);
       onTestFinished(() => offerUnreleased(false));
       const dir = release(tag, commit);
@@ -448,6 +448,15 @@ describe.each(BEFORE_RETRIES)(
            VALUES (?, ?, 'null', ?, 'full', 0, 'ready', ?)`,
         ).run(id, id, agent, agent);
       db.close();
+      e.ok("connection.record", {
+        id: "notes",
+        provider: "google",
+        address: "notes@example.invalid",
+        state: "connected",
+        scopes: ["gmail.readonly"],
+        connectedAt: 1000,
+      });
+      e.ok("grant.set", { connectionId: "notes", botId: "ada", capability: "read", mode: "allow" });
       const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
       for (const botId of ["otto", "kira", "cody"]) e.ok("task.create", { botId });
       const { port } = await serve(e.record());

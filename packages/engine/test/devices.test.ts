@@ -184,6 +184,66 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
+  it("only the owner sees connected accounts, changes grants or reads their log", async () => {
+    const { port, me, record } = await setUp();
+    const account = {
+      id: "notes",
+      provider: "google",
+      address: "notes@example.invalid",
+      state: "connected",
+      scopes: ["gmail.readonly"],
+      connectedAt: 500,
+    };
+    record.commit({ id: "add", kind: "connection.record", payload: account, at: 500 });
+    const { peer, frame } = await pair(port, (await makeCode(me)).code);
+    expect(frame).not.toHaveProperty("connections");
+    for (const viewer of [me, peer]) viewer.send({ t: "follow", stream: "shell" });
+    expect((await me.next()).connections).toEqual([{ ...account, grants: [] }]);
+    expect(await peer.next()).not.toHaveProperty("connections");
+    const grant = { botId: "bot-1", capability: "read", mode: "allow" };
+    const command = {
+      t: "command",
+      id: "set",
+      kind: "grant.set",
+      payload: { ...grant, connectionId: "notes" },
+    };
+    peer.send(command);
+    expect(await peer.next()).toMatchObject({ t: "result", ok: false, reason: "not allowed" });
+    expect(await ask(peer, "read", "connection.log", { connectionId: "notes" })).toEqual({
+      refused: "not allowed",
+    });
+    me.send(command);
+    expect(await me.next()).toMatchObject({ t: "result", ok: true });
+    expect((await me.next()).connections).toEqual([{ ...account, grants: [grant] }]);
+    expect(await peer.next()).not.toHaveProperty("connections");
+    expect(peer.texts.join("")).not.toContain(account.address);
+    record.logConnectionAccess({
+      botId: grant.botId,
+      connectionId: "notes",
+      capability: "read",
+      outcome: "ok",
+      count: 1,
+      itemIds: ["item-1"],
+    });
+    expect(await ask(me, "read", "connection.log", { connectionId: "notes" })).toEqual({
+      value: {
+        entries: [
+          {
+            id: 1,
+            at: expect.any(Number),
+            botId: grant.botId,
+            connectionId: "notes",
+            capability: "read",
+            outcome: "ok",
+            count: 1,
+            itemIds: ["item-1"],
+          },
+        ],
+      },
+    });
+    expect(me.texts.join("")).not.toMatch(/"(token|password|cookie|session|body)":/i);
+  });
+
   const macCalls = [
     "computer.set",
     "computer.settings",

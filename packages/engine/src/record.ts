@@ -6,6 +6,9 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
+import { appendAccess, pruneAccess } from "./connections/log.ts";
+import { shellConnections } from "./connections/record.ts";
+import type { ConnectionAccess } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { shellImport } from "./import/record.ts";
@@ -186,6 +189,7 @@ export class EngineRecord {
           ),
         ),
         ...shellImport(this.#db),
+        connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
         settings: readSettings(this.#db),
       }),
@@ -201,6 +205,11 @@ export class EngineRecord {
         (payload: Payload) => transaction(this.#db, () => reader(this.#db, payload), "DEFERRED"),
       ]),
     );
+  }
+
+  /** Appends only the outcome and item references. No event or receipt copies the entry. */
+  logConnectionAccess(access: ConnectionAccess): void {
+    transaction(this.#db, () => appendAccess(this.#db, access));
   }
 
   /** The device sessions and the sharing switch, which no command or event touches. */
@@ -287,9 +296,12 @@ export class EngineRecord {
     return () => this.#listeners.delete(listener);
   }
 
-  /** Deletes events older than a day that every state row reflects; receipts stay. */
+  /** Prunes expired account access and returns the number of events deleted. Receipts stay. */
   prune(now: number): number {
-    return transaction(this.#db, () => log.prune(this.#db, now));
+    return transaction(this.#db, () => {
+      pruneAccess(this.#db, now);
+      return log.prune(this.#db, now);
+    });
   }
 
   /** Starts the one worker that runs this record's effects. */

@@ -1125,6 +1125,40 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // `{ agent, tools }`; null before any said.
     sql: "ALTER TABLE bots ADD COLUMN tools_json TEXT;",
   },
+  {
+    version: 66,
+    // Missing grants are off. The access log outlives a bot, within its retention limits.
+    sql: `
+      CREATE TABLE connections (
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL CHECK (provider = 'google'),
+        address TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        state TEXT NOT NULL CHECK (state IN ('connected', 'disconnected', 'needs-reconnect')),
+        scopes_json TEXT NOT NULL,
+        connected_at INTEGER NOT NULL
+      );
+      CREATE TABLE connection_grants (
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        mode TEXT NOT NULL CHECK (mode IN ('allow', 'ask')),
+        CHECK (mode = 'ask' OR capability NOT IN ('send', 'calendar-change')),
+        PRIMARY KEY (connection_id, bot_id, capability)
+      );
+      CREATE TABLE connection_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'blocked', 'asked', 'denied', 'failed')),
+        occurred_at INTEGER NOT NULL,
+        item_count INTEGER NOT NULL CHECK (item_count >= 0),
+        item_ids_json TEXT NOT NULL
+      );
+      CREATE INDEX connection_log_by_time ON connection_log (occurred_at);
+      CREATE INDEX connection_log_by_account ON connection_log (connection_id, id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
