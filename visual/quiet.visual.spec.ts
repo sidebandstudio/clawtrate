@@ -153,7 +153,8 @@ test.describe("the default conversation (7.11)", () => {
     await expect(command.getByRole("tab", { name: "Raw" })).toHaveCount(0);
     await expect(command.locator(".step-body")).not.toContainText("Command");
     // The record stays under the list.
-    await expect(line.locator(".run-record")).toContainText("run-1");
+    await expect(line.locator(".run-record")).toHaveAttribute("data-run-id", "run-1");
+    await expect(line.locator(".run-record")).toHaveText(/^scripted\/dev-1\s·Copy run id$/);
   });
 
   test("F-551: a focused action waiting for the person that is then refused leaves focus on the transcript while the run works", async ({
