@@ -548,6 +548,23 @@
   color: var(--text-faint);
 }
 
+/* "Copy run id": quiet words at the line's own size. Pulled back by their padding, the words start
+   where the record does when alone or wrapped, and sit the line's gap after the dot. */
+.run-record .button.copy-words {
+  height: 24px;
+  margin-left: -8px;
+  padding: 0 8px;
+  font-size: inherit;
+}
+
+.run-record .button.copy-words[data-copied="failed"] {
+  color: var(--danger);
+}
+
+[data-input="touch"] .run-record .button.copy-words {
+  height: 32px;
+}
+
 /* Readable views particular to a kind. */
 .action-links {
   margin: 0 0 12px;
