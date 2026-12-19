@@ -2,16 +2,18 @@
 // as the brief, on the fixture's briefs (`briefs=on`, `fixture/briefs.ts`): its head, the line
 // saying what it read with its "i", what needs the person with its count, today in time order and
 // overnight. A card's and a row's sources open in place, one quote at a time (#3523), and a row's
-// words can be quoted at their place in the reply's stored words. A brief the state did not keep
+// words can be quoted at their place in the reply's stored words. A card's question is answered
+// under it, and a card with nothing to answer opens its task (#3534). A brief the state did not keep
 // whole, and a reply with no brief, are drawn as their words. The page clock is held before every
 // load, and only it moves the quote that closes as the next opens.
 //
 // With BRIEF_PICTURES naming a folder, each state's still is saved there too, and with
-// BRIEF_RECORDINGS also three recordings at normal speed with a counter on screen.
+// BRIEF_RECORDINGS also the recordings at normal speed with a counter on screen.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { test, type Browser, type Page } from "@playwright/test";
+import { test, type Browser, type Locator, type Page } from "@playwright/test";
 import { expect, NOW, picture, settle, type Theme } from "./fixture.ts";
+import type { QuestionCard, RoutineBrief } from "../packages/core/src/index.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 const OUT = process.env.BRIEF_PICTURES;
@@ -1095,6 +1097,934 @@ if (OUT)
         await page.waitForTimeout(800);
         const video = page.video();
         await page.context().close();
+        await video?.saveAs(join(OUT!, `${name}.webm`));
+      });
+  });
+
+// Answering from a card, and "Open task" (#3534) ----------------------------------------------
+
+const ASKING_TASK = "agent:otto:backup-check";
+const ASKED_CARD = "turn-backup-ask:call_keep_copies";
+const DAYS = { turnId: "turn-backup-ask", requestId: "call_keep_days" };
+const DAYS_CARD = `${DAYS.turnId}:${DAYS.requestId}`;
+
+type AnswerHost = SourceHost & {
+  sendFrom(view: string, command: Host["sent"][number]): Promise<void>;
+  invoke(command: Host["sent"][number]): Promise<unknown>;
+};
+
+const needsYou = (page: Page, title = "Monday brief") => section(page, title, "Needs you");
+/** Needs you's own heading, with its count. */
+const countOf = (page: Page, title = "Monday brief") =>
+  needsYou(page, title).locator(".rbrief-section-name");
+const card = (page: Page, index: number, title = "Monday brief") =>
+  needsYou(page, title).getByTestId("brief-card").nth(index);
+const answerButton = (within: Locator) =>
+  within.getByRole("button", { name: "Answer", exact: true });
+const asked = (within: Locator) => within.getByTestId("brief-question");
+const questionCard = (within: Locator) => asked(within).getByTestId("question-card");
+/** The answers and dismissals the page wrote, in order. */
+const answerWrites = async (page: Page) =>
+  (await sent(page)).filter(
+    (each) => each.type === "answerQuestion" || each.type === "dismissQuestion",
+  );
+/** How many views hold the asking task open, and how often the page read its history. */
+const askingHolds = (page: Page) =>
+  page.evaluate(
+    (key) => (window as unknown as { clawtrateFixture: Host }).clawtrateFixture.holds(key),
+    ASKING_TASK,
+  );
+const askingReads = (page: Page) =>
+  page.evaluate(
+    (key) =>
+      (window as unknown as { clawtrateFixture: Host }).clawtrateFixture.reads.filter(
+        (each) => each === key,
+      ).length,
+    ASKING_TASK,
+  );
+
+/** Change the brief item `messageId` in the brief chat, as `edit` changes its brief. */
+async function changeBrief(page: Page, messageId: string, edit: (brief: RoutineBrief) => void) {
+  const brief = await page.evaluate(
+    ({ chat, messageId }) =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture
+        .getState()
+        .transcripts[chat]!.items.find((item) => item.messageId === messageId)!.routineBrief!,
+    { chat: CHAT, messageId },
+  );
+  edit(brief);
+  await page.evaluate(
+    ({ chat, messageId, brief }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const items = state.transcripts[chat]!.items.map((item) =>
+          item.messageId === messageId ? { ...item, routineBrief: brief } : item,
+        );
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [chat]: { ...state.transcripts[chat]!, items } },
+        };
+      });
+    },
+    { chat: CHAT, messageId, brief },
+  );
+}
+
+/**
+ * A second question waiting in the asking task, which the Monday brief's second card cites in
+ * place of the DNS failure: two cards whose questions are in one task.
+ */
+async function twoQuestions(page: Page) {
+  await page.evaluate(
+    ({ key, first, second }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const asking = state.transcripts[key]!;
+        const like = asking.questions.find((each) => each.id === first)!;
+        const days = {
+          ...structuredClone(like),
+          id: second,
+          questions: [
+            {
+              ...like.questions[0]!,
+              question: "Keep the old backups for 30 days, or 7?",
+              options: [
+                { index: 0, label: "30 days", description: null, value: "30" },
+                { index: 1, label: "7 days", description: null, value: "7" },
+              ],
+            },
+          ],
+        };
+        return {
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [key]: { ...asking, questions: [...asking.questions, days] },
+          },
+        };
+      });
+    },
+    { key: ASKING_TASK, first: ASKED_CARD, second: DAYS_CARD },
+  );
+  await changeBrief(page, "brief-monday", (brief) => {
+    const ids = { ...DAYS, taskId: ASKING_TASK };
+    brief.needsYou[1] = {
+      text: "Otto asks how long to keep the old backups.",
+      sources: [{ kind: "request", ...ids, botId: "otto" }],
+      answers: [ids],
+    };
+  });
+}
+
+/** The Sunday brief cites the Monday brief's question too: two briefs in one chat, one question. */
+async function sundayCitesIt(page: Page) {
+  await changeBrief(page, "brief-sunday", (brief) => {
+    const ids = { turnId: "turn-backup-ask", requestId: "call_keep_copies", taskId: ASKING_TASK };
+    brief.needsYou = [
+      {
+        text: "Otto still asks whether to keep two copies of last night's backup or one.",
+        sources: [{ kind: "request", ...ids, botId: "otto" }],
+        answers: [ids],
+      },
+    ];
+  });
+}
+
+/**
+ * The asking task as no view of this page holds it: Answer reads it through the shared hold. Its
+ * row in the list waits on a question while `waiting`, as the engine marks it, or on nothing.
+ */
+async function askingNotHeld(page: Page, waiting = true) {
+  await page.evaluate(
+    ({ key, waiting }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const transcripts = { ...state.transcripts };
+        delete transcripts[key];
+        const tasksByBot = Object.fromEntries(
+          Object.entries(state.tasksByBot).map(([bot, tasks]) => [
+            bot,
+            tasks.map((task) => {
+              if (task.key !== key) return task;
+              const { waitingFor: _, waitingSince: __, ...rest } = task;
+              return waiting
+                ? { ...rest, status: "waiting" as const, waitingFor: "question" as const }
+                : { ...rest, status: "done" as const };
+            }),
+          ]),
+        );
+        return { ...state, transcripts, tasksByBot };
+      });
+    },
+    { key: ASKING_TASK, waiting },
+  );
+}
+
+/** The asking task's questions in its record, as `edit` changes them. */
+async function changeQuestions(page: Page, edit: (questions: QuestionCard[]) => QuestionCard[]) {
+  const questions = await page.evaluate(
+    (key) =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.getState().transcripts[
+        key
+      ]!.questions,
+    ASKING_TASK,
+  );
+  await page.evaluate(
+    ({ key, questions }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [key]: { ...state.transcripts[key]!, questions } },
+      }));
+    },
+    { key: ASKING_TASK, questions: edit(questions) },
+  );
+}
+
+test.describe("#3534: answering a brief's question from its card", () => {
+  test("#3534: one write from the card, shown answered from the record, the count going 2, 1, gone", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await twoQuestions(page);
+    const heading = countOf(page);
+    await expect(heading).toHaveText("Needs you2");
+    const first = card(page, 0);
+    const second = card(page, 1);
+    await answerButton(first).click();
+    await expect(answerButton(first)).toHaveAttribute("aria-expanded", "true");
+    // The question as its own task draws it, with no ×: a brief only answers.
+    await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
+    await expect(questionCard(first).getByRole("heading")).toHaveText(
+      "Keep two copies of last night's backup, or one?",
+    );
+    await expect(first.getByRole("button", { name: /^Dismiss/ })).toHaveCount(0);
+    await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
+    // Pressed, not yet answered: the record still says waiting, and so does the brief.
+    await expect(questionCard(first)).toHaveAttribute("aria-busy", "true");
+    await expect(heading).toHaveText("Needs you2");
+    await run(page, 400);
+    expect(await answerWrites(page)).toEqual([
+      expect.objectContaining({
+        type: "answerQuestion",
+        key: ASKING_TASK,
+        questionId: ASKED_CARD,
+        // The option pressed, by its place: "Two copies".
+        answers: { answer: [{ option: 0 }] },
+      }),
+    ]);
+    await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
+    await expect(questionCard(first)).toContainText("Two copies");
+    await expect(answerButton(first)).toHaveCount(0);
+    await expect(heading).toHaveText("Needs you1");
+    // The other card's question, in the same task, is still waiting, and nothing is loading.
+    await expect(answerButton(second)).toBeVisible();
+    await expect(needsYou(page).getByText("Loading…")).toHaveCount(0);
+    await answerButton(second).click();
+    await questionCard(second).getByRole("radio", { name: "7 days" }).click();
+    await run(page, 400);
+    await expect(questionCard(second)).toHaveAttribute("data-state", "answered");
+    await expect(heading).toHaveText("Needs you");
+    await expect(needsYou(page).locator(".rbrief-count")).toHaveCount(0);
+    expect((await answerWrites(page)).map((each) => each.type)).toEqual([
+      "answerQuestion",
+      "answerQuestion",
+    ]);
+  });
+
+  test("#3534: one row with two questions counts once until both are answered", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await open(page, "dark");
+    await twoQuestions(page);
+    await changeBrief(page, "brief-monday", (brief) => {
+      const [first, second] = brief.needsYou;
+      brief.needsYou = [
+        {
+          text: "Otto asks how many copies to keep and for how long.",
+          sources: [...first!.sources, ...second!.sources],
+          answers: [...first!.answers, ...second!.answers],
+        },
+      ];
+    });
+    const row = card(page, 0);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    await answerButton(row).click();
+    await questionCard(row).getByRole("radio", { name: "Two copies" }).click();
+    await run(page, 400);
+    await expect(questionCard(row).first()).toHaveAttribute("data-state", "answered");
+    await expect(countOf(page)).toHaveText("Needs you1");
+    await expect(answerButton(row)).toHaveAttribute("aria-expanded", "true");
+    await expect(questionCard(row).nth(1)).toHaveAttribute("data-state", "pending");
+    await needsYou(page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await still(page, "two-questions-dark-1440");
+    await questionCard(row).getByRole("radio", { name: "7 days" }).press("Escape");
+    await expect(answerButton(row)).toBeFocused();
+    await expect(questionCard(row)).toHaveCount(1);
+    await expect(questionCard(row)).toHaveAttribute("data-state", "answered");
+    await answerButton(row).click();
+    await questionCard(row).getByRole("radio", { name: "7 days" }).click();
+    await run(page, 400);
+    await expect(row.locator('[data-testid="question-card"][data-state="answered"]')).toHaveCount(
+      2,
+    );
+    await expect(countOf(page)).toHaveText("Needs you");
+    await expect(answerButton(row)).toHaveCount(0);
+    expect(await answerWrites(page)).toEqual([
+      expect.objectContaining({
+        type: "answerQuestion",
+        key: ASKING_TASK,
+        questionId: ASKED_CARD,
+        answers: { answer: [{ option: 0 }] },
+      }),
+      expect.objectContaining({
+        type: "answerQuestion",
+        key: ASKING_TASK,
+        questionId: DAYS_CARD,
+        answers: { answer: [{ option: 1 }] },
+      }),
+    ]);
+  });
+
+  test("#3534: a question settled in another task leaves the row's second question answerable", async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await heatNotHeld(page);
+    await changeBrief(page, "brief-monday", (brief) => {
+      const first = brief.needsYou[0]!;
+      const other = { taskId: HEAT_TASK, turnId: "turn-heat", requestId: "pick-day" };
+      first.sources.unshift({ kind: "request", ...other, botId: "clawtrate-main-bot" });
+      first.answers.unshift(other);
+    });
+    const row = card(page, 0);
+    await expect(countOf(page)).toHaveText("Needs you2");
+    await answerButton(row).click();
+    await expect(questionCard(row)).toHaveCount(1);
+    await questionCard(row).getByRole("radio", { name: "One copy" }).click();
+    await run(page, 400);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    await expect(row.getByRole("button", { name: /^Open task Heat pump/ })).toBeVisible();
+    expect(await heatHolds(page)).toBe(0);
+    expect(await answerWrites(page)).toEqual([
+      expect.objectContaining({ type: "answerQuestion", key: ASKING_TASK, questionId: ASKED_CARD }),
+    ]);
+  });
+
+  test("#3534: a repeated reference opens just one question", async ({ page }) => {
+    await open(page, "dark");
+    await changeBrief(page, "brief-monday", (brief) => {
+      const { answers } = brief.needsYou[0]!;
+      answers.push({ ...answers[0]! });
+    });
+    const row = card(page, 0);
+    await answerButton(row).click();
+    await expect(questionCard(row)).toHaveCount(1);
+    await questionCard(row).getByRole("radio", { name: "Two copies" }).click();
+    await run(page, 400);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    expect(await answerWrites(page)).toHaveLength(1);
+  });
+
+  test("#3534: answered in its own task while the brief is open, the brief's card follows", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const first = card(page, 0);
+    await answerButton(first).click();
+    await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
+    // Answered from another window of the same host: its record changes, the brief follows.
+    await page.evaluate(
+      ({ key, id }) =>
+        (window as unknown as { clawtrateFixture: AnswerHost }).clawtrateFixture.sendFrom(
+          "second-window",
+          {
+            type: "answerQuestion",
+            key,
+            questionId: id,
+            answers: { answer: ["One copy"] },
+          } as never,
+        ),
+      { key: ASKING_TASK, id: ASKED_CARD },
+    );
+    await run(page, 400);
+    await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
+    await expect(questionCard(first)).toContainText("One copy");
+    await expect(answerButton(first)).toHaveCount(0);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    // The one answer is the other window's: the brief wrote nothing.
+    expect(await answerWrites(page)).toEqual([
+      expect.objectContaining({ answers: { answer: ["One copy"] } }),
+    ]);
+  });
+
+  test("#3534: two briefs citing one question: answered in one, both show it, neither loading", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await sundayCitesIt(page);
+    const sunday = card(page, 0, "Sunday brief");
+    await expect(countOf(page, "Sunday brief")).toHaveText("Needs you1");
+    await answerButton(sunday).click();
+    await expect(questionCard(sunday)).toHaveAttribute("data-state", "pending");
+    const monday = card(page, 0);
+    await answerButton(monday).click();
+    await questionCard(monday).getByRole("radio", { name: "Two copies" }).click();
+    await run(page, 400);
+    for (const each of [monday, sunday]) {
+      await expect(questionCard(each)).toHaveAttribute("data-state", "answered");
+      await expect(answerButton(each)).toHaveCount(0);
+    }
+    await expect(countOf(page, "Sunday brief")).toHaveText("Needs you");
+    await expect(countOf(page)).toHaveText("Needs you1");
+    await expect(page.getByTestId("brief").getByText("Loading…")).toHaveCount(0);
+    expect(await answerWrites(page)).toHaveLength(1);
+  });
+
+  test("#3534: a question whose task isn't held is read through the shared hold, released by its last reader", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await sundayCitesIt(page);
+    await askingNotHeld(page);
+    // Not read here: the brief's own word stands, and Answer is offered.
+    await expect(countOf(page)).toHaveText("Needs you2");
+    const monday = card(page, 0);
+    await answerButton(monday).click();
+    await expect(asked(monday)).toHaveText("Loading…");
+    await run(page, 200);
+    await expect(questionCard(monday)).toHaveAttribute("data-state", "pending");
+    expect(await askingHolds(page)).toBe(1);
+    const sunday = card(page, 0, "Sunday brief");
+    await answerButton(sunday).click();
+    await run(page, 200);
+    await expect(questionCard(sunday)).toHaveAttribute("data-state", "pending");
+    expect(await askingHolds(page)).toBe(1);
+    expect(await askingReads(page)).toBe(1);
+    // The Monday card closes: the Sunday card still reads it.
+    await answerButton(monday).click();
+    await run(page, 200);
+    await expect(questionCard(sunday)).toHaveAttribute("data-state", "pending");
+    expect(await askingHolds(page)).toBe(1);
+    // The last reader closes: the hold goes.
+    await answerButton(sunday).click();
+    await run(page, 200);
+    expect(await askingHolds(page)).toBe(0);
+    expect(await answerWrites(page)).toEqual([]);
+  });
+
+  test("#3534: settled in its own task, which isn't held, the card opens that task and leaves the count", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    // Answered in its task and let go: its row waits on nothing, as the rail's mark says.
+    await askingNotHeld(page, false);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    const first = card(page, 0);
+    await expect(answerButton(first)).toHaveCount(0);
+    await expect(asked(first)).toHaveCount(0);
+    // Said above its "Open task", as a gone question is said.
+    const note = first.locator(".rbrief-quote-note");
+    const opens = first.getByRole("button", { name: "Open task", exact: true });
+    await expect(note).toHaveText("This question is no longer open.");
+    expect((await note.boundingBox())!.y).toBeLessThan((await opens.boundingBox())!.y);
+    // Nothing read to find out: no hold is taken for it.
+    expect(await askingHolds(page)).toBe(0);
+    const before = (await sent(page)).length;
+    await first.getByRole("button", { name: "Open task", exact: true }).click();
+    await run(page, 400);
+    await expect(page.locator("h1.task-line")).toContainText("Weekly backup check");
+    const after = (await sent(page)).slice(before);
+    expect(
+      after.flatMap((each) => (each.type === "openSession" && !each.preview ? [each.key] : [])),
+    ).toEqual([ASKING_TASK]);
+    expect(await answerWrites(page)).toEqual([]);
+  });
+
+  test("#3534: settled elsewhere, once its task is loaded the card shows the answer", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const held = await page.evaluate(
+      (key) =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.getState()
+          .transcripts[key]!,
+      ASKING_TASK,
+    );
+    await askingNotHeld(page, false);
+    const first = card(page, 0);
+    await expect(first.getByRole("button", { name: "Open task", exact: true })).toBeVisible();
+    // The task loaded, by another view or by opening it: its record shows the answer.
+    await page.evaluate(
+      ({ key, held, id }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        const questions = held.questions.map((each) =>
+          each.id === id
+            ? { ...each, status: "answered" as const, answers: { answer: ["One copy"] } }
+            : each,
+        );
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: { ...state.transcripts, [key]: { ...held, questions } },
+        }));
+      },
+      { key: ASKING_TASK, held, id: ASKED_CARD },
+    );
+    await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
+    await expect(questionCard(first)).toContainText("One copy");
+    await expect(first.locator(".rbrief-card-text + .rbrief-quote-note")).toHaveCount(0);
+    await expect(first.getByRole("button", { name: /^Open task/ })).toHaveCount(0);
+    await expect(countOf(page)).toHaveText("Needs you1");
+  });
+
+  // An answered card has nothing to press: no row of buttons is left, "1 source" stands beside
+  // the sentence's first line, and the answer follows the sentence at the card's own gap.
+  for (const size of [SIZES[0], SIZES[2]])
+    test(`#3534: an answered card has no empty row, at ${size.name}`, async ({ page }) => {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await open(page, "dark");
+      const first = card(page, 0);
+      await answerButton(first).click();
+      await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
+      await run(page, 400);
+      await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
+      await expect(first.locator(".rbrief-acts").getByRole("button")).toHaveText(["1 source"]);
+      const box = async (locator: Locator) => (await locator.boundingBox())!;
+      const words = await box(first.locator(".rbrief-card-text"));
+      const line = await first
+        .locator(".rbrief-card-text")
+        .evaluate((element) => parseFloat(getComputedStyle(element).lineHeight));
+      const more = await box(first.getByRole("button", { name: "1 source" }));
+      // Beside the first line, to the right of the words.
+      expect(more.x).toBeGreaterThanOrEqual(words.x + words.width);
+      expect(more.y).toBeLessThan(words.y + line);
+      expect(more.y + more.height).toBeGreaterThan(words.y);
+      // The answer at the card's own gap under the sentence, with nothing between.
+      const gap = await first.evaluate((element) => parseFloat(getComputedStyle(element).rowGap));
+      const question = await box(asked(first));
+      expect(Math.abs(question.y - (words.y + words.height) - gap)).toBeLessThanOrEqual(1);
+      await expect(first).toHaveAttribute("data-bare", "true");
+    });
+
+  test("#3534: a question withdrawn, its task deleted, or answered before the brief opened", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    // Answered before the brief drew: the card shows it answered, from the record, at once.
+    await load(page, "dark");
+    await changeQuestions(page, (questions) =>
+      questions.map((each) =>
+        each.id === ASKED_CARD
+          ? { ...each, status: "answered", answers: { answer: ["One copy"] } }
+          : each,
+      ),
+    );
+    await run(page, 400);
+    await expect(briefs(page)).toHaveCount(3);
+    const first = card(page, 0);
+    await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
+    await expect(questionCard(first)).toContainText("One copy");
+    await expect(answerButton(first)).toHaveCount(0);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    // Withdrawn: gone from its task's record.
+    await changeQuestions(page, (questions) => questions.filter((each) => each.id !== ASKED_CARD));
+    await expect(asked(first)).toHaveText("This question is no longer open.");
+    await expect(answerButton(first)).toHaveCount(0);
+    await expect(countOf(page)).toHaveText("Needs you1");
+    // Its task deleted.
+    await page.evaluate((key) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: {
+            ...state.transcripts[key]!,
+            status: "error",
+            error: "That task was deleted.",
+            items: [],
+            questions: [],
+          },
+        },
+      }));
+    }, ASKING_TASK);
+    await expect(asked(first)).toHaveText("This task is no longer there.");
+    expect(await answerWrites(page)).toEqual([]);
+  });
+
+  test("#3534: without leave to answer, Answer shows why and can't be pressed", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, canAnswer: false },
+      }));
+    });
+    const first = card(page, 0);
+    const answer = answerButton(first);
+    await expect(answer).toBeVisible();
+    await expect(answer).toHaveAttribute("aria-disabled", "true");
+    await expect(answer).toHaveAccessibleDescription(
+      "You can read this question but not answer it from this device.",
+    );
+    // Pressed as a person would: it is announced as unavailable, so the press is forced through.
+    await answer.click({ force: true });
+    await run(page, 200);
+    await expect(asked(first)).toHaveCount(0);
+    expect(await answerWrites(page)).toEqual([]);
+  });
+
+  test("#3534: a refused answer is said on the card, which stays answerable", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await page.evaluate(() => {
+      const host = (window as unknown as { clawtrateFixture: AnswerHost }).clawtrateFixture;
+      const invoke = host.invoke;
+      host.invoke = async (command) => {
+        if (command.type === "answerQuestion") {
+          host.invoke = invoke;
+          throw new Error("The engine is busy. Try again.");
+        }
+        return invoke(command);
+      };
+    });
+    const first = card(page, 0);
+    await answerButton(first).click();
+    await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
+    await run(page, 400);
+    await expect(questionCard(first).getByRole("alert")).toHaveText(
+      "Couldn't send. The engine is busy. Try again.",
+    );
+    await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
+    await expect(countOf(page)).toHaveText("Needs you2");
+    // Answerable still: the next press goes through.
+    await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
+    await run(page, 400);
+    await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
+    await expect(countOf(page)).toHaveText("Needs you1");
+  });
+
+  test("#3534: Answer and a source open in one card; Esc closes each, then the answer", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const first = card(page, 0);
+    await answerButton(first).click();
+    const more = first.getByRole("button", { name: "1 source" });
+    await more.click();
+    const chip = first.getByRole("button", { name: "Otto's question" });
+    await chip.click();
+    await expect(first.getByTestId("brief-quote")).toBeVisible();
+    await expect(questionCard(first)).toBeVisible();
+    // Esc on the source closes its quote; the answer stays open.
+    await page.keyboard.press("Escape");
+    await run(page, LEAVE_MS);
+    await expect(first.getByTestId("brief-quote")).toHaveCount(0);
+    await expect(chip).toBeFocused();
+    await expect(questionCard(first)).toBeVisible();
+    // A typed answer: Esc clears it first, then closes the answer and leaves focus on Answer.
+    const own = questionCard(first).getByRole("textbox");
+    await own.fill("Keep both until Friday");
+    await page.keyboard.press("Escape");
+    await expect(own).toHaveValue("");
+    await expect(questionCard(first)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(asked(first)).toHaveCount(0);
+    await expect(answerButton(first)).toBeFocused();
+    await expect(answerButton(first)).toHaveAttribute("aria-expanded", "false");
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    // Esc from an option closes it too, and nothing was answered or dismissed.
+    await answerButton(first).click();
+    await questionCard(first).getByRole("radio", { name: "Two copies" }).focus();
+    await page.keyboard.press("Escape");
+    await expect(asked(first)).toHaveCount(0);
+    await expect(answerButton(first)).toBeFocused();
+    expect(await answerWrites(page)).toEqual([]);
+  });
+
+  test("#3534: a long question, choice and bot name stay inside the card at phone width", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "light");
+    const long = "W".repeat(140);
+    await page.evaluate(
+      ({ key, id, long }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const asking = state.transcripts[key]!;
+          const questions = asking.questions.map((each) => {
+            if (each.id !== id) return each;
+            const item = each.questions[0]!;
+            return {
+              ...each,
+              questions: [
+                {
+                  ...item,
+                  question: `Keep ${long} of last night's backup?`,
+                  options: [{ ...item.options[0]!, label: `Two ${long}` }, item.options[1]!],
+                },
+              ],
+            };
+          });
+          return {
+            ...state,
+            bots: state.bots.map((bot) =>
+              bot.id === "otto" ? { ...bot, name: `Otto ${"B".repeat(80)}` } : bot,
+            ),
+            transcripts: { ...state.transcripts, [key]: { ...asking, questions } },
+          };
+        });
+      },
+      { key: ASKING_TASK, id: ASKED_CARD, long },
+    );
+    const first = card(page, 0);
+    await answerButton(first).click();
+    await expect(questionCard(first)).toContainText(long);
+    const box = (await first.boundingBox())!;
+    const inner = (await questionCard(first).boundingBox())!;
+    expect(inner.x).toBeGreaterThanOrEqual(box.x);
+    expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 1);
+    expect(
+      await first.evaluate((element) =>
+        [element, ...element.querySelectorAll("*")]
+          .filter((node) => node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0)
+          .map((node) => node.className),
+      ),
+    ).toEqual([]);
+    expect(
+      await monday(page).evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  });
+
+  test("#3534: a question card in a brief never expires unanswered", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const first = card(page, 0);
+    await answerButton(first).click();
+    await page.clock.runFor(3 * 60 * 60 * 1000);
+    await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
+    await expect(
+      questionCard(first).getByRole("radio", { name: "Two copies" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    await expect(countOf(page)).toHaveText("Needs you2");
+  });
+
+  // At each height the reading line falls on another of the brief's lines, or on the stamp above
+  // it: whatever it holds, what opens in a card grows below and the card stays.
+  for (const height of [900, 1000, 1100])
+    for (const opens of ["the answer", "a card's source"] as const)
+      test(`#3534: opening ${opens} at the end of the chat keeps the brief where it is, ${height} high`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width: 1440, height });
+        await open(page, "dark");
+        const transcript = page.locator(".transcript");
+        const end = () =>
+          transcript.evaluate((element) =>
+            Math.round(element.scrollHeight - element.scrollTop - element.clientHeight),
+          );
+        await expect.poll(end).toBeLessThan(2);
+        const first = card(page, 0);
+        const top = async () => Math.round((await first.boundingBox())!.y);
+        const before = await top();
+        if (opens === "the answer") {
+          await answerButton(first).click();
+          await run(page, 400);
+          await expect(questionCard(first)).toBeVisible();
+        } else {
+          await first.getByRole("button", { name: "1 source" }).click();
+          await first.getByRole("button", { name: "Otto's question" }).click();
+          await run(page, 400);
+          await expect(first.getByTestId("brief-quote")).toBeVisible();
+        }
+        expect(await top()).toBe(before);
+      });
+
+  test("#3534: under reduced motion the answer opens still", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const first = card(page, 0);
+    await answerButton(first).click();
+    await expect(asked(first)).toHaveCSS("animation-name", "none");
+    await expect(asked(first)).toHaveCSS("opacity", "1");
+  });
+
+  test("#3534: records of the answer open and answered", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    const first = card(page, 0);
+    await answerButton(first).click();
+    await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
+    await toTop(page, "Monday brief");
+    await picture(needsYou(page), "brief-answer-open.png");
+    await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
+    await run(page, 400);
+    await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
+    await expect(countOf(page)).toHaveText("Needs you1");
+    await picture(needsYou(page), "brief-answered.png");
+  });
+});
+
+test.describe('#3534: "Open task"', () => {
+  test("#3534: a card with nothing to answer opens its task, and writes nothing", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    // The question's card answers; it has no "Open task".
+    await expect(card(page, 0).getByRole("button", { name: /^Open task/ })).toHaveCount(0);
+    const before = (await sent(page)).length;
+    const dns = card(page, 1);
+    await dns.getByRole("button", { name: "Open task", exact: true }).click();
+    await run(page, 400);
+    await expect(page.locator("h1.task-line")).toContainText("DNS blocklist review");
+    // Only what opening any task sends: its hold and the mark that it was opened.
+    const after = (await sent(page)).slice(before);
+    expect(
+      after.filter(
+        (each) =>
+          each.type !== "openSession" &&
+          each.type !== "closeSession" &&
+          !(each.type === "markTask" && each.opened),
+      ),
+    ).toEqual([]);
+  });
+
+  test("#3534: with sources in several tasks, it names the task it opens", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await changeBrief(page, "brief-monday", (brief) => {
+      brief.needsYou[1]!.sources = [
+        { kind: "task", taskId: "agent:otto:dns-blocklist", botId: "otto" },
+        { kind: "task", taskId: HEAT_TASK, botId: "clawtrate-main-bot" },
+      ];
+    });
+    const dns = card(page, 1);
+    const opens = dns.getByRole("button", { name: "Open task DNS blocklist review" });
+    await expect(opens).toHaveText("Open task");
+    await expect(opens).toHaveAttribute("title", "Opens DNS blocklist review");
+    await opens.click();
+    await run(page, 400);
+    await expect(page.locator("h1.task-line")).toContainText("DNS blocklist review");
+  });
+});
+
+for (const rate of [6, 30]) {
+  test(`#3534: answering from a card with the CPU slowed, at ${rate}x`, async ({ page }) => {
+    if (rate === 30) test.slow();
+    await page.setViewportSize({ width: 1440, height: 1500 });
+    await open(page, "dark");
+    await slowed(page, rate, async () => {
+      const first = card(page, 0);
+      await answerButton(first).click();
+      await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
+      await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
+      // Held by the clock: the record answers when the clock passes the engine's reply.
+      await expect(questionCard(first)).toHaveAttribute("aria-busy", "true");
+      await run(page, 280);
+      await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
+      await run(page, 40);
+      await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
+      await expect(countOf(page)).toHaveText("Needs you1");
+    });
+  });
+}
+
+// Pictures only when asked for: no check rests on them.
+if (OUT)
+  test.describe("#3534: pictures", () => {
+    for (const theme of ["dark", "light"] as const)
+      for (const size of [SIZES[0], SIZES[2]])
+        test(`#3534: answer from a card, ${theme} at ${size.name}`, async ({ page }) => {
+          await page.setViewportSize({ width: size.width, height: size.height });
+          await open(page, theme);
+          const first = card(page, 0);
+          await needsYou(page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+          await still(page, `open-task-${theme}-${size.name}`);
+          await answerButton(first).click();
+          await expect(questionCard(first)).toHaveAttribute("data-state", "pending");
+          await run(page, 400);
+          await needsYou(page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+          await still(page, `answer-open-${theme}-${size.name}`);
+          await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
+          await run(page, 400);
+          await expect(countOf(page)).toHaveText("Needs you1");
+          await needsYou(page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+          await still(page, `answered-${theme}-${size.name}`);
+        });
+  });
+
+// Recordings at normal speed, with a counter on screen: the page clock is left alone.
+if (OUT)
+  test.describe("#3534: recordings", () => {
+    for (const [name, motion, interrupted] of [
+      ["recording-answer-open", "no-preference", false],
+      ["recording-answer-interrupted", "no-preference", true],
+      ["recording-answer-reduced-motion", "reduce", false],
+    ] as const)
+      test(`#3534: ${name}`, async ({ browser }) => {
+        const { baseURL, locale, timezoneId } = test.info().project.use;
+        const context = await browser.newContext({
+          ...(baseURL === undefined ? {} : { baseURL }),
+          ...(locale === undefined ? {} : { locale }),
+          ...(timezoneId === undefined ? {} : { timezoneId }),
+          colorScheme: "dark",
+          reducedMotion: motion,
+          viewport: { width: 1440, height: 1000 },
+          recordVideo: {
+            dir: test.info().outputPath("video"),
+            size: { width: 1440, height: 1000 },
+          },
+        });
+        const page = await context.newPage();
+        await page.addInitScript(() => {
+          const start = performance.now();
+          const draw = () => {
+            let tag = document.getElementById("brief-counter");
+            if (!tag && document.body) {
+              tag = document.createElement("div");
+              tag.id = "brief-counter";
+              tag.style.cssText =
+                "position:fixed;top:8px;right:60px;z-index:99999;font:600 14px monospace;background:#000;color:#ff0;padding:4px 8px;border-radius:6px";
+              document.body.append(tag);
+            }
+            if (tag) tag.textContent = `${Math.round(performance.now() - start)} ms`;
+            requestAnimationFrame(draw);
+          };
+          requestAnimationFrame(draw);
+        });
+        await page.goto(`/?${SCENE}&theme=dark`);
+        await expect(briefs(page)).toHaveCount(3);
+        await needsYou(page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+        await page.waitForTimeout(600);
+        const first = card(page, 0);
+        await answerButton(first).click();
+        if (interrupted) {
+          // Pressed again during the rise, then once more.
+          await page.waitForTimeout(60);
+          await answerButton(first).click();
+          await page.waitForTimeout(60);
+          await answerButton(first).click();
+        }
+        await page.waitForTimeout(900);
+        await questionCard(first).getByRole("radio", { name: "Two copies" }).click();
+        await page.waitForTimeout(1200);
+        const video = page.video();
+        await context.close();
         await video?.saveAs(join(OUT!, `${name}.webm`));
       });
   });

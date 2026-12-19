@@ -136,6 +136,36 @@
   margin-left: auto;
 }
 
+/* A card with nothing to press has no row of buttons: its sources stand beside the sentence's
+   first line, and what opens under it spans the card. */
+.rbrief-card[data-bare] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  align-items: start;
+}
+
+.rbrief-card[data-bare] > :not(.rbrief-card-text, .rbrief-acts) {
+  grid-column: 1 / -1;
+}
+
+/* Centred on the first line, and only that high, so the row is the sentence's own. */
+.rbrief-card[data-bare] > .rbrief-acts {
+  height: calc(var(--text-base) * 1.45);
+}
+
+/* The question a card offers to answer, as its own card, rising in under the card's words. */
+.rbrief-question {
+  animation: rbrief-quote-in var(--dur-base) var(--ease-out) both;
+}
+
+.rbrief-question .card {
+  max-width: none;
+  margin-top: 0;
+  background: var(--bg-inset);
+  --presence-surface: var(--bg-inset);
+}
+
 .rbrief-rows {
   display: flex;
   flex-direction: column;

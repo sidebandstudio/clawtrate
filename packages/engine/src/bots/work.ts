@@ -51,6 +51,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
+import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { changeItem, listMemory, seeMemory, writtenByPerson } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
@@ -625,6 +626,30 @@ export function botCallers(options: {
       // As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it.
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return {};
+    }),
+    // Archives a skill the bot made or changed in a turn: nothing outside the bot's folder changes.
+    "bot.skill.undo": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const changeId = payloadText(payload, "changeId");
+      const kept = record.readers()["skill.change"]?.({ changeId });
+      if (kept === undefined || !("value" in kept)) {
+        throw new BotError("invalid", asMessage(SKILL_NOTHING_TO_UNDO));
+      }
+      const { value } = kept as {
+        value: { botId: string; messageId: string; change: LearnedSkill };
+      };
+      if (value.botId !== botId) throw new BotError("invalid", asMessage(SKILL_NOTHING_TO_UNDO));
+      const at = Date.now();
+      undoLearned(botsRoot, botId, value.change, at);
+      record.commit({
+        id: `skill-undo:${changeId}`,
+        kind: "skill.undo",
+        payload: { changeId, messageId: value.messageId },
+        at,
+      });
       return {};
     }),
   };

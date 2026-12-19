@@ -1230,6 +1230,18 @@ export type EngineLine =
       from: string;
       to: string;
       undone: boolean;
+    }
+  /**
+   * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
+   * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
+   */
+  | {
+      kind: "skill-learned";
+      botId: string;
+      changeId: string;
+      name: string;
+      change: "made" | "changed";
+      undone: boolean;
     };
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */

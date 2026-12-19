@@ -140,7 +140,10 @@ export type ChatRow =
   | { kind: "note"; id: string; text: string }
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
   | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
-  /** A bot's own line on the engine, one it made or its own rename, with its buttons (`BotLine`). */
+  /**
+   * A bot's own line on the engine, one it made, its own rename or a skill it learned, with its
+   * buttons (`BotLine`).
+   */
   | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string }
   /** A run going on now: the status line (`RunningLine`). */
   | ({ kind: "running"; id: string } & RunningLine)
@@ -534,7 +537,7 @@ function rowsOf(
   const rows: ChatRow[] = [];
   if (item.engineLine) {
     const line = item.engineLine;
-    if (line.kind === "bot-made" || line.kind === "bot-renamed") {
+    if (line.kind === "bot-made" || line.kind === "bot-renamed" || line.kind === "skill-learned") {
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName });
       return rows;
     }

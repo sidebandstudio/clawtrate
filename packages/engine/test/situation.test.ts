@@ -25,6 +25,7 @@ import {
   type SituationFacts,
   TOOLS_RULES,
 } from "../src/index.ts";
+import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 const FACTS: SituationFacts = {
@@ -83,6 +84,16 @@ describe("the text a bot's session starts with", () => {
       const text = buildSituation({ ...FACTS, ...(permissions ? { permissions } : {}) });
       expect(text).not.toContain("asks-first");
     }
+  });
+
+  it("#3559: tells a bot to save what it learns, and to write skills only where it may", () => {
+    const text = buildSituation(FACTS);
+    expect(count(text, LEARN_TEXT)).toBe(1);
+    expect(count(text, SKILL_TEXT)).toBe(1);
+    expect(text.indexOf(SKILL_TEXT)).toBeLessThan(text.indexOf(ENGINE_RULES));
+    const held = buildSituation({ ...FACTS, writesSkills: false });
+    expect(held).toContain(LEARN_TEXT);
+    expect(held).not.toContain("skills/<name>");
   });
 
   it("leaves out what it does not know, and says so in one line when the bot is alone", () => {
