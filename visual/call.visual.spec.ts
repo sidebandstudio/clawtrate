@@ -14,8 +14,7 @@ const PHONE = SIZES.find((size) => size.phone)!;
 const SCENE = `scene=main&${OTTO_DISK}&panel=closed&access=admin`;
 /** What the person says, and how long the scripted listener takes to settle it. */
 const FREE = "How much space is free on the media box";
-const sayMs = (text: string) => text.split(" ").length * 240 + 600;
-const SAY_MS = sayMs(FREE);
+const SAY_MS = FREE.split(" ").length * 240 + 600;
 /** The bot's turn in the fixture, and how long its reply takes to read at 15 characters a second. */
 const WORK_MS = 1_800;
 const REPLY =
@@ -46,9 +45,9 @@ async function open(page: Page, extra = "&calls=history&callspeech=on", scene = 
   await expect(field(page)).toBeVisible();
 }
 
-/** Run the page clock `ms` forward in steps of 50 ms, so every frame and timer between runs. */
+/** runFor fires every frame and timer between assertions, even on a long step. */
 async function run(page: Page, ms: number) {
-  for (let left = ms; left > 0; left -= 50) await page.clock.runFor(Math.min(50, left));
+  await page.clock.runFor(ms);
 }
 
 const composer = (page: Page) => page.getByTestId("composer");
@@ -124,10 +123,10 @@ async function callOn(page: Page) {
   await expect(state(page)).toContainText("Listening");
 }
 
-/** Say the words and run the clock through the bot's turn until its reply is being read. */
-async function toSpeaking(page: Page, text = FREE) {
-  expect(await say(page, text)).toBe(true);
-  await run(page, sayMs(text) + 50);
+/** Say `FREE` and run the clock through the bot's turn until its reply is being read. */
+async function toSpeaking(page: Page) {
+  expect(await say(page)).toBe(true);
+  await run(page, SAY_MS + 50);
   await expect(state(page)).toContainText("Otto is working");
   await run(page, WORK_MS + 100);
   await expect(state(page)).toContainText("Speaking");
@@ -731,22 +730,21 @@ for (const rate of [6, 30]) {
   test.describe(`at ${rate}x CPU throttle`, () => {
     test.slow(rate === 30, "drawn at 30x CPU throttle");
     test("#3535: a call from Call to Hang up, driven by the page clock alone", async ({ page }) => {
+      // Load the fixture first. Throttle every interaction from Call through Hang up.
+      await open(page);
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-      await open(page);
       await callOn(page);
       await callButton(page).click();
       await expect(hangUp(page)).toBeFocused();
       await run(page, 500);
-      // At 30x keep the exchange short so the clock still runs every frame of the reply.
-      const reply = rate === 30 ? "Okay." : REPLY;
-      await toSpeaking(page, rate === 30 ? "Testing" : FREE);
-      await run(page, 100);
+      await toSpeaking(page);
+      await run(page, 350);
       await expect(page.getByTestId("call-face")).toHaveAttribute("style", /scale/);
       await strip(page).getByRole("button", { name: "Transcript" }).click();
-      await expect(sheet(page)).toContainText(reply);
+      await expect(sheet(page)).toContainText(REPLY);
       await page.keyboard.press("Escape");
-      await run(page, readMs(reply));
+      await run(page, readMs(REPLY));
       await expect(state(page)).toContainText("Listening");
       await mute(page).click();
       await expect(hears(page)).toHaveText("You're muted · Otto waits for you");
