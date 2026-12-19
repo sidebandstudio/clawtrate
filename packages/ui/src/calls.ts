@@ -215,14 +215,15 @@ export function callOffer(
   },
   { interactive, elsewhere }: { interactive: boolean; elsewhere: boolean },
 ): CallOffer {
-  if (connection.engine !== true || !connection.canWrite || !interactive) return { shown: false };
+  if (connection.engine !== true || !interactive) return { shown: false };
+  if (connection.status !== "connected") return { shown: true, disabled: true, reason: null };
+  if (!connection.canWrite) return { shown: false };
   if (connection.calls !== true)
     return {
       shown: true,
       disabled: true,
       reason: CALL_SCREEN_WORDS.olderEngine(connection.computer || "this computer"),
     };
-  if (connection.status !== "connected") return { shown: true, disabled: true, reason: null };
   if (elsewhere) return { shown: true, disabled: true, reason: CALL_SCREEN_WORDS.otherWindow };
   return { shown: true, disabled: false };
 }

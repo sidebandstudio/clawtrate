@@ -156,6 +156,8 @@ test.describe("Call in the composer", () => {
     await open(page, "&calls=history");
     await expect(composer(page).getByTestId("send")).toBeVisible();
     await expect(callButton(page)).toHaveCount(0);
+    await page.locator('[data-call="call-subject"] .call-row-toggle').click();
+    await expect(page.getByRole("button", { name: "Call again" })).toHaveCount(0);
   });
 
   test("#3535: on an engine from before calls, Call is disabled with the update it needs, and starts nothing", async ({
@@ -182,7 +184,7 @@ test.describe("Call in the composer", () => {
     await connect(page, { status: "disconnected" });
     await expect(callButton(page)).toHaveAttribute("aria-disabled", "true");
     await expect(callButton(page)).not.toHaveAttribute("aria-description");
-    await expect(callButton(page)).toHaveAttribute("title", "Call Otto");
+    await expect(callButton(page)).not.toHaveAttribute("title");
     await callButton(page).click({ force: true });
     // A row's Call again waits too, with no words.
     await page.locator('[data-call="call-subject"] .call-row-toggle').click();
@@ -400,6 +402,7 @@ test.describe("how a call ends", () => {
       .getByRole("button", { name: /^Weekly backup check/ })
       .click();
     await expect(page.locator(".title-pill")).toContainText("Weekly backup check");
+    await expect(line(page)).toHaveCount(0);
     expect(await listener(page)).toMatchObject({ microphoneOn: false });
     expect((await sent(page)).filter((each) => each.type === "endCall")).toHaveLength(1);
     await expect(strip(page)).toHaveCount(0);
@@ -416,6 +419,7 @@ test.describe("how a call ends", () => {
       .click();
     await run(page, 500);
     await expect(page.locator(".title-pill")).toContainText("Juniper");
+    await expect(line(page)).toHaveCount(0);
     expect(await listener(page)).toMatchObject({ microphoneOn: false });
     expect((await sent(page)).filter((each) => each.type === "endCall")).toHaveLength(1);
   });
@@ -434,7 +438,9 @@ test.describe("how a call ends", () => {
     expect(await listener(page)).toMatchObject({ microphoneOn: true });
     await expect(strip(page)).toBeVisible();
     expect((await sent(page)).filter((each) => each.type === "endCall")).toEqual([]);
+    await expect(line(page)).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(line(page)).toHaveText(ENDED);
     expect(await listener(page)).toMatchObject({ microphoneOn: false });
     expect((await sent(page)).filter((each) => each.type === "endCall")).toHaveLength(1);
   });
@@ -524,6 +530,10 @@ test.describe("a call stays quiet", () => {
     ).toBe(TASK);
     const badge = () => page.evaluate(() => (window as unknown as Host).clawtrateFixture.badge);
     const before = await badge();
+    expect(before).toEqual(expect.any(Number));
+    await toSpeaking(page);
+    expect(await badge()).toBe(before);
+    await run(page, readMs(REPLY));
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", {
         configurable: true,
@@ -536,6 +546,7 @@ test.describe("a call stays quiet", () => {
     await expect(state(page)).toContainText("Speaking");
     expect(await badge()).toBe(before);
     await hangUp(page).click();
+    expect(await badge()).toBe(before);
     expect(
       await page.evaluate(() => (window as unknown as Host).clawtrateNotifications?.callingTask),
     ).toBeNull();
@@ -608,12 +619,26 @@ test.describe("at phone width", () => {
         .locator(selector)
         .first()
         .evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
-    await callOn(page);
+    const longest = "W".repeat(80);
+    await page.evaluate((name) => {
+      (window as unknown as Host).clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === "quartermaster" ? { ...bot, name } : bot)),
+      }));
+    }, longest);
+    await callButton(page).click();
+    await expect(page.getByTestId("call-calling")).toContainText(longest);
+    expect(await inside(".call-calling")).toBe(true);
+    await run(page, 200);
     await say(page);
     await run(page, SAY_MS + 50);
+    await expect(state(page)).toContainText(longest);
     expect(await inside(".call-strip")).toBe(true);
     expect(await inside(".call-top")).toBe(true);
     await strip(page).getByRole("button", { name: "Transcript" }).click();
+    await run(page, WORK_MS + 100);
+    await expect(sheet(page)).toContainText(longest);
+    expect(await inside(".call-sheet-body")).toBe(true);
     expect(await inside(".call-sheet")).toBe(true);
     await page.keyboard.press("Escape");
     // A past call with a long subject and voice, folded into its row.
@@ -629,8 +654,8 @@ test.describe("at phone width", () => {
               ...held,
               calls: held.calls!.map((each) => ({
                 ...each,
-                subject: "Which of the Saturday errands can wait until the week after next",
-                voice: "Serena (Enhanced, British English)",
+                subject: "S".repeat(60),
+                voice: "W".repeat(100),
               })),
             },
           },
@@ -659,7 +684,15 @@ for (const rate of [6, 30]) {
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       await open(page);
       await callOn(page);
+      await callButton(page).click();
+      await expect(hangUp(page)).toBeFocused();
+      await run(page, 500);
       await toSpeaking(page);
+      await run(page, 350);
+      await expect(page.getByTestId("call-face")).toHaveAttribute("style", /scale/);
+      await strip(page).getByRole("button", { name: "Transcript" }).click();
+      await expect(sheet(page)).toContainText(REPLY);
+      await page.keyboard.press("Escape");
       await run(page, readMs(REPLY));
       await expect(state(page)).toContainText("Listening");
       await mute(page).click();
@@ -675,3 +708,164 @@ for (const rate of [6, 30]) {
     });
   });
 }
+
+test("#3535: Dictate keeps the microphone until it closes, including from a past call's row", async ({
+  page,
+}) => {
+  await open(page);
+  const row = page.locator('[data-testid="call-row"][data-call="call-subject"]');
+  await row.locator(".call-row-toggle").click();
+  const again = row.getByRole("button", { name: "Call again" });
+  await expect(again).toBeEnabled();
+  await dictate(page).click();
+  await run(page, 200);
+  await expect(page.getByTestId("dictation")).toBeVisible();
+  await expect(again).toBeDisabled();
+  await again.click({ force: true });
+  await run(page, 200);
+  expect(await listener(page)).toMatchObject({ listens: 1, microphoneOn: true });
+  expect(await sent(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(again).toBeEnabled();
+});
+
+test("#3535: losing the connection while Calling cancels even before a record exists", async ({
+  page,
+}) => {
+  await open(page);
+  await callButton(page).click();
+  await expect(page.getByTestId("call-calling")).toBeVisible();
+  await connect(page, { status: "reconnecting", canWrite: false, calls: false });
+  await run(page, 300);
+  expect(await listener(page)).toMatchObject({ microphoneOn: false, cancels: 1 });
+  expect(await sent(page)).toEqual([]);
+  await expect(line(page)).toHaveText(DROPPED);
+  await expect(callButton(page)).toBeDisabled();
+  await expect(callButton(page)).not.toHaveAttribute("title");
+});
+
+test("#3535: Hang up on the Calling card cancels before ready, without starting a call", async ({
+  page,
+}) => {
+  await open(page);
+  await callButton(page).click();
+  await page.getByTestId("call-calling").getByRole("button", { name: "Hang up" }).click();
+  await run(page, 300);
+  await expect(line(page)).toHaveText(ENDED);
+  expect(await sent(page)).toEqual([]);
+  expect(await listener(page)).toMatchObject({ cancels: 1, microphoneOn: false });
+});
+
+test("#3535: the live row opens the sheet and the strip buttons follow one another by Tab", async ({
+  page,
+}) => {
+  await open(page);
+  await callOn(page);
+  await page.getByRole("button", { name: "On a call with Otto. Live transcript" }).click();
+  await expect(sheet(page)).toBeVisible();
+  await say(page);
+  await run(page, 500);
+  await expect(sheet(page).getByTestId("call-hearing")).toContainText("How much");
+  await page.keyboard.press("Escape");
+  await expect(strip(page).getByRole("button", { name: "Transcript" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(mute(page)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(hangUp(page)).toBeFocused();
+  expect((await sent(page)).map((each) => each.type)).toEqual(["startCall"]);
+});
+
+for (const key of ["ControlOrMeta+.", "Stop"]) {
+  test(`#3535: ${key} during a call stops just the run, and the send mode and Attach write nothing`, async ({
+    page,
+  }) => {
+    await open(page, "&calls=history&callspeech=on&callbot=silent");
+    await callOn(page);
+    await say(page);
+    await run(page, SAY_MS + 50);
+    await expect(state(page)).toContainText("working");
+    const choose = page.waitForEvent("filechooser");
+    await composer(page).getByRole("button", { name: "Attach files" }).click();
+    await (await choose).setFiles([]);
+    await field(page).fill("Next");
+    await composer(page)
+      .getByRole("button", { name: /How to send/ })
+      .click();
+    await expect(page.getByRole("menu", { name: "How to send" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    const writes = () => sent(page, ["stopRun", "sendMessage", "endCall", "sendSpoken"]);
+    expect((await writes()).map((each) => each.type)).toEqual(["sendSpoken"]);
+    if (key === "Stop") await composer(page).getByTestId("stop").click();
+    else await page.keyboard.press(key);
+    await run(page, WORK_MS + 100);
+    expect((await writes()).map((each) => each.type)).toEqual(["sendSpoken", "stopRun"]);
+    await expect(state(page)).toContainText("Listening");
+    await expect(field(page)).toHaveValue("Next");
+  });
+}
+
+test("#3535: the page chip can be removed while the call controls stay within reach over a file", async ({
+  page,
+}) => {
+  await open(
+    page,
+    "&calls=history&callspeech=on",
+    SCENE.replace("scene=main", "scene=artifact-pane"),
+  );
+  await callOn(page);
+  const file = page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText("reviews-draft.pdf", { exact: true }) })
+    .locator(".bot-file-open");
+  await file.click();
+  await run(page, 500);
+  await expect(page.getByTestId("artifact-reader")).toHaveAttribute("data-state", "content");
+  await page.getByTestId("artifact-wide").click();
+  await run(page, 500);
+  await expect(page.getByTestId("page-chip")).toHaveText("Page 1");
+  await page.getByRole("button", { name: "Remove Page 1" }).click();
+  await expect(page.getByTestId("page-chip")).toHaveCount(0);
+  expect(await sent(page, ["sendMessage", "endCall", "sendSpoken"])).toEqual([]);
+  await expect(hangUp(page)).toBeVisible();
+  await hangUp(page).click({ timeout: 3000 });
+  await expect(line(page)).toHaveText(ENDED);
+});
+
+test("#3535: Enter sends one ordinary message during a call", async ({ page }) => {
+  await open(page);
+  await callOn(page);
+  await field(page).fill("Typed in the chat");
+  await page.keyboard.press("Enter");
+  await run(page, 100);
+  expect(
+    (await sent(page, ["sendMessage", "endCall", "sendSpoken"])).map((each) => each.type),
+  ).toEqual(["sendMessage"]);
+});
+
+test("#3535: reduced motion holds the meter and face still and skips the nudge", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  await callOn(page);
+  await toSpeaking(page);
+  const meter = page.getByTestId("call-meter");
+  await expect(meter).toHaveAttribute("data-still", "true");
+  const levels = () =>
+    meter.locator("span").evaluateAll((bars) => bars.map((bar) => bar.getAttribute("style")));
+  const before = await levels();
+  await run(page, 600);
+  expect(await levels()).toEqual(before);
+  await expect(page.getByTestId("call-face")).toHaveCSS("transform", "none");
+  await callButton(page).click();
+  await expect(hangUp(page)).toBeFocused();
+  await expect(strip(page)).toHaveCSS("animation-name", "none");
+});
+
+test("#3535: Dictate alone offers neither Call nor Call again on a past row", async ({ page }) => {
+  await open(page, "&calls=history&speech=words");
+  await expect(dictate(page)).toBeVisible();
+  await expect(callButton(page)).toHaveCount(0);
+  await page.locator('[data-call="call-subject"] .call-row-toggle').click();
+  await expect(page.getByRole("button", { name: "Call again" })).toHaveCount(0);
+});

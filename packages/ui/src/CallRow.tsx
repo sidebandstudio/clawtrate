@@ -25,7 +25,6 @@ export type CallRowScope = {
   again: { disabled: boolean; reason: string | null; start(): void } | null;
   liveId: string | null;
   openSheet(): void;
-  announce(text: string): void;
 };
 
 export const CallRowContext = createContext<CallRowScope | null>(null);

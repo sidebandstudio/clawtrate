@@ -4,7 +4,13 @@
 // it. The call belongs to the task: opening another task or bot, or closing the window, hangs up;
 // a window hidden or behind another keeps it. Only the meter and the Clawling move, on transform
 // alone, and they hold still under reduced motion.
-import type { Bot, ConnectionState, ReadingContext, Transcript, TranscriptItem } from "@clawtrate/core";
+import type {
+  Bot,
+  ConnectionState,
+  ReadingContext,
+  Transcript,
+  TranscriptItem,
+} from "@clawtrate/core";
 import {
   createContext,
   useContext,
@@ -13,7 +19,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -35,6 +40,7 @@ export type CallScope = {
   unmute(): void;
   hangUp(): void;
   clearLine(): void;
+  setDictating(active: boolean): void;
   sheet: boolean;
   setSheet(open: boolean): void;
 };
@@ -46,26 +52,6 @@ export const useCall = () => useContext(CallContext);
 
 type On = Exclude<CallView, { phase: "off" }>;
 
-// The task this window has a call on, for what is drawn outside the conversation: the window's
-// unread count and the host's notifications leave that task's replies out while it is on.
-let callingTask: string | null = null;
-const callingListeners = new Set<() => void>();
-function setCallingTask(key: string | null) {
-  if (callingTask === key) return;
-  callingTask = key;
-  for (const listener of callingListeners) listener();
-}
-/** The task this window has a call on, or null. */
-export function useCallingTask(): string | null {
-  return useSyncExternalStore(
-    (listener) => {
-      callingListeners.add(listener);
-      return () => void callingListeners.delete(listener);
-    },
-    () => callingTask,
-  );
-}
-
 /**
  * The call scope of one task: its session on the host's speech and voice, fed the task's record,
  * and the rows' view of it. Call is offered only where the host has both sources.
@@ -75,14 +61,16 @@ export function CallProvider({
   transcript,
   connection,
   interactive,
-  announce,
+  blocked,
+  onCalling,
   children,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
   connection: ConnectionState;
   interactive: boolean;
-  announce: (text: string) => void;
+  blocked: boolean;
+  onCalling: ((task: string | null) => void) | undefined;
   children: ReactNode;
 }) {
   const bridge = useBridge();
@@ -124,38 +112,35 @@ export function CallProvider({
   // What is drawn outside the conversation leaves this task's replies out while the call is on.
   useEffect(() => {
     if (!on) return;
-    setCallingTask(taskKey);
-    return () => setCallingTask(null);
-  }, [on, taskKey]);
+    onCalling?.(taskKey);
+    return () => onCalling?.(null);
+  }, [on, taskKey, onCalling]);
   // The record speaks: the call's state, its stored replies, and whether its bot is working.
   const callId = view.phase === "off" ? null : view.callId;
-  const working = !!currentRun(transcript);
+  const working =
+    !!currentRun(transcript) || !!transcript?.runs.some((run) => run.state === "queued");
   const held = callId === null ? undefined : transcript?.calls?.find((call) => call.id === callId);
   const online = connection.status === "connected";
   useEffect(() => {
-    if (!session || callId === null || !transcript) return;
-    // The connection gone, the engine ends the call once its device is away; the microphone goes
-    // now, and nothing is written over a connection that isn't there.
-    const call =
-      held && !online && held.ended === null
-        ? { ...held, ended: "disconnected" as const, endedAt: Date.now() }
-        : held;
-    session.made.sync({ call, replies: transcript.items, working });
-  }, [session, callId, held, transcript, working, online]);
+    if (!session || !on) return;
+    if (!online) return session.made.disconnected();
+    if (transcript && callId !== null)
+      session.made.sync({ call: held, replies: transcript.items, working });
+  }, [session, on, callId, held, transcript, working, online]);
+  const [dictating, setDictating] = useState(false);
   const [sheet, setSheet] = useState(false);
   useEffect(() => {
     if (!on) setSheet(false);
   }, [on]);
   // A call on in this task that this window didn't make is another window's.
-  const elsewhere =
-    !on && (transcript?.calls?.some((call) => call.ended === null) ?? false);
+  const elsewhere = !on && (transcript?.calls?.some((call) => call.ended === null) ?? false);
   const offer: CallOffer =
     speech && voice ? callOffer(connection, { interactive, elsewhere }) : { shown: false };
   // Call no longer offered here mid-call (the connection lost its leave to write): hang up.
   useEffect(() => {
     if (on && !offer.shown) session?.made.hangUp();
   }, [on, offer.shown, session]);
-  const disabled = offer.shown && offer.disabled;
+  const disabled = blocked || dictating || (offer.shown && offer.disabled);
   const reason = offer.shown && offer.disabled ? offer.reason : null;
   const scope = useMemo<CallScope | null>(
     () =>
@@ -170,6 +155,7 @@ export function CallProvider({
             unmute: () => session?.made.unmute(),
             hangUp: () => session?.made.hangUp(),
             clearLine: () => session?.made.clearLine(),
+            setDictating,
             sheet,
             setSheet,
           }
@@ -183,9 +169,8 @@ export function CallProvider({
       again: scope && !on ? { disabled, reason, start: scope.start } : null,
       liveId: callId,
       openSheet: () => setSheet(true),
-      announce,
     }),
-    [scope, on, disabled, reason, callId, announce],
+    [scope, on, disabled, reason, callId],
   );
   return (
     <CallContext.Provider value={scope}>
@@ -278,6 +263,10 @@ export function CallLayer({
   const call = useCall();
   if (!call || call.view.phase === "off" || !wrap) return null;
   const view = call.view;
+  const closeSheet = () => {
+    call.setSheet(false);
+    wrap.querySelector<HTMLButtonElement>(".call-controls [aria-pressed]")?.focus();
+  };
   return createPortal(
     view.phase === "calling" ? (
       <CallingCard bot={bot} onHangUp={call.hangUp} />
@@ -294,7 +283,7 @@ export function CallLayer({
             bot={bot.name}
             view={view}
             said={transcript?.items.filter((item) => item.callId === view.callId) ?? []}
-            onClose={() => call.setSheet(false)}
+            onClose={closeSheet}
           />
         )}
       </>

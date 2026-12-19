@@ -794,6 +794,14 @@ export function Composer({
   // the microphone is the call's: Dictate waits, and pressing Call again nudges the strip.
   const call = useCall();
   const onCall = call !== null && call.view.phase !== "off";
+  const reportDictation = call?.setDictating;
+  useLayoutEffect(() => {
+    reportDictation?.(listening);
+    return () => reportDictation?.(false);
+  }, [listening, reportDictation]);
+  useEffect(() => {
+    if (onCall) dictation?.clearLine();
+  }, [onCall, dictation]);
   const callDisabled = call !== null && !onCall && (call.offer.disabled || !connected);
   const callReason = call?.offer.disabled ? call.offer.reason : null;
   const startDictation = () => {
@@ -2451,7 +2459,9 @@ export function Composer({
                 }
                 aria-disabled={callDisabled || undefined}
                 aria-description={(!onCall && callReason) || undefined}
-                title={(!onCall && callReason) || CALL_SCREEN_WORDS.callTitle(bot.name)}
+                title={
+                  callDisabled ? (callReason ?? undefined) : CALL_SCREEN_WORDS.callTitle(bot.name)
+                }
                 data-on={onCall || undefined}
                 data-testid="call"
                 onClick={() => {

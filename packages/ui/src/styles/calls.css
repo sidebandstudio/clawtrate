@@ -264,6 +264,11 @@ button.call-row-pill:hover {
 }
 
 /* Call again: at the foot's end, after its facts and notes. */
+.call-row-facts {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
 .call-row-again {
   margin-left: auto;
 }
@@ -603,6 +608,13 @@ button.call-row-pill:hover {
   height: 72px;
 }
 
+.call-calling-name,
+.call-hears,
+.call-line-pending {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .call-calling-name {
   font-size: var(--text-lg);
   font-weight: var(--weight-strong);
@@ -669,7 +681,16 @@ button.call-row-pill:hover {
   color: var(--text-faint);
 }
 
-/* A narrow chat keeps the face, the state, Mute and Hang up; the meter and the name give way. */
+/* In reading view the chat is inert. Keep the call above the file with its composer. */
+.artifact-reader > :is(.call-top, .call-calling, .call-sheet) {
+  position: fixed;
+  z-index: 14;
+}
+.artifact-reader > .call-sheet {
+  bottom: 100px;
+}
+
+/* A narrow chat keeps the face, the state, Mute and Hang up; the meter gives way. */
 @container main (max-width: 560px) {
   .call-meter {
     display: none;
