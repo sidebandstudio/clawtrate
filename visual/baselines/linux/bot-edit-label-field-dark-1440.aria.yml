@@ -143,7 +143,6 @@
     - text: home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer"
   - tabpanel "Library":

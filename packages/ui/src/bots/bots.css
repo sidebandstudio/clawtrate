@@ -2278,12 +2278,19 @@ button.b-open > .icon {
 }
 
 .facts + .b-job-fact,
+.b-job-fact + .facts,
 .facts.b-solo {
   margin-top: 8px;
 }
 
-.b-tab > .b-tabgroup:first-child {
+.b-tab > .b-tabgroup:first-child,
+.b-tab > .b-section:first-child > .b-tabgroup:first-child {
   margin-top: 6px;
+}
+
+/* A section whose first card carries its name has no label above it: the label's gap instead. */
+.b-section > .b-solo:first-child {
+  margin-top: 18px;
 }
 
 /* new: a page inside the tab: Back and a title, no band. */
