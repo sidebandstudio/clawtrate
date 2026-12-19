@@ -618,7 +618,7 @@ describe("the Node.js download", () => {
 });
 
 it.each(["signed", "unsigned"])(
-  "F-141 the %s Mac engine ships without a second app on either architecture",
+  "#3348: the %s Mac engine ships without a second app on either architecture",
   async (kind) => {
     const w = world({ platform: "darwin" });
     const flags = kind === "unsigned" ? ["--unsigned"] : [];
