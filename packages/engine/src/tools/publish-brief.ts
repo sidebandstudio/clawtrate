@@ -55,7 +55,7 @@ export const publishBrief = defineTool({
   name: "publish_brief",
   description:
     "Publishes the person's brief, only in a run of a brief routine, whose message lists what " +
-    "it may read. Give a title and three sections: needs_you (questions waiting on the person, " +
+    "it may read, or in a turn after start_brief has returned that list. Give a title and three sections: needs_you (questions waiting on the person, " +
     "and tasks that need them), today (what is on today, routines due included) and overnight " +
     "(work done since the last brief). Every row " +
     "names at least one source from that list, by its kind and id (and turn_id for a request); a " +

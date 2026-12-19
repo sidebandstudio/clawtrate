@@ -1,8 +1,10 @@
-// A brief: what a brief routine's run publishes with `publish_brief`, stored as its bot's reply.
-// What it may read is worked out from the record as its turn starts (`brief.material`), only from
-// bots open to the brief's bot and only of the kinds its routine reads, and kept for that turn as
-// its hand-off (`brief.hand`): the ids it was given and the counts, never the words. A row's
-// sources are only ids of that hand-off, and the read summary is its counts.
+// A brief: what a brief routine's run, or a turn that called `start_brief`, publishes with
+// `publish_brief`, stored as its bot's reply. What it may read is worked out from the record
+// (`brief.material`), only from bots open to the brief's bot and only of the kinds its routine
+// reads (every kind, for a turn with no routine), and kept for that turn as its hand-off
+// (`brief.hand`): the ids it was given and the counts, never the words. A routine's run is handed
+// it as its turn starts; any other turn when its bot calls `start_brief`. A row's sources are only
+// ids of that hand-off, and the read summary is its counts.
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
@@ -12,7 +14,7 @@ import { clockTime, lineZone } from "../checkins/commands.ts";
 import { nextRun, type Schedule } from "../checkins/schedule.ts";
 import type { EngineRecord } from "../record.ts";
 import type { Payload, Projector, Reader } from "../types.ts";
-import type { BriefRead } from "../checkins/state.ts";
+import { BRIEF_READS, type BriefRead } from "../checkins/state.ts";
 import type { BriefCount, BriefSection, BriefSummary } from "../wire/frames.ts";
 
 export type {
@@ -95,9 +97,10 @@ export interface RoutineEntry {
 
 /** What a brief's run may read, and the counts of it. */
 export interface BriefMaterial {
-  checkInId: string;
-  name: string;
-  /** The time zone its day is told in: its routine's own. */
+  /** Its brief routine, and the routine's name; null and absent for a turn with no routine. */
+  checkInId: string | null;
+  name?: string;
+  /** The time zone its day is told in: its routine's own, else the one its hand-off keeps. */
   timeZone: string;
   reads: BriefRead["kind"][];
   overnight?: OvernightEntry[];
@@ -123,11 +126,16 @@ export interface HandedSource {
   at?: number;
 }
 
-/** What a brief routine's run was handed as its turn started, kept for that turn. */
+/**
+ * What a turn was handed for a brief, kept for that turn: a brief routine's run as its turn
+ * started (`checkInId`, its routine), or any other turn when its bot called `start_brief`
+ * (`checkInId` null, and `timeZone`, the zone its day is told in).
+ */
 export interface BriefHandoff {
   turnId: string;
   taskId: string;
-  checkInId: string;
+  checkInId: string | null;
+  timeZone?: string;
   sources: HandedSource[];
   read: BriefSummary;
 }
@@ -224,7 +232,8 @@ export const endOfDay = (startedAt: number, timeZone: string): number =>
   nextRun({ kind: "cron", expression: "0 0 * * *", timeZone }, startedAt) ??
   Number.MAX_SAFE_INTEGER;
 
-export const NOT_A_BRIEF_RUN = "Only a run of a brief routine publishes a brief.";
+export const NOT_A_BRIEF_RUN =
+  "Only a run of a brief routine, or a turn that called start_brief, publishes a brief.";
 
 /** `text` as one line: spaces for line breaks, no control or format character. */
 export const oneLine = (text: string): string =>
@@ -241,8 +250,9 @@ const OPEN_BOT = `bots.status <> 'removed' AND (bots.closed_to_json IS NULL OR (
       SELECT 1 FROM json_each(bots.closed_to_json) WHERE value = :brief)))`;
 
 /**
- * Whether the turn `alias` names is a brief routine's run: one handed a brief, or one whose
- * message a brief routine sent. A brief's own runs, their words and files, are never overnight work.
+ * Whether the turn `alias` names is a brief's own run: one handed a brief (a brief routine's run,
+ * or a turn that called `start_brief`), or one whose message a brief routine sent. A brief's own
+ * runs, their words and files, are never overnight work.
  */
 const briefTurn = (alias: string) => `(
   EXISTS (SELECT 1 FROM brief_handoffs WHERE brief_handoffs.turn_id = ${alias}.id)
@@ -257,9 +267,10 @@ const QUESTIONS = `FROM requests JOIN tasks ON tasks.id = requests.task_id
     JOIN bots ON bots.id = tasks.bot_id
   WHERE requests.status = 'open' AND requests.kind = 'question' AND tasks.archived_at IS NULL
     AND ${OPEN_BOT}`;
-// Routines on, not deleted, of bots open to the brief's, the brief's own left out, due today.
+// Routines on, not deleted, of bots open to the brief's, the brief's own left out (`:routine`,
+// null for a brief with no routine), due today.
 const ROUTINES = `FROM check_ins JOIN bots ON bots.id = check_ins.bot_id
-  WHERE check_ins.enabled = 1 AND check_ins.removed_at IS NULL AND check_ins.id <> :routine
+  WHERE check_ins.enabled = 1 AND check_ins.removed_at IS NULL AND check_ins.id IS NOT :routine
     AND check_ins.next_run_at > :started AND check_ins.next_run_at < :midnight AND ${OPEN_BOT}`;
 // From the task's own status, which the app's mark of a task that needs the person reads too.
 const NEEDING = `FROM tasks JOIN bots ON bots.id = tasks.bot_id
@@ -281,47 +292,95 @@ function briefOf(db: DatabaseSync, botId: string, taskId: string, turnId: string
 }
 
 /**
- * Since when a run reads: when the routine's last run that published a brief began (its turn's
- * start, even if that turn failed after publishing; a run that published nothing moves nothing),
- * else a day before this run's own turn began; and when its own turn began. Undefined for a turn
- * not begun: never the epoch.
+ * The running turn `turnId` of `botId`'s task `taskId`, which may be handed a brief with no
+ * routine; undefined for any other.
+ */
+function ownTurn(db: DatabaseSync, botId: string, taskId: string, turnId: string) {
+  return db
+    .prepare(
+      `SELECT turns.id FROM turns JOIN tasks ON tasks.id = turns.task_id
+       WHERE turns.id = ? AND turns.task_id = ? AND turns.status = 'running' AND tasks.bot_id = ?`,
+    )
+    .get(turnId, taskId, botId);
+}
+
+/** The routine and zone of the hand-off kept for `turnId`, or undefined for a turn handed none. */
+function keptOf(db: DatabaseSync, turnId: string) {
+  const row = db
+    .prepare("SELECT check_in_id, time_zone FROM brief_handoffs WHERE turn_id = ?")
+    .get(turnId);
+  if (row === undefined) return undefined;
+  return {
+    checkInId: row.check_in_id == null ? null : String(row.check_in_id),
+    timeZone: row.time_zone == null ? undefined : String(row.time_zone),
+  };
+}
+
+/**
+ * Since when a run reads: when the last run that published a brief began (its turn's start, even
+ * if that turn failed after publishing; a run that published nothing moves nothing), else a day
+ * before this run's own turn began; and when its own turn began. The last run is the routine's
+ * (`checkInId`), or for a brief with no routine (`checkInId` null) the last in its task
+ * (`taskId`), whatever published it. Undefined for a turn not begun: never the epoch.
  */
 function sinceOf(
   db: DatabaseSync,
-  checkInId: string,
+  checkInId: string | null,
+  taskId: string,
   turnId: string,
 ): { since: number; started: number } | undefined {
+  const whose =
+    checkInId === null
+      ? "messages.task_id = :task"
+      : "json_extract(messages.brief_json, '$.checkInId') = :id";
   const row = db
     .prepare(
       `SELECT
          (SELECT started_at FROM turns WHERE id = :turn) AS started,
          (SELECT MAX(turns.started_at) FROM messages JOIN turns ON turns.id = messages.turn_id
-           WHERE messages.brief_json IS NOT NULL AND turns.id <> :turn
-             AND json_extract(messages.brief_json, '$.checkInId') = :id) AS last`,
+           WHERE messages.brief_json IS NOT NULL AND turns.id <> :turn AND ${whose}) AS last`,
     )
-    .get({ id: checkInId, turn: turnId });
+    .get(checkInId === null ? { task: taskId, turn: turnId } : { id: checkInId, turn: turnId });
   if (row?.started == null) return undefined;
   const started = Number(row.started);
   return { since: row.last != null ? Number(row.last) : started - BRIEF_FIRST_SINCE_MS, started };
 }
 
-/** What a brief's run may read now, by the kinds its routine reads. */
+/**
+ * What a brief's run may read now: a brief routine's run, by the kinds its routine reads; a turn
+ * handed a brief with no routine, every kind, its day in the zone its hand-off keeps. `asked`, for
+ * `start_brief`: a turn of the bot's own task not yet handed a brief may read as one with no
+ * routine, its day in `asked.timeZone`; a brief routine's run that was not handed its list as it
+ * began included, so it reads only as a turn with no routine, never as its routine.
+ */
 export function briefMaterial(
   db: DatabaseSync,
   botId: string,
   taskId: string,
   turnId: string,
+  asked?: { timeZone: string },
 ): BriefMaterial | undefined {
-  const checkIn = briefOf(db, botId, taskId, turnId);
-  if (checkIn === undefined) return undefined;
-  const checkInId = String(checkIn.id);
-  const reads = (JSON.parse(String(checkIn.reads_json)) as BriefRead[]).map((read) => read.kind);
-  const window = sinceOf(db, checkInId, turnId);
+  const kept = keptOf(db, turnId);
+  const ofRoutine = kept === undefined ? asked === undefined : kept.checkInId !== null;
+  const checkIn = ofRoutine ? briefOf(db, botId, taskId, turnId) : undefined;
+  if (ofRoutine ? checkIn === undefined : ownTurn(db, botId, taskId, turnId) === undefined) {
+    return undefined;
+  }
+  const checkInId = checkIn === undefined ? null : String(checkIn.id);
+  const reads =
+    checkIn === undefined
+      ? [...BRIEF_READS]
+      : (JSON.parse(String(checkIn.reads_json)) as BriefRead[]).map((read) => read.kind);
+  const window = sinceOf(db, checkInId, taskId, turnId);
   if (window === undefined) return undefined;
   const { since, started } = window;
-  // Its day is told in its own time zone, as its lines give times.
-  const timeZone = lineZone(JSON.parse(String(checkIn.schedule_json)) as Schedule);
-  const params: Record<string, string | number> = {
+  // Its day is told in its routine's own time zone, as its lines give times; with no routine, in
+  // the one its hand-off keeps, or that it was asked in.
+  const timeZone =
+    checkIn === undefined
+      ? (kept?.timeZone ?? asked?.timeZone ?? "UTC")
+      : lineZone(JSON.parse(String(checkIn.schedule_json)) as Schedule);
+  const params: Record<string, string | number | null> = {
     brief: botId,
     since,
     task: taskId,
@@ -339,7 +398,7 @@ export function briefMaterial(
     Number(all(`SELECT COUNT(${what}) AS n ${from}`)[0]?.n);
   const out: BriefMaterial = {
     checkInId,
-    name: String(checkIn.name),
+    ...(checkIn === undefined ? {} : { name: String(checkIn.name) }),
     timeZone,
     reads,
     read: { since, bots: 0 },
@@ -478,10 +537,14 @@ export function briefMaterial(
   return out;
 }
 
-/** A hand-off as `brief.hand` carries it: the turn, its routine, the ids and the counts. */
+/**
+ * A hand-off as `brief.hand` carries it: the turn, its routine, the ids and the counts; with no
+ * routine, the zone its day was told in.
+ */
 export const handPayload = (material: BriefMaterial, turnId: string) => ({
   turnId,
   checkInId: material.checkInId,
+  ...(material.checkInId === null ? { timeZone: material.timeZone } : {}),
   sources: handedSources(material),
   read: material.read,
 });
@@ -526,13 +589,14 @@ export function handBrief(
 const toHandoff = (row: Row): BriefHandoff => ({
   turnId: String(row.turn_id),
   taskId: String(row.task_id),
-  checkInId: String(row.check_in_id),
+  checkInId: row.check_in_id == null ? null : String(row.check_in_id),
+  ...(row.time_zone == null ? {} : { timeZone: String(row.time_zone) }),
   sources: JSON.parse(String(row.sources_json)) as HandedSource[],
   read: JSON.parse(String(row.read_json)) as BriefSummary,
 });
 
 export interface BriefView {
-  /** What the turn was handed as a brief routine's run; undefined for a turn handed none. */
+  /** What the turn was handed for a brief; undefined for a turn handed none. */
   briefHandoff(turnId: string): BriefHandoff | undefined;
 }
 
@@ -545,14 +609,16 @@ export const briefView = (db: DatabaseSync): BriefView => ({
 
 export const BRIEF_PROJECTORS: Record<string, Projector> = {
   "brief.handed"(db, event) {
-    const { turnId, checkInId, sources, read } = event.payload;
+    const { turnId, checkInId, timeZone, sources, read } = event.payload;
     db.prepare(
-      `INSERT INTO brief_handoffs (turn_id, task_id, check_in_id, sources_json, read_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO brief_handoffs
+         (turn_id, task_id, check_in_id, time_zone, sources_json, read_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       String(turnId),
       String(event.taskId),
-      String(checkInId),
+      checkInId == null ? null : String(checkInId),
+      typeof timeZone === "string" ? timeZone : null,
       JSON.stringify(sources),
       JSON.stringify(read),
       event.occurredAt,
@@ -562,15 +628,19 @@ export const BRIEF_PROJECTORS: Record<string, Projector> = {
 
 export const BRIEF_READERS: Record<string, Reader> = {
   /**
-   * The engine's own, never in the scope table: what the brief routine's running turn `turnId` of
-   * `botId`'s task `taskId` may read now, with its summary; refused for any other turn.
+   * The engine's own, never in the scope table: what the running turn `turnId` of `botId`'s task
+   * `taskId` may read now for a brief, with its summary: a brief routine's run, or a turn handed a
+   * brief with no routine; with `askedIn`, a time zone (`start_brief`'s), any running turn of the
+   * bot's task not yet handed one, as one with no routine. Refused for any other turn.
    */
   "brief.material"(db, payload) {
-    const { botId, taskId, turnId } = payload;
+    const { botId, taskId, turnId, askedIn } = payload;
     if (typeof botId !== "string" || typeof taskId !== "string" || typeof turnId !== "string") {
       return { refused: "Bad read." };
     }
-    const material = briefMaterial(db, botId, taskId, turnId);
+    if (askedIn !== undefined && typeof askedIn !== "string") return { refused: "Bad read." };
+    const asked = askedIn === undefined ? undefined : { timeZone: askedIn };
+    const material = briefMaterial(db, botId, taskId, turnId, asked);
     return material === undefined ? { refused: NOT_A_BRIEF_RUN } : { value: material };
   },
 };
@@ -594,8 +664,9 @@ const source = (kind: HandedSource["kind"], id: string, turnId?: string) => ({
 });
 
 /**
- * What a brief routine's run is told with its message: what the brief may read and the rule that
- * every row needs a source, then the list itself, the bots' record as data in its own marked block.
+ * What a brief's run is told: a brief routine's run with its message, a turn that called
+ * `start_brief` as that call's result. What the brief may read and the rule that every row needs a
+ * source, then the list itself, the bots' record as data in its own marked block.
  */
 export function briefRunText(material: BriefMaterial): string {
   const at = (ms: number) => new Date(ms).toISOString();
@@ -648,9 +719,12 @@ export function briefRunText(material: BriefMaterial): string {
       routines_total: material.read.routines?.total,
     }),
   };
+  const lead =
+    material.name === undefined
+      ? "This turn is handed the person's brief. Write it"
+      : `This run is your brief routine "${guardMark(oneLine(material.name))}". Write the person's brief`;
   return (
-    `This run is your brief routine "${guardMark(oneLine(material.name))}". Write the person's ` +
-    "brief from the list below and nothing else, then publish it with publish_brief, once. It " +
+    `${lead} from the list below and nothing else, then publish it with publish_brief, once. It ` +
     `may read ${material.reads.map((kind) => KIND_WORDS[kind]).join("; ")}. Every row needs at ` +
     "least one source from the list, given exactly as the list gives it, by its kind and id " +
     "(and turn_id for a question): a row without one is refused, and so is a source the list " +
