@@ -1062,6 +1062,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE TABLE memory_files (file TEXT PRIMARY KEY, hash TEXT NOT NULL);
     `,
   },
+  {
+    version: 61,
+    // A call of the engine's own tool that found what it was to make already there (`remember`).
+    sql: `ALTER TABLE items ADD COLUMN engine_existed INTEGER;`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

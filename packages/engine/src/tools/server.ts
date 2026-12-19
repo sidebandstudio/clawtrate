@@ -110,7 +110,9 @@ interface Grant {
   /** The tickets made for this session's calls and not yet taken, each with its work item. */
   readonly tickets: Map<string, { turnId: string; itemId: string }>;
   /** With receipts on: each answered call's receipt not yet taken, with what the call was. */
-  readonly receipts: Map<string, { turnId: string; tool: string; title?: string }> | undefined;
+  readonly receipts:
+    | Map<string, { turnId: string; tool: string; title?: string; existed?: true }>
+    | undefined;
   /** Told of each call of the engine's tool its handler took with its ticket. */
   readonly onCall: ((call: EngineCall) => void) | undefined;
   /** A request has come with this session's token: its program reached the engine's tools. */
@@ -304,6 +306,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let startedTaskId: string | undefined;
         let png: string | undefined;
         let title: string | undefined;
+        let existed: true | undefined;
         let isError = false;
         try {
           // Between acceptance and the program reporting the completed call, a parallel
@@ -313,7 +316,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
           const call = turnId === undefined ? context : { ...context, turnId };
           const result: ToolResult = await tool.run(input as never, call);
-          ({ text, startedTaskId, png, title } =
+          ({ text, startedTaskId, png, title, existed } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
@@ -342,8 +345,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 },
               ];
         // The title the record had at this call: only for a call that did what it was asked.
-        const titled = !isError && title !== undefined && title !== "" ? { title } : {};
-        if (claim !== undefined && "title" in titled)
+        const titled = {
+          ...(!isError && title !== undefined && title !== "" ? { title } : {}),
+          ...(!isError && existed === true ? { existed } : {}),
+        };
+        if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
         const receipt =
           answering === undefined

@@ -272,6 +272,7 @@ export function callFromStep(
     ...(step.gatewayTitle ? { gatewayTitle: step.gatewayTitle } : {}),
     ...(step.engineTool === undefined ? {} : { engineTool: step.engineTool }),
     ...(step.engineTitle === undefined ? {} : { engineTitle: step.engineTitle }),
+    ...(step.existed === true ? { existed: true as const } : {}),
   };
 }
 

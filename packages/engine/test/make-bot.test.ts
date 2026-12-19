@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { listMemory } from "../src/memory/index.ts";
 import {
   botCallers,
   botEffectHandlers,
@@ -577,6 +578,16 @@ describe("bot.make.undo", () => {
       const write = botCallers({ record: e.record, botsRoot: e.root })["bot.file.write"];
       const wrote = write?.({ botId: id, name: "SOUL.md", text: "Other.", hash });
       expect(wrote).toMatchObject({ value: { hash: expect.any(String) } });
+    });
+    // A client's change to one of its memory items.
+    await used("Remembered", (id) => {
+      writeFileSync(join(e.root, id, "MEMORY.md"), "- Likes tea.\n");
+      const place = { record: e.record, botsRoot: e.root };
+      const [item] = listMemory(place, id);
+      const change = botCallers(place)["bot.memory.item"];
+      expect(change?.({ botId: id, id: item!.id, text: "Likes green tea." })).toMatchObject({
+        value: {},
+      });
     });
     // A check-in or a task a client makes for it, and a client's change to one of its tasks.
     await used("Checked", (id) =>

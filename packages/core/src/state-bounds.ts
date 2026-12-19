@@ -590,6 +590,7 @@ export const STEP: Bound = flagged<Step>()({
   // one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at most 122.
   engineTool: id(66),
   engineTitle: text(128),
+  existed: FLAG,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
