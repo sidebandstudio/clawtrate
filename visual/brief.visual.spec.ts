@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test, type Page } from "@playwright/test";
 import { expect, NOW, picture, settle, type Theme } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const OUT = process.env.BRIEF_PICTURES;
 if (OUT) mkdirSync(OUT, { recursive: true });
@@ -99,6 +100,56 @@ test.describe("#3510: a brief in its bot's chat", () => {
     // Cards and rows show their words: the "i" is the brief's one control.
     await expect(monday.getByRole("button")).toHaveCount(1);
     await expect(monday.getByRole("link")).toHaveCount(0);
+  });
+
+  test("#3510: long unbroken words stay inside the brief at phone width", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "light");
+    const title = "a".repeat(95);
+    await page.evaluate((title) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      const key = "agent:marlow:main";
+      clawtrateFixture.setState((state) => {
+        const chat = state.transcripts[key]!;
+        const items = chat.items.map((item) => {
+          if (item.messageId !== "brief-monday") return item;
+          const brief = structuredClone(item.routineBrief!);
+          brief.title = title;
+          for (const rows of [brief.needsYou, brief.today, brief.overnight]) {
+            rows[0]!.text = "a".repeat(280);
+          }
+          return { ...item, routineBrief: brief };
+        });
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+      });
+    }, title);
+    const monday = brief(page, title);
+    await expect(monday).toBeVisible();
+    const parts = monday.locator(".rbrief-title, .rbrief-card-text, .rbrief-row-text");
+    await expect(parts).toHaveCount(7);
+    expect(
+      await parts.evaluateAll((nodes) =>
+        nodes
+          .filter((node) => node.scrollWidth > node.clientWidth + 1)
+          .map((node) => node.className),
+      ),
+    ).toEqual([]);
+  });
+
+  test("#3510: Overnight uses the next source's bot when the first is gone", async ({ page }) => {
+    await open(page, "dark");
+    const rows = section(page, "Monday brief", "Overnight").getByTestId("brief-row");
+    await expect(rows.locator(".avatar")).toHaveCount(2);
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.filter((bot) => bot.id !== "otto" && bot.id !== "clawtrate-main-bot"),
+      }));
+    });
+    // Otto was the first row's only source. The second still has Pip.
+    await expect(rows.first().locator(".avatar")).toHaveCount(0);
+    await expect(rows.nth(1).locator(".avatar")).toHaveCount(1);
   });
 
   test("#3510: says when nothing needs the person, with no count, and when it read nothing", async ({

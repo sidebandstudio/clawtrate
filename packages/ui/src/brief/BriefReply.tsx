@@ -30,9 +30,13 @@ function inTimeOrder(rows: readonly BriefRow[]): { row: BriefRow; at: number | n
   ];
 }
 
-/** The bot a row's first source came from, for its Clawling; a source with no bot has none. */
+/** Use the first source whose bot is still here for the row's Clawling. */
 function rowBot(state: ClawtrateState, row: BriefRow): Bot | undefined {
-  for (const source of row.sources) if ("botId" in source) return botOf(state, source.botId);
+  for (const source of row.sources) {
+    if (!("botId" in source)) continue;
+    const bot = botOf(state, source.botId);
+    if (bot) return bot;
+  }
   return undefined;
 }
 
