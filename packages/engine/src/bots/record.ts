@@ -79,6 +79,7 @@ import { cancelRetriesForMove } from "../turns/retry.ts";
 export type { BotFailure, BotStatus, ShellBot };
 
 export interface BotRow {
+  botSequence: number;
   id: string;
   name: string;
   /** The line under its name; null when it has none. */
@@ -155,6 +156,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   ...(row.failure === "missing" &&
     botsRoot !== undefined && { missingFolder: join(botsRoot, String(row.id)) }),
   id: String(row.id),
+  botSequence: Number(row.bot_sequence),
   name: String(row.name),
   label: row.label == null ? null : String(row.label),
   picture: JSON.parse(String(row.picture_json)) as BotPicture | null,
@@ -186,7 +188,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
-const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
+const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
   uses_profile, closed_to_json, rules_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
@@ -235,6 +237,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     row;
   return {
     id,
+    botSequence: row.botSequence,
     name,
     label,
     picture,
@@ -1180,7 +1183,13 @@ const SETTING_COLUMNS: Record<string, (value: unknown) => string | number | null
 };
 
 /** Writes the settings `set` names into the bot's row. */
-function setColumns(db: DatabaseSync, id: string, set: Payload): void {
+function setColumns(db: DatabaseSync, id: string, set: Payload, sequence: number): void {
+  if ("agent" in set)
+    db.prepare("UPDATE bots SET grant_since = ? WHERE id = ? AND agent <> ?").run(
+      sequence,
+      id,
+      String(set.agent),
+    );
   for (const [key, column] of Object.entries(SETTING_COLUMNS)) {
     if (!(key in set)) continue;
     db.prepare(`UPDATE bots SET ${key} = ? WHERE id = ?`).run(column(set[key]), id);
@@ -1255,9 +1264,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.set"(db, event) {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
-    setColumns(db, id, set);
-    if ("agent" in set)
-      db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
+    setColumns(db, id, set, event.sequence);
     const { chosen } = event.payload;
     if (typeof chosen === "boolean") {
       db.prepare("UPDATE bots SET subscription_chosen = ? WHERE id = ?").run(Number(chosen), id);
@@ -1298,7 +1305,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const id = String(payload.botId);
     const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
     // Only a change queued before settings were set by their command: never one read from a file.
-    if (payload.set !== undefined) setColumns(db, id, payload.set as Payload);
+    if (payload.set !== undefined) setColumns(db, id, payload.set as Payload, event.sequence);
     if (typeof payload.name === "string") {
       db.prepare("UPDATE bots SET name = ? WHERE id = ?").run(payload.name, id);
     }

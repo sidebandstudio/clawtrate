@@ -517,13 +517,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // A call is started by the device that sends it, or the owner's own app: the server says
       // which, whatever the payload says.
       const given = kind === "call.start" ? { ...payload, startedBy: deviceId ?? null } : payload;
-      const { committed, receipt } = record.commit({
-        id,
-        kind,
-        payload: given,
-        at: clock.now(),
-        paired: !scopes.includes("owner"),
-      });
+      const { committed, receipt } = record.commit({ id, kind, payload: given, at: clock.now() });
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.

@@ -53,8 +53,6 @@ export interface Command {
   payload: Payload;
   /** Milliseconds since the epoch. */
   at: number;
-  /** Set by the server when the caller lacks owner authority. Never taken from the payload. */
-  paired?: boolean;
 }
 
 export interface NewEvent {
@@ -299,7 +297,7 @@ export type Decider = (state: StateView, command: Command, newId: () => string) 
 export type Projector = (db: DatabaseSync, event: StoredEvent) => void;
 
 export interface CommitResult {
-  /** False for an earlier decision or a conflict with a grant command id. */
+  /** False for an earlier decision or a conflict with an account or grant command id. */
   committed: boolean;
   receipt: Receipt;
   events: StoredEvent[];

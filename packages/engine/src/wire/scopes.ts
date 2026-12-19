@@ -34,10 +34,11 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.duplicate": "manage",
   "bot.rename": "manage",
   "bot.rename.undo": "manage",
-  "bot.make.undo": "manage",
+  // Both removal paths clear grants. Check authority before looking up any bot.
+  "bot.make.undo": "owner",
+  "bot.remove": "owner",
   "bot.update": "manage",
   "bot.picture": "manage",
-  "bot.remove": "manage",
   "bot.restore": "manage",
   "bot.purge": "manage",
   "import.start": "manage",

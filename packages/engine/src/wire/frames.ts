@@ -1313,6 +1313,8 @@ export interface MemoryUnread {
 
 /** What the shell carries of a bot. */
 export interface ShellBot {
+  /** Creation sequence, zero for bots predating account history. */
+  botSequence?: number;
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
   missingFolder?: string;
   canUseMac?: boolean;
@@ -1748,7 +1750,7 @@ export interface ConnectionAccess {
   connectionId: string;
   botId: string;
   capability: ConnectionCapability;
-  outcome: "ok" | "blocked" | "asked" | "denied" | "failed";
+  outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
   count: number;
   itemIds: readonly string[];
 }

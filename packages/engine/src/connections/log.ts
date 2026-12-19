@@ -17,52 +17,53 @@ export class ConnectionItem {
   }
 }
 
-export type AccessReport = Omit<
-  ConnectionAccess,
-  "id" | "at" | "agent" | "botSequence" | "itemIds"
-> & {
+export type AccessTarget = Pick<ConnectionAccess, "connectionId" | "botId" | "capability">;
+export interface AccessReport {
+  outcome: Exclude<ConnectionAccess["outcome"], "pending">;
+  count: number;
   itemIds: readonly ConnectionItem[];
-};
+}
 
 export function pruneAccess(db: DatabaseSync, now: number): void {
   db.prepare("DELETE FROM connection_log WHERE occurred_at < ?").run(now - RETENTION_MS);
 }
 
-/** Kept apart from the event stream so a pruned entry has no second copy. */
-export function appendAccess(db: DatabaseSync, access: AccessReport): void {
-  const { connectionId, botId, capability, outcome, count, itemIds } = access;
-  if (
-    typeof botId !== "string" ||
-    typeof connectionId !== "string" ||
-    !isCapability(capability) ||
-    !["ok", "blocked", "asked", "denied", "failed"].includes(outcome) ||
-    !Number.isSafeInteger(count) ||
-    count < 0 ||
-    !Array.isArray(itemIds) ||
-    itemIds.length > 50 ||
-    itemIds.length > count
-  )
+/** Record the attempt before checking access or waiting for any result. */
+export function beginAccess(db: DatabaseSync, { connectionId, botId, capability }: AccessTarget) {
+  if (typeof botId !== "string" || typeof connectionId !== "string" || !isCapability(capability))
     throw new Error("Invalid account access.");
-  const actor = db.prepare("SELECT bot_sequence, agent FROM bots WHERE id = ?").get(botId);
-  if (!actor) throw new Error("Unknown bot.");
-  const ids = Array.from(itemIds, ConnectionItem.idOf);
   const now = Date.now();
-  db.prepare(`INSERT INTO connection_log
+  const row = db
+    .prepare(`INSERT INTO connection_log
     (connection_id, bot_id, bot_sequence, agent, capability, outcome, occurred_at, item_count, item_ids_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-    connectionId,
-    botId,
-    Number(actor.bot_sequence),
-    String(actor.agent),
-    capability,
-    outcome,
-    now,
-    count,
-    JSON.stringify(ids),
-  );
+    SELECT ?, id, bot_sequence, agent, ?, 'pending', ?, 0, '[]' FROM bots WHERE id = ?
+    RETURNING id`)
+    .get(connectionId, capability, now, botId);
+  if (!row) throw new Error("Unknown bot.");
   pruneAccess(db, now);
   db.prepare(`DELETE FROM connection_log WHERE id <=
     (SELECT id FROM connection_log ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(MAX_ENTRIES);
+
+  // A repeated result cannot overwrite the first or recreate an expired entry.
+  return ({ outcome, count, itemIds }: AccessReport) => {
+    if (
+      !["ok", "blocked", "asked", "denied", "failed"].includes(outcome) ||
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      !Array.isArray(itemIds) ||
+      itemIds.length > 50 ||
+      itemIds.length > count
+    )
+      throw new Error("Invalid account access.");
+    const ids = Array.from(itemIds, ConnectionItem.idOf);
+    db.prepare(`UPDATE connection_log SET outcome = ?, item_count = ?, item_ids_json = ?
+      WHERE id = ? AND outcome = 'pending'`).run(
+      outcome,
+      count,
+      JSON.stringify(ids),
+      Number(row.id),
+    );
+  };
 }
 
 /** At most one timer per open record, only while there is history to expire. */

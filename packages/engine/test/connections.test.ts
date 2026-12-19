@@ -49,12 +49,14 @@ function setup() {
   const commit = (kind: string, payload: Payload) =>
     record.commit({ id: `test-${++next}`, kind, payload, at: 1000 + next });
   const connector = new ConnectionPerson();
-  const save = (value: Payload) => {
-    const id = record
-      .shell()
-      .connections?.find((c) => c.address === String(value.address).toLowerCase())?.id;
-    return commit("connection.record", { ...(id ? { id } : { connectedBy: connector }), ...value });
+  const report = (value: Payload) => {
+    const known = record.view((s) => s.connectionFor(String(value.address)));
+    return {
+      ...(known ? { id: known.id, ifChange: known.reported } : { connectedBy: connector }),
+      ...value,
+    };
   };
+  const save = (value: Payload) => commit("connection.record", report(value));
   const grant = (fields: Payload = {}) =>
     commit("grant.set", {
       connectionId: idOf(record),
@@ -66,7 +68,7 @@ function setup() {
     record.shell().connections?.find((c) => c.id === id)?.grants;
   const log = (fields: Payload = {}) =>
     record.readers()["connection.log"]!({ connectionId: idOf(record), ...fields });
-  return { path, record, db, commit, save, grant, grants, log, connector };
+  return { path, record, db, commit, save, grant, grants, log, connector, report };
 }
 
 it("#3616: migrates an existing record with its tasks intact and every account grant off", () => {
@@ -96,7 +98,7 @@ it("#3616: keeps only the named bot's grants on the named account, including aft
   expect(grants()).toEqual([]);
   const first = grant();
   expect(first.receipt.status).toBe("accepted");
-  expect(grant()).toMatchObject({ receipt: { status: "accepted" }, events: [] });
+  expect(grant().receipt.status).toBe("accepted");
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
      VALUES ('maple', 'Maple', 'null', 'claude', 'full', 0, 'ready')`);
   expect(grants()).toEqual([read]);
@@ -242,7 +244,7 @@ it("#3616: keeps only account metadata, grants and access counts and ids in stor
     itemIds: [item],
     ...unexpected,
   } as const;
-  record.logConnectionAccess(entry);
+  record.beginConnectionAccess(entry)(entry);
   expect(record.eventsAfter(0).map((e) => e.payload)).toEqual([
     { ...account, id: idOf(record), connectedBy: expect.any(String) },
     { ...read, connectionId: idOf(record) },
@@ -284,8 +286,8 @@ it("#3616: bounds the log across accounts, pages ties by id, and removes expired
   const access = accessFor(record);
   const now = vi.spyOn(Date, "now").mockReturnValue(1000);
   onTestFinished(() => now.mockRestore());
-  record.logConnectionAccess({ ...access, connectionId: idOf(record, other.address) });
-  for (let i = 0; i < 1000; i++) record.logConnectionAccess(access);
+  record.beginConnectionAccess({ ...access, connectionId: idOf(record, other.address) })(access);
+  for (let i = 0; i < 1000; i++) record.beginConnectionAccess(access)(access);
   const count = () => db.prepare("SELECT count(*) AS n FROM connection_log").get()?.n;
   expect(count()).toBe(1000);
   expect(log({ connectionId: idOf(record, other.address) })).toEqual({ value: { entries: [] } });
@@ -304,7 +306,7 @@ it("#3616: bounds the log across accounts, pages ties by id, and removes expired
   for (const before of [-1, "a", 0.5]) expect(log({ before })).toHaveProperty("refused");
   now.mockReturnValue(1001 + 30 * 86400000);
   expect(log()).toEqual({ value: { entries: [] } });
-  record.logConnectionAccess({ ...access, connectionId: idOf(record, other.address) });
+  record.beginConnectionAccess({ ...access, connectionId: idOf(record, other.address) })(access);
   expect(count()).toBe(1);
   record.prune(Date.now() + 30 * 86400000 + 1);
   expect(count()).toBe(0);
@@ -313,19 +315,19 @@ it("#3616: bounds the log across accounts, pages ties by id, and removes expired
 it("#3616: does not log invalid counts, content in place of item ids or unbounded item lists", () => {
   const { record, save, log } = setup();
   save(account);
+  const finish = record.beginConnectionAccess(accessFor(record));
   for (const fields of [
     { count: -1 },
     { count: 1.5 },
     { count: 1, itemIds: ["mail text"] },
     { count: 1, itemIds: ["x".repeat(257)] },
     { count: 51, itemIds: Array(51).fill(new ConnectionItem()) },
-    { botId: "missing" },
-    { connectionId: "missing" },
   ])
-    expect(() =>
-      record.logConnectionAccess({ ...accessFor(record), ...fields } as AccessReport),
-    ).toThrow();
-  expect(log()).toEqual({ value: { entries: [] } });
+    expect(() => finish({ ...accessFor(record), ...fields } as AccessReport)).toThrow();
+  for (const fields of [{ botId: "missing" }, { connectionId: "missing" }])
+    expect(() => record.beginConnectionAccess({ ...accessFor(record), ...fields })).toThrow();
+  finish(accessFor(record));
+  expect(log()).toMatchObject({ value: { entries: [{ count: 0, itemIds: [] }] } });
 });
 
 it("#3616: the in-memory keychain keeps opaque values apart by connection and forgets just one", async () => {
@@ -386,12 +388,10 @@ it("#3616: a case change in an address cannot suppress a scope loss or disconnec
 it("#3616: a delayed first grant fails after the scope is lost and regained", () => {
   const { save, grant, grants, record } = setup();
   save(account);
-  const delayed = { reviewed: record.shell().sequence, ...read, connectionId: idOf(record) };
+  const reviewed = record.shell().sequence;
   expect(save({ ...account, scopes: [] }).receipt.status).toBe("accepted");
   expect(save(account).receipt.status).toBe("accepted");
-  expect(
-    record.commit({ id: "late", kind: "grant.set", payload: delayed, at: 1000 }).receipt.status,
-  ).toBe("refused");
+  expect(grant({ reviewed }).receipt.status).toBe("refused");
   expect(grants()).toEqual([]);
   expect(grant().receipt.status).toBe("accepted");
 });
@@ -421,20 +421,13 @@ for (const change of ["restore", "replace"]) {
     const { run, save, grant, grants, botId, record } = lifecycle();
     save(account);
     await run("bot.create");
-    const delayed = {
-      reviewed: record.shell().sequence,
-      ...read,
-      botId,
-      connectionId: idOf(record),
-    };
+    const reviewed = record.shell().sequence;
     await run("bot.remove");
     if (change === "replace") {
       await run("bot.purge");
       await run("bot.create");
     } else await run("bot.restore");
-    expect(
-      record.commit({ id: "late", kind: "grant.set", payload: delayed, at: 2000 }).receipt.status,
-    ).toBe("refused");
+    expect(grant({ botId, reviewed }).receipt.status).toBe("refused");
     expect(grants()).toEqual([]);
     expect(grant({ botId }).receipt.status).toBe("accepted");
   });
@@ -444,11 +437,11 @@ it("#3616: the access log retains and filters the original bot after its id is r
   const { run, record, save, botId, log } = lifecycle();
   save(account);
   await run("bot.create");
-  record.logConnectionAccess({ ...accessFor(record), botId });
+  record.beginConnectionAccess({ ...accessFor(record), botId })(accessFor(record));
   await run("bot.remove");
   await run("bot.purge");
   await run("bot.create", "claude");
-  record.logConnectionAccess({ ...accessFor(record), botId });
+  record.beginConnectionAccess({ ...accessFor(record), botId })(accessFor(record));
   const { value } = log() as { value: { entries: { botSequence: number }[] } };
   expect(value.entries).toHaveLength(2);
   const filtered = answerForKinds(
@@ -463,8 +456,10 @@ it("#3616: the access log retains and filters the original bot after its id is r
 });
 
 it("#3616: a raw string cannot choose an account id", () => {
-  const { save, record } = setup();
-  expect(save({ ...account, id: "UnrelatedText" }).receipt.status).toBe("refused");
+  const { commit, record } = setup();
+  expect(
+    commit("connection.record", { ...account, id: "UnrelatedText", ifChange: 0 }).receipt.status,
+  ).toBe("refused");
   expect(record.shell().connections).toEqual([]);
   expect(record.eventsAfter(0)).toEqual([]);
 });
@@ -480,16 +475,17 @@ it("#3616: a URL cannot be recorded as a mailbox", () => {
 it("#3616: plain words and untrusted identifiers cannot become log item ids", () => {
   const { save, record, log } = setup();
   save(account);
+  const finish = record.beginConnectionAccess(accessFor(record));
   for (const text of ["Confidential", "12345678-1234-1234-1234-123456789abc"]) {
     expect(() =>
-      record.logConnectionAccess({
+      finish({
         ...accessFor(record),
         count: 1,
         itemIds: [text],
       } as unknown as AccessReport),
     ).toThrow();
   }
-  expect(log()).toEqual({ value: { entries: [] } });
+  expect(log()).toMatchObject({ value: { entries: [{ outcome: "pending", itemIds: [] }] } });
 });
 
 for (const action of ["idle", "reopen"]) {
@@ -500,7 +496,7 @@ for (const action of ["idle", "reopen"]) {
     });
     const { path, record, save, db } = setup();
     save(account);
-    record.logConnectionAccess(accessFor(record));
+    record.beginConnectionAccess(accessFor(record))(accessFor(record));
     const count = () => db.prepare("SELECT count(*) AS n FROM connection_log").get()?.n;
     expect(count()).toBe(1);
     if (action === "reopen") record.close();
@@ -522,12 +518,10 @@ it("#3616: a grant without the shell reviewed by its owner is refused", () => {
 it("#3616: a delayed grant cannot undo a newer revocation", () => {
   const { record, save, grant, grants } = setup();
   save(account);
-  const delayed = { reviewed: record.shell().sequence, connectionId: idOf(record), ...read };
   expect(grant().receipt.status).toBe("accepted");
+  const reviewed = record.shell().sequence;
   expect(grant({ mode: "off" }).receipt.status).toBe("accepted");
-  expect(
-    record.commit({ id: "late", kind: "grant.set", payload: delayed, at: 2000 }).receipt.status,
-  ).toBe("refused");
+  expect(grant({ reviewed }).receipt.status).toBe("refused");
   expect(grants()).toEqual([]);
 });
 
@@ -561,4 +555,89 @@ it("#3616: keeps the connecting person through scope changes and reopening and n
   const reopened = testRecord(path);
   expect(reopened.shell().connections?.[0]).not.toHaveProperty("connectedBy");
   expect(person()).toBe(original);
+});
+
+for (const [off, late] of [
+  ["read", "read"],
+  ["draft", "send"],
+]) {
+  it(`#3616: confirming ${off} Off cancels an outstanding ${late} choice even without a grant row`, () => {
+    const { save, grant, grants, record } = setup();
+    save(account);
+    const reviewed = record.shell().sequence;
+    expect(grant({ capability: off, mode: "off" }).receipt.status).toBe("accepted");
+    const mode = late === "read" ? "allow" : "ask";
+    expect(grant({ capability: late, mode, reviewed }).receipt.status).toBe("refused");
+    expect(grants()).toEqual([]);
+  });
+}
+
+it("#3616: a disconnect cannot borrow another receipt or be replaced under its own id", () => {
+  const { record, save, grant, grants, commit, report: prepare } = setup();
+  save(account);
+  grant();
+  const taken = commit("settings.set", { turnLimitMinutes: 50 }).receipt.commandId;
+  const payload = prepare({ ...account, state: "disconnected" });
+  const report = { kind: "connection.record", payload, at: 500, id: "report" };
+  expect(record.commit({ ...report, id: taken }).receipt.error).toBe("Command id conflict.");
+  expect(grants()).toEqual([read]);
+  const result = record.commit(report);
+  expect(result.receipt.status).toBe("accepted");
+  expect(grants()).toEqual([]);
+  record.prune(3 * day);
+  expect(record.commit(report)).toMatchObject({ committed: false, receipt: result.receipt });
+  expect(
+    record.commit({ ...report, payload: { ...payload, state: "connected" } }).receipt.error,
+  ).toBe("Command id conflict.");
+});
+
+it("#3616: a late account report cannot restore lost scopes or undo a disconnect from the same sign-in", () => {
+  const { save, grant, commit, report: prepare } = setup();
+  save(account);
+  const report = prepare(account);
+  const loss = prepare({ ...account, scopes: [] });
+  expect(grant().receipt.status).toBe("accepted");
+  expect(commit("connection.record", loss).receipt.status).toBe("accepted");
+  expect(commit("connection.record", report).receipt.status).toBe("refused");
+  const beforeDisconnect = prepare(account);
+  expect(save({ ...account, state: "disconnected" }).receipt.status).toBe("accepted");
+  expect(commit("connection.record", beforeDisconnect).receipt.status).toBe("refused");
+  expect(grant().receipt.status).toBe("refused");
+});
+
+for (const replace of [false, true]) {
+  it(`#3616: a delayed refusal belongs to the original bot after ${replace ? "replacement" : "purge"}`, async () => {
+    const { run, record, save, botId, log } = lifecycle();
+    save(account);
+    await run("bot.create");
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    onTestFinished(() => now.mockRestore());
+    const attempt = { ...accessFor(record), botId };
+    const finish = record.beginConnectionAccess(attempt);
+    const sequence = () => record.shell().bots.find((b) => b.id === botId)?.botSequence;
+    const botSequence = sequence();
+    expect(botSequence).toBeGreaterThan(0);
+    await run("bot.remove");
+    await run("bot.purge");
+    if (replace) await run("bot.create", "claude");
+    now.mockReturnValue(2000);
+    finish(attempt);
+    finish({ ...attempt, outcome: "ok" });
+    const entry = { at: 1000, outcome: "blocked", agent: "codex", botSequence };
+    expect(log()).toMatchObject({ value: { entries: [entry] } });
+    expect(sequence()).not.toBe(botSequence);
+  });
+}
+
+it("#3616: an agent change settled from old file work invalidates a pending grant", () => {
+  const { save, grant, record, commit } = setup();
+  save(account);
+  const reviewed = record.shell().sequence;
+  expect(
+    commit("bot.settle", { botId: read.botId, work: "change", ok: true, set: { agent: "claude" } })
+      .receipt.status,
+  ).toBe("accepted");
+  expect(record.shell().bots[0]?.agent).toBe("claude");
+  expect(grant({ reviewed }).receipt.status).toBe("refused");
+  expect(grant().receipt.status).toBe("accepted");
 });

@@ -22,15 +22,17 @@ export const isCapability = (value: unknown): value is ConnectionCapability =>
   typeof value === "string" && Object.hasOwn(required, value);
 
 /** Receipt identity survives event pruning. Keep no copy of a refused payload. */
-export function grantHash(payload: Payload): string {
-  const { connectionId, botId, capability, mode, reviewed } = payload;
-  const fields = [connectionId, botId, capability, mode, reviewed];
-  if (
-    Object.keys(payload).length !== fields.length ||
-    !fields.every((v) => typeof v === "string" || typeof v === "number")
-  )
-    return "invalid";
-  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+export function connectionHash(kind: string, payload: Payload): string | null {
+  if (kind !== "grant.set" && kind !== "connection.record") return null;
+  const fields = Object.keys(payload)
+    .sort()
+    .map((key) => [
+      key,
+      key === "connectedBy" ? ConnectionPerson.idOf(payload[key]) : payload[key],
+    ]);
+  return createHash("sha256")
+    .update(JSON.stringify([kind, ...fields]))
+    .digest("hex");
 }
 
 // Only simple mailbox addresses. In particular, never accept a URL or its user information.
@@ -60,7 +62,7 @@ export class ConnectionPerson {
 export interface ConnectionView {
   grantCurrent(connectionId: string, botId: string, reviewed: number): boolean;
   connection(id: string): ShellConnection | undefined;
-  connectionIdFor(address: string): string | undefined;
+  connectionFor(address: string): { id: string; reported: number } | undefined;
 }
 
 export function shellConnections(db: DatabaseSync, id?: string): ShellConnection[] {
@@ -102,10 +104,10 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
       AND (SELECT seq FROM sqlite_sequence WHERE name = 'events')`)
       .get(connectionId, botId, reviewed) !== undefined,
   connection: (id) => shellConnections(db, id)[0],
-  connectionIdFor: (address) =>
-    db.prepare("SELECT id FROM connections WHERE address = ?").get(address)?.id as
-      | string
-      | undefined,
+  connectionFor: (address) => {
+    const row = db.prepare("SELECT id, reported FROM connections WHERE address = ?").get(address);
+    return row && { id: String(row.id), reported: Number(row.reported) };
+  },
 });
 
 export const CONNECTION_DECIDERS: Record<string, Decider> = {
@@ -114,7 +116,7 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     const { id, provider, address, state: status, scopes, connectedAt } = payload;
     const connectedBy = ConnectionPerson.idOf(payload.connectedBy);
     if (
-      Object.keys(payload).length !== 6 ||
+      Object.keys(payload).length !== (id === undefined ? 6 : 7) ||
       (id === undefined ? !connectedBy : "connectedBy" in payload) ||
       (id !== undefined && typeof id !== "string") ||
       provider !== "google" ||
@@ -129,14 +131,15 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       connectedAt < 0
     )
       return { refused: "Invalid account." };
-    const known = state.connectionIdFor(address);
-    if (known !== id) return { refused: "The account does not match." };
+    const known = state.connectionFor(address);
+    if (known?.id !== id || known?.reported !== payload.ifChange)
+      return { refused: "The account does not match." };
     return {
       events: [
         {
           kind: "connection.recorded",
           payload: {
-            id: known ?? newId(),
+            id: known?.id ?? newId(),
             ...(connectedBy && { connectedBy }),
             provider,
             address: address.toLowerCase(),
@@ -178,8 +181,7 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       return { refused: "The account lacks this permission." };
     if (!state.grantCurrent(connectionId, botId, reviewed))
       return { refused: "The bot or account has changed." };
-    const current = account.grants.find((g) => g.botId === botId && g.capability === capability);
-    if ((current?.mode ?? "off") === mode) return { events: [], effects: [] };
+    // Even an explicit Off with no grant row supersedes earlier choices.
     return {
       events: [{ kind: "grant.changed", payload: { connectionId, botId, capability, mode } }],
       effects: [],
@@ -193,13 +195,13 @@ export const CONNECTION_PROJECTORS: Record<string, Projector> = {
       ShellConnection,
       "grants"
     > & { connectedBy?: string };
-    const report = [state, JSON.stringify(scopes), connectedAt, sequence];
+    const report = [state, JSON.stringify(scopes), connectedAt, sequence, sequence];
     if (connectedBy) {
       db.prepare(`INSERT INTO connections
-        (id, provider, address, connected_by, state, scopes_json, connected_at, revision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, connectedBy, ...report);
+        (id, provider, address, connected_by, state, scopes_json, connected_at, revision, reported)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, connectedBy, ...report);
     } else {
-      db.prepare(`UPDATE connections SET state = ?, scopes_json = ?, connected_at = ?, revision = ?
+      db.prepare(`UPDATE connections SET state = ?, scopes_json = ?, connected_at = ?, revision = ?, reported = ?
         WHERE id = ?`).run(...report, id);
     }
     const drop = db.prepare(

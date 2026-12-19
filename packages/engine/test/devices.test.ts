@@ -219,31 +219,20 @@ describe("device sessions", () => {
     expect(await peer.next()).not.toHaveProperty("connections");
     expect(peer.texts.join("")).not.toContain(account.address);
     const item = new ConnectionItem();
-    record.logConnectionAccess({
-      botId: grant.botId,
-      connectionId,
-      capability: "read",
-      outcome: "ok",
-      count: 1,
-      itemIds: [item],
-    });
+    const target = { botId: grant.botId, connectionId, capability: "read" } as const;
+    const result = { outcome: "ok", count: 1, itemIds: [item] } as const;
+    record.beginConnectionAccess(target)(result);
+    const entry = {
+      ...target,
+      ...result,
+      itemIds: [ConnectionItem.idOf(item)],
+      id: 1,
+      at: expect.any(Number),
+      agent: "codex",
+      botSequence: 0,
+    };
     expect(await ask(me, "read", "connection.log", { connectionId })).toEqual({
-      value: {
-        entries: [
-          {
-            id: 1,
-            at: expect.any(Number),
-            botId: grant.botId,
-            connectionId,
-            capability: "read",
-            outcome: "ok",
-            count: 1,
-            itemIds: [ConnectionItem.idOf(item)],
-            agent: "codex",
-            botSequence: 0,
-          },
-        ],
-      },
+      value: { entries: [entry] },
     });
     expect(me.texts.join("")).not.toMatch(/"(token|password|cookie|session|body)":/i);
   });
@@ -900,15 +889,8 @@ async function grantPeers() {
   }).receipt.made;
   if (!connectionId) throw new Error("Missing account");
   const { peer, frame } = await pair(port, (await makeCode(me)).code);
-  const grant = (id: string, mode: string) =>
-    send(me, id, "grant.set", {
-      connectionId,
-      botId,
-      capability: "read",
-      mode,
-      reviewed: record.shell().sequence,
-    });
-  const remove = () => send(peer, "remove", "bot.remove", { botId, owner: true, stopWork: true });
+  const grant = (id: string, mode: string, reviewed = record.shell().sequence) =>
+    send(me, id, "grant.set", { connectionId, botId, capability: "read", mode, reviewed });
   return {
     me,
     peer,
@@ -917,7 +899,7 @@ async function grantPeers() {
     connectionId,
     record,
     grant,
-    remove,
+    send,
     settings: (id: string) => send(peer, id, "settings.set", { turnLimitMinutes: 50 }),
   };
 }
@@ -941,17 +923,37 @@ it("#3616: a paired manager cannot recover a grant refusal through another comma
   expect(collision).toMatchObject({ ok: false, reason: "Command id conflict." });
 });
 
-it("#3616: a manager cannot remove a bot that has an owner grant", async () => {
-  const { grant, remove, record } = await grantPeers();
-  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
-  expect(await remove()).toMatchObject({ ok: false });
-  expect(record.view((s) => s.bot("bot-1")?.pending)).toBe(0);
-  expect(record.shell().connections?.[0]?.grants).toHaveLength(1);
-});
-
-it("#3616: no grant can start while a manager's removal is pending", async () => {
-  const { grant, remove, record } = await grantPeers();
-  expect(await remove()).toMatchObject({ ok: true });
+it("#3616: no grant can start while the owner's removal is pending", async () => {
+  const { grant, me, record, send } = await grantPeers();
+  expect(await send(me, "remove", "bot.remove", { botId: "bot-1" })).toMatchObject({ ok: true });
   expect(await grant("late", "allow")).toMatchObject({ ok: false });
   expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+it("#3616: a paired manager cannot recover the account id through a creation receipt", async () => {
+  const { settings } = await grantPeers();
+  expect(await settings("add")).toMatchObject({ ok: false, reason: "Command id conflict." });
+});
+
+it("#3616: saving the same agent cannot invalidate a revocation the owner already reviewed", async () => {
+  const { grant, record, peer, send } = await grantPeers();
+  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
+  const reviewed = record.shell().sequence;
+  const saved = await send(peer, "same", "bot.update", { botId: "bot-1", agent: "codex" });
+  expect(saved.ok).toBe(true);
+  expect((await grant("off", "off", reviewed)).ok).toBe(true);
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+it("#3616: a manager cannot probe or end grants through deletion or Undo", async () => {
+  const { peer, grant, send, record } = await grantPeers();
+  const denied = { ok: false, reason: "not allowed" };
+  const remove = (id: string) =>
+    send(peer, id, "bot.remove", { botId: "bot-1", owner: true, stopWork: true });
+  expect(await remove("before")).toMatchObject(denied);
+  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
+  expect(await remove("after")).toMatchObject(denied);
+  expect(await send(peer, "undo", "bot.make.undo", { makeId: "make" })).toMatchObject(denied);
+  expect(record.view((s) => s.bot("bot-1")?.pending)).toBe(0);
+  expect(record.shell().connections?.[0]?.grants).toHaveLength(1);
 });

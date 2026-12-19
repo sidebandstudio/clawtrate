@@ -6,8 +6,8 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
-import { appendAccess, expireAccess, pruneAccess, type AccessReport } from "./connections/log.ts";
-import { grantHash, shellConnections } from "./connections/record.ts";
+import { beginAccess, expireAccess, pruneAccess, type AccessTarget } from "./connections/log.ts";
+import { connectionHash, shellConnections } from "./connections/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { shellImport } from "./import/record.ts";
@@ -102,7 +102,7 @@ export class EngineRecord {
   /**
    * Decides the command and, in one transaction, writes its receipt, its events, the state rows
    * they change and its effects. A command id already decided writes nothing and returns the
-   * earlier result. Reusing a grant id for another operation gives a conflict instead.
+   * earlier result. Reusing an account or grant command id for another operation gives a conflict instead.
    * Subscribers hear the events after the commit.
    */
   commit(command: Command): CommitResult {
@@ -209,10 +209,11 @@ export class EngineRecord {
     );
   }
 
-  /** Appends only the outcome and item references. No event or receipt copies the entry. */
-  logConnectionAccess(access: AccessReport): void {
-    transaction(this.#db, () => appendAccess(this.#db, access));
+  /** Capture the actor now. Only the returned function can finish this attempt. */
+  beginConnectionAccess(target: AccessTarget) {
+    const finish = transaction(this.#db, () => beginAccess(this.#db, target));
     this.#accessExpiry.schedule();
+    return finish;
   }
 
   /** The device sessions and the sharing switch, which no command or event touches. */
@@ -344,16 +345,16 @@ export class EngineRecord {
 
   #write(command: Command): { result: CommitResult; queued: boolean } {
     const db = this.#db;
-    const grant = command.kind === "grant.set" ? grantHash(command.payload) : null;
+    const fingerprint = connectionHash(command.kind, command.payload);
     const reserved = db
       .prepare(
-        `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, grant_hash)
+        `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, connection_hash)
          VALUES (?, ?, ?, 0, 'accepted', ?) ON CONFLICT (command_id) DO NOTHING`,
       )
-      .run(command.id, command.kind, command.at, grant);
+      .run(command.id, command.kind, command.at, fingerprint);
     if (reserved.changes === 0) {
       const prior = db.prepare("SELECT * FROM receipts WHERE command_id = ?").get(command.id)!;
-      if (prior.grant_hash !== grant) {
+      if (prior.connection_hash !== fingerprint) {
         // Never report another operation's success or reveal its refusal to a different caller.
         const receipt: Receipt = {
           commandId: command.id,
@@ -376,26 +377,11 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    let decision = decide(stateView(db, this.#botsRoot), command, () => {
+    const decision = decide(stateView(db, this.#botsRoot), command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
     });
-    // Check the removal effect, including an undo that would move the same folder. The check
-    // and queueing share the grant writer's transaction.
-    if (
-      command.paired &&
-      "effects" in decision &&
-      decision.effects.some(
-        (effect) =>
-          effect.kind === "bot.remove" &&
-          db
-            .prepare("SELECT 1 FROM connection_grants WHERE bot_id = ?")
-            .get(String(effect.payload.botId)) !== undefined,
-      )
-    ) {
-      decision = { refused: "not allowed" };
-    }
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
          refused_for = ?, refused_kind = ? WHERE command_id = ?`,
