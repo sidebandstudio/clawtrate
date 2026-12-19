@@ -1842,4 +1842,62 @@ describe("#3537: a brief routine that names its chat", () => {
     expect(moved).not.toBe(chat);
     expect(sent(e.record, id).map((message) => message.taskId)).toEqual([moved]);
   });
+
+  it("#3537: one whose chat was archived later moves to a new chat at its next run, and the archived chat keeps nothing new", () => {
+    const e = engine();
+    e.clock.set(Date.UTC(2026, 11, 7, 9, 0));
+    const chat = newTask(e);
+    const id = madeId(make(e, { taskId: chat }));
+    expect(e.command("task.archive", { taskId: chat }).receipt.error).toBeNull();
+    e.clock.set(Date.UTC(2026, 11, 7, 12, 30));
+    expect(e.scheduler.tick()).toBe(1);
+    const moved = checkIn(e.record, id)!.taskId!;
+    expect(moved).not.toBe(chat);
+    expect(sent(e.record, id).map((message) => message.taskId)).toEqual([moved]);
+  });
+
+  it("#3537: the same create sent again under its own command id is answered as the first", () => {
+    const e = engine();
+    const chat = newTask(e);
+    const once = {
+      id: "person-create-again",
+      kind: "checkin.create",
+      payload: {
+        botId: "bot-1",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: WEEKDAYS,
+        ...BRIEF,
+        taskId: chat,
+      },
+      at: e.clock.now(),
+    };
+    const first = e.record.commit(once);
+    expect(first.receipt.error).toBeNull();
+    const again = e.record.commit(once);
+    // Answered from the first's receipt: nothing is decided or written again.
+    expect(again).toMatchObject({ committed: false, receipt: first.receipt });
+    expect(list(e.record).map((each) => each.id)).toEqual([madeId(first)]);
+  });
+
+  it("#3537: a plain routine kept in a chat that has a brief routine can't be made a brief", () => {
+    const e = engine();
+    e.clock.set(Date.UTC(2026, 11, 7, 9, 0));
+    const plain = create(e, WEEKDAYS, { target: "one-task" });
+    e.clock.set(Date.UTC(2026, 11, 7, 12, 30));
+    expect(e.scheduler.tick()).toBe(1);
+    const chat = checkIn(e.record, plain)!.taskId!;
+    expect(make(e, { taskId: chat }).receipt.error).toBeNull();
+    const toBrief = { checkInId: plain, ...BRIEF };
+    expect(e.command("checkin.update", toBrief).receipt.error).toBe(
+      "That chat already has a brief routine.",
+    );
+    expect(checkIn(e.record, plain)).toMatchObject({ taskId: chat });
+    expect(checkIn(e.record, plain)).not.toHaveProperty("purpose");
+    // Once that brief is deleted, it can.
+    const brief = list(e.record).find((each) => each.id !== plain)!.id;
+    expect(e.command("checkin.remove", { checkInId: brief }).receipt.error).toBeNull();
+    expect(e.command("checkin.update", toBrief).receipt.error).toBeNull();
+    expect(checkIn(e.record, plain)).toMatchObject({ purpose: "brief", taskId: chat });
+  });
 });

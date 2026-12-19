@@ -473,6 +473,11 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // them, editing the time, leaves them as they were.
     const brief = briefFields(command.payload, checkIn);
     if (typeof brief === "string") return { refused: brief };
+    // A routine made a brief isn't one beside a brief that already goes to its task.
+    if (brief.purpose === "brief" && checkIn.purpose !== "brief" && checkIn.taskId !== null) {
+      const there = state.briefOfTask(checkIn.taskId);
+      if (there !== undefined && there.id !== checkIn.id) return { refused: CHAT_HAS_BRIEF };
+    }
     const given = { ...fieldsGiven, ...brief };
     if (Object.keys(given).length === 0) return NOTHING;
     // An edit is a change of its own: an Undo of an earlier pause, resume or delete does nothing.
