@@ -2734,6 +2734,14 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* What stands in for a name not known yet, tinted as a selection so it never reads as the text. */
+.ctx-placeholder {
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-selected);
+  color: var(--text-muted);
+}
+
 /* Delete bot…: what doesn't come back, said by the button, and the name typed to confirm. */
 .b-delete-confirm {
   display: grid;
