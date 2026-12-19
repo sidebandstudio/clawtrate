@@ -1227,6 +1227,39 @@ test.describe("a long reply thread", () => {
     }
   });
 
+  test("#3489: a scroll up of a pixel or more stops a thread following its reply, however near the end", async ({
+    page,
+  }) => {
+    const { thread, body } = await openLongThread(page);
+    let lines = 4;
+    const grow = async () => {
+      lines += 4;
+      await setReplies(page, [
+        ...LONG_THREAD.slice(0, -1),
+        { role: "assistant", text: "The journal says why. ".repeat(lines * 4) },
+      ]);
+      await settle(page);
+    };
+    for (const px of [1, 12, 48, 97]) {
+      await toThreadEnd(page, body);
+      const top = await body.evaluate((el, px) => {
+        el.scrollTop -= px;
+        return el.scrollTop;
+      }, px);
+      await settle(page);
+      await grow();
+      expect(await body.evaluate((el) => el.scrollTop), `scrolled up ${px} px`).toBe(top);
+    }
+    // Back at the end, the thread follows its reply again, and rounding there is not the reader's.
+    await toThreadEnd(page, body);
+    await body.evaluate((el) => (el.scrollTop -= 0.4));
+    await settle(page);
+    await grow();
+    expect(await pastBottom(body, thread.getByTestId("thread-message").last())).toBeLessThanOrEqual(
+      0,
+    );
+  });
+
   test("#3403: scrolled up in a thread, a reply added below and words changing above keep the reader's place", async ({
     page,
   }) => {
