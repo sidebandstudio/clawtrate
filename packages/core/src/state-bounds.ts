@@ -293,6 +293,8 @@ import type {
 export const MAX_ID_CHARS = 1_024;
 /** Short gateway strings: phases, reasons, kinds, model and agent names. */
 export const MAX_NAME_CHARS = 256;
+/** A bot's `closedTo`: the engine names at most 64 bots, each id a folder name of at most 48. */
+export const MAX_CLOSED_TO_CHARS = 64 * 51 + 16;
 /** A step's title. */
 export const MAX_TITLE_CHARS = 256;
 /** Each of a step's arguments, output and result as displayed; the raw table holds them whole. */
@@ -341,6 +343,8 @@ export const MAX_APPROVAL_FIELD_CHARS = 2_048;
 export const MAX_RECORD_CHARS = 2_048;
 /** A bot's avatar (a data: or https: URL); a larger one is not kept. */
 export const MAX_AVATAR_CHARS = 32_768;
+/** A bot's rules and their status, as JSON; larger ones are not kept. */
+export const MAX_BOT_RULES_CHARS = 16_384;
 /** A task's title or preview in the task list. */
 export const MAX_TASK_LINE_CHARS = 1_024;
 /** Connection and discovery messages, and the approve commands shown. */
@@ -590,6 +594,7 @@ export const STEP: Bound = flagged<Step>()({
   // one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at most 122.
   engineTool: id(66),
   engineTitle: text(128),
+  existed: FLAG,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -975,6 +980,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     to: NAME,
     undone: FLAG,
   }),
+  "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    name: NAME,
+    change: ENUM,
+    undone: FLAG,
+  }),
 });
 const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
 const briefSource = union<BriefSource, "kind">("kind")({
@@ -1219,6 +1232,7 @@ const connection = object<ConnectionState>()({
   macComputer: FLAG,
   calls: FLAG,
   briefs: FLAG,
+  briefRoutines: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
@@ -1302,7 +1316,10 @@ const bot = flagged<Bot>()({
   createdAt: NUMBER,
   renameId: ID,
   permissions: ENUM,
+  closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
+  usesProfile: FLAG,
+  rules: json(MAX_BOT_RULES_CHARS),
   archivedTasks: NUMBER,
 });
 const nameLine = object<NameLine>()({
@@ -1437,6 +1454,7 @@ const task = flagged<Task>()({
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
+  startedByBot: ID,
   stillSettingUp: ID,
   filesRev: NUMBER,
 });
@@ -2173,6 +2191,7 @@ const routine = object<Routine>()({
   lastRunAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
+  lastSkip: ENUM,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitingSessionKey: ID,

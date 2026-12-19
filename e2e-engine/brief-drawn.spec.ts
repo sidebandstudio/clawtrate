@@ -3,10 +3,16 @@
 // web host on an engine of this file's own (own-engine.ts), so what the brief read is only this
 // file's. The web host's scripted agent publishes the brief when the routine asks for this
 // morning's brief; asked to write it from its sources, it cites the first reply its run is handed,
-// which opens in place, and the row's words are quoted as the engine checks a quote (#3523).
+// which opens in place, and the row's words are quoted as the engine checks a quote (#3523). Asked
+// to write it from the questions waiting, it cites the first, which is answered from the brief's
+// card (#3534).
 
 import { expect, test, type Page } from "@playwright/test";
-import { BRIEF_ROW, BRIEF_TITLE } from "../apps/desktop/src/engine/scripted-agents.ts";
+import {
+  BRIEF_QUESTION_ROW,
+  BRIEF_ROW,
+  BRIEF_TITLE,
+} from "../apps/desktop/src/engine/scripted-agents.ts";
 import type { Routine } from "../packages/core/src/index.ts";
 import { openTask } from "./handed.ts";
 import { ownEngine } from "./own-engine.ts";
@@ -78,6 +84,15 @@ test("#3510: a finished run's brief is drawn from history as the brief, not its 
   // Its stored words are not drawn beside it: one heading of its title, the brief's own.
   await expect(transcript.getByRole("heading", { name: BRIEF_TITLE })).toHaveCount(1);
   await expect(transcript.getByText("Read nothing.")).toHaveCount(1);
+  // #3571: the run called only publish_brief, so it shows only that row's words.
+  const call = transcript.getByTestId("tool-call");
+  await expect(call).toHaveCount(1);
+  await expect(call.locator(":scope > summary")).toHaveAttribute(
+    "aria-label",
+    "Wrote your brief · Clawtrate",
+  );
+  await expect(transcript.locator(".run-single")).toHaveText("Wrote your brief");
+  await expect(transcript.getByText(/Gather|Used a tool/)).toHaveCount(0);
 });
 
 test("#3510: a running run's brief is drawn as the brief where its reply shows while the run goes on", async ({
@@ -147,4 +162,55 @@ test("#3523: a brief a run published opens its source in place, and a row's word
       ),
     )
     .toEqual(["the shed door"]);
+});
+
+test("#3534: a question a published brief cites is answered from its card, one write to its own task", async ({
+  page,
+}) => {
+  // Corncrake's question, waiting in its own task.
+  const asking = await seedBot(url(), "Corncrake");
+  await seedTask(url(), asking, "Water a bed");
+  await openTask(page, url(), "Corncrake", "Water a bed");
+  await page.getByTestId("composer-input").fill("Ask me a question");
+  await page.getByTestId("composer-input").press("Enter");
+  const own = page.getByTestId("transcript").getByTestId("question-card");
+  await expect(own).toContainText("Which bed should I water?");
+  // Shorelark's brief, written from the questions waiting, cites it.
+  const id = await briefRun("Shorelark", "Write this morning's brief from the questions waiting.");
+  await lastTurn(id).toBe("done");
+  await openTask(page, url(), "Shorelark", "Shorelark brief");
+  const brief = page.getByTestId("transcript").getByRole("article", { name: BRIEF_TITLE });
+  const needs = brief.getByRole("region", { name: "Needs you" });
+  await expect(needs.locator(".rbrief-section-name")).toHaveText("Needs you1");
+  const card = needs.getByTestId("brief-card");
+  await expect(card.locator(".rbrief-card-text")).toHaveText(BRIEF_QUESTION_ROW);
+  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  // Its own card, read from Corncrake's task held to look at, with no ×.
+  const question = card.getByTestId("question-card");
+  await expect(question).toContainText("Which bed should I water?");
+  await expect(card.getByRole("button", { name: /^Dismiss/ })).toHaveCount(0);
+  await question.getByRole("radio", { name: "North bed" }).click();
+  // Answered in the engine's record: the card says so, Answer goes, and so does the count.
+  await expect(question).toHaveAttribute("data-state", "answered");
+  await expect(question).toContainText("North bed");
+  await expect(card.getByRole("button", { name: "Answer", exact: true })).toHaveCount(0);
+  await expect(needs.locator(".rbrief-section-name")).toHaveText("Needs you");
+  // In its own task the answer took: its card is gone and the bot carried on.
+  await openTask(page, url(), "Corncrake", "Water a bed");
+  await expect(
+    page.getByTestId("transcript").getByText("Watered the bed you chose."),
+  ).toBeVisible();
+  await expect(page.getByTestId("transcript").getByTestId("question-card")).toHaveCount(0);
+  // Back in the brief, with Corncrake's task not held: its row waits on nothing, so the count
+  // stays gone and the card opens that task instead of offering Answer again.
+  await openTask(page, url(), "Shorelark", "Shorelark brief");
+  const again = page
+    .getByTestId("transcript")
+    .getByRole("article", { name: BRIEF_TITLE })
+    .getByRole("region", { name: "Needs you" });
+  await expect(again.getByTestId("brief-card")).toHaveCount(1);
+  await expect(again.locator(".rbrief-section-name")).toHaveText("Needs you");
+  await expect(again.getByRole("button", { name: "Answer", exact: true })).toHaveCount(0);
+  await again.getByRole("button", { name: "Open task", exact: true }).click();
+  await expect(page.locator("h1.task-line")).toContainText("Water a bed");
 });

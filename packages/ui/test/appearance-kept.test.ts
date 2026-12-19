@@ -17,7 +17,10 @@ import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { hapticsFrom } from "../src/haptics.ts";
 import { askFromCard, DesignerCard } from "../src/appearance/designer/ThemeDesigner.tsx";
-import type { ThemeColours } from "../src/appearance/designer/host.ts";
+import type { ThemeColours, ThemeDesignerHost } from "../src/appearance/designer/host.ts";
+import { artworkSchema, THEME_SCHEMA } from "../src/appearance/designer/answer.ts";
+import { imagePlan } from "../src/appearance/designer/image-plan.ts";
+import { artworkChoice, type ArtworkChoice } from "../src/appearance/designer/illustration.ts";
 import {
   createDesignerSession,
   designerSession,
@@ -28,6 +31,7 @@ import { designerProgress } from "../src/appearance/designer/progress.ts";
 import { localThemeReply } from "../src/appearance/designer/theme-chat.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import {
+  copyStem,
   createAppearanceStore,
   SESSION_LINE,
   type AppearanceHost,
@@ -35,12 +39,14 @@ import {
   type AppearanceStore,
 } from "../src/appearance/store.ts";
 
-import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
+import { DEFAULT_LOOK, LOOK_FIELDS } from "../src/appearance/theme-settings.ts";
+import { landscape } from "../src/appearance/landscape.ts";
+import { checkScene as readableScene, hasScene } from "../src/appearance/scene.ts";
 import { readThemeFile, themeFileText } from "../src/appearance/theme-file.ts";
 import { fileKind } from "../src/appearance/theme-import.ts";
 import { readDrawing } from "../src/appearance/designer/drawing.ts";
 import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
-import { THEMES } from "../src/appearance/themes.ts";
+import { THEMES, type Theme } from "../src/appearance/themes.ts";
 const STAMP = "appearance-stamp";
 const ART = readDrawing(fullDesign.art)!;
 
@@ -193,6 +199,17 @@ function withHarbour() {
   const page = here.window();
   const made = page.store.keepDraft(DRAFT);
   if (!made.ok) throw new Error(made.line);
+  return { here, page, harbour: made.theme };
+}
+
+/**
+ * The same, with a picture of its own (its own scene): Adjust is offered only for such a theme, so
+ * its checks start here. A colors-only theme has nothing for Adjust to frame.
+ */
+function withPictured() {
+  const { here, page, harbour: plain } = withHarbour();
+  const made = page.store.saveTheme({ ...plain, scene: "harbor" });
+  if ("refused" in made) throw new Error(made.refused);
   return { here, page, harbour: made.theme };
 }
 
@@ -1408,8 +1425,9 @@ describe("Extended theme on this device", () => {
     expect(here.window().store.get().extended).toBe(true);
   });
 
-  it("starts on, follows other windows and can be undone independently of a gallery pick", () => {
-    const { here, page, harbour } = withHarbour();
+  // A colors-only saved theme now starts in Colors only (#3557, below); one with a picture starts on.
+  it("starts on for a saved theme with a picture, follows other windows and can be undone independently of a gallery pick", () => {
+    const { here, page, harbour } = withPictured();
     const other = here.window();
     const host = storeHost(page.store);
     expect(host.extended?.()).toBe(true);
@@ -1929,12 +1947,12 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toEqual(none);
   });
 
-  it("#3519: Duplicate keeps it only beside a drawn scene: Downtown's rain and a copy's snow, never Ocean's", () => {
+  it("#3519: Duplicate keeps it beside a drawn scene: Downtown's rain, a copy's snow, and Ocean's with its scene", () => {
     const { here, page, copy } = oceanCopy();
     const { store, dataset } = page;
     expect(store.duplicateTheme("ocean")).toMatchObject({ name: "Ocean copy 2" });
-    expect(Object.keys(records(here)[0]!).sort()).toEqual(["dark", "id", "light", "name"]);
-    expect(marks(dataset)).toEqual(none);
+    expect(records(here)[0]).toMatchObject({ scene: "alpine", alive: { dark: snow } });
+    expect(marks(dataset)).toEqual(moving(snow));
     expect(store.duplicateTheme("downtown")).toMatchObject({ name: "Downtown copy" });
     expect(records(here)[0]).toMatchObject({ scene: "city", alive: { dark: { effect: "rain" } } });
     expect(marks(dataset)).toEqual(moving({ effect: "rain", aura: "none" }));
@@ -2302,12 +2320,560 @@ describe("a gallery theme's own light and weather", () => {
     expect(JSON.stringify(renamed!.alive)).toBe(JSON.stringify(newer));
     expect(marks(dataset)).toEqual(none);
   });
+
+  /** The page's interface look marks; none for a plain theme. */
+  const looks = (dataset: Record<string, string | undefined>) =>
+    Object.fromEntries(
+      LOOK_FIELDS.map((field) => [
+        field,
+        dataset["look" + field[0]!.toUpperCase() + field.slice(1)],
+      ]),
+    );
+  const plainLooks = Object.fromEntries(LOOK_FIELDS.map((field) => [field, undefined]));
+  const gallery = (id: string) => THEMES.find((theme) => theme.id === id)!;
+  /** What `theme` draws in the chat, in both appearances. */
+  const pictures = (theme: Theme) =>
+    (["dark", "light"] as const).map((mode) => landscape(theme, mode));
+  /** Gallery theme `id` duplicated on a window with Extended on, the copy in use. */
+  const duplicated = (id: string, here = device()) => {
+    const page = here.window();
+    page.store.chooseExtended(true);
+    const copy = page.store.duplicateTheme(id);
+    if (!copy || "refused" in copy) throw new Error("not copied");
+    return { here, page, copy };
+  };
+
+  for (const [id, scene] of [
+    ["clawtrate", "harbor"],
+    ["sundown", "cape"],
+    ["iris", "night"],
+    ["ocean", "alpine"],
+    ["grove", "pines"],
+    ["ember", "desert"],
+    ["downtown", "city"],
+    ["blossom", "petals"],
+    ["moonrise", "night"],
+    ["lagoon", "isle"],
+    ["solstice", "alpine"],
+    ["graphite", "peaks"],
+    ["orchid", "petals"],
+    ["afterglow", "isle"],
+  ] as const)
+    it(`#3533: Duplicate of ${id} keeps its subject, the default look and its own light or weather, and draws the original's picture`, () => {
+      const original = gallery(id);
+      const { here, page, copy } = duplicated(id);
+      const [record] = records(here);
+      const { light, dark } = record as Record<string, unknown>;
+      expect(record).toEqual({
+        id: copy.id,
+        name: `${original.name} copy`,
+        light,
+        dark,
+        scene,
+        look: DEFAULT_LOOK,
+        ...(original.alive && { alive: original.alive }),
+      });
+      expect(page.store.shownTheme()).toEqual({ ...copy, saved: true });
+      expect(hasScene(copy)).toBe(true);
+      expect(pictures(copy)).toEqual(pictures(original));
+    });
+
+  for (const [id, alive] of [
+    ["ocean", { dark: snow }],
+    ["lagoon", { light: glints, dark: glints }],
+    ["clawtrate", { light: glints, dark: glints }],
+  ] as const)
+    it(`#3533: Duplicate of ${id} looks as the original in the chat: its look, and its light or weather on the same sides`, () => {
+      const { page, copy } = duplicated(id);
+      const { store, dataset } = page;
+      for (const mode of ["dark", "light"] as const) {
+        store.chooseMode(mode);
+        expect(marks(dataset), mode).toEqual(moving(alive[mode as keyof typeof alive]));
+        expect(looks(dataset), mode).toEqual(DEFAULT_LOOK);
+        // The same marks as the original's.
+        store.chooseTheme(id);
+        expect(marks(dataset), `${id} in ${mode}`).toEqual(
+          moving(alive[mode as keyof typeof alive]),
+        );
+        expect(looks(dataset), `${id} in ${mode}`).toEqual(DEFAULT_LOOK);
+        store.chooseTheme(copy.id);
+      }
+    });
+
+  for (const id of ["sundown", "graphite"])
+    it(`#3533: Duplicate of ${id}, which moves on neither side, keeps its picture and look with no light or weather`, () => {
+      const { here, page, copy } = duplicated(id);
+      expect(records(here)[0]).not.toHaveProperty("alive");
+      expect(records(here)[0]).toMatchObject({ scene: landscape(gallery(id), "dark").scene });
+      expect(pictures(copy)).toEqual(pictures(gallery(id)));
+      for (const mode of ["dark", "light"] as const) {
+        page.store.chooseMode(mode);
+        expect(marks(page.dataset), mode).toEqual(none);
+        expect(looks(page.dataset), mode).toEqual(DEFAULT_LOOK);
+      }
+    });
+
+  it("#3533: Duplicate of Sundown and of Downtown draws the original's own painting, not the mixed one", () => {
+    for (const id of ["sundown", "downtown"]) {
+      const { copy } = duplicated(id);
+      // As Duplicate wrote them before: the subject alone, which draws it in mixed colours.
+      const { look: _look, ...before } = copy;
+      expect(pictures(before)).not.toEqual(pictures(gallery(id)));
+      expect(pictures(copy), id).toEqual(pictures(gallery(id)));
+    }
+  });
+
+  it("#3533: Duplicate's copy is Adjust's Save copy with nothing changed, but for its name and id", () => {
+    const { here, copy } = duplicated("ocean");
+    const page = here.window();
+    page.store.chooseTheme("ocean");
+    page.store.chooseMode("light");
+    const adjusted = page.store.adjustTheme(DEFAULT_LOOK, page.store.themeRevision());
+    if ("refused" in adjusted) throw new Error(adjusted.refused);
+    const [byAdjust, byDuplicate] = records(here);
+    expect(byAdjust).toEqual({ ...byDuplicate, id: adjusted.theme.id, name: "Ocean copy 2" });
+    expect(copy.id).not.toBe(adjusted.theme.id);
+  });
+
+  it("#3533: two Duplicates one after another, and a Duplicate of a Duplicate, each keep the original's", () => {
+    const { here, page, copy } = duplicated("ocean");
+    const second = page.store.duplicateTheme("ocean");
+    if (!second || "refused" in second) throw new Error("not copied");
+    const third = page.store.duplicateTheme(copy.id);
+    if (!third || "refused" in third) throw new Error("not copied");
+    expect([third.name, second.name, copy.name]).toEqual([
+      "Ocean copy copy",
+      "Ocean copy 2",
+      "Ocean copy",
+    ]);
+    expect(new Set([copy.id, second.id, third.id]).size).toBe(3);
+    const strip = ({ id: _id, name: _name, ...rest }: Record<string, unknown>) => rest;
+    const [a, b, c] = records(here).map(strip);
+    expect(a).toEqual(c);
+    expect(b).toEqual(c);
+    expect(c).toMatchObject({ scene: "alpine", look: DEFAULT_LOOK, alive: { dark: snow } });
+    for (const each of [copy, second, third]) {
+      page.store.chooseTheme(each.id);
+      expect(marks(page.dataset), each.name).toEqual(moving(snow));
+      expect(pictures(each)).toEqual(pictures(gallery("ocean")));
+    }
+  });
+
+  it("#3533: with Extended off, Duplicate stores the same and nothing changes on the page until it is on", () => {
+    const here = device();
+    const { store, dataset } = here.window();
+    store.chooseExtended(false);
+    store.chooseTheme("ocean");
+    expect(store.duplicateTheme("ocean")).toMatchObject({ name: "Ocean copy" });
+    expect(records(here)[0]).toMatchObject({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+    expect(marks(dataset)).toEqual(none);
+    expect(looks(dataset)).toEqual(plainLooks);
+    store.chooseExtended(true);
+    expect(marks(dataset)).toEqual(moving(snow));
+    expect(looks(dataset)).toEqual(DEFAULT_LOOK);
+  });
+
+  it("#3533: a copy Duplicate made before reads, draws and writes exactly as it did", () => {
+    const here = device();
+    const first = here.window();
+    first.store.chooseTheme("ocean");
+    // As Duplicate kept a copy of Ocean before: its name and colours only.
+    const before = first.store.saveTheme({ ...gallery("ocean"), id: "", name: "Ocean copy" });
+    if ("refused" in before) throw new Error(before.refused);
+    expect(Object.keys(records(here)[0]!).sort()).toEqual(["dark", "id", "light", "name"]);
+    const written = here.storage.get("saved-themes");
+    const { store, dataset } = here.window();
+    store.chooseExtended(true);
+    store.chooseTheme(before.theme.id);
+    expect(store.shownTheme()).toEqual(before.theme);
+    expect(hasScene(store.shownTheme())).toBe(false);
+    for (const mode of ["dark", "light"] as const) {
+      store.chooseMode(mode);
+      expect(marks(dataset), mode).toEqual(none);
+      expect(looks(dataset), mode).toEqual(plainLooks);
+    }
+    store.chooseExtended(false);
+    store.chooseExtended(true);
+    expect(here.storage.get("saved-themes")).toBe(written);
+    // Its own Duplicate stays a colours-only copy.
+    expect(store.duplicateTheme(before.theme.id)).toMatchObject({ name: "Ocean copy copy" });
+    expect(Object.keys(records(here)[0]!).sort()).toEqual(["dark", "id", "light", "name"]);
+    expect(looks(dataset)).toEqual(plainLooks);
+  });
+
+  it("#3533: Delete and Undo, another window and a reload keep a Duplicate's picture, look and snow", () => {
+    const here = device();
+    const second = here.window();
+    const { page, copy } = duplicated("ocean", here);
+    const first = page;
+    first.store.chooseMode("dark");
+    const written = here.storage.get("saved-themes");
+    second.deliver();
+    expect(second.store.shownTheme()).toEqual({ ...copy, saved: true });
+    expect(marks(second.dataset)).toEqual(moving(snow));
+    expect(looks(second.dataset)).toEqual(DEFAULT_LOOK);
+    const removed = first.store.deleteTheme(copy.id)!;
+    expect(first.store.restoreTheme(removed)).toBe(true);
+    expect(here.storage.get("saved-themes")).toBe(written);
+    expect(marks(first.dataset)).toEqual(moving(snow));
+    second.deliver();
+    expect(marks(second.dataset)).toEqual(moving(snow));
+    const reloaded = here.window();
+    expect(reloaded.store.shownTheme()).toEqual(first.store.shownTheme());
+    expect(marks(reloaded.dataset)).toEqual(moving(snow));
+    expect(looks(reloaded.dataset)).toEqual(DEFAULT_LOOK);
+  });
+
+  for (const [id, alive] of [
+    ["clawtrate", { light: glints, dark: glints }],
+    ["ocean", { dark: snow }],
+  ] as const)
+    for (const choice of [null, true, false] as const)
+      it(`#3533: Duplicate of ${id} with the Extended switch ${choice === null ? "unset" : choice ? "on" : "off"} leaves the page as it was`, () => {
+        const here = device();
+        const { store, dataset } = here.window();
+        if (choice !== null) store.chooseExtended(choice);
+        store.chooseTheme(id);
+        store.chooseMode("dark");
+        const before = { marks: marks(dataset), looks: looks(dataset) };
+        expect(store.duplicateTheme(id)).toMatchObject({ name: `${gallery(id).name} copy` });
+        expect({ marks: marks(dataset), looks: looks(dataset) }).toEqual(before);
+        // Unset, the app's own theme is plain, so its copy keeps colours only, as before. Any
+        // other gallery theme, or the switch set either way: the picture, look and weather.
+        const plain = choice === null && id === "clawtrate";
+        const [record] = records(here);
+        if (plain) {
+          expect(Object.keys(record!).sort()).toEqual(["dark", "id", "light", "name"]);
+          expect(before).toEqual({ marks: none, looks: plainLooks });
+        } else {
+          const { id: _id, name: _name, light: _light, dark: _dark, ...settings } = record!;
+          expect(settings).toEqual({
+            scene: landscape(gallery(id), "dark").scene,
+            look: DEFAULT_LOOK,
+            alive,
+          });
+          expect(before).toEqual(
+            choice === false
+              ? { marks: none, looks: plainLooks }
+              : { marks: moving(alive.dark), looks: DEFAULT_LOOK },
+          );
+        }
+      });
+
+  it("#3533: with the switch unset, Clawtrate's colours-only copy stays plain once Extended is on", () => {
+    const here = device();
+    const { store, dataset } = here.window();
+    const copy = store.duplicateTheme("clawtrate");
+    if (!copy || "refused" in copy) throw new Error("not copied");
+    store.chooseExtended(true);
+    expect(store.shownTheme().id).toBe(copy.id);
+    expect({ marks: marks(dataset), looks: looks(dataset) }).toEqual({
+      marks: none,
+      looks: plainLooks,
+    });
+    store.chooseTheme("clawtrate");
+    expect(marks(dataset)).toEqual(moving(glints));
+  });
+
+  it("#3533: a Duplicate's theme file carries its subject, look and snow", () => {
+    const { copy } = duplicated("ocean");
+    const file = JSON.parse(themeFileText(copy, "dark")) as Record<string, unknown>;
+    expect(file).toMatchObject({ scene: "alpine", look: DEFAULT_LOOK, alive: { dark: snow } });
+    expect(readThemeFile(themeFileText(copy, "dark"))).toMatchObject({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+  });
+
+  /** A new accent on both sides, as the panel's colour field gives one. */
+  const ACCENT = "#d94f8a";
+  /**
+   * Customize a copy of gallery theme `id`, saved as the theme panel saves it: the name it
+   * offers, the theme's colours (with `accent` when given) and the side shown.
+   */
+  const customized = (
+    id: string,
+    {
+      accent,
+      page = device().window(),
+    }: { accent?: string | undefined; page?: ReturnType<ReturnType<typeof device>["window"]> } = {},
+  ) => {
+    const original = gallery(id);
+    const paint = (mode: "light" | "dark") =>
+      accent ? { ...original[mode], accent } : original[mode];
+    const kept = page.store.saveCopy(
+      original,
+      {
+        id: "",
+        name: page.store.uniqueName(copyStem(original.name)),
+        light: paint("light"),
+        dark: paint("dark"),
+      },
+      page.store.shownMode(),
+    );
+    if ("refused" in kept) throw new Error(kept.refused);
+    return kept.theme;
+  };
+  /** A window with Extended on, as a person who turned it on has it. */
+  const extended = (here = device()) => {
+    const page = here.window();
+    page.store.chooseExtended(true);
+    return { here, page };
+  };
+  const settingsOf = ({
+    id: _id,
+    name: _name,
+    light: _l,
+    dark: _d,
+    ...rest
+  }: Record<string, unknown>) => rest;
+
+  for (const id of THEMES.map((theme) => theme.id))
+    it(`#3568: Customize a copy of ${id} with only a new name keeps what its Duplicate keeps, and draws the original's picture`, () => {
+      const { here, page } = extended();
+      const copy = customized(id, { page });
+      const [record] = records(here);
+      const duplicate = duplicated(id).here;
+      expect(settingsOf(record!)).toEqual(settingsOf(records(duplicate)[0]!));
+      expect({ light: record!.light, dark: record!.dark }).toEqual({
+        light: records(duplicate)[0]!.light,
+        dark: records(duplicate)[0]!.dark,
+      });
+      expect(record).toMatchObject({ id: copy.id, name: `${gallery(id).name} copy` });
+      expect(page.store.shownTheme()).toEqual({ ...copy, saved: true });
+      expect(pictures(copy)).toEqual(pictures(gallery(id)));
+    });
+
+  it("#3568: Customize a copy with a new accent keeps the subject, look and snow, and draws its own colours", () => {
+    const { here, page } = extended();
+    const copy = customized("ocean", { page, accent: ACCENT });
+    expect(settingsOf(records(here)[0]!)).toEqual({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+    expect(records(here)[0]).toMatchObject({ dark: { accent: ACCENT }, light: { accent: ACCENT } });
+    const [dark, light] = pictures(copy);
+    const [oceanDark, oceanLight] = pictures(gallery("ocean"));
+    expect([dark!.scene, light!.scene]).toEqual(["alpine", "alpine"]);
+    expect(dark).not.toEqual(oceanDark);
+    expect(light).not.toEqual(oceanLight);
+    // Drawn as every saved scene is: the subject in the theme's own colours.
+    const { look: _look, ...unlooked } = copy;
+    expect(dark).toEqual(landscape(unlooked, "dark"));
+  });
+
+  for (const [id, alive] of [
+    ["ocean", { dark: snow }],
+    ["lagoon", { light: glints, dark: glints }],
+    ["clawtrate", { light: glints, dark: glints }],
+  ] as const)
+    for (const accent of [undefined, ACCENT])
+      it(`#3568: Customize a copy of ${id}${accent ? " with a new accent" : ""} moves on the original's sides, with its look`, () => {
+        const { page } = extended();
+        const copy = customized(id, { page, accent });
+        expect(page.store.shownTheme().id).toBe(copy.id);
+        for (const mode of ["dark", "light"] as const) {
+          page.store.chooseMode(mode);
+          expect(marks(page.dataset), mode).toEqual(moving(alive[mode as keyof typeof alive]));
+          expect(looks(page.dataset), mode).toEqual(DEFAULT_LOOK);
+        }
+      });
+
+  for (const id of ["sundown", "graphite"])
+    it(`#3568: Customize a copy of ${id}, which moves on neither side, keeps its picture and look with no light or weather`, () => {
+      const { here, page } = extended();
+      const copy = customized(id, { page });
+      expect(records(here)[0]).not.toHaveProperty("alive");
+      expect(records(here)[0]).toMatchObject({
+        scene: landscape(gallery(id), "dark").scene,
+        look: DEFAULT_LOOK,
+      });
+      expect(pictures(copy)).toEqual(pictures(gallery(id)));
+      for (const mode of ["dark", "light"] as const) {
+        page.store.chooseMode(mode);
+        expect(marks(page.dataset), mode).toEqual(none);
+        expect(looks(page.dataset), mode).toEqual(DEFAULT_LOOK);
+      }
+    });
+
+  it("#3568: two Customize copies one after another each get their own id and their own picture", () => {
+    const { here, page } = extended();
+    const first = customized("ocean", { page, accent: ACCENT });
+    const second = customized("ocean", { page, accent: ACCENT });
+    expect([second.name, first.name]).toEqual(["Ocean copy 2", "Ocean copy"]);
+    expect(second.id).not.toBe(first.id);
+    const [b, a] = records(here).map(settingsOf);
+    expect(a).toEqual(b);
+    // The same subject in the same colours, each seeded by its own id.
+    expect(pictures(second)).not.toEqual(pictures(first));
+    for (const each of [first, second]) {
+      page.store.chooseTheme(each.id);
+      expect(marks(page.dataset), each.name).toEqual(moving(snow));
+    }
+  });
+
+  it("#3568: takes the theme the panel opened on, even when another window changes the theme in use", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("ocean");
+    const other = here.window();
+    other.store.chooseTheme("lagoon");
+    // Opened on Ocean; Lagoon is in use by the time Save is pressed, its event not heard yet.
+    page.sync();
+    const copy = customized("ocean", { page });
+    expect(copy.name).toBe("Ocean copy");
+    expect(settingsOf(records(here)[0]!)).toEqual({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+    expect(pictures(copy)).toEqual(pictures(gallery("ocean")));
+  });
+
+  it("#3568: reads nothing of the side shown: a copy saved after the appearance switches is the same", () => {
+    const { here, page } = extended();
+    page.store.chooseMode("dark");
+    customized("lagoon", { page, accent: ACCENT });
+    page.store.chooseMode("light");
+    customized("lagoon", { page, accent: ACCENT });
+    const [light, dark] = records(here);
+    expect(settingsOf(light!)).toEqual(settingsOf(dark!));
+    expect({ light: light!.light, dark: light!.dark }).toEqual({
+      light: dark!.light,
+      dark: dark!.dark,
+    });
+  });
+
+  it("#3568: is checked for readable text with Extended on, and a refusal leaves storage and the selection as they were", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("lagoon");
+    const before = new Map(here.storage);
+    const shown = page.store.shownTheme();
+    const picks = page.store.picks();
+    const checked: string[] = [];
+    page.host.checkScene = (theme, mode) => {
+      checked.push(`${theme.scene} ${mode}`);
+      return mode === "dark" ? "Text would be hard to read." : undefined;
+    };
+    const original = gallery("ocean");
+    expect(
+      page.store.saveCopy(
+        original,
+        {
+          id: "",
+          name: "Ocean copy",
+          light: original.light,
+          dark: { ...original.dark, accent: ACCENT },
+        },
+        "dark",
+      ),
+    ).toEqual({ refused: "Text would be hard to read." });
+    expect(checked).toEqual(["alpine light", "alpine dark"]);
+    expect(here.storage).toEqual(before);
+    expect(page.store.shownTheme()).toEqual(shown);
+    expect(page.store.picks()).toEqual(picks);
+    // With Extended off nothing is drawn, so nothing is checked.
+    page.store.chooseExtended(false);
+    checked.length = 0;
+    expect(customized("ocean", { page, accent: ACCENT }).name).toBe("Ocean copy");
+    expect(checked).toEqual([]);
+  });
+
+  it("#3568: adds nothing to Undo: Delete, then Undo, is the way back", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("ocean");
+    expect(page.store.picks()).not.toEqual([]);
+    const copy = customized("ocean", { page, accent: ACCENT });
+    // As every new theme is: nothing to step back to.
+    expect(page.store.picks()).toEqual([]);
+    const written = here.storage.get("saved-themes");
+    const removed = page.store.deleteTheme(copy.id)!;
+    expect(page.store.restoreTheme(removed)).toBe(true);
+    expect(here.storage.get("saved-themes")).toBe(written);
+    expect(marks(page.dataset)).toEqual(moving(snow));
+  });
+
+  it("#3568: with Extended off, a copy stores the same and nothing is drawn until it is on", () => {
+    const here = device();
+    const page = here.window();
+    page.store.chooseExtended(false);
+    customized("ocean", { page, accent: ACCENT });
+    expect(settingsOf(records(here)[0]!)).toEqual({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+    expect(marks(page.dataset)).toEqual(none);
+    expect(looks(page.dataset)).toEqual(plainLooks);
+    page.store.chooseExtended(true);
+    expect(marks(page.dataset)).toEqual(moving(snow));
+    expect(looks(page.dataset)).toEqual(DEFAULT_LOOK);
+  });
+
+  it("#3568: another window and a reload show a Customize copy's picture, look and snow", () => {
+    const { here, page } = extended();
+    const second = here.window();
+    page.store.chooseMode("dark");
+    const copy = customized("ocean", { page, accent: ACCENT });
+    second.deliver();
+    expect(second.store.shownTheme()).toEqual({ ...copy, saved: true });
+    expect(marks(second.dataset)).toEqual(moving(snow));
+    expect(looks(second.dataset)).toEqual(DEFAULT_LOOK);
+    const reloaded = here.window();
+    expect(reloaded.store.shownTheme()).toEqual({ ...copy, saved: true });
+    expect(marks(reloaded.dataset)).toEqual(moving(snow));
+    const file = readThemeFile(themeFileText(copy, "dark"));
+    expect(file).toMatchObject({ scene: "alpine", look: DEFAULT_LOOK, alive: { dark: snow } });
+  });
+
+  for (const choice of [null, true, false] as const)
+    it(`#3568: Customize a copy of clawtrate with the Extended switch ${choice === null ? "unset" : choice ? "on" : "off"} keeps what its Duplicate keeps`, () => {
+      const here = device();
+      const page = here.window();
+      if (choice !== null) page.store.chooseExtended(choice);
+      page.store.chooseTheme("clawtrate");
+      page.store.chooseMode("dark");
+      const before = { marks: marks(page.dataset), looks: looks(page.dataset) };
+      customized("clawtrate", { page });
+      const [record] = records(here);
+      if (choice === null) {
+        // Unset, the app's own theme is plain, so its copy keeps colours only, as Duplicate's does.
+        expect(Object.keys(record!).sort()).toEqual(["dark", "id", "light", "name"]);
+        expect(before).toEqual({ marks: none, looks: plainLooks });
+      } else
+        expect(settingsOf(record!)).toEqual({
+          scene: "harbor",
+          look: DEFAULT_LOOK,
+          alive: { light: glints, dark: glints },
+        });
+      expect({ marks: marks(page.dataset), looks: looks(page.dataset) }).toEqual(before);
+      const duplicate = device();
+      const other = duplicate.window();
+      if (choice !== null) other.store.chooseExtended(choice);
+      other.store.duplicateTheme("clawtrate");
+      expect(settingsOf(record!)).toEqual(settingsOf(records(duplicate)[0]!));
+    });
+
+  it("#3568: the switch another window set while the panel was open decides Clawtrate's copy", () => {
+    const here = device();
+    const page = here.window();
+    here.window().store.chooseExtended(true);
+    // In storage, its event not heard yet: the save follows it.
+    page.sync();
+    customized("clawtrate", { page });
+    expect(records(here)[0]).toMatchObject({ scene: "harbor", look: DEFAULT_LOOK });
+  });
 });
 
 describe("Adjust theme", () => {
   const look = { ...DEFAULT_LOOK, font: "mono", shape: "angular", depth: "quiet" } as const;
   it("previews on this window alone, then restores every choice without a write", () => {
-    const { page, here } = withHarbour();
+    const { page, here } = withPictured();
     const other = here.window();
     const before = new Map(here.storage);
     const { store } = page;
@@ -2316,11 +2882,12 @@ describe("Adjust theme", () => {
     expect(page.dataset.lookFont).toBe("mono");
     expect(page.dataset.lookShape).toBe("angular");
     expect(page.dataset.lookDepth).toBe("quiet");
-    expect(other.dataset.lookFont).toBeUndefined();
+    // The other window keeps the theme's own look: the default, with no look saved.
+    expect(other.dataset.lookFont).toBe(DEFAULT_LOOK.font);
     expect(store.shownTheme().look).toBeUndefined();
     expect(store.picks()).toEqual([]);
     store.previewLook(null);
-    expect(page.dataset.lookFont).toBeUndefined();
+    expect(page.dataset.lookFont).toBe(DEFAULT_LOOK.font);
     expect(here.storage).toEqual(before);
     expect(store.themeRevision()).toBe(revision);
   });
@@ -2344,8 +2911,9 @@ describe("Adjust theme", () => {
     expect(store.undoes()).toBe("appearance change");
   });
   it("edits a saved theme in place and Undo removes the first look from both records", () => {
-    const { page, here, harbour } = withHarbour();
+    const { page, here, harbour } = withPictured();
     const { store } = page;
+    const settings = here.storage.get("theme-settings");
     expect(store.adjustTheme(look, store.themeRevision())).toMatchObject({ kept: true });
     expect(store.get().saved).toEqual([{ ...harbour, look }]);
     expect(store.undoes()).toBe("theme edit");
@@ -2356,11 +2924,13 @@ describe("Adjust theme", () => {
     expect(here.window().store.shownTheme().look).toEqual(look);
     store.undoPick();
     expect(here.window().store.shownTheme()).toEqual(harbour);
-    expect(here.storage.get("theme-settings")).toBeUndefined();
+    // Only the theme's own scene is left: no look in either record.
+    expect(here.storage.get("theme-settings")).toBe(settings);
+    expect(here.storage.get("saved-themes")).not.toContain('"look"');
   });
   for (const copy of [false, true]) {
     it(`keeps Undo for an adjusted ${copy ? "copy" : "edit"} when another window adds to the gallery`, () => {
-      const { page, here, harbour } = withHarbour();
+      const { page, here, harbour } = withPictured();
       const { store } = page;
       if (copy) store.chooseTheme("iris");
       const original = store.shownTheme();
@@ -2383,7 +2953,7 @@ describe("Adjust theme", () => {
     });
   }
   it("does not overwrite a change from a second window, even before its event", () => {
-    const { page, here } = withHarbour();
+    const { page, here } = withPictured();
     const other = here.window();
     const revision = page.store.themeRevision();
     page.store.previewLook(look, revision);
@@ -2395,7 +2965,7 @@ describe("Adjust theme", () => {
     expect(here.window().store.shownTheme().id).toBe("ocean");
   });
   it("keeps a later edit in another window when Undo races its storage event", () => {
-    const { page, here } = withHarbour();
+    const { page, here } = withPictured();
     page.store.adjustTheme(look, page.store.themeRevision());
     const other = here.window();
     other.store.adjustTheme({ ...look, font: "sans" }, other.store.themeRevision());
@@ -2404,7 +2974,7 @@ describe("Adjust theme", () => {
     expect(here.window().store.shownTheme().look?.font).toBe("sans");
   });
   it("reports a temporary adjustment and can undo it when writes are blocked", () => {
-    const { page, here, harbour } = withHarbour();
+    const { page, here, harbour } = withPictured();
     here.fail((key) => (key === "saved-themes" ? "throw" : undefined));
     expect(page.store.adjustTheme(look, page.store.themeRevision())).toMatchObject({ kept: false });
     expect(page.store.shownTheme().look).toEqual(look);
@@ -2413,7 +2983,7 @@ describe("Adjust theme", () => {
     expect(page.store.shownTheme()).toEqual(harbour);
   });
   it("keeps a failed adjustment out of both modes and leaves Undo intact", () => {
-    const { page, here, harbour } = withHarbour();
+    const { page, here, harbour } = withPictured();
     const before = new Map(here.storage);
     page.host.checkScene = (_, mode) => (mode === "dark" ? "bad draw" : undefined);
     expect(page.store.adjustTheme(look, page.store.themeRevision())).toEqual({
@@ -2435,7 +3005,7 @@ describe("Scene framing", () => {
     leftFocus: 30,
   } as const;
   it("previews a layout on this window alone and clears it without a write", () => {
-    const { page, here } = withHarbour();
+    const { page, here } = withPictured();
     const other = here.window();
     const before = new Map(here.storage);
     const revision = page.store.themeRevision();
@@ -2457,13 +3027,13 @@ describe("Scene framing", () => {
     expect(page.store.picks()).toEqual([]);
   });
   it("a draft without a layout keeps the theme plain", () => {
-    const { page } = withHarbour();
+    const { page } = withPictured();
     page.store.previewLook(DEFAULT_LOOK, page.store.themeRevision(), undefined);
     expect(page.dataset.lookFont).toBe(DEFAULT_LOOK.font);
     expect(page.dataset.sceneFrame).toBeUndefined();
   });
   it("saves the layout with the theme, follows it in another window and Undo takes it away", () => {
-    const { page, here, harbour } = withHarbour();
+    const { page, here, harbour } = withPictured();
     const { store } = page;
     expect(store.adjustTheme(DEFAULT_LOOK, store.themeRevision(), undefined, layout)).toMatchObject(
       { kept: true },
@@ -2491,11 +3061,310 @@ describe("Scene framing", () => {
     expect(dataset.sceneFrame).toBe("left");
     expect(style.get("--scene-left-wide")).toBe("9%");
   });
-  it("a saved colour theme shows no layout marks until a layout is saved with it", () => {
-    const { page } = withHarbour();
-    expect(page.dataset.lookFont).toBeUndefined();
+  it("a saved theme with its own scene shows no layout marks until a layout is saved with it", () => {
+    const { page } = withPictured();
+    expect(page.dataset.lookFont).toBe(DEFAULT_LOOK.font);
     expect(page.dataset.sceneFrame).toBeUndefined();
     page.store.adjustTheme(DEFAULT_LOOK, page.store.themeRevision(), undefined, layout);
     expect(page.dataset.sceneFrame).toBe("left");
+  });
+});
+
+describe("#3557: a theme with no picture of its own", () => {
+  const claude: ClawtrateState = {
+    ...initialState,
+    accounts: {
+      ...initialAccountsState,
+      status: "ready",
+      models: [
+        {
+          provider: "claude",
+          id: "sonnet",
+          name: "Sonnet",
+          available: true,
+          levels: [],
+          defaultLevel: null,
+        },
+      ] as ClawtrateState["accounts"]["models"],
+    },
+  };
+  /** Settings › Appearance's Studio card over `store`, as markup. */
+  const card = (store: AppearanceStore) => {
+    const bridge = Object.assign(heldBridge().bridge, {
+      getState: () => claude,
+      subscribe: () => () => {},
+    });
+    return renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(DesignerCard, {
+          host: storeHost(store),
+          listed: { subscriptions: ["claude"] },
+        }),
+      }),
+    );
+  };
+  const adjustOffered = (html: string) => html.includes('class="td-adjust"');
+  /** The top of the page: a picture, or the still light in the theme's own colours. */
+  const top = (html: string) =>
+    html.includes('class="td-still"') ? "colours" : html.includes("ap-print") ? "picture" : "none";
+  const reads = (html: string) => /id="td-extended-help">([^<]*)</.exec(html)?.[1];
+  const gallery = (id: string) => THEMES.find((theme) => theme.id === id)!;
+  /** A copy with the gallery theme's colours alone, as Customize a copy saves it. */
+  const coloursCopy = (store: AppearanceStore, id: string) => {
+    const { name, light, dark } = gallery(id);
+    const kept = store.saveTheme({ id: "", name: store.uniqueName(`${name} copy`), light, dark });
+    if ("refused" in kept) throw new Error(kept.refused);
+    return kept.theme;
+  };
+  /** Each colors-only copy b193 names: Clawtrate's Duplicate, and copies of Ocean and Graphite. */
+  const copies: [string, (store: AppearanceStore) => Theme][] = [
+    [
+      "Clawtrate's Duplicate",
+      (store) => {
+        const copy = store.duplicateTheme("clawtrate");
+        if (!copy || "refused" in copy) throw new Error("not copied");
+        return copy;
+      },
+    ],
+    ["a copy of Ocean", (store) => coloursCopy(store, "ocean")],
+    // Graphite has no light or weather of its own.
+    ["a copy of Graphite", (store) => coloursCopy(store, "graphite")],
+  ];
+
+  for (const [what, make] of copies)
+    it(`#3557: ${what} reads Colors only with the switch never touched, its page top in its colours, and offers no Adjust`, () => {
+      const here = device();
+      const { store, dataset } = here.window();
+      const copy = make(store);
+      expect(store.shownTheme().id).toBe(copy.id);
+      expect(hasScene(copy) || !!copy.wallpaper).toBe(false);
+      expect(here.storage.has("extended")).toBe(false);
+      expect(store.get().extended).toBe(false);
+      expect(storeHost(store).extended?.()).toBe(false);
+      expect(dataset.lookFont).toBeUndefined();
+      const html = card(store);
+      expect(reads(html)).toBe("Colors only");
+      expect(html).toContain('aria-checked="false"');
+      expect(adjustOffered(html)).toBe(false);
+      expect(top(html)).toBe("colours");
+      // So does a second window, and the window opened again.
+      expect(here.window().store.get().extended).toBe(false);
+    });
+
+  const kinds = [
+    ["a colors-only copy", (store: AppearanceStore) => coloursCopy(store, "ocean")],
+    ["Clawtrate", (store: AppearanceStore) => (store.chooseTheme("clawtrate"), store.shownTheme())],
+    ["Ocean", (store: AppearanceStore) => (store.chooseTheme("ocean"), store.shownTheme())],
+  ] as const;
+  const expected = {
+    untouched: { "a colors-only copy": false, Clawtrate: false, Ocean: true },
+    on: { "a colors-only copy": true, Clawtrate: true, Ocean: true },
+    off: { "a colors-only copy": false, Clawtrate: false, Ocean: false },
+  } as const;
+  for (const choice of ["untouched", "on", "off"] as const)
+    it(`#3557: with the switch ${choice === "untouched" ? "never touched" : `set ${choice}`}, a colors-only copy, Clawtrate and Ocean read as they should, here and in a second window`, () => {
+      const here = device(choice === "untouched" ? {} : { extended: choice });
+      const { store } = here.window();
+      for (const [name, use] of kinds) {
+        const theme = use(store);
+        const html = card(store);
+        const on = expected[choice][name];
+        expect({ name, on: store.get().extended }).toEqual({ name, on });
+        expect({ name, reads: reads(html) }).toEqual({
+          name,
+          reads: on ? "Wallpaper, chat and sidebars" : "Colors only",
+        });
+        // Adjust only while on, and only for a theme with a picture of its own.
+        expect({ name, adjust: adjustOffered(html) }).toEqual({
+          name,
+          adjust: on && name !== "a colors-only copy",
+        });
+        expect({ name, top: top(html) }).toEqual({
+          name,
+          top: name === "a colors-only copy" ? "colours" : "picture",
+        });
+        const other = here.window();
+        expect(other.store.shownTheme().id).toBe(theme.id);
+        expect({ name, other: other.store.get().extended }).toEqual({ name, other: on });
+      }
+      expect(here.storage.get("extended")).toBe(choice === "untouched" ? undefined : choice);
+    });
+
+  it("#3557: turning Extended on for a colors-only copy is not blocked, leaves the chat plain, is kept and followed by a second window", () => {
+    const here = device();
+    const page = here.window();
+    const other = here.window();
+    const copy = coloursCopy(page.store, "ocean");
+    other.deliver();
+    expect(other.store.shownTheme().id).toBe(copy.id);
+    // The app's own readable-text check: a theme with no scene has nothing for it to refuse.
+    const checkScene = vi.fn(readableScene);
+    page.host.checkScene = checkScene;
+    expect(page.store.chooseExtended(true)).toBeUndefined();
+    expect(checkScene.mock.results.map((result) => result.value)).toEqual([undefined, undefined]);
+    expect(page.store.get().extended).toBe(true);
+    expect(here.storage.get("extended")).toBe("on");
+    // There is still no picture: no look marks and no light or weather on the page.
+    expect(page.dataset.lookFont).toBeUndefined();
+    expect(page.dataset.sceneAlive).toBeUndefined();
+    const html = card(page.store);
+    expect(reads(html)).toBe("Wallpaper, chat and sidebars");
+    expect(adjustOffered(html)).toBe(false);
+    expect(top(html)).toBe("colours");
+    other.deliver();
+    expect(other.store.get().extended).toBe(true);
+    expect(here.window().store.get().extended).toBe(true);
+  });
+
+  it("#3557: switching between a pictured theme and a colors-only one follows the theme while the switch is untouched, and keeps a choice once made", () => {
+    const here = device();
+    const { store } = here.window();
+    const copy = coloursCopy(store, "ocean");
+    const follows: boolean[] = [];
+    for (const id of ["ocean", copy.id, "ocean", copy.id]) {
+      store.chooseTheme(id);
+      follows.push(store.get().extended);
+    }
+    expect(follows).toEqual([true, false, true, false]);
+    expect(here.storage.has("extended")).toBe(false);
+    for (const choice of [true, false]) {
+      store.chooseExtended(choice);
+      const kept: boolean[] = [];
+      for (const id of ["ocean", copy.id, "ocean"]) {
+        store.chooseTheme(id);
+        kept.push(store.get().extended);
+      }
+      expect(kept).toEqual([choice, choice, choice]);
+      expect(here.storage.get("extended")).toBe(choice ? "on" : "off");
+      expect(here.window().store.get().extended).toBe(choice);
+    }
+  });
+
+  it("#3557: a copy that keeps its picture (Adjust's copy, Ocean's Duplicate) is unchanged", () => {
+    const here = device();
+    const { store } = here.window();
+    const duplicate = store.duplicateTheme("ocean");
+    if (!duplicate || "refused" in duplicate) throw new Error("not copied");
+    expect(duplicate.scene).toBe("alpine");
+    expect(store.get().extended).toBe(true);
+    let html = card(store);
+    expect([reads(html), adjustOffered(html), top(html)]).toEqual([
+      "Wallpaper, chat and sidebars",
+      true,
+      "picture",
+    ]);
+    store.chooseTheme("iris");
+    expect(store.adjustTheme(DEFAULT_LOOK, store.themeRevision())).toMatchObject({ kept: true });
+    expect(store.shownTheme()).toMatchObject({ name: "Iris copy", look: DEFAULT_LOOK });
+    expect(store.get().extended).toBe(true);
+    html = card(store);
+    expect([reads(html), adjustOffered(html), top(html)]).toEqual([
+      "Wallpaper, chat and sidebars",
+      true,
+      "picture",
+    ]);
+  });
+
+  for (const kept of ["a typeface", "a framing"] as const)
+    it(`#3557: a saved colour theme that already got ${kept} in Adjust stays as it looks, Adjust included`, () => {
+      // As main saved it: the theme's own colours with only a look, or a look and a layout.
+      const { light, dark } = gallery("ocean");
+      const record = {
+        id: "",
+        name: "Tidepool",
+        light,
+        dark,
+        look: { ...DEFAULT_LOOK, font: "mono" as const },
+        ...(kept === "a framing" ? { layout: { ...DEFAULT_LAYOUT, frame: "left" as const } } : {}),
+      };
+      const here = device();
+      const { store, dataset } = here.window();
+      const made = store.saveTheme(record);
+      if ("refused" in made) throw new Error(made.refused);
+      expect(store.get().extended).toBe(true);
+      expect(dataset.lookFont).toBe("mono");
+      if (kept === "a framing") expect(dataset.sceneFrame).toBe("left");
+      // Its picture is still the one drawn from its name and colours.
+      expect(hasScene(store.shownTheme())).toBe(true);
+      expect(landscape(store.shownTheme(), "dark").scene).toBe("harbor");
+      const html = card(store);
+      expect([reads(html), adjustOffered(html), top(html)]).toEqual([
+        "Wallpaper, chat and sidebars",
+        true,
+        "picture",
+      ]);
+      expect(here.window().store.get().extended).toBe(true);
+    });
+
+  describe("Studio follows the row", () => {
+    /** Studio over a window's store, keeping each question that goes out. */
+    function studio(store: AppearanceStore) {
+      const sent: Extract<BridgeCommand, { type: "askAgent" }>[] = [];
+      const invoke = async (command: BridgeCommand) => {
+        if (command.type !== "askAgent") return undefined;
+        sent.push(command);
+        return { refused: "Stopped.", kind: "stopped" };
+      };
+      const session = createDesignerSession({ invoke: invoke as ClawtrateBridge["invoke"] });
+      const host = storeHost(store);
+      const ask = (words: string, artwork?: ArtworkChoice) => {
+        session.type(words);
+        return session.ask(host, {
+          subscription: "codex",
+          model: "gpt",
+          ...(artwork && { artwork }),
+        });
+      };
+      return { sent, session, host, ask };
+    }
+    const painter = { subscription: "codex", model: "gpt" };
+    /** The artwork a remembered Yes asks for, decided as the card decides it. */
+    const remembered = (host: ThemeDesignerHost) =>
+      artworkChoice(
+        painter,
+        imagePlan({
+          extended: host.extended?.() === true,
+          available: true,
+          model: "Codex gpt",
+          preference: "yes",
+          references: 0,
+        }),
+      );
+
+    it("#3557: Refine on a colors-only copy asks for colours with the switch never touched, and for a full theme once Extended is on", async () => {
+      const { store } = device().window();
+      coloursCopy(store, "ocean");
+      const { sent, session, host, ask } = studio(store);
+      session.refine(host);
+      await ask("warmer");
+      expect(sent.at(-1)!.schema).toEqual(THEME_SCHEMA);
+      store.chooseExtended(true);
+      session.refine(host);
+      await ask("warmer still");
+      expect(sent.at(-1)!.schema).not.toEqual(THEME_SCHEMA);
+      expect(sent.at(-1)!.schema).toMatchObject({
+        properties: { scene: expect.anything(), style: expect.anything() },
+      });
+    });
+
+    it("#3557: a remembered image Yes sends no image request behind Colors only, and does as before once the row is on", async () => {
+      const { store } = device().window();
+      coloursCopy(store, "ocean");
+      const { sent, host, ask } = studio(store);
+      expect(remembered(host)).toBeUndefined();
+      await ask("a reef", remembered(host));
+      expect(sent.at(-1)!.schema).toEqual(THEME_SCHEMA);
+      // Even an artwork choice made earlier is refused while the row reads Colors only.
+      const before = sent.length;
+      await expect(ask("a reef", { ...painter, references: false })).resolves.toHaveProperty(
+        "failure",
+      );
+      expect(sent.length).toBe(before);
+      store.chooseExtended(true);
+      expect(remembered(host)).toEqual({ ...painter, references: false });
+      await ask("a reef at night", remembered(host));
+      expect(sent.at(-1)!.schema).toEqual(artworkSchema("paint"));
+    });
   });
 });

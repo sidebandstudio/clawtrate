@@ -28,6 +28,8 @@ import type {
   RequestOption,
 } from "../adapter.ts";
 import { isFileInside } from "../paths.ts";
+import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
+import { type Blocked, type BotRules, refusalText } from "../rules.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
 import { engineCard, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
 import { shownPath } from "../text.ts";
@@ -45,17 +47,16 @@ export { APPROVAL_PATH_MAX_CHARS } from "../text.ts";
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
 
-/**
- * Claude Code's tools that write a file, by the input that names it: `Write`, `Edit` and
- * `NotebookEdit` of the SDK's `BUILTIN_TOOL_NAMES`, and `MultiEdit` of earlier versions. A tool
- * that runs a command (`Bash`, `PowerShell`, `Monitor`) is read by its `command`.
- */
-const WRITE_TOOLS: ReadonlyMap<string, string> = new Map([
-  ["Write", "file_path"],
-  ["Edit", "file_path"],
-  ["MultiEdit", "file_path"],
-  ["NotebookEdit", "notebook_path"],
-]);
+/** What a bot with rules is refused when it changes one of its settings files. */
+const OWN_SETTINGS_BLOCKED: Blocked = {
+  what: "changing this bot's settings files",
+  rule: "a bot with rules can't change its settings files",
+};
+/** What a call is refused as when its rules could not be checked against it. */
+const UNCHECKED_BLOCKED: Blocked = {
+  what: "a call its rules could not be checked against",
+  rule: "every call is checked against the rules",
+};
 
 /** Tools whose rule "Always allow" may hand back when asking: they write no file. */
 const READING_TOOLS = new Set(["Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
@@ -83,6 +84,9 @@ export class Asks {
   readonly #folder: string | undefined;
   readonly #own: OwnSettings | undefined;
   readonly #engine: EngineServer | undefined;
+  readonly #rules: BotRules | undefined;
+  /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
+  readonly #blocked = new Map<string, Blocked>();
   /** The turn the listed places were last looked up for. */
   #ownTurn: string | null | undefined;
   /** The running turn's `start_task` calls, let through or asked; a new turn starts again. */
@@ -92,7 +96,9 @@ export class Asks {
   /**
    * `filesFolder`: the task's handed files, which a read takes without asking. `folder`: the bot's
    * own, the session's `cwd`, whose settings files it may not change when asking. `engine`: the
-   * engine's own tool server, by the name it gave it at launch, when it gave one.
+   * engine's own tool server, by the name it gave it at launch, when it gave one. `rules`: the
+   * bot's, which the hook holds in every mode; with them its settings files are refused in every
+   * mode too, as a tool server or hook written there would get around them.
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -100,26 +106,67 @@ export class Asks {
     filesFolder?: string,
     folder?: string,
     engine?: EngineServer,
+    rules?: BotRules,
   ) {
     this.#emit = emit;
     this.#asking = asking;
     this.#filesFolder = filesFolder;
     this.#folder = folder;
     this.#engine = engine;
-    this.#own = asking && folder !== undefined ? new OwnSettings(folder) : undefined;
+    this.#rules = rules;
+    this.#own =
+      (asking || rules !== undefined) && folder !== undefined ? new OwnSettings(folder) : undefined;
+  }
+
+  /** What the bot's rules refused of the call `toolUseId`, and by which rule, once; none if nothing. */
+  blocked(toolUseId: string): Blocked | undefined {
+    const blocked = this.#blocked.get(toolUseId);
+    this.#blocked.delete(toolUseId);
+    return blocked;
   }
 
   /**
    * Answers the hook Claude Code calls before a tool is used (and before a skill's shell command
-   * runs), in the asking mode only: a write to one of the bot's own settings files, or a command
-   * naming one, is denied with `OWN_SETTINGS_REFUSAL`, whatever rules or modes would allow it. A
-   * command too much to look into is put to the person (`ask`) even when a rule allows it.
+   * runs), in the asking mode or for a bot with rules, whatever permission rules or modes would
+   * allow the call. First the bot's rules: a call they refuse is denied with `refusalText`, and a
+   * call that cannot be checked against them is denied too. Then a write to one of the bot's own
+   * settings files, or a command naming one, is denied: with `OWN_SETTINGS_REFUSAL` when asking.
+   * When asking, a command too much to look into is put to the person (`ask`) even when a rule
+   * allows it; with rules alone it is not, as rules never ask.
    */
   async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
     const event = input.hook_event_name;
     if (event !== "PreToolUse" && event !== "PreSkillShellCommand") return {};
     const given = input.tool_input;
     const toolInput = typeof given === "object" && given !== null ? given : {};
+    const deny = (blocked: Blocked, reason = refusalText(blocked.what)): HookJSONOutput => {
+      // A skill's command is no call in the conversation: it has no item to mark.
+      if (event === "PreToolUse" && this.#rules !== undefined) {
+        this.#blocked.set(input.tool_use_id, blocked);
+      }
+      return {
+        hookSpecificOutput: {
+          hookEventName: event,
+          permissionDecision: "deny",
+          permissionDecisionReason: reason,
+        },
+      };
+    };
+    if (this.#rules !== undefined && this.#folder !== undefined) {
+      let blocked: Blocked | undefined;
+      try {
+        blocked = ruleRefusal(
+          this.#rules,
+          this.#folder,
+          input.tool_name,
+          toolInput as Record<string, unknown>,
+          input.cwd,
+        );
+      } catch {
+        blocked = UNCHECKED_BLOCKED;
+      }
+      if (blocked !== undefined) return deny(blocked);
+    }
     let found: Found;
     try {
       found = this.#refusal(
@@ -132,15 +179,11 @@ export class Asks {
       found = "unchecked";
     }
     if (found === "refused") {
-      return {
-        hookSpecificOutput: {
-          hookEventName: event,
-          permissionDecision: "deny",
-          permissionDecisionReason: OWN_SETTINGS_REFUSAL,
-        },
-      };
+      return this.#asking
+        ? deny(OWN_SETTINGS_BLOCKED, OWN_SETTINGS_REFUSAL)
+        : deny(OWN_SETTINGS_BLOCKED);
     }
-    if (found === "unchecked" && event === "PreToolUse") {
+    if (found === "unchecked" && event === "PreToolUse" && this.#asking) {
       return { hookSpecificOutput: { hookEventName: event, permissionDecision: "ask" } };
     }
     return {};
@@ -276,7 +319,7 @@ export class Asks {
   }
 
   /**
-   * The one check of the callback and the hook, when asking: a write by a file-writing tool to one
+   * The one check of the callback and the hook, when asking or with rules: a write by a file-writing tool to one
    * of the bot's own settings files, or a command whose text names one, is refused. A relative path
    * is read from the bot's folder and from `cwd`, the folder Claude Code says it is in. The listed
    * places are looked up again at a turn's first check.

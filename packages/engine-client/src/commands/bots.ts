@@ -17,7 +17,10 @@ import {
   type HelloStamp,
   type InstructionFile,
   type InstructionRead,
+  type MemoryEntry,
+  type MemoryUnread,
   type MemoryFile,
+  type TurnContext,
 } from "@clawtrate/core";
 import {
   BOT_NAME_CHANGED,
@@ -220,6 +223,10 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.call("computer.set", { botId: command.botId, on: command.on });
   },
+  async setBotUsesProfile(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, usesProfile: command.on });
+  },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, permissions } = command;
@@ -228,6 +235,10 @@ export const BOT_COMMANDS = {
     // Nothing changed: nothing is written.
     if (bot.permissions === permissions) return;
     await client.command("bot.update", { botId, permissions });
+  },
+  async setBotClosedTo(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, closedTo: command.closedTo });
   },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
@@ -259,6 +270,31 @@ export const BOT_COMMANDS = {
       .filter((file) => isNote(file.name))
       .map((file) => ({ path: file.name, hash: file.hash, modifiedAt: null }));
     return { files: memory, notesError: null, truncated: false };
+  },
+  async listMemoryItems(command, { client }) {
+    const { items, unread = [] } = (await client.read("bot.memory", { botId: command.botId })) as {
+      items: MemoryEntry[];
+      unread?: MemoryUnread[];
+    };
+    return { items, unread };
+  },
+  async readTurnContext(command, { client }) {
+    return (await client.read("task.context", { botId: command.botId })) as TurnContext;
+  },
+  async changeMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, text } = command;
+    await client.call("bot.memory.item", { botId, id, text });
+  },
+  async addMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, scope, taskId, text } = command;
+    await client.call("bot.memory.add", {
+      botId,
+      scope,
+      text,
+      ...(taskId === undefined ? {} : { taskId }),
+    });
   },
   async readMemory(command, { client }) {
     const { text, hash } = await readFile(client, command.botId, command.path);

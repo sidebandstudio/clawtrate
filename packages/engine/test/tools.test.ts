@@ -28,6 +28,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { listMemory } from "../src/memory/index.ts";
 import { packagedMac } from "../src/mac/packaged.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
@@ -1221,7 +1222,10 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       "read_task",
       "schedule_check_in",
       "make_bot",
+      "start_brief",
       "publish_brief",
+      "remember",
+      "forget",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
@@ -1283,6 +1287,63 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       error: true,
     });
     expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Ada");
+  });
+
+  it("#3546: remembers about the person in their profile as the bot in its turn, and forgets it", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const turnId = e.record.snapshot(taskId).turns.at(-1)?.id;
+    const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+    expect(await call("remember", { scope: "personal", text: "Accepted an internship." })).toEqual({
+      text: "Remembered in the person's profile: Accepted an internship.",
+      error: false,
+    });
+    expect(readFileSync(join(e.home, "profile", "USER.md"), "utf8")).toBe(
+      "- Accepted an internship.\n",
+    );
+    // Another bot lists it, as saved by this one in this task and turn.
+    expect(listMemory(place, "bo").items).toMatchObject([
+      {
+        scope: "personal",
+        text: "Accepted an internship.",
+        source: { by: "bot", botId: "ada", taskId, turnId },
+        updatedAt: expect.any(Number),
+      },
+    ]);
+    expect(await call("remember", { scope: "task", text: "Draft the cover letter." })).toEqual({
+      text: "Remembered in this task's notes: Draft the cover letter.",
+      error: false,
+    });
+    expect(readFileSync(join(e.root, "ada", "memory", "tasks", `${taskId}.md`), "utf8")).toBe(
+      "- Draft the cover letter.\n",
+    );
+    expect(await call("forget", { scope: "personal", item: "Accepted an internship." })).toEqual({
+      text: "Forgot from the person's profile: Accepted an internship.",
+      error: false,
+    });
+    expect(await call("forget", { scope: "personal", item: "Accepted an internship." })).toEqual({
+      text: "Nothing like that is in the person's profile.",
+      error: true,
+    });
+    expect(listMemory(place, "bo").items.filter((item) => item.scope === "personal")).toEqual([]);
+  });
+
+  it("#3546: keeps the profile from a bot that does not use it", async () => {
+    const e = await engine();
+    e.commit("bot.update", { botId: "ada", usesProfile: false });
+    await e.worker.drain();
+    expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.usesProfile).toBe(false);
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    expect(await call("remember", { scope: "personal", text: "Accepted an internship." })).toEqual({
+      text: "You don't use the person's profile: the person turned it off for you.",
+      error: true,
+    });
+    expect(await call("remember", { scope: "bot", text: "Keeps a weekly plan." })).toEqual({
+      text: "Remembered in your memory: Keeps a weekly plan.",
+      error: false,
+    });
   });
 
   it("renames its own bot, with a line and an undo that holds only until the next rename", async () => {

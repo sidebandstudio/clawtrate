@@ -21,6 +21,7 @@ import {
   type RoutineFields,
   type RoutineHistoryRun,
   type RoutineRun,
+  type RoutineSkip,
   type RoutineSchedule,
   type RoutineWrite,
 } from "@clawtrate/core";
@@ -123,9 +124,23 @@ function engineSchedule(schedule: RoutineSchedule, now: number): Schedule {
   throw new EngineRefusal(NO_SUCH_SCHEDULE);
 }
 
+/** `map`'s own value for `key`, never one an object inherits ("constructor", "__proto__"). */
+const own = <T>(map: Record<string, T>, key: string | null): T | undefined =>
+  key !== null && Object.hasOwn(map, key) ? map[key] : undefined;
 const LAST: Record<string, Routine["lastStatus"]> = { sent: "ok", failed: "error" };
 const lastOf = (status: string | null): Routine["lastStatus"] =>
-  status === null ? null : (LAST[status] ?? "skipped");
+  status === null ? null : (own(LAST, status) ?? "skipped");
+/** A skipped run's reason, by the engine's run status; none for a status it names no reason for. */
+const SKIPS: Record<string, RoutineSkip> = {
+  "skipped-missed": "missed",
+  "skipped-busy": "busy",
+  "skipped-too-soon": "too-soon",
+  "skipped-no-subscription": "no-subscription",
+};
+const skipOf = (status: string | null): { lastSkip: RoutineSkip } | Record<string, never> => {
+  const skip = own(SKIPS, status);
+  return skip === undefined ? {} : { lastSkip: skip };
+};
 
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
 const turnOf = (turn: Turn) =>
@@ -162,6 +177,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     nextRunAt: checkIn.nextRunAt,
     lastRunAt: checkIn.lastRunAt,
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
+    ...(failed ? {} : skipOf(checkIn.lastStatus)),
     lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
     ...(state === undefined ? {} : { lastTurn: state }),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
@@ -175,15 +191,17 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   };
 }
 
-function runOf(run: CheckInRun): RoutineRun {
+export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
+  const skip = failedTurn ? undefined : own(SKIPS, run.status);
   return {
     jobId: run.checkInId,
     runId: run.id,
     runAt: run.firedAt,
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
+    ...(skip === undefined ? {} : { skip }),
     completion: null,
     error: failedTurn ? (run.turn?.failureMessage ?? null) : run.reason,
     summary: run.turn?.reply ?? null,
@@ -617,16 +635,19 @@ export const ROUTINE_COMMANDS = {
     return readBack(client, made);
   },
   // A brief routine: a routine whose runs write the person a brief, with what it reads and where
-  // it goes. Its runs never go anywhere but its task.
+  // it goes. Its runs never go anywhere but its task: the chat it names, only to an engine that
+  // takes one (`briefRoutines`); any other would ignore it, so it is left out.
   async createBriefRoutine(command, { client }) {
     briefing(client);
     const held = notSent(client, command.stamp, "canAdmin");
     if (held !== null) return held;
     let made: string;
     try {
-      const { botId, reads, deliver, ...input } = command.input;
+      const { botId, reads, deliver, taskId, ...input } = command.input;
       const fields = checkInFields({ ...input, delivery: "none" }, EVERY_FIELD);
-      const brief = { purpose: "brief", reads, deliver };
+      const chat =
+        taskId !== undefined && client.state.connection.briefRoutines === true ? { taskId } : {};
+      const brief = { purpose: "brief", reads, deliver, ...chat };
       const committed = await client.command("checkin.create", { botId, ...fields, ...brief });
       made = committed.made[0]!;
     } catch (error) {

@@ -201,6 +201,7 @@ import {
   engineLateReply,
   engineLink,
   engineLinkExpiring,
+  engineLearnedSkill,
   engineMadeLines,
   engineMessages,
   engineQueuedRounds,
@@ -239,6 +240,7 @@ import {
   HELD_GROWN,
   heldDone,
   engineBotSettings,
+  engineBotClosedTo,
   engineTaskPlace,
   engineTaskSettings,
   engineModel,
@@ -248,6 +250,7 @@ import {
   engineWorking,
   HANDED,
   OWN_SKILL,
+  LEARNED_SKILL,
   SKILLS_IN_THE_WAY,
   refusedLink,
   revokeDevices,
@@ -1383,6 +1386,17 @@ describe("the iOS app", () => {
         tap(first),
         waitFor({ id: "routine-active" }),
         see({ text: "Morning notes" }),
+        tap({ text: "More" }),
+        tap("Edit"),
+        waitFor({ id: "routine-name" }, 30_000),
+        see("Edit routine"),
+        see("Cancel"),
+        see({ text: "Save", enabled: true }),
+      ]);
+      await shoot(`routine-editor-${phonePosture}`);
+      await steps("routine-editor-cancel", [
+        tap("Cancel"),
+        waitGone({ id: "routine-name" }),
         navBack("Routines"),
         waitFor(second),
         navBack("Home"),
@@ -1417,6 +1431,18 @@ describe("the iOS app", () => {
         const { entries } = await waitForDuoLabels(second, detail, /^Morning notes$/);
         expect(entries[0]!.frame.x).toBeLessThan(entries[1]!.frame.x);
         await shoot("routine-detail-wide");
+        // Edit opens the routine editor as a system sheet over both panes; Cancel closes it.
+        tapDuo({ label: "Edit" });
+        // The sheet's bar reads as one group named for its title, without its buttons, so
+        // Cancel is tapped where it sits: at the bar's height, over the left edge of the fields.
+        const {
+          entries: [sheetBar, name],
+        } = await waitForDuoLabels({ id: "Edit routine" }, { id: "routine-name" });
+        await shoot("routine-editor-wide");
+        tapDuo({
+          point: { x: name!.frame.x + 20, y: sheetBar!.frame.y + sheetBar!.frame.height / 2 },
+        });
+        await waitForDuoGone({ id: "routine-name" });
         await duoPosture("folded");
         await steps("routine-folded", [waitFor(detail), see({ text: "Morning notes" })]);
         await duoPosture("wide");
@@ -1545,6 +1571,20 @@ describe("the iOS app", () => {
       const newRoutine = duo
         ? { text: "New routine", rightOf: { id: "routines-empty", text: "No routines yet" } }
         : { text: "New routine", above: { id: "routines-empty" } };
+      // A menu held open in dark, then opened again in light: a change of appearance closes it.
+      const shootOpen = async (name: string, open: Step[], shown: string) => {
+        if (!(await shoot(name, "dark"))) return;
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await steps(`${name}-light`, [
+          { runFlow: { when: { notVisible: shown }, commands: open } },
+          waitFor(shown),
+          still,
+        ]);
+        await shoot(name, "light");
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        await pause(1500);
+      };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
@@ -1559,72 +1599,65 @@ describe("the iOS app", () => {
         ]);
         await shoot(`engine-routine-empty-${form}`, "dark");
 
-        // Tapping the sheet title outside the form fields dismisses any open keyboard, including
-        // multiline and number-pad keyboards that have no Done key.
-        const dismissKeyboard: Step[] = [tap({ id: "routine-editor-title" }), still];
+        // A drag up on the form, above the keyboard, scrolls it and puts the keyboard away. Taps
+        // wait for that: on the folded Duo the system lifts the sheet over the keyboard, its bar
+        // off the screen, and a tap lands below what it aimed at.
+        const dismissKeyboard: Step[] = [
+          { swipe: { start: "50%,45%", end: "50%,30%", duration: 400 } },
+          still,
+        ];
+        const pickWhen = (words: string): Step[] => [
+          scrollTo({ id: "routine-when" }, "DOWN"),
+          tap({ id: "routine-when" }),
+          tap({ text: words }),
+          still,
+        ];
+        const floor = lit("Routines run at least 5 minutes apart.");
+        const preview = "Runs every 15 minutes\\. Next: .+, then .+:\\d{2}.*, .+:\\d{2}.*\\.";
 
-        // Open New routine and pick "Every few hours or minutes"; its fields and preview scroll
-        // into the form body above the Cancel/Save footer on their own.
+        // New routine opens as a system sheet: its title in its own bar, with Cancel and a Save
+        // that waits for a name and an instruction.
         await steps("engine-routine-every", [
           tap(newRoutine),
-          waitFor({ id: "routine-editor" }, 30_000),
-          see({ id: "routine-editor-title", text: "New routine" }),
+          waitFor({ id: "routine-name" }, 30_000),
+          see("New routine"),
+          see("Cancel"),
+          see({ text: "Save", enabled: false }),
           see({ id: "routine-bot-picker" }),
-          typeInto("routine-name", initialName),
-          ...dismissKeyboard,
-          scrollTo({ id: "routine-instruction" }, "DOWN"),
-          typeInto("routine-instruction", instruction),
-          ...dismissKeyboard,
-          scrollTo({ id: "routine-when-every" }, "DOWN"),
-          tap({ id: "routine-when-every" }),
-          still,
+          ...pickWhen("Every few hours or minutes"),
+          scrollTo({ id: "routine-count" }, "DOWN"),
         ]);
-        await waitForLayout(
-          "routine-count and preview inside the editor body above the footer",
-          (at) => {
-            const body = at.get("routine-editor-body")?.[0];
-            const count = at.get("routine-count")?.[0];
-            const preview = at.get("routine-preview")?.[0];
-            if (!body || !count || !preview) return null;
-            return count.y1 >= body.y1 && count.y2 <= body.y2 && preview.y2 <= body.y2
-              ? { body, count, preview }
-              : null;
-          },
-          {
-            describe: (at) =>
-              `${whereAre(at, "routine-editor-body", "routine-count")}; ${whereAre(at, "routine-editor-body", "routine-preview")}`,
-            ms: 15_000,
-          },
-        );
 
-        // Verify the 5-minute floor refuses a 2-minute interval.
+        // The 5-minute floor refuses a 2-minute interval, and Save waits for a fix.
         await steps("engine-routine-floor", [
           typeInto("routine-count", "2"),
           ...dismissKeyboard,
-          tap({ id: "routine-editor-save" }),
-          scrollTo({ id: "routine-when-error" }, "DOWN"),
-          see({ id: "routine-when-error", text: lit("Routines run at least 5 minutes apart.") }),
-          still,
+          scrollTo({ text: floor }, "DOWN"),
+          see({ text: "Save", enabled: false }),
         ]);
         await shoot(`engine-routine-floor-${form}`, "dark");
 
-        // Fix the schedule to 15 minutes and save.
+        // Fix the schedule to 15 minutes, name the routine and say what it does, then save.
         await steps("engine-routine-editor", [
           scrollTo({ id: "routine-count" }, "UP"),
           typeInto("routine-count", "15"),
           ...dismissKeyboard,
-          scrollTo({ id: "routine-preview" }, "DOWN"),
-          see({
-            id: "routine-preview",
-            text: "Runs every 15 minutes\\. Next: .+, then .+:\\d{2}.*, .+:\\d{2}.*\\.",
-          }),
+          scrollTo({ text: preview }, "DOWN"),
+          notSee({ text: floor }),
+          scrollTo({ id: "routine-name" }, "UP"),
+          typeInto("routine-name", initialName),
+          ...dismissKeyboard,
+          scrollTo({ id: "routine-instruction" }, "UP"),
+          typeInto("routine-instruction", instruction),
+          ...dismissKeyboard,
+          see({ text: "Save", enabled: true }),
           still,
         ]);
         await shoot(`engine-routine-editor-${form}`, "dark");
 
         await steps("engine-routine-created", [
-          tap({ id: "routine-editor-save" }),
-          waitGone({ id: "routine-editor" }, 30_000),
+          tap({ text: "Save" }),
+          waitGone({ id: "routine-name" }, 30_000),
           waitFor({ text: lit(initialName) }, 60_000),
           // The navigation bar holds Run now and a menu of Edit and Delete; folded, at the side.
           see({ text: "Run now" }),
@@ -1650,27 +1683,53 @@ describe("the iOS app", () => {
           schedule: { kind: "every", ms: 15 * 60_000 },
         });
 
+        // #3540: the menu's icons in the system's colours, as its words are.
+        await steps("engine-routine-more", [tap({ text: "More" }), waitFor("Edit"), still]);
+        await shootOpen(`engine-routine-more-${form}`, [tap({ text: "More" })], "Edit");
         await steps("engine-routine-edit", [
-          tap({ text: "More" }),
+          { runFlow: { when: { notVisible: "Edit" }, commands: [tap({ text: "More" })] } },
           tap("Edit"),
-          waitFor({ id: "routine-editor" }, 30_000),
-          see({ id: "routine-editor-title", text: "Edit routine" }),
+          waitFor({ id: "routine-name" }, 30_000),
+          see("Edit routine"),
           see({ id: "routine-name", text: lit(initialName) }),
+          ...pickWhen("Weekdays"),
+          scrollTo({ id: "routine-time-scale" }, "DOWN"),
+          // A tap at the centre selects noon at any screen width.
+          tap({ id: "routine-time-scale" }),
+          waitFor({ id: "routine-time", text: "12:00" }),
+        ]);
+        // Putting the keyboard away keeps the Time zone page and what was searched there.
+        await steps("engine-routine-zone-search", [
+          scrollTo({ id: "routine-tz-picker" }, "DOWN"),
+          tap({ id: "routine-tz-picker" }),
+          waitFor({ id: "routine-tz-list" }),
+          // A search field on the iPhone; on the folded Duo, a Search button on the system's side bar.
+          tap({ text: "Filter city or zone|Search" }),
+          // The Simulator's zone list holds Auto-detect and this device's zone, GMT.
+          { inputText: "GMT" },
+          { pressKey: "Enter" },
+          waitGone({ id: "inputView" }),
+          see({ id: "routine-tz-list" }),
+          see({ text: "GMT \\(GMT\\)" }),
+          // On the folded Duo search closes with the keyboard; opened again, it still holds the query.
+          tap({ text: "Search" }),
+          see({ text: "GMT" }),
+          // While search is open, its close takes the place of Back.
+          tap({ text: "close|Cancel" }),
+          navBack(),
+          // On the folded Duo the new stack opens the form at its top.
+          scrollTo({ id: "routine-tz-picker" }, "DOWN"),
+        ]);
+        await steps("engine-routine-edit-name", [
+          ...scrollToChat({ id: "routine-name" }, "UP"),
           typeInto("routine-name", editedName),
           ...dismissKeyboard,
         ]);
         await shoot(`engine-routine-edit-${form}`, "dark");
 
         await steps("engine-routine-edited", [
-          scrollTo({ id: "routine-when-every" }, "DOWN"),
-          tap({ id: "routine-when-weekdays" }),
-          still,
-          waitFor({ id: "routine-time-scale" }),
-          // A tap at the centre selects noon at any screen width.
-          tap({ id: "routine-time-scale" }),
-          waitFor({ id: "routine-time", text: "12:00" }),
-          tap({ id: "routine-editor-save" }),
-          waitGone({ id: "routine-editor" }, 30_000),
+          tap({ text: "Save" }),
+          waitGone({ id: "routine-name" }, 30_000),
           waitFor({ text: lit(editedName) }, 60_000),
           still,
         ]);
@@ -1687,6 +1746,27 @@ describe("the iOS app", () => {
           name: editedName,
           schedule: { kind: "cron", expression: "0 12 * * 1-5" },
         });
+
+        // A bot's own list offers only Delete from a routine's menu (#3396).
+        const row = { id: `routine-${lit(created.id)}` };
+        const hold = (label: string) => holdUntilShown(row, "Delete", label);
+        await steps("engine-routine-list-menu", [
+          navBack("Routines"),
+          waitFor(row, 30_000),
+          ...hold("the routine's menu"),
+          still,
+        ]);
+        await shootOpen(
+          `engine-routine-list-menu-${form}`,
+          hold("the routine's menu, in light"),
+          "Delete",
+        );
+        await steps("engine-routine-reopen", [
+          { runFlow: { when: { visible: "Delete" }, commands: [{ tapOn: { point: "50%,8%" } }] } },
+          waitGone("Delete"),
+          tap(row),
+          waitFor({ text: "Run now" }, 30_000),
+        ]);
 
         // Delete the routine with confirmation.
         await steps("engine-routine-delete-sheet", [
@@ -6200,6 +6280,8 @@ describe("the iOS app", () => {
       onTestFinished(() => proxy.stop());
       const through = new URL(url);
       through.port = String(proxy.port);
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(url, credential)));
       launch({ fresh: true, engine: "joined" });
       const link = await engineLink(url, credential, through.host);
       await withSetupCode("engine-reading-join", link, () =>
@@ -7454,6 +7536,55 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: learned skill row: a skill the bot writes in a turn is a row with Undo, in the Mac's words, and Undo archives it and says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const name = "Ines";
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, [name]));
+      const [bot] = await engineBots(engine.url, engine.credential, [name]);
+      const key = await engineLearnedSkill(engine.url, engine.credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      const row = { id: "bot-line-words", text: lit(`Learned a skill: ${LEARNED_SKILL}`) };
+      const undo = { id: "skill-line-undo", text: lit(`Undo: Learned a skill: ${LEARNED_SKILL}`) };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-learned-skill", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          ...openBotTasks(bot!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "composer-field" }, 60_000),
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitFor(row, 60_000),
+          see(undo),
+          still,
+        ]);
+        await shoot("engine-learned-skill", "dark");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await steps("engine-learned-skill-light", [see(row), still]);
+        await shoot("engine-learned-skill", "light");
+        await steps("engine-learned-skill-undone", [
+          tap(undo),
+          waitFor(
+            { id: "bot-line-words", text: lit(`Archived the skill ${LEARNED_SKILL}`) },
+            60_000,
+          ),
+          notSee({ id: "skill-line-undo" }),
+          still,
+        ]);
+        await shoot("engine-learned-skill-undone", "light");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: skill lines and marks: a chat shows what the bot's skills left as it was, a line for each and one for the rest; the \"/\" menu marks the bot's own skill with its name and \"'s own\" at both text sizes, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
     { tags: ["engine"] },
     async () => {
@@ -7498,7 +7629,8 @@ describe("the iOS app", () => {
             // At the largest size the chat can open above its newest rows.
             { tapOn: { id: "jump-to-latest", optional: true } },
             waitGone({ id: "jump-to-latest" }, 20_000),
-            waitFor(more, 60_000),
+            // Each skill the turn wrote has its learned row below them.
+            scrollTo(more, "UP", 60_000),
             see(inTheWay),
           ]);
           await shoot(`engine-skill-lines-${tag}`, "dark");
@@ -8118,6 +8250,60 @@ describe("the iOS app", () => {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
+    },
+  );
+
+  it(
+    "#3550: on the engine: messages from other bots: on iPhone, the foot of a bot's settings offers every bot, every bot except some, or no bot, and the engine keeps the bots left out",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Burdock", "Chicory"]));
+      const [burdock, chicory] = (await engineBots(url, credential, ["Burdock", "Chicory"])) as [
+        string,
+        string,
+      ];
+      const kept = () => engineBotClosedTo(url, credential, burdock);
+      // The system's menu reads as one button: the row's name, then the choice that is set.
+      const value = (text: string) => ({
+        id: "bot-messages",
+        text: `Messages from other bots, ${text}`,
+      });
+      const chicorySwitch = { id: `bot-messages-${chicory}` };
+      launch({ fresh: true, engine: true });
+      await steps("engine-bot-messages-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${burdock}` }),
+        ...openBotTasks(burdock),
+        waitFor({ id: `bot-tasks-${burdock}` }, 20_000),
+        tap({ id: "bot-name", text: "Burdock" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo(value("Every bot"), "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      expect(await kept()).toBeUndefined();
+      await shoot("engine-bot-messages-every");
+      await steps("engine-bot-messages-except", [
+        tap(value("Every bot")),
+        waitFor("Every bot except…"),
+        tap("Every bot except…"),
+        waitFor(value("Every bot except…"), 30_000),
+        scrollTo({ ...chicorySwitch, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      expect(await kept()).toBeUndefined();
+      await steps("engine-bot-messages-left-out", [
+        await tapFastSwitch(chicorySwitch.id),
+        waitFor({ ...chicorySwitch, checked: false, enabled: true }, 30_000),
+        still,
+      ]);
+      await until("the engine keeps Chicory left out", async () => {
+        const closedTo = await kept();
+        return Array.isArray(closedTo) && closedTo.includes(chicory);
+      });
+      await shoot("engine-bot-messages-except");
     },
   );
 

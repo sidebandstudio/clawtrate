@@ -206,6 +206,10 @@ export const HANDED = {
   "notes.md": Buffer.from("# Beds\n\nTomatoes first, then the beans.\n"),
 };
 
+/** A task's message that has its bot's agent write the skill `LEARNED_SKILL` in its own `skills/`. */
+export const ENGINE_LEARN_SKILL = "Keep the tide table steps as a skill";
+/** The skill a bot's agent writes for `ENGINE_LEARN_SKILL`. */
+export const LEARNED_SKILL = "tide-table";
 /** A task's message that has its bot's agent set up the bot's skills and offer `OFFERED` in "/". */
 export const ENGINE_SET_UP_SKILLS = "Set up the garden skills";
 /** The bot's own skill the agent offers; the bot's folder holds it. */
@@ -688,7 +692,7 @@ class LookedAgent extends ScriptedAgent {
 
   override async openSession(input?: OpenSessionInput): Promise<AgentSession> {
     // The engine names the other bots and their jobs after the bot's own text.
-    const own = input?.instructions.split("The other bots here:")[0] ?? "";
+    const own = input?.instructions.split("Other bots you can ask")[0] ?? "";
     if (own.includes(ENGINE_TALKER)) return this.#talker.openSession(input);
     if (own.includes(ENGINE_DRAFTER)) return this.#drafter.openSession(input);
     if (own.includes(ENGINE_PONDERER)) return this.#ponderer.openSession(input);
@@ -723,6 +727,14 @@ class LookedAgent extends ScriptedAgent {
       if (turn.text.includes(ENGINE_SET_UP_SKILLS)) {
         leaveSkills(input.cwd);
         tell({ type: "commands", commands: OFFERED });
+      }
+      if (turn.text.includes(ENGINE_LEARN_SKILL)) {
+        // As the agent's own Write would: the engine finds it at the turn's end, whatever wrote it.
+        mkdirSync(join(input.cwd, "skills", LEARNED_SKILL), { recursive: true });
+        writeFileSync(
+          join(input.cwd, "skills", LEARNED_SKILL, "SKILL.md"),
+          "---\nname: tide-table\ndescription: Reads the harbour's tide table.\n---\nRead it.\n",
+        );
       }
       const before = pauses.length;
       await start(turn);
@@ -1541,6 +1553,14 @@ export function engineBotSettings(url: string, credential: string, botId: string
   });
 }
 
+/** Which other bots may not message the bot, as the engine keeps it; undefined for none. */
+export function engineBotClosedTo(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    return client.bot(botId)?.closedTo;
+  });
+}
+
 /** The bot's name as the engine keeps it, or null once the bot is removed. */
 export function engineBotName(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {
@@ -1777,6 +1797,28 @@ export function engineSkills(url: string, credential: string, botId: string) {
       const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
       return kinds.includes("skill-left") && kinds.includes("skills-left");
     });
+    return key;
+  });
+}
+
+/**
+ * A task of the bot's whose one turn wrote the skill `LEARNED_SKILL`: resolves with its key once
+ * the turn's learned-skill line is in it.
+ */
+export function engineLearnedSkill(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: ENGINE_LEARN_SKILL,
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    await settled(client, "the learned skill's line", (state) =>
+      (state.transcripts[key]?.items ?? []).some(
+        (item) => item.engineLine?.kind === "skill-learned",
+      ),
+    );
     return key;
   });
 }

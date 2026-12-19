@@ -17,6 +17,7 @@ import type {
 } from "../adapter.ts";
 import { isoFromSeconds } from "../codex/failure.ts";
 import { startedTaskOf } from "../engine-tools.ts";
+import type { Blocked } from "../rules.ts";
 import { resultText } from "../text.ts";
 import type { Secrets } from "../codex/scrub.ts";
 
@@ -37,12 +38,19 @@ export class Translator {
   readonly #engineTools: string | undefined;
   /** The calls in `#tools` of the engine's own tools. */
   readonly #engineCalls = new Set<string>();
+  /** What the bot's rules refused of a call, and by which rule, by its id; taken once. */
+  readonly #blocked: (toolUseId: string) => Blocked | undefined;
   /** The error kind of the last failed request to the model, as Claude Code reported it. */
   lastError: string | undefined;
 
-  constructor(secrets: Secrets, engineServer?: string) {
+  constructor(
+    secrets: Secrets,
+    engineServer?: string,
+    blocked: (toolUseId: string) => Blocked | undefined = () => undefined,
+  ) {
     this.#secrets = secrets;
     this.#engineTools = engineServer === undefined ? undefined : `mcp__${engineServer}__`;
+    this.#blocked = blocked;
   }
 
   events(message: SDKMessage, turnId: string): AgentEvent[] {
@@ -137,7 +145,9 @@ export class Translator {
           events.push(started === undefined ? done : { ...done, startedTaskId: started });
         } else {
           const failed = { ...item, status: "failed", detail: resultText(block.content) } as const;
-          events.push(item.changes ? { ...failed, changes: notApplied(item.changes) } : failed);
+          const changed = item.changes ? { ...failed, changes: notApplied(item.changes) } : failed;
+          const blocked = this.#blocked(block.tool_use_id);
+          events.push(blocked === undefined ? changed : { ...changed, blocked });
         }
       }
       return events;

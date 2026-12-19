@@ -168,13 +168,16 @@ export class ClaudeSession implements AgentSession {
     this.#input = input;
     this.#deps = deps;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
+      this.#asks.blocked(id),
+    );
     this.#asks = new Asks(
       (event) => this.#emit(event),
       input.permissionMode === "ask",
       input.filesFolder,
       input.cwd,
       engineServer(input),
+      input.rules,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -348,7 +351,9 @@ export class ClaudeSession implements AgentSession {
       stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
     });
     this.#prompts = new AsyncQueue<SDKUserMessage>();
-    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
+      this.#asks.blocked(id),
+    );
     this.#answering = null;
     this.#stderr = "";
     const query = this.#deps.run({ prompt: this.#prompts, options });

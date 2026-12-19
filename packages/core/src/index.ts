@@ -152,17 +152,16 @@ export {
   MEMORY_NOTES_WRITABLE,
   ROOT_MEMORY,
   type MemoryDocument,
+  type MemoryEntry,
   type MemoryFile,
   type MemoryList,
+  type MemoryScope,
+  type MemorySource,
+  type ContextPart,
+  type TurnContext,
+  type MemoryItems,
+  type MemoryUnread,
 } from "./memory.ts";
-export {
-  addMemoryItem,
-  changeMemoryItem,
-  memoryItems,
-  memoryItemSource,
-  USER_TEMPLATES,
-  type MemoryItem,
-} from "./memory-items.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";

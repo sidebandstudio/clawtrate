@@ -939,8 +939,7 @@ textarea {
 
 /* new: who you are talking to, and about what. A small floating identifier,
    never a toolbar: the bot's name, a middle dot, the task, as wide as its words up
-   to 480px. The bot's name never shrinks; the title is cut with an ellipsis at
-   480px, or sooner when the pane is narrow. */
+   to 480px. The task title gives way before the bot's name. */
 .title-pill {
   display: inline-flex;
   align-items: center;
@@ -966,6 +965,20 @@ textarea {
 .title-pill-name {
   flex: none;
   font-weight: var(--weight-medium);
+}
+
+/* In the chat, give the task what the name leaves. Even the name alone can
+   be too wide for the space between the header buttons. */
+.conversation-header .title-pill-name {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-header .title-pill-task {
+  flex: 1 1 0;
 }
 
 .title-pill-task {

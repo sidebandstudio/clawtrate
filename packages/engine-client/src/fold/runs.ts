@@ -166,6 +166,7 @@ export function stepOf(
     // Its title as the row shows it, which keeps the step within its bound.
     ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),
     ...(engineTitle === null ? {} : { engineTitle }),
+    ...(item.engineTool !== undefined && item.existed === true ? { existed: true as const } : {}),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
     ...filesOf(item),
   };

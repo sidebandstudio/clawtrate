@@ -15,6 +15,7 @@ import {
   ContextMenu,
   HStack,
   Host,
+  Image,
   LabeledContent,
   List,
   Menu,
@@ -35,7 +36,6 @@ import {
   foregroundStyle,
   frame,
   ignoreSafeArea,
-  labelStyle,
   labelsHidden,
   listRowBackground,
   listStyle,
@@ -316,7 +316,6 @@ export function Routines({
             listStyle("insetGrouped"),
             scrollContentBackground("hidden"),
             background(c.bg),
-            tint(c.accent),
             // A page on the rail already sits clear of the vertical bar; its inset would narrow the
             // list again. Under the system navigation bar the folded Duo's bar is that inset.
             ...(foldedBar || pane
@@ -377,7 +376,7 @@ export function Routines({
                   testID="new-routine-empty"
                   label="New routine"
                   onPress={openNew}
-                  modifiers={[buttonStyle("borderedProminent")]}
+                  modifiers={[buttonStyle("borderedProminent"), tint(c.accent)]}
                 />
               )
             }
@@ -645,7 +644,7 @@ function RoutineRow({
                   label={`${words.title}, ${owner}`}
                   isOn={enabled}
                   onIsOnChange={toggle}
-                  modifiers={[labelsHidden(), disabled(busy)]}
+                  modifiers={[labelsHidden(), disabled(busy), tint(c.accent)]}
                 />
               </HStack>
             ) : (
@@ -659,7 +658,7 @@ function RoutineRow({
               label={pauseLabel}
               systemImage={enabled ? "pause" : "play"}
               onPress={() => toggle(!enabled)}
-              modifiers={[disabled(busy)]}
+              modifiers={[disabled(busy), tint(c.accent)]}
             />
           </SwipeActions.Actions>
         )}
@@ -788,18 +787,24 @@ function RoutineDetail({
       ? {
           header: (
             <Host matchContents colorScheme={scheme}>
-              <HStack spacing={8} modifiers={[tint(c.accent)]}>
+              {/* A tint on the menu, or around it, would colour its items' icons too. */}
+              <HStack spacing={8}>
                 <UIButton
                   testID="routine-run-now"
                   label={runLabel}
                   onPress={() => void run.start()}
-                  modifiers={[buttonStyle("bordered"), disabled(run.starting)]}
+                  modifiers={[buttonStyle("bordered"), disabled(run.starting), tint(c.accent)]}
                 />
                 <Menu
                   testID="routine-more"
-                  label="More"
-                  systemImage="ellipsis.circle"
-                  modifiers={[labelStyle("iconOnly")]}
+                  label={
+                    <Image
+                      systemName="ellipsis.circle"
+                      color={c.accent}
+                      modifiers={[font({ textStyle: "body" })]}
+                    />
+                  }
+                  modifiers={[accessibilityLabel("More")]}
                 >
                   <UIButton
                     testID="routine-edit"
@@ -879,7 +884,7 @@ function RoutineDetail({
             label="Active"
             isOn={toggle.enabled}
             onIsOnChange={toggle.toggle}
-            modifiers={[disabled(toggle.busy)]}
+            modifiers={[disabled(toggle.busy), tint(c.accent)]}
           />
         )}
         {target && toggle.note && <Words color="text-muted">{toggle.note}</Words>}
@@ -997,7 +1002,7 @@ function RoutineDetail({
               <UIButton
                 label={page?.reading ? "Loading older runs…" : "Load older runs"}
                 onPress={loadOlder}
-                modifiers={[disabled(page?.reading ?? false)]}
+                modifiers={[disabled(page?.reading ?? false), tint(c.accent)]}
               />
             )
           ))}
@@ -1139,6 +1144,7 @@ function Retry({
   covered: boolean;
   onPress: () => void;
 }) {
+  const { c } = useTheme();
   const { redact } = useRuntime();
   const quiet = notAvailable(thing, reason, plural);
   const said = reason ? `${text} ${redact(reason)}` : text;
@@ -1152,7 +1158,7 @@ function Retry({
   return (
     <>
       <Words>{said}</Words>
-      <UIButton label="Try again" onPress={onPress} />
+      <UIButton label="Try again" onPress={onPress} modifiers={[tint(c.accent)]} />
     </>
   );
 }

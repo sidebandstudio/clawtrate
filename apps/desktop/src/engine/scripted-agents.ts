@@ -19,8 +19,14 @@ export const STEERED = "Steered: ";
 export const BRIEF_TRIED = "I tried to publish a brief.";
 /** The title of the brief a brief routine's run publishes when asked for this morning's brief. */
 export const BRIEF_TITLE = "Garden brief";
+/** The title of the brief a bot writes when the person asks it for one in an ordinary turn. */
+export const ASKED_BRIEF_TITLE = "Your brief";
 /** The overnight row of a brief written from its sources, which cites the first reply it is handed. */
 export const BRIEF_ROW = "The beds were watered overnight, and the shed door was left open.";
+/** What a bot says once it has saved something about the person. */
+export const REMEMBERED = "I'll remember that.";
+/** The needs-you row of a brief written from the questions waiting, which lets the person answer the first. */
+export const BRIEF_QUESTION_ROW = "A bot asks which bed to water.";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
@@ -29,6 +35,19 @@ export const NARRATED = { middle: "Those are the notes.", last: "The oldest is f
  * brief routine's run, the list of what it may read.
  */
 export function scriptFor(text: string, context = ""): ScriptStep[] {
+  // "remember about me: <words>": the words saved to the person's profile with the engine's
+  // `remember`, then a line.
+  const aboutMe = /^remember about me: (.+)$/i.exec(text)?.[1];
+  if (aboutMe)
+    return [
+      {
+        type: "tool",
+        id: "remember",
+        tool: "remember",
+        input: { scope: "personal", text: aboutMe },
+      },
+      { type: "say", pieces: [REMEMBERED] },
+    ];
   // "write this morning's brief from its sources": a brief routine's run that publishes one
   // overnight row citing the first reply its list hands it, the reply's id as the list gives it.
   if (/\bwrite this morning's brief from its sources\b/i.test(text)) {
@@ -42,6 +61,39 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
         id: "publish-brief",
         tool: "publish_brief",
         input: { title: BRIEF_TITLE, needs_you: [], today: [], overnight: row ? [row] : [] },
+      },
+    ];
+  }
+  // "write me a brief": the person asks for a brief in an ordinary turn. The bot starts one with
+  // `start_brief`, which hands the turn its list, then publishes a brief with nothing in it.
+  if (/\bwrite me a brief\b/i.test(text))
+    return [
+      { type: "tool", id: "start-brief", tool: "start_brief", input: {} },
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: ASKED_BRIEF_TITLE, needs_you: [], today: [], overnight: [] },
+      },
+    ];
+  // "write this morning's brief from the questions waiting": a brief routine's run that publishes
+  // one needs-you row citing the first question its list hands it, which the person may answer.
+  if (/\bwrite this morning's brief from the questions waiting\b/i.test(text)) {
+    const asked =
+      /"source":\s*\{\s*"kind":\s*"request",\s*"id":\s*"([^"]+)",\s*"turn_id":\s*"([^"]+)"/.exec(
+        context,
+      );
+    const row = asked && {
+      text: BRIEF_QUESTION_ROW,
+      sources: [{ kind: "request", id: asked[1], turn_id: asked[2] }],
+      answers: [{ turn_id: asked[2], id: asked[1] }],
+    };
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: BRIEF_TITLE, needs_you: row ? [row] : [], today: [], overnight: [] },
       },
     ];
   }

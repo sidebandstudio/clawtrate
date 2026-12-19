@@ -2685,6 +2685,19 @@ button.b-open > .icon {
   resize: vertical;
 }
 
+/* Preview context: a part's name, and its size at the row's right end. */
+.ctx-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.ctx-head small {
+  flex: none;
+  color: var(--text-muted);
+}
+
 /* Delete bot…: what doesn't come back, said by the button, and the name typed to confirm. */
 .b-delete-confirm {
   display: grid;
@@ -3083,6 +3096,11 @@ button.b-open > .icon {
   gap: 2px;
   min-width: 0;
   padding: 8px 0;
+}
+
+/* Messages from other bots: its choice stays whole beside the row's name and line. */
+.b-fast select.b-select {
+  flex-shrink: 0;
 }
 
 .b-fast-line {

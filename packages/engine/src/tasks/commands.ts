@@ -220,7 +220,12 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     const { events, effects } = stopTurns(state, task.id);
-    const deleted: NewEvent = { kind: "task.deleted", taskId: task.id, payload: {} };
+    // Its bot, for what the engine keeps of the task outside the record: its notes.
+    const deleted: NewEvent = {
+      kind: "task.deleted",
+      taskId: task.id,
+      payload: { botId: task.botId },
+    };
     const gone = goneHandoffs(state, [state.handoffOf(task.id)]);
     return {
       events: [...events, ...gone, deleted, ...notifySender(state, task.id, "gone")],
