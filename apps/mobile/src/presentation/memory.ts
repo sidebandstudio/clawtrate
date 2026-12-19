@@ -114,8 +114,10 @@ export function sourceLine(
 
 /**
  * The item a finished `remember` call saved, while it is still there: found by the call's scope,
- * its row's title and, for a task's notes, the task. None for a call that found the item already
- * there (`existed`), since forgetting it would take away what was remembered before.
+ * its row's title and, for a task's notes, the row's task. The engine keeps no input of a call, so
+ * a call without its scope is matched only when one item alone has its title. None for a call that
+ * found the item already there (`existed`), since forgetting it would take away what was
+ * remembered before.
  */
 export function rememberedItem(
   call: ActionCall,
@@ -125,14 +127,13 @@ export function rememberedItem(
   if (call.engineTool !== "remember" || call.status !== "returned" || call.isError) return null;
   if (call.details?.existed === true || !call.engineTitle) return null;
   const { scope } = call.args;
-  return (
-    items.find(
-      (item) =>
-        item.scope === scope &&
-        engineRowTitle(item.text) === call.engineTitle &&
-        (scope !== "task" || item.taskId === taskId),
-    ) ?? null
+  const found = items.filter(
+    (item) =>
+      engineRowTitle(item.text) === call.engineTitle &&
+      (item.scope !== "task" || item.taskId === taskId) &&
+      (typeof scope !== "string" || item.scope === scope),
   );
+  return found.length === 1 ? found[0]! : null;
 }
 
 /** Where a chat keeps that the person forgot a call's memory from its card (`view-state.ts`). */

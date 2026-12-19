@@ -101,6 +101,13 @@ describe("Forget on a Remembered row", () => {
     expect(rememberedItem(call, [note], "t2")).toBeNull();
   });
 
+  it("with no scope on the call, as the engine keeps it, matches only a title one item has", () => {
+    const call = remember({ args: {} });
+    expect(rememberedItem(call, [saved], "t1")).toBe(saved);
+    expect(rememberedItem(call, [saved, { ...note, taskId: "t2" }], "t1")).toBe(saved);
+    expect(rememberedItem(call, [saved, note], "t1")).toBeNull();
+  });
+
   it("matches a long item by the row's shortened title", () => {
     const long = "Accepted an internship at the botanical garden, starting in June next year";
     const call = remember({ engineTitle: `${long.slice(0, 59).trimEnd()}…` });
