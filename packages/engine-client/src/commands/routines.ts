@@ -21,6 +21,7 @@ import {
   type RoutineFields,
   type RoutineHistoryRun,
   type RoutineRun,
+  type RoutineSkip,
   type RoutineSchedule,
   type RoutineWrite,
 } from "@clawtrate/core";
@@ -126,6 +127,17 @@ function engineSchedule(schedule: RoutineSchedule, now: number): Schedule {
 const LAST: Record<string, Routine["lastStatus"]> = { sent: "ok", failed: "error" };
 const lastOf = (status: string | null): Routine["lastStatus"] =>
   status === null ? null : (LAST[status] ?? "skipped");
+/** A skipped run's reason, by the engine's run status; none for a status it names no reason for. */
+const SKIPS: Record<string, RoutineSkip> = {
+  "skipped-missed": "missed",
+  "skipped-busy": "busy",
+  "skipped-too-soon": "too-soon",
+  "skipped-no-subscription": "no-subscription",
+};
+const skipOf = (status: string | null): { lastSkip: RoutineSkip } | Record<string, never> => {
+  const skip = status === null ? undefined : SKIPS[status];
+  return skip === undefined ? {} : { lastSkip: skip };
+};
 
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
 const turnOf = (turn: Turn) =>
@@ -162,6 +174,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     nextRunAt: checkIn.nextRunAt,
     lastRunAt: checkIn.lastRunAt,
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
+    ...(failed ? {} : skipOf(checkIn.lastStatus)),
     lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
     ...(state === undefined ? {} : { lastTurn: state }),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
@@ -175,7 +188,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   };
 }
 
-function runOf(run: CheckInRun): RoutineRun {
+export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
   return {
@@ -184,6 +197,7 @@ function runOf(run: CheckInRun): RoutineRun {
     runAt: run.firedAt,
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
+    ...(failedTurn || SKIPS[run.status] === undefined ? {} : { skip: SKIPS[run.status] }),
     completion: null,
     error: failedTurn ? (run.turn?.failureMessage ?? null) : run.reason,
     summary: run.turn?.reply ?? null,
