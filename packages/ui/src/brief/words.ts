@@ -1,7 +1,13 @@
 // What a brief in its bot's chat says from the engine's record, never from the reply's words: the
 // line saying what it read, from the summary's counts, and whether the brief can be drawn at all
 // or falls back to the reply's words.
-import type { BriefCount, BriefSummary, RoutineBrief, TranscriptItem } from "@clawtrate/core";
+import {
+  MAX_CUT_PATHS,
+  type BriefCount,
+  type BriefSummary,
+  type RoutineBrief,
+  type TranscriptItem,
+} from "@clawtrate/core";
 
 /** Each part of the read line, in its order: its noun, singular and plural, after the count. */
 const PARTS = [
@@ -45,15 +51,15 @@ export function readLine(read: BriefSummary): string {
 }
 
 /**
- * An item's brief, when it can be drawn as one: null for a reply with none, and for one the state
- * cut anything of (its `cut` names `routineBrief` or a path under it: rows past the page's limit,
- * words cut short, an id kept as its digest). Such a reply is drawn as its words, as an app from
- * before briefs draws it, never as a brief with something missing.
+ * Draw a brief only when the state kept it whole. Otherwise show the reply's words.
+ * A full list of cut paths may have lost an earlier cut to a row, its words or a source id.
  */
 export function drawnBrief(
   item: Pick<TranscriptItem, "routineBrief" | "cut">,
 ): RoutineBrief | null {
   if (!item.routineBrief) return null;
-  const cut = item.cut?.some((path) => /^routineBrief(?=$|[.[])/.test(path)) ?? false;
-  return cut ? null : item.routineBrief;
+  const cut = item.cut ?? [];
+  if (cut.length >= MAX_CUT_PATHS || cut.some((path) => /^routineBrief(?=$|[.[])/.test(path)))
+    return null;
+  return item.routineBrief;
 }

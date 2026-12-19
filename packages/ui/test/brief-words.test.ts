@@ -4,6 +4,12 @@
 // say different things. A brief the state cut anything of is drawn as its reply's words.
 import {
   boundHistoryBriefs,
+  emptyActivity,
+  enforceState,
+  initialState,
+  MAX_BRIEF_ID_CHARS,
+  MAX_CUT_PATHS,
+  MAX_ID_CHARS,
   type BriefRow,
   type BriefSummary,
   type TranscriptItem,
@@ -107,6 +113,48 @@ describe("#3503: whether a brief can be drawn", () => {
   it("#3503: is the item's brief when the state cut nothing of it", () => {
     expect(drawnBrief(item())).toBe(brief);
     expect(drawnBrief(item(["blocks[0].text", "files[2<]"]))).toBe(brief);
+    const otherCuts = Array.from({ length: MAX_CUT_PATHS - 1 }, (_, i) => `blocks[${i}].text`);
+    expect(drawnBrief(item(otherCuts))).toBe(brief);
+  });
+
+  it("#3503: falls back when later cuts push a brief's path out of the list", () => {
+    const items = boundHistoryBriefs([
+      {
+        id: "m1",
+        role: "assistant",
+        timestamp: 1,
+        model: null,
+        blocks: Array.from({ length: MAX_CUT_PATHS }, (_, i) => ({
+          kind: "text" as const,
+          text: "Reply",
+          messageId: `m${i}` + "x".repeat(MAX_ID_CHARS),
+        })),
+        routineBrief: { ...brief, routineId: "r".repeat(MAX_BRIEF_ID_CHARS + 1) },
+      },
+    ]);
+    expect(items[0]!.cut).toEqual(["routineBrief.routineId"]);
+    const kept = enforceState({
+      ...initialState,
+      transcripts: {
+        chat: {
+          ...emptyActivity,
+          sessionKey: "chat",
+          status: "ready",
+          items,
+          error: null,
+          hasMore: false,
+          live: null,
+          linkedRuns: {},
+          interSession: [],
+          mcpTools: {},
+          loadedAt: 1,
+        },
+      },
+    }).transcripts.chat!.items[0]!;
+    expect(kept.routineBrief).toBeDefined();
+    expect(kept.cut).toHaveLength(MAX_CUT_PATHS);
+    expect(kept.cut).not.toContain("routineBrief.routineId");
+    expect(drawnBrief(kept)).toBeNull();
   });
 
   it("#3503: falls back to the reply's words when the state cut anything of the brief", () => {
