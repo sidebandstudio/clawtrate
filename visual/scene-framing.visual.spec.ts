@@ -1820,6 +1820,127 @@ test.describe("light and weather", () => {
     });
   }
 
+  /** The theme in use's file, exported from its card's Export JSON, as the download holds it. */
+  const exported = async (page: Page, name: string) => {
+    await appearance(page);
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: `Options for ${name}` }).click();
+    const downloading = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Export JSON" }).click();
+    const file = await downloading;
+    const text = await (await import("node:fs/promises")).readFile(await file.path(), "utf8");
+    await escapeSettings(page);
+    return text;
+  };
+  /** Another device: a page in a new browser context, Extended on, its clock paused first. */
+  const anotherDevice = async (page: Page) => {
+    const { baseURL } = test.info().project.use;
+    const context = await page
+      .context()
+      .browser()!
+      .newContext({
+        ...(baseURL === undefined ? {} : { baseURL }),
+        viewport: { width: 1440, height: 900 },
+        colorScheme: "dark",
+      });
+    const there = await context.newPage();
+    await enableExtended(there);
+    await windowPaused(there);
+    return there;
+  };
+  /** Import theme's dialog, open in Settings › Appearance. */
+  const importDialog = async (page: Page) => {
+    await appearance(page);
+    await settingsPage(page).getByRole("button", { name: "Import theme" }).click();
+    const dialog = page.getByTestId("theme-dialog");
+    await expect(dialog.getByTestId("theme-drop")).toBeVisible();
+    return dialog;
+  };
+  /** `text` given to Import theme as a person does: a chosen file, pasted text or a drop. */
+  const give = async (dialog: Locator, how: string, texts: string[]) => {
+    const files = texts.map((text) => ({ name: "ocean-copy.json", text }));
+    if (how === "pasted") await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(texts[0]!);
+    else if (how === "chosen")
+      await dialog.locator('input[type="file"]').setInputFiles(
+        files.map((each) => ({
+          name: each.name,
+          mimeType: "application/json",
+          buffer: Buffer.from(each.text),
+        })),
+      );
+    else {
+      const target = dialog.getByTestId("theme-drop");
+      const transfer = await target.page().evaluateHandle((list) => {
+        const data = new DataTransfer();
+        for (const each of list)
+          data.items.add(new File([each.text], each.name, { type: "application/json" }));
+        return data;
+      }, files);
+      await target.dispatchEvent("dragenter", { dataTransfer: transfer });
+      await target.dispatchEvent("dragover", { dataTransfer: transfer });
+      await target.dispatchEvent("drop", { dataTransfer: transfer });
+    }
+  };
+
+  for (const rate of [6, 30])
+    for (const how of ["chosen", "pasted", "dropped"] as const)
+      test(`#3528: an Ocean copy's exported file, ${how} on another device, snows in dark over its whole picture and light is still, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await oceanCopy(page);
+        const text = await exported(page, "Ocean copy");
+        expect(JSON.parse(text)).toMatchObject({
+          scene: "alpine",
+          alive: { dark: { effect: "snow", aura: "none" } },
+        });
+        const there = await anotherDevice(page);
+        const dialog = await importDialog(there);
+        await give(dialog, how, [text]);
+        await dialog.getByRole("button", { name: "Import and apply" }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(settingsPage(there).locator(".ap-notice")).toHaveText("Imported Ocean copy.");
+        const [record] = JSON.parse(
+          (await there.evaluate(() => localStorage.getItem("clawtrate.saved-themes")))!,
+        ) as Record<string, unknown>[];
+        expect(record).toMatchObject({
+          scene: "alpine",
+          alive: { dark: { effect: "snow", aura: "none" } },
+        });
+        expect(record).not.toHaveProperty("layout");
+        await escapeSettings(there);
+        await framesUntilDrawn(there);
+        await expect(html(there)).toHaveAttribute("data-palette", record!.id as string);
+        await wholeAndSnowing(there);
+        await slowed(there, rate, () => snowMoving(chat(there).locator(".scene-frame")));
+        await useMode(there, "Light");
+        await slowed(there, rate, () =>
+          wholeAndStill(there, chat(there).locator(".chat-landscape")),
+        );
+        await there.context().close();
+      });
+
+  test("#3528: a file with light or weather is still a Clawtrate file: alone it imports, with a second file it is refused", async ({
+    page,
+  }) => {
+    await oceanCopy(page);
+    const text = await exported(page, "Ocean copy");
+    expect(JSON.parse(text)).toHaveProperty("alive");
+    for (const how of ["chosen", "dropped"]) {
+      const dialog = await importDialog(page);
+      await give(dialog, how, [text, text]);
+      await expect(dialog.getByRole("alert")).toHaveText(
+        "Choose one theme file, or the light and dark files of one theme.",
+      );
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await escapeSettings(page);
+    }
+    const dialog = await importDialog(page);
+    await give(dialog, "chosen", [text]);
+    await expect(dialog.getByRole("button", { name: "Import and apply" })).toBeEnabled();
+    await expect(dialog.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(text);
+  });
+
   test.describe("the gallery's own under reduced motion", () => {
     test.use({ reducedMotion: "reduce" });
     test("#3494: a gallery theme's weather stands still, drawn, with nothing running", async ({
