@@ -1048,7 +1048,7 @@ describe("publish_brief", () => {
     first.close();
     const db = new DatabaseSync(path);
     db.exec(
-      `${BEFORE_PUBLISHED_BRIEFS} UPDATE meta SET value = '${SCHEMA_VERSION - 2}' WHERE key = 'schema_version';`,
+      `${BEFORE_PUBLISHED_BRIEFS} UPDATE meta SET value = '${SCHEMA_VERSION - 3}' WHERE key = 'schema_version';`,
     );
     db.close();
     const again = testRecord(path);

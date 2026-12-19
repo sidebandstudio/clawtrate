@@ -1,6 +1,8 @@
 // What every agent adapter offers. Code above an adapter reads its capabilities and its events and
 // never asks which agent it is.
 
+import type { Blocked, BotRules } from "./rules.ts";
+
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
 export type PermissionMode = "read-only" | "ask" | "auto-edit" | "full-access";
 
@@ -66,6 +68,11 @@ export interface OpenSessionInput {
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
+  /**
+   * The bot's rules, which the adapter holds in every mode or refuses to open the session: only an
+   * agent whose kind `RULES_ENFORCED` lists the rules' kinds for is given them.
+   */
+  readonly rules?: BotRules;
   /**
    * The folder of the files handed to this task's turns, which the agent reads without asking in
    * every mode: a plain file below it, reached with no link on the way. Nothing wider.
@@ -454,6 +461,8 @@ export interface WorkItemEvent {
    * (`AgentCapabilities.engineReceipts`). The engine takes it once, to mark the item as its own.
    */
   readonly engineReceipt?: string;
+  /** On a failed call the bot's rules refused: what it would have done and the rule that refused it. */
+  readonly blocked?: Blocked;
 }
 
 export interface RequestOption {

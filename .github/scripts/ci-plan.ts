@@ -267,6 +267,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/pages/react.js",
   "packages/agents/package.json",
   "packages/agents/src/text.ts",
+  // The wire frames name a bot's rules with these types.
+  "packages/agents/src/rules.ts",
   // Where your bots live's pictures list machines with the real grouping (found.ts).
   "packages/machines/src/found.ts",
   "packages/machines/src/checks.ts",

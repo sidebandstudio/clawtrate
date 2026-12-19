@@ -6,6 +6,7 @@
 // written, and a change to `bot.json` is counted in `pending` until it is written.
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { type BotRules, checkRules, RULES_ENFORCED, ruleStatuses } from "@clawtrate/agents";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -88,6 +89,8 @@ export interface BotRow {
   usesProfile: boolean;
   /** The other bots it takes no new task from; null when everyone may message it. */
   closedTo: BotClosedTo | null;
+  /** What the engine stops it from doing; null when it has no rules. */
+  rules: BotRules | null;
   /** The subscription it runs on; its agent's default unless one is named. */
   subscription: string;
   createdAt: number;
@@ -156,6 +159,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   permissions: String(row.permissions) as BotPermissions,
   closedTo:
     row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
+  rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
   status: String(row.status) as BotStatus,
@@ -173,7 +177,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
 const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
-  uses_profile, closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  uses_profile, closed_to_json, rules_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
 /** Every bot, oldest first. */
@@ -201,6 +205,9 @@ export const toShellBot = (row: BotRow): ShellBot => {
     permissions,
     usesProfile: row.usesProfile,
     ...withClosedTo(row.closedTo),
+    ...(row.rules === null
+      ? {}
+      : { rules: row.rules, ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? []) }),
     subscription,
     createdAt,
     status,
@@ -782,6 +789,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
               bot,
               subscription: source.subscription,
               modelSubscription: source.modelSubscription,
+              ...(source.rules === null ? {} : { rules: source.rules }),
             },
           },
           mainTaskCreated(bot.id, newId()),
@@ -856,6 +864,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // `[]` (or null) opens it to every bot again.
       const closing = "closedTo" in payload;
       const closedTo = closing ? checkClosedTo(payload.closedTo, botIdOf(command)) : null;
+      // Null clears them. Only a person's command sets them: the bot's own agent has no way to.
+      const ruling = "rules" in payload;
+      const rules = ruling ? checkRules(payload.rules) : null;
+      if (rules !== null && "refused" in rules) return { refused: rules.refused };
+      const ruled = { kind: "bot.ruled", payload: { botId: botIdOf(command), rules } };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
@@ -878,6 +891,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
         const starting = startingModel(state, subscription);
         if (starting !== null) change.model = starting;
+      }
+      // Rules live in the record alone: nothing of the bot's files changes with them.
+      if (Object.keys(change).length === 0 && !closing && subscription === undefined && ruling) {
+        return { events: [ruled], effects: [] };
       }
       if (Object.keys(change).length === 0 && !closing) {
         if (subscription === undefined) return { refused: "Nothing to change." };
@@ -916,6 +933,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         });
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
+      if (ruling) events.push(ruled);
       return { ...decided, events };
     }),
 
@@ -1134,11 +1152,17 @@ const keepChoice = (db: DatabaseSync, botId: string): void => {
 };
 
 export const BOT_PROJECTORS: Record<string, Projector> = {
-  /** With `modelSubscription`, a copy's: its model's choice is its source's as kept. */
+  /**
+   * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
+   * a copy's or a made bot's: its source's or its maker's.
+   */
   "bot.reserved": (db, event) => {
-    const { subscription, modelSubscription } = event.payload;
+    const { subscription, modelSubscription, rules } = event.payload;
     const bot = botOf(event);
     insertBot(db, bot, "creating", typeof subscription === "string" ? subscription : undefined);
+    if (rules != null) {
+      db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
+    }
     if (modelSubscription === undefined) return keepChoice(db, bot.id);
     db.prepare(
       "UPDATE bots SET model_subscription = CASE WHEN model IS NULL THEN NULL ELSE ? END WHERE id = ?",
@@ -1182,6 +1206,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     keepSubscription(db, id);
     if ("model" in set) keepChoice(db, id);
     forgetCommandsOf(db, id);
+  },
+  /** A person's `bot.update` naming `rules`: with a new bot's, the only writes of them. */
+  "bot.ruled"(db, event) {
+    const { botId, rules } = event.payload;
+    db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(
+      rules == null ? null : JSON.stringify(rules),
+      String(botId),
+    );
   },
   /** A person's `bot.update` naming `closedTo`, or an id taken off a list: the only writes of it. */
   "bot.closed"(db, event) {
