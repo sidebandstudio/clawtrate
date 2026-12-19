@@ -149,6 +149,8 @@ export type * from "./desktop-updates.ts";
 export { noDesktopUpdates } from "./no-desktop-updates.ts";
 
 export {
+  FORGOTTEN_PUT_BACK,
+  forgottenItem,
   MEMORY_NOTES_WRITABLE,
   ROOT_MEMORY,
   type MemoryDocument,

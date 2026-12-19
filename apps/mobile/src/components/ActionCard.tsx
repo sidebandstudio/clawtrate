@@ -16,6 +16,8 @@
 // custom action.
 
 import {
+  FORGOTTEN_PUT_BACK,
+  forgottenItem,
   gatewayStamp,
   isOpenStep,
   MAX_FULL_READS,
@@ -803,6 +805,46 @@ function ForgetMemory({
   );
 }
 
+/** Undo on a bot's "Forgot" row: the item back from its archive, where it was (#3563). */
+function ForgotUndo({ call, cards }: { call: ActionCall; cards: ActionCards }) {
+  const { send, client } = useRuntime();
+  // Read, not followed: a chat opens many cards, and a store holds few listeners.
+  const state = client.store.get();
+  const held = cards.stepOf(call.id);
+  const item = forgottenItem(held?.step, held?.runId, cards.taskKey, state);
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!item) return null;
+  if (said !== null) return <Txt testID="undo-forget-said">{said}</Txt>;
+  const say = (words: string) => {
+    setSaid(words);
+    AccessibilityInfo.announceForAccessibility(words);
+  };
+  return (
+    <Button
+      label="Undo"
+      small
+      busy={busy}
+      spoken={`Undo: forgot ${item.text}`}
+      testID="undo-forget"
+      style={{ alignSelf: "flex-start" }}
+      onPress={() => {
+        setBusy(true);
+        send({
+          type: "undoForgottenMemory",
+          ...item,
+          stamp: gatewayStamp(client.store.get().connection),
+        })
+          .then(
+            () => say(FORGOTTEN_PUT_BACK),
+            (error: unknown) => say(error instanceof Error ? error.message : String(error)),
+          )
+          .finally(() => setBusy(false));
+      }}
+    />
+  );
+}
+
 /** The Readable and Raw tabs of one call, and the view chosen (8.6). */
 function ActionDetail({
   call,
@@ -879,6 +921,7 @@ function ActionDetail({
           onPress={mainChat.open}
         />
       )}
+      <ForgotUndo call={call} cards={cards} />
       <View
         accessibilityRole="tablist"
         accessibilityLabel={RAW_WORDS.views}

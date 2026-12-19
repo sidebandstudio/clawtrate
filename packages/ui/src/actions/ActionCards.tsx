@@ -9,6 +9,8 @@ import {
   actionWords,
   botIdFromSessionKey,
   foldLineOf,
+  FORGOTTEN_PUT_BACK,
+  forgottenItem,
   gatewayStamp,
   isOpenOutcome,
   lineOf,
@@ -435,6 +437,47 @@ function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
   );
 }
 
+/** Undo on a bot's "Forgot" row: the item back from its archive, where it was (#3563). */
+function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
+  const bridge = useBridgeIfAny();
+  const state = bridge?.getState?.();
+  const held = env.stepOf(call.id);
+  const item =
+    state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!bridge || !state || !item) return null;
+  const undo = () => {
+    setBusy(true);
+    bridge
+      .invoke({ type: "undoForgottenMemory", ...item, stamp: gatewayStamp(state.connection) })
+      .then(
+        () => setSaid(FORGOTTEN_PUT_BACK),
+        (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <p className="action-help">
+      {said === null ? (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-testid="undo-forget"
+          aria-label={`Undo: forgot ${item.text}`}
+          disabled={busy}
+          onClick={undo}
+        >
+          Undo
+        </button>
+      ) : (
+        <span role="status">{said}</span>
+      )}
+    </p>
+  );
+}
+
 /**
  * A `remember` row's Forget, while the item it saved is still there: never on one that found its
  * item already there (`existed`), whose item isn't the call's. Once pressed, the row says it forgot.
@@ -550,6 +593,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
     return (
       <div className="step-body" data-view="readable">
         <MainChatButton call={call} env={env} />
+        <ForgotUndo call={call} env={env} />
         <ForgetMemory call={call} env={env} />
         <StepFileLinks callId={call.id} />
         <Readable call={call} env={env} />
@@ -572,6 +616,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
   return (
     <div className="step-body">
       <MainChatButton call={call} env={env} />
+      <ForgotUndo call={call} env={env} />
       <ForgetMemory call={call} env={env} />
       <div className="step-tools">
         <div className="seg" role="tablist" aria-label={RAW_WORDS.views} onKeyDown={onKey}>

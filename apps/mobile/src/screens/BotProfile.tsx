@@ -51,6 +51,12 @@ import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
+import { ProfileRules } from "../components/ProfileRules.tsx";
+import {
+  RULES_LABEL,
+  rulesOffered,
+  rulesSummary,
+} from "../../../../packages/ui/src/bots/rule-words.ts";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
@@ -84,7 +90,8 @@ type Detail =
   | { kind: "instruction"; name: InstructionFile }
   | { kind: "memory"; path: string }
   | { kind: "memories" }
-  | { kind: "skill"; key: string };
+  | { kind: "skill"; key: string }
+  | { kind: "rules" };
 
 const gap = S["space-3"];
 
@@ -534,6 +541,7 @@ export function BotProfile({
     (connection.status === "reconnecting" ||
       connection.status === "connecting" ||
       (connection.status === "connected" && connection.canAdmin));
+  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
   const identityStamp =
     visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
   const configuredModel =
@@ -604,7 +612,9 @@ export function BotProfile({
           ? isRoot
             ? rootName(detail.path)
             : clean(detail.path)
-          : detail && INSTRUCTION_NAMES[detail.name];
+          : detail?.kind === "rules"
+            ? RULES_LABEL
+            : detail && INSTRUCTION_NAMES[detail.name];
   const usesProfile = bot.usesProfile !== false;
   const memoriesPage = detail?.kind === "memories" && at !== null && pageItems !== null;
   // A change on the memory page is held to the bot list it was made from, then read again.
@@ -826,6 +836,16 @@ export function BotProfile({
               <Txt color="text-muted">{notConnected(machine)}</Txt>
             ) : (
               <>
+                {engine && rulesOffered(bot, agent) && (
+                  <Section name="Permissions">
+                    <Row
+                      id="profile-rules"
+                      name={RULES_LABEL}
+                      detail={rulesSummary(bot.rules)}
+                      onPress={() => setDetail({ kind: "rules" })}
+                    />
+                  </Section>
+                )}
                 <Section name="Instructions">
                   {INSTRUCTION_FILES.map((file) => (
                     <Result
@@ -1046,6 +1066,27 @@ export function BotProfile({
                       )
                     }
                   />
+                ) : detail.kind === "rules" ? (
+                  <>
+                    {!sideIndicators && !foldedBar && !navBar && (
+                      <View style={{ paddingHorizontal: S["space-4"] }}>
+                        <Title text={detailTitle} active={visible} />
+                      </View>
+                    )}
+                    {at === null ? (
+                      <Txt color="text-muted" style={{ padding: S["space-4"] }}>
+                        {notConnected(machine)}
+                      </Txt>
+                    ) : (
+                      <ProfileRules
+                        bot={bot}
+                        agent={agent}
+                        name={name}
+                        // The profile's own rows take no edits while a page covers them; this is that page.
+                        shown={visible && scope !== null && connection.canAdmin ? roster : null}
+                      />
+                    )}
+                  </>
                 ) : (
                   <ScrollView
                     testID="profile-detail-body"

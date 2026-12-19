@@ -3,6 +3,8 @@
 // for is not, and the app lists it with the bot and task that saved it and removes it. No page: a
 // viewer of the web host sends what a screen sends, on an engine of this file's own whose scripted
 // agents keep what each session was opened with (recording-engine.ts).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { MemoryEntry } from "../packages/core/src/index.ts";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
@@ -83,4 +85,37 @@ test("#3546: the app lists who saved a memory and when, and a removal is gone fr
   });
   expect((await memoryOf(tutor)).some((item) => item.text === FACT)).toBe(false);
   expect(await openedWith(tutorTask, "And for the autumn?")).not.toContain(FACT);
+});
+
+test("#3563: a bot forgets something, which moves to the archive and out of its next turn, and Undo puts it back", async () => {
+  const fact = "I run on Fridays.";
+  const listed = async () => (await memoryOf(planner)).find((item) => item.text === fact);
+  await sendFrom(viewer, plannerTask, `remember about me: ${fact}`);
+  await expect.poll(listed).toBeDefined();
+  const saved = await listed();
+
+  await sendFrom(viewer, plannerTask, `forget about me: ${fact}`);
+  await expect.poll(listed).toBeUndefined();
+  const archive = () => readFileSync(join(own.home, "profile", "archive.md"), "utf8");
+  expect(archive()).toContain(`- ${fact} <!-- archived `);
+  expect(await openedWith(plannerTask, "What's on this week?")).not.toContain(fact);
+
+  // Undo names the forget call's turn and its row's title, as the app's row has them.
+  const runs = viewer.state().transcripts[plannerTask]?.runs ?? [];
+  const run = runs.find((each) => each.steps.some((step) => step.engineTool === "forget"));
+  const step = run?.steps.find((each) => each.engineTool === "forget");
+  expect(step?.engineTitle).toBe(fact);
+  const undo = () =>
+    viewer.call({
+      type: "undoForgottenMemory",
+      botId: planner,
+      turnId: run!.id,
+      text: step!.engineTitle,
+      stamp: stampOf(viewer),
+    });
+  await undo();
+  expect(await listed()).toEqual(saved);
+  expect(archive()).not.toContain(fact);
+  expect(await openedWith(plannerTask, "And next week?")).toContain(fact);
+  await expect(undo()).rejects.toThrow("That memory is no longer in the archive.");
 });

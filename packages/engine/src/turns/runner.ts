@@ -40,7 +40,7 @@ import type {
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
-import { missingFolderLine } from "../bots/record.ts";
+import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import { learnedSkills, type SeenSkill } from "../bots/learned.ts";
 import {
@@ -1211,6 +1211,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       };
       if (record.view((state) => commandsReported(state, report)) === undefined) return;
       commitAs(taskId, `commands:${randomUUID()}`, "bot.commands.report", report);
+      return;
+    }
+    if (event.type === "tools") {
+      // The bot's last list under its agent: what its settings offer to deny.
+      const report = { botId: held.botId, agent: held.agent, tools: [...event.tools] };
+      if (record.view((state) => toolsReported(state, report)) === undefined) return;
+      commitAs(taskId, `tools:${randomUUID()}`, "bot.tools.report", report);
       return;
     }
     const turn = active.get(taskId);

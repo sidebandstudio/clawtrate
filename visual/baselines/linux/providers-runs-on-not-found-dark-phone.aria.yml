@@ -97,6 +97,7 @@
     - heading "Permissions" [level=3]
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
+    - button "Rules None"
     - heading "More" [level=3]
     - button "Memory"
     - text: Messages from other bots Any of your other bots can message Otto.

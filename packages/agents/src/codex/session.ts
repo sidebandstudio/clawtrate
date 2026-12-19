@@ -55,6 +55,7 @@ export class CodexSession implements AgentSession {
   #limits: RateLimitSnapshot | null = null;
   /** The limits last reported, so an update that changes nothing reports nothing. */
   #shownLimits = "";
+  readonly #toolServers = new Set<string>();
   /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
   #unheard: AgentEvent[] = [];
 
@@ -103,6 +104,8 @@ export class CodexSession implements AgentSession {
     const known = this.#limits && codexLimits(this.#limits);
     if (known) listener({ type: "limits", limits: known });
     for (const notice of this.#unheard.splice(0)) listener(notice);
+    // Codex names its tool servers as the conversation starts, before anyone listens.
+    if (this.#toolServers.size > 0) listener(this.#toolsEvent());
     return () => this.#listeners.delete(listener);
   }
 
@@ -187,6 +190,24 @@ export class CodexSession implements AgentSession {
     this.#emit({ ...this.#state, status: "closed" });
   }
 
+  /**
+   * Reports the session's tool servers, as `mcp__<server>`, once more each time Codex names a new
+   * one starting: it names no tools of theirs, and its own are not named at all.
+   */
+  #toolServerSeen(params: unknown) {
+    const { name, threadId } = (params ?? {}) as { name?: unknown; threadId?: unknown };
+    if (typeof threadId === "string" && this.#threadId !== null && threadId !== this.#threadId)
+      return;
+    if (typeof name !== "string" || name === "" || name === this.#engine?.name) return;
+    if (this.#toolServers.has(name)) return;
+    this.#toolServers.add(name);
+    if (this.#listeners.size > 0) this.#emit(this.#toolsEvent());
+  }
+
+  #toolsEvent(): AgentEvent {
+    return { type: "tools", tools: [...this.#toolServers].map((each) => `mcp__${each}`) };
+  }
+
   #interrupt(turn: Turn): Promise<void> {
     return this.#rpc
       .request<unknown>("turn/interrupt", { threadId: this.#threadId, turnId: turn.codexId })
@@ -199,6 +220,7 @@ export class CodexSession implements AgentSession {
   }
 
   #onNotification(method: string, params: unknown) {
+    if (method === "mcpServer/startupStatus/updated") this.#toolServerSeen(params);
     const effect = notificationEffect(method, params, {
       threadId: this.#threadId,
       turn: this.#turn,
