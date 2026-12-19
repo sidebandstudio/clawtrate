@@ -550,22 +550,10 @@ describe("#3501: Adjust's Scene tab, Atmosphere and Light both turned to None al
       const from = start(id);
       expect(from).toMatchObject(own);
       const stopped = { ...from, ...none };
-      expect(sceneDraft(from, stopped, false)).toEqual({ stilled: true });
-      // Nothing changed, or its own chosen again: no layout, and nothing stopped.
-      expect(sceneDraft(from, { ...from }, false)).toEqual({ stilled: false });
-      expect(sceneDraft(from, { ...stopped, ...own }, false)).toEqual({ stilled: false });
-      // Atmosphere or Light set to anything but None makes a layout, as before.
-      for (const change of [
-        ...LAYOUT.effect.filter((effect) => effect !== "none").map((effect) => ({ effect })),
-        ...LAYOUT.aura.filter((aura) => aura !== "none").map((aura) => ({ aura })),
-      ]) {
-        const chosen = { ...stopped, ...change };
-        if (!changedLayout(from, chosen)) continue;
-        expect(sceneDraft(from, chosen, false), JSON.stringify(change)).toEqual({
-          layout: chosen,
-          stilled: false,
-        });
-      }
+      expect(sceneDraft(from, stopped, false)).toEqual({ own: null });
+      // Nothing changed, or its own chosen again: no layout, and its own as it was.
+      expect(sceneDraft(from, { ...from }, false)).toEqual({});
+      expect(sceneDraft(from, { ...stopped, ...own }, false)).toEqual({});
       // Any other change, alone or beside None, makes a layout from what was chosen.
       for (const change of others(from))
         for (const chosen of [
@@ -574,11 +562,10 @@ describe("#3501: Adjust's Scene tab, Atmosphere and Light both turned to None al
         ])
           expect(sceneDraft(from, chosen, false), JSON.stringify(change)).toEqual({
             layout: chosen,
-            stilled: false,
           });
       // A theme with a layout keeps one, None included.
-      expect(sceneDraft(from, stopped, true)).toEqual({ layout: stopped, stilled: false });
-      expect(sceneDraft(from, { ...from }, true)).toEqual({ layout: from, stilled: false });
+      expect(sceneDraft(from, stopped, true)).toEqual({ layout: stopped });
+      expect(sceneDraft(from, { ...from }, true)).toEqual({ layout: from });
     });
 
   it("leaves a side with nothing of its own as it was: None there is no change", () => {
@@ -586,7 +573,37 @@ describe("#3501: Adjust's Scene tab, Atmosphere and Light both turned to None al
       ...DEFAULT_LAYOUT,
       ...THEMES.find((each) => each.id === "ocean")!.alive?.light,
     };
-    expect(sceneDraft(light, { ...light, ...none }, false)).toEqual({ stilled: false });
+    expect(sceneDraft(light, { ...light, ...none }, false)).toEqual({});
+  });
+
+  it("#3522: on a side that moves, any Atmosphere and Light alone is that side's own, with no layout", () => {
+    for (const id of ["ocean", "lagoon", "clawtrate"]) {
+      const from = start(id);
+      for (const effect of LAYOUT.effect)
+        for (const aura of LAYOUT.aura) {
+          const chosen = { ...from, effect, aura };
+          const draft = sceneDraft(from, chosen, false);
+          if (!changedLayout(from, chosen)) expect(draft, id).toEqual({});
+          else
+            expect(draft, `${id} ${effect} ${aura}`).toEqual({
+              own: effect === "none" && aura === "none" ? null : { effect, aura },
+            });
+        }
+    }
+  });
+
+  it("#3522: on a side where nothing moves, Atmosphere or Light still gives a layout", () => {
+    for (const id of ["ocean", "sundown", "graphite"]) {
+      const theme = THEMES.find((each) => each.id === id)!;
+      const from: Layout = { ...DEFAULT_LAYOUT, ...theme.alive?.light };
+      expect(from).toMatchObject(none);
+      for (const change of [{ effect: "snow" }, { aura: "glints" }] as const) {
+        const chosen = { ...from, ...change };
+        expect(sceneDraft(from, chosen, false), `${id} ${JSON.stringify(change)}`).toEqual({
+          layout: chosen,
+        });
+      }
+    }
   });
 });
 

@@ -1270,7 +1270,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                 )
               }
             </Stack.Screen>
-            <Stack.Screen name="search" options={{ title: SEARCH_SCREEN_WORDS.search }}>
+            <Stack.Screen
+              name="search"
+              options={{ title: SEARCH_SCREEN_WORDS.search, headerShown: !split }}
+            >
               {({ navigation }) =>
                 screen(
                   (focused) => (
@@ -1295,6 +1298,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                     />
                   ),
                   navigation,
+                  true,
                 )
               }
             </Stack.Screen>
@@ -1707,7 +1711,7 @@ function NavBarHost({
   shown,
   children,
 }: {
-  navigation: Pick<ScreenNavigation, "setOptions">;
+  navigation: Pick<ScreenNavigation, "setOptions" | "addListener">;
   shown: boolean;
   children: ReactNode;
 }) {
@@ -1719,6 +1723,7 @@ function NavBarHost({
         ? {
             setOptions: (options: NativeStackNavigationOptions) => navigation.setOptions(options),
             holdBack: (back: (() => void) | null) => setInner(back && { back }),
+            onShown: (run: () => void) => navigation.addListener("transitionEnd", run),
           }
         : null,
     [navigation, shown],

@@ -147,6 +147,7 @@ import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
+import { openFoldsAround } from "./folds.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -1419,15 +1420,15 @@ export function Shell({
         return;
       }
       setReveal(null);
-      const updates = unit.closest<HTMLDetailsElement>(".reply-updates");
-      if (updates) updates.open = true;
+      openFoldsAround(unit);
       scrollToMessage(unit, "nearest");
-      const turn = unit.closest<HTMLElement>(".turn") ?? unit;
+      // A message said on a call is its line under the call's row.
+      const turn = unit.closest<HTMLElement>(".turn, .call-line") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
       // The ring on its bubbles marks it; the turn takes focus for the screen reader.
       turn.dataset.searchFocus = "";
       turn.focus({ preventScroll: true });
-      const bubbles = [...unit.querySelectorAll<HTMLElement>(".bubble")];
+      const bubbles = [...unit.querySelectorAll<HTMLElement>(".bubble, .call-line-words")];
       for (const bubble of bubbles) {
         bubble.classList.remove("search-hit");
         void bubble.offsetWidth;
