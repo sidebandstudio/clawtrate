@@ -23,9 +23,10 @@ const SESSION_NOTICE: DialogNotice = { text: SESSION_LINE, session: true };
 
 export const IMPORT_LINES = {
   tooLarge: "Choose a readable JSON file under 1.2 MB.",
-  one: "Import one theme file at a time.",
+  oneOrTwo: "Choose one theme file, or the light and dark files of one theme.",
   noSide: (file: string) =>
     `${file} doesn't say whether it's light or dark, so it's set by its background.`,
+  sameSide: (side: Mode) => `Both files are ${side}. Choose one for each side.`,
 };
 
 const SIDES = [
@@ -33,7 +34,10 @@ const SIDES = [
   { id: "dark", name: "Dark" },
 ] as const;
 
-/** A file waiting for its side: read, and set by its background until the person changes it. */
+/**
+ * One file or two waiting for their sides: each read, at the side it states or its background
+ * suggests, until the person changes it.
+ */
 type Pairing = { files: ReadFile[]; sides: (Mode | null)[] };
 
 export function ThemeDialog({
@@ -72,7 +76,11 @@ export function ThemeDialog({
     themePanel.open({ kind: "import", draft: importDraft(paired.files) });
   };
 
-  /** VS Code files, read: refused with the reader's own sentence, opened, or asked about. */
+  /**
+   * VS Code files, read: refused with the reader's own sentence, opened, or listed with their
+   * sides. One file that states its side opens at once; two are always listed, in the order they
+   * came, so the person sees both sides before the preview.
+   */
   const take = (files: Array<{ name: string; text: string }>) => {
     const read = files.map(({ name, text }) => readFile(name, text));
     const refused = read.find((each) => "line" in each);
@@ -102,7 +110,7 @@ export function ThemeDialog({
     setPairing(null);
     setError("");
     if (list.length === 0) return;
-    if (list.length > 1) return setError(IMPORT_LINES.one);
+    if (list.length > 2) return setError(IMPORT_LINES.oneOrTwo);
     // The size before anything is read; the reader checks it again once the text is decoded.
     if (list.some((file) => file.size > BUNDLE_LIMIT)) throw new Error(IMPORT_LINES.tooLarge);
     let files: Array<{ name: string; text: string }>;
@@ -114,10 +122,13 @@ export function ThemeDialog({
       throw new Error(IMPORT_LINES.tooLarge);
     }
     if (job.signal.aborted) return;
-    if (fileKind(files[0]!.text) === "clawtrate") {
+    const kinds = files.map((file) => fileKind(file.text));
+    if (files.length === 1 && kinds[0] === "clawtrate") {
       setJson(files[0]!.text);
       return;
     }
+    // A Clawtrate theme file has both sides already: it never pairs with another file.
+    if (kinds.includes("clawtrate")) return setError(IMPORT_LINES.oneOrTwo);
     setJson("");
     take(files);
   };
@@ -146,10 +157,15 @@ export function ThemeDialog({
     setOver(true);
   };
 
-  // A side set by a background is said, and can be changed.
-  const lines = (pairing?.files ?? [])
-    .filter((each) => !sideOf(each).stated)
-    .map((each) => IMPORT_LINES.noSide(each.file));
+  // A side set by a background is said, and can be changed; two files at one side can't go on.
+  const paired = pairing && pair(pairing.files, pairing.sides);
+  const same = !!paired && !paired.ok && paired.ask === "same";
+  const lines = [
+    ...(pairing?.files ?? [])
+      .filter((each) => !sideOf(each).stated)
+      .map((each) => IMPORT_LINES.noSide(each.file)),
+    ...(same && pairing ? [IMPORT_LINES.sameSide(pairing.sides[0]!)] : []),
+  ];
   // The button says what it will do, by the rule that chooses the reader: "Preview" only for a
   // VS Code theme; "Import and apply" for a Clawtrate file, for neither, and for an empty field.
   const previewing = !!pairing || kind === "vscode";
@@ -208,6 +224,7 @@ export function ThemeDialog({
             <input
               disabled={busy}
               type="file"
+              multiple
               accept=".json,.jsonc,application/json"
               onChange={(event) => {
                 const files = Array.from(event.currentTarget.files ?? []);
@@ -217,7 +234,10 @@ export function ThemeDialog({
             />
           </label>
           {pairing ? (
-            <ul className="ap-files" aria-label="File to import">
+            <ul
+              className="ap-files"
+              aria-label={pairing.files.length === 1 ? "File to import" : "Files to import"}
+            >
               {pairing.files.map((each, at) => (
                 <li key={at}>
                   <span>
@@ -276,7 +296,7 @@ export function ThemeDialog({
           <button type="button" className="button" data-variant="quiet" onClick={() => onClose()}>
             Cancel
           </button>
-          <button disabled={busy} type="submit" className="button" data-variant="primary">
+          <button disabled={busy || same} type="submit" className="button" data-variant="primary">
             {previewing ? "Preview" : "Import and apply"}
           </button>
         </footer>
