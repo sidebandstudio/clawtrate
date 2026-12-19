@@ -393,11 +393,6 @@ describe("#3365: an engine whose welcome doesn't say it keeps briefs", () => {
 });
 
 describe("#3558: a brief routine that names its chat", () => {
-  /** As an engine with both brief pieces says it in its welcome. */
-  const newer = (frame: Record<string, unknown>) => {
-    if (frame.t === "welcome") frame.briefRoutines = true;
-  };
-
   /** The person's own chat with Wren, which the brief routine names. */
   async function wrensChat(me: Peer, wren: string) {
     const { key } = await me.apply({ type: "newTask", botId: wren, label: "Morning" });
@@ -405,7 +400,7 @@ describe("#3558: a brief routine that names its chat", () => {
   }
 
   it("#3558: sends its taskId on checkin.create to an engine whose welcome says briefRoutines", async () => {
-    const { me, wren } = await setUp({ reshape: newer });
+    const { me, wren } = await setUp();
     expect(me.client.state.connection.briefRoutines).toBe(true);
     const chat = await wrensChat(me, wren);
     const before = routineWrites(me).length;
@@ -549,7 +544,7 @@ describe("#3558: a brief routine that names its chat", () => {
   }
 
   it("#3558: never sends a taskId with an edit or any other routine write, even on an engine that takes one", async () => {
-    const { me, wren } = await setUp({ reshape: newer });
+    const { me, wren } = await setUp();
     const chat = await wrensChat(me, wren);
     const made = await me.apply({
       type: "createBriefRoutine",

@@ -1,5 +1,5 @@
-// The engine's `publish_brief` tool on the shared engine. A brief routine's run publishes its brief
-// as the bot's reply; anywhere else the engine refuses the call, and nothing is published. Asked
+// The engine's `publish_brief` tool on the shared engine. Without a brief routine or a call
+// to `start_brief`, the engine refuses the call and publishes nothing. Asked
 // to, the web host's scripted agent calls it over the engine's tool server with its session's
 // token, as an agent's program does.
 
@@ -10,7 +10,7 @@ import { seedBot, seedTask } from "./seed.ts";
 
 const HOST = process.env.CLAWTRATE_E2E_URL!;
 
-test("#3365: outside a brief routine's run the engine refuses publish_brief, and the conversation gets no brief", async ({
+test("#3365: without a hand-off the engine refuses publish_brief, and the conversation gets no brief", async ({
   page,
 }) => {
   const botId = await seedBot(HOST, "Elecampane");

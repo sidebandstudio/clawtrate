@@ -859,6 +859,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       routineRestore: true,
       calls: true,
       briefs: true,
+      briefRoutines: true,
       ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
       ...welcomed,
       scopes: [...scopes],
