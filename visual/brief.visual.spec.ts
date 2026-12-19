@@ -2196,6 +2196,8 @@ async function clearOfByline(page: Page, ways: ("hover" | "focus" | "hold")[]) {
   await unit
     .locator("[data-byline]")
     .evaluate((element) => element.scrollIntoView({ block: "center" }));
+  // The line under a brief that repeats slides in when it is drawn: read once that has ended.
+  await finishAnimations(page);
   for (const how of ways) {
     const hidden = await layoutOf(unit);
     await showActions(unit, how);
