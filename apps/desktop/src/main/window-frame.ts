@@ -10,7 +10,7 @@ export const CAPTION_HEIGHT = 40;
 const LIGHT_TEXT = "#f3f3f2";
 const DARK_TEXT = "#111213";
 
-/** The dark theme's title row (tokens.css `--bg-rail`): the window opens dark. */
+/** The dark title row (tokens.css `--bg-rail`) when the page has given no colour. */
 const DARK_ROW = "#0b0c0d";
 
 export type CaptionColors = { color: string; symbolColor: string };
@@ -58,11 +58,12 @@ export function contrastColors(window: string, text: string): CaptionColors | nu
 /** The frame options for a new window on `platform`; on Windows, the caption buttons. */
 export function windowFrame(
   platform: NodeJS.Platform,
+  colors: CaptionColors | null = null,
 ): Pick<BrowserWindowConstructorOptions, "titleBarStyle" | "titleBarOverlay"> | null {
   if (platform !== "win32") return null;
   return {
     titleBarStyle: "hidden",
-    titleBarOverlay: { ...captionColors(DARK_ROW)!, height: CAPTION_HEIGHT },
+    titleBarOverlay: { ...(colors ?? captionColors(DARK_ROW)!), height: CAPTION_HEIGHT },
   };
 }
 

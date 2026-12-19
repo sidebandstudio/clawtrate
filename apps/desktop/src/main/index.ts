@@ -328,12 +328,14 @@ if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 function createWindow(hostReady?: Promise<void>): BrowserWindow {
   keepingWork = false;
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
+  // Match the saved ground before the page has supplied its title row colour.
+  const backgroundColor = readWindowBackground(join(app.getPath("userData"), "window-background"));
+  const initialRow = process.platform === "win32" ? captionColors(backgroundColor) : null;
   const win = new BrowserWindow({
     title: "Clawtrate",
     ...windowBounds(boundsPath),
     show: false,
-    // The chosen theme's ground, as the page last gave it: dark until a person chooses otherwise.
-    backgroundColor: readWindowBackground(join(app.getPath("userData"), "window-background")),
+    backgroundColor,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     // The window controls, centred in the 40 px title row (docs/design/titlebar.md). Measured in
     // a capture of this window: the buttons' circles start 1 px right of this point and their
@@ -342,7 +344,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     // 80. hiddenInset's own placement put the centre line at 18.75.
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 13, y: 12 } } : {}),
     // Windows: no system title bar or menu bar; its caption buttons over the title row's right end.
-    ...windowFrame(process.platform),
+    ...windowFrame(process.platform, initialRow && windowCaptionColors(initialRow)),
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
@@ -363,7 +365,9 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
   } else if (process.platform === "win32") {
-    followCaptionColors(win);
+    // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
+    win.setMenuBarVisibility(false);
+    followCaptionColors(win, initialRow!);
     followMenuKeys(win);
     followFullScreen(win);
   }
@@ -387,20 +391,28 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
  * Windows' caption buttons in the title row's colours, which the page names as its theme colour
  * (renderer/caption-color.ts), or in the system's own while Windows uses a high-contrast theme.
  */
-function followCaptionColors(win: BrowserWindow): void {
-  let row: CaptionColors | null = null;
+function windowCaptionColors(row: CaptionColors): CaptionColors {
+  if (!nativeTheme.inForcedColorsMode) return row;
+  try {
+    return (
+      contrastColors(
+        systemPreferences.getColor("window"),
+        systemPreferences.getColor("window-text"),
+      ) ?? row
+    );
+  } catch {
+    // Keep the row legible if Windows cannot supply both system colours.
+    return row;
+  }
+}
+
+function followCaptionColors(win: BrowserWindow, initial: CaptionColors): void {
+  let row = initial;
   const apply = () => {
-    if (win.isDestroyed()) return;
-    const colors = nativeTheme.inForcedColorsMode
-      ? contrastColors(
-          systemPreferences.getColor("window"),
-          systemPreferences.getColor("window-text"),
-        )
-      : row;
-    if (colors) win.setTitleBarOverlay(colors);
+    if (!win.isDestroyed()) win.setTitleBarOverlay(windowCaptionColors(row));
   };
   win.webContents.on("did-change-theme-color", (_event, color) => {
-    row = captionColors(color);
+    row = captionColors(color) ?? row;
     apply();
   });
   nativeTheme.on("updated", apply);

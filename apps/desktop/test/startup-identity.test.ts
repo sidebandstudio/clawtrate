@@ -6,7 +6,11 @@
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
-import type { MenuItemConstructorOptions, Rectangle } from "electron";
+import type {
+  BrowserWindowConstructorOptions,
+  MenuItemConstructorOptions,
+  Rectangle,
+} from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,6 +59,11 @@ const recorded = vi.hoisted(() => ({
   failTray: false,
   dockVisible: true,
   popup: vi.fn(),
+  showMenuBar: vi.fn(),
+  caption: vi.fn(),
+  overlay: undefined as BrowserWindowConstructorOptions["titleBarOverlay"],
+  highContrast: false,
+  themeChange: null as (() => void) | null,
   ready: Promise.resolve(),
   engineReady: Promise.resolve(),
   /** Each read and write of the host runtime, its client and its policy. */
@@ -120,7 +129,16 @@ vi.mock("electron", () => {
         for (const listener of this.heard.get(name) ?? []) listener(...args);
       },
     };
-    constructor({ x, y, width, height }: Rectangle) {
+    setMenuBarVisibility = recorded.showMenuBar;
+    setTitleBarOverlay = recorded.caption;
+    constructor({
+      x,
+      y,
+      width,
+      height,
+      titleBarOverlay,
+    }: Rectangle & BrowserWindowConstructorOptions) {
+      recorded.overlay = titleBarOverlay;
       this.bounds = { x, y, width, height };
       calls.push("window");
       recorded.windows.push(this);
@@ -237,6 +255,7 @@ vi.mock("electron", () => {
     // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,
+      getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
     },
@@ -272,7 +291,18 @@ vi.mock("electron", () => {
         recorded.tray = null;
       }
     },
-    nativeTheme: { shouldUseDarkColors: false, on() {}, off() {} },
+    nativeTheme: {
+      shouldUseDarkColors: false,
+      get inForcedColorsMode() {
+        return recorded.highContrast;
+      },
+      on(name: string, listener: () => void) {
+        if (name === "updated") recorded.themeChange = listener;
+      },
+      off(_name: string, listener: () => void) {
+        if (recorded.themeChange === listener) recorded.themeChange = null;
+      },
+    },
     session: {
       defaultSession: {
         setSpellCheckerLanguages() {},
@@ -366,6 +396,11 @@ beforeEach(() => {
   recorded.failTray = false;
   recorded.dockVisible = true;
   recorded.popup.mockClear();
+  recorded.showMenuBar.mockClear();
+  recorded.caption.mockClear();
+  recorded.overlay = undefined;
+  recorded.highContrast = false;
+  recorded.themeChange = null;
   recorded.ready = Promise.resolve();
   recorded.engineReady = Promise.resolve();
   recorded.runtimeUse.length = 0;
@@ -542,6 +577,31 @@ it("#3461: reading the state while a batch is waiting keeps the change for the o
   }
 });
 
+it("#312: Windows starts with one title row in the saved light theme and keeps its menu commands", async () => {
+  writeFileSync(join(dataDir, "window-background"), "#F4F7FB");
+  const win = await startWith("win32", []);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+  expect(recorded.menu.length).toBeGreaterThan(0);
+  expect(recorded.overlay).toEqual({ color: "#f4f7fb", symbolColor: "#111213", height: 40 });
+  win.webContents.emit("did-change-theme-color", {}, "#0B0C0D");
+  expect(recorded.caption).toHaveBeenLastCalledWith({ color: "#0b0c0d", symbolColor: "#f3f3f2" });
+  commit(win, PAGE);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+});
+
+it("#312: Windows uses high contrast from the first frame and restores the latest row colour", async () => {
+  recorded.highContrast = true;
+  const win = await startWith("win32", []);
+  const contrast = { color: "#000000", symbolColor: "#ffff00" };
+  expect(recorded.overlay).toEqual({ ...contrast, height: 40 });
+  win.webContents.emit("did-change-theme-color", {}, "#F6F6F5");
+  expect(recorded.caption).toHaveBeenLastCalledWith(contrast);
+  win.webContents.emit("did-change-theme-color", {}, null);
+  recorded.highContrast = false;
+  recorded.themeChange?.();
+  expect(recorded.caption).toHaveBeenLastCalledWith({ color: "#f6f6f5", symbolColor: "#111213" });
+});
+
 it("F-523: F10 and Alt open the Windows menu before startup, on failure and after reload", async () => {
   const win = await startWith("win32", []);
   const { webContents } = win;
@@ -568,6 +628,7 @@ it("F-523: F10 and Alt open the Windows menu before startup, on failure and afte
   await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(3));
   expect(recorded.popup).toHaveBeenLastCalledWith({ ...fallback, x: 144 });
   expect(event.preventDefault).toHaveBeenCalledTimes(3);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
 });
 
 it("F-523: a late menu button measurement cannot reopen the menu or follow a reload", async () => {

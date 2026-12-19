@@ -61,6 +61,7 @@ vi.mock("electron", () => {
     webContents = { send() {}, on() {}, isDestroyed: () => false };
     on() {}
     once() {}
+    setMenuBarVisibility() {}
     loadFile() {}
     loadURL() {}
     isDestroyed = () => false;

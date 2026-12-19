@@ -528,6 +528,9 @@ test("F-523: the Windows menu stays clear of the caption buttons at launch and a
       const menu = row?.querySelector('button[aria-label="Menu"]')?.getBoundingClientRect();
       return {
         visible: overlay?.visible ?? null,
+        // A second title or menu strip adds height beyond the window's resize borders.
+        borderWidth: outerWidth - innerWidth,
+        borderHeight: outerHeight - innerHeight,
         // The free area starts after the buttons in a right-to-left window.
         area: area ? { x: area.x, y: area.y, right: area.right, height: area.height } : null,
         caption: area ? innerWidth - area.width : null,
@@ -548,7 +551,9 @@ test("F-523: the Windows menu stays clear of the caption buttons at launch and a
     const menu = page.getByTestId("titlebar").getByRole("button", { name: "Menu", exact: true });
     await expect(menu).toHaveAttribute("aria-haspopup", "menu");
     await expect.poll(async () => (await frame()).visible).toBe(true);
-    const { area, caption, row, named } = await frame();
+    const { area, caption, row, named, borderWidth, borderHeight } = await frame();
+    // Allow rounding to device pixels at fractional display scales.
+    expect(borderHeight).toBeLessThanOrEqual(borderWidth + 2);
     expect(area).toMatchObject({ y: 0, height: 40 });
     // Three buttons, 137 DIP in all on Windows 11, at the page's zoom of 100%.
     expect(caption).toBeGreaterThanOrEqual(130);
