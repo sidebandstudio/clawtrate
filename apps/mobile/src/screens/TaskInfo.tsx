@@ -833,7 +833,10 @@ export function TaskInfo({
         key={JSON.stringify([folder?.path, file?.source, fileKey])}
         keyboardShouldPersistTaps="handled"
         {...indicators}
-        contentContainerStyle={styles.content}
+        // Under the bar no page title parts the first line from it.
+        contentContainerStyle={
+          navBar ? [styles.content, { paddingTop: S["space-3"] }] : styles.content
+        }
         testID={
           preview
             ? undefined
@@ -1059,8 +1062,24 @@ export function TaskInfo({
     >
       {navBar && (
         <NavBar
-          title={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-          inner={start ? undefined : { back: redact(parent?.name ?? rootTitle), onBack: goBack }}
+          title={
+            pickingModel
+              ? "Model"
+              : fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))
+          }
+          // Over a chat, its first page's Back closes it and goes back to the chat.
+          inner={
+            start && !pickingModel && ownScreen
+              ? undefined
+              : {
+                  back: pickingModel
+                    ? redact(task?.title ?? rootTitle)
+                    : start
+                      ? "Chat"
+                      : redact(parent?.name ?? rootTitle),
+                  onBack: goBack,
+                }
+          }
         />
       )}
       {vertical && !computerExpanded && (
@@ -1103,7 +1122,7 @@ export function TaskInfo({
             {/* The choices are the system's own list, which scrolls itself. */}
             <View testID="task-model-page" style={{ flex: 1 }}>
               <View style={[styles.content, { paddingBottom: S["space-3"] }]}>
-                <LevelTitle text="Model" active />
+                {!navBar && <LevelTitle text="Model" active />}
                 {!canChooseModel && (
                   <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
                 )}

@@ -79,7 +79,11 @@ vi.mock("react-native", async () => {
       native.values.push(props.value);
       return createElement("TextInput", { ...props, ref });
     }),
-    Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+    Keyboard: {
+      addListener: () => ({ remove: () => {} }),
+      metrics: () => undefined,
+      dismiss: () => {},
+    },
     useWindowDimensions: () => native.window,
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
@@ -152,6 +156,7 @@ beforeEach(() => {
   native.announced = [];
   native.focused = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -206,8 +211,10 @@ type Screen = {
   newTask?: boolean;
   /** New task's Back with its menu of other tasks. */
   backMenu?: boolean;
-  /** The screen's system navigation bar, which New task sets. */
+  /** The screen's system navigation bar, which New task and a chat set. */
   bar?: NavBarScreenValue;
+  onProfile?: () => void;
+  onTasks?: () => void;
   dark?: boolean;
   bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -227,7 +234,16 @@ async function draw(
   const { runtime, commands } = made;
   const created: string[] = [];
   const backs: number[] = [];
-  function Live({ task, newTask, backMenu, autoFocus, state: shape, live: key }: Screen) {
+  function Live({
+    task,
+    newTask,
+    backMenu,
+    autoFocus,
+    state: shape,
+    live: key,
+    onProfile,
+    onTasks,
+  }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     return newTask
@@ -253,6 +269,8 @@ async function draw(
           onBack: () => {},
           onRead: () => {},
           autoFocus: autoFocus ?? false,
+          onProfile,
+          onTasks,
         });
   }
   const tree = (each: Screen) =>
@@ -1116,5 +1134,74 @@ describe("a new task on the engine (F-282)", () => {
     expect(chat.sent("task.create")).toHaveLength(made);
     expect(sentOn(chat)).toEqual([]);
     expect(drawn.created).toEqual([]);
+  });
+});
+
+describe("a chat under the system's navigation bar", () => {
+  it("#3490: under the system's navigation bar a chat is titled with the bot's pill, which opens its profile, and More is the bar's menu of the chat's rows", async () => {
+    const { client } = await openTask();
+    const setOptions = vi.fn();
+    let held: (() => void) | null = null;
+    const holdBack = vi.fn((back: (() => void) | null) => void (held = back));
+    const onProfile = vi.fn();
+    const onTasks = vi.fn();
+    const drawn = await draw(client, { bar: { setOptions, holdBack }, onProfile, onTasks });
+    const bar = () => setOptions.mock.lastCall![0];
+    // Back is the system's, titled with the page beneath; the chat's name is Back's above it.
+    expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "" });
+    expect(held).toBeNull();
+    let title!: ReactTestRenderer;
+    await act(async () => {
+      title = create(
+        createElement(
+          RuntimeContext.Provider,
+          { value: runtimeOf(client, createDrafts(memoryStorage(), client.store)).runtime },
+          createElement(ThemeContext.Provider, { value: themeFor("light") }, bar().headerTitle()),
+        ),
+      );
+    });
+    const pill = title.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "title-pill",
+    );
+    expect(pill.props).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityLabel: "Otto",
+      accessibilityHint: "Opens bot profile",
+    });
+    await press(pill);
+    expect(onProfile).toHaveBeenCalledTimes(1);
+    const [more] = bar().unstable_headerRightItems();
+    expect(more).toMatchObject({ type: "menu", label: "More chat actions" });
+    const rows = more.menu.items as { label: string; onPress: () => void }[];
+    expect(rows.map((row) => row.label)).toEqual(["Other tasks (1)", "Task details"]);
+    await act(async () => rows[0]!.onPress());
+    expect(onTasks).toHaveBeenCalledTimes(1);
+
+    // Task info takes the bar: its title, and a Back that closes it to the chat.
+    await act(async () => rows[1]!.onPress());
+    expect(one(drawn, "task-info")).toBeDefined();
+    expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "Chat" });
+    expect(bar().unstable_headerRightItems()).toEqual([]);
+    expect(typeof bar().headerTitle).toBe("string");
+    await act(async () => held!());
+    expect(all(drawn, "task-info")).toEqual([]);
+    expect(held).toBeNull();
+    expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "" });
+    expect(typeof bar().headerTitle).toBe("function");
+    client.stop();
+  });
+
+  it("#3490: under the system's navigation bar an empty chat keeps its large face and its task line in the page, below the bar", async () => {
+    const { client } = await openTask();
+    const drawn = await draw(client, { bar: { setOptions: vi.fn(), holdBack: vi.fn() } });
+    // Back, the pill and More are the bar's.
+    for (const id of ["back", "chat-more", "title-pill"]) expect(all(drawn, id), id).toEqual([]);
+    const header = one(drawn, "chat-header-overlay");
+    const face = header.find(
+      (node) => typeof node.type === "string" && node.props.testID === "chat-face",
+    );
+    expect(face.findByType(Avatar).props.size).toBe(76);
+    expect(texts(drawn, "task-line")).toEqual(["Disk space"]);
+    client.stop();
   });
 });
