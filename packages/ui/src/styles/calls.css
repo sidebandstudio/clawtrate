@@ -447,8 +447,7 @@ button.call-row-pill:hover {
   box-shadow: inset 0 0 0 1.5px var(--border-strong);
 }
 
-/* The bot's name never loses a letter (the standard, rule 7): on a narrow strip it and the state
-   under it wrap, and the meter gives way first. */
+/* The meter gives way before the controls. The name and microphone line each get two lines. */
 .call-who {
   display: flex;
   flex: 1 1 auto;
@@ -462,6 +461,16 @@ button.call-row-pill:hover {
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
   text-wrap: balance;
+}
+
+.call-name,
+.call-hears-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .call-state {

@@ -414,14 +414,10 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
         </span>
       </div>
       <p className="call-hears" data-testid="call-hears" data-muted={view.muted || undefined}>
-        {view.muted ? (
-          CALL_SCREEN_WORDS.mutedLine(bot.name)
-        ) : (
-          <>
-            <span className="call-hears-dot" aria-hidden="true" />
-            {CALL_SCREEN_WORDS.hears(bot.name)}
-          </>
-        )}
+        {!view.muted && <span className="call-hears-dot" aria-hidden="true" />}
+        <span className="call-hears-text">
+          {view.muted ? CALL_SCREEN_WORDS.mutedLine(bot.name) : CALL_SCREEN_WORDS.hears(bot.name)}
+        </span>
       </p>
     </div>
   );

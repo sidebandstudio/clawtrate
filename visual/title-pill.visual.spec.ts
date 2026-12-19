@@ -1,8 +1,9 @@
 // The chat's title pill (visual-language.md, section 8) with a task whose title is long enough to
 // be cut: as wide as its words up to 480 px, and inside a narrow pane, between the header's two
-// sides. The bot's name never shrinks.
+// sides. The task title gives way before the bot's name.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const LONG =
   "Disk almost full on the media box: old container images, rotated logs and the transcode cache";
@@ -41,11 +42,48 @@ const measure = (page: Page) =>
     return {
       cut: task.scrollWidth > task.clientWidth,
       nameCut: name.scrollWidth > name.clientWidth,
+      nameRight: box(name).right,
       pill: box(header.querySelector(".title-pill")).toJSON() as DOMRect,
       start: box(start!).toJSON() as DOMRect,
       end: box(end!).toJSON() as DOMRect,
     };
   });
+
+for (const size of SIZES) {
+  test.describe(`the chat title at ${size.width}`, () => {
+    test.use(contextFor(size));
+    for (const panel of ["closed", "open"]) {
+      test(`#3570: a long bot name ends inside the pill between the controls with Work ${panel}`, async ({
+        page,
+      }) => {
+        await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
+        await page.clock.pauseAt(NOW);
+        await page.goto(`/?scene=main&${OTTO_DISK}&panel=${panel}&theme=dark`);
+        const pill = page.locator(".conversation-header .title-pill");
+        await expect(pill.locator(".title-pill-name")).toHaveText("Otto");
+        await page.evaluate(() => document.fonts.ready);
+        expect((await measure(page)).nameCut).toBe(false);
+        for (const name of ["W".repeat(40), "天気".repeat(40)]) {
+          await page.evaluate((name) => {
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((s) => ({
+              ...s,
+              bots: s.bots.map((bot) => (bot.id === "otto" ? { ...bot, name } : bot)),
+            }));
+          }, name);
+          const label = pill.locator(".title-pill-name");
+          await expect(label).toHaveText(name);
+          await expect(pill).toHaveAttribute("aria-label", new RegExp(`^${name},`));
+          const { start, end, pill: box, nameCut, nameRight } = await measure(page);
+          expect(box.left).toBeGreaterThanOrEqual(start.right);
+          expect(box.right).toBeLessThan(end.left);
+          expect(nameRight).toBeLessThanOrEqual(box.right);
+          expect(nameCut).toBe(true);
+          await expect(label).toHaveCSS("text-overflow", "ellipsis");
+        }
+      });
+    }
+  });
+}
 
 test.describe("the title pill with a long task title, 1440", () => {
   test.use(

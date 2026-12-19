@@ -662,6 +662,31 @@ async function renameBot(page: Page, name: string) {
   }, name);
 }
 
+async function checkCallName(page: Page, name: string) {
+  await expect(strip(page)).toHaveAccessibleName(`Call with ${name}`);
+  await expect(strip(page).locator(".call-name")).toHaveText(name);
+  await expect(hears(page)).toContainText(name);
+  for (const label of [strip(page).locator(".call-name"), hears(page)]) {
+    const fits = await label.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      return (
+        Math.round(el.getBoundingClientRect().height - padding) <=
+        Math.round(2 * parseFloat(style.lineHeight))
+      );
+    });
+    expect(fits).toBe(true);
+  }
+  for (const button of [
+    strip(page).getByRole("button", { name: "Transcript" }),
+    mute(page),
+    hangUp(page),
+  ]) {
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await button.click({ trial: true });
+  }
+}
+
 for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
   test.describe(`the call strip at ${size.width}`, () => {
     test.use(contextFor(size));
@@ -764,6 +789,33 @@ test.describe("at phone width", () => {
       await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
     });
   }
+
+  test("#3570: the bot name and mic line fit two lines each and the controls stay usable throughout a call", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    const longest = "W".repeat(80);
+    for (const name of ["W".repeat(40), "天気".repeat(40), longest]) {
+      await renameBot(page, name);
+      await checkCallName(page, name);
+      await mute(page).click();
+      await expect(hears(page)).toContainText("You're muted");
+      await checkCallName(page, name);
+      await mute(page).click();
+      await run(page, 200);
+      expect((await listener(page)).microphoneOn).toBe(true);
+    }
+    expect(await say(page)).toBe(true);
+    await run(page, SAY_MS + 50);
+    await expect(state(page)).toContainText("is working");
+    await checkCallName(page, longest);
+    await run(page, WORK_MS + 100);
+    await expect(state(page)).toContainText("Speaking");
+    await checkCallName(page, longest);
+    await hangUp(page).click();
+    await expect(line(page)).toHaveText(ENDED);
+  });
 
   test("#3535: the longest bot name, a long subject and a long voice stay inside the strip, the sheet and the row", async ({
     page,
@@ -987,6 +1039,9 @@ test("#3535: the page chip can be removed while the call controls stay within re
   await page.getByRole("button", { name: "Remove Page 1" }).click();
   await expect(page.getByTestId("page-chip")).toHaveCount(0);
   expect(await sent(page, ["sendMessage", "endCall", "sendSpoken"])).toEqual([]);
+  const longName = "W".repeat(80);
+  await renameBot(page, longName);
+  await checkCallName(page, longName);
   await expect(hangUp(page)).toBeVisible();
   await hangUp(page).click({ timeout: 3000 });
   await expect(line(page)).toHaveText(ENDED);
