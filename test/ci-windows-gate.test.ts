@@ -22,13 +22,14 @@ const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), 
 const windowsJobs = [workflow.jobs.windows!, workflow.jobs["windows-package"]!];
 const windowsSteps = windowsJobs.flatMap((job) => job.steps);
 
-/** The built app, from the entries electron-vite builds for main, preload and engine utility. */
+/** The built app, from the entries electron-vite builds for main, preload, renderer and engine utility. */
 const APP = [
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/index.ts",
   "apps/desktop/src/engine/utility.ts",
   "apps/desktop/src/preload/index.ts",
+  "apps/desktop/src/renderer",
 ];
 
 function stepText(step: Step): string {
