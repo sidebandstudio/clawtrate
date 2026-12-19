@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { addMemoryItem, changeMemoryItem, memoryItems } from "@clawtrate/core/memory-items";
+import { addMemoryItem, changeMemoryItem, memoryItems } from "./items.ts";
 import { PROFILE_FILE, readBotFile, taskNotesFile, writeBotFile } from "../bots/index.ts";
 import {
   BotError,

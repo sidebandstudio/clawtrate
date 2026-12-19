@@ -272,9 +272,6 @@ importers:
       '@clawtrate/agents':
         specifier: workspace:*
         version: link:../agents
-      '@clawtrate/core':
-        specifier: workspace:*
-        version: link:../core
       '@clawtrate/import':
         specifier: workspace:*
         version: link:../import
@@ -406,6 +403,9 @@ importers:
       '@clawtrate/core':
         specifier: workspace:*
         version: link:../core
+      '@clawtrate/engine':
+        specifier: workspace:*
+        version: link:../engine
       '@fontsource-variable/figtree':
         specifier: 5.3.0
         version: 5.3.0

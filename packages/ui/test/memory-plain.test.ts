@@ -2,12 +2,8 @@
 // file name, template or Markdown, one "i" saying when a change takes effect, controls only where
 // the connection may write, and long lists and items behind Show all. Memory text is made up.
 
-import {
-  changeMemoryItem,
-  memoryItems,
-  type MemoryDocument,
-  type MemoryList,
-} from "@clawtrate/core";
+import { type MemoryDocument, type MemoryList } from "@clawtrate/core";
+import { changeMemoryItem, memoryItems, USER_TEMPLATES } from "@clawtrate/engine/memory-items";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -20,7 +16,6 @@ import {
   memoryInfo,
 } from "../src/memory/BotMemory.tsx";
 import { knowsHeading, remembersHeading } from "../src/bots/file-words.ts";
-import { USER_TEMPLATES } from "../../core/src/memory-items.ts";
 import { PART_ART } from "../src/work/art/PartArt.tsx";
 
 const NAME = "Otto";

@@ -1,7 +1,7 @@
 // Who saved each item of a memory file and when, beside the hash the file had when the engine last
 // looked. No command or event touches them: the files stay the truth, and these follow them.
 import type { DatabaseSync } from "node:sqlite";
-import { memoryItems } from "@clawtrate/core/memory-items";
+import { memoryItems } from "./items.ts";
 import { hashText } from "../bots/files.ts";
 import { transaction } from "../schema.ts";
 import type { MemorySource } from "../wire/frames.ts";
