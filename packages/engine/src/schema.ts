@@ -1045,6 +1045,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
     `,
   },
+  {
+    version: 60,
+    // A bot's rules as a person set them with `bot.update`, as JSON; null when it has none. Kept
+    // here alone, never in its `bot.json`, which its agent can write.
+    sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

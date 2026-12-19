@@ -49,6 +49,14 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     isDefault: false,
     permissions: bot.permissions,
     ...(bot.canUseMac !== undefined && { canUseMac: bot.canUseMac }),
+    ...(bot.rules !== undefined &&
+      bot.ruleStatus !== undefined && {
+        rules: {
+          deny: [...bot.rules.deny],
+          ...(bot.rules.writeOnly === undefined ? {} : { writeOnly: [...bot.rules.writeOnly] }),
+          status: bot.ruleStatus,
+        },
+      }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),

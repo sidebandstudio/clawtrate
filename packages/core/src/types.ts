@@ -360,6 +360,16 @@ export type Bot = {
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
   canUseMac?: boolean;
+  /**
+   * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
+   * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while
+   * the shell is allowed, or "not-enforced", when its turns don't run).
+   */
+  rules?: {
+    deny: string[];
+    writeOnly?: string[];
+    status: { deny: Record<string, string>; writeOnly?: string };
+  };
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */

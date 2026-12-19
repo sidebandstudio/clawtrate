@@ -32,7 +32,7 @@ import type { Brief, BriefSummary, Message } from "../src/wire/frames.ts";
 import { readLine } from "../src/briefs/commands.ts";
 import { handBrief } from "../src/briefs/state.ts";
 import {
-  BEFORE_LAST_MIGRATION,
+  BEFORE_PUBLISHED_BRIEFS,
   createTask,
   recordPath,
   sendMessage,
@@ -1047,7 +1047,7 @@ describe("publish_brief", () => {
     first.close();
     const db = new DatabaseSync(path);
     db.exec(
-      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
+      `${BEFORE_PUBLISHED_BRIEFS} UPDATE meta SET value = '${SCHEMA_VERSION - 2}' WHERE key = 'schema_version';`,
     );
     db.close();
     const again = testRecord(path);
