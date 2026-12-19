@@ -44,6 +44,17 @@ test("#3539: a bot asked for a brief in its chat writes one there, with no routi
   for (const call of await calls.all()) {
     await expect(call).toHaveAttribute("data-status", "made");
   }
+  // #3571: each by its own words, folded under the run's count until opened.
+  const fold = transcript.locator("details[data-fold]");
+  await expect(fold.locator(":scope > summary")).toHaveText("2 actions");
+  await fold.locator(":scope > summary").click();
+  await expect(calls.nth(0).locator(":scope > summary")).toHaveAccessibleName(
+    "Gathered your brief · Clawtrate",
+  );
+  await expect(calls.nth(1).locator(":scope > summary")).toHaveAccessibleName(
+    "Wrote your brief · Clawtrate",
+  );
+  await expect(transcript.getByText(/Used a tool|Using a tool/)).toHaveCount(0);
   // Its stored words are not drawn beside it.
   await expect(transcript.getByRole("heading", { name: ASKED_BRIEF_TITLE })).toHaveCount(1);
   await expect(transcript.getByText("Read nothing.")).toHaveCount(1);
