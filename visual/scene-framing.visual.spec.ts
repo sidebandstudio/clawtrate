@@ -1976,7 +1976,7 @@ test.describe("light and weather", () => {
           const list = JSON.parse(localStorage.getItem(key) ?? "[]") as Record<string, unknown>[];
           const kept = list.map((each) => {
             if (each.id !== id) return each;
-            const { scene: _scene, look: _look, alive: _alive, ...rest } = each;
+            const { scene: _scene, look: _look, alive: _alive, seed: _seed, ...rest } = each;
             return rest;
           });
           localStorage.setItem(key, JSON.stringify(kept));
@@ -2133,7 +2133,7 @@ test.describe("light and weather", () => {
       await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
     });
 
-    test(`#3568: two Customize copies of Ocean each get their own id and picture, and snow after a reload and in a second window, at ${rate}x`, async ({
+    test(`#3568: two Customize copies of Ocean each get their own id and the same picture, and snow after a reload and in a second window, at ${rate}x`, async ({
       page,
     }) => {
       if (rate === 30) test.slow();
@@ -2151,7 +2151,9 @@ test.describe("light and weather", () => {
         await wholeAndSnowing(page);
       }
       expect(records[1]!.id).not.toBe(records[0]!.id);
-      expect(pictures[1]).not.toBe(pictures[0]);
+      // The same colours and the original's details kept by both: the same picture (#3585).
+      expect(records[1]!.seed).toBe(records[0]!.seed);
+      expect(pictures[1]).toBe(pictures[0]);
       const other = await page.context().newPage();
       await windowPaused(other);
       await expect(html(other)).toHaveAttribute("data-palette", records[1]!.id as string);

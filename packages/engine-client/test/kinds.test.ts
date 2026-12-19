@@ -38,7 +38,7 @@ const EVERY: Record<Kind, 0> = {
   readRoutineRuns: 0, readRoutineHistory: 0, readCalendarRuns: 0, readRunConversation: 0, createRoutine: 0,
   checkRoutineCreate: 0, checkRoutineUpdate: 0, readRoutine: 0, updateRoutine: 0,
   setRoutineEnabled: 0, runRoutineNow: 0, removeRoutine: 0, restoreRoutine: 0,
-  createBriefRoutine: 0, updateBriefRoutine: 0,
+  createBriefRoutine: 0, readRoutineCreate: 0, updateBriefRoutine: 0,
   refreshAccounts: 0, checkClaudeCode: 0, useClaudeCode: 0, undoClaudeCode: 0, claudeCodeMoves: 0,
   createClaudeCodeBot: 0, signInClaudeCode: 0, cancelClaudeCodeSignIn: 0, setUpClaudeCode: 0,
   claudeCodeSetUp: 0, findAccounts: 0, installAgent: 0, signInAgent: 0, stopAgentSignIn: 0, sendAgentSignInCode: 0,

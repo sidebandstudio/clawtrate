@@ -92,6 +92,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.file": "read",
   "checkins.list": "read",
   "checkin.get": "read",
+  "checkin.created": "manage",
   "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",

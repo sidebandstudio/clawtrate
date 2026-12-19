@@ -62,7 +62,7 @@ export type Committed = { sequence: number; made: string[] };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
-type Support = Pick<ConnectionState, "replyQuotes" | "briefs" | "briefRoutines">;
+type Support = Pick<ConnectionState, "replyQuotes" | "briefs" | "briefRoutines" | "routineGuards">;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
 function canRepeat(
@@ -71,6 +71,12 @@ function canRepeat(
 ): boolean {
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
+  if (
+    (kind === "checkin.update" || kind === "checkin.remove") &&
+    payload.ifChange !== undefined &&
+    now.routineGuards !== true
+  )
+    return false;
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
   const { purpose, reads, deliver, taskId } = payload;
   if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
