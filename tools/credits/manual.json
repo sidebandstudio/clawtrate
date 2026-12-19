@@ -103,17 +103,17 @@
         {
           "repoPath": "apps/desktop/packaging/mac/engine-host.m",
           "upstream": "CuaDriverHostCoordinator.swift (v2026.12.2)",
-          "shipsIn": ["engine"]
+          "shipsIn": []
         },
         {
           "repoPath": "apps/desktop/packaging/mac/console.m",
           "upstream": "MacDesktopAvailabilityPlatform.swift (v2026.12.2)",
-          "shipsIn": ["desktop", "engine"]
+          "shipsIn": ["desktop"]
         },
         {
           "repoPath": "apps/desktop/packaging/computer.ts",
           "upstream": "scripts/stage-cua-driver-macos.sh (v2026.12.2)",
-          "shipsIn": ["desktop", "engine"]
+          "shipsIn": ["desktop"]
         }
       ]
     },
@@ -124,22 +124,22 @@
       "version": "0.37.0",
       "license": "MIT",
       "copyright": "Copyright (c) 2025 Cua AI, Inc.",
-      "shipsIn": ["desktop", "engine"],
+      "shipsIn": ["desktop"],
       "files": [
         {
           "repoPath": "apps/desktop/packaging/computer.ts",
           "upstream": "cua-driver-rs-0.37.0-darwin-universal-binary.tar.gz",
-          "shipsIn": ["desktop", "engine"]
+          "shipsIn": ["desktop"]
         },
         {
           "repoPath": "apps/desktop/packaging/mac/preview.m",
           "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (main display filtering and sizing)",
-          "shipsIn": ["desktop", "engine"]
+          "shipsIn": ["desktop"]
         },
         {
           "repoPath": "apps/desktop/packaging/mac/engine-host.m",
           "upstream": "libs/cua-driver/rust/crates/platform-macos/src/capture.rs (single setup frame)",
-          "shipsIn": ["engine"]
+          "shipsIn": []
         }
       ]
     },
