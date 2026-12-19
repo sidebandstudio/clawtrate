@@ -201,7 +201,6 @@ export const PR_CHECKS: readonly string[] = [
   "on the engine: F-002:",
   "on the engine: hidden controls:",
   "on the engine: on iPhone, Home lists", // the engine's bots, a chat's reply, and Stop
-  "on the engine: memory on iPhone:", // the memory page's groups, its changes, and Forget in a chat
 ];
 
 const ON_THE_ENGINE = /(?:#\d+: )?on the engine:/;

@@ -10600,29 +10600,36 @@ describe("the iOS app", () => {
       // Halfway across the row: a swipe to the screen's edge forgets at once on a narrow row, and
       // the check is that Forget shows.
       const editedRow = new RegExp(`^${lit(edited)}, You · `);
-      const [row] = (await layout(editedRow)).get(String(editedRow)) ?? [];
-      if (!row) throw new Error("The edited item isn't on screen.");
-      const rowY = Math.round((row.y1 + row.y2) / 2);
-      await steps("memory-forget", [
-        {
+      const swipeEdited = async (): Promise<Step> => {
+        const [row] = (await layout(editedRow)).get(String(editedRow)) ?? [];
+        if (!row) throw new Error("The edited item isn't on screen.");
+        const y = Math.round((row.y1 + row.y2) / 2);
+        return {
           swipe: {
-            start: `${Math.round(row.x2 - 16)},${rowY}`,
-            end: `${Math.round((row.x1 + row.x2) / 2)},${rowY}`,
+            start: `${Math.round(row.x2 - 16)},${y}`,
+            end: `${Math.round((row.x1 + row.x2) / 2)},${y}`,
             duration: 400,
           },
-        },
+        };
+      };
+      // Undo puts a forgotten item back, as the person's.
+      await steps("memory-forget-undo", [
+        await swipeEdited(),
+        tap("Forget"),
+        waitFor({ text: `Forgot “${lit(edited)}”` }, 30_000),
+        notSee({ text: `${lit(edited)}, .+` }),
+        tap({ id: "memory-undo" }),
+        waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
+        notSee({ text: `Forgot “${lit(edited)}”` }),
+      ]);
+      await steps("memory-forget", [
+        await swipeEdited(),
         tap("Forget"),
         waitGone({ text: `${lit(edited)}, .+` }, 30_000),
         see("Nothing saved yet."),
         see(saved),
       ]);
       // Off, Moss no longer gets the profile: About you leaves its page, with a line saying why.
-      // The switch's left side: on the folded Duo the vertical bar lies over its right end.
-      const tapSwitchLeft = async () => {
-        const [box] = (await layout()).get(usesProfile.id) ?? [];
-        if (!box) throw new Error("Uses your profile isn't on screen.");
-        return tap({ point: `${Math.round(box.x1 + 12)},${Math.round((box.y1 + box.y2) / 2)}` });
-      };
       // The switch is tapped where it is once scrolled to, so each tap is a step of its own.
       const toSwitch: Step[] = [
         navBack(),
@@ -10639,8 +10646,9 @@ describe("the iOS app", () => {
         still,
       ];
       await steps("memory-profile-to-switch", toSwitch);
+      await shoot("memory-profile-switch");
       await steps("memory-profile-off", [
-        await tapSwitchLeft(),
+        await tapFastSwitch(usesProfile.id),
         waitFor({ ...usesProfile, checked: false }, 30_000),
         ...openMemory,
         see(hidden),
@@ -10650,7 +10658,7 @@ describe("the iOS app", () => {
       await pictures("memory-profile-off", new RegExp(`^${hidden}$`));
       await steps("memory-profile-to-switch-again", toSwitch);
       await steps("memory-profile-on", [
-        await tapSwitchLeft(),
+        await tapFastSwitch(usesProfile.id),
         waitFor({ ...usesProfile, checked: true }, 30_000),
         ...openMemory,
         see(saved),
