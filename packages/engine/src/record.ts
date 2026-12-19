@@ -326,12 +326,12 @@ export class EngineRecord {
       } = JSON.parse(String(effect.payload_json)) as Payload;
       const bot = this.view((state) => state.bot(String(botId)));
       if (!bot) continue;
-      const entry = movedBefore(root, bot.id, Number(when), bot.createdAt);
-      if (!entry) continue;
+      const result = movedBefore(root, bot.id, Number(when), bot.createdAt);
+      if (!result) continue;
       const id = String(effect.effect_id);
-      const payload = { botId, work: "remove", ok: true, entry, removedBy, makeId };
+      const payload = { botId, work: "remove", ...result, removedBy, makeId };
       this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
-        settle(this.#db, id, "succeeded", at);
+        settle(this.#db, id, result.ok ? "succeeded" : "failed", at, result.failure);
       });
     }
   }

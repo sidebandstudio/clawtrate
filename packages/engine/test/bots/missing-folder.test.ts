@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type * as fs from "node:fs";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -143,9 +143,16 @@ describe("a bot missing its folder", () => {
   });
 });
 
-it.each(["ready", "missing", "running", "mid-read"])(
-  "#3616: a replacement folder never runs with the original bot's grants (%s)",
-  async (when) => {
+it.each([
+  ["running", "another id"],
+  ["ready", "another id"],
+  ["running", "another creation time"],
+  ["ready", "another creation time"],
+  ["missing", "another creation time"],
+  ["mid-read", "another creation time"],
+] as const)(
+  "#3616: a replacement folder never runs with the original bot's grants (%s, %s)",
+  async (when, difference) => {
     const path = recordPath();
     const botsRoot = tempDir("bots-");
     const options = { botsRoot, newId: randomUUID };
@@ -162,7 +169,16 @@ it.each(["ready", "missing", "running", "mid-read"])(
     const aside = join(tempDir("aside-"), BOT_ID);
     const replace = () => {
       renameSync(join(botsRoot, BOT_ID), aside);
-      putBack(botsRoot, false);
+      if (difference === "another id") {
+        const other = createBot(botsRoot, {
+          id: "bot-2",
+          name: "Other",
+          job: "Someone else's.",
+          agent: "codex",
+          at: 0,
+        });
+        renameSync(join(botsRoot, other.id), join(botsRoot, BOT_ID));
+      } else putBack(botsRoot, false);
     };
     if (when === "mid-read") {
       afterRead.file = join(botsRoot, BOT_ID, "bot.json");
@@ -192,6 +208,29 @@ it.each(["ready", "missing", "running", "mid-read"])(
   },
 );
 
+/** Run the queued move, leaving its report uncommitted as a crash would. */
+async function moveWithoutReport(
+  path: string,
+  record: EngineRecord,
+  botsRoot: string,
+  botId: string,
+  attempts = 1,
+) {
+  const db = new DatabaseSync(path);
+  try {
+    const id = laneHeads(db)[0]!.effectId;
+    for (let n = 1; n < attempts; n++) {
+      claim(db, id, T0);
+      recoverRunning(db, T0);
+    }
+    const effect = claim(db, id, T0)!;
+    const moved = await botEffectHandlers(record, botsRoot)["bot.remove"]!(effect);
+    expect(moved?.payload).toMatchObject({ ok: true, entry: `${botId}-${T0}` });
+  } finally {
+    db.close();
+  }
+}
+
 it.each([1, 2, MAX_ATTEMPTS])(
   "#3616: after the removal move and %i interrupted attempts, recovery ends grants and logs the remover once",
   async (attempts) => {
@@ -210,17 +249,7 @@ it.each([1, 2, MAX_ATTEMPTS])(
     };
     expect(first.commit(remove).receipt.status).toBe("accepted");
     if (attempts === 2) commit(first, "bot.update", { botId: BOT_ID, model: "m-1" }, "edit");
-    const db = new DatabaseSync(path);
-    const id = laneHeads(db)[0]!.effectId;
-    for (let n = 1; n < attempts; n++) {
-      claim(db, id, T0);
-      recoverRunning(db, T0);
-    }
-    const effect = claim(db, id, T0)!;
-    db.close();
-    const moved = await botEffectHandlers(first, botsRoot)["bot.remove"]!(effect);
-    expect(moved?.payload).toMatchObject({ ok: true, entry: `${BOT_ID}-${T0}` });
-    // Stop between the rename and committing the worker's report.
+    await moveWithoutReport(path, first, botsRoot, BOT_ID, attempts);
     first.close();
     if (attempts === MAX_ATTEMPTS) {
       const other = tempDir("other-");
@@ -228,7 +257,7 @@ it.each([1, 2, MAX_ATTEMPTS])(
       renameSync(join(other, BOT_ID), join(botsRoot, BOT_ID));
     }
     const record = testRecord(path, options);
-    checkBots({ record, botsRoot });
+    expect(() => checkBots({ record, botsRoot })).not.toThrow();
     expect(record.view((s) => s.bot(BOT_ID)?.status)).toBe("removed");
     expect(record.shell().connections?.[0]?.grants).toEqual([]);
     const worker = record.startWorker({ handlers: botEffectHandlers(record, botsRoot) });
@@ -252,9 +281,57 @@ it.each([1, 2, MAX_ATTEMPTS])(
   },
 );
 
-it.each(["turn", "repair"])(
-  "#3616: a broken settings file permits a %s without keeping grants or accepting an older Allow",
-  async (step) => {
+it.each([
+  ["absent", 1],
+  ["malformed", 1],
+  ["malformed", MAX_ATTEMPTS],
+] as const)(
+  "#3616: %s settings after a move leave no removal entry and other bots recover (attempt %i)",
+  async (settings, attempts) => {
+    const path = recordPath();
+    const botsRoot = tempDir("bots-");
+    const options = { botsRoot, newId: randomUUID };
+    const first = testRecord(path, options);
+    putBack(botsRoot, true);
+    for (const id of ["other", "kept"])
+      createBot(botsRoot, { id, name: id, job: id, agent: "codex", at: 1 });
+    checkBots({ record: first, botsRoot });
+    const { connectionId } = testConnection(first, BOT_ID);
+    for (const botId of [BOT_ID, "other"]) {
+      commit(first, "bot.remove", { botId }, `remove-${botId}`);
+      await moveWithoutReport(path, first, botsRoot, botId, botId === BOT_ID ? attempts : 1);
+    }
+    first.close();
+    const file = join(botsRoot, ".removed", `${BOT_ID}-${T0}`, "bot.json");
+    if (settings === "absent") unlinkSync(file);
+    else writeFileSync(file, "{");
+
+    const record = testRecord(path, options);
+    expect(() => checkBots({ record, botsRoot })).not.toThrow();
+    expect(record.shell().connections?.[0]?.grants).toEqual([]);
+    expect(record.view((s) => s.bot("other")?.status)).toBe("removed");
+    await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+    expect(record.view((s) => s.bot(BOT_ID))).toMatchObject({
+      status: "failed",
+      failure: "missing",
+      removedEntry: null,
+    });
+    expect(record.shell().connections?.[0]?.grants).toEqual([]);
+    expect(record.readers()["connection.log"]!({ connectionId })).toMatchObject({
+      value: { entries: [] },
+    });
+    const resolve = createBotResolver({ record, botsRoot, rules: "" });
+    expect(await resolve("kept")).toBeDefined();
+  },
+);
+
+it.each([
+  ["absent", "turn"],
+  ["malformed", "turn"],
+  ["malformed", "repair"],
+])(
+  "#3616: %s settings permit a %s without keeping grants or accepting an older Allow",
+  async (settings, step) => {
     const botsRoot = tempDir("bots-");
     const record = testRecord(recordPath(), { botsRoot });
     putBack(botsRoot, true);
@@ -266,13 +343,15 @@ it.each(["turn", "repair"])(
       capability: "read",
       reviewed: record.shell().sequence,
     };
-    writeFileSync(join(botsRoot, BOT_ID, "bot.json"), "not json");
+    const file = join(botsRoot, BOT_ID, "bot.json");
+    if (settings === "absent") unlinkSync(file);
+    else writeFileSync(file, "not json");
     if (step === "repair") {
       commit(record, "bot.update", { botId: BOT_ID, model: "small" }, "edit");
       await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
     }
     const resolve = createBotResolver({ record, botsRoot, rules: "" });
-    expect(await resolve(BOT_ID)).toBeDefined();
+    expect((await resolve(BOT_ID))?.instructions).toContain("Its own.");
     expect(record.shell().connections?.[0]?.grants).toEqual([]);
     expect(commit(record, "grant.set", grant, "late").receipt.status).toBe("refused");
   },

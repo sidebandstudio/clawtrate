@@ -228,7 +228,15 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   const { record, botsRoot, at = Date.now() } = options;
   record.recoverRemovals(botsRoot, at);
   const { bots, notBots } = listBots(botsRoot);
-  const present = [...bots.map((bot) => bot.id), ...notBots.map((entry) => entry.folder)];
+  const present = bots.map((bot) => bot.id);
+  for (const { folder, reason } of notBots) {
+    // The listing rejects a valid bot under another id just as it rejects broken settings.
+    if (reason === "invalid") {
+      const row = record.view((state) => state.bot(folder));
+      if (row && isOffered(row.agent) && folderIdentity(botsRoot, row) === "missing") continue;
+    }
+    present.push(folder);
+  }
   record.commit({
     id: `bots-check:${randomUUID()}`,
     kind: "bot.check",

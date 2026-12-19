@@ -31,6 +31,7 @@ import {
   checkSetting,
   folderFor,
   parseBot,
+  parseBotSettings,
   PERMISSIONS,
   PICTURE_FILES,
   withLabel,
@@ -744,8 +745,8 @@ export function writeBot(root: string, id: string, bot: Bot): { bot: Bot; own: b
 function ownBotJson(folders: Folder[], bot: Pick<Bot, "id" | "createdAt">): boolean {
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
   confirmFolders(folders);
-  const found = read === undefined ? undefined : parseBot(read.text, bot.id, KNOWN_AGENTS);
-  if (found !== undefined && found.createdAt !== bot.createdAt) {
+  const found = read && parseBotSettings(read.text, KNOWN_AGENTS);
+  if (found && (found.id !== bot.id || found.createdAt !== bot.createdAt)) {
     throw new BotError("not-found", "no such bot");
   }
   return found !== undefined;
@@ -1517,11 +1518,13 @@ function readRemoved(root: string, entry: string) {
 export function movedBefore(root: string, id: string, at: number, createdAt: number) {
   const entry = `${id}-${at}`;
   try {
-    if (readRemoved(root, entry).createdAt === createdAt) return entry;
+    if (readRemoved(root, entry).createdAt === createdAt) return { ok: true, entry };
   } catch (error) {
-    if (!(error instanceof BotError && error.code === "not-found")) throw error;
+    // No destination yet: the worker can still make the move.
+    if (error instanceof BotError && error.code === "not-found") return undefined;
   }
-  return undefined;
+  // Leave an unverifiable destination alone. The original folder is checked at startup.
+  return { ok: false, failure: "not-found" };
 }
 
 /** Puts a removed bot back in its folder. */
