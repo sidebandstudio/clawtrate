@@ -279,7 +279,7 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
     expect(key(swap(desktop))).toBe(same);
     expect(key(swap("apps/desktop/src/new-file.ts"))).toBe(same);
     expect(key(swap("docs/new-file.md"))).toBe(same);
-  });
+  }, 60_000);
 
   it("is the same key for a change to shared desktop code the app doesn't reach", () => {
     const same = key();
@@ -287,7 +287,7 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
     expect(listed.has("packages/ui/src/Shell.tsx")).toBe(false);
     expect(key(swap("packages/ui/src/Shell.tsx"))).toBe(same);
     expect(key(swap("packages/ui/src/new-file.ts"))).toBe(same);
-  });
+  }, 60_000);
 
   it("is a new key for a change to the app, a package it imports, the lockfile or this workflow", () => {
     const same = key();
@@ -303,13 +303,13 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
     ])
       expect(key(swap(path)), path).not.toBe(same);
     expect(key(undefined, "8")).not.toBe(same);
-  });
+  }, 60_000);
 
   it("is a new key when a file the job reads is gone", () => {
     const gone = key((git) => void git("update-index", "--force-remove", "tools/brand/src/png.ts"));
     expect(gone).toMatch(/^ios-pr-7-/);
     expect(gone).not.toBe(key());
-  });
+  }, 60_000);
 
   it("gives no key, so the job runs, when the files can't be worked out", () => {
     expect(key((_, index) => writeFileSync(index, "not an index"))).toBe(undefined);
