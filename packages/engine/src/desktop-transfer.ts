@@ -163,10 +163,15 @@ export function readAll(
       chunk.copy(body, length);
       length += chunk.length;
     });
-    response.on("end", () => resolve(body.subarray(0, length)));
+    response.on("end", () => {
+      if (response.complete) resolve(body.subarray(0, length));
+      else reject(new FetchRefused(transfer.cause()));
+    });
     response.on("error", () => reject(new FetchRefused(transfer.cause())));
+    // A complete HTTP message can still have unread bytes when cancellation
+    // closes the stream. Only "end" settles a successful read.
     response.on("close", () => {
-      if (!response.complete) reject(new FetchRefused(transfer.cause()));
+      if (!response.readableEnded) reject(new FetchRefused(transfer.cause()));
     });
   });
 }
