@@ -8163,6 +8163,10 @@ describe("the iOS app", () => {
         tap("Every bot except…"),
         waitFor(value("Every bot except…"), 30_000),
         scrollTo({ ...chicorySwitch, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      expect(await kept()).toBeUndefined();
+      await steps("engine-bot-messages-left-out", [
         await tapFastSwitch(chicorySwitch.id),
         waitFor({ ...chicorySwitch, checked: false, enabled: true }, 30_000),
         still,
