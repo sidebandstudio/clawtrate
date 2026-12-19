@@ -16,7 +16,10 @@ import { modifierOf } from "./expo-ui-modifiers.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
 
+const keyboard = vi.hoisted(() => ({ hidden: new Set<() => void>() }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
@@ -30,7 +33,10 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
   },
   Keyboard: {
-    addListener: () => ({ remove: () => {} }),
+    addListener: (event: string, listener: () => void) => {
+      if (event === "keyboardDidHide") keyboard.hidden.add(listener);
+      return { remove: () => keyboard.hidden.delete(listener) };
+    },
     dismiss: vi.fn(),
     metrics: () => undefined,
   },
@@ -66,6 +72,7 @@ vi.mock("react-native-reanimated", async (load) => ({
 }));
 vi.mock("../src/components/RoutineHarbour.tsx", () => ({ RoutineHarbour: "RoutineHarbour" }));
 vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
 vi.mock("react-native-keyboard-controller", async () =>
@@ -158,20 +165,24 @@ afterEach(async () => {
   onTask.mockReset();
 });
 
-async function render(state: ClawtrateState, id: string | null = null) {
+async function render(state: ClawtrateState, id: string | null = null, shape?: WindowShape) {
   latest = state;
   const content = createElement(
-    ThemeContext.Provider,
-    { value: themeFor("dark") },
-    createElement(Routines, {
-      state,
-      bot: alder,
-      id,
-      now: NOW,
-      onBack,
-      onRoutine,
-      onTask,
-    }),
+    VerticalBarHost.Provider,
+    { value: { shape: shape ?? null, BarView: () => null } },
+    createElement(
+      ThemeContext.Provider,
+      { value: themeFor("dark") },
+      createElement(Routines, {
+        state,
+        bot: alder,
+        id,
+        now: NOW,
+        onBack,
+        onRoutine,
+        onTask,
+      }),
+    ),
   );
   await act(async () => {
     if (view) view.update(content);
@@ -623,6 +634,30 @@ it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOv
       }),
     }),
   );
+});
+
+it("#3473: on the folded Duo only, the sheet gets a new stack when the keyboard hides, on the same page", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const folded: WindowShape = {
+    width: 382,
+    height: 644,
+    hasHinge: true,
+    sizeClass: "compact",
+    verticalBarEdge: "none",
+    safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
+    regions: [],
+  };
+  for (const shape of [undefined, folded]) {
+    if (view) await act(async () => view!.unmount());
+    view = undefined;
+    await render(fixture({ admin: true }), null, shape);
+    await press("new-routine");
+    await act(async () => stack().props.onPathChange(["zones"]));
+    const before = stack();
+    await act(async () => keyboard.hidden.forEach((hide) => hide()));
+    expect(stack() === before).toBe(shape === undefined);
+    expect(stack().props.path).toEqual(["zones"]);
+  }
 });
 
 it("#3473: a failed save shows its banner, and the sheet can't be closed while saving", async () => {

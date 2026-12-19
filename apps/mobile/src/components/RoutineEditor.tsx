@@ -60,7 +60,15 @@ import {
   textInputAutocapitalization,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { AccessibilityInfo, Keyboard, Modal } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
@@ -89,6 +97,7 @@ import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
+import { VerticalBarHost } from "./VerticalBar.tsx";
 import { SHEET_TURNS } from "./ui.tsx";
 
 export type RoutineEditorTarget =
@@ -251,12 +260,16 @@ export function RoutineEditor({
   const [openedAt] = useState(connection.connectedAt);
   const animation = useSheetAnimation();
   // On the folded Duo the stack stops drawing its bar once the keyboard has been up, and never draws
-  // it again. A new stack once the keyboard is gone has its bar; no one is typing by then.
+  // it again. A new stack once the keyboard is gone has its bar; no one is typing by then. Elsewhere
+  // the bar is fine, and a new stack would only scroll the form back to the top.
+  const shape = useContext(VerticalBarHost)?.shape;
+  const folded = shape?.hasHinge === true && shape.sizeClass === "compact";
   const [stackKey, setStackKey] = useState(0);
   useEffect(() => {
+    if (!folded) return;
     const hidden = Keyboard.addListener("keyboardDidHide", () => setStackKey((key) => key + 1));
     return () => hidden.remove();
-  }, []);
+  }, [folded]);
   const [path, setPath] = useState<string[]>([]);
   const [tzQuery, setTzQuery] = useState("");
   const tzSearch = useNativeState("");
