@@ -754,9 +754,10 @@ function ownBotJson(folders: Folder[], bot: Pick<Bot, "id" | "createdAt">): bool
 /** A damaged settings file can be rewritten, but cannot establish the bot's identity. */
 export function folderIdentity(root: string, bot: Pick<Bot, "id" | "createdAt">) {
   try {
-    return ownBotJson(botFolder(root, bot.id).folders, bot) ? "own" : "unverified";
-  } catch {
-    return "missing";
+    const { folders } = botFolder(root, bot.id);
+    return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
+  } catch (error) {
+    return error instanceof BotError && error.code === "unavailable" ? "unverified" : "missing";
   }
 }
 

@@ -3,7 +3,7 @@ import type * as fs from "node:fs";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { claim, laneHeads, MAX_ATTEMPTS, recoverRunning } from "../../src/effects.ts";
 import {
@@ -13,6 +13,7 @@ import {
   createBot,
   createBotResolver,
   createCheckInScheduler,
+  listBots,
   recheckFolder,
   type EngineRecord,
 } from "../../src/index.ts";
@@ -20,9 +21,12 @@ import { recordPath, testConnection, testRecord } from "../helpers.ts";
 
 /** Runs once, just after the file at `file` is read and closed: a folder swapped in mid-read. */
 const afterRead = vi.hoisted(() => ({ file: "", fd: -1, run: () => {} }));
+const unavailable = vi.hoisted(() => ({ file: "" }));
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof fs>();
   const openSync = ((path: fs.PathLike, ...rest: unknown[]) => {
+    if (unavailable.file === String(path))
+      throw Object.assign(new Error("Cannot open file"), { code: "EACCES" });
     const fd = (original.openSync as (...args: unknown[]) => number)(path, ...rest);
     if (afterRead.file !== "" && String(path) === afterRead.file) afterRead.fd = fd;
     return fd;
@@ -271,5 +275,43 @@ it.each(["turn", "repair"])(
     expect(await resolve(BOT_ID)).toBeDefined();
     expect(record.shell().connections?.[0]?.grants).toEqual([]);
     expect(commit(record, "grant.set", grant, "late").receipt.status).toBe("refused");
+  },
+);
+
+it.each(["invalid", "unavailable"])(
+  "#3616: restarting with an %s settings file keeps a ready bot working without its grants",
+  async (reason) => {
+    const path = recordPath();
+    const botsRoot = tempDir("bots-");
+    const options = { botsRoot, newId: randomUUID };
+    const first = testRecord(path, options);
+    putBack(botsRoot, true);
+    const { connectionId } = testConnection(first, BOT_ID);
+    const grant = {
+      connectionId,
+      botId: BOT_ID,
+      mode: "allow",
+      capability: "read",
+      reviewed: first.shell().sequence,
+    };
+    first.close();
+    const file = join(botsRoot, BOT_ID, "bot.json");
+    if (reason === "invalid") writeFileSync(file, "not json");
+    else {
+      unavailable.file = file;
+      onTestFinished(() => {
+        unavailable.file = "";
+      });
+    }
+    expect(listBots(botsRoot).notBots).toEqual([{ folder: BOT_ID, reason }]);
+    const record = testRecord(path, options);
+    checkBots({ record, botsRoot });
+    expect
+      .soft(record.view((s) => s.bot(BOT_ID)))
+      .toMatchObject({ status: "ready", failure: null });
+    expect(record.shell().connections?.[0]?.grants).toEqual([]);
+    expect(commit(record, "grant.set", grant, "late").receipt.status).toBe("refused");
+    const resolve = createBotResolver({ record, botsRoot, rules: "" });
+    expect(await resolve(BOT_ID)).toMatchObject({ agent: "codex", instructions: "Its own.\n" });
   },
 );

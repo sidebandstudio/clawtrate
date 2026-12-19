@@ -1083,14 +1083,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       let patch: Payload = {};
       const own = bot !== undefined && bot.createdAt === row.createdAt;
-      // A folder we can't open may belong to an agent this build doesn't offer.
-      const unknownKind = !bot && !isOffered(row.agent) && present.has(row.id);
       if ((row.status === "creating" || row.status === "failed") && own) {
         patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
-      } else if (row.status === "ready" && !own && !unknownKind) {
-        patch = { status: "failed", failure: "missing" };
+      } else if (row.status === "ready" && !own) {
+        if (bot || !present.has(row.id)) patch = { status: "failed", failure: "missing" };
+        // A present folder with unreadable settings can still run from the record.
+        else if (isOffered(row.agent)) patch = { unverified: true };
       }
       if (Object.keys(patch).length > 0 || row.pending > 0) {
         events.push({
