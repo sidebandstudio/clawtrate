@@ -206,6 +206,8 @@ Only tests connect a Mac session to the menu bar so far. With no visible window,
 
 In the staged desktop connection, only one engine can use the Mac at a time. The app accepts a single verified invitation while idle. It discards competing invitations and those left over from before Stop, lock or sleep. A late Stop from a previous connection cannot end a new session.
 
+A background launch exits if no verified connection arrives. Opening the desktop during the wait or the session keeps the same process alive. After sleep and lock, a running desktop waits for both wake and unlock before accepting a new invitation.
+
 ### In the desktop app
 
 The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.
