@@ -1649,9 +1649,11 @@ describe("the iOS app", () => {
           waitFor({ id: "routine-name" }, 30_000),
           see("Edit routine"),
           see({ id: "routine-name", text: lit(initialName) }),
-          // Weekdays keeps the time the system picker shows, 8:00 in the morning.
           ...pickWhen("Weekdays"),
-          waitFor({ id: "routine-time" }),
+          scrollTo({ id: "routine-time-scale" }, "DOWN"),
+          // A tap at the centre selects noon at any screen width.
+          tap({ id: "routine-time-scale" }),
+          waitFor({ id: "routine-time", text: "12:00" }),
           scrollTo({ id: "routine-name" }, "UP"),
           typeInto("routine-name", editedName),
           ...dismissKeyboard,
@@ -1675,7 +1677,7 @@ describe("the iOS app", () => {
         );
         expect(edited).toMatchObject({
           name: editedName,
-          schedule: { kind: "cron", expression: "0 8 * * 1-5" },
+          schedule: { kind: "cron", expression: "0 12 * * 1-5" },
         });
 
         // Delete the routine with confirmation.
