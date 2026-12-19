@@ -1678,6 +1678,263 @@ test.describe("light and weather", () => {
     (JSON.parse((await saved(page))!) as Record<string, unknown>[])[0]!;
   const glints = { effect: "none", aura: "glints" } as const;
 
+  // Duplicate of a gallery theme: a copy that looks as the original does in the chat, its own
+  // painting, its interface look and its light or weather on the same sides.
+  const LOOK_MARKS = {
+    "data-look-font": "rounded",
+    "data-look-density": "regular",
+    "data-look-shape": "round",
+    "data-look-composer": "floating",
+    "data-look-rail": "stripe",
+    "data-look-finish": "glass",
+    "data-look-depth": "balanced",
+  };
+  const looked = async (page: Page) => {
+    for (const [mark, value] of Object.entries(LOOK_MARKS))
+      await expect(html(page)).toHaveAttribute(mark, value);
+  };
+  /** The chat's picture, as a digest of every pixel. */
+  const pictureOf = (page: Page) =>
+    chat(page)
+      .locator(".chat-landscape > canvas")
+      .evaluate(async (canvas: HTMLCanvasElement) => {
+        const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+        const digest = await crypto.subtle.digest("SHA-256", data);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      });
+  /** Gallery theme `name` in use in `mode`, its picture drawn; the clock paused before it loads. */
+  const galleryPaused = async (page: Page, name: string, mode: Theme = "dark") => {
+    await windowPaused(page, mode);
+    await useTheme(page, name);
+    await framesUntilDrawn(page);
+  };
+  const extendedSwitch = (page: Page) =>
+    settingsPage(page).getByRole("switch", { name: "Extended theme" });
+  /** Settings › Appearance open, with Extended on or off. */
+  const themes = async (page: Page) => {
+    await page.keyboard.press("ControlOrMeta+,");
+    await settingsPage(page).getByRole("button", { name: "Appearance", exact: true }).click();
+    await expect(extendedSwitch(page)).toBeVisible();
+  };
+  /** Duplicate on `name`'s card, the copy in use and the chat shown again; its record. */
+  const duplicate = async (page: Page, name: string, drawn = true) => {
+    await themes(page);
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
+    await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Duplicate" })).toHaveCount(0);
+    const record = await newest(page);
+    await expect(
+      settings.getByRole("status").filter({ hasText: `Created ${record.name as string}` }),
+    ).toBeVisible();
+    await escapeSettings(page);
+    await expect(html(page)).toHaveAttribute("data-palette", record.id as string);
+    if (drawn) await framesUntilDrawn(page);
+    return record;
+  };
+
+  for (const rate of [6, 30]) {
+    test(`#3533: Duplicate of Ocean draws its own painting with its look, snows in dark and is still in light, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await galleryPaused(page, "Ocean");
+      const original = await pictureOf(page);
+      const record = await duplicate(page, "Ocean");
+      expect(record).toMatchObject({
+        name: "Ocean copy",
+        scene: "alpine",
+        look: { font: "rounded", composer: "floating", finish: "glass" },
+        alive: { dark: { effect: "snow", aura: "none" } },
+      });
+      expect(record).not.toHaveProperty("layout");
+      expect(await pictureOf(page)).toBe(original);
+      await looked(page);
+      await wholeAndSnowing(page);
+      await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
+      await useMode(page, "Light");
+      await expect(html(page)).toHaveAttribute("data-palette", record.id as string);
+      await looked(page);
+      await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+      await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+    });
+
+    for (const name of ["Lagoon", "Clawtrate"])
+      test(`#3533: Duplicate of ${name} glints in dark and in light over its own painting, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await galleryPaused(page, name);
+        const original = await pictureOf(page);
+        const record = await duplicate(page, name);
+        expect(record.alive).toEqual({ dark: glints, light: glints });
+        expect(await pictureOf(page)).toBe(original);
+        await looked(page);
+        await ownMarked(page, "none", "glints");
+        await slowed(page, rate, () => ownMoving(page));
+        await useMode(page, "Light");
+        await looked(page);
+        await ownMarked(page, "none", "glints");
+        await slowed(page, rate, () => ownMoving(page));
+      });
+
+    for (const [name, mark] of [
+      ["Downtown", "rain"],
+      ["Sundown", null],
+      ["Graphite", null],
+    ] as const)
+      test(`#3533: Duplicate of ${name} draws the original's own painting${mark ? ` with its ${mark}` : ", still"}, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await galleryPaused(page, name);
+        const original = await pictureOf(page);
+        const record = await duplicate(page, name);
+        expect(await pictureOf(page)).toBe(original);
+        await looked(page);
+        if (mark) {
+          expect(record.alive).toEqual({ dark: { effect: mark, aura: "none" } });
+          await ownMarked(page, mark, "none");
+          await slowed(page, rate, () => ownMoving(page));
+        } else {
+          expect(record).not.toHaveProperty("alive");
+          await slowed(page, rate, () =>
+            wholeAndStill(page, chat(page).locator(".chat-landscape")),
+          );
+        }
+      });
+
+    test(`#3533: a Duplicate of Ocean's snow holds under Settings and with no room, and moves again, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await galleryPaused(page, "Ocean");
+      await duplicate(page, "Ocean");
+      const frame = chat(page).locator(".scene-frame");
+      await slowed(page, rate, () => snowMoving(frame));
+      await appearance(page);
+      await expect(page.locator(".main-pane")).toHaveAttribute("data-settings", "true");
+      await slowed(page, rate, () => snowHeld(frame));
+      await escapeSettings(page);
+      await slowed(page, rate, () => snowMoving(frame));
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await slowed(page, rate, () => snowHeld(frame));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await slowed(page, rate, () => snowMoving(frame));
+    });
+
+    test(`#3533: two Duplicates and a Duplicate of a Duplicate each snow over Ocean's own painting, in a second window and after a reload, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await galleryPaused(page, "Ocean");
+      const original = await pictureOf(page);
+      const first = await duplicate(page, "Ocean");
+      const second = await duplicate(page, "Ocean");
+      const third = await duplicate(page, "Ocean copy");
+      expect([first.name, second.name, third.name]).toEqual([
+        "Ocean copy",
+        "Ocean copy 2",
+        "Ocean copy copy",
+      ]);
+      expect(new Set([first.id, second.id, third.id]).size).toBe(3);
+      expect(await pictureOf(page)).toBe(original);
+      await wholeAndSnowing(page);
+      await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
+      // A second window on the same storage opens on the newest copy, moving.
+      const other = await page.context().newPage();
+      await windowPaused(other);
+      await expect(html(other)).toHaveAttribute("data-palette", third.id as string);
+      await looked(other);
+      await wholeAndSnowing(other);
+      expect(await pictureOf(other)).toBe(original);
+      await slowed(other, rate, () => snowMoving(chat(other).locator(".scene-frame")));
+      await other.close();
+      await page.reload();
+      await page.locator(".app").waitFor();
+      await framesUntilDrawn(page);
+      await expect(html(page)).toHaveAttribute("data-palette", third.id as string);
+      await looked(page);
+      await wholeAndSnowing(page);
+      await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
+    });
+
+    test(`#3533: with Extended off, a Duplicate of Ocean shows its colors only, and snows once Extended is on, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
+      await page.clock.install({ time: NOW });
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      await page.goto(`/?${scene}&theme=dark`);
+      await page.locator(".app").waitFor();
+      await themes(page);
+      await settingsPage(page).getByRole("button", { name: "Use Ocean", exact: true }).click();
+      await escapeSettings(page);
+      await expect(html(page)).toHaveAttribute("data-palette", "ocean");
+      const record = await duplicate(page, "Ocean", false);
+      expect(record).toMatchObject({
+        scene: "alpine",
+        alive: { dark: { effect: "snow", aura: "none" } },
+      });
+      await expect(chat(page).locator(".chat-landscape")).toHaveCount(0);
+      for (const mark of [...Object.keys(LOOK_MARKS), "data-scene-alive", "data-scene-effect"])
+        await expect(html(page)).not.toHaveAttribute(mark, /.*/);
+      await themes(page);
+      await extendedSwitch(page).click();
+      await expect(extendedSwitch(page)).toBeChecked();
+      await escapeSettings(page);
+      await framesUntilDrawn(page);
+      await looked(page);
+      await wholeAndSnowing(page);
+      await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
+    });
+
+    test(`#3533: a copy Duplicate made before stays plain, with no picture or look, after a reload and in a second window, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await galleryPaused(page, "Ocean");
+      const { id } = await duplicate(page, "Ocean");
+      // As Duplicate kept a copy of Ocean before: its name and colours only, in the list and in
+      // its settings backup.
+      const written = await page.evaluate((id) => {
+        const strip = (key: string) => {
+          const list = JSON.parse(localStorage.getItem(key) ?? "[]") as Record<string, unknown>[];
+          const kept = list.map((each) => {
+            if (each.id !== id) return each;
+            const { scene: _scene, look: _look, alive: _alive, ...rest } = each;
+            return rest;
+          });
+          localStorage.setItem(key, JSON.stringify(kept));
+        };
+        strip("clawtrate.saved-themes");
+        strip("clawtrate.theme-settings");
+        return localStorage.getItem("clawtrate.saved-themes");
+      }, id as string);
+      expect(Object.keys(JSON.parse(written!)[0]).sort()).toEqual(["dark", "id", "light", "name"]);
+      const plain = async (window: Page) => {
+        await expect(html(window)).toHaveAttribute("data-palette", id as string);
+        await expect(chat(window).locator(".chat-landscape")).toHaveCount(0);
+        for (const mark of [...Object.keys(LOOK_MARKS), "data-scene-alive", "data-scene-effect"])
+          await expect(html(window)).not.toHaveAttribute(mark, /.*/);
+      };
+      await page.reload();
+      await page.locator(".app").waitFor();
+      await page.clock.runFor(100);
+      await plain(page);
+      const other = await page.context().newPage();
+      await other.clock.install({ time: NOW });
+      await other.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      await other.goto(`/?${scene}&theme=light`);
+      await other.locator(".app").waitFor();
+      await other.clock.runFor(100);
+      await slowed(other, rate, () => plain(other));
+      await other.close();
+      expect(await saved(page)).toBe(written);
+    });
+  }
+
   for (const rate of [6, 30]) {
     for (const from of ["Save copy", "Save"] as const)
       test(`#3522: None alone on Lagoon's dark, by ${from}, stops dark at once over the whole picture with no layout, and light keeps its glints after a switch, a reload and in a second window, at ${rate}x`, async ({
