@@ -764,6 +764,52 @@
   background: var(--button-fill-hover);
 }
 
+/* A file carried over the chooser: it takes the drop. */
+.ap-file[data-over] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+/* What the dialog says about the files' sides, a line each. */
+.ap-lines {
+  display: grid;
+  gap: 4px;
+}
+
+.ap-lines p {
+  margin: 0;
+}
+
+/* Two files waiting for their sides: each named, with its side beside it. */
+.ap-files {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ap-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-inset);
+}
+
+.ap-files li > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.ap-files li > span > * {
+  overflow-wrap: anywhere;
+}
+
 .ap-file:focus-within {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;

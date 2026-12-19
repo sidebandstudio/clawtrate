@@ -1045,6 +1045,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       "read_task",
       "schedule_check_in",
       "make_bot",
+      "publish_brief",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);

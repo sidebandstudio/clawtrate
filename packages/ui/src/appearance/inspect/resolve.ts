@@ -10,6 +10,8 @@
 //   nearest ancestor that declares one) until it reaches one of the theme's colors as the root
 //   sets it, or a literal: a fixed color. A theme color redeclared lower down (the computer view's
 //   own dark colors) is followed like any other alias.
+// - A theme color nothing declares, as a code color is while a theme borrows another for it, is
+//   still its own row: a `var()` of it names it first, then the colors its fallback draws with.
 // - A value invalid where it is used (a `var()` with nothing to take and no fallback, or a cycle)
 //   is `unset`, as CSS makes it: an inherited property takes its parent's color.
 // - The colors a value draws with are every theme color or fixed color it names with a share above
@@ -200,8 +202,8 @@ const CURRENT_BY_DEFAULT: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A resolver over `record` and `elements`. It keeps each winner it finds, so make a new one when
- * the page changes.
+ * A resolver over `record` and `elements`. A new scan can keep the ranked stylesheet rules,
+ * but must forget which declarations won on the previous page.
  */
 export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
   const won = new Map<E, Map<string, Won | null>>();
@@ -346,7 +348,7 @@ export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
         if (name === "var") {
           const [ref] = varsIn(`var(${inner})`);
           if (!ref) continue;
-          const taken = follow(at, use, property, ref.name, via, seen, pseudo);
+          const taken = follow(at, use, property, ref.name, ref.fallback, via, seen, pseudo);
           if (taken !== INVALID) found.push(...taken);
           else if (ref.fallback !== null) {
             const fallback = read(at, use, property, ref.fallback, via, seen, pseudo);
@@ -408,12 +410,16 @@ export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
     return found;
   }
 
-  /** The custom property `name` as it is at `at`, followed to the colors it draws with. */
+  /**
+   * The custom property `name` as it is at `at`, followed to the colors it draws with. `fallback`
+   * is what its `var()` falls back to.
+   */
   function follow(
     at: E,
     use: E,
     property: string,
     name: string,
+    fallback: string | null,
     via: readonly string[],
     seen: ReadonlySet<string>,
     pseudo: string,
@@ -430,8 +436,11 @@ export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
       if (word === "initial" || declared.value === "") return INVALID;
       return read(from, use, property, declared.value, [...via, name], next, pseudo);
     }
-    if (THEME.has(name)) return [{ kind: "token", token: name, via }];
-    return INVALID;
+    if (!THEME.has(name)) return INVALID;
+    const own: Paint = { kind: "token", token: name, via };
+    if (fallback === null) return [own];
+    const borrowed = read(at, use, property, fallback, via, seen, pseudo);
+    return borrowed === INVALID ? INVALID : [own, ...borrowed];
   }
 
   /** The fill a part shows: its own background, or the nearest painted ancestor's, and whose. */
@@ -443,7 +452,7 @@ export function resolver<E>(record: StyleRecord, elements: Elements<E>) {
     return null;
   }
 
-  return { winner, paintOf, paintsOf, fillBehind };
+  return { winner, paintOf, paintsOf, fillBehind, clearWinners: () => won.clear() };
 }
 
 /**

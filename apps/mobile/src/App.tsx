@@ -977,11 +977,12 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     render: (focused: boolean) => ReactNode,
     navigation: ScreenNavigation,
     bar = false,
+    routeTitled = false,
   ) => (
     // A screen keeps its rail layout out of focus, so the one beneath a push or a swipe back doesn't reflow.
     <VerticalBarScope active={!settingsInline} owns={navigation.isFocused() && !listBarActive}>
       <StackBack navigation={navigation}>
-        <NavBarHost navigation={navigation} shown={bar && !split}>
+        <NavBarHost navigation={navigation} shown={bar && !split} routeTitled={routeTitled}>
           <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
             {render(navigation.isFocused())}
           </View>
@@ -989,6 +990,8 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       </StackBack>
     </VerticalBarScope>
   );
+  // Settings over the folded Duo covers Home's stack: the vertical bar is Settings' alone.
+  const homeBar = !split && !settingsInline;
   // Folded and on iPhone, pushed pages show the system's navigation bar; the open Duo's panes don't.
   const barOptions = (props: Parameters<typeof paneOptions>[0]): NativeStackNavigationOptions => ({
     ...paneOptions(props),
@@ -1253,15 +1256,19 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           }}
         >
           <Stack.Navigator screenOptions={NO_HEADER} initialRouteName={split ? "none" : "home"}>
-            <Stack.Screen name="home" options={{ title: "Home" }}>
-              {({ navigation }) => screen((focused) => showHome(false, focused), navigation)}
+            <Stack.Screen name="home" options={{ title: "Home", headerShown: homeBar }}>
+              {({ navigation }) => screen((focused) => showHome(false, focused), navigation, true)}
             </Stack.Screen>
             <Stack.Screen name="none">
               {({ navigation }) => screen(() => <NoChat />, navigation)}
             </Stack.Screen>
-            <Stack.Screen name="all" options={{ title: "All tasks" }}>
+            <Stack.Screen name="all" options={{ title: "All tasks", headerShown: homeBar }}>
               {({ navigation }) =>
-                screen((focused) => (split ? <NoChat /> : showHome(true, focused)), navigation)
+                screen(
+                  (focused) => (split ? <NoChat /> : showHome(true, focused)),
+                  navigation,
+                  true,
+                )
               }
             </Stack.Screen>
             <Stack.Screen name="search" options={{ title: SEARCH_SCREEN_WORDS.search }}>
@@ -1350,7 +1357,12 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
             </Stack.Screen>
             <Stack.Screen
               name="new"
-              options={(props) => ({ ...paneOptions(props), ...taskTitle(props) })}
+              options={(props) => ({
+                ...paneOptions(props),
+                ...taskTitle(props),
+                // Once its task exists the page is that task's chat, under the chat's own header.
+                headerShown: !split && !routeTask(state, props.route.params),
+              })}
             >
               {({ navigation, route }) => {
                 const params = route.params;
@@ -1409,6 +1421,8 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                       </ThreadLinksContext.Provider>
                     )),
                   navigation,
+                  !task,
+                  true,
                 );
               }}
             </Stack.Screen>
@@ -1689,10 +1703,16 @@ function StackBack({
 function NavBarHost({
   navigation,
   shown,
+  routeTitled,
   children,
 }: {
   navigation: Pick<ScreenNavigation, "setOptions">;
   shown: boolean;
+  /**
+   * The route's options keep the title, not the page: a title set from the page would outlast it,
+   * as New task's would under the chat that takes its place.
+   */
+  routeTitled: boolean;
   children: ReactNode;
 }) {
   const [inner, setInner] = useState<{ back: () => void } | null>(null);
@@ -1701,11 +1721,14 @@ function NavBarHost({
     () =>
       shown
         ? {
-            setOptions: (options: NativeStackNavigationOptions) => navigation.setOptions(options),
+            setOptions: ({ title, ...options }: NativeStackNavigationOptions) =>
+              navigation.setOptions(
+                routeTitled || title === undefined ? options : { title, ...options },
+              ),
             holdBack: (back: (() => void) | null) => setInner(back && { back }),
           }
         : null,
-    [navigation, shown],
+    [navigation, shown, routeTitled],
   );
   return <NavBarScreen.Provider value={bar}>{children}</NavBarScreen.Provider>;
 }

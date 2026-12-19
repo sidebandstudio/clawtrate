@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { SHARED_COLOR_TOKENS } from "../../../apps/mobile/src/theme/tokens.ts";
 import { contrastOf, mix } from "../src/appearance/colour.ts";
 import { themeTokens } from "../src/appearance/paint.ts";
+import { CODE_BORROWS } from "../src/appearance/paint-tokens.ts";
 import { wallpaperColours } from "../src/appearance/scene.ts";
 import { DEFAULT_BACKGROUND } from "../src/appearance/store.ts";
 import { DEFAULT_THEME_ID, THEMES } from "../src/appearance/themes.ts";
@@ -51,7 +52,15 @@ describe("a theme's colours", () => {
   });
 
   it.each(cases)("$name: a value for every colour the app uses", ({ tokens }) => {
-    expect(Object.keys(tokens).sort()).toEqual(Object.keys(DARK).sort());
+    // The stylesheet leaves code's own colors out: where a theme sets none, code takes the color
+    // it borrows at the place it is drawn.
+    const code = Object.keys(CODE_BORROWS);
+    expect(
+      Object.keys(tokens)
+        .filter((name) => !code.includes(name))
+        .sort(),
+    ).toEqual(Object.keys(DARK).sort());
+    for (const name of code) expect(DARK).not.toHaveProperty(name);
     for (const [name, value] of Object.entries(tokens)) {
       if (name.startsWith("--shadow")) expect(value).toMatch(/^[\w #.,-]+$/);
       else expect(`${name}: ${value}`).toMatch(/: (#[0-9a-f]{6}([0-9a-f]{2})?|transparent)$/);

@@ -27,10 +27,13 @@ import { RailNoticeLine } from "../RailActions.tsx";
 import { RAIL_NOTICE_MS } from "../task-menu.ts";
 import type { Mode } from "./colour.ts";
 import { sameColors } from "./editor-colors.ts";
+import { Inspect, OFF, type Inspection, type InspectKeys } from "./inspect/Inspect.tsx";
+import type { PaintToken } from "./paint-tokens.ts";
 import { ThemeColors } from "./ThemeColors.tsx";
 import { previewStyle } from "./preview.ts";
-import { appearanceStore, copyStem, NAME_LINE, SESSION_LINE } from "./store.ts";
-import { cleanName, NAME_LIMIT } from "./theme-file.ts";
+import { appearanceStore, copyStem, NAME_LINE, SESSION_LINE, useAppearance } from "./store.ts";
+import { cleanName, NAME_LIMIT, THEME_FILE_LINES } from "./theme-file.ts";
+import { ReplyCodeBlock } from "../work/CodeBlock.tsx";
 import {
   clampPlace,
   keepPlace,
@@ -52,11 +55,33 @@ export const READABLE_LINE = "Clawtrate adjusts contrast to keep text readable."
 
 /** The panel's title for what it edits. */
 export const panelTitle = (view: PanelView) =>
-  view.kind === "add" ? "Add theme" : view.theme.saved ? "Edit theme" : "Customize a copy";
+  view.kind === "add"
+    ? "Add theme"
+    : view.kind === "import"
+      ? "Import theme"
+      : view.theme.saved
+        ? "Edit theme"
+        : "Customize a copy";
+
+/** Code as replies and files show it, to judge an imported theme's code colors by. */
+export const CODE_SAMPLE = [
+  "// Even legs, 100 m of climb each",
+  "export function legs(parts = 3) {",
+  '  return split("effort", parts, true);',
+  "}",
+].join("\n");
 
 /** The draft an edit starts from: a copy's name, the appearance showing, the theme's colors. */
 export function startingDraft(view: PanelView): PanelDraft {
   const store = appearanceStore();
+  // An import starts from what its files gave, and is a change from the first moment.
+  if (view.kind === "import")
+    return {
+      name: view.draft.name,
+      side: view.draft.side,
+      palettes: view.draft.palettes,
+      changed: true,
+    };
   const from = view.kind === "edit" ? view.theme : store.shownTheme();
   const name =
     view.kind === "add"
@@ -85,21 +110,42 @@ function useRoom(): Room {
   return room;
 }
 
-export function ThemePanel({ onSaved }: { onSaved?: (text: string) => boolean }) {
+export function ThemePanel({
+  onSaved,
+}: {
+  onSaved?: (text: string, undo?: () => void, live?: () => boolean) => boolean;
+}) {
   const { open } = useThemePanel();
+  // Install before the shell's capture shortcuts. The editor only owns keys during Inspect.
+  const keysRef: InspectKeys = useRef(null);
+  useLayoutEffect(() => {
+    const route = (event: KeyboardEvent) => keysRef.current?.(event);
+    window.addEventListener("keydown", route, true);
+    return () => window.removeEventListener("keydown", route, true);
+  }, []);
   if (!open) return null;
-  return <Editor key={open.serial} view={open.view} draft={open.draft} onSaved={onSaved} />;
+  return (
+    <Editor
+      keysRef={keysRef}
+      key={open.serial}
+      view={open.view}
+      draft={open.draft}
+      onSaved={onSaved}
+    />
+  );
 }
 
 function Editor({
+  keysRef,
   view,
   draft: start,
   onSaved,
 }: {
+  keysRef: InspectKeys;
   view: PanelView;
   draft: PanelDraft | undefined;
-  /** Says "Saved …" where Appearance is open; false when it isn't, so the rail says it. */
-  onSaved: ((text: string) => boolean) | undefined;
+  /** Says "Saved …" where Appearance is open, with Undo while `live`; false when it isn't open. */
+  onSaved: ((text: string, undo?: () => void, live?: () => boolean) => boolean) | undefined;
 }) {
   const store = appearanceStore();
   const id = useId();
@@ -114,7 +160,18 @@ function Editor({
   const [underlying, setUnderlying] = useState(first.underlying ?? initial.palettes);
   const [advanced, setAdvanced] = useState(first.advanced ?? false);
   const [filter, setFilter] = useState(first.filter ?? "");
+  const [inspection, inspect] = useState<Inspection>(OFF);
+  const pick = (row: PaintToken) => {
+    if (row.token !== "--bg" && row.token !== "--accent") setAdvanced(true);
+    setFilter("");
+    inspect({ on: inspection.on, row });
+  };
+  useLayoutEffect(() => {
+    if (minimized) inspect(OFF);
+  }, [minimized]);
+  const importing = view.kind === "import" ? view.draft : null;
   const changed =
+    !!importing ||
     name !== initial.name ||
     (["light", "dark"] as const).some(
       (mode) => !sameColors(initial.palettes[mode], palettes[mode]),
@@ -188,6 +245,15 @@ function Editor({
     );
     if ("refused" in kept) return setError(kept.refused);
     themePanel.close();
+    if (importing) {
+      // Undo takes the installed theme away and puts back what was in use, until anything follows.
+      const { live, undo } = store.installUndo(kept);
+      const back = () => void undo();
+      const said = kept.kept ? THEME_FILE_LINES.imported(kept.theme.name, false) : SESSION_LINE;
+      if (!onSaved?.(said, back, live)) themePanel.tell(said, back, live);
+      haptic("confirm");
+      return;
+    }
     const text = !kept.kept
       ? SESSION_LINE
       : conflict && editing
@@ -279,6 +345,19 @@ function Editor({
 
   return (
     <>
+      {!minimized && (
+        <Inspect
+          keysRef={keysRef}
+          state={inspection}
+          set={inspect}
+          pick={pick}
+          panel={panel}
+          sheet={sheet}
+          advanced={advanced}
+          mode={side}
+          palette={palettes[side]}
+        />
+      )}
       <section
         ref={panel}
         className="theme-panel"
@@ -304,8 +383,19 @@ function Editor({
               }
         }
         onKeyDown={(event) => {
+          if (inspection.on || inspection.row) event.stopPropagation();
           // An Escape meant for the app never throws an edit away, and never leaves the panel.
-          if (event.key === "Escape") event.preventDefault();
+          if (event.key === "Escape") {
+            // Inspect can leave focus on a different row from the open picker.
+            if (!event.defaultPrevented) {
+              const open = event.currentTarget.querySelector<HTMLButtonElement>(
+                '.tc-value button[aria-expanded="true"]',
+              );
+              open?.click();
+              open?.focus();
+            }
+            event.preventDefault();
+          }
         }}
       >
         <form
@@ -330,8 +420,29 @@ function Editor({
                 {shownName} · {SIDE_NAMES[side]}
               </p>
             </div>
-            {/* The header's tools. Inspect, when it comes, goes first among them. */}
             <div className="tp-tools">
+              <button
+                type="button"
+                className="button tp-inspect"
+                data-size="sm"
+                data-variant={inspection.on ? "primary" : "quiet"}
+                aria-pressed={inspection.on}
+                onClick={() => inspect({ on: !inspection.on, row: null })}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                >
+                  <circle cx="8" cy="8" r="6.5" />
+                  <circle cx="8" cy="8" r="2.5" />
+                </svg>
+                Inspect
+              </button>
               <button
                 type="button"
                 className="icon-button"
@@ -386,13 +497,26 @@ function Editor({
                 </button>
               ))}
             </div>
+            {importing?.made[side] && (
+              <p className="ap-dim tp-made">Made from the {importing.made[side]} version.</p>
+            )}
+            {importing && (
+              <div className="md tp-sample">
+                <ReplyCodeBlock text={CODE_SAMPLE} language="ts" />
+              </div>
+            )}
             <ThemeColors
               mode={side}
               palette={palettes[side]}
               underlying={underlying[side]}
               firstColor={firstColor}
               advanced={advanced}
-              setAdvanced={setAdvanced}
+              selected={inspection.row}
+              pick={pick}
+              setAdvanced={(next) => {
+                inspect({ ...inspection, row: null });
+                setAdvanced(next);
+              }}
               filter={filter}
               setFilter={setFilter}
               onChange={(palette, base) => {
@@ -434,7 +558,7 @@ function Editor({
                 data-variant="primary"
                 data-size="sm"
               >
-                Save theme
+                {importing ? "Import and apply" : "Save theme"}
               </button>
             </div>
             <InfoCard id={`${id}-readable`}>{READABLE_LINE}</InfoCard>
@@ -534,6 +658,8 @@ function useRestingPlace(active: boolean, pill: RefObject<HTMLButtonElement | nu
 /** The panel's notice in the rail: an edit discarded, with Undo; or a save said there. */
 export function ThemePanelNotice() {
   const { notice } = useThemePanel();
+  // Read again as the appearance changes: an Undo that something has followed is no longer offered.
+  useAppearance();
   const [held, setHeld] = useState(false);
   // It waits while its window isn't in front, and starts its whole time again on return.
   const front = useWindowInFront();
@@ -551,7 +677,9 @@ export function ThemePanelNotice() {
       notice={{
         text: notice.text,
         tone: "info",
-        ...(notice.undo ? { action: { label: "Undo", undo: true, onSelect: notice.undo } } : {}),
+        ...(notice.undo && (notice.live?.() ?? true)
+          ? { action: { label: "Undo", undo: true, onSelect: notice.undo } }
+          : {}),
       }}
       dismiss={() => themePanel.dismiss(notice.at)}
       onHold={setHeld}

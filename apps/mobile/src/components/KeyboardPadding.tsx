@@ -9,6 +9,7 @@
 import type { ViewProps } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
-export function KeyboardPadding(props: ViewProps) {
+/** `automaticOffset` measures the view in the window, for a page under the system's navigation bar. */
+export function KeyboardPadding(props: ViewProps & { automaticOffset?: boolean }) {
   return <KeyboardAvoidingView behavior="padding" {...props} />;
 }

@@ -319,9 +319,10 @@
 .ap-sample[data-stage] .scene-motion {
   --sample-side: 0.19;
   --scene-clear: max(0px, var(--sample-side) * (100cqw + 30px) - 17px);
+  --scene-feather: 12px;
   mask-image: linear-gradient(
     var(--flow),
-    #000 calc(var(--scene-clear) - 12px),
+    #000 calc(var(--scene-clear) - var(--scene-feather)),
     transparent var(--scene-clear)
   );
 }

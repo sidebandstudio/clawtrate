@@ -117,7 +117,7 @@ const sorted = (roles: Iterable<string>) => [...roles].sort().join(" ");
 describe("#3428: the table of a theme's colors", () => {
   it("#3428: names exactly the colors themeTokens gives, each once, in its order of groups", () => {
     const table = PAINT_TOKENS.map((each) => each.token);
-    expect(new Set(table).size).toBe(46);
+    expect(new Set(table).size).toBe(51);
     expect([...table].sort()).toEqual([...PAINTED].sort());
     for (const side of SIDES)
       expect(Object.keys(themeTokens(THEMES[0]![side.mode], side.mode, side.bubbles))).toEqual(

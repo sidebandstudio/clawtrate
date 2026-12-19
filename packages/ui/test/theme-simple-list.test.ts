@@ -26,6 +26,8 @@ function simple(palette: ThemePalette, side: PaintSide, underlying = palette) {
       firstColor: { current: null },
       advanced: false,
       setAdvanced: vi.fn(),
+      selected: null,
+      pick: vi.fn(),
       filter: "",
       setFilter: vi.fn(),
       onChange: vi.fn(),

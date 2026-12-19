@@ -99,7 +99,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The app's own colours for one appearance: what a file that leaves a colour out starts from. */
-const defaults = (mode: Mode) => THEMES.find((theme) => theme.id === DEFAULT_THEME_ID)![mode];
+export const defaults = (mode: Mode) =>
+  THEMES.find((theme) => theme.id === DEFAULT_THEME_ID)![mode];
+
+/** One appearance's palette from the roles a file gives: what it leaves out is worked out from
+ * what it gives, as the editor does. */
+export function paletteGiven(mode: Mode, found: Partial<Palette>): Palette {
+  const base = defaults(mode);
+  const { raised, muted, warning, error, ...seeds } = found;
+  return {
+    ...paletteFrom(mode, {
+      ...seeds,
+      canvas: found.canvas ?? base.canvas,
+      accent: found.accent ?? base.accent,
+    }),
+    ...(raised ? { raised } : {}),
+    ...(muted ? { muted } : {}),
+    ...(warning ? { warning } : {}),
+    ...(error ? { error } : {}),
+  };
+}
 
 type Read = { ok: true; palette: ThemePalette; extras: boolean } | { ok: false; line: string };
 
@@ -120,21 +139,7 @@ function readColours(entries: unknown, mode: Mode): Read {
   if (tokens === null) return { ok: false, line: THEME_FILE_LINES.notTheme };
   known.add("tokens");
   const extras = Object.keys(entries).some((key) => !known.has(key));
-  // What the file leaves out is worked out from what it gives, as the editor does.
-  const base = defaults(mode);
-  const { raised, muted, warning, error, ...seeds } = found;
-  const palette = {
-    ...paletteFrom(mode, {
-      ...seeds,
-      canvas: found.canvas ?? base.canvas,
-      accent: found.accent ?? base.accent,
-    }),
-    ...(tokens ? { tokens } : {}),
-    ...(raised ? { raised } : {}),
-    ...(muted ? { muted } : {}),
-    ...(warning ? { warning } : {}),
-    ...(error ? { error } : {}),
-  };
+  const palette = { ...paletteGiven(mode, found), ...(tokens ? { tokens } : {}) };
   return { ok: true, palette, extras };
 }
 

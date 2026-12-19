@@ -17,7 +17,7 @@ import { memoryStorage } from "./fixtures/waits.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
-import { NavBar } from "../src/components/NavBar.tsx";
+import { NavBar, useNavBar } from "../src/components/NavBar.tsx";
 import {
   VerticalBar,
   VerticalBarHost,
@@ -166,10 +166,12 @@ vi.mock("../src/screens/Home.tsx", () => ({
     onSettings,
   }: ComponentProps<typeof Home>) => {
     const rail = useVerticalBar();
+    const navBar = useNavBar();
     return createElement(
       "Home",
       {
         rail,
+        navBar,
         onPress: () => onOpenBot("spruce"),
         onDuplicate: () => onDuplicate(bot),
         work,
@@ -316,7 +318,11 @@ vi.mock("../src/screens/ConversationList.tsx", () => ({
 vi.mock("../src/screens/NewTask.tsx", () => ({
   NewTask: ({ bot, onBack, onCreated, onSwitch }: ComponentProps<typeof NewTask>) => {
     const links = useContext(ThreadLinksContext);
-    return createElement("NewTask", { botId: bot.id, onBack, onCreated, onSwitch, links });
+    return createElement(
+      "NewTask",
+      { botId: bot.id, onBack, onCreated, onSwitch, links },
+      createElement(NavBar, { title: "New task" }),
+    );
   },
 }));
 vi.mock("../src/screens/Search.tsx", () => ({
@@ -714,6 +720,48 @@ it("F-242: a profile goes Back to the screen it opened from", async () => {
   expect(shown(root, "BotTasks")).toBeDefined();
 });
 
+describe("#3475: Home's top is the system's navigation bar", () => {
+  it("on iPhone, on Home and on All tasks, whose system Back goes to Home", async () => {
+    const { root } = await engineHome();
+    expect(front(root).props.options).toMatchObject({ title: "Home", headerShown: true });
+    expect(shown(root, "Home").props.navBar).toBe(true);
+    await act(async () => shown(root, "Home").props.work.toggle());
+    expect(front(root).props.name).toBe("all");
+    expect(front(root).props.options).toMatchObject({ title: "All tasks", headerShown: true });
+    expect(shown(root, "Home").props).toMatchObject({ navBar: true, work: { allTasks: true } });
+    await act(async () => front(root).props.onDismissed());
+    expect(front(root).props.name).toBe("home");
+    expect(shown(root, "Home").props.work.allTasks).toBe(false);
+  });
+
+  it("hidden on the folded Duo while Settings covers Home, so the vertical bar holds Settings' own", async () => {
+    native.shape = { ...duo, sizeClass: "compact", width: 466 };
+    const { root } = await engineHome();
+    const home = () =>
+      root.find((node) => (node.type as unknown) === "StackScreen" && node.props.name === "home")
+        .props.options;
+    expect(home().headerShown).toBe(true);
+    await press(shown(root, "Home"), "onSettings");
+    expect(home().headerShown).toBe(false);
+    await press(host(root, "Settings")[0]!, "onClose");
+    expect(home().headerShown).toBe(true);
+  });
+
+  it("not on the open Duo, where Home sits beside the chat", async () => {
+    native.shape = duo;
+    const { root } = await engineHome();
+    expect(host(root, "Home").map((home) => home.props.navBar)).toEqual([false]);
+    expect(
+      root.findAll(
+        (node) =>
+          (node.type as unknown) === "StackScreen" &&
+          ["home", "all"].includes(node.props.name) &&
+          node.props.options.headerShown !== false,
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe("#3418: pushed pages show the system's navigation bar", () => {
   it("on iPhone, over a bot's tasks, profile and routines, with the chat and Home beneath titled for Back", async () => {
     const { root } = await shell();
@@ -743,6 +791,22 @@ describe("#3418: pushed pages show the system's navigation bar", () => {
     expect(front(root).props.name).toBe("profile");
     expect(front(root).props.options.headerShown).toBe(false);
     await press(shown(root, "BotProfile"), "onRoutines");
+    expect(front(root).props.options.headerShown).toBe(false);
+  });
+
+  it("#3418: over a new task until its chat takes its place, and the route keeps its title for the page above", async () => {
+    const { root } = await shell();
+    await press(shown(root, "Home"), "onNew");
+    expect(front(root).props.options).toMatchObject({ headerShown: true, title: "New task" });
+    await act(async () => shown(root, "NewTask").props.onCreated(second.key));
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(front(root).props.options).toMatchObject({ headerShown: false, title: "First" });
+  });
+
+  it("#3418: not over a new task on the open Duo, where it keeps its place beside the list", async () => {
+    const { root } = await shell(duo);
+    await press(host(root, "Home")[0]!, "onNew");
+    expect(front(root).props.name).toBe("new");
     expect(front(root).props.options.headerShown).toBe(false);
   });
 

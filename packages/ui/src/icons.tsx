@@ -79,6 +79,14 @@ export const ArrowUpIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Dictate: a microphone on its stand. */
+export const MicIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" />
+    <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25" />
+  </Icon>
+);
+
 export const SearchIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="7.1" cy="7.1" r="4.35" />

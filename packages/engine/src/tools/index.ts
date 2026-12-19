@@ -13,6 +13,17 @@ export { MAX_QUESTION_OPTIONS } from "./ask-question.ts";
 export { MAX_TASKS_PER_TURN } from "./tool.ts";
 export { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 export { READ_TASK_MESSAGE_CHARS, READ_TASK_MESSAGES } from "./read-task.ts";
+export {
+  BRIEF_FIRST_SINCE_MS,
+  BRIEF_LISTED_CHARS,
+  BRIEF_LISTED_OPTIONS,
+  MAX_BRIEF_ITEM_ACTIONS,
+  MAX_BRIEF_ITEM_CHARS,
+  MAX_BRIEF_ITEM_SOURCES,
+  MAX_BRIEF_LISTED,
+  MAX_BRIEF_SECTION_ITEMS,
+  MAX_BRIEF_TITLE_CHARS,
+} from "../briefs/state.ts";
 
 export { MAX_BOT_CHECKINS, MAX_TASK_CHAIN, TASK_HANDED_PAGE, TURN_STOPPED } from "./record.ts";
 export { LINE_JOB_CHARS, MAX_MADE_CHAIN, MAX_UNUSED_MADE } from "../bots/make.ts";
@@ -45,7 +56,9 @@ export const TOOLS_RULES =
   "its earlier messages and long replies too; " +
   "schedule_check_in schedules a message to yourself at set times, " +
   "when the person asks you to come back to something later; each run comes to you marked as " +
-  "your own check-in, not from the person. make_bot makes a new bot, only when the person asks " +
+  "your own check-in, not from the person. publish_brief publishes the person's brief, only in " +
+  "a run of a brief routine, whose message says what it may read. make_bot makes a new bot, " +
+  "only when the person asks " +
   "you for one in your main conversation and has given or agreed its job. Asked for a new bot " +
   "anywhere else, do not call it: tell the person in a sentence or two that you can make one " +
   "only from your main chat, which they open by choosing your name in the sidebar, above your " +

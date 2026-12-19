@@ -23,6 +23,7 @@ import type { DesktopUpdates, UpdateTrack } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
 import type { LinkedThread } from "./thread-link.ts";
 import type { DesktopNotifications } from "./notifications.ts";
+import type { SpeechSource } from "./speech.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachmentInfo,
@@ -158,9 +159,14 @@ import {
   type CheckInRead,
 } from "./check-ins.ts";
 import {
+  BRIEF_READS,
   MAX_DRAFT_KEY_CHARS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   type BotRoutines,
+  type BriefDelivery,
+  type BriefRead,
+  type BriefRoutineEdit,
+  type NewBriefRoutine,
   type CalendarRuns,
   type RoutineRuns,
   type RoutineHistory,
@@ -468,6 +474,24 @@ export type BridgeCommand =
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
    */
   | { type: "unlinkThread"; key: string; messageId: string; taskId: string; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps calls (`ConnectionState.calls`): start a call with the task's bot, its
+   * speech on this device. `voice` is the device's name for the voice its replies are spoken in
+   * (null or none for the device's own); `pace` how fast, 1 being the voice's own. Answered with
+   * the call's id.
+   */
+  | { type: "startCall"; key: string; voice?: string | null; pace?: number }
+  /** Hang up the task's call; `incomplete` when it was cut mid-sentence. */
+  | { type: "endCall"; key: string; callId: string; incomplete?: true }
+  /** Send what the person said on the call as the task's message, said in that call. */
+  | { type: "sendSpoken"; key: string; callId: string; text: string }
+  /**
+   * How much of a bot's reply spoken on the call the person heard before its playback was cut: a
+   * place in its text, in UTF-16 units.
+   */
+  | { type: "heard"; key: string; callId: string; messageId: string; upTo: number }
+  /** Good call or Bad call, or null to take it back. */
+  | { type: "callFeedback"; key: string; callId: string; feedback: "good" | "bad" | null }
   /** Send a held message's words and files again as a new message (Try again on a failed turn). */
   | { type: "sendAgain"; key: string; messageId: string }
   | { type: "retryNotRun" | "dismissNotRun"; key: string; runId: string; stamp?: GatewayStamp }
@@ -633,6 +657,16 @@ export type BridgeCommand =
   // Changing routines (automation.md sections 9 and 10). The engine refuses each below admin.
   // `stamp` is where a draft was opened: a write waits for it to match.
   | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
+   * `checkin.create` with its `purpose`, `reads` and `deliver`. Answered as a routine's write.
+   */
+  | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
+  /**
+   * On an engine that keeps briefs: change a brief routine's name, message, schedule, reads or
+   * delivery, the engine's `checkin.update` with only the fields `edit` gives.
+   */
+  | { type: "updateBriefRoutine"; id: string; edit: BriefRoutineEdit; stamp: GatewayStamp }
   /**
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
@@ -1421,6 +1455,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
   takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
   unlinkThread: void;
+  startCall: { callId: string };
+  endCall: void;
+  sendSpoken: { messageId: string };
+  heard: void;
+  callFeedback: void;
   sendAgain: { messageId: string };
   retryNotRun: void;
   dismissNotRun: void;
@@ -1459,6 +1498,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
+  createBriefRoutine: RoutineWrite;
+  updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: Routine | null;
@@ -1805,6 +1846,11 @@ export type ClawtrateBridge = {
    * the scenes' motion hold while it is. Absent where the host has none to give.
    */
   onLowPower?(listener: (on: boolean) => void): () => void;
+  /**
+   * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
+   * the host has no on-device recognition: the composer then shows no microphone.
+   */
+  speech?: SpeechSource;
 };
 
 /** The Mac's thermal state, as the system reports it. */
@@ -2159,6 +2205,9 @@ function id(value: unknown, what: string): string {
   }
   return value;
 }
+
+/** The longest name of a call's voice a command may give, as the engine takes one. */
+const MAX_CALL_VOICE_CHARS = 100;
 
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
@@ -2659,6 +2708,26 @@ function readValueOf(value: unknown): ReadValue {
   return { value: shown.set ? settingValueOf(shown.value) : null, set: shown.set };
 }
 
+/** A brief's reads as a command gives them: each kind once, at least one, and nothing else. */
+function briefReads(value: unknown): BriefRead[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > BRIEF_READS.length)
+    throw new Error("invalid brief reads");
+  const kinds = value.map((each) => {
+    const read = record(each, "brief read");
+    if (Object.keys(read).length !== 1) throw new Error("invalid brief read");
+    return oneOf(read.kind, BRIEF_READS, "brief read");
+  });
+  if (new Set(kinds).size !== kinds.length) throw new Error("invalid brief reads");
+  return kinds.map((kind) => ({ kind }));
+}
+
+/** Where a brief goes as a command gives it: its bot's chat always, the phone or not. */
+function briefDelivery(value: unknown): BriefDelivery {
+  const { chat, phone, ...rest } = record(value, "brief delivery");
+  if (chat !== true || Object.keys(rest).length > 0) throw new Error("invalid brief delivery");
+  return { chat: true, phone: flag(phone) };
+}
+
 function routineFields(value: Record<string, unknown>): RoutineFields {
   return {
     name: shortText(value.name, 256, "name"),
@@ -2813,6 +2882,41 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "createRoutine",
         input: { ...routineFields(input), botId: botId(input.botId) },
         key: shortText(command.key, MAX_DRAFT_KEY_CHARS, "draft key"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "createBriefRoutine": {
+      const input = record(command.input, "brief routine");
+      const { delivery: _, ...fields } = routineFields({ ...input, delivery: "none" });
+      return {
+        type: "createBriefRoutine",
+        input: {
+          ...fields,
+          botId: botId(input.botId),
+          reads: briefReads(input.reads),
+          deliver: briefDelivery(input.deliver),
+        },
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "updateBriefRoutine": {
+      const edit = record(command.edit, "brief routine edit");
+      const known = ["name", "text", "schedule", "reads", "deliver"];
+      if (Object.keys(edit).some((each) => !known.includes(each)))
+        throw new Error("invalid brief routine edit");
+      const { name, text, schedule, reads, deliver } = edit;
+      return {
+        type: "updateBriefRoutine",
+        id: id(command.id, "routine id"),
+        edit: {
+          ...(name === undefined ? {} : { name: shortText(name, 256, "name") }),
+          ...(text === undefined
+            ? {}
+            : { text: shortText(text, MAX_ENGINE_ROUTINE_TEXT_BYTES, "instruction") }),
+          ...(schedule === undefined ? {} : { schedule: routineSchedule(schedule) }),
+          ...(reads === undefined ? {} : { reads: briefReads(reads) }),
+          ...(deliver === undefined ? {} : { deliver: briefDelivery(deliver) }),
+        },
         stamp: gatewayStampOf(command.stamp),
       };
     }
@@ -3759,6 +3863,53 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message id"),
         taskId: sessionKey(command.taskId),
         stamp: gatewayStampOf(command.stamp),
+      };
+    // The engine checks a call's voice, pace and place in a reply, and says why in its own words.
+    case "startCall": {
+      const { voice, pace } = command;
+      if (voice !== undefined && voice !== null) shortText(voice, MAX_CALL_VOICE_CHARS, "voice");
+      if (pace !== undefined && (typeof pace !== "number" || !Number.isFinite(pace)))
+        throw new Error("invalid pace");
+      return {
+        type: "startCall",
+        key: sessionKey(command.key),
+        ...(voice === undefined ? {} : { voice: voice as string | null }),
+        ...(pace === undefined ? {} : { pace: pace as number }),
+      };
+    }
+    case "endCall":
+      if (command.incomplete !== undefined && command.incomplete !== true)
+        throw new Error("invalid call end");
+      return {
+        type: "endCall",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        ...(command.incomplete === true ? { incomplete: true as const } : {}),
+      };
+    case "sendSpoken":
+      return {
+        type: "sendSpoken",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        text: messageText(command.text),
+      };
+    case "heard":
+      return {
+        type: "heard",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        messageId: id(command.messageId, "message id"),
+        upTo: count(command.upTo, Number.MAX_SAFE_INTEGER, "place heard"),
+      };
+    case "callFeedback":
+      return {
+        type: "callFeedback",
+        key: sessionKey(command.key),
+        callId: id(command.callId, "call id"),
+        feedback:
+          command.feedback === null
+            ? null
+            : oneOf(command.feedback, ["good", "bad"] as const, "feedback"),
       };
     case "createTask": {
       if (typeof command.botId !== "string" || !BOT_ID_PATTERN.test(command.botId)) {
@@ -4740,6 +4891,10 @@ class ViewerSession implements BridgeSession {
         );
       case "createRoutine":
         return client.createRoutine(command.input, command.key, owner, command.stamp);
+      case "createBriefRoutine":
+      case "updateBriefRoutine":
+        // Only the engine keeps briefs.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "checkRoutineCreate":
         return client.checkRoutineCreate(command.key, command.input, command.stamp);
       case "checkRoutineUpdate":
@@ -5099,6 +5254,13 @@ class ViewerSession implements BridgeSession {
         return { messageId: client.sendAgain(this.mine(command.key), command.messageId) };
       case "unlinkThread":
         // Only the engine keeps a sent link apart from the message's words.
+        throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
+      case "startCall":
+      case "endCall":
+      case "sendSpoken":
+      case "heard":
+      case "callFeedback":
+        // Only the engine keeps calls.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "changeNotRunComputerUse":
         return client.changeNotRunComputerUse(
