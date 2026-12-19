@@ -202,6 +202,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vitest run apps/desktop/test/update/mac-inspection.test.ts
+      # Compile both Mac programs and load the universal module without starting a session.
+      - run: pnpm exec vitest run apps/desktop/test/computer-link.test.ts
       # The real `pmset -g` still names Low Power Mode in a shape the app reads (#3406).
       - run: pnpm exec vitest run apps/desktop/test/mac/pmset-real.test.ts
         env:

@@ -110,6 +110,15 @@ describe("the plan", () => {
     }
   });
 
+  it("runs the Mac checks when the connection test or either native fixture changes alone", () => {
+    for (const file of [
+      "apps/desktop/test/computer-link.test.ts",
+      "apps/desktop/test/mac/link-channel.c",
+      "apps/desktop/test/mac/link-policy.m",
+    ])
+      expect(pr([file]).macos, file).toBe(true);
+  });
+
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);
