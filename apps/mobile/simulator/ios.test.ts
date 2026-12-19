@@ -10474,7 +10474,8 @@ describe("the iOS app", () => {
       const { url, credential } = engine;
       const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_FORGETTER);
       onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
-      await engineFile(url, credential, otto!, "MEMORY.md", `- ${ENGINE_FORGOTTEN}\n`);
+      // A new bot starts with an empty MEMORY.md; `forget` looks in USER.md after it.
+      await engineFile(url, credential, otto!, "USER.md", `- ${ENGINE_FORGOTTEN}\n`);
       const key = await engineTask(url, credential, otto!, "I switched to black coffee.", "Coffee");
       const reply = { text: lit(ENGINE_LET_GO) };
       const line = { id: "run-line" };
@@ -10499,7 +10500,7 @@ describe("the iOS app", () => {
         waitFor(undo),
       ]);
       expect(await engineMemory(url, credential, otto!)).toEqual([]);
-      await shoot("forgot-row-undo", "dark");
+      await shootPostures("forgot-row-undo");
       await steps("forgot-row-undone", [
         tap(undo),
         waitFor({ id: "undo-forget-said", text: lit("Put back.") }, 30_000),
