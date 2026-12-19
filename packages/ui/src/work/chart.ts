@@ -223,7 +223,8 @@ export function chartData(
     const x = choice.kind === "line" ? (xIsDate ? dateOf(whole) : numberOf(whole)) : null;
     const cells = series.map((column) => (row[column] ?? "").trim());
     return {
-      label: shortLabel(whole),
+      // Kept short as it is drawn, its line ends as `\n`: a `\r\n` takes no more room (#1514).
+      label: shortLabel(whole.replace(/\r\n?/g, "\n")),
       whole,
       x,
       cells,
