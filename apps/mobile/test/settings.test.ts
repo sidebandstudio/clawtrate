@@ -2898,6 +2898,14 @@ describe("#3453: Settings as a system grouped list", () => {
       expect(bars()).toHaveLength(1);
       expect(items()).toEqual(["settings-close"]);
       expect(byRole(screen.renderer, "button", SETTINGS_WORDS.close)).toEqual([]);
+      // Each time the system's stack appears or resizes, a new bar gives the same items again.
+      for (const event of ["onAppear", "onGeometryChange"]) {
+        const before = bars()[0];
+        const stack = screen.renderer.root.findAllByType("NavigationStack" as never)[0]!;
+        await act(async () => (modifierOf(stack.props, event) as () => void)());
+        expect(bars()[0]).not.toBe(before);
+        expect(items()).toEqual(["settings-close"]);
+      }
 
       await screen.button("bubbles-open");
       expect(items()).toEqual(["messages-settings-back", "settings-close"]);

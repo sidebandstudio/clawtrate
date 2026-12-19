@@ -42,6 +42,8 @@ import {
   listRowInsets,
   navigationBarTitleDisplayMode,
   navigationTitle,
+  onAppear,
+  onGeometryChange,
   scrollContentBackground,
   textSelection,
   tint,
@@ -670,10 +672,12 @@ export function Settings({
   const inline = fullScreen || vertical;
   const splitLayout = layout?.kind === "split";
   const indexUsesBar = vertical && !splitLayout;
+  const [laidOut, setLaidOut] = useState(0);
   if (!visible && (usage || page)) {
     setPage(null);
     setUsage(null);
   }
+  if (!visible && laidOut) setLaidOut(0);
   const update = state.engineUpdate;
   const phase = update?.phase;
   const manage = engine === true && !sample && connection.canAdmin;
@@ -740,7 +744,7 @@ export function Settings({
     background(c.bg),
     tint(c.accent),
   ] satisfies ModifierConfig[];
-  // A page on the rail already sits clear of the vertical bar; its inset would narrow it again.
+  // A page on the rail or the open Duo already sits clear of the bar; its inset would narrow it again.
   const stackLook = (onRail: boolean) => [
     tint(c.accent),
     ...(onRail ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })] : []),
@@ -1012,7 +1016,15 @@ export function Settings({
     onRail: boolean,
   ) => (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
-      <NavigationStack path={shown} onPathChange={onPathChange} modifiers={stackLook(onRail)}>
+      <NavigationStack
+        path={shown}
+        onPathChange={onPathChange}
+        modifiers={[
+          ...stackLook(onRail),
+          onAppear(() => setLaidOut((count) => count + 1)),
+          onGeometryChange(() => setLaidOut((count) => count + 1)),
+        ]}
+      >
         {root}
         {shown.map((value) => (
           <NavigationDestination key={value} value={value}>
@@ -1046,9 +1058,11 @@ export function Settings({
       accessibilityViewIsModal={inline}
       onAccessibilityEscape={inline ? close : undefined}
     >
-      {/* The bar keeps the last items it was given, so Settings fills it whenever it shows. */}
+      {/* The bar keeps the last items it was given, so Settings fills it whenever it shows, and
+          again each time a SwiftUI stack appears or resizes, which clears them. */}
       {vertical && (
         <VerticalBar
+          key={laidOut}
           actions={[
             ...(backAction ? [backAction] : []),
             barAction("settings-close", "xmark", W.close, backAction ? "pinned" : "leading", close),
@@ -1061,7 +1075,7 @@ export function Settings({
         top={false}
         style={[StyleSheet.absoluteFill, split && { left: split.list.x, width: split.list.width }]}
       >
-        {stack(path, follow, titled(W.title, index, true), indexUsesBar || !!split)}
+        {stack(path, follow, titled(W.title, index, true), vertical || splitLayout)}
       </ScreenFrame>
       {visible && usage && split && (
         <ScreenFrame

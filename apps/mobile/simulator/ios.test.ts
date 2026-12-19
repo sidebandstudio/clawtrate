@@ -2976,24 +2976,22 @@ describe("the iOS app", () => {
         await steps(`first-run-${name}`, flow);
         await take(name, check);
       };
-      const centerSettings =
-        (...labels: RegExp[]) =>
-        async (posture: "upright" | "wide") => {
-          if (posture !== "wide" || !duoTouchTool) return;
-          const { screen, entries } = await waitForDuoLabels(...labels);
-          const start = Math.min(...entries.map(({ frame }) => frame.x));
-          const end = Math.max(...entries.map(({ frame }) => frame.x + frame.width));
-          expect(Math.abs(start + end - screen.width)).toBeLessThanOrEqual(2);
-        };
-      const alignSettingsHeader = (row: RegExp) => async () => {
+      // Wide, the list's rows end before the vertical bar that holds Settings' Close.
+      const clearOfBar = (row: RegExp) => async (posture: "upright" | "wide") => {
+        if (posture !== "wide" || !duoTouchTool) return;
+        const {
+          entries: [line, close],
+        } = await waitForDuoLabels(row, { id: "settings-close" });
+        expect(line!.frame.x + line!.frame.width).toBeLessThanOrEqual(close!.frame.x);
+      };
+      // The system's bar holds the title over the list, and Close after it or on the vertical bar.
+      const settingsHeader = (row: RegExp) => async () => {
         if (!duoTouchTool) return;
         const {
           entries: [title, close, card],
         } = await waitForDuoLabels(/^Settings$/, { id: "settings-close" }, row);
-        expect(Math.abs(title!.frame.x - card!.frame.x)).toBeLessThanOrEqual(2);
-        expect(
-          Math.abs(close!.frame.x + close!.frame.width - card!.frame.x - card!.frame.width),
-        ).toBeLessThanOrEqual(2);
+        expect(title!.frame.y + title!.frame.height).toBeLessThanOrEqual(card!.frame.y);
+        expect(close!.frame.x).toBeGreaterThan(title!.frame.x + title!.frame.width);
       };
       const welcome = { id: "welcome" };
       const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
@@ -3044,8 +3042,8 @@ describe("the iOS app", () => {
             see({ id: "settings-leave-sample-bots", text: "Connect to your computer" }),
           ],
           async (posture) => {
-            await centerSettings(/^Connect to your computer$/)(posture);
-            await alignSettingsHeader(/^Sample bots$/)();
+            await clearOfBar(/^Recent on Home$/)(posture);
+            await settingsHeader(/^Sample bots$/)();
           },
         );
         await open("paste-code", [
@@ -3093,7 +3091,7 @@ describe("the iOS app", () => {
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ],
-          alignSettingsHeader(machine),
+          settingsHeader(machine),
         );
 
         const taskTitle = new RegExp(`^${lit(title)}`);
