@@ -541,6 +541,16 @@ export interface CommandsEvent {
   readonly commands: readonly AgentCommand[];
 }
 
+/**
+ * The tools a session of the program has, by the program's own names (`Bash`, `mcp__mail__send`,
+ * and `mcp__<server>` for each tool server it names), whole, when the session learns them; each
+ * report replaces the one before. The engine's own tool server is left out.
+ */
+export interface ToolsEvent {
+  readonly type: "tools";
+  readonly tools: readonly string[];
+}
+
 export type TurnFailure =
   /** `resetsAt` is an ISO 8601 time, when the agent gives one. */
   | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
@@ -600,4 +610,5 @@ export type AgentEvent =
   | TurnEndedEvent
   | LimitsEvent
   | CommandsEvent
+  | ToolsEvent
   | NoticeEvent;

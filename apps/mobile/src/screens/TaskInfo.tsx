@@ -816,7 +816,10 @@ export function TaskInfo({
   const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
   const handedOver = transcript && handedOverEntries(transcript);
   const navBar = useNavBar();
-  const vertical = useVerticalBar(!navBar);
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const rail = useVerticalBar();
+  const vertical = rail && !navBar;
   const fileKey = file?.source === "attachment" ? file.artifactId : file?.path;
 
   const page = (
@@ -1033,7 +1036,7 @@ export function TaskInfo({
     return (
       <ScreenFrame
         top={!navBar}
-        rail={vertical && !computerExpanded}
+        rail={rail && !computerExpanded}
         pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
@@ -1109,7 +1112,7 @@ export function TaskInfo({
         {pickingModel && task ? (
           <ScreenFrame
             top={!navBar}
-            rail={vertical && !computerExpanded}
+            rail={rail && !computerExpanded}
             pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
           >

@@ -83,7 +83,6 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
   - tabpanel "Library":
     - button "Back to out"

@@ -78,7 +78,12 @@ describe("the words of the engine's lines", () => {
   it("is plain enough for the phone: no React, no DOM, no declare fields", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
     const imports = source.match(/^import .*$/gm) ?? [];
-    expect(imports).toEqual(['import type { EngineLine } from "@clawtrate/core";']);
+    expect(imports).toEqual([
+      'import type { EngineLine } from "@clawtrate/core";',
+      'import { blockedWords } from "./bots/rule-words.ts";',
+    ]);
     expect(source).not.toMatch(/\b(document|window|declare)\b/);
+    const rules = readFileSync(new URL("../src/bots/rule-words.ts", import.meta.url), "utf8");
+    expect(rules).not.toMatch(/\b(document|window|declare|react)\b/);
   });
 });

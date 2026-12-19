@@ -90,7 +90,6 @@
   - alert: The label was changed elsewhere to Writing. Press Enter to use yours.
   - tablist "Work":
     - tab "Library" [selected]
-    - tab "Instructions"
     - tab "Details"
     - tab "Computer"
   - tabpanel "Library":

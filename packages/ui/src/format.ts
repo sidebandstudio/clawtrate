@@ -63,6 +63,11 @@ export function longDay(timestamp: number): string {
   return longDayFormat(timestamp);
 }
 
+/** The same day with no weekday, as a brief's head names it at phone width: "Dec 17". */
+export function shortDay(timestamp: number): string {
+  return dayOfMonth(timestamp);
+}
+
 export function clockTime(timestamp: number | null): string {
   return timestamp === null ? "" : clock(timestamp);
 }

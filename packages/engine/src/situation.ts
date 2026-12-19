@@ -3,11 +3,18 @@
 // whatever changed since the session was last told.
 import { join } from "node:path";
 import { isClosedTo } from "./bots/bot.ts";
-import { BOT_ENGINE_FILES, BOT_OWN_FILES, BOT_OWN_FOLDERS, readBotFile } from "./bots/index.ts";
+import {
+  BOT_ENGINE_FILES,
+  BOT_OWN_FILES,
+  BOT_OWN_FOLDERS,
+  joinParts,
+  readBotFile,
+} from "./bots/index.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
 import type { Message, Task, UntoldUnlink } from "./types.ts";
+import type { ContextPart } from "./wire/frames.ts";
 import {
   guardMarks,
   mark,
@@ -292,8 +299,12 @@ export function usableTimeZone(zone: string | undefined): string {
 
 /** What the runner asks of the situation: the start text of a task's session, and each turn's note. */
 export interface Situation {
-  /** The session's start text, the bot's own text first, and what it tells. */
-  start(task: Task, messages: readonly Message[], bot: BotSetup): { text: string; told: Told };
+  /** The session's start text, the bot's own text first, in its parts, and what it tells. */
+  start(
+    task: Task,
+    messages: readonly Message[],
+    bot: BotSetup,
+  ): { text: string; parts: ContextPart[]; told: Told };
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
    * has it, and the unlinks it tells, which are told once.
@@ -372,10 +383,18 @@ export function createSituation(options: {
           ? { imported: { taskId: task.id } }
           : {}),
       });
-      return {
-        text: [bot.instructions, text].filter((part) => part !== "").join("\n"),
-        told: facts,
-      };
+      const own =
+        bot.parts ??
+        (bot.instructions === ""
+          ? []
+          : [{ kind: "instructions" as const, text: bot.instructions }]);
+      // The bot's own text, then a line break, then where it is.
+      const parts: ContextPart[] = [
+        ...own.slice(0, -1),
+        ...own.slice(-1).map((last) => ({ ...last, text: `${last.text}\n` })),
+        { kind: "situation", text },
+      ];
+      return { text: joinParts(parts), parts, told: facts };
     },
     note(task, last) {
       // The task as it is now: its title may have changed while the session opened.

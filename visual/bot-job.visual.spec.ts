@@ -150,13 +150,9 @@ for (const size of [WIDE, PHONE]) {
       await expect(row).not.toContainText("**");
       await expect(row).not.toContainText("footbridges");
       await row.getByRole("button", { name: "View personality" }).click();
-      // The Work pane's Instructions tab, on Personality, read first: Settings is left.
+      // Settings' Personality page, read first.
       const pane = page.getByTestId("work-panel");
-      await expect(pane.getByRole("tab", { name: "Instructions" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
-      await expect(pane.getByRole("heading", { name: "Personality" })).toBeFocused();
+      await expect(pane.getByRole("heading", { name: "Personality", exact: true })).toBeFocused();
       const file = page.getByTestId("instructions-SOUL.md");
       const preview = file.getByLabel("SOUL.md, preview");
       await expect(preview.getByRole("heading", { name: "Trail planner" })).toBeVisible();
@@ -186,10 +182,10 @@ for (const size of [WIDE, PHONE]) {
         name: "SOUL.md",
         content: next,
       });
-      // Back is the tab's own: to the Instructions list, on Personality's row.
-      await pane.getByRole("button", { name: "Back to instructions" }).click();
+      // Back is to Settings, on Personality's row.
+      await pane.getByRole("button", { name: "Back to settings" }).click();
       await expect(pane.getByRole("button", { name: /^Personality/ })).toBeFocused();
-      await expect(pane.getByRole("textbox", { name: "Edit AGENTS.md" })).toBeVisible();
+      await expect(row).toBeVisible();
     });
 
     test("F-627: the job shows in the bot's Settings, and changes in place", async ({ page }) => {
