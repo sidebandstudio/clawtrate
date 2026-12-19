@@ -1224,6 +1224,7 @@ const connection = object<ConnectionState>()({
   macComputer: FLAG,
   calls: FLAG,
   briefs: FLAG,
+  briefRoutines: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
