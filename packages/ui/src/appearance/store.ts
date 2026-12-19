@@ -21,8 +21,10 @@ import {
   themeColors,
   readOverrides,
   type ThemePalette,
+  type TokenName,
 } from "./theme-overrides.ts";
 import type { Bubbles } from "./paint.ts";
+import { CODE_BORROWS } from "./paint-tokens.ts";
 import {
   FILE_COLOURS,
   cleanName,
@@ -485,6 +487,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     if (theme.id === DEFAULT_THEME_ID) return {};
     const colors = themeColors(theme[side], side, at.bubbles);
     const picks = theme[side].tokens;
+    // Code the theme doesn't color itself takes the borrowed color where it is drawn (app.css).
+    for (const key of Object.keys(CODE_BORROWS)) if (!picks?.[key as TokenName]) delete colors[key];
     // Bot messages overrides the surface under a disabled label. Role edits
     // and themes without this override keep the normal Muted text label.
     if (picks?.["--bg-bubble"]) colors["--button-disabled-label"] = disabledLabel(colors);
@@ -499,7 +503,11 @@ export function createAppearanceStore(host: AppearanceHost) {
     return tokensFor(at, side)["--bg"] ?? DEFAULT_BACKGROUND[side];
   }
 
-  function paintLook(root: NonNullable<ReturnType<AppearanceHost["root"]>>, theme: Theme) {
+  function paintLook(
+    root: NonNullable<ReturnType<AppearanceHost["root"]>>,
+    theme: Theme,
+    side: Mode,
+  ) {
     const draft = lookDraft?.revision === themeRevision ? lookDraft : null;
     const shown = read().extended && (draft || theme.wallpaper || hasScene(theme));
     const look = shown ? (draft?.look ?? theme.look ?? DEFAULT_LOOK) : null;
@@ -508,7 +516,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (!look) delete root.dataset[key];
       else if (root.dataset[key] !== look[field]) root.dataset[key] = look[field];
     }
-    styleLayout(root, shown ? ((draft ? draft.layout : theme.layout) ?? null) : null);
+    // A gallery theme's own light or weather, for the side shown, moves while it has no layout.
+    styleLayout(
+      root,
+      shown ? ((draft ? draft.layout : theme.layout) ?? null) : null,
+      shown ? (theme.alive?.[side] ?? null) : null,
+    );
   }
 
   /**
@@ -554,7 +567,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     root.dataset.theme = preview ? side : at.mode;
     root.dataset.palette = preview ? "preview" : theme.id;
     root.dataset.sidebarPictures = at.sidebarPictures;
-    paintLook(root, theme);
+    paintLook(root, theme, side);
     if (at.bubbles === "neutral") root.dataset.bubbles = "neutral";
     else delete root.dataset.bubbles;
     // A preview is not what the window opens on.
@@ -1210,7 +1223,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     previewLook(look: Look | null, revision = themeRevision, layout?: Layout) {
       lookDraft = look ? { look, layout, revision } : null;
       const root = host.root();
-      if (root) paintLook(root, themeOf(read(), shownMode()));
+      if (root) paintLook(root, themeOf(read(), shownMode()), shownMode());
     },
     adjustTheme(
       look: Look,
@@ -1276,6 +1289,25 @@ export function createAppearanceStore(host: AppearanceHost) {
         undefined,
         undo.unreadable,
       );
+    },
+    /**
+     * Undo for an install: the theme it saved taken away, and what was in use before back (a theme
+     * removed since then gives way to the default). False when it lasts for this session.
+     */
+    uninstallTheme(installed: KeptTheme): boolean {
+      follow(STAMP_KEY);
+      const at = read();
+      if (!at.saved.some((theme) => theme.id === installed.theme.id)) return true;
+      const saved = at.saved.filter((theme) => theme.id !== installed.theme.id);
+      const back = (id: string) =>
+        saved.some((theme) => theme.id === id) || builtIn(id) ? id : DEFAULT_THEME_ID;
+      return change({
+        ...at,
+        saved,
+        mode: installed.before.mode,
+        light: back(installed.before.light),
+        dark: back(installed.before.dark),
+      });
     },
     /**
      * Paint `theme` over the one in use, in `side`, keeping nothing; null puts the one in use back.

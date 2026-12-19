@@ -182,6 +182,21 @@ describe("the key, and its default", () => {
     }
   });
 
+  it("#3481: Edit › Undo leaves the app's offer alone while Inspect holds the keyboard", () => {
+    const run = vi.fn();
+    const take = offerUndo(run);
+    try {
+      const where = {
+        activeElement: null,
+        querySelector: (selector: string) => (selector.includes("[data-inspect]") ? {} : null),
+      } as unknown as Pick<Document, "activeElement" | "querySelector">;
+      expect(runUndoOnOffer(where)).toBe(false);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      take();
+    }
+  });
+
   // Last: it holds for the rest of the module, as in the desktop app.
   it("#3355: in the desktop app the page leaves the key to Edit › Undo: it runs nothing itself", () => {
     const run = vi.fn();

@@ -85,7 +85,8 @@ test("a theme without a layout opens on Interface; Scene alone sets strength, fr
     "Aurora",
     "Glints",
   ]);
-  await expect(group(page, "Light").getByRole("button", { pressed: true })).toHaveText("None");
+  // The default theme's own glints, on this dark side, are where its Light starts.
+  await expect(group(page, "Light").getByRole("button", { pressed: true })).toHaveText("Glints");
   await expect(group(page, "Framing").getByRole("button")).toHaveText([
     "Sides",
     "Left",
@@ -196,11 +197,12 @@ test("a saved layout frames the chat with the scene choices, survives reload, an
   );
   await press(page, "Save copy");
   await expect(sheet(page)).toHaveCount(0);
+  // The framing keeps the theme's own glints, which Light started from.
   expect(JSON.parse((await saved(page))!)[0].layout).toEqual({
     frame: "right",
     shot: "wide",
     effect: "none",
-    aura: "none",
+    aura: "glints",
     motion: "slow",
     emblem: "leaf",
     heading: "serif",
@@ -357,9 +359,15 @@ const finishGlow = (page: Page) =>
 
 /** The scene is drawn and encoded once per theme; under heavy throttle that alone takes seconds. */
 const DRAWN = { timeout: 30_000 };
-/** Save a layout from Scene; `rows` are [row, value] presses, a value for a menu row by its label. */
+/**
+ * Save a layout from Scene; `rows` are [row, value] presses, a value for a menu row by its label.
+ * A new copy's Light starts at the theme's own (the default theme's Glints in dark): None unless a
+ * row names it.
+ */
 async function saveScene(page: Page, rows: [string, string][], save = "Save copy") {
   await press(page, "Scene");
+  if (save === "Save copy" && !rows.some(([row]) => row === "Light"))
+    rows = [["Light", "None"], ...rows];
   for (const [row, value] of rows)
     if (row === "Atmosphere")
       await sheet(page).getByRole("combobox", { name: row }).selectOption({ label: value });
@@ -681,6 +689,9 @@ test.describe("light and weather", () => {
       page,
     }) => {
       if (rate === 30) test.slow();
+      // Wide enough that the chat keeps room beside its column with the file's pane open beside it:
+      // at 1440 that pane leaves a 580 px chat, where nothing has room and the scene holds.
+      await page.setViewportSize({ width: 1920, height: 1080 });
       // A file shown in the whole window, over the same chat and its scene.
       const frame = await snowing(page, "artifact-pane");
       await page.locator(".bot-file-open").first().click();
@@ -739,8 +750,8 @@ test.describe("light and weather", () => {
           controls.length > 0 && controls.every((each) => each.bottom <= frame.top + top),
       };
     });
-  /** Snow and Glints saved on side crops, drawn and moving. */
-  const lit = async (page: Page) => {
+  /** Snow and Glints saved on side crops, drawn, and moving where they have room. */
+  const lit = async (page: Page, moving = true) => {
     await start(page);
     await saveScene(page, [
       ["Atmosphere", "Snow"],
@@ -748,14 +759,20 @@ test.describe("light and weather", () => {
     ]);
     await escapeSettings(page);
     const frame = chat(page).locator(".scene-frame");
-    await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    if (moving) await expect(frame).toHaveAttribute("data-moving", "", DRAWN);
+    else {
+      await expect(frame.locator(".scene-left .scene-motion")).toBeAttached(DRAWN);
+      await expect(frame).not.toHaveAttribute("data-moving");
+      expect(await animationCount(frame)).toBe(0);
+    }
     return frame;
   };
 
   for (const [size, clear, room] of [
     // A 1160 px chat beside the 280 px sidebar: 200 px each side of the 760 px column.
     [SIZES.find((each) => each.name === "1440")!, 175, 200],
-    // A 552 px chat around a 500 px column: 26 px each side, too little to show anything.
+    // A 552 px chat around a 500 px column: 26 px each side, too little to show anything, so
+    // nothing runs either.
     [SIZES.find((each) => each.name === "800")!, 1, 26],
   ] as const)
     test.describe(`at ${size.name}`, () => {
@@ -763,7 +780,7 @@ test.describe("light and weather", () => {
       test("#3445: moves only beside the column, the message box and the header's controls", async ({
         page,
       }) => {
-        await lit(page);
+        await lit(page, clear > 24);
         const shape = await besideTheColumn(page);
         expect(shape).toMatchObject({
           clear,
@@ -848,13 +865,32 @@ test.describe("light and weather", () => {
   // capture with the moving layer shown and one with it hidden differ only by what it paints.
   // Counted, as pixels where any channel differs by 10 or more, in the outer 15% of each side
   // (leaving out a 12 px rim) and over each text surface or control, where it must paint nothing.
+  // Each side crop's own pieces of the picture are hidden in both captures, and the pixel columns
+  // within 3 px of a side crop's edge are left out over the text: the crop's layer is drawn again
+  // when the moving layer inside it is hidden, and its first columns with it. The moving layer's
+  // mask ends at least 16 px before the text, so anything it painted under text would show across
+  // the text between the column's start and the crop's edge, 13 px or more.
   type Area = { x: number; y: number; width: number; height: number };
   const paintOf = async (page: Page, area: Locator, covered: string[]) => {
     const box = (await area.boundingBox())!;
+    const plain = await page.addStyleTag({
+      content: ".scene-side > :not(.scene-motion) { visibility: hidden }",
+    });
     const shown = await area.screenshot();
     const hide = await page.addStyleTag({ content: ".scene-motion { visibility: hidden }" });
     const hidden = await area.screenshot();
     await hide.evaluate((tag) => (tag as HTMLStyleElement).remove());
+    await plain.evaluate((tag) => (tag as HTMLStyleElement).remove());
+    const split = await area.evaluate((element) =>
+      [...element.querySelectorAll(".scene-side")].flatMap((side) => {
+        const { left, right } = side.getBoundingClientRect();
+        return [left, right];
+      }),
+    );
+    const edgeColumns = split.flatMap((x) => {
+      const at = Math.round(x - box.x);
+      return [-3, -2, -1, 0, 1, 2, 3].map((step) => at + step);
+    });
     const under = await page.evaluate(
       (covered) =>
         covered
@@ -882,7 +918,7 @@ test.describe("light and weather", () => {
       ...under.map(inside).filter((each) => each.width > 0 && each.height > 0),
     ];
     const counts = await page.evaluate(
-      async ([shown, hidden, regions]) => {
+      async ([shown, hidden, regions, edgeColumns]) => {
         const read = async (png: string) => {
           const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
           const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
@@ -892,10 +928,11 @@ test.describe("light and weather", () => {
           return context.getImageData(0, 0, bitmap.width, bitmap.height);
         };
         const [a, b] = [await read(shown), await read(hidden)];
-        return regions.map(({ x, y, width, height }) => {
+        return regions.map(({ x, y, width, height }, index) => {
           let count = 0;
           for (let row = y; row < y + height; row++)
             for (let column = x; column < x + width; column++) {
+              if (index > 1 && edgeColumns.includes(column)) continue;
               const i = (row * a.width + column) * 4;
               if (
                 Math.abs(a.data[i]! - b.data[i]!) >= 10 ||
@@ -907,7 +944,7 @@ test.describe("light and weather", () => {
           return count;
         });
       },
-      [shown.toString("base64"), hidden.toString("base64"), regions] as const,
+      [shown.toString("base64"), hidden.toString("base64"), regions, edgeColumns] as const,
     );
     return { left: counts[0]!, right: counts[1]!, under: counts.slice(2) };
   };
@@ -954,6 +991,11 @@ test.describe("light and weather", () => {
           test.slow();
           await start(page);
           await press(page, "Scene");
+          // From none: the default theme's Light starts at its own Glints. Lively frames the preview
+          // throughout, so a row back at its starting value is still a layout; under reduced
+          // motion it changes nothing drawn.
+          await choose(page, "Motion", "Lively");
+          await choose(page, "Light", "None");
           const sample = sheet(page).locator(".ap-sample");
           for (const [row, label, effect, aura] of EACH) {
             if (row === "Atmosphere")
@@ -1017,6 +1059,293 @@ test.describe("light and weather", () => {
         expect(paint.under.every((count) => count === 0)).toBe(true);
       });
     });
+
+  // The gallery's own light and weather: no layout, today's full picture, and only the moving layer
+  // drawn beside the column by the same mask. What each theme moves, in dark and in light.
+  const GALLERY: [name: string, dark: [string, string] | null, light: [string, string] | null][] = [
+    ["Clawtrate", ["none", "glints"], ["none", "glints"]],
+    ["Sundown", null, null],
+    ["Iris", ["stars", "none"], null],
+    ["Ocean", ["snow", "none"], null],
+    ["Grove", ["pollen", "none"], ["pollen", "none"]],
+    ["Ember", ["embers", "none"], ["embers", "none"]],
+    ["Downtown", ["rain", "none"], null],
+    ["Blossom", ["petals", "none"], ["petals", "none"]],
+    ["Moonrise", ["stars", "none"], null],
+    ["Lagoon", ["none", "glints"], ["none", "glints"]],
+    ["Solstice", ["snow", "none"], null],
+    ["Graphite", null, null],
+    ["Orchid", ["petals", "none"], ["petals", "none"]],
+    ["Afterglow", ["none", "glints"], ["none", "glints"]],
+  ];
+  /** A gallery theme in use, chosen in Settings › Appearance, with the chat shown again. */
+  const useTheme = async (page: Page, name: string) => {
+    await appearance(page);
+    const button = page.getByRole("button", { name: `Use ${name}`, exact: true });
+    await button.scrollIntoViewIfNeeded();
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await escapeSettings(page);
+  };
+  /** Ocean's own snow, with no layout, moving beside the chat. */
+  const oceanSnowing = async (page: Page) => {
+    await openFixture(page, scene, "dark");
+    await useTheme(page, "Ocean");
+    await expect(html(page)).toHaveAttribute("data-scene-alive", "");
+    await expect(html(page)).not.toHaveAttribute("data-scene-frame", /.*/);
+    const frame = chat(page).locator(".scene-frame");
+    await snowMoving(frame);
+    return frame;
+  };
+
+  for (const mode of ["dark", "light"] as const)
+    for (const rate of [6, 30])
+      test.describe(`the gallery's own, painted in the chat at 1440, ${rate}x`, () => {
+        test.use({
+          ...contextFor(
+            SIZES.find((each) => each.name === "1440")!,
+            mode,
+          ),
+          reducedMotion: "reduce",
+        });
+        test(`#3494: each gallery theme's light or weather paints beside the column over its full picture, never under its text, ${mode}`, async ({
+          page,
+        }) => {
+          test.setTimeout(rate === 30 ? 360_000 : 180_000);
+          await openFixture(page, scene, mode);
+          const covered = [
+            ".transcript-inner .bubble",
+            ".transcript-inner .msg",
+            ".composer-inner",
+            ".conversation-header button",
+          ];
+          for (const [name, dark, light] of GALLERY) {
+            const alive = mode === "dark" ? dark : light;
+            await useTheme(page, name);
+            await expect(html(page)).toHaveAttribute("data-palette", name.toLowerCase());
+            if (!alive) {
+              // Still: no mark, no frame drawn, and today's full picture.
+              await expect(html(page)).not.toHaveAttribute("data-scene-alive", /.*/);
+              await expect(html(page)).not.toHaveAttribute("data-scene-effect", /.*/);
+              await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+              await expect(chat(page).locator(".scene-frame")).toBeHidden();
+              continue;
+            }
+            const [effect, aura] = alive;
+            const paint = await slowed(page, rate, async () => {
+              // The new theme's picture is drawn once its frame stands again over it.
+              await standing(
+                page,
+                ".conversation .chat-landscape:has(> canvas) > .scene-frame",
+                effect,
+                aura,
+              );
+              await expect(html(page)).toHaveAttribute("data-scene-alive", "");
+              await expect(html(page)).toHaveAttribute("data-scene-motion", "slow");
+              await expect(html(page)).not.toHaveAttribute("data-scene-frame", /.*/);
+              // Today's full picture stays as it is under it.
+              await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+              return paintOf(page, chat(page).locator(".chat-landscape"), covered);
+            });
+            expect({ name, left: paint.left > 0, right: paint.right > 0 }).toEqual({
+              name,
+              left: true,
+              right: true,
+            });
+            expect(paint.under.length).toBeGreaterThan(3);
+            expect({ name, under: paint.under.every((count) => count === 0) }).toEqual({
+              name,
+              under: true,
+            });
+          }
+        });
+      });
+
+  for (const rate of [6, 30]) {
+    test(`#3494: a gallery theme's weather holds with no room beside the column, and moves again with room, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const frame = await oceanSnowing(page);
+      // A 720 px chat: the 760 px column fills it, so nothing has room.
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await slowed(page, rate, () => snowHeld(frame));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await slowed(page, rate, () => snowMoving(frame));
+      // An 820 px chat beside the sidebar has none either; with the sidebar folded it has room.
+      await page.setViewportSize({ width: 1100, height: 900 });
+      await slowed(page, rate, () => snowHeld(frame));
+      await page.keyboard.press("ControlOrMeta+B");
+      await slowed(page, rate, () => snowMoving(frame));
+      await page.keyboard.press("ControlOrMeta+B");
+      await slowed(page, rate, () => snowHeld(frame));
+    });
+
+    test(`#3494: a saved theme's weather holds with no room beside its narrowed column too, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await page.setViewportSize({ width: 800, height: 700 });
+      await start(page);
+      await saveScene(page, [
+        ["Framing", "Left"],
+        ["Atmosphere", "Snow"],
+      ]);
+      await escapeSettings(page);
+      const frame = chat(page).locator(".scene-frame");
+      // A 552 px chat around its 500 px column: the edge's fade alone, so it holds.
+      await slowed(page, rate, () => snowHeld(frame));
+      // The sidebar folded: a 728 px chat, room beside the column.
+      await page.keyboard.press("ControlOrMeta+B");
+      await slowed(page, rate, () => snowMoving(frame));
+      await page.keyboard.press("ControlOrMeta+B");
+      await slowed(page, rate, () => snowHeld(frame));
+    });
+
+    test(`#3494: a gallery theme's weather holds in Low Power Mode and when the Mac runs hot, and moves again after, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const frame = await oceanSnowing(page);
+      const host = (name: "clawtrateLowPower" | "clawtrateThermal", value: unknown) =>
+        page.evaluate(
+          ([name, value]) =>
+            (window as unknown as Record<string, (v: unknown) => void>)[name as string]!(value),
+          [name, value] as const,
+        );
+      await slowed(page, rate, async () => {
+        await host("clawtrateLowPower", true);
+        await snowHeld(frame);
+        await host("clawtrateLowPower", false);
+        await snowMoving(frame);
+        await host("clawtrateThermal", "serious");
+        await snowHeld(frame);
+        await host("clawtrateThermal", "nominal");
+        await snowMoving(frame);
+      });
+    });
+
+    test(`#3494: a gallery theme's weather holds while Settings covers the chat, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const frame = await oceanSnowing(page);
+      await appearance(page);
+      await expect(page.locator(".main-pane")).toHaveAttribute("data-settings", "true");
+      await slowed(page, rate, () => snowHeld(frame));
+      await escapeSettings(page);
+      await slowed(page, rate, () => snowMoving(frame));
+    });
+  }
+
+  /** Adjust open on `name` in `mode`, on its Scene tab. */
+  const adjustOn = async (page: Page, name: string, mode: Theme = "dark") => {
+    await openFixture(page, scene, mode);
+    await useTheme(page, name);
+    await appearance(page);
+    await adjust(page).click();
+    await expect(sheet(page)).toBeVisible();
+    await press(page, "Scene");
+  };
+  const atmosphere = (page: Page) => sheet(page).getByRole("combobox", { name: "Atmosphere" });
+  const light = (page: Page) => group(page, "Light").getByRole("button", { pressed: true });
+  const storedLayout = async (page: Page) =>
+    (JSON.parse((await saved(page)) ?? "[]") as { layout?: Record<string, unknown> }[])[0]
+      ?.layout ?? null;
+
+  test("#3494: Adjust's Scene tab starts from the theme's own weather, and a framing keeps it in the copy", async ({
+    page,
+  }) => {
+    await adjustOn(page, "Ocean");
+    await expect(atmosphere(page)).toHaveValue("snow");
+    await expect(light(page)).toHaveText("None");
+    // Shown, not yet chosen: nothing frames the preview.
+    await expect(sheet(page).locator(".ap-sample")).not.toHaveAttribute("data-stage");
+    await choose(page, "Framing", "Left");
+    const sample = sheet(page).locator(".ap-sample");
+    await expect(sample).toHaveAttribute("data-stage", "");
+    await expect(html(page)).toHaveAttribute("data-scene-frame", "left");
+    await expect(html(page)).toHaveAttribute("data-scene-effect", "snow");
+    await expect(sample.locator(".scene-left .scene-weather")).toBeVisible();
+    await press(page, "Save copy");
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await storedLayout(page)).toMatchObject({ frame: "left", effect: "snow", aura: "none" });
+    await escapeSettings(page);
+    // The copy's own layout snows: no gallery mark any more.
+    await expect(html(page)).not.toHaveAttribute("data-scene-alive", /.*/);
+    await snowMoving(chat(page).locator(".scene-frame"));
+  });
+
+  test("#3494: Adjust's Scene tab starts at the theme's glints, and at None on a side where it is still", async ({
+    page,
+  }) => {
+    await adjustOn(page, "Clawtrate");
+    await expect(light(page)).toHaveText("Glints");
+    await expect(atmosphere(page)).toHaveValue("none");
+    await press(page, "Cancel");
+    await escapeSettings(page);
+    for (const name of ["Ocean", "Downtown"]) {
+      await adjustOn(page, name, "light");
+      await expect(atmosphere(page)).toHaveValue("none");
+      await expect(light(page)).toHaveText("None");
+      await press(page, "Cancel");
+      await escapeSettings(page);
+    }
+  });
+
+  test("#3494: a copy saved without a Scene choice stores no layout and stays still", async ({
+    page,
+  }) => {
+    await adjustOn(page, "Ocean");
+    await expect(atmosphere(page)).toHaveValue("snow");
+    // Looked at, nothing chosen: only the typeface changes.
+    await press(page, "Interface");
+    await choose(page, "Typeface", "Mono");
+    await press(page, "Save copy");
+    await expect(sheet(page)).toHaveCount(0);
+    const record = (JSON.parse((await saved(page))!) as Record<string, unknown>[])[0]!;
+    expect(record).not.toHaveProperty("layout");
+    expect(record).not.toHaveProperty("alive");
+    await escapeSettings(page);
+    await expect(html(page)).not.toHaveAttribute("data-scene-alive", /.*/);
+    await expect(html(page)).not.toHaveAttribute("data-scene-effect", /.*/);
+    await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+    await expect(chat(page).locator(".scene-frame")).toBeHidden();
+  });
+
+  test("#3494: None chosen in Adjust's Scene tab is kept in the copy", async ({ page }) => {
+    await adjustOn(page, "Ocean");
+    await expect(atmosphere(page)).toHaveValue("snow");
+    await atmosphere(page).selectOption({ label: "None" });
+    await choose(page, "Framing", "Left");
+    await press(page, "Save copy");
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await storedLayout(page)).toMatchObject({ frame: "left", effect: "none", aura: "none" });
+    await escapeSettings(page);
+    const frame = chat(page).locator(".scene-frame");
+    await expect(html(page)).toHaveAttribute("data-scene-effect", "none");
+    await expect(frame.locator(".scene-left .scene-weather")).toBeHidden();
+    expect(await animationCount(frame)).toBe(0);
+  });
+
+  test.describe("the gallery's own under reduced motion", () => {
+    test.use({ reducedMotion: "reduce" });
+    test("#3494: a gallery theme's weather stands still, drawn, with nothing running", async ({
+      page,
+    }) => {
+      await openFixture(page, scene, "dark");
+      await useTheme(page, "Ocean");
+      const frame = chat(page).locator(".scene-frame");
+      await standing(
+        page,
+        ".conversation .chat-landscape:has(> canvas) > .scene-frame",
+        "snow",
+        "none",
+      );
+      await expect(frame.locator(".scene-left .scene-weather")).toBeVisible();
+      expect(await animationCount(frame)).toBe(0);
+    });
+  });
 });
 
 test.describe("the message box glow", () => {

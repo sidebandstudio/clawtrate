@@ -27,6 +27,8 @@ import { RailNoticeLine } from "../RailActions.tsx";
 import { RAIL_NOTICE_MS } from "../task-menu.ts";
 import type { Mode } from "./colour.ts";
 import { sameColors } from "./editor-colors.ts";
+import { Inspect, OFF, type Inspection, type InspectKeys } from "./inspect/Inspect.tsx";
+import type { PaintToken } from "./paint-tokens.ts";
 import { ThemeColors } from "./ThemeColors.tsx";
 import { previewStyle } from "./preview.ts";
 import { appearanceStore, copyStem, NAME_LINE, SESSION_LINE } from "./store.ts";
@@ -87,15 +89,32 @@ function useRoom(): Room {
 
 export function ThemePanel({ onSaved }: { onSaved?: (text: string) => boolean }) {
   const { open } = useThemePanel();
+  // Install before the shell's capture shortcuts. The editor only owns keys during Inspect.
+  const keysRef: InspectKeys = useRef(null);
+  useLayoutEffect(() => {
+    const route = (event: KeyboardEvent) => keysRef.current?.(event);
+    window.addEventListener("keydown", route, true);
+    return () => window.removeEventListener("keydown", route, true);
+  }, []);
   if (!open) return null;
-  return <Editor key={open.serial} view={open.view} draft={open.draft} onSaved={onSaved} />;
+  return (
+    <Editor
+      keysRef={keysRef}
+      key={open.serial}
+      view={open.view}
+      draft={open.draft}
+      onSaved={onSaved}
+    />
+  );
 }
 
 function Editor({
+  keysRef,
   view,
   draft: start,
   onSaved,
 }: {
+  keysRef: InspectKeys;
   view: PanelView;
   draft: PanelDraft | undefined;
   /** Says "Saved …" where Appearance is open; false when it isn't, so the rail says it. */
@@ -114,6 +133,15 @@ function Editor({
   const [underlying, setUnderlying] = useState(first.underlying ?? initial.palettes);
   const [advanced, setAdvanced] = useState(first.advanced ?? false);
   const [filter, setFilter] = useState(first.filter ?? "");
+  const [inspection, inspect] = useState<Inspection>(OFF);
+  const pick = (row: PaintToken) => {
+    if (row.token !== "--bg" && row.token !== "--accent") setAdvanced(true);
+    setFilter("");
+    inspect({ on: inspection.on, row });
+  };
+  useLayoutEffect(() => {
+    if (minimized) inspect(OFF);
+  }, [minimized]);
   const changed =
     name !== initial.name ||
     (["light", "dark"] as const).some(
@@ -279,6 +307,19 @@ function Editor({
 
   return (
     <>
+      {!minimized && (
+        <Inspect
+          keysRef={keysRef}
+          state={inspection}
+          set={inspect}
+          pick={pick}
+          panel={panel}
+          sheet={sheet}
+          advanced={advanced}
+          mode={side}
+          palette={palettes[side]}
+        />
+      )}
       <section
         ref={panel}
         className="theme-panel"
@@ -304,8 +345,19 @@ function Editor({
               }
         }
         onKeyDown={(event) => {
+          if (inspection.on || inspection.row) event.stopPropagation();
           // An Escape meant for the app never throws an edit away, and never leaves the panel.
-          if (event.key === "Escape") event.preventDefault();
+          if (event.key === "Escape") {
+            // Inspect can leave focus on a different row from the open picker.
+            if (!event.defaultPrevented) {
+              const open = event.currentTarget.querySelector<HTMLButtonElement>(
+                '.tc-value button[aria-expanded="true"]',
+              );
+              open?.click();
+              open?.focus();
+            }
+            event.preventDefault();
+          }
         }}
       >
         <form
@@ -330,8 +382,29 @@ function Editor({
                 {shownName} · {SIDE_NAMES[side]}
               </p>
             </div>
-            {/* The header's tools. Inspect, when it comes, goes first among them. */}
             <div className="tp-tools">
+              <button
+                type="button"
+                className="button tp-inspect"
+                data-size="sm"
+                data-variant={inspection.on ? "primary" : "quiet"}
+                aria-pressed={inspection.on}
+                onClick={() => inspect({ on: !inspection.on, row: null })}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                >
+                  <circle cx="8" cy="8" r="6.5" />
+                  <circle cx="8" cy="8" r="2.5" />
+                </svg>
+                Inspect
+              </button>
               <button
                 type="button"
                 className="icon-button"
@@ -392,7 +465,12 @@ function Editor({
               underlying={underlying[side]}
               firstColor={firstColor}
               advanced={advanced}
-              setAdvanced={setAdvanced}
+              selected={inspection.row}
+              pick={pick}
+              setAdvanced={(next) => {
+                inspect({ ...inspection, row: null });
+                setAdvanced(next);
+              }}
               filter={filter}
               setFilter={setFilter}
               onChange={(palette, base) => {

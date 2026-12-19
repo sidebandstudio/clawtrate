@@ -1,0 +1,7 @@
+- button "Attach files"
+- textbox "Message Otto"
+- button "Dictate"
+- button "Send" [disabled]
+- status:
+  - text: Clawtrate can’t use the microphone.
+  - button "Turn it on in System Settings"

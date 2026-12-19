@@ -7,6 +7,8 @@ import {
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
   type AgentRequest,
+  type Call,
+  type Brief,
   type HandoffStop,
   type Message,
   type Payload,
@@ -17,6 +19,7 @@ import {
   type Turn,
   type WorkItem,
 } from "@clawtrate/engine/wire";
+import { MAX_TASK_CALLS } from "@clawtrate/core";
 import type { TaskRecord } from "./record.ts";
 
 type Projector = (record: TaskRecord, event: StoredEvent) => TaskRecord;
@@ -134,6 +137,33 @@ function answersOf(value: unknown): Pick<Message, "answers"> {
     : {};
 }
 
+/** The newest `MAX_TASK_CALLS` of `calls`, oldest first, by when each started. */
+export function keptCalls(calls: readonly Call[]): readonly Call[] {
+  const sorted = calls.every((call, i) => i === 0 || calls[i - 1]!.startedAt <= call.startedAt)
+    ? calls
+    : [...calls].sort((a, b) => a.startedAt - b.startedAt);
+  return sorted.length > MAX_TASK_CALLS ? sorted.slice(-MAX_TASK_CALLS) : sorted;
+}
+
+/** The call a message was said in, as the engine sent it (`Message.call`); nothing for none. */
+function callOf(value: unknown): Pick<Message, "call"> {
+  if (typeof value !== "object" || value === null) return {};
+  const { id } = value as Record<string, unknown>;
+  return typeof id === "string" && id !== "" ? { call: { id } } : {};
+}
+
+/** The record with the call an event names changed by `edit`; the same record for one it lacks. */
+function editCall(record: TaskRecord, event: StoredEvent, edit: (call: Call) => Call): TaskRecord {
+  const calls = record.calls;
+  if (calls === undefined) return record;
+  const next = change(calls, (call) => call.id === text(event.payload, "callId"), edit);
+  return next === calls ? record : { ...record, calls: next };
+}
+
+/** A brief routine's brief on a bot's reply, as the engine sent it (`Message.brief`). */
+const briefOf = (value: unknown): Pick<Message, "brief"> =>
+  typeof value === "object" && value !== null ? { brief: value as Brief } : {};
+
 /** A steer or answer the running turn couldn't take gets a turn of its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
   const { forwardedAnswer, ordinal } = event.payload;
@@ -236,6 +266,7 @@ export const PROJECT: Record<string, Projector> = {
       ordinal: Number(payload.ordinal),
       ...callsBeforeOf(payload.callsBefore),
       ...answersOf(payload.answers),
+      ...callOf(payload.call),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -573,6 +604,11 @@ export const PROJECT: Record<string, Projector> = {
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
       ...callsBeforeOf(payload.callsBefore ?? known?.callsBefore),
+      // A reply's call is fixed by its first piece, and what was heard of it stays as told.
+      ...(known?.call === undefined ? callOf(payload.call) : { call: known.call }),
+      ...(known?.heardUpTo === undefined ? {} : { heardUpTo: known.heardUpTo }),
+      // As the engine's projector keeps it: a brief comes with the reply's first row, and stays.
+      ...briefOf(known === undefined ? payload.brief : known.brief),
     };
     const others = record.messages.filter((each) => each.id !== id);
     return { ...begun, messages: [...others, message].sort(byOrdinal) };
@@ -683,7 +719,65 @@ export const PROJECT: Record<string, Projector> = {
     requests: [],
     earlier: false,
     live: {},
+    ...(record.calls === undefined ? {} : { calls: [] }),
   }),
   "request.skipped": (record, event) =>
     editRequest(record, event.payload, (request) => ({ ...request, status: "skipped" })),
+
+  /** A call with the task's bot, from its start: on, no subject yet and no feedback. */
+  "call.started"(record, event) {
+    const { payload } = event;
+    const id = text(payload, "callId");
+    if (record.calls?.some((call) => call.id === id)) return record;
+    const call: Call = {
+      id,
+      taskId: event.taskId ?? "",
+      botId: text(payload, "botId"),
+      startedAt: event.occurredAt,
+      endedAt: null,
+      ended: null,
+      incomplete: false,
+      subject: null,
+      speech: "local",
+      voice: typeof payload.voice === "string" ? payload.voice : null,
+      pace: typeof payload.pace === "number" ? payload.pace : 1,
+      feedback: null,
+    };
+    return { ...record, calls: keptCalls([...(record.calls ?? []), call]) };
+  },
+  "call.ended": (record, event) =>
+    editCall(record, event, (call) => ({
+      ...call,
+      endedAt: event.occurredAt,
+      ended: event.payload.ended === "disconnected" ? "disconnected" : "hung-up",
+      incomplete: event.payload.incomplete === true,
+    })),
+  /** What the person heard of a reply, kept on it whole; with `incomplete`, the call is cut. */
+  "call.heard"(record, event) {
+    const { payload } = event;
+    const upTo = payload.upTo;
+    const heard =
+      typeof upTo !== "number"
+        ? record
+        : {
+            ...record,
+            messages: change(
+              record.messages,
+              (message) => message.id === text(payload, "messageId"),
+              (message) => (message.heardUpTo === upTo ? message : { ...message, heardUpTo: upTo }),
+            ),
+          };
+    return payload.incomplete === true
+      ? editCall(heard, event, (call) => (call.incomplete ? call : { ...call, incomplete: true }))
+      : heard;
+  },
+  "call.incomplete": (record, event) =>
+    editCall(record, event, (call) => (call.incomplete ? call : { ...call, incomplete: true })),
+  "call.named": (record, event) =>
+    editCall(record, event, (call) => ({ ...call, subject: text(event.payload, "subject") })),
+  "call.rated": (record, event) =>
+    editCall(record, event, (call) => {
+      const { feedback } = event.payload;
+      return { ...call, feedback: feedback === "good" || feedback === "bad" ? feedback : null };
+    }),
 };

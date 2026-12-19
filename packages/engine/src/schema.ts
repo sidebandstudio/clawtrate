@@ -1026,6 +1026,25 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // (`call.heard`), in UTF-16 units of its text; null on every other message.
     sql: "ALTER TABLE messages ADD COLUMN heard_up_to INTEGER;",
   },
+  {
+    version: 59,
+    // A brief routine's reply that `publish_brief` wrote keeps its structure beside its text, as
+    // JSON: sections, rows, checked sources and the read summary. Null on every other message.
+    // And what each brief routine's run was handed as its turn started: the ids of its sources and
+    // the counts, never their words. A row's sources are only ids its run was handed.
+    sql: `
+      ALTER TABLE messages ADD COLUMN brief_json TEXT;
+      CREATE TABLE brief_handoffs (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        check_in_id TEXT NOT NULL,
+        sources_json TEXT NOT NULL,
+        read_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
