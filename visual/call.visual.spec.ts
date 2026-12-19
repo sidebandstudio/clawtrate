@@ -653,6 +653,15 @@ test("#3535: every key and control on the composer's row during a call, and what
   expect(await after(() => hangUp(page).click())).toEqual(["endCall"]);
 });
 
+async function renameBot(page: Page, name: string) {
+  await page.evaluate((name) => {
+    (window as unknown as Host).clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, name } : bot)),
+    }));
+  }, name);
+}
+
 for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
   test.describe(`the call strip at ${size.width}`, () => {
     test.use(contextFor(size));
@@ -668,12 +677,7 @@ for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
       let gap: number | undefined;
       // The name field allows 40 characters. A bot can give itself an 80-character name.
       for (const name of ["Otto", "W".repeat(40), "W".repeat(80)]) {
-        await page.evaluate((name) => {
-          (window as unknown as Host).clawtrateFixture.setState((state) => ({
-            ...state,
-            bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, name } : bot)),
-          }));
-        }, name);
+        await renameBot(page, name);
         for (const muted of [false, true]) {
           if (muted) await mute(page).click();
           await expect(hears(page)).toHaveText(
@@ -689,14 +693,19 @@ for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
               });
               resize.observe(stack);
             });
-            bubble.scrollIntoView({ block: "start", behavior: "instant" });
             const chat = bubble.closest(".transcript")!;
             const view = chat.getBoundingClientRect();
+            // At the start of the chat, scroll padding alone cannot move the first message down.
+            const first = chat.querySelector(".bubble")!;
+            first.scrollIntoView({ block: "start", behavior: "instant" });
+            const firstTop = first.getBoundingClientRect().top - view.top;
+            bubble.scrollIntoView({ block: "start", behavior: "instant" });
             const style = getComputedStyle(chat);
             const stops = [...style.maskImage.matchAll(/([\d.]+)px/g)].map((m) => Number(m[1]));
             const bottom = stack.querySelector(".call-hears")!.getBoundingClientRect().bottom;
             const box = bubble.getBoundingClientRect();
             return {
+              firstTop,
               gap: stops[0]! - Math.round(bottom - view.top),
               clear: stops.at(-1)!,
               padding: Number.parseFloat(style.scrollPaddingTop),
@@ -710,20 +719,52 @@ for (const size of [PHONE, SIZES.find((each) => each.width === 800)!, WIDE]) {
           expect(band.padding).toBe(band.clear);
           expect(band.top).toBe(Math.round(band.clear));
           expect(band.fits).toBe(true);
+          expect(band.firstTop).toBeGreaterThanOrEqual(band.clear - 1);
         }
         await mute(page).click();
       }
-      const place = await chat.evaluate((el) => el.scrollTop);
+      // Measure the message on screen. Releasing the space above the first message
+      // changes the scroll offset even when the reader stays on exactly the same line.
+      const place = () => message.evaluate((el) => el.getBoundingClientRect().top);
+      const before = await place();
       await hangUp(page).click();
       await expect(strip(page)).toHaveCount(0);
       expect(await mask()).toBe(original);
-      expect(await chat.evaluate((el) => el.scrollTop)).toBe(place);
+      expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
     });
   });
 }
 
 test.describe("at phone width", () => {
   test.use(contextFor(PHONE, "dark"));
+  for (const atEnd of [true, false]) {
+    test(`#3566: when the microphone line wraps, the chat ${atEnd ? "keeps following the end" : "keeps the line being read"}`, async ({
+      page,
+    }) => {
+      await open(page);
+      await callOn(page);
+      const chat = page.getByTestId("transcript");
+      const message = chat.locator(".bubble").filter({ hasText: "Is the archive disk still" });
+      if (!atEnd) {
+        await message.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+        await expect(
+          page.getByRole("button", { name: "Jump to latest", exact: true }),
+        ).toBeVisible();
+      }
+      const place = () =>
+        atEnd
+          ? chat.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+          : message.evaluate((el) => el.getBoundingClientRect().top);
+      const before = atEnd ? 0 : await place();
+      const edge = () =>
+        chat.evaluate((el) => Number.parseFloat(getComputedStyle(el).scrollPaddingTop));
+      const short = await edge();
+      await renameBot(page, "W".repeat(80));
+      await expect.poll(edge).toBeGreaterThan(short);
+      await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
+    });
+  }
+
   test("#3535: the longest bot name, a long subject and a long voice stay inside the strip, the sheet and the row", async ({
     page,
   }) => {

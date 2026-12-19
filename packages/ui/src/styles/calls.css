@@ -368,9 +368,15 @@ button.call-row-pill:hover {
 }
 
 /* Leave the same space below the microphone line as above the strip. The mask and
-   scroll padding both follow this edge without moving the messages. */
+   scroll padding both follow this edge. */
 .transcript-wrap:has(> .call-top) > .transcript {
   --under-pill: calc(var(--call-top) + var(--call-height) + 8px);
+}
+
+/* Scroll padding alone cannot bring the first message below the strip at scrollTop zero.
+   Give it room there too, and keep Find and the reading line at the same clear edge. */
+.transcript-wrap:has(> .call-top) > .transcript > .transcript-inner {
+  padding-top: var(--clear);
 }
 
 .call-top {
