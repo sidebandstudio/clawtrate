@@ -2670,7 +2670,7 @@ describe("stopping a release while it builds", () => {
           `  const uninstall = stopping.install();`,
           `  stopping.onStop(() => writeFileSync(${JSON.stringify(stopped + ".engine")}, stopping.signal));`,
           `  try {`,
-          `    await notarizeNodes(runner, session.signing, session.folder, { nodes: [{target: "darwin-arm64", file: import.meta.filename}], app: import.meta.filename }, "${TEAM}", stopping, session.submit);`,
+          `    await notarizeNodes(runner, session.signing, session.folder, [{ target: "darwin-arm64", file: import.meta.filename }], "${TEAM}", stopping, session.submit);`,
           `  } finally { uninstall(); }`,
           `};`,
           `await prepare(runner, new Date(${JSON.stringify(NOW.toISOString())}), ${JSON.stringify({ staging: place.staging, appDir: place.appDir, state: place.state })}, build, ${notarizing ? "pack" : `standInEngine(${JSON.stringify(TEAM)})`});`,

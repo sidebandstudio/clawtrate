@@ -149,7 +149,9 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 ### On a standalone Mac
 
-Mac packages carry a background helper for standalone `serve`. It stays staged and inactive. The engine looks only beside its own program, under `lib/computer.noindex`. The helper checks the signed engine process, the `serve` command and a digest of this release’s engine script. A private, single-use socket passes the engine’s pipes to the background app after both ends check the other’s identity. The helper accepts only the permission probe, the two preview sizes and the bundled driver. Opening it by hand does nothing.
+The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. A standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices.
+
+The following behavior applies to tests with a Mac host attached.
 
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
 
