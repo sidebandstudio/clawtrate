@@ -46,6 +46,16 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["vitest.config.ts", "apps/desktop/packaging/mac"],
   },
   {
+    step: "vitest run apps/desktop/test/computer-link.test.ts",
+    uses: [
+      "vitest.config.ts",
+      "apps/desktop/packaging/mac",
+      "apps/desktop/test/mac/link-channel.c",
+      "apps/desktop/test/mac/link-policy.m",
+      "packages/engine/src/mac/packaged.ts",
+    ],
+  },
+  {
     step: "vitest run apps/desktop/test/mac/pmset-real.test.ts",
     uses: ["vitest.config.ts", "apps/desktop/src/main/low-power.ts"],
   },
