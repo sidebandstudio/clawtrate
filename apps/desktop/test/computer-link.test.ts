@@ -1,0 +1,146 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { packagedMac } from "../../../packages/engine/src/mac/packaged.ts";
+import {
+  buildEngineLink,
+  buildLinkModule,
+  checkLinkImports,
+  checkLinkModule,
+  LINK_ENABLED,
+  LINK_FILE,
+  LINK_MODULE,
+} from "../packaging/computer-link.ts";
+
+const source = join(import.meta.dirname, "../packaging/mac");
+const fixture = join(import.meta.dirname, "mac");
+const read = (name: string) => readFileSync(join(source, name), "utf8");
+const digest = createHash("sha256").update("engine").digest("hex");
+
+it("#3348: a Mac engine with or without Link stays idle, including beside an older staged package", () => {
+  expect(LINK_ENABLED).toBe(false);
+  const lib = tempDir("link-off-");
+  const node = join(lib, "node"),
+    entry = join(lib, "engine.mjs");
+  const launched = join(lib, "launched");
+  const older = join(lib, "staged.noindex", "Clawtrate.app", "Contents", "MacOS");
+  expect(packagedMac("darwin", node, entry)).toEqual({});
+  writeFileSync(
+    join(lib, LINK_FILE),
+    `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(launched)},'yes')`,
+    { mode: 0o755 },
+  );
+  expect(packagedMac("darwin", node, entry)).toEqual({});
+  mkdirSync(older, { recursive: true });
+  for (const file of ["Clawtrate", "cua-driver"])
+    writeFileSync(join(older, file), "", { mode: 0o755 });
+  expect(packagedMac("darwin", node, entry)).toEqual({});
+  expect(packagedMac("linux", node, entry)).toEqual({});
+  expect(existsSync(launched)).toBe(false);
+});
+
+it("#3348: both ends require a signed peer from the same user and remain disabled at startup", () => {
+  const program = read("engine-link.m");
+  const module = read("link-module.m");
+  const trust = read("link-trust.h");
+  expect(program).toMatch(/!linkEnabled .*return 1;.*offerLink/s);
+  expect(program).toMatch(
+    /pid == getppid\(\).*signedGuest\(.*@NODE_ID.*serving\(.*matchingEngine\(.*unlocked\(\)/s,
+  );
+  expect(program).toMatch(
+    /SecStaticCodeCheckValidity.*kSecCSStrictValidate.*kSecCSCheckAllArchitectures.*supportsLink\(info, @APP_ID\)/s,
+  );
+  expect(program).toContain("config.allowsRunningApplicationSubstitution = NO;");
+  expect(program).toContain(
+    "config.activates = config.addsToRecentItems = config.promptsUserIfNeeded = NO;",
+  );
+  expect(program).toContain("signedPeer(fd, @APP_ID) isEqualToString:expected");
+  expect(module).toContain("signedPeer(fd, @LINK_ID)");
+  expect(module).toMatch(/linkEnabled && getuid\(\).*signedGuest\(.*@APP_ID/s);
+  expect(trust).toMatch(/getpeereid.*uid != getuid\(\).*LOCAL_PEERTOKEN.*kSecGuestAttributeAudit/s);
+  for (const code of [program, module, trust, read("link-channel.c"), read("link-policy.h")])
+    expect(code).not.toMatch(
+      /AF_INET|NSAppleScript|NSTask|posix_spawn|CGEvent|AXUIElement|ScreenCapture|cua-driver|system\s*\(/,
+    );
+});
+
+it("#3348: the connection can import only code verification from Security", () => {
+  const allowed = "_SecCodeCheckValidity (from Security)";
+  expect(() => checkLinkImports(allowed)).not.toThrow();
+  expect(() => checkLinkImports("")).toThrow("unexpected security imports");
+  expect(() => checkLinkImports(allowed + "\n_SecItemCopyMatching (from Security)")).toThrow(
+    "unexpected security imports",
+  );
+  expect(() => buildEngineLink("unused", "linux-x64", null, digest)).toThrow("matching engine");
+  expect(() => buildEngineLink("unused", "darwin-x64", "invalid", digest)).toThrow(
+    "valid release team",
+  );
+});
+
+it.skipIf(process.platform === "win32")(
+  "#3348: a private invitation passes a stream once, after both checks, and closes on Stop, timeout or either exit",
+  () => {
+    // Keep the Unix socket address short even when the runner's temporary path is long.
+    const dir = tempDir("ct-link-", "/tmp");
+    const test = join(dir, "channel");
+    execFileSync("cc", [
+      "-std=gnu17",
+      "-DLINK_ENABLED=0",
+      "-O2",
+      join(source, "link-channel.c"),
+      join(fixture, "link-channel.c"),
+      "-o",
+      test,
+    ]);
+    const inbox = join(dir, "inbox");
+    execFileSync(test, [inbox], { cwd: dir, timeout: 15_000 });
+    expect(readdirSync(inbox)).toEqual([]);
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#3348: only the serving sibling, matching release and one compatible installed desktop qualify",
+  () => {
+    const dir = tempDir("link-policy-");
+    const test = join(dir, "policy");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      "-O2",
+      "-framework",
+      "Foundation",
+      join(fixture, "link-policy.m"),
+      "-o",
+      test,
+    ]);
+    execFileSync(test, [dir, digest], { cwd: dir });
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#3348: compile both bare Mac executables and load only the universal desktop module",
+  () => {
+    const app = tempDir("link-load-");
+    const helpers = join(app, "Contents", "Helpers");
+    for (const target of ["darwin-arm64", "darwin-x64"] as const) {
+      const program = join(app, target);
+      buildEngineLink(program, target, null, digest);
+      const arch = execFileSync("/usr/bin/lipo", ["-archs", program], { encoding: "utf8" });
+      expect(arch.trim()).toBe(target === "darwin-arm64" ? "arm64" : "x86_64");
+      expect(readFileSync(program).includes(digest)).toBe(true);
+    }
+    buildLinkModule(helpers, null);
+    expect(readdirSync(helpers)).toEqual([LINK_MODULE]);
+    const before = process.getActiveResourcesInfo().sort();
+    checkLinkModule(app);
+    expect(process.getActiveResourcesInfo().sort()).toEqual(before);
+  },
+  30_000,
+);

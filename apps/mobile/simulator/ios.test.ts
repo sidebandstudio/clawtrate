@@ -4014,6 +4014,9 @@ describe("the iOS app", () => {
           tap("Reply"),
           waitFor({ id: "reply-bar" }, 10_000),
           typeInto("composer-field", "And the logs"),
+          // The cover's keyboard can move Send after Maestro reads its position.
+          dismissKeyboard,
+          still,
           tap({ id: "send" }),
           waitFor(lit("Noted: And the logs"), 120_000),
           waitFor({ id: "reply-quote" }, 60_000),
