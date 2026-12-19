@@ -6104,7 +6104,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
+    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the navigation bar, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
     // Ten minutes between its two messages, on a runner four times slower than here.
     { tags: ["engine"], timeout: 60 * 60_000 },
     async ({ annotate }) => {
