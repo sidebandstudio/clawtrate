@@ -238,6 +238,10 @@ export const BOT_COMMANDS = {
     if (bot.permissions === permissions) return;
     await client.command("bot.update", { botId, permissions });
   },
+  async setBotClosedTo(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, closedTo: command.closedTo });
+  },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, effort } = command;
