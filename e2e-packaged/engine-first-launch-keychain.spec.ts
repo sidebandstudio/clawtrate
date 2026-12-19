@@ -743,8 +743,9 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}(,|$)`) }),
         `${label}: nothing of This Mac in the paired computer's view`,
       ).toHaveCount(0);
-      // At once it says the paired computer's view syncs, long before a long wait's line: on that
-      // computer's own button in the rail's foot, or beside the chat's title in one pane.
+      // At once, long before a long wait's line: beside the chat's title in one pane it says the
+      // paired computer's view syncs; on that computer's own button in the rail's foot, that it is
+      // connecting to it, with when it last synced.
       const { connection } = (await shownState(view)).state;
       const computer = connection.computer ?? "";
       expect(computer, `${label}: named by the paired computer`).toBe(
@@ -766,11 +767,17 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         );
       } else {
         const foot = view.getByRole("button", {
-          name: new RegExp(`^${escaped(computer)}, syncing\\. Last synced `),
+          name: new RegExp(
+            `^${escaped(computer)}, connecting to ${escaped(computer)}\\. Last synced `,
+          ),
         });
-        await expect(foot, `${label}: Syncing… on the paired computer's button`).toContainText(
-          "Syncing…",
+        await expect(foot, `${label}: connecting, on the paired computer's button`).toContainText(
+          `Connecting to ${computer}…`,
           { timeout: MS.visible },
+        );
+        await expect(foot, `${label}: when it last synced`).toHaveAttribute(
+          "title",
+          /^Last synced /,
         );
         await expect(foot.locator(".status-dot"), `${label}: busy`).toHaveAttribute(
           "data-status",
