@@ -2460,6 +2460,31 @@ describe("a brief asked for in an ordinary turn", () => {
     expect(e.record.view((state) => pushKindOf(event, state))).toBe("finished");
   });
 
+  it.each(["unchanged", "removed", "made a brief"])(
+    "#3539: a plain routine that calls start_brief keeps its routine notification when %s",
+    async (change) => {
+      const e = await engine();
+      const run = await e.run(e.routine("plain"));
+      expect((await run.start()).error).toBe(false);
+      expect((await run.call({ title: "This morning", ...EMPTY })).error).toBe(false);
+      expect(handoffOf(e.record, run.turnId)?.checkInId).toBeNull();
+      if (change === "removed") e.commit("checkin.remove", { checkInId: run.checkInId });
+      if (change === "made a brief") {
+        e.commit("checkin.update", {
+          checkInId: run.checkInId,
+          purpose: "brief",
+          reads: ALL_READS,
+          deliver: { chat: true, phone: false },
+        });
+      }
+      const done = until(e.record, (event) => ended(event) && event.taskId === run.taskId);
+      e.held.shift()!();
+      const event = await done;
+      expect(event.payload.status).toBe("finished");
+      expect(e.record.view((state) => pushKindOf(event, state))).toBe("routine");
+    },
+  );
+
   it("#3539: tells the bot in its rules to call start_brief, then publish_brief, when the person asks for a brief", () => {
     expect(TOOLS_RULES).toContain(
       "when the person asks you for a brief, call start_brief, then publish_brief.",
