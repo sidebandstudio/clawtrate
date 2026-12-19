@@ -473,10 +473,18 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // them, editing the time, leaves them as they were.
     const brief = briefFields(command.payload, checkIn);
     if (typeof brief === "string") return { refused: brief };
-    // A routine made a brief isn't one beside a brief that already goes to its task.
-    if (brief.purpose === "brief" && checkIn.purpose !== "brief" && checkIn.taskId !== null) {
-      const there = state.briefOfTask(checkIn.taskId);
-      if (there !== undefined && there.id !== checkIn.id) return { refused: CHAT_HAS_BRIEF };
+    // A brief kept in its chat stays there: an edit never moves it to a new task each run (an
+    // absent or null target counts as one). One made a brief in its chat, or brought back to it,
+    // isn't one beside a brief that already goes there.
+    const target = fieldsGiven.target ?? checkIn.target;
+    const isBrief = (brief.purpose === undefined ? checkIn.purpose : brief.purpose) === "brief";
+    if (isBrief && checkIn.taskId !== null) {
+      const kept = checkIn.purpose === "brief" && checkIn.target === "one-task";
+      if (kept && target !== "one-task") return { refused: CHAT_FIXED };
+      if (!kept && target === "one-task") {
+        const there = state.briefOfTask(checkIn.taskId);
+        if (there !== undefined && there.id !== checkIn.id) return { refused: CHAT_HAS_BRIEF };
+      }
     }
     const given = { ...fieldsGiven, ...brief };
     if (Object.keys(given).length === 0) return NOTHING;
@@ -564,7 +572,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       };
     }
     // A brief that named its chat isn't put back beside one made for that chat since.
-    if (checkIn.purpose === "brief" && checkIn.taskId !== null) {
+    if (checkIn.purpose === "brief" && checkIn.target === "one-task" && checkIn.taskId !== null) {
       const there = state.briefOfTask(checkIn.taskId);
       if (there !== undefined && there.id !== checkIn.id) return { refused: CHAT_HAS_BRIEF };
     }

@@ -175,7 +175,7 @@ export interface CheckInView {
   botMadeCheckIns(botId: string): number;
   /** Whether the person removed the check-in an import made from `sourceId`. */
   checkInSourceRemoved(sourceId: string): boolean;
-  /** The brief routine, not deleted, whose runs go to the task; undefined for none. */
+  /** The brief routine, not deleted, whose runs stay in the task; undefined for none. */
   briefOfTask(taskId: string): CheckIn | undefined;
 }
 
@@ -225,7 +225,8 @@ export function checkInView(db: DatabaseSync): CheckInView {
     briefOfTask: (taskId) =>
       one(
         toCheckIn,
-        `SELECT * FROM check_ins WHERE task_id = ? AND purpose = 'brief' AND removed_at IS NULL
+        `SELECT * FROM check_ins
+         WHERE task_id = ? AND purpose = 'brief' AND target = 'one-task' AND removed_at IS NULL
          ORDER BY rowid LIMIT 1`,
         taskId,
       ),
