@@ -152,6 +152,26 @@ describe("memory edge cases", () => {
     expect(listMemory(place, id)).toEqual([]);
   });
 
+  it("#3546: notes of a task deleted while the engine was stopped go when it starts again", () => {
+    const { place, record, botsRoot, id } = setUp();
+    remember(place, id, TASK, "task", "Draft the cover letter.", PLANNER, 1000);
+    // Deleted with nothing watching, as when the engine stops before the notes went.
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    const notes = join(botsRoot, id, "memory", "tasks", `${TASK}.md`);
+    expect(existsSync(notes)).toBe(true);
+    watchMemory(place, () => 3000)();
+    expect(existsSync(notes)).toBe(false);
+    expect(record.memoryRows().files()).not.toContain(`bot/${id}/memory/tasks/${TASK}.md`);
+  });
+
+  it("#3546: a save of formatted text already there is found as it would be saved, and written once", () => {
+    const { place, botsRoot, id } = setUp();
+    const save = () => remember(place, id, TASK, "bot", "**Likes tea.**", PLANNER, 1000);
+    expect(save()).toEqual({ text: "Likes tea.", existed: false });
+    expect(save()).toEqual({ text: "Likes tea.", existed: true });
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe("- **Likes tea.**\n");
+  });
+
   it("#3546: a list while the bot's turn runs leaves its edit to the turn's end", () => {
     const { place, record, botsRoot, id } = setUp();
     seeMemory(place, id, TASK);

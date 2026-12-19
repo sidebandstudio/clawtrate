@@ -211,18 +211,20 @@ export function remember(
     fileFor(scope, taskId),
     (content) => {
       const items = memoryItems(content);
-      const there = items.find((item) => oneLine(item.text) === line);
+      const next = addMemoryItem(content, line);
+      const after = memoryItems(next);
+      // Compared as it would be saved: `**Likes tea.**` is saved as `Likes tea.`.
+      const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
+      const there = items.find((item) => oneLine(item.text) === oneLine(added ?? line));
       if (there !== undefined) {
         saved = { text: there.text, existed: true };
         return undefined;
       }
-      const next = addMemoryItem(content, line);
-      const after = memoryItems(next);
       // Appended inside an open comment or fence, it would be no item at all.
-      if (after.length !== items.length + 1) {
+      if (added === undefined) {
         throw new BotError("invalid", "the end of that file would hide a new item");
       }
-      saved = { text: after.at(-1)!.text, existed: false };
+      saved = { text: added, existed: false };
       return next;
     },
     source,
@@ -400,6 +402,21 @@ export function writtenByPerson<T>(
  */
 export function watchMemory(place: MemoryPlace, now: () => number): () => void {
   const { record } = place;
+  const dropNotes = (botId: string, taskId: string, notes: MemoryFile) => {
+    record.memoryRows().forget(keyOf(botId, notes));
+    try {
+      removeTaskNotes(place.botsRoot, botId, taskId);
+    } catch {
+      // Its bot's folder is gone: nothing there to remove.
+    }
+  };
+  // Notes the engine recorded for a task deleted while it stopped before they went.
+  for (const key of record.memoryRows().files()) {
+    const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
+    const notes = notesOf(taskId);
+    const gone = record.view((state) => state.task(taskId)) === undefined;
+    if (botId !== undefined && notes !== undefined && gone) dropNotes(botId, taskId, notes);
+  }
   return record.subscribe((event) => {
     if (event.kind === "bot.purged") {
       record.memoryRows().forget(`bot/${String(event.payload.botId)}/`);
@@ -409,13 +426,7 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
     if (event.kind === "task.deleted" && taskId != null) {
       const { botId } = event.payload;
       const notes = notesOf(taskId);
-      if (typeof botId !== "string" || notes === undefined) return;
-      record.memoryRows().forget(keyOf(botId, notes));
-      try {
-        removeTaskNotes(place.botsRoot, botId, taskId);
-      } catch {
-        // Its bot's folder is gone: nothing there to remove.
-      }
+      if (typeof botId === "string" && notes !== undefined) dropNotes(botId, taskId, notes);
       return;
     }
     if (event.kind !== "turn.ended" || taskId == null) return;
