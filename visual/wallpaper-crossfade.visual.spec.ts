@@ -2,8 +2,8 @@
 // drawn, then they change in one opacity crossfade; under reduced motion it swaps straight. Every
 // check steps the page clock one frame at a time across the change and reads each frame: never one
 // with no picture between two pictured themes, never more than two pictures or wallpaper canvases,
-// nothing moving on the picture leaving, and exactly one picture once it is over. The fade itself
-// runs on the browser's own time: a check finishes it, never waits for it.
+// nothing moving on the picture leaving, and exactly one picture once it is over. Each fade holds
+// its first frame until the check sees it and runs it to its end.
 import { test, type Page } from "@playwright/test";
 import { THEMES, type Theme as GalleryTheme } from "../packages/ui/src/appearance/themes.ts";
 import { savedRecord } from "../packages/ui/src/appearance/theme-file.ts";
@@ -58,6 +58,13 @@ async function open(page: Page, theme: string, mode = "dark") {
   await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
   await page.goto(`/?${SCENE}&theme=${mode}`);
   await page.locator(".app").waitFor();
+  // CSS runs on the browser's clock. Under throttle a whole fade can pass between two reads
+  // of the same page time. Pause just the wallpaper fades until finishFades advances them.
+  await page.addStyleTag({
+    content: `.conversation > :is(.wallpaper-hold[data-fading], [data-arriving]) {
+      animation-play-state: paused !important;
+    }`,
+  });
   await settled(page, pictured);
 }
 
@@ -80,17 +87,20 @@ const look = (page: Page) =>
     const photo = chat.querySelector(":scope > .conversation-wallpaper :is(img, video)");
     const hold = chat.querySelector<HTMLElement>(":scope > .wallpaper-hold");
     const held = hold?.firstElementChild;
+    const animations = hold?.getAnimations({ subtree: true }) ?? [];
+    const leave = animations.find(
+      (each) => (each as CSSAnimation).animationName === "wallpaper-leave",
+    );
     const pictures = Number(shown(canvas) || shown(photo) || framed) + Number(shown(held));
     return {
       pictures,
       canvases: chat.querySelectorAll(":scope > :is(.chat-landscape, .wallpaper-hold) canvas")
         .length,
       // Light or weather moving on the picture leaving.
-      leavingMoves: (hold?.getAnimations({ subtree: true }) ?? []).filter(
-        (each) => (each as CSSAnimation).animationName !== "wallpaper-leave",
-      ).length,
+      leavingMoves: animations.filter((each) => each !== leave).length,
       held: !!held,
       fading: hold?.dataset.fading !== undefined,
+      fadeAnimation: leave !== undefined,
       arriving: !!chat.querySelector(":scope > [data-arriving]"),
       palette: root.dataset.palette,
     };
@@ -149,7 +159,7 @@ function pictured(seen: Look[]) {
   ).not.toContain(0);
   expect(Math.max(...seen.map((each) => each.pictures))).toBeLessThanOrEqual(2);
   expect(Math.max(...seen.map((each) => each.canvases))).toBeLessThanOrEqual(2);
-  expect(seen.map((each) => each.leavingMoves)).not.toContain(1);
+  expect(Math.max(...seen.map((each) => each.leavingMoves))).toBe(0);
   const last = seen.at(-1)!;
   expect(last).toMatchObject({ pictures: 1, held: false, fading: false, arriving: false });
   expect(last.canvases).toBeLessThanOrEqual(1);
@@ -178,7 +188,7 @@ for (const rate of [1, 6, 30]) {
         const seen = await frames(page, () => pick(page, to));
         pictured(seen);
         // It faded: the picture leaving was held, then faded over the one drawn.
-        expect(seen.some((each) => each.held && each.fading)).toBe(true);
+        expect(seen.some((each) => each.held && each.fading && each.fadeAnimation)).toBe(true);
       });
 
     test("#3586: the theme panel's Save on a pictured theme in use repaints it with no frame without a picture", async ({
@@ -194,7 +204,7 @@ for (const rate of [1, 6, 30]) {
         editor.getByRole("button", { name: "Save theme" }).click(),
       );
       pictured(seen);
-      expect(seen.some((each) => each.held && each.fading)).toBe(true);
+      expect(seen.some((each) => each.held && each.fading && each.fadeAnimation)).toBe(true);
     });
 
     test("#3586: Customize a copy's Save keeps the picture until the copy's own is drawn", async ({
@@ -210,7 +220,7 @@ for (const rate of [1, 6, 30]) {
         editor.getByRole("button", { name: "Save theme" }).click(),
       );
       pictured(seen);
-      expect(seen.some((each) => each.held && each.fading)).toBe(true);
+      expect(seen.some((each) => each.held && each.fading && each.fadeAnimation)).toBe(true);
     });
 
     test("#3586: a reload shows the picture as before, with nothing held and no fade", async ({
@@ -220,7 +230,9 @@ for (const rate of [1, 6, 30]) {
       await page.reload();
       await page.locator(".app").waitFor();
       const seen = await frames(page, async () => {});
-      expect(seen.some((each) => each.held || each.fading || each.arriving)).toBe(false);
+      expect(
+        seen.some((each) => each.held || each.fading || each.fadeAnimation || each.arriving),
+      ).toBe(false);
       expect(seen.at(-1)!.pictures).toBe(1);
     });
 
@@ -269,9 +281,9 @@ for (const rate of [1, 6, 30]) {
         await page.clock.runFor(16);
         const now = await look(page);
         before.push(now);
-        if (now.fading) break;
+        if (now.fading && now.fadeAnimation) break;
       }
-      expect(before.at(-1)!.fading).toBe(true);
+      expect(before.at(-1)).toMatchObject({ fading: true, fadeAnimation: true });
       const seen = await frames(page, () => pick(page, "Iris"));
       pictured([...before, ...seen]);
       expect(seen.at(-1)!.palette).toBe("iris");
@@ -283,7 +295,7 @@ for (const rate of [1, 6, 30]) {
       await open(page, "ocean");
       const out = await frames(page, () => pick(page, "Plain"), false);
       // The picture is there until it fades: no frame without it before the fade starts.
-      const fadeStarts = out.findIndex((each) => each.fading);
+      const fadeStarts = out.findIndex((each) => each.fading && each.fadeAnimation);
       expect(fadeStarts).toBeGreaterThan(0);
       expect(out.slice(0, fadeStarts + 1).map((each) => each.pictures)).not.toContain(0);
       expect(out.at(-1)).toMatchObject({ pictures: 0, held: false, canvases: 0 });
@@ -328,7 +340,7 @@ test.describe("under reduced motion", () => {
       await open(page, from);
       const seen = await frames(page, () => pick(page, to));
       pictured(seen);
-      expect(seen.some((each) => each.fading || each.arriving)).toBe(false);
+      expect(seen.some((each) => each.fading || each.fadeAnimation || each.arriving)).toBe(false);
     });
 
   test("#3586: a colours-only theme to a pictured one: the picture comes in at once", async ({
@@ -336,7 +348,7 @@ test.describe("under reduced motion", () => {
   }) => {
     await open(page, "custom-fedcba9876543210");
     const seen = await frames(page, () => pick(page, "Ocean"));
-    expect(seen.some((each) => each.fading || each.arriving)).toBe(false);
+    expect(seen.some((each) => each.fading || each.fadeAnimation || each.arriving)).toBe(false);
     expect(seen.at(-1)).toMatchObject({ pictures: 1, held: false });
   });
 });
