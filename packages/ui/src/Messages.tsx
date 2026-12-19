@@ -1121,14 +1121,37 @@ export function ThreadView({
       element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX;
     followTop.current = following.current ? element.scrollTop : null;
   }, [messageId]);
-  useHoldPlace(scroller, following, followTop, toEnd);
+  // The browser reports a scroll a frame late, so an update can arrive before it. A view moved up
+  // from where the end was put was scrolled away by the reader, and onScroll will stop following
+  // it: so does this, instead of pulling it back (#3489).
+  const follow = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    if (
+      followTop.current !== null &&
+      followTop.current - element.scrollTop >= 1 &&
+      element.scrollHeight - element.scrollTop - element.clientHeight >= 1
+    ) {
+      following.current = false;
+      followTop.current = null;
+      return;
+    }
+    toEnd();
+  }, [toEnd]);
+  useHoldPlace(scroller, following, followTop, follow);
+  const lastTop = useRef(0);
   const onScroll = () => {
     const element = scroller.current!;
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    // Less than a pixel from where the end was put is rounding or a bounce: any more is the
+    // reader's, and stops following however near the end it leaves them. Only a scroll down
+    // that reaches the end follows it again, not the end coming to the reader (#3489).
     const kept =
-      following.current && followTop.current !== null && element.scrollTop >= followTop.current - 1;
+      following.current && followTop.current !== null && followTop.current - element.scrollTop < 1;
+    const down = element.scrollTop > lastTop.current;
+    lastTop.current = element.scrollTop;
     if (kept && distance > 1) return toEnd();
-    following.current = kept || distance < NEAR_BOTTOM_PX;
+    following.current = kept || (distance < 1 && down);
     followTop.current = following.current ? element.scrollTop : null;
   };
   if (!env) return null;
