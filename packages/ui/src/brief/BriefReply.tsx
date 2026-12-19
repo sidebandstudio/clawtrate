@@ -43,6 +43,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { itemText } from "../message-words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
+import { RepeatBrief } from "./Repeat.tsx";
 import { readLine } from "./words.ts";
 import "./brief.css";
 
@@ -818,6 +819,7 @@ export function BriefReply({
           </ul>
         </Section>
       )}
+      <RepeatBrief brief={brief} bot={bot} sentAt={sentAt} />
     </article>
   );
 }

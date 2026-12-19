@@ -356,19 +356,86 @@ export function withBriefs(state: ClawtrateState, now: number): ClawtrateState {
   };
 }
 
+/** An answer after a moment, as the engine's comes, with its change applied as it lands. */
+function later(answer: unknown, land?: () => void): Promise<unknown> {
+  return new Promise((resolve) =>
+    setTimeout(() => {
+      land?.();
+      resolve(answer);
+    }, 300),
+  );
+}
+
+/**
+ * The next run of a time-of-day schedule ("30 7 * * 1-5" in its zone) after `now`, found a minute at
+ * a time through the next eight days; null for any other schedule.
+ */
+function nextAt(schedule: Routine["schedule"], now: number): number | null {
+  const parts = schedule.kind === "cron" ? schedule.expr?.split(" ") : undefined;
+  if (!parts || parts.length !== 5) return null;
+  const [minute, hour, , , dow] = parts.map((part) => part!);
+  const days =
+    dow === "*"
+      ? [0, 1, 2, 3, 4, 5, 6]
+      : dow === "1-5"
+        ? [1, 2, 3, 4, 5]
+        : dow!.split(",").map(Number);
+  const tz = schedule.tz ?? "UTC";
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    hour: "numeric",
+    minute: "numeric",
+    weekday: "short",
+  });
+  const week = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const start = Math.floor(now / MINUTE) * MINUTE + MINUTE;
+  for (let at = start; at < now + 8 * DAY; at += MINUTE) {
+    const p = Object.fromEntries(format.formatToParts(at).map((each) => [each.type, each.value]));
+    if (
+      Number(p.minute) === Number(minute) &&
+      Number(p.hour) === Number(hour) &&
+      days.includes(week.indexOf(String(p.weekday)))
+    )
+      return at;
+  }
+  return null;
+}
+
 /**
  * The two brief routine commands, answered on the fixture's state as the engine would: refused
  * with `NotAvailable` unless the state's engine keeps briefs, not sent without admin access or to
  * another engine than the editor's, and an edit changes only the fields it gives. Undefined for
  * any other command.
  */
-export function briefCommands() {
+export function briefCommands(turnOn: string | null = null) {
   let made = 0;
+  // Landed on the engine and not listed yet (`briefon=unlisted`): read, then listed on a refresh.
+  let unlisted: Routine[] = [];
   return (
     command: BridgeCommand,
     get: () => ClawtrateState,
     set: (state: ClawtrateState) => void,
   ): Promise<unknown> | undefined => {
+    // On an engine that keeps briefs, the bot's routines as the state lists them, read a moment
+    // later; the list is the state's already.
+    if (command.type === "readBotRoutines" && get().connection.briefs === true)
+      return later(null).then(() => ({
+        routines: [...get().routines.routines, ...unlisted].filter(
+          (each) => each.botId === command.botId,
+        ),
+        omitted: 0,
+      }));
+    if (command.type === "refreshRoutines" && get().connection.briefs === true) {
+      const now = get();
+      if (unlisted.length > 0)
+        set({
+          ...now,
+          routines: { ...now.routines, routines: [...now.routines.routines, ...unlisted] },
+        });
+      unlisted = [];
+      return Promise.resolve();
+    }
     if (!isBriefCommand(command)) return undefined;
     const state = get();
     if (state.connection.briefs !== true) return Promise.reject(NOT_AVAILABLE());
@@ -376,8 +443,11 @@ export function briefCommands() {
     if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
       return Promise.resolve({ status: "not-sent", reason: "gateway" });
     const { routines } = state.routines;
-    const put = (next: Routine[]) =>
-      set({ ...state, routines: { ...state.routines, routines: next } });
+    // Applied to the state as it is when the answer lands.
+    const put = (next: Routine[]) => {
+      const now = get();
+      set({ ...now, routines: { ...now.routines, routines: next } });
+    };
     if (command.type === "createBriefRoutine") {
       const { input } = command;
       if (input.target !== "isolated" && input.target !== "other")
@@ -385,6 +455,12 @@ export function briefCommands() {
           status: "refused",
           error: "A routine here runs in a new task each run or in the same task.",
         });
+      if (turnOn === "refuse") {
+        const name = state.bots.find((each) => each.id === input.botId)?.name ?? "That bot";
+        return later({ status: "refused", error: `${name} isn't ready yet.` });
+      }
+      if (turnOn === "archived")
+        return later({ status: "refused", error: "That chat is archived." });
       // As made: never run yet. Its runs go to the chat it names, on an engine that takes one, else
       // to a task its first run makes.
       const { sharedSessionKey: _, lastTurn: __, ...like } = fixtureBriefRoutine(Date.now());
@@ -395,9 +471,21 @@ export function briefCommands() {
           status: "refused",
           error: "A routine that names its chat runs in that chat every time.",
         });
+      const madeAs = (id: string): Routine => ({
+        ...like,
+        ...fields,
+        ...(chat ? { sharedSessionKey: taskId } : {}),
+        id,
+        nextRunAt: nextAt(input.schedule, Date.now()),
+        lastRunAt: null,
+        lastStatus: null,
+        canRecreate: input.target === "isolated",
+      });
+      // Made on another device a moment before this one arrives.
+      if (turnOn === "taken" && chat) put([...routines, madeAs("routine-brief-elsewhere")]);
       if (
         chat &&
-        routines.some(
+        get().routines.routines.some(
           (each) =>
             each.purpose === "brief" && each.target === "other" && each.sharedSessionKey === taskId,
         )
@@ -406,27 +494,42 @@ export function briefCommands() {
           status: "refused",
           error: "That chat already has a brief routine.",
         });
-      const routine: Routine = {
-        ...like,
-        ...fields,
-        ...(chat ? { sharedSessionKey: taskId } : {}),
-        id: `routine-brief-${++made}`,
-        lastRunAt: null,
-        lastStatus: null,
-        canRecreate: input.target === "isolated",
-      };
-      put([...routines, routine]);
-      return Promise.resolve({ status: "saved", routine });
+      const routine = madeAs(`routine-brief-${++made}`);
+      if (turnOn === "unknown" || turnOn === "unlisted") {
+        // No answer comes; the routine lands a second later all the same, listed at once or only
+        // on the next refresh.
+        setTimeout(() => {
+          if (turnOn === "unlisted") unlisted = [...unlisted, routine];
+          else put([...get().routines.routines, routine]);
+        }, 1_000);
+        return later({ status: "unknown", error: "The engine didn't answer in time." });
+      }
+      return later({ status: "saved", routine }, () => put([...get().routines.routines, routine]));
     }
-    const current = routines.find((each) => each.id === command.id);
+    // An edit of one landed and not listed yet lists it.
+    const waiting = unlisted.find((each) => each.id === command.id);
+    if (waiting) {
+      unlisted = unlisted.filter((each) => each !== waiting);
+      put([...routines, waiting]);
+    }
+    const current = (waiting ? get().routines.routines : routines).find(
+      (each) => each.id === command.id,
+    );
     if (current === undefined) return Promise.resolve({ status: "deleted" });
     if (current.purpose !== "brief" && (command.edit.reads || command.edit.deliver))
       return Promise.resolve({
         status: "refused",
         error: "Only a brief says what it reads and where it goes.",
       });
-    const routine: Routine = { ...current, ...command.edit };
-    put(routines.map((each) => (each.id === command.id ? routine : each)));
-    return Promise.resolve({ status: "saved", routine });
+    const routine: Routine = {
+      ...current,
+      ...command.edit,
+      ...(command.edit.schedule && current.enabled
+        ? { nextRunAt: nextAt(command.edit.schedule, Date.now()) }
+        : {}),
+    };
+    return later({ status: "saved", routine }, () =>
+      put(get().routines.routines.map((each) => (each.id === command.id ? routine : each))),
+    );
   };
 }
