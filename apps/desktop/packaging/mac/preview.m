@@ -3,7 +3,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <unistd.h>
 
-extern const char *unavailable(CGDirectDisplayID display);
+extern const char *previewBlocked(CGDirectDisplayID display, BOOL includeApp);
 
 API_AVAILABLE(macos(13.0))
 @interface Preview : NSObject <SCStreamOutput, SCStreamDelegate>
@@ -48,10 +48,8 @@ API_AVAILABLE(macos(13.0))
 
 // One byte from the app asks for the latest frame. Closing its pipe ends capture.
 API_AVAILABLE(macos(13.0))
-int watchDisplay(CGDirectDisplayID display, BOOL full) {
-#ifndef ENGINE_HOST
+int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) {
     pid_t parent = getppid();
-#endif
     Preview *output = [Preview new];
     output.ready = dispatch_semaphore_create(0);
     output.context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
@@ -60,14 +58,14 @@ int watchDisplay(CGDirectDisplayID display, BOOL full) {
         completionHandler:^(SCShareableContent *content, NSError *error) {
         SCDisplay *screen = nil;
         for (SCDisplay *item in content.displays) if (item.displayID == display) screen = item;
-        if (!screen || !screen.width || !screen.height || unavailable(display)) exit(1);
+        if (!screen || !screen.width || !screen.height || previewBlocked(display, includeApp)) exit(1);
         // Only the embedded viewer sits on this display. A paired viewer must see every
         // window that can receive its click, including the desktop app if it is open.
         NSMutableArray *excluded = [NSMutableArray array];
-#ifndef ENGINE_HOST
-        for (SCRunningApplication *app in content.applications)
-            if (app.processID == parent) [excluded addObject:app];
-#endif
+        if (!includeApp) {
+            for (SCRunningApplication *app in content.applications)
+                if (app.processID == parent) [excluded addObject:app];
+        }
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:screen
             excludingApplications:excluded exceptingWindows:@[]];
         SCStreamConfiguration *config = [SCStreamConfiguration new];
@@ -87,7 +85,7 @@ int watchDisplay(CGDirectDisplayID display, BOOL full) {
     while (getchar() != EOF) {
         @autoreleasepool {
             NSString *frame = output.frame;
-            const char *blocked = unavailable(display);
+            const char *blocked = previewBlocked(display, includeApp);
             puts(blocked ?: (frame.UTF8String ?: "failed"));
             fflush(stdout);
             if (blocked || !frame) break;
