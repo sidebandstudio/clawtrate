@@ -129,7 +129,8 @@ export function memoryItemCommands(now: number) {
     >,
   ) => {
     const { botId } = command;
-    if (command.type === "listMemoryItems") return items.filter(mine(botId)).map(shown);
+    if (command.type === "listMemoryItems")
+      return { items: items.filter(mine(botId)).map(shown), unread: [] };
     if (command.type === "addMemoryItem") {
       const { scope, taskId, text } = command;
       const at = scope === "personal" ? null : botId;

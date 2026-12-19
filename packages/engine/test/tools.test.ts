@@ -1303,7 +1303,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       "- Accepted an internship.\n",
     );
     // Another bot lists it, as saved by this one in this task and turn.
-    expect(listMemory(place, "bo")).toMatchObject([
+    expect(listMemory(place, "bo").items).toMatchObject([
       {
         scope: "personal",
         text: "Accepted an internship.",
@@ -1326,7 +1326,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       text: "Nothing like that is in the person's profile.",
       error: true,
     });
-    expect(listMemory(place, "bo").filter((item) => item.scope === "personal")).toEqual([]);
+    expect(listMemory(place, "bo").items.filter((item) => item.scope === "personal")).toEqual([]);
   });
 
   it("#3546: keeps the profile from a bot that does not use it", async () => {

@@ -19,7 +19,7 @@ import { utf8Length } from "./encoding.ts";
 import {
   MAX_MEMORY_BYTES,
   type MemoryDocument,
-  type MemoryEntry,
+  type MemoryItems,
   type MemoryList,
   type MemoryScope,
 } from "./memory.ts";
@@ -1513,7 +1513,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listHandedFiles: HandedFileList;
   readTaskFile: FileRead;
   listMemory: MemoryList;
-  listMemoryItems: MemoryEntry[];
+  listMemoryItems: MemoryItems;
   changeMemoryItem: void;
   addMemoryItem: void;
   readMemory: MemoryDocument;

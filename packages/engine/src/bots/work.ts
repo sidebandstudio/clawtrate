@@ -501,7 +501,7 @@ export function botReaders(options: {
         return refusalOf(error);
       }
     },
-    "bot.memory": aboutReadyBot(record, (botId) => ({ items: listMemory(options, botId) })),
+    "bot.memory": aboutReadyBot(record, (botId) => listMemory(options, botId)),
     "bot.commands": commands,
     // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
     "bot.skill": aboutReadyBot(record, (botId, payload) => {

@@ -32,6 +32,10 @@ export type MemoryEntry = {
   source: MemorySource;
   updatedAt: number;
 };
+/** On the engine: a memory file it couldn't read, and why, as a sentence. */
+export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; reason: string };
+/** On the engine: the items of the files it read, and those it couldn't. */
+export type MemoryItems = { items: MemoryEntry[]; unread: MemoryUnread[] };
 export type MemoryList = { files: MemoryFile[]; notesError: string | null; truncated: boolean };
 
 type Request = (method: string, params: unknown) => Promise<unknown>;

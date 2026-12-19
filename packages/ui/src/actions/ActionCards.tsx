@@ -463,7 +463,7 @@ function ForgetMemory({ call, env }: { call: ActionCall; env: ActionEnv }) {
     if (!offered || !bridge) return;
     let active = true;
     bridge.invoke({ type: "listMemoryItems", botId }).then(
-      (items) => {
+      ({ items }) => {
         if (active) setItem(rememberedItem(items, title, env.taskKey));
       },
       // Not read: nothing is offered.
