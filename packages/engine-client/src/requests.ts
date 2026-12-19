@@ -65,7 +65,10 @@ type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 type Support = Pick<ConnectionState, "replyQuotes" | "briefs" | "briefRoutines">;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
-function canRepeat({ kind, payload }: Request, now: Support, before: Support): boolean {
+function canRepeat(
+  { frame: { kind, payload }, sentWithBriefRoutines }: Pending,
+  now: Support,
+): boolean {
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
@@ -81,11 +84,13 @@ function canRepeat({ kind, payload }: Request, now: Support, before: Support): b
     deliver !== null &&
     "phone" in deliver &&
     deliver.phone === false;
-  return !quiet || before.briefRoutines === false;
+  return !quiet || sentWithBriefRoutines === false;
 }
 
 interface Pending {
   frame: Request;
+  /** The first welcome at send time. A change of address can reset the connection before retry. */
+  sentWithBriefRoutines?: boolean | undefined;
   /** Its id, and how many times it went out. */
   went: Went;
   /** A read sent once: never kept for a later connection, and never sent again. */
@@ -99,7 +104,7 @@ interface Pending {
   reject(error: unknown): void;
 }
 
-export function createRequests(prefix: string) {
+export function createRequests(prefix: string, support: () => Support = () => ({})) {
   const pending = new Map<string, Pending>();
   let count = 0;
 
@@ -142,7 +147,14 @@ export function createRequests(prefix: string) {
         if (send === null) return reject(new Error(NOT_CONNECTED));
         const frame = { t, id: went.id ?? `${prefix}:${++count}`, kind, payload };
         went.id = frame.id;
-        const entry: Pending = { frame, went, once, resolve, reject };
+        const entry: Pending = {
+          frame,
+          went,
+          once,
+          resolve,
+          reject,
+          sentWithBriefRoutines: support().briefRoutines,
+        };
         pending.set(frame.id, entry);
         let taken: boolean;
         try {
@@ -193,10 +205,10 @@ export function createRequests(prefix: string) {
       });
     },
     /** On a new connection, repeat only requests that still mean the same thing. */
-    resend(send: (frame: Request) => void, now: Support, before: Support) {
+    resend(send: (frame: Request) => void, now: Support) {
       for (const entry of pending.values()) {
         if (entry.once || entry.oneShot === true) continue;
-        if (!canRepeat(entry.frame, now, before)) {
+        if (!canRepeat(entry, now)) {
           pending.delete(entry.frame.id);
           entry.reject(new OutcomeUnknownError());
           continue;

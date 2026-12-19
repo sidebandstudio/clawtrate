@@ -449,6 +449,41 @@ describe("#3558: a brief routine that names its chat", () => {
     expect(made.status === "saved" && made.routine.sharedSessionKey).toBeFalsy();
   });
 
+  for (const supported of [false, true]) {
+    it(`#3558: after a port change a quiet create ${supported ? "cannot lose phone support" : "retries on the same older engine"}`, async () => {
+      const first = await engine([]);
+      let moved = false;
+      const me = await peer(first.address, {
+        reconnect: false,
+        reshape(frame) {
+          if (frame.t !== "welcome") return;
+          if (supported && !moved) frame.briefRoutines = true;
+          else delete frame.briefRoutines;
+        },
+        withhold: (frame) => !moved && frame.kind === "checkin.create",
+      });
+      const wren = await bot(me, "Wren", "Writes the morning brief.");
+      const before = commands(me).length;
+      const pending = me.apply({
+        type: "createBriefRoutine",
+        input: { ...briefRoutine(wren), deliver: { chat: true, phone: false } },
+        stamp: stamp(me.client),
+      });
+      await expect.poll(() => commands(me).length).toBe(before + 1);
+      await first.close();
+      await until(me.client, (s) => s.connection.status === "reconnecting");
+      const again = await engine([], { home: first.home });
+      expect(again.address).not.toBe(first.address);
+      moved = true;
+      await me.client.connect({ url: again.address });
+      const result = await pending;
+      const sent = commands(me).slice(before);
+      expect(sent).toHaveLength(supported ? 1 : 2);
+      if (!supported) expect(sent[1]).toEqual(sent[0]);
+      expect(result.status).toBe(supported ? "unknown" : "saved");
+    });
+  }
+
   for (const [choice, next, repeat] of [
     ["named chat", "current", true],
     ["named chat", "briefs only", false],
