@@ -591,3 +591,120 @@ describe("#3558: a brief routine that names its chat", () => {
     for (const each of sent) expect(each.payload).not.toHaveProperty("taskId");
   });
 });
+
+it("#3606: a lost Turn on is read by its original command id, only on its own engine", async () => {
+  const { me, wren } = await setUp();
+  const commandId = "repeat-attempt";
+  const here = stamp(me.client);
+  me.hold.when = (frame) => frame.t === "result";
+  const pending = me.apply({
+    type: "createBriefRoutine",
+    input: briefRoutine(wren),
+    commandId,
+    stamp: here,
+  });
+  await expect.poll(() => me.hold.frames.length).toBe(1);
+  expect(commands(me).at(-1)?.id).toBe(commandId);
+  me.sockets[0]!.socket.terminate();
+  await until(me.client, (s) => s.connection.status === "reconnecting");
+  me.hold.when = null;
+  me.clock.advance(RETRY_FIRST_MS);
+  expect(await pending).toMatchObject({ status: "unknown" });
+  await until(me.client, (s) => s.connection.status === "connected");
+  const read = { type: "readRoutineCreate", commandId, stamp: here } as const;
+  const [made] = me.hold.frames[0]!.frame.made as string[];
+  expect(await me.apply(read)).toBe(made);
+  expect(await me.apply({ ...read, commandId: "missing" })).toBeNull();
+  expect(await me.apply({ ...read, stamp: { ...here, gatewayId: "another" } })).toBeNull();
+  expect(routineWrites(me)).toHaveLength(1);
+});
+
+it("#3606: an older engine proves nothing and gets neither guarded edit nor guarded removal", async () => {
+  const { me, wren } = await setUp({
+    reshape(frame) {
+      if (frame.t === "welcome") delete frame.routineGuards;
+    },
+  });
+  const here = stamp(me.client);
+  const commandId = "repeat-old";
+  const made = await me.apply({
+    type: "createBriefRoutine",
+    input: briefRoutine(wren),
+    commandId,
+    stamp: here,
+  });
+  if (made.status !== "saved") throw new Error("Expected the brief to be saved");
+  expect(made.change).toBeUndefined();
+  expect(await me.apply({ type: "readRoutineCreate", commandId, stamp: here })).toBeNull();
+  const guard = { id: made.routine.id, stamp: here, ifChange: made.routine.id };
+  expect(
+    await me.apply({ type: "updateBriefRoutine", ...guard, edit: { name: "Early" } }),
+  ).toMatchObject({ status: "not-sent" });
+  expect(
+    await me.apply({ type: "removeRoutine", ...guard, listedOn: me.client.state.connection.hello }),
+  ).toMatchObject({ status: "not-sent" });
+  expect(routineWrites(me)).toHaveLength(1);
+});
+
+it("#3606: when only the read back fails the original create still proves its routine", async () => {
+  let loseRead = true;
+  const { me, wren } = await setUp({
+    reshape(frame) {
+      if (
+        loseRead &&
+        frame.t === "answer" &&
+        (frame.value as { purpose?: string } | null)?.purpose === "brief"
+      ) {
+        Object.assign(frame, { ok: false, reason: "Read interrupted." });
+      }
+    },
+  });
+  const commandId = "repeat-read-back";
+  const here = stamp(me.client);
+  const result = await me.apply({
+    type: "createBriefRoutine",
+    input: briefRoutine(wren),
+    commandId,
+    stamp: here,
+  });
+  expect(result.status).toBe("unknown");
+  loseRead = false;
+  const id = await me.apply({ type: "readRoutineCreate", commandId, stamp: here });
+  expect(id).toBeTruthy();
+  const listed = await me.apply({ type: "readBotRoutines", botId: wren });
+  expect(listed.routines).toMatchObject([{ id, change: id }]);
+  expect(routineWrites(me)).toHaveLength(1);
+});
+
+for (const type of ["removeRoutine", "updateBriefRoutine"] as const)
+  it(`#3606: a guarded ${type} never retries on an engine that would ignore the guard`, async () => {
+    let older = false;
+    let held = false;
+    const { me, wren } = await setUp({
+      reshape(frame) {
+        if (older && frame.t === "welcome") delete frame.routineGuards;
+      },
+      withhold: (frame) => held && frame.t === "command",
+    });
+    const here = stamp(me.client);
+    const saved = await me.apply({
+      type: "createBriefRoutine",
+      input: briefRoutine(wren),
+      stamp: here,
+    });
+    if (saved.status !== "saved") throw new Error("Expected a saved routine");
+    const guard = { id: saved.routine.id, ifChange: saved.routine.id, stamp: here };
+    held = true;
+    const pending =
+      type === "removeRoutine"
+        ? me.apply({ type, ...guard, listedOn: me.client.state.connection.hello })
+        : me.apply({ type, ...guard, edit: { name: "Early" } });
+    await expect.poll(() => routineWrites(me).length).toBe(2);
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (s) => s.connection.status === "reconnecting");
+    held = false;
+    older = true;
+    me.clock.advance(RETRY_FIRST_MS);
+    expect(await pending).toMatchObject({ status: "unknown" });
+    expect(routineWrites(me)).toHaveLength(2);
+  });

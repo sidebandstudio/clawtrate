@@ -28,7 +28,8 @@
 .scene-frame {
   display: none;
 }
-:root[data-scene-frame] .scene-frame {
+:root[data-scene-frame] .scene-frame,
+.scene-still {
   display: block;
   position: absolute;
   inset: 0;
@@ -59,7 +60,7 @@
   user-select: none;
 }
 :root[data-scene-alive] .scene-frame > :not(.scene-side),
-:root[data-scene-alive] .scene-side > :not(.scene-motion) {
+:root[data-scene-alive] .scene-frame .scene-side > :not(.scene-motion) {
   display: none;
 }
 /* With a layout the picture shows only through the frame, never in full behind it first. */
@@ -153,22 +154,23 @@
   background: var(--leaf) bottom / auto 133% no-repeat;
   mask-image: linear-gradient(0deg, #000 0 36%, #000d 48%, transparent 72%);
 }
-[data-scene-frame="left"] .scene-right :is(.scene-portrait, .scene-ground),
-[data-scene-frame="right"] .scene-left :is(.scene-portrait, .scene-ground) {
+/* Each picture answers to its own framing while two are on screen. */
+[data-framing="left"] .scene-right :is(.scene-portrait, .scene-ground),
+[data-framing="right"] .scene-left :is(.scene-portrait, .scene-ground) {
   opacity: 0.24;
 }
-[data-scene-frame="left"] .scene-left .scene-portrait,
-[data-scene-frame="right"] .scene-right .scene-portrait {
+[data-framing="left"] .scene-left .scene-portrait,
+[data-framing="right"] .scene-right .scene-portrait {
   background-size: auto max(55%, min(100%, calc(2 * var(--wing))));
   mask-image: linear-gradient(to bottom, transparent, #000 19%, #000 60%, transparent 92%);
 }
-:where([data-scene-frame="full"], .conversation:has(.transcript-inner[data-empty])) .scene-horizon {
+:where([data-framing="full"], .conversation:has(.transcript-inner[data-empty])) .scene-horizon {
   background-size: cover;
   background-position: center var(--scene-height);
   mask-image: none;
   opacity: calc(var(--scene-strength) * 0.74);
 }
-:where([data-scene-frame="full"], .conversation:has(.transcript-inner[data-empty]))
+:where([data-framing="full"], .conversation:has(.transcript-inner[data-empty]))
   :is(.scene-portrait, .scene-ground) {
   display: none;
 }
@@ -179,8 +181,9 @@
 /* As a chat narrows its two crops get shorter. Carry the quiet middle of the same picture
    through the space between them. */
 @container scenery (min-width: 560px) and (max-aspect-ratio: 3/2) {
-  :root[data-scene-shot="close"]:not([data-scene-frame="full"])
+  :root
     .conversation:not(:has(.transcript-inner[data-empty]))
+    [data-shot="close"]:not([data-framing="full"])
     .scene-middle {
     display: block;
     position: absolute;
@@ -189,10 +192,10 @@
     mask-image: linear-gradient(transparent 6%, #000 31% 68%, transparent 95%);
     opacity: 0.5;
   }
-  :root[data-scene-shot="close"] .conversation .scene-portrait {
+  :root .conversation [data-shot="close"] .scene-portrait {
     mask-image: linear-gradient(transparent, #000 10%, #000 32%, #000c 43%, transparent 71%);
   }
-  :root[data-scene-shot="close"] .conversation .scene-ground {
+  :root .conversation [data-shot="close"] .scene-ground {
     min-height: 67cqh;
   }
 }
@@ -238,10 +241,10 @@
 
 /* Distant subjects need the top and bottom of the picture. Keep their outlines whole and show
    the nearer half at each side. */
-:root[data-scene-shot="wide"] .scene-side {
+:root [data-shot="wide"] .scene-side {
   mask-image: linear-gradient(var(--flow), #000 0 62%, #000d 75%, transparent 100%);
 }
-:root[data-scene-shot="wide"] .scene-portrait {
+:root [data-shot="wide"] .scene-portrait {
   height: clamp(31cqh, calc(1.29 * var(--wing)), 95cqh);
   top: max(1cqh, min(28cqh, calc(42cqh - 0.63 * var(--wing))));
   background-size: auto 100%;
@@ -256,41 +259,41 @@
     transparent 100%
   );
 }
-:root[data-scene-shot="wide"] .scene-ground {
+:root [data-shot="wide"] .scene-ground {
   filter: var(--scene-water-wide);
   height: 61cqh;
   background-size: auto 420%;
   mask-image: linear-gradient(to top, #000e 0 47%, #0008 66%, transparent 96%);
 }
-:root[data-scene-shot="wide"] .scene-horizon {
+:root [data-shot="wide"] .scene-horizon {
   background-position: 24% top;
   background-size: 440% auto;
   opacity: calc(var(--scene-strength) * 0.31);
   mask-image: linear-gradient(to bottom, #000, transparent 54%);
 }
-:root[data-scene-shot="wide"][data-scene-frame="full"] .scene-horizon,
-:root[data-scene-shot="wide"] .conversation:has(.transcript-inner[data-empty]) .scene-horizon {
+:root [data-shot="wide"][data-framing="full"] .scene-horizon,
+:root .conversation:has(.transcript-inner[data-empty]) [data-shot="wide"] .scene-horizon {
   background-size: cover;
   background-position: center var(--scene-height);
   mask-image: none;
   opacity: calc(var(--scene-strength) * 0.74);
 }
 @container scenery (max-width: 559px) {
-  :root[data-scene-shot="wide"] .conversation .scene-horizon {
+  :root .conversation [data-shot="wide"] .scene-horizon {
     background-size: cover;
     background-position: center var(--scene-height);
     mask-image: none;
     opacity: calc(var(--scene-strength) * 0.47);
   }
 }
-:root[data-scene-frame="full"] .scene-horizon {
+:root [data-framing="full"] .scene-horizon {
   inset: -9%;
   transform: translateY(calc((40% - var(--scene-height)) * 0.12));
 }
 
 /* One continuous picture for a chat with nothing in it yet. Keep both edges of a landscape in
    narrower layouts and feather only the sky and the foreground. */
-:root[data-scene-frame] .conversation:has(.transcript-inner[data-empty]) .scene-horizon {
+:root .conversation:has(.transcript-inner[data-empty]) [data-framing] .scene-horizon {
   inset: 0;
   transform: none;
   background-size: cover;
@@ -298,13 +301,14 @@
   mask-image: none;
   opacity: calc(var(--scene-strength) * 0.85);
 }
-:root[data-scene-frame]
+:root
   .conversation:has(.transcript-inner[data-empty])
+  [data-framing]
   :is(.scene-portrait, .scene-ground) {
   display: none;
 }
 @container scenery (max-aspect-ratio: 7/5) {
-  :root[data-scene-frame] .conversation:has(.transcript-inner[data-empty]) .scene-horizon {
+  :root .conversation:has(.transcript-inner[data-empty]) [data-framing] .scene-horizon {
     background-size: 100% auto;
     background-position: center center;
     inset: auto 0;
@@ -314,7 +318,7 @@
   }
 }
 @container scenery (max-aspect-ratio: 7/5) or (min-aspect-ratio: 9/5) {
-  :root[data-scene-frame] .conversation:has(.transcript-inner[data-empty]) .scene-periphery {
+  :root .conversation:has(.transcript-inner[data-empty]) [data-framing] .scene-periphery {
     display: block;
     position: absolute;
     inset: -36px;
@@ -325,7 +329,7 @@
   }
 }
 @container scenery (min-aspect-ratio: 9/5) {
-  :root[data-scene-frame] .conversation:has(.transcript-inner[data-empty]) .scene-horizon {
+  :root .conversation:has(.transcript-inner[data-empty]) [data-framing] .scene-horizon {
     width: 150cqh;
     left: calc((100cqw - 150cqh) / 2);
     background-size: auto 100%;
@@ -728,6 +732,7 @@
 }
 @media (prefers-contrast: more), (forced-colors: active), (prefers-reduced-transparency: reduce) {
   .scene-frame,
+  .scene-still,
   :root[data-scene-frame] :is(.composer-box, .ap-sample-box)::before,
   :root[data-scene-frame] .composer-box::after {
     display: none !important;

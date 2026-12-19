@@ -761,6 +761,8 @@ export function routineCommands(now: number, params: RoutineParams) {
           const all = get().routines.routines;
           const at = all.findIndex((each) => each.id === command.id);
           const routine = all[at];
+          if (command.ifChange !== undefined && command.ifChange !== routine?.change)
+            return { status: "refused", error: "the routine has changed since." };
           if (params.remove === "keep" && routine)
             deleted.set(command.id, { routine, runs: runsOf(routine), at });
           put((all) => all.filter((each) => each.id !== command.id));

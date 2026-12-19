@@ -692,12 +692,20 @@ export type BridgeCommand =
    * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
    * that takes one (`ConnectionState.briefRoutines`). Answered as a routine's write.
    */
-  | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
+  | { type: "createBriefRoutine"; input: NewBriefRoutine; commandId?: string; stamp: GatewayStamp }
+  /** The id made by this create on this engine, or null without its receipt. */
+  | { type: "readRoutineCreate"; commandId: string; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs: change a brief routine's name, message, schedule, reads or
    * delivery, the engine's `checkin.update` with only the fields `edit` gives.
    */
-  | { type: "updateBriefRoutine"; id: string; edit: BriefRoutineEdit; stamp: GatewayStamp }
+  | {
+      type: "updateBriefRoutine";
+      id: string;
+      edit: BriefRoutineEdit;
+      ifChange?: string;
+      stamp: GatewayStamp;
+    }
   /**
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
@@ -748,7 +756,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
-  | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
+  | { type: "removeRoutine"; id: string; ifChange?: string; listedOn: number; stamp: GatewayStamp }
   /**
    * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
    * `ifChange`: the delete it undoes (`RoutineRemove.change`); nothing is done once superseded.
@@ -1561,6 +1569,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
   createBriefRoutine: RoutineWrite;
+  readRoutineCreate: string | null;
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   checkRoutineUpdate: RoutineSaveCheck;
@@ -2975,11 +2984,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
+    case "readRoutineCreate":
+      return {
+        type: command.type,
+        commandId: id(command.commandId, "create command"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "createBriefRoutine": {
       const input = record(command.input, "brief routine");
       const { delivery: _, ...fields } = routineFields({ ...input, delivery: "none" });
       return {
         type: "createBriefRoutine",
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
         input: {
           ...fields,
           botId: botId(input.botId),
@@ -2998,6 +3016,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const { name, text, schedule, reads, deliver } = edit;
       return {
         type: "updateBriefRoutine",
+        ...(command.ifChange === undefined
+          ? {}
+          : { ifChange: id(command.ifChange, "routine change") }),
         id: id(command.id, "routine id"),
         edit: {
           ...(name === undefined ? {} : { name: shortText(name, 256, "name") }),
@@ -3055,6 +3076,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "removeRoutine":
     case "restoreRoutine":
       return {
         type: command.type,
@@ -3066,7 +3088,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "runRoutineNow":
-    case "removeRoutine":
       return {
         type: command.type,
         id: id(command.id, "routine id"),
@@ -5045,6 +5066,7 @@ class ViewerSession implements BridgeSession {
         );
       case "createRoutine":
         return client.createRoutine(command.input, command.key, owner, command.stamp);
+      case "readRoutineCreate":
       case "createBriefRoutine":
       case "updateBriefRoutine":
         // Only the engine keeps briefs.
@@ -5075,6 +5097,7 @@ class ViewerSession implements BridgeSession {
       case "runRoutineNow":
         return client.runRoutineNow(command.id, owner, command.listedOn, command.stamp);
       case "removeRoutine":
+        if (command.ifChange !== undefined) return { status: "not-sent", reason: "changed" };
         return client.removeRoutine(command.id, owner, command.listedOn, command.stamp);
       // A gateway deletes a routine at once: there is nothing to put back.
       case "restoreRoutine":
