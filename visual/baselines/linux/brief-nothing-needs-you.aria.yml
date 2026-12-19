@@ -10,5 +10,7 @@
   - region "Overnight":
     - heading "Overnight" [level=3]
     - list:
-      - listitem: Otto cleared 38 GB of old transcodes from the media box.
-      - listitem: Pip planned next week's dinners around what is in the fridge.
+      - listitem:
+        - button "Otto cleared 38 GB of old transcodes from the media box."
+      - listitem:
+        - button "Pip planned next week's dinners around what is in the fridge."
