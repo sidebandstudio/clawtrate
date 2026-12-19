@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { ComputerHost, ComputerResult, ComputerSession } from "../computer.ts";
+import {
+  FRAME_MS,
+  macTime,
+  type ComputerHost,
+  type ComputerResult,
+  type ComputerSession,
+} from "../computer.ts";
 import type { DirectCall } from "../server.ts";
 import type { Payload } from "../types.ts";
 import type { ToolContext } from "./tool.ts";
@@ -8,7 +14,6 @@ import { viewerAction } from "./computer-actions.ts";
 
 // An input must reach the driver while the picture is current. A stalled viewer hands back
 // even if its socket is still open (for example, after a renderer crash).
-const FRESH_MS = 1200;
 const IDLE_MS = 4000;
 const refused = { refused: "This view has ended." };
 // A transport failure preserves the last control selection in the app. Explicitly clear it on Stop.
@@ -176,7 +181,7 @@ export function computerView(
       const before = held;
       const capturedAfter =
         before?.ready && !before.remote?.busy ? before.remote?.inputs : undefined;
-      const until = performance.now() + FRESH_MS;
+      const until = performance.now() + FRAME_MS;
       const frame = await host.preview(full);
       if (socket.aborted || !local(taskId)) return refused;
       if (session !== current) return ended;
@@ -213,7 +218,7 @@ export function computerView(
           control: paused,
           ...(paused && (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
           ...(lost && full && matches(lost, payload) && { taken: true }),
-          ...(frameId && { frameId, validForMs: FRESH_MS }),
+          ...(frameId && { frameId, validForMs: FRAME_MS }),
         },
       };
     };
@@ -238,13 +243,14 @@ export function computerView(
       const action = viewerAction(payload.input, remote.size);
       if (!frame || !action || remote.busy) return refused;
       remote.frames = [];
+      const now = macTime();
       const remaining = Math.floor(frame.until - performance.now());
       if (remaining <= 0) return refused;
       remote.busy = true;
       remote.inputs++;
       const signal = AbortSignal.any([remote.stop.signal, AbortSignal.timeout(remaining)]);
       try {
-        const result = await remote.session.perform(action, signal);
+        const result = await remote.session.perform(action, signal, now + remaining);
         if (
           held !== active ||
           signal.aborted ||

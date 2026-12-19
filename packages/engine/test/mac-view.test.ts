@@ -94,6 +94,7 @@ it("#3348: one paired view can act only on its own fresh full picture", async ()
   expect(perform).toHaveBeenLastCalledWith(
     { action: "click", x: 240, y: 540 },
     expect.any(AbortSignal),
+    expect.any(Number),
   );
   expect(await input(frameId)).toEqual(denied);
   expect(
@@ -102,6 +103,7 @@ it("#3348: one paired view can act only on its own fresh full picture", async ()
   expect(perform).toHaveBeenLastCalledWith(
     { action: "drag", x: 0, y: 0, to: { x: 799, y: 300 } },
     expect.any(AbortSignal),
+    expect.any(Number),
   );
   expect(await input((await read()).frameId, { action: "type", text: "private letter" })).toEqual({
     value: true,
@@ -193,6 +195,7 @@ it("#3348: malformed, stale or concurrent input never waits for a later frame", 
   expect(perform).toHaveBeenLastCalledWith(
     { action: "key", key: "s", modifiers: ["cmd"] },
     expect.any(AbortSignal),
+    expect.any(Number),
   );
   const next = (await read()).frameId;
   expect(next).toBeUndefined();
