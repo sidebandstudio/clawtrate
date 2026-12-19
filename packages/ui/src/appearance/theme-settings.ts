@@ -81,6 +81,11 @@ export type ThemeSettings = {
    * drawn scene, never a picture or a drawing.
    */
   alive?: Partial<Record<Mode, Alive>>;
+  /**
+   * Where the drawn scene's stars, clouds and small details fall: a copy keeps the seed its
+   * original draws with, so changing its colours moves nothing. Only beside a drawn scene.
+   */
+  seed?: number;
 };
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -149,6 +154,7 @@ export function themeSettings(
     wallpaperMotion?: unknown;
     wallpaperContrast?: unknown;
     alive?: unknown;
+    seed?: unknown;
   },
   mode: "read" | "write",
 ): ThemeSettings {
@@ -201,6 +207,16 @@ export function themeSettings(
     if (alive && result.scene && drawn) result.alive = alive;
     else if (writing && (!alive || (result.scene && !drawn)))
       throw new TypeError("Invalid theme weather");
+  }
+  if (Object.hasOwn(source, "seed")) {
+    // As light or weather: only over a drawn scene, and left out with none even on a write.
+    const seed = source.seed;
+    const known =
+      typeof seed === "number" && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff;
+    const drawn = !result.wallpaper && !result.art;
+    if (known && result.scene && drawn) result.seed = seed;
+    else if (writing && (!known || (result.scene && !drawn)))
+      throw new TypeError("Invalid theme seed");
   }
   return result;
 }
