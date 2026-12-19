@@ -36,7 +36,7 @@ import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } f
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { itemText } from "../message-words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
-import { AT_ATTRIBUTE, keepStoredWords, rowPlaces, storedWords, type RowPlace } from "./quote.ts";
+import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
 import { readLine } from "./words.ts";
 import "./brief.css";
 
@@ -518,14 +518,11 @@ export function BriefReply({
     env?.bot ??
     botOf(state, state.routines.routines.find((each) => each.id === brief.routineId)?.botId ?? "");
   const today = useMemo(() => inTimeOrder(brief.today), [brief.today]);
-  const stored = useMemo(() => (words === null ? null : storedWords(words)), [words]);
-  const places = useMemo(
-    () => (stored === null ? new Map<RowPlace, number>() : rowPlaces(brief, stored)),
-    [brief, stored],
-  );
+  const stored = useMemo(() => (words === null ? null : indexBrief(brief, words)), [brief, words]);
+  const places = stored?.places;
   const keep = useCallback(
     (element: HTMLElement | null) => {
-      if (element && stored !== null) keepStoredWords(element, stored);
+      if (element && stored !== null) keepStoredWords(element, stored.words);
     },
     [stored],
   );
@@ -550,8 +547,14 @@ export function BriefReply({
             )}
           </span>
         </div>
-        <h2 className="rbrief-title">{brief.title}</h2>
-        <p className="rbrief-read" data-testid="brief-read">
+        <h2 className="rbrief-title" {...{ [AT_ATTRIBUTE]: places?.get("title") }}>
+          {brief.title}
+        </h2>
+        <p
+          className="rbrief-read"
+          data-testid="brief-read"
+          {...{ [AT_ATTRIBUTE]: places?.get("read") }}
+        >
           {readLine(brief.read)}
           {since && <InfoTip id={infoId} about="what it read" describes={false} />}
         </p>
@@ -568,7 +571,7 @@ export function BriefReply({
                 row={row}
                 rowKey={`needs-${index}`}
                 quotes={quotes}
-                at={places.get(`needsYou:${index}`)}
+                at={places?.get(`needsYou:${index}`)}
               />
             ))}
           </div>
@@ -584,7 +587,7 @@ export function BriefReply({
                 rowKey={`today-${index}`}
                 lead={at === null ? null : clockTime(at)}
                 quotes={quotes}
-                at={places.get(`today:${index}`)}
+                at={places?.get(`today:${index}`)}
               />
             ))}
           </ul>
@@ -602,7 +605,7 @@ export function BriefReply({
                   rowKey={`overnight-${index}`}
                   lead={by ? <Avatar bot={by} className="rbrief-avatar" /> : null}
                   quotes={quotes}
-                  at={places.get(`overnight:${index}`)}
+                  at={places?.get(`overnight:${index}`)}
                 />
               );
             })}

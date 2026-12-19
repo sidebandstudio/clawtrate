@@ -8,7 +8,7 @@ import { briefText } from "../../engine/src/briefs/commands.ts";
 import { messageQuotes } from "../../engine/src/turns/quotes.ts";
 import type { StateView, Task } from "../../engine/src/types.ts";
 import type { Brief, BriefItem } from "../../engine/src/wire/frames.ts";
-import { rowPlaces, storedWords } from "../src/brief/quote.ts";
+import { indexBrief } from "../src/brief/quote.ts";
 
 const HOUR = 3_600_000;
 const NOON = Date.UTC(2026, 10, 16, 12);
@@ -100,19 +100,21 @@ const check = (text: string, at: number, words: string) =>
 
 describe("#3523: a quote of a drawn brief is measured in the stored reply's words", () => {
   const text = briefText(record(""), BRIEF, "America/New_York");
-  const words = storedWords(text);
-  const places = rowPlaces(held(BRIEF), words);
+  const { words, places } = indexBrief(held(BRIEF), text);
 
   it("#3523: every row's words are at their place in the stored words, as the engine checks", () => {
     expect([...places.keys()]).toEqual([
+      "title",
       "needsYou:0",
       "needsYou:1",
       "today:0",
       "today:1",
       "overnight:0",
       "overnight:1",
+      "read",
     ]);
     for (const [place, at] of places) {
+      if (place === "title" || place === "read") continue;
       const [section, index] = place.split(":") as [keyof Brief["sections"], string];
       const row = BRIEF.sections[section][Number(index)]!;
       expect(check(text, at, row.text)).toEqual([expect.objectContaining({ at, text: row.text })]);
@@ -153,14 +155,48 @@ describe("#3523: a quote of a drawn brief is measured in the stored reply's word
       },
     };
     const markedText = briefText(record(""), marked, "UTC");
-    const markedPlaces = rowPlaces(held(marked), storedWords(markedText));
+    const { places: markedPlaces, words: markedWords } = indexBrief(held(marked), markedText);
     expect(markedPlaces.has("needsYou:0")).toBe(false);
     // The rows after it keep theirs.
     expect(markedPlaces.has("needsYou:1")).toBe(true);
     // The drawn words of that row are not the stored words: the engine refuses them anywhere.
-    const markedWords = storedWords(markedText);
     expect(markedWords).toContain("Keep two copies?");
-    const cut = rowPlaces(held(BRIEF), storedWords(text.slice(0, text.indexOf("## Today"))));
-    expect([...cut.keys()]).toEqual(["needsYou:0", "needsYou:1"]);
+    const { places: cut } = indexBrief(held(BRIEF), text.slice(0, text.indexOf("## Today")));
+    expect([...cut.keys()]).toEqual(["title", "needsYou:0", "needsYou:1"]);
   });
+});
+
+it("#3523: a row that repeats the title or a section heading quotes the list item", () => {
+  const same: Brief = {
+    ...BRIEF,
+    sections: {
+      needsYou: [item("Monday brief", task("a")), item("Today", task("b"))],
+      today: [item("Today", task("c"))],
+      overnight: [item("Overnight", task("d"))],
+    },
+  };
+  const text = briefText(record(""), same, "UTC");
+  const { words, places } = indexBrief(held(same), text);
+  for (const [section, rows] of Object.entries(same.sections)) {
+    rows.forEach((row, index) => {
+      const at = places.get(`${section as keyof Brief["sections"]}:${index}`)!;
+      expect(words.slice(at, at + row.text.length + 2)).toBe(row.text + " [");
+      expect(check(text, at, row.text)).toEqual([expect.objectContaining({ at })]);
+    });
+  }
+});
+
+it("#3523: a later row cannot borrow its offset from a previous row's formatted words", () => {
+  const same: Brief = {
+    ...BRIEF,
+    sections: {
+      needsYou: [item("Keep *both*", task("a")), item("Keep both", task("b"))],
+      today: [],
+      overnight: [],
+    },
+  };
+  const text = briefText(record(""), same, "UTC");
+  const { words, places } = indexBrief(held(same), text);
+  expect(places.has("needsYou:0")).toBe(false);
+  expect(places.get("needsYou:1")).toBe(words.indexOf("Keep both [2]"));
 });

@@ -319,10 +319,14 @@ const lit = (page: Page) =>
     ].map((range) => range.toString()),
   );
 
-/** A message the person sent with `quotes` of the Monday brief, as the engine records it. */
-async function sentWithQuotes(page: Page, quoted: { at: number; text: string }[]) {
+/** A message the person sent with `quotes` of a brief, as the engine records it. */
+async function sentWithQuotes(
+  page: Page,
+  quoted: { at: number; text: string }[],
+  messageId = "brief-monday",
+) {
   await page.evaluate(
-    ({ quoted, key }) => {
+    ({ quoted, key, messageId }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => {
         const chat = state.transcripts[key]!;
@@ -334,7 +338,7 @@ async function sentWithQuotes(page: Page, quoted: { at: number; text: string }[]
           model: null,
           timestamp: Date.now(),
           quotes: quoted.map((each) => ({
-            messageId: "brief-monday",
+            messageId,
             from: "Marlow",
             comment: "",
             ...each,
@@ -349,7 +353,7 @@ async function sentWithQuotes(page: Page, quoted: { at: number; text: string }[]
         };
       });
     },
-    { quoted, key: CHAT },
+    { quoted, key: CHAT, messageId },
   );
   return page.locator(".sent-quotes .quoted-passage button");
 }
@@ -691,6 +695,63 @@ for (const when of ["opening", "reconnecting"] as const) {
     expect(await heatHolds(page)).toBe(1);
   });
 }
+
+test("#3523: a selection across an unquotable row and another row offers no Quote", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await open(page, "dark");
+  await quotesOn(page);
+  // One row no longer matches its stored words. It still counts towards the selection.
+  await page.evaluate((key) => {
+    const host = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    host.setState((state) => {
+      const chat = state.transcripts[key]!;
+      const items = chat.items.map((item) => {
+        if (item.messageId !== "brief-monday") return item;
+        const brief = structuredClone(item.routineBrief!);
+        brief.needsYou[0]!.text = "These words differ from the stored reply.";
+        return { ...item, routineBrief: brief };
+      });
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+    });
+  }, CHAT);
+  const cards = section(page, "Monday brief", "Needs you").locator(".rbrief-card-text");
+  await expect(cards.first()).toHaveText("These words differ from the stored reply.");
+  await cards.first().evaluate((first) => {
+    const second = first.closest(".rbrief-cards")!.querySelectorAll(".rbrief-card-text")[1]!;
+    const range = document.createRange();
+    range.setStart(first.firstChild!, 5);
+    range.setEnd(second.firstChild!, 5);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+  await run(page, 100);
+  await expect(quoteButton(page)).toHaveCount(0);
+});
+
+test("#3523: an existing quote can return to the stored title and read line without offering them to quote", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await open(page, "dark");
+  await quotesOn(page);
+  const beforeRead = "Saturday brief\nNothing needs you.\n";
+  const passages = await sentWithQuotes(
+    page,
+    [
+      { at: 0, text: "Saturday brief" },
+      { at: beforeRead.length, text: "Read nothing." },
+    ],
+    "brief-saturday",
+  );
+  await passages.first().click();
+  await run(page, 100);
+  expect(await lit(page)).toEqual(["Saturday brief"]);
+  await passages.nth(1).click();
+  await run(page, 100);
+  expect(await lit(page)).toEqual(["Read nothing."]);
+});
 
 test.describe("#3523: quoting a drawn brief", () => {
   test("#3523: selected words of a card are quoted at their place in the stored words, and lit there again", async ({
