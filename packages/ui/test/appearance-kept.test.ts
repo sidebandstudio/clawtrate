@@ -37,6 +37,7 @@ import {
 
 import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
 import { readThemeFile, themeFileText } from "../src/appearance/theme-file.ts";
+import { fileKind } from "../src/appearance/theme-import.ts";
 import { readDrawing } from "../src/appearance/designer/drawing.ts";
 import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
 import { THEMES } from "../src/appearance/themes.ts";
@@ -2152,19 +2153,125 @@ describe("a gallery theme's own light and weather", () => {
     );
   });
 
-  it("#3519: is left out of a theme file both ways, so files stay as they were", () => {
-    const { here, page, copy } = oceanCopy();
+  /** A new device's window with Extended on, where a file is imported. */
+  const elsewhere = () => {
+    const there = device();
+    const page = there.window();
+    page.store.chooseExtended(true);
+    page.store.chooseMode("dark");
+    return { there, page };
+  };
+
+  it("#3528: an Ocean copy's file carries its snow: imported, dark snows over its whole picture and light is still", () => {
+    const { copy } = oceanCopy();
     const text = themeFileText(copy, "dark");
-    expect(JSON.parse(text)).not.toHaveProperty("alive");
-    expect(JSON.parse(text)).toMatchObject({ scene: "alpine", look });
-    // A file that names it anyway imports without it, still, with the usual line.
-    const named = JSON.stringify({ ...JSON.parse(text), alive: { dark: snow } });
-    expect(readThemeFile(named)).not.toHaveProperty("alive");
-    const imported = page.store.importTheme(named);
-    expect(imported).toMatchObject({ ok: true, line: "Imported Ocean copy 2." });
-    expect(records(here)[0]).toMatchObject({ name: "Ocean copy 2", scene: "alpine" });
-    expect(records(here)[0]).not.toHaveProperty("alive");
+    expect(JSON.parse(text)).toMatchObject({ scene: "alpine", look, alive: { dark: snow } });
+    expect(fileKind(text)).toBe("clawtrate");
+    const { there, page } = elsewhere();
+    expect(page.store.importTheme(text)).toMatchObject({ ok: true, line: "Imported Ocean copy." });
+    expect(records(there)[0]).toMatchObject({ scene: "alpine", look, alive: { dark: snow } });
+    expect(records(there)[0]).not.toHaveProperty("layout");
+    expect(marks(page.dataset)).toEqual(moving(snow));
+    page.store.chooseMode("light");
     expect(marks(page.dataset)).toEqual(none);
+    // Exported again from there: the same file.
+    expect(themeFileText(page.store.shownTheme(), "dark")).toBe(text);
+  });
+
+  it("#3528: a copy with one side only travels with that side", () => {
+    const here = device();
+    const { store } = here.window();
+    store.chooseExtended(true);
+    store.chooseTheme("lagoon");
+    store.chooseMode("dark");
+    store.adjustTheme(DEFAULT_LOOK, store.themeRevision(), undefined, undefined, null);
+    const text = themeFileText(store.shownTheme(), "light");
+    expect(JSON.parse(text).alive).toEqual({ light: glints });
+    const { there, page } = elsewhere();
+    expect(page.store.importTheme(text)).toMatchObject({ ok: true, line: "Imported Lagoon copy." });
+    expect(records(there)[0]).toMatchObject({ scene: "isle", alive: { light: glints } });
+    expect(marks(page.dataset)).toEqual(none);
+    page.store.chooseMode("light");
+    expect(marks(page.dataset)).toEqual(moving(glints));
+  });
+
+  for (const [name, alive] of [
+    ["an unknown Atmosphere", { dark: { effect: "hail", aura: "none" } }],
+    ["a third key", { dark: snow, dusk: snow }],
+    ["a still side", { dark: { effect: "none", aura: "none" } }],
+    ["a number", 7],
+  ] as const)
+    it(`#3528: a file with ${name} imports the rest of the theme, still, with the usual line`, () => {
+      const { copy } = oceanCopy();
+      const text = JSON.stringify({ ...JSON.parse(themeFileText(copy, "dark")), alive });
+      expect(fileKind(text)).toBe("clawtrate");
+      expect(readThemeFile(text)).not.toHaveProperty("alive");
+      // The same file with a field it can read carries it.
+      expect(readThemeFile(themeFileText(copy, "dark"))).toMatchObject({ alive: { dark: snow } });
+      const { there, page } = elsewhere();
+      expect(page.store.importTheme(text)).toMatchObject({
+        ok: true,
+        line: "Imported Ocean copy.",
+      });
+      expect(records(there)[0]).toMatchObject({ scene: "alpine", look });
+      expect(records(there)[0]).not.toHaveProperty("alive");
+      expect(marks(page.dataset)).toEqual(none);
+    });
+
+  it("#3528: a file with the field but no drawn scene imports the theme still", () => {
+    const { copy } = oceanCopy();
+    const { scene: _scene, ...file } = JSON.parse(themeFileText(copy, "dark")) as Record<
+      string,
+      unknown
+    >;
+    const text = JSON.stringify(file);
+    expect(readThemeFile(text)).not.toHaveProperty("alive");
+    // With its scene, the same file carries it.
+    expect(readThemeFile(JSON.stringify({ ...file, scene: "alpine" }))).toMatchObject({
+      alive: { dark: snow },
+    });
+    const { there, page } = elsewhere();
+    expect(page.store.importTheme(text)).toMatchObject({ ok: true, line: "Imported Ocean copy." });
+    expect(records(there)[0]).toMatchObject({ look });
+    expect(records(there)[0]).not.toHaveProperty("alive");
+    expect(marks(page.dataset)).toEqual(none);
+  });
+
+  it("#3528: a file with the field and a picture imports the picture without it", () => {
+    const { copy } = oceanCopy();
+    const text = themeFileText(copy, "dark");
+    const picture = { wallpaper: "a".repeat(64), wallpaperContrast: "original" } as const;
+    // Read alone, the file carries it; the picture that comes with it replaces it.
+    expect(readThemeFile(text)).toMatchObject({ alive: { dark: snow } });
+    const { there, page } = elsewhere();
+    expect(page.store.importTheme(text, picture)).toMatchObject({
+      ok: true,
+      line: "Imported Ocean copy.",
+    });
+    expect(records(there)[0]).toMatchObject(picture);
+    expect(records(there)[0]).not.toHaveProperty("alive");
+    // A file that names a picture on a device is read without the picture, and its light or
+    // weather beside that picture is left out too.
+    const named = JSON.stringify({ ...JSON.parse(text), ...picture });
+    expect(readThemeFile(named)).toMatchObject({ ok: true, scene: "alpine" });
+    expect(readThemeFile(named)).not.toHaveProperty("wallpaper");
+    expect(readThemeFile(named)).not.toHaveProperty("alive");
+  });
+
+  it("#3528: the same file imported twice gives two copies, each with its snow", () => {
+    const { copy } = oceanCopy();
+    const text = themeFileText(copy, "dark");
+    const { there, page } = elsewhere();
+    expect(page.store.importTheme(text)).toMatchObject({ ok: true, line: "Imported Ocean copy." });
+    expect(page.store.importTheme(text)).toMatchObject({
+      ok: true,
+      line: "Imported Ocean copy 2.",
+    });
+    const [second, first] = records(there);
+    expect(first).toMatchObject({ name: "Ocean copy", alive: { dark: snow } });
+    expect(second).toMatchObject({ name: "Ocean copy 2", alive: { dark: snow } });
+    expect(second!.id).not.toBe(first!.id);
+    expect(marks(page.dataset)).toEqual(moving(snow));
   });
 
   it("#3519: an older app's colour-only rewrite gets it back from the backup", () => {
