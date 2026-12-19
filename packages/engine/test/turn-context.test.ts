@@ -13,29 +13,33 @@ import {
   UNNAMED_TASK,
 } from "../src/bots/work.ts";
 import { startEngine } from "../src/index.ts";
+import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
 
-/** An engine on `home` whose `codex` is the scripted agent, which may resume a conversation. */
+/** An engine on `home` whose `codex` and `claude` are the scripted agent, which may resume a conversation. */
 async function engineOn(home: string, resumes = false) {
   const agent = new ScriptedAgent({
     turns: [say("Noted.")],
     ...(resumes && { sessionId: "conversation-1", capabilities: { canResumeAfterRestart: true } }),
   });
-  const agents = new Map<string, AgentAdapter>([["codex", agent]]);
+  const agents = new Map<string, AgentAdapter>([
+    ["codex", agent],
+    ["claude", agent],
+  ]);
   const clock = manualClock();
   const engine = await startEngine({ home, ownerSecret: SECRET, agents, env: {}, clock });
   onTestFinished(() => engine.close());
   return { engine, agent, peer: await owner(engine.port) };
 }
 
-async function setUp(resumes = false) {
+async function setUp(resumes = false, kind = "codex") {
   const home = join(tempDir("turn-context-"), "home");
   const { engine, agent, peer } = await engineOn(home, resumes);
-  return { home, engine, agent, peer, ...(await botAndTask(peer, "Ada")) };
+  return { home, engine, agent, peer, ...(await botAndTask(peer, "Ada", kind)) };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -61,9 +65,9 @@ async function read(peer: Peer, payload: Frame): Promise<TurnContext | { refused
   return answer.ok === true ? (answer.value as TurnContext) : { refused: answer.reason };
 }
 
-async function botAndTask(peer: Peer, name: string) {
+async function botAndTask(peer: Peer, name: string, agent = "codex") {
   peer.send({ t: "follow", stream: "shell" });
-  const { made } = await command(peer, "bot.create", { name, job: "Plans.", agent: "codex" });
+  const { made } = await command(peer, "bot.create", { name, job: "Plans.", agent });
   const botId = (made as string[])[0] as string;
   await until(
     peer,
@@ -125,6 +129,9 @@ describe("previewing a task's next turn", () => {
     // Codex loads the bot's AGENTS.md itself: it is named, not in the text.
     expect(context.loads).toEqual([{ name: "AGENTS.md", size: expect.any(Number) }]);
     expect(context.skills).toBeNull();
+    const situation = context.parts.at(-1)!.text;
+    expect(situation).toContain(LEARN_TEXT);
+    expect(situation).toContain(SKILL_TEXT);
 
     await turn(peer, taskId, "What's next?");
     expect(agent.opened[0]?.instructions).toBe(textOf(context));
@@ -159,6 +166,19 @@ describe("previewing a task's next turn", () => {
 
     await turn(peer, main, "Hello");
     expect(agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#3561: tells a bot whose rules keep it out of skills/ what its turn tells it", async () => {
+    const { agent, peer, botId, taskId } = await setUp(false, "claude");
+    await command(peer, "bot.update", { botId, rules: { deny: [], writeOnly: ["habits.md"] } });
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    const situation = context.parts.at(-1)!.text;
+    expect(situation).toContain(LEARN_TEXT);
+    expect(situation).not.toContain(SKILL_TEXT);
+
+    await turn(peer, taskId, "Plan my week");
+    expect(agent.opened[0]?.instructions).toBe(textOf(context));
+    expect(agent.started[0]?.context).toBe(context.note);
   });
 
   it("#3561: after a restart, has the note of the conversation the next turn resumes", async () => {
