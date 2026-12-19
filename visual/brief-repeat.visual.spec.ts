@@ -80,6 +80,15 @@ async function change(page: Page, kind: string, arg: unknown = null) {
             );
           case "no-guards":
             return { ...state, connection: { ...state.connection, routineGuards: false } };
+          case "reattach":
+            return {
+              ...state,
+              connection: {
+                ...state.connection,
+                target: state.connection.target + 1,
+                hello: state.connection.hello + 1,
+              },
+            };
           case "another-engine":
             return { ...state, connection: { ...state.connection, gatewayId: "another" } };
           case "flag-off":
@@ -561,6 +570,53 @@ test.describe("Repeat this brief", () => {
     expect((await creates(page)).map((each) => each.commandId)).toEqual([id, id]);
     expect(await briefList(page)).toHaveLength(1);
   });
+
+  for (const mode of ["unlisted", "omitted"])
+    test(`#3606: reattaching to the same engine keeps the bot chat's pending create (${mode})`, async ({
+      page,
+    }) => {
+      const id = await unanswered(page, mode, "own-bot-started");
+      await run(page, 1_000);
+      await change(page, "reattach");
+      await card(page).getByRole("button", { name: "Phone notification" }).click();
+      await turnOn(page);
+      const sent = await creates(page);
+      expect(sent.map((each) => each.commandId)).toEqual(mode === "omitted" ? [id, id] : [id]);
+      expect(sent[0]!.input.taskId).toBeUndefined();
+      const edit = (await sentOf(page)).at(-1);
+      expect(edit).toMatchObject({
+        type: "updateBriefRoutine",
+        ifChange: "routine-brief-1",
+        stamp: { target: sent[0]!.stamp.target + 1 },
+      });
+      expect(await briefList(page)).toMatchObject([
+        { id: "routine-brief-1", deliver: { phone: false } },
+      ]);
+      await expect(notice(page).getByRole("button", { name: "Undo" })).toBeVisible();
+    });
+
+  for (const field of ["phone", "time"])
+    test(`#3606: on an older engine a retry warns when the ${field} choice was not saved`, async ({
+      page,
+    }) => {
+      const id = await unanswered(page, "unlisted", "no-guards");
+      await run(page, 1_000);
+      if (field === "phone")
+        await card(page).getByRole("button", { name: "Phone notification" }).click();
+      else await card(page).getByLabel("Time", { exact: true }).fill("07:30");
+      await turnOn(page);
+      expect((await creates(page)).map((each) => each.commandId)).toEqual([id, id]);
+      expect(await writes(page)).toEqual(["createBriefRoutine", "createBriefRoutine"]);
+      expect(await briefList(page)).toMatchObject([
+        { schedule: { expr: "40 13 * * 1-5" }, deliver: { phone: true } },
+      ]);
+      await expect(notice(page)).toHaveAttribute("role", "alert");
+      await expect(notice(page)).toHaveText(
+        "Marlow's brief was already on, so your changes weren't saved. Make them in Routines.",
+      );
+      await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+      await expect(page.getByTestId("repeat-on")).toContainText("1:40 PM");
+    });
 
   test("#3606: retrying Turn on after a refusal starts a new create", async ({ page }) => {
     const id = await unanswered(page, "retry-refused");

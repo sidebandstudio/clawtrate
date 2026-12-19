@@ -826,8 +826,15 @@ function RepeatHere({
     setBusy(true);
     setNote(null);
     try {
-      if (!sameStamp(doubt.current?.stamp, stamp())) doubt.current = null;
-      const asked = doubt.current;
+      // The desktop host can reattach to the same engine on another port. Its
+      // target changes, but that engine still holds the original command's receipt.
+      const at = stamp();
+      const pending = doubt.current;
+      const asked =
+        pending && at.gatewayId !== null && pending.stamp.gatewayId === at.gatewayId
+          ? { commandId: pending.commandId, stamp: at }
+          : null;
+      doubt.current = asked;
       const id = asked && (await receipt(asked));
       if (!asked || id) {
         let before: Routine[];
@@ -861,8 +868,23 @@ function RepeatHere({
         result = await create(attempt);
       }
       if (result.status === "saved") {
-        if (attempt.commandId === asked?.commandId && env.connection.routineGuards)
-          return await settle(attempt, result.routine, choice);
+        if (attempt.commandId === asked?.commandId) {
+          const made = result.routine;
+          if (env.connection.routineGuards) return await settle(attempt, made, choice);
+          // An older engine replays the first result but can't guard a follow-up edit.
+          if (
+            made.enabled &&
+            repeats(made) &&
+            Object.keys(changesFrom(made, choice, Date.now())).length
+          ) {
+            doubt.current = null;
+            close();
+            return runner.tell({
+              tone: "danger",
+              text: `${bot.name}'s brief was already on, so your changes weren't saved. Make them in Routines.`,
+            });
+          }
+        }
         return turnedOn(result.routine, result.change);
       }
       if (result.status === "refused") doubt.current = null;
