@@ -1351,6 +1351,13 @@ export function createAppearanceStore(host: AppearanceHost) {
       follow(STAMP_KEY);
       return saveTheme({ ...theme, ...copySettings(read(), of) }, show, "copy");
     },
+    /**
+     * The copy the theme panel saves when saved theme `of` changed or went in another window while
+     * it was being edited: `draft`'s colours as "NAME copy", keeping the details `of` draws with.
+     */
+    conflictCopy(of: Theme, draft: Omit<Theme, "saved">, name: string): Omit<Theme, "saved"> {
+      return { ...of, ...draft, ...keptSeed(of), id: "", name: copyStem(name) };
+    },
     deleteTheme,
     /**
      * Undo for a delete: the theme back where it stood, and back in use where it was. False when it

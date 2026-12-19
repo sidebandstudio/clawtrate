@@ -3040,6 +3040,40 @@ describe("a gallery theme's own light and weather", () => {
     expect(pictures(again)).toEqual(pictures(design));
   });
 
+  it("#3585: the panel's copy of a Studio design changed in another window while it was edited draws exactly the design's picture", () => {
+    const here = device();
+    const page = here.window();
+    page.store.chooseExtended(true);
+    const design = studioDesign(page);
+    expect(Object.keys(records(here)[0]!)).not.toContain("seed");
+    // The panel opens on the design; another window changes it before Save.
+    const other = here.window();
+    const changed = other.store.saveTheme(
+      { ...design, name: "Polar night B", dark: { ...design.dark, canvas: "#302018" } },
+      "dark",
+    );
+    if ("refused" in changed) throw new Error(changed.refused);
+    page.sync();
+    // Its draft, as the panel keeps one for a saved theme: the design's id, name and colours.
+    const draft = { id: design.id, name: design.name, light: design.light, dark: design.dark };
+    const kept = page.store.saveTheme(page.store.conflictCopy(design, draft, design.name), "dark");
+    if ("refused" in kept) throw new Error(kept.refused);
+    expect(kept.theme.name).toBe("Polar night copy");
+    expect(kept.theme.id).not.toBe(design.id);
+    expect(records(here)[0]).toMatchObject({ seed: idSeed(design.id), scene: "aurora" });
+    expect(pictures(kept.theme)).toEqual(pictures(design));
+    // The other window's change is kept as it made it.
+    expect(page.store.get().saved.find((each) => each.id === design.id)).toMatchObject({
+      name: "Polar night B",
+    });
+    // New colours in the draft: the design's details, in them.
+    const accent = { ...draft, dark: { ...design.dark, accent: ACCENT } };
+    const recoloured = page.store.saveTheme(page.store.conflictCopy(design, accent, design.name));
+    if ("refused" in recoloured) throw new Error(recoloured.refused);
+    expect(seeds(recoloured.theme)).toEqual(seeds(design));
+    expect(pictures(recoloured.theme)).not.toEqual(pictures(design));
+  });
+
   it("#3585: a Duplicate of an imported theme, and of a picture or drawing, keeps what the original draws", () => {
     const { copy: ocean } = oceanCopy();
     const { there, page } = elsewhere();
