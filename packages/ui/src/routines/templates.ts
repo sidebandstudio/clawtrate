@@ -20,31 +20,13 @@ export type RoutineTemplate = {
 
 export const ROUTINE_TEMPLATES: readonly RoutineTemplate[] = [
   {
-    art: "dawn",
-    title: "Morning briefing",
-    caption: "A plan for the day ahead.",
-    text: "Read today’s calendar and my open tasks. List the next meeting, any deadlines and the three things I should make time for.",
-    when: "weekdays",
-    time: "08:00",
-    days: [1],
-  },
-  {
     art: "city",
     title: "Reading roundup",
     caption: "Highlights from saved articles.",
-    text: "Review the articles I saved this week. Give me three key ideas, one open question and a link to each source.",
+    text: "Find this week's best writing on what I'm working on. List five pieces, with a line on why each is worth reading.",
     when: "weekly",
     time: "17:00",
     days: [3],
-  },
-  {
-    art: "sea",
-    title: "Weekly review",
-    caption: "What changed and what’s next.",
-    text: "Summarize the work I finished this week. Call out anything blocked and suggest three priorities for Monday.",
-    when: "weekly",
-    time: "16:30",
-    days: [5],
   },
 ];
 
