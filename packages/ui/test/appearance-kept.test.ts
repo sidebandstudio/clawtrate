@@ -1800,9 +1800,9 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toMatchObject({ sceneAlive: "", sceneEffect: "snow" });
   });
 
-  for (const [id, own] of [
-    ["ocean", { sceneEffect: "snow", sceneAura: "none" }],
-    ["clawtrate", { sceneEffect: "none", sceneAura: "glints" }],
+  for (const [id, own, other] of [
+    ["ocean", { sceneEffect: "snow", sceneAura: "none" }, undefined],
+    ["clawtrate", { sceneEffect: "none", sceneAura: "glints" }, { effect: "none", aura: "glints" }],
   ] as const)
     it(`#3501: stops ${id}'s own while Adjust tries None alone, frames nothing, and saves no layout`, () => {
       const here = device();
@@ -1812,22 +1812,25 @@ describe("a gallery theme's own light and weather", () => {
       store.chooseMode("dark");
       const revision = store.themeRevision();
       // Its own stops at once, with nothing of a layout marked.
-      store.previewLook(DEFAULT_LOOK, revision, undefined, true);
+      store.previewLook(DEFAULT_LOOK, revision, undefined, null);
       expect(marks(dataset)).toEqual(none);
       // Chosen back, or Cancel: it moves again.
       store.previewLook(DEFAULT_LOOK, revision);
       expect(marks(dataset)).toEqual({ ...none, sceneAlive: "", sceneMotion: "slow", ...own });
-      store.previewLook(DEFAULT_LOOK, revision, undefined, true);
+      store.previewLook(DEFAULT_LOOK, revision, undefined, null);
       store.previewLook(null);
       expect(marks(dataset)).toEqual({ ...none, sceneAlive: "", sceneMotion: "slow", ...own });
-      // Saved: a plain copy, its record what a copy's was before, and still.
-      store.previewLook(DEFAULT_LOOK, revision, undefined, true);
-      expect(store.adjustTheme(DEFAULT_LOOK, revision, undefined, undefined, true)).toMatchObject({
+      // Saved: a plain copy, still on this side, with the other side's own where it has one.
+      store.previewLook(DEFAULT_LOOK, revision, undefined, null);
+      expect(store.adjustTheme(DEFAULT_LOOK, revision, undefined, undefined, null)).toMatchObject({
         kept: true,
       });
       store.previewLook(null);
       const [record] = JSON.parse(here.storage.get("saved-themes")!) as Record<string, unknown>[];
-      expect(Object.keys(record!).sort()).toEqual(["dark", "id", "light", "look", "name", "scene"]);
+      expect(Object.keys(record!).sort()).toEqual(
+        ["dark", "id", "light", "look", "name", "scene", ...(other ? ["alive"] : [])].sort(),
+      );
+      expect(record!.alive).toEqual(other && { light: other });
       expect(marks(dataset)).toEqual(none);
     });
 
@@ -1959,10 +1962,10 @@ describe("a gallery theme's own light and weather", () => {
     expect(records(here)[0]).not.toHaveProperty("layout");
     expect(marks(dataset)).toEqual(moving(snow));
     // Atmosphere and Light both None alone: still, over the whole picture, with no layout.
-    store.previewLook(look, store.themeRevision(), undefined, true);
+    store.previewLook(look, store.themeRevision(), undefined, null);
     expect(marks(dataset)).toEqual(none);
     expect(
-      store.adjustTheme(look, store.themeRevision(), undefined, undefined, true),
+      store.adjustTheme(look, store.themeRevision(), undefined, undefined, null),
     ).toMatchObject({ kept: true });
     store.previewLook(null);
     expect(Object.keys(records(here)[0]!).sort()).toEqual([
@@ -1977,6 +1980,76 @@ describe("a gallery theme's own light and weather", () => {
     expect(store.undoPick()).toBe(true);
     expect(records(here)[0]).toMatchObject({ id: copy.id, alive: { dark: snow } });
     expect(marks(dataset)).toEqual(moving(snow));
+  });
+
+  it("#3522: None alone stops the shown side only, for a gallery theme's copy and a copy's Save; the other side keeps its own", () => {
+    const here = device();
+    const { store, dataset } = here.window();
+    const other = here.window();
+    store.chooseExtended(true);
+    store.chooseTheme("lagoon");
+    store.chooseMode("dark");
+    // Save copy from Lagoon with dark's glints stopped alone: light keeps its own.
+    store.previewLook(DEFAULT_LOOK, store.themeRevision(), undefined, null);
+    expect(marks(dataset)).toEqual(none);
+    expect(
+      store.adjustTheme(DEFAULT_LOOK, store.themeRevision(), undefined, undefined, null),
+    ).toMatchObject({ kept: true });
+    store.previewLook(null);
+    const [copy] = records(here);
+    expect(copy).toMatchObject({ name: "Lagoon copy", scene: "isle", alive: { light: glints } });
+    expect(copy).not.toHaveProperty("layout");
+    expect(marks(dataset)).toEqual(none);
+    store.chooseMode("light");
+    expect(marks(dataset)).toEqual(moving(glints));
+    // Another window and a reload show the same.
+    other.deliver();
+    expect(marks(other.dataset)).toEqual(moving(glints));
+    const reloaded = here.window();
+    expect(reloaded.store.shownTheme().alive).toEqual({ light: glints });
+    expect(marks(reloaded.dataset)).toEqual(moving(glints));
+    // The copy's Save with light's stopped alone too: nothing moves, and the field is gone.
+    store.previewLook(DEFAULT_LOOK, store.themeRevision(), undefined, null);
+    expect(marks(dataset)).toEqual(none);
+    expect(
+      store.adjustTheme(DEFAULT_LOOK, store.themeRevision(), undefined, undefined, null),
+    ).toMatchObject({ kept: true });
+    store.previewLook(null);
+    expect(records(here)[0]).toMatchObject({ id: copy!.id, scene: "isle" });
+    expect(records(here)[0]).not.toHaveProperty("alive");
+    expect(records(here)[0]).not.toHaveProperty("layout");
+    expect(marks(dataset)).toEqual(none);
+    // Undo puts light's back.
+    expect(store.undoPick()).toBe(true);
+    expect(records(here)[0]).toMatchObject({ id: copy!.id, alive: { light: glints } });
+    expect(marks(dataset)).toEqual(moving(glints));
+    store.chooseMode("dark");
+    expect(marks(dataset)).toEqual(none);
+  });
+
+  it("#3522: Atmosphere or Light changed alone on a side that moves is saved for that side, with no layout", () => {
+    const { here, page, copy } = oceanCopy();
+    const { store, dataset } = page;
+    const rain = { effect: "rain", aura: "none" } as const;
+    // Tried: the chat changes at once.
+    store.previewLook(look, store.themeRevision(), undefined, rain);
+    expect(marks(dataset)).toEqual(moving(rain));
+    expect(
+      store.adjustTheme(look, store.themeRevision(), undefined, undefined, rain),
+    ).toMatchObject({ kept: true });
+    store.previewLook(null);
+    expect(records(here)[0]).toMatchObject({ id: copy.id, alive: { dark: rain } });
+    expect(records(here)[0]).not.toHaveProperty("layout");
+    expect(marks(dataset)).toEqual(moving(rain));
+    // Light added beside it, on the same side.
+    const lit = { effect: "rain", aura: "glints" } as const;
+    store.adjustTheme(look, store.themeRevision(), undefined, undefined, lit);
+    expect(records(here)[0]).toMatchObject({ alive: { dark: lit } });
+    expect(marks(dataset)).toEqual(moving(lit));
+    // Light, where nothing moved, is untouched.
+    store.chooseMode("light");
+    expect(marks(dataset)).toEqual(none);
+    expect(records(here)[0]!.alive).not.toHaveProperty("light");
   });
 
   it("#3519: Delete and Undo, another window and a reload keep it", () => {
