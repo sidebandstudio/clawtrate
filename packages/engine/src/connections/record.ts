@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { Decider, Projector } from "../types.ts";
+import type { Decider, Payload, Projector } from "../types.ts";
 import type {
   ConnectionCapability,
   ConnectionGrant,
@@ -20,7 +21,35 @@ const supportedScopes = new Set(Object.values(required));
 export const isCapability = (value: unknown): value is ConnectionCapability =>
   typeof value === "string" && Object.hasOwn(required, value);
 
+/** Receipt identity survives event pruning. Keep no copy of a refused payload. */
+export function grantHash(payload: Payload): string {
+  const { connectionId, botId, capability, mode, reviewed } = payload;
+  const fields = [connectionId, botId, capability, mode, reviewed];
+  if (
+    Object.keys(payload).length !== fields.length ||
+    !fields.every((v) => typeof v === "string" || typeof v === "number")
+  )
+    return "invalid";
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
+// Only simple mailbox addresses. In particular, never accept a URL or its user information.
+function mailbox(address: unknown): address is string {
+  if (typeof address !== "string" || address.length > 254) return false;
+  const [local, domain, extra] = address.split("@");
+  return (
+    !!local &&
+    local.length <= 64 &&
+    /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*$/i.test(local) &&
+    extra === undefined &&
+    !!domain &&
+    domain.includes(".") &&
+    domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+  );
+}
+
 export interface ConnectionView {
+  grantCurrent(connectionId: string, botId: string, reviewed: number): boolean;
   connection(id: string): ShellConnection | undefined;
   connectionIdFor(address: string): string | undefined;
 }
@@ -56,6 +85,13 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
 }
 
 export const connectionView = (db: DatabaseSync): ConnectionView => ({
+  // Unrelated task events can advance the shell without invalidating the owner's choice.
+  grantCurrent: (connectionId, botId, reviewed) =>
+    db
+      .prepare(`SELECT 1 FROM connections c, bots b
+      WHERE c.id = ? AND b.id = ? AND ? BETWEEN MAX(c.revision, b.bot_sequence, b.grant_since)
+      AND (SELECT seq FROM sqlite_sequence WHERE name = 'events')`)
+      .get(connectionId, botId, reviewed) !== undefined,
   connection: (id) => shellConnections(db, id)[0],
   connectionIdFor: (address) =>
     db.prepare("SELECT id FROM connections WHERE address = ?").get(address)?.id as
@@ -65,16 +101,13 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
 
 export const CONNECTION_DECIDERS: Record<string, Decider> = {
   // The engine's own report of the scopes actually held, never a client command.
-  "connection.record"(state, { payload }) {
+  "connection.record"(state, { payload }, newId) {
     const { id, provider, address, state: status, scopes, connectedAt } = payload;
     if (
-      Object.keys(payload).length !== 6 ||
-      typeof id !== "string" ||
-      !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
+      Object.keys(payload).length !== (id === undefined ? 5 : 6) ||
+      (id !== undefined && typeof id !== "string") ||
       provider !== "google" ||
-      typeof address !== "string" ||
-      address.length > 254 ||
-      !/^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u.test(address) ||
+      !mailbox(address) ||
       (status !== "connected" && status !== "needs-reconnect" && status !== "disconnected") ||
       !Array.isArray(scopes) ||
       scopes.length > supportedScopes.size ||
@@ -85,18 +118,16 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       connectedAt < 0
     )
       return { refused: "Invalid account." };
-    const existing = state.connection(id);
     const known = state.connectionIdFor(address);
-    if ((existing && existing.address !== address) || (known !== undefined && known !== id))
-      return { refused: "The account does not match." };
+    if (known !== id) return { refused: "The account does not match." };
     return {
       events: [
         {
           kind: "connection.recorded",
           payload: {
-            id,
+            id: known ?? newId(),
             provider,
-            address,
+            address: address.toLowerCase(),
             state: status,
             scopes: status === "disconnected" ? [] : [...scopes],
             connectedAt,
@@ -108,9 +139,11 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
   },
 
   "grant.set"(state, { payload }) {
-    const { connectionId, botId, capability, mode } = payload;
+    const { connectionId, botId, capability, mode, reviewed } = payload;
     if (
-      Object.keys(payload).length !== 4 ||
+      Object.keys(payload).length !== 5 ||
+      typeof reviewed !== "number" ||
+      !Number.isSafeInteger(reviewed) ||
       typeof connectionId !== "string" ||
       typeof botId !== "string" ||
       !isCapability(capability) ||
@@ -120,13 +153,19 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       return { refused: "Invalid grant." };
     const account = state.connection(connectionId);
     const bot = state.bot(botId);
-    if (!account || !bot || (mode !== "off" && bot.status !== "ready"))
+    if (
+      !account ||
+      !bot ||
+      (mode !== "off" && (bot.status !== "ready" || bot.pending > 0 || state.botWorkWaiting(botId)))
+    )
       return { refused: "The account or bot is unavailable." };
     if (
       mode !== "off" &&
       (account.state !== "connected" || !account.scopes.includes(required[capability]))
     )
       return { refused: "The account lacks this permission." };
+    if (!state.grantCurrent(connectionId, botId, reviewed))
+      return { refused: "The bot or account has changed." };
     const current = account.grants.find((g) => g.botId === botId && g.capability === capability);
     if ((current?.mode ?? "off") === mode) return { events: [], effects: [] };
     return {
@@ -137,20 +176,21 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
 };
 
 export const CONNECTION_PROJECTORS: Record<string, Projector> = {
-  "connection.recorded"(db, { payload }) {
+  "connection.recorded"(db, { payload, sequence }) {
     const { id, provider, address, state, scopes, connectedAt } = payload as Omit<
       ShellConnection,
       "grants"
     >;
-    db.prepare(`INSERT INTO connections (id, provider, address, state, scopes_json, connected_at)
-      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
-      state = excluded.state, scopes_json = excluded.scopes_json, connected_at = excluded.connected_at`).run(
+    db.prepare(`INSERT INTO connections (id, provider, address, state, scopes_json, connected_at, revision)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+      state = excluded.state, scopes_json = excluded.scopes_json, connected_at = excluded.connected_at, revision = excluded.revision`).run(
       id,
       provider,
       address,
       state,
       JSON.stringify(scopes),
       connectedAt,
+      sequence,
     );
     const drop = db.prepare(
       "DELETE FROM connection_grants WHERE connection_id = ? AND capability = ?",
@@ -160,13 +200,14 @@ export const CONNECTION_PROJECTORS: Record<string, Projector> = {
     }
   },
 
-  "grant.changed"(db, { payload }) {
+  "grant.changed"(db, { payload, sequence }) {
     const { connectionId, botId, capability, mode } = payload as {
       connectionId: string;
       botId: string;
       capability: ConnectionCapability;
       mode: "off" | "allow" | "ask";
     };
+    db.prepare("UPDATE connections SET revision = ? WHERE id = ?").run(sequence, connectionId);
     if (mode === "off") {
       const drop = db.prepare(
         "DELETE FROM connection_grants WHERE connection_id = ? AND bot_id = ? AND capability = ?",

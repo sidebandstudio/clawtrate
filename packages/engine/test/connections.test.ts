@@ -1,28 +1,43 @@
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { COMMAND_SCOPES, READ_SCOPES, type Payload } from "../src/index.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  botEffectHandlers,
+  COMMAND_SCOPES,
+  READ_SCOPES,
+  type EngineRecord,
+  type Payload,
+} from "../src/index.ts";
+import { ConnectionItem, type AccessReport } from "../src/connections/log.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
-import { shellForKinds } from "../src/kinds-view.ts";
+import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
 import { BEFORE_CONNECTIONS, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 
 const account = {
-  id: "desk",
   provider: "google",
   address: "desk@example.invalid",
   state: "connected",
   scopes: ["gmail.readonly", "gmail.compose", "calendar.events.readonly", "calendar.events"],
   connectedAt: 500,
 };
-const other = { ...account, id: "club", address: "club@example.invalid" };
+const other = { ...account, address: "club@example.invalid" };
 const read = { botId: "bot-1", capability: "read", mode: "allow" };
-const access = {
-  botId: "bot-1",
-  connectionId: account.id,
-  capability: "read",
-  outcome: "blocked",
-  count: 0,
-  itemIds: [],
-} as const;
+function idOf(record: EngineRecord, address = account.address) {
+  const id = record.shell().connections?.find((c) => c.address === address)?.id;
+  if (!id) throw new Error("Missing test account");
+  return id;
+}
+
+const accessFor = (record: EngineRecord) =>
+  ({
+    botId: "bot-1",
+    connectionId: idOf(record),
+    capability: "read",
+    outcome: "blocked",
+    count: 0,
+    itemIds: [],
+  }) as const;
 
 function setup() {
   const path = recordPath();
@@ -32,16 +47,27 @@ function setup() {
   let next = 0;
   const commit = (kind: string, payload: Payload) =>
     record.commit({ id: `test-${++next}`, kind, payload, at: 1000 + next });
-  const save = (value: Payload) => commit("connection.record", value);
+  const save = (value: Payload) => {
+    const id = record
+      .shell()
+      .connections?.find((c) => c.address === String(value.address).toLowerCase())?.id;
+    return commit("connection.record", { ...(id && { id }), ...value });
+  };
   const grant = (fields: Payload = {}) =>
-    commit("grant.set", { connectionId: account.id, ...read, ...fields });
-  const grants = (id = account.id) => record.shell().connections?.find((c) => c.id === id)?.grants;
+    commit("grant.set", {
+      connectionId: idOf(record),
+      reviewed: record.shell().sequence,
+      ...read,
+      ...fields,
+    });
+  const grants = (id = idOf(record)) =>
+    record.shell().connections?.find((c) => c.id === id)?.grants;
   const log = (fields: Payload = {}) =>
-    record.readers()["connection.log"]!({ connectionId: account.id, ...fields });
+    record.readers()["connection.log"]!({ connectionId: idOf(record), ...fields });
   return { path, record, db, commit, save, grant, grants, log };
 }
 
-it("migrates an existing record with its tasks intact and every account grant off", () => {
+it("#3616: migrates an existing record with its tasks intact and every account grant off", () => {
   const path = recordPath();
   const before = testRecord(path);
   const task = taskIdOf(createTask(before));
@@ -49,49 +75,50 @@ it("migrates an existing record with its tasks intact and every account grant of
   const db = new DatabaseSync(path);
   db.exec(`${BEFORE_CONNECTIONS} UPDATE meta SET value = '65' WHERE key = 'schema_version';`);
   db.close();
-  const after = testRecord(path);
+  const after = testRecord(path, { newId: randomUUID });
   expect(after.shell().tasks.map((t) => t.id)).toContain(task);
   expect(after.shell().connections).toEqual([]);
   after.commit({ kind: "connection.record", payload: account, at: 500, id: "add" });
-  expect(after.shell().connections).toEqual([{ ...account, grants: [] }]);
+  expect(after.shell().connections).toEqual([{ ...account, id: idOf(after), grants: [] }]);
 });
 
-it("keeps only the named bot's grants on the named account, including after reopening", () => {
+it("#3616: keeps only the named bot's grants on the named account, including after reopening", () => {
   const { path, record, db, save, grant, grants } = setup();
   save(account);
   save(other);
   expect(grants()).toEqual([]);
   const first = grant();
   expect(first.receipt.status).toBe("accepted");
-  expect(grant().events).toEqual([]);
+  expect(grant()).toMatchObject({ receipt: { status: "accepted" }, events: [] });
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
      VALUES ('maple', 'Maple', 'null', 'claude', 'full', 0, 'ready')`);
   expect(grants()).toEqual([read]);
-  expect(grants(other.id)).toEqual([]);
+  expect(grants(idOf(record, other.address))).toEqual([]);
   grant({ botId: "maple", mode: "ask" });
-  grant({ connectionId: other.id });
+  grant({ connectionId: idOf(record, other.address) });
   grant({ mode: "off" });
   const shell = record.shell();
   expect(grants()).toEqual([{ ...read, botId: "maple", mode: "ask" }]);
-  expect(grants(other.id)).toEqual([read]);
+  expect(grants(idOf(record, other.address))).toEqual([read]);
   const filtered = shellForKinds(shell, new Set(["codex"]));
-  expect(filtered.connections?.find((c) => c.id === account.id)?.grants).toEqual([]);
+  expect(filtered.connections?.find((c) => c.id === idOf(record))?.grants).toEqual([]);
   record.close();
   expect(testRecord(path).shell().connections).toEqual(shell.connections);
 });
 
-it("refuses unknown or mismatched accounts, missing bots, malformed grants and absent scopes", () => {
-  const { save, grant, grants } = setup();
+it("#3616: refuses unknown or mismatched accounts, missing bots, malformed grants and absent scopes", () => {
+  const { save, grant, grants, record } = setup();
   save({ ...account, scopes: ["gmail.compose"] });
   for (const fields of [
     {},
     { connectionId: "elsewhere" },
-    { botId: "missing" },
+    { botId: "missing", capability: "draft" },
     { capability: "calendar-read" },
     { capability: "constructor" },
-    { mode: "always" },
-    { mode: ["allow"] },
+    { capability: "draft", mode: "always" },
+    { capability: "draft", mode: ["allow"] },
     { capability: "draft", extra: true },
+    { capability: "draft", reviewed: record.shell().sequence + 1 },
   ])
     expect(grant(fields).receipt.status).toBe("refused");
   for (const fields of [
@@ -99,15 +126,15 @@ it("refuses unknown or mismatched accounts, missing bots, malformed grants and a
     { scopes: ["all"] },
     { state: "else" },
     { connectedAt: -1 },
-    { address: other.address },
-    { id: other.id },
+    { address: other.address, id: idOf(record) },
+    { id: "wrong-id" },
     { address: "two lines\n@example.invalid" },
   ])
     expect(save({ ...account, ...fields }).receipt.status).toBe("refused");
   expect(grants()).toEqual([]);
 });
 
-it("sending and calendar changes require review, and turning off drafts turns off sending", () => {
+it("#3616: sending and calendar changes require review, and turning off drafts turns off sending", () => {
   const { save, grant, grants } = setup();
   save(account);
   for (const capability of ["send", "calendar-change"]) {
@@ -129,7 +156,7 @@ it("sending and calendar changes require review, and turning off drafts turns of
   expect(grants()).toContainEqual({ ...read, capability: "draft" });
 });
 
-it("losing a scope drops its grants for all bots in the same commit and adding it back restores none", () => {
+it("#3616: losing a scope drops its grants for all bots in the same commit and adding it back restores none", () => {
   const { db, record, save, grant, grants } = setup();
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
      VALUES ('reed', 'Reed', 'null', 'codex', 'full', 0, 'ready')`);
@@ -138,50 +165,60 @@ it("losing a scope drops its grants for all bots in the same commit and adding i
   grant();
   grant({ capability: "send", mode: "ask" });
   grant({ botId: "reed", capability: "draft" });
-  grant({ connectionId: other.id, capability: "draft" });
+  grant({ connectionId: idOf(record, other.address), capability: "draft" });
+  expect(grants()).toEqual([
+    { ...read, capability: "draft", mode: "ask" },
+    read,
+    { ...read, capability: "send", mode: "ask" },
+    { ...read, botId: "reed", capability: "draft" },
+  ]);
   const seen: unknown[] = [];
   const stop = record.subscribe(() => seen.push(grants()));
   save({ ...account, scopes: ["gmail.readonly"] });
   stop();
   expect(seen).toEqual([[read]]);
-  expect(grants(other.id)).toEqual([{ ...read, capability: "draft" }]);
+  expect(grants(idOf(record, other.address))).toEqual([{ ...read, capability: "draft" }]);
   save(account);
   expect(grants()).toEqual([read]);
-  grant({ capability: "calendar-read" });
+  expect(grant({ capability: "calendar-read" }).receipt.status).toBe("accepted");
+  expect(grants()).toContainEqual({ ...read, capability: "calendar-read" });
   save({ ...account, scopes: ["calendar.events"] });
   expect(grants()).toEqual([]);
 });
 
-it("a disconnected account or a removed bot cannot regain access on return", () => {
-  const { save, grant, grants, commit } = setup();
+it("#3616: a disconnected account or a removed bot cannot regain access on return", async () => {
+  const { save, grant, grants, run, botId } = lifecycle();
+  await run("bot.create");
   for (const state of ["needs-reconnect", "disconnected"]) {
     save(account);
-    grant();
-    save({ ...account, state });
+    expect(grant({ botId }).receipt.status).toBe("accepted");
+    expect(grants()).toEqual([{ ...read, botId }]);
+    expect(save({ ...account, state }).receipt.status).toBe("accepted");
     expect(grants()).toEqual([]);
-    expect(grant().receipt.status).toBe("refused");
+    expect(grant({ botId }).receipt.status).toBe("refused");
     save(account);
     expect(grants()).toEqual([]);
   }
-  grant();
-  const botId = "bot-1";
-  commit("bot.settle", { botId, work: "remove", ok: true, entry: "old" });
+  expect(grant({ botId }).receipt.status).toBe("accepted");
+  expect(grants()).toEqual([{ ...read, botId }]);
+  await run("bot.remove");
   expect(grants()).toEqual([]);
-  expect(grant().receipt.status).toBe("refused");
-  commit("bot.settle", { botId, work: "restore", ok: true });
+  expect(grant({ botId }).receipt.status).toBe("refused");
+  await run("bot.restore");
   expect(grants()).toEqual([]);
-  expect(grant().receipt.status).toBe("accepted");
-  commit("bot.settle", { botId, work: "purge", ok: true });
+  expect(grant({ botId }).receipt.status).toBe("accepted");
+  await run("bot.remove");
+  await run("bot.purge");
   expect(grants()).toEqual([]);
 });
 
-it("only the owner can set grants or read the log and no client records accounts", () => {
+it("#3616: only the owner can set grants or read the log and no client records accounts", () => {
   expect(COMMAND_SCOPES["grant.set"]).toBe("owner");
   expect(READ_SCOPES["connection.log"]).toBe("owner");
   expect(COMMAND_SCOPES["connection.record"]).toBeUndefined();
 });
 
-it("keeps only account metadata, grants and access counts and ids in storage, events and frames", () => {
+it("#3616: keeps only account metadata, grants and access counts and ids in storage, events and frames", () => {
   const { record, db, save, grant, log } = setup();
   const unexpected = Object.fromEntries(
     ["token", "password", "cookie", "session", "body"].map((key) => [key, null]),
@@ -190,17 +227,33 @@ it("keeps only account metadata, grants and access counts and ids in storage, ev
   save(account);
   expect(grant(unexpected).receipt.status).toBe("refused");
   grant();
-  const entry = { ...access, outcome: "ok", count: 1, itemIds: ["item-1"], ...unexpected } as const;
+  const item = new ConnectionItem();
+  const entry = {
+    ...accessFor(record),
+    outcome: "ok",
+    count: 1,
+    itemIds: [item],
+    ...unexpected,
+  } as const;
   record.logConnectionAccess(entry);
   expect(record.eventsAfter(0).map((e) => e.payload)).toEqual([
-    account,
-    { ...read, connectionId: account.id },
+    { ...account, id: idOf(record) },
+    { ...read, connectionId: idOf(record) },
   ]);
-  expect(record.shell().connections).toEqual([{ ...account, grants: [read] }]);
+  expect(record.shell().connections).toEqual([{ ...account, id: idOf(record), grants: [read] }]);
   expect(log()).toEqual({
     value: {
       entries: [
-        { ...access, id: 1, at: expect.any(Number), outcome: "ok", count: 1, itemIds: ["item-1"] },
+        {
+          ...accessFor(record),
+          id: 1,
+          at: expect.any(Number),
+          agent: "codex",
+          botSequence: 0,
+          outcome: "ok",
+          count: 1,
+          itemIds: [ConnectionItem.idOf(item)],
+        },
       ],
     },
   });
@@ -217,17 +270,18 @@ it("keeps only account metadata, grants and access counts and ids in storage, ev
   }
 });
 
-it("bounds the log across accounts, pages ties by id, and removes expired entries even on a quiet account", () => {
+it("#3616: bounds the log across accounts, pages ties by id, and removes expired entries even on a quiet account", () => {
   const { record, db, save, log } = setup();
   save(account);
   save(other);
+  const access = accessFor(record);
   const now = vi.spyOn(Date, "now").mockReturnValue(1000);
   onTestFinished(() => now.mockRestore());
-  record.logConnectionAccess({ ...access, connectionId: other.id });
+  record.logConnectionAccess({ ...access, connectionId: idOf(record, other.address) });
   for (let i = 0; i < 1000; i++) record.logConnectionAccess(access);
   const count = () => db.prepare("SELECT count(*) AS n FROM connection_log").get()?.n;
   expect(count()).toBe(1000);
-  expect(log({ connectionId: other.id })).toEqual({ value: { entries: [] } });
+  expect(log({ connectionId: idOf(record, other.address) })).toEqual({ value: { entries: [] } });
   expect(log()).toMatchObject({
     value: {
       entries: expect.arrayContaining([expect.objectContaining({ id: 1001 })]),
@@ -243,13 +297,13 @@ it("bounds the log across accounts, pages ties by id, and removes expired entrie
   for (const before of [-1, "a", 0.5]) expect(log({ before })).toHaveProperty("refused");
   now.mockReturnValue(1001 + 30 * 86400000);
   expect(log()).toEqual({ value: { entries: [] } });
-  record.logConnectionAccess({ ...access, connectionId: other.id });
+  record.logConnectionAccess({ ...access, connectionId: idOf(record, other.address) });
   expect(count()).toBe(1);
   record.prune(Date.now() + 30 * 86400000 + 1);
   expect(count()).toBe(0);
 });
 
-it("does not log invalid counts, content in place of item ids or unbounded item lists", () => {
+it("#3616: does not log invalid counts, content in place of item ids or unbounded item lists", () => {
   const { record, save, log } = setup();
   save(account);
   for (const fields of [
@@ -257,22 +311,215 @@ it("does not log invalid counts, content in place of item ids or unbounded item 
     { count: 1.5 },
     { count: 1, itemIds: ["mail text"] },
     { count: 1, itemIds: ["x".repeat(257)] },
-    { count: 51, itemIds: Array(51).fill("item") },
+    { count: 51, itemIds: Array(51).fill(new ConnectionItem()) },
     { botId: "missing" },
     { connectionId: "missing" },
   ])
-    expect(() => record.logConnectionAccess({ ...access, ...fields })).toThrow();
+    expect(() =>
+      record.logConnectionAccess({ ...accessFor(record), ...fields } as AccessReport),
+    ).toThrow();
   expect(log()).toEqual({ value: { entries: [] } });
 });
 
-it("the in-memory keychain keeps opaque values apart by connection and forgets just one", async () => {
+it("#3616: the in-memory keychain keeps opaque values apart by connection and forgets just one", async () => {
   const store = memoryKeychain<symbol>();
   const first = Symbol();
   const second = Symbol();
-  await store.set(account.id, first);
-  await store.set(other.id, second);
-  expect(await store.get(account.id)).toBe(first);
-  await store.delete(account.id);
-  expect(await store.get(account.id)).toBeUndefined();
-  expect(await store.get(other.id)).toBe(second);
+  await store.set("desk", first);
+  await store.set("club", second);
+  expect(await store.get("desk")).toBe(first);
+  await store.delete("desk");
+  expect(await store.get("desk")).toBeUndefined();
+  expect(await store.get("club")).toBe(second);
+});
+
+const day = 86_400_000;
+
+it("#3616: a reused command id can only repeat the same grant decision after event pruning", () => {
+  const { path, record, save, grants } = setup();
+  save(account);
+  const first = {
+    id: "same",
+    kind: "grant.set",
+    payload: { ...read, connectionId: idOf(record), reviewed: record.shell().sequence },
+    at: 2000,
+  };
+  const accepted = record.commit(first);
+  expect(accepted.receipt.status).toBe("accepted");
+  record.prune(3 * day);
+  expect(record.eventsAfter(0)).toEqual([]);
+  expect(record.commit({ ...first, at: 3000 })).toMatchObject({
+    committed: false,
+    receipt: accepted.receipt,
+  });
+  const other = record.commit({ ...first, payload: { ...first.payload, mode: "off" } });
+  expect(other.receipt.status).toBe("refused");
+  expect(grants()).toEqual([read]);
+  record.close();
+  expect(testRecord(path).commit(first)).toMatchObject({
+    committed: false,
+    receipt: accepted.receipt,
+  });
+});
+
+it("#3616: a case change in an address cannot suppress a scope loss or disconnect", () => {
+  const { save, grant, grants } = setup();
+  save(account);
+  for (const fields of [{ scopes: [] }, { state: "disconnected" }]) {
+    expect(grant().receipt.status).toBe("accepted");
+    expect(grants()).toEqual([read]);
+    expect(save({ ...account, ...fields, address: "desk@EXAMPLE.INVALID" }).receipt.status).toBe(
+      "accepted",
+    );
+    expect(grants()).toEqual([]);
+    expect(save(account).receipt.status).toBe("accepted");
+  }
+});
+
+it("#3616: a delayed first grant fails after the scope is lost and regained", () => {
+  const { save, grant, grants, record } = setup();
+  save(account);
+  const delayed = { reviewed: record.shell().sequence, ...read, connectionId: idOf(record) };
+  expect(save({ ...account, scopes: [] }).receipt.status).toBe("accepted");
+  expect(save(account).receipt.status).toBe("accepted");
+  expect(
+    record.commit({ id: "late", kind: "grant.set", payload: delayed, at: 1000 }).receipt.status,
+  ).toBe("refused");
+  expect(grants()).toEqual([]);
+  expect(grant().receipt.status).toBe("accepted");
+});
+
+function lifecycle() {
+  const f = setup();
+  const worker = f.record.startWorker({
+    handlers: botEffectHandlers(f.record, tempDir("connection-bots-")),
+  });
+  const botId = "maple";
+  const run = async (kind: string, agent = "codex") => {
+    const payload =
+      kind === "bot.create" ? { name: "Maple", job: "Files notes", agent } : { botId };
+    const result = f.commit(kind, payload);
+    expect(result.receipt.error, kind).toBeNull();
+    await worker.drain();
+    const status = f.record.view((s) => s.bot(botId)?.status);
+    expect(status, kind).toBe(
+      kind === "bot.remove" ? "removed" : kind === "bot.purge" ? undefined : "ready",
+    );
+  };
+  return { ...f, botId, run };
+}
+
+for (const change of ["restore", "replace"]) {
+  it(`#3616: a delayed first grant fails after ${change} of a removed bot`, async () => {
+    const { run, save, grant, grants, botId, record } = lifecycle();
+    save(account);
+    await run("bot.create");
+    const delayed = {
+      reviewed: record.shell().sequence,
+      ...read,
+      botId,
+      connectionId: idOf(record),
+    };
+    await run("bot.remove");
+    if (change === "replace") {
+      await run("bot.purge");
+      await run("bot.create");
+    } else await run("bot.restore");
+    expect(
+      record.commit({ id: "late", kind: "grant.set", payload: delayed, at: 2000 }).receipt.status,
+    ).toBe("refused");
+    expect(grants()).toEqual([]);
+    expect(grant({ botId }).receipt.status).toBe("accepted");
+  });
+}
+
+it("#3616: the access log retains and filters the original bot after its id is reused", async () => {
+  const { run, record, save, botId, log } = lifecycle();
+  save(account);
+  await run("bot.create");
+  record.logConnectionAccess({ ...accessFor(record), botId });
+  await run("bot.remove");
+  await run("bot.purge");
+  await run("bot.create", "claude");
+  record.logConnectionAccess({ ...accessFor(record), botId });
+  const { value } = log() as { value: { entries: { botSequence: number }[] } };
+  expect(value.entries).toHaveLength(2);
+  const filtered = answerForKinds(
+    "connection.log",
+    value,
+    new Set(["codex"]),
+    () => new Set([botId]),
+  );
+  expect(filtered).toEqual({ entries: [value.entries[1]] });
+  expect(value.entries[0]?.botSequence).not.toEqual(value.entries[1]?.botSequence);
+  expect(value.entries).toMatchObject([{ agent: "claude" }, { agent: "codex" }]);
+});
+
+it("#3616: a raw string cannot choose an account id", () => {
+  const { save, record } = setup();
+  expect(save({ ...account, id: "UnrelatedText" }).receipt.status).toBe("refused");
+  expect(record.shell().connections).toEqual([]);
+  expect(record.eventsAfter(0)).toEqual([]);
+});
+
+it("#3616: a URL cannot be recorded as a mailbox", () => {
+  const { save, record } = setup();
+  expect(save({ ...account, address: "https://desk@example.invalid" }).receipt.status).toBe(
+    "refused",
+  );
+  expect(record.eventsAfter(0)).toEqual([]);
+});
+
+it("#3616: plain words and untrusted identifiers cannot become log item ids", () => {
+  const { save, record, log } = setup();
+  save(account);
+  for (const text of ["Confidential", "12345678-1234-1234-1234-123456789abc"]) {
+    expect(() =>
+      record.logConnectionAccess({
+        ...accessFor(record),
+        count: 1,
+        itemIds: [text],
+      } as unknown as AccessReport),
+    ).toThrow();
+  }
+  expect(log()).toEqual({ value: { entries: [] } });
+});
+
+for (const action of ["idle", "reopen"]) {
+  it(`#3616: expired history leaves the database on ${action} without further access`, () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { path, record, save, db } = setup();
+    save(account);
+    record.logConnectionAccess(accessFor(record));
+    const count = () => db.prepare("SELECT count(*) AS n FROM connection_log").get()?.n;
+    expect(count()).toBe(1);
+    if (action === "reopen") record.close();
+    vi.advanceTimersByTime(30 * day + 1);
+    if (action === "reopen") testRecord(path);
+    expect(count()).toBe(0);
+  });
+}
+
+it("#3616: a grant without the shell reviewed by its owner is refused", () => {
+  const { record, save } = setup();
+  save(account);
+  const payload = { connectionId: idOf(record), ...read };
+  expect(record.commit({ id: "blind", kind: "grant.set", payload, at: 1000 }).receipt.status).toBe(
+    "refused",
+  );
+});
+
+it("#3616: a delayed grant cannot undo a newer revocation", () => {
+  const { record, save, grant, grants } = setup();
+  save(account);
+  const delayed = { reviewed: record.shell().sequence, connectionId: idOf(record), ...read };
+  expect(grant().receipt.status).toBe("accepted");
+  expect(grant({ mode: "off" }).receipt.status).toBe("accepted");
+  expect(
+    record.commit({ id: "late", kind: "grant.set", payload: delayed, at: 2000 }).receipt.status,
+  ).toBe("refused");
+  expect(grants()).toEqual([]);
 });

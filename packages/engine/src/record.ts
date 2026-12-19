@@ -6,9 +6,8 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
-import { appendAccess, pruneAccess } from "./connections/log.ts";
-import { shellConnections } from "./connections/record.ts";
-import type { ConnectionAccess } from "./wire/frames.ts";
+import { appendAccess, expireAccess, pruneAccess, type AccessReport } from "./connections/log.ts";
+import { grantHash, shellConnections } from "./connections/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { shellImport } from "./import/record.ts";
@@ -82,6 +81,7 @@ export class EngineRecord {
   readonly #botsRoot: string | undefined;
   readonly #deciders: Record<string, Decider>;
   readonly #projectors: Record<string, Projector>;
+  readonly #accessExpiry: ReturnType<typeof expireAccess>;
   readonly #newId: () => string;
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
@@ -91,6 +91,7 @@ export class EngineRecord {
 
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
+    this.#accessExpiry = expireAccess(db);
     this.#botsRoot = options.botsRoot;
     this.#deciders = { ...DECIDERS, ...options.deciders };
     this.#projectors = { ...PROJECTORS, ...options.projectors };
@@ -101,7 +102,8 @@ export class EngineRecord {
   /**
    * Decides the command and, in one transaction, writes its receipt, its events, the state rows
    * they change and its effects. A command id already decided writes nothing and returns the
-   * earlier result. Subscribers hear the events after the commit.
+   * earlier result. Reusing a grant id for another operation gives a conflict instead.
+   * Subscribers hear the events after the commit.
    */
   commit(command: Command): CommitResult {
     return this.#commit(command, () => {});
@@ -208,8 +210,9 @@ export class EngineRecord {
   }
 
   /** Appends only the outcome and item references. No event or receipt copies the entry. */
-  logConnectionAccess(access: ConnectionAccess): void {
+  logConnectionAccess(access: AccessReport): void {
     transaction(this.#db, () => appendAccess(this.#db, access));
+    this.#accessExpiry.schedule();
   }
 
   /** The device sessions and the sharing switch, which no command or event touches. */
@@ -323,6 +326,7 @@ export class EngineRecord {
 
   /** Stops the worker, without waiting for a handler in flight, then closes the database. */
   close(): void {
+    this.#accessExpiry.close();
     void this.#worker?.stop();
     if (this.#db.isOpen) this.#db.close();
   }
@@ -340,14 +344,31 @@ export class EngineRecord {
 
   #write(command: Command): { result: CommitResult; queued: boolean } {
     const db = this.#db;
+    const grant = command.kind === "grant.set" ? grantHash(command.payload) : null;
     const reserved = db
       .prepare(
-        `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status)
-         VALUES (?, ?, ?, 0, 'accepted') ON CONFLICT (command_id) DO NOTHING`,
+        `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, grant_hash)
+         VALUES (?, ?, ?, 0, 'accepted', ?) ON CONFLICT (command_id) DO NOTHING`,
       )
-      .run(command.id, command.kind, command.at);
+      .run(command.id, command.kind, command.at, grant);
     if (reserved.changes === 0) {
-      const receipt = this.#receipt(command.id);
+      const prior = db.prepare("SELECT * FROM receipts WHERE command_id = ?").get(command.id)!;
+      if (prior.grant_hash !== grant) {
+        // Never report another operation's success or reveal its refusal to a different caller.
+        const receipt: Receipt = {
+          commandId: command.id,
+          kind: command.kind,
+          acceptedAt: command.at,
+          resultSequence: log.headSequence(db),
+          status: "refused",
+          error: "Command id conflict.",
+          made: [],
+          refusedFor: null,
+          refusedKind: null,
+        };
+        return { result: { committed: false, receipt, events: [] }, queued: false };
+      }
+      const receipt = toReceipt(prior);
       const events = log.eventsOfCommand(db, command.id);
       return { result: { committed: false, receipt, events }, queued: false };
     }
@@ -355,11 +376,26 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const decision = decide(stateView(db, this.#botsRoot), command, () => {
+    let decision = decide(stateView(db, this.#botsRoot), command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
     });
+    // Check the removal effect, including an undo that would move the same folder. The check
+    // and queueing share the grant writer's transaction.
+    if (
+      command.paired &&
+      "effects" in decision &&
+      decision.effects.some(
+        (effect) =>
+          effect.kind === "bot.remove" &&
+          db
+            .prepare("SELECT 1 FROM connection_grants WHERE bot_id = ?")
+            .get(String(effect.payload.botId)) !== undefined,
+      )
+    ) {
+      decision = { refused: "not allowed" };
+    }
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
          refused_for = ?, refused_kind = ? WHERE command_id = ?`,

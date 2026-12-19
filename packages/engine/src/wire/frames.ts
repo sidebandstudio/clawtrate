@@ -1740,6 +1740,11 @@ export interface ShellConnection {
 }
 
 export interface ConnectionAccess {
+  id: number;
+  at: number;
+  /** With botId, identifies the original bot even when a later bot takes its id. */
+  botSequence: number;
+  agent: BotAgent;
   connectionId: string;
   botId: string;
   capability: ConnectionCapability;

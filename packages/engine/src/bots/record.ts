@@ -1128,12 +1128,13 @@ const insertBot = (
   db: DatabaseSync,
   bot: Bot,
   status: BotStatus,
+  sequence: number,
   subscription: string = bot.agent,
 ): void => {
   db.prepare(
     `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
-       created_at, status, subscription, picture_rev)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       created_at, status, subscription, bot_sequence, picture_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
        COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?)`,
   ).run(
     bot.id,
@@ -1148,6 +1149,7 @@ const insertBot = (
     bot.createdAt,
     status,
     subscription,
+    sequence,
     bot.id,
     // A bot found ready has its picture already; one being made has it when its work settles.
     status === "ready" && bot.picture !== null ? 1 : 0,
@@ -1208,7 +1210,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.reserved": (db, event) => {
     const { subscription, modelSubscription, rules } = event.payload;
     const bot = botOf(event);
-    insertBot(db, bot, "creating", typeof subscription === "string" ? subscription : undefined);
+    insertBot(
+      db,
+      bot,
+      "creating",
+      event.sequence,
+      typeof subscription === "string" ? subscription : undefined,
+    );
     if (rules != null) {
       db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
     }
@@ -1234,7 +1242,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
     forgetCommandsOf(db, String(event.payload.botId));
   },
-  "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
+  "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready", event.sequence),
   "machine.gone"(db, event) {
     db.prepare("UPDATE bots SET works_on = NULL WHERE works_on = ?").run(
       String(event.payload.machineId),
@@ -1248,6 +1256,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
     setColumns(db, id, set);
+    if ("agent" in set)
+      db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
     const { chosen } = event.payload;
     if (typeof chosen === "boolean") {
       db.prepare("UPDATE bots SET subscription_chosen = ? WHERE id = ?").run(Number(chosen), id);
@@ -1333,6 +1343,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     // Its check-ins stop while it is removed and start again, from now, when it is back.
     const is = payload.status;
+    if (is !== undefined && is !== was)
+      db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
     if (is === "removed" && was !== "removed") {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
       botChanged(db, id, "removed", event.occurredAt);

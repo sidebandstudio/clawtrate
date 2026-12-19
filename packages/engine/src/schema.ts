@@ -1129,7 +1129,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     version: 66,
     // Missing grants are off. The access log outlives a bot, within its retention limits.
     sql: `
+      ALTER TABLE receipts ADD COLUMN grant_hash TEXT;
+      ALTER TABLE bots ADD COLUMN bot_sequence INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bots ADD COLUMN grant_since INTEGER NOT NULL DEFAULT 0;
       CREATE TABLE connections (
+        revision INTEGER NOT NULL,
         id TEXT PRIMARY KEY,
         provider TEXT NOT NULL CHECK (provider = 'google'),
         address TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -1149,6 +1153,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
         bot_id TEXT NOT NULL,
+        bot_sequence INTEGER NOT NULL,
+        agent TEXT NOT NULL,
         capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
         outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'blocked', 'asked', 'denied', 'failed')),
         occurred_at INTEGER NOT NULL,

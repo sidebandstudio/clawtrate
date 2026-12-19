@@ -20,6 +20,8 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
+import { ConnectionItem } from "../src/connections/log.ts";
+import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 const DEVICE_SCOPES = ["read", "operate", "manage"];
@@ -184,59 +186,60 @@ describe("one-time codes", () => {
 });
 
 describe("device sessions", () => {
-  it("only the owner sees connected accounts, changes grants or reads their log", async () => {
-    const { port, me, record } = await setUp();
-    const account = {
-      id: "notes",
-      provider: "google",
-      address: "notes@example.invalid",
-      state: "connected",
-      scopes: ["gmail.readonly"],
-      connectedAt: 500,
-    };
-    record.commit({ id: "add", kind: "connection.record", payload: account, at: 500 });
-    const { peer, frame } = await pair(port, (await makeCode(me)).code);
+  it("#3616: only the owner sees connected accounts, changes grants or reads their log", async () => {
+    const { me, peer, record, account, frame, connectionId } = await grantPeers();
+    me.send({ t: "command", id: "write", kind: "connection.record", payload: account });
+    expect(await me.next()).toMatchObject({ ok: false, reason: "unknown command" });
     expect(frame).not.toHaveProperty("connections");
+    // Both followers see the same agent kinds. No LAN information distinguishes their shells.
+    expect(
+      await ask(peer, "call", "connection.understands", { agents: [...KNOWN_AGENTS] }),
+    ).toHaveProperty("value");
     for (const viewer of [me, peer]) viewer.send({ t: "follow", stream: "shell" });
-    expect((await me.next()).connections).toEqual([{ ...account, grants: [] }]);
+    expect((await me.next()).connections).toEqual([{ ...account, id: connectionId, grants: [] }]);
     expect(await peer.next()).not.toHaveProperty("connections");
     const grant = { botId: "bot-1", capability: "read", mode: "allow" };
     const command = {
       t: "command",
       id: "set",
       kind: "grant.set",
-      payload: { ...grant, connectionId: "notes" },
+      payload: { ...grant, connectionId, reviewed: record.shell().sequence },
     };
     peer.send(command);
     expect(await peer.next()).toMatchObject({ t: "result", ok: false, reason: "not allowed" });
-    expect(await ask(peer, "read", "connection.log", { connectionId: "notes" })).toEqual({
+    expect(await ask(peer, "read", "connection.log", { connectionId })).toEqual({
       refused: "not allowed",
     });
     me.send(command);
     expect(await me.next()).toMatchObject({ t: "result", ok: true });
-    expect((await me.next()).connections).toEqual([{ ...account, grants: [grant] }]);
+    expect((await me.next()).connections).toEqual([
+      { ...account, id: connectionId, grants: [grant] },
+    ]);
     expect(await peer.next()).not.toHaveProperty("connections");
     expect(peer.texts.join("")).not.toContain(account.address);
+    const item = new ConnectionItem();
     record.logConnectionAccess({
       botId: grant.botId,
-      connectionId: "notes",
+      connectionId,
       capability: "read",
       outcome: "ok",
       count: 1,
-      itemIds: ["item-1"],
+      itemIds: [item],
     });
-    expect(await ask(me, "read", "connection.log", { connectionId: "notes" })).toEqual({
+    expect(await ask(me, "read", "connection.log", { connectionId })).toEqual({
       value: {
         entries: [
           {
             id: 1,
             at: expect.any(Number),
             botId: grant.botId,
-            connectionId: "notes",
+            connectionId,
             capability: "read",
             outcome: "ok",
             count: 1,
-            itemIds: ["item-1"],
+            itemIds: [ConnectionItem.idOf(item)],
+            agent: "codex",
+            botSequence: 0,
           },
         ],
       },
@@ -872,4 +875,82 @@ describe("device.paired", () => {
     expect(await noticesUntilPong(watcher)).toEqual([notice]);
     expect(await noticesUntilPong(me)).toEqual([notice]);
   });
+});
+
+async function grantPeers() {
+  const { port, me, record } = await setUp();
+  const send = async (who: Peer, id: string, kind: string, payload: Frame) => {
+    who.send({ t: "command", id, kind, payload });
+    return who.next();
+  };
+  const botId = "bot-1";
+  const account = {
+    provider: "google",
+    address: "notes@example.invalid",
+    state: "connected",
+    scopes: ["gmail.readonly"],
+    connectedAt: 500,
+  };
+  const [connectionId] = record.commit({
+    id: "add",
+    kind: "connection.record",
+    payload: account,
+    at: 500,
+  }).receipt.made;
+  if (!connectionId) throw new Error("Missing account");
+  const { peer, frame } = await pair(port, (await makeCode(me)).code);
+  const grant = (id: string, mode: string) =>
+    send(me, id, "grant.set", {
+      connectionId,
+      botId,
+      capability: "read",
+      mode,
+      reviewed: record.shell().sequence,
+    });
+  const remove = () => send(peer, "remove", "bot.remove", { botId, owner: true, stopWork: true });
+  return {
+    me,
+    peer,
+    frame,
+    account,
+    connectionId,
+    record,
+    grant,
+    remove,
+    settings: (id: string) => send(peer, id, "settings.set", { turnLimitMinutes: 50 }),
+  };
+}
+
+it("#3616: another command's receipt cannot report a successful revocation", async () => {
+  const { grant, settings, record } = await grantPeers();
+  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
+  expect(await settings("taken")).toMatchObject({ ok: true });
+  expect(await grant("taken", "off")).toMatchObject({ ok: false, reason: "Command id conflict." });
+  expect(record.shell().connections?.[0]?.grants).toHaveLength(1);
+  expect(await grant("revoke", "off")).toMatchObject({ ok: true });
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
+});
+
+it("#3616: a paired manager cannot recover a grant refusal through another command", async () => {
+  const { grant, settings } = await grantPeers();
+  const refused = await grant("taken", "bad");
+  expect(refused.ok).toBe(false);
+  const collision = await settings("taken");
+  expect(collision.reason).not.toBe(refused.reason);
+  expect(collision).toMatchObject({ ok: false, reason: "Command id conflict." });
+});
+
+it("#3616: a manager cannot remove a bot that has an owner grant", async () => {
+  const { grant, remove, record } = await grantPeers();
+  expect(await grant("allow", "allow")).toMatchObject({ ok: true });
+  expect(await remove()).toMatchObject({ ok: false });
+  expect(record.view((s) => s.bot("bot-1")?.pending)).toBe(0);
+  expect(record.shell().connections?.[0]?.grants).toHaveLength(1);
+});
+
+it("#3616: no grant can start while a manager's removal is pending", async () => {
+  const { grant, remove, record } = await grantPeers();
+  expect(await remove()).toMatchObject({ ok: true });
+  expect(await grant("late", "allow")).toMatchObject({ ok: false });
+  expect(record.shell().connections?.[0]?.grants).toEqual([]);
 });

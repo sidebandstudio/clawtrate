@@ -12,7 +12,7 @@ import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, sequences, serve, type Frame } from "./socket.ts";
 
 describe("the engine's server", () => {
-  it("says which computer it runs on in its welcome, when it was told", async () => {
+  it("#3616: the owner welcome offers account grants and names the computer when known", async () => {
     const computer = { host: "studio", os: "Testix 1.2", arch: "riscv64" };
     const told = await serve(testRecord(), { computer });
     const peer = await connect(told.port);

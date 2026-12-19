@@ -5,8 +5,10 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /** No account metadata, grants or access history before migration 66. */
-export const BEFORE_CONNECTIONS =
-  "DROP TABLE connection_log; DROP TABLE connection_grants; DROP TABLE connections;";
+export const BEFORE_CONNECTIONS = `DROP TABLE connection_log; DROP TABLE connection_grants; DROP TABLE connections;
+   ALTER TABLE bots DROP COLUMN grant_since;
+   ALTER TABLE bots DROP COLUMN bot_sequence;
+   ALTER TABLE receipts DROP COLUMN grant_hash;`;
 /** Bots kept no tools their agent reported before migration 65. */
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
