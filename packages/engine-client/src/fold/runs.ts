@@ -239,6 +239,13 @@ export function recoveryReplies(
   return at((replies.find((each) => each.ordinal === boundary.message) ?? replies.at(-1)!).id);
 }
 
+export type ReplyInfo = {
+  messageId: string;
+  text: string;
+  whole: boolean;
+  first: boolean;
+} & Pick<Run, "textCall">;
+
 /**
  * One turn as a run: `text` is its reply, "" when none; `whole` once the engine holds it whole.
  * `first`: no message the conversation draws stands between the turn's own message and its reply,
@@ -248,7 +255,7 @@ export function runOf(
   turn: Turn,
   items: readonly WorkItem[],
   requests: readonly AgentRequest[],
-  text: { messageId: string; text: string; whole: boolean; first: boolean } | null,
+  text: ReplyInfo | null,
   messaged: (item: WorkItem) => Messaged | null = () => null,
   startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
@@ -266,6 +273,7 @@ export function runOf(
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
+    ...(text?.textCall && { textCall: text.textCall }),
     ...(text?.first ? { textAfter: { call: null } } : {}),
     // Only a turn that finished wrote its whole reply; one stopped or failed was cut short. A
     // running turn's reply is whole once the engine holds it so.
