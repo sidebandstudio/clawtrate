@@ -1,4 +1,5 @@
-import { USER_TEMPLATES, type BridgeCommand, type MemoryDocument } from "@clawtrate/core";
+import type { BridgeCommand, MemoryDocument } from "@clawtrate/core";
+import { USER_TEMPLATES } from "@clawtrate/engine/memory-items";
 
 const hash = (revision: number) => `${revision}c7e9a4b`.repeat(8).slice(0, 64);
 

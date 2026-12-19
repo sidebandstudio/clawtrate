@@ -194,10 +194,11 @@ export interface TurnRunnerOptions {
   record: EngineRecord;
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
-   * Undefined when the bot is gone. With `current`, the engine's own (`createBotResolver`): a
-   * setup it resolved is held to the record's settings for the bot now before a turn begins.
+   * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
+   * (`createBotResolver`): a setup it resolved is held to the record's settings for the bot now
+   * before a turn begins.
    */
-  resolveBot: ((botId: string) => Promise<BotSetup | undefined>) & {
+  resolveBot: ((botId: string, taskId?: string) => Promise<BotSetup | undefined>) & {
     current?(botId: string): BotSettingsNow | undefined;
     missing?(botId: string): string | undefined;
   };
@@ -1413,7 +1414,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     for (let tries = 1; ; tries++) {
       const botId = task.botId;
       const before = record.view((state) => settingsOf(state, task.id, botId));
-      bot = await resolveBot(botId);
+      bot = await resolveBot(botId, task.id);
       if (bot === undefined) {
         const missing = record.view((state) => missingFolderLine(state.bot(botId)));
         const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
