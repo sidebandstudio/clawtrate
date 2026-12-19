@@ -754,7 +754,8 @@ export function BotProfile({
     );
   const fastShown =
     settings.status === "ready" &&
-    (fastRefusedNow || (details.status === "ready" && offersFastMode(details.value)));
+    // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
+    (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
   return (
     <View style={{ flex: 1 }}>
       {foldedBar && <VerticalBar actions={[barBack(detail ? "Back to profile" : backTo, close)]} />}
@@ -1008,7 +1009,7 @@ export function BotProfile({
                     nameId="profile-model-label"
                     valueId="profile-model-value"
                   />
-                  {!noEffort && !offline && settings.status !== "ready" && (
+                  {!noEffort && (offline || settings.status !== "ready") && (
                     <ValueRow name="Effort" />
                   )}
                   {!noEffort && !offline && (
@@ -1096,7 +1097,9 @@ export function BotProfile({
                   )}
                   {/* One bot's usage is its counts, which the engine doesn't keep: no row to an empty page. */}
                   {!engine && <OpenRow name="Usage" onPress={onUsage} id="profile-usage" />}
-                  {!offline && (
+                </FormSection>
+                {!offline && (
+                  <FormSection {...titled("Skills")}>
                     <RowResult result={skills} subject="skills" retry={retrySkills}>
                       {({ rows, truncated }) => (
                         <>
@@ -1127,8 +1130,8 @@ export function BotProfile({
                         </>
                       )}
                     </RowResult>
-                  )}
-                </FormSection>
+                  </FormSection>
+                )}
                 {engine && !offline && connection.canAdmin && (
                   <FormSection modifiers={[surface]}>
                     <UIButton

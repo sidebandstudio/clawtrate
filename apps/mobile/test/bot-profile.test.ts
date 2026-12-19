@@ -1290,6 +1290,80 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
   }
 });
 
+it("F-043 #3599: fast mode stays offered while the model is read and when its details can't be read, and goes only when the model has none", async () => {
+  const { client, open } = fixture(true);
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "demo/one", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    const read = deferred<void>();
+    let model: "unreadable" | "without fast" = "unreadable";
+    vi.spyOn(client, "readProfileModel").mockImplementation(async () => {
+      await read.promise;
+      if (model === "unreadable") throw new Error("The model list can't be read.");
+      return {
+        provider: "demo",
+        id: "one",
+        name: "Garden Large",
+        available: true,
+        levels: [],
+        defaultLevel: null,
+        supportsFast: false,
+      };
+    });
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
+    runtime.mockReturnValue({
+      client,
+      send: vi.fn(async (command: BridgeCommand) => refuse(command)),
+      redact: String,
+      redactExcerpt: String,
+    });
+    const tree = (state = client.state) =>
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("light") },
+        createElement(BotProfile, {
+          bot: state.bots[0]!,
+          state,
+          stamp,
+          left: 0,
+          reader: createProfileReader(),
+          visible: true,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+          onDelete: vi.fn(),
+        }),
+      );
+    await act(async () => {
+      view = create(tree());
+    });
+    const byId = (id: string) =>
+      view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    // Shown, and held, while the model is read.
+    await act(() => until(() => byId("bot-fast-mode").length > 0));
+    expect(byId("bot-fast-mode")[0]!.props.disabled).toBe(true);
+    await act(async () => read.resolve());
+    await act(() => until(() => byId("bot-fast-mode")[0]?.props.disabled === false));
+    model = "without fast";
+    await act(async () => view!.unmount());
+    await act(async () => {
+      view = create(tree());
+    });
+    await act(() => until(() => byId("bot-fast-mode").length === 0));
+  } finally {
+    await act(async () => view?.unmount());
+  }
+});
+
 it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without it names that model through the profile's reload, never by its id, until a reconnect", async () => {
   const { client, open } = fixture(true);
   let view: ReactTestRenderer | undefined;

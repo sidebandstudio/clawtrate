@@ -22,7 +22,9 @@ export const PROFILE_SECTIONS: readonly { name: string; mark: string; rows: read
     { name: NOTIFICATIONS, mark: "bot-notifications", rows: [] },
     { name: ROUTINES, mark: "profile-routines", rows: [] },
     { name: MORE_GROUP, mark: header(MORE_GROUP), rows: ["bot-messages"] },
-    // Delete bot is a section of its own, after More.
+    // The bot's skills keep their own section from before, after More.
+    { name: "Skills", mark: header("Skills"), rows: [] },
+    // Delete bot is a section of its own, after Skills.
     { name: "Delete bot", mark: "profile-delete", rows: [] },
   ];
 
@@ -35,17 +37,11 @@ export const PROFILE_SECTION_IDS = PROFILE_SECTIONS.flatMap(({ mark, rows }) => 
 export function sectionOrderProblems(at: ReadonlyMap<string, readonly { y1: number }[]>): string[] {
   const problems: string[] = [];
   const shown: { id: string; y: number; place: number }[] = [];
-  PROFILE_SECTIONS.forEach(({ mark, rows }, index) => {
-    for (const [id, place] of [
-      [mark, index * 2] as const,
-      ...rows.map((row) => [row, index * 2 + 1] as const),
-    ]) {
-      // One element can be read twice at one height; twice means at two.
-      const heights = new Set((at.get(id) ?? []).map((box) => box.y1));
-      if (heights.size > 1) problems.push(`${id} is on screen ${heights.size} times`);
-      const y = Math.min(...heights);
-      if (heights.size) shown.push({ id, y, place });
-    }
+  PROFILE_SECTION_IDS.forEach((id, place) => {
+    // One element can be read twice at one height; twice means at two.
+    const heights = new Set((at.get(id) ?? []).map((box) => box.y1));
+    if (heights.size > 1) problems.push(`${id} is on screen ${heights.size} times`);
+    if (heights.size) shown.push({ id, y: Math.min(...heights), place });
   });
   shown.sort((a, b) => a.y - b.y);
   for (let i = 1; i < shown.length; i++)

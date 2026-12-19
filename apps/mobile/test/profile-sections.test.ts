@@ -46,6 +46,37 @@ describe("sectionOrderProblems", () => {
     ).toEqual(["bot-uses-profile is below profile-section-Permissions"]);
   });
 
+  it("names Effort above Model, in one section", () => {
+    expect(
+      sectionOrderProblems(
+        screen([
+          ["profile-effort", 10],
+          ["profile-model-value", 80],
+        ]),
+      ),
+    ).toEqual(["profile-model-value is below profile-effort"]);
+  });
+
+  it("names Skills above More, and Delete bot above Skills", () => {
+    expect(
+      sectionOrderProblems(
+        screen([
+          ["profile-section-Skills", 10],
+          ["profile-section-More", 80],
+          ["profile-delete", 120],
+        ]),
+      ),
+    ).toEqual(["profile-section-More is below profile-section-Skills"]);
+    expect(
+      sectionOrderProblems(
+        screen([
+          ["profile-delete", 10],
+          ["profile-section-Skills", 80],
+        ]),
+      ),
+    ).toEqual(["profile-section-Skills is below profile-delete"]);
+  });
+
   it("names Delete bot above Messages from other bots", () => {
     expect(
       sectionOrderProblems(
