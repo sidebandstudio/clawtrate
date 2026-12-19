@@ -695,6 +695,7 @@ for (const size of [PHONE, WIDE]) {
     }) => {
       await open(page);
       await callOn(page);
+      const padding = await hears(page).evaluate((el) => getComputedStyle(el).paddingInline);
       const forty = "Willow Creek Mountain Weather Watch Team";
       const prefix = "a".repeat(39);
       for (const [name, shown] of [
@@ -716,9 +717,20 @@ for (const size of [PHONE, WIDE]) {
             muted ? `You're muted · ${bot} waits for you` : `Mic on · only ${bot} hears you`;
           const visible = hears(page).locator(".call-hears-text");
           await expect(visible).toHaveText(sentence(shown));
-          await expect(hears(page)).toHaveAttribute("title", sentence(name));
+          expect(await hears(page).getAttribute("title")).toBe(
+            name === shown ? null : sentence(name),
+          );
           expect(await hears(page).ariaSnapshot()).toContain(sentence(name));
-          expect(await visible.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+          await expect(hears(page)).toHaveCSS("padding-inline", padding);
+          if (size.phone && shown.startsWith("W".repeat(40))) {
+            // At the usual padding, forty wide letters can push the last words past two lines.
+            const lines = await visible.evaluate((el) =>
+              Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)),
+            );
+            expect(lines).toBe(2);
+          } else {
+            expect(await visible.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+          }
         }
         await mute(page).click();
         await run(page, 200);

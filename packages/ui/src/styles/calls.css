@@ -723,10 +723,6 @@ button.call-row-pill:hover {
     word-break: break-all;
   }
 
-  .call-hears[data-unbroken][data-at-limit] {
-    padding-inline: var(--space-2);
-  }
-
   .call-button span:last-child {
     display: none;
   }
