@@ -17,11 +17,25 @@ export const STEER_ME = "Steer me when you like.";
 export const STEERED = "Steered: ";
 /** What a bot says once its call of `publish_brief` has ended, however it ended. */
 export const BRIEF_TRIED = "I tried to publish a brief.";
+/** The title of the brief a brief routine's run publishes when asked for this morning's brief. */
+export const BRIEF_TITLE = "Garden brief";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
 /** The script a turn plays, by a word in its message. */
 export function scriptFor(text: string): ScriptStep[] {
+  // "write this morning's brief": a brief routine's run that publishes its brief and says nothing
+  // after, so the brief is the run's reply; "… and wait" keeps the run going after it, until Stop.
+  if (/\bwrite this morning's brief\b/i.test(text))
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: { title: BRIEF_TITLE, needs_you: [], today: [], overnight: [] },
+      },
+      ...(/\band wait\b/i.test(text) ? [{ type: "pause" as const, ms: WAIT_MS }] : []),
+    ];
   if (/\bquestion\b/i.test(text))
     return [
       {

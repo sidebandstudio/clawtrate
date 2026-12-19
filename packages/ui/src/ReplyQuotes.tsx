@@ -16,6 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { addQuote, type QuotePlace } from "./quotes.ts";
 import { ASK_WORDS, inSight } from "./work/ask-about-this.tsx";
+import { openFoldsAround } from "./folds.ts";
 
 const MARKDOWN =
   '.msg[data-role="assistant"] > .bubble > [data-markdown], .msg[data-role="assistant"] > .bubble > .cut-text > [data-markdown]';
@@ -30,7 +31,11 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
   let first = -1;
   let last = -1;
   let block: Element | null = null;
-  for (const root of unit.querySelectorAll(MARKDOWN)) {
+  // A message said on a call is its words on its line under the call's row.
+  const roots = unit.matches(".call-line")
+    ? unit.querySelectorAll(".call-line-words")
+    : unit.querySelectorAll(MARKDOWN);
+  for (const root of roots) {
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const parent = node.parentElement!;
@@ -370,12 +375,12 @@ export function QuoteNavigation({
       const { scroll, anchor, quote, top } = pending;
       const report = (words: string) => setStatus({ anchor, words });
       const unit = scroll.querySelector<HTMLElement>(
-        '.msg-unit[data-message="' + CSS.escape(quote.messageId) + '"]',
+        // A message's unit in the chat, or its line under a call's row.
+        ':is(.msg-unit, .call-line)[data-message="' + CSS.escape(quote.messageId) + '"]',
       );
       const known = transcript.items.some((item) => item.messageId === quote.messageId);
       if (unit) {
-        const fold = unit.closest<HTMLDetailsElement>(".reply-updates");
-        if (fold) fold.open = true;
+        openFoldsAround(unit);
         const found = passage(unit, quote);
         if (found) {
           setStatus(null);

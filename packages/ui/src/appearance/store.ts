@@ -354,7 +354,13 @@ export function createAppearanceStore(host: AppearanceHost) {
   let given: string | null = null;
   let stopSystem: (() => void) | null = null;
   /** A theme painted over the one in use while it is made; nothing of it is kept. */
-  let lookDraft: { look: Look; layout: Layout | undefined; revision: number } | null = null;
+  let lookDraft: {
+    look: Look;
+    layout: Layout | undefined;
+    /** Adjust's Atmosphere and Light both None alone: the theme's own light or weather stopped. */
+    stilled: boolean;
+    revision: number;
+  } | null = null;
   let preview: { theme: Theme; side: Mode } | null = null;
   /**
    * The picks made in this window, oldest first, each undone in turn. Anything else that changes
@@ -516,11 +522,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (!look) delete root.dataset[key];
       else if (root.dataset[key] !== look[field]) root.dataset[key] = look[field];
     }
-    // A gallery theme's own light or weather, for the side shown, moves while it has no layout.
+    // A theme's own light or weather (a gallery theme's, or a copy's kept from it), for the side
+    // shown, moves while it has no layout and Adjust hasn't stopped it.
     styleLayout(
       root,
       shown ? ((draft ? draft.layout : theme.layout) ?? null) : null,
-      shown ? (theme.alive?.[side] ?? null) : null,
+      shown && !draft?.stilled ? (theme.alive?.[side] ?? null) : null,
     );
   }
 
@@ -876,6 +883,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     const previous =
       editing >= 0 && source !== "restore" ? themeSettings(at.saved[editing]!, "write") : {};
     if (theme.wallpaper) delete previous.art;
+    // Light or weather moves over the whole drawn scene it came with: a new picture, drawing or
+    // scene, or a framing, drops it. Adjust gives what it keeps.
+    if (
+      theme.wallpaper ||
+      theme.art ||
+      theme.layout ||
+      (theme.scene && theme.scene !== previous.scene) ||
+      source === "adjust"
+    )
+      delete previous.alive;
     const kept: Theme = {
       id: editing >= 0 ? theme.id : newThemeId(),
       name: uniqueName(name, editing >= 0 ? theme.id : undefined),
@@ -1220,8 +1237,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     uniqueName,
     saveTheme,
     // A trial changes only the presentation, never the selection, Undo list or storage.
-    previewLook(look: Look | null, revision = themeRevision, layout?: Layout) {
-      lookDraft = look ? { look, layout, revision } : null;
+    previewLook(look: Look | null, revision = themeRevision, layout?: Layout, stilled = false) {
+      lookDraft = look ? { look, layout, stilled, revision } : null;
       const root = host.root();
       if (root) paintLook(root, themeOf(read(), shownMode()), shownMode());
     },
@@ -1230,12 +1247,14 @@ export function createAppearanceStore(host: AppearanceHost) {
       revision: number,
       wallpaperContrast?: ArtContrast,
       layout?: Layout,
+      /** Atmosphere and Light both turned to None alone: its own light or weather stopped. */
+      stilled = false,
     ): KeptTheme | Refusal {
       follow(STAMP_KEY);
       if (themeRevision !== revision || !read().extended) return { refused: SELECTION_CHANGED };
       const side = shownMode();
       const theme = themeOf(read(), side);
-      const copy = theme.saved
+      const { alive, ...copy } = theme.saved
         ? theme
         : {
             ...theme,
@@ -1246,6 +1265,8 @@ export function createAppearanceStore(host: AppearanceHost) {
       return saveTheme(
         {
           ...copy,
+          // A copy keeps its own light or weather over its whole picture; a layout replaces it.
+          ...(alive && !layout && !stilled ? { alive } : {}),
           look,
           ...(layout ? { layout } : {}),
           ...(theme.wallpaper && wallpaperContrast ? { wallpaperContrast } : {}),

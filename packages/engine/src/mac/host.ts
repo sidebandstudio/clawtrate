@@ -179,14 +179,15 @@ export function macComputer(
   };
 }
 
-/** The desktop app keeps its existing grants while the engine can also host a Mac by itself. */
+/** The desktop's driver and preview share the app's Mac permissions. */
 export function appComputer(
   appId: string,
   helpers: string,
   accessible: () => boolean,
   open: (url: string) => Promise<void>,
+  userStopped?: () => void,
 ): ComputerHost {
-  const preview = screenPreview(join(helpers, "ClawtrateConsole"));
+  const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const host = macComputer(
     async () => {
       const { stdout } = await promisify(execFile)(join(helpers, "ClawtrateConsole"), [], {

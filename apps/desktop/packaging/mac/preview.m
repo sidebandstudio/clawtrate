@@ -15,6 +15,9 @@ API_AVAILABLE(macos(13.0))
 
 @implementation Preview
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+    // The person can stop sharing between frame requests. Tell the parent immediately.
+    if ([error.domain isEqualToString:SCStreamErrorDomain] && error.code == SCStreamErrorUserStopped)
+        _exit(2);
     exit(1);
 }
 
