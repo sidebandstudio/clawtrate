@@ -2,23 +2,24 @@
 // then its task rows at touch size with the title, the time and at most one
 // mark. Back returns to the bot’s conversation. "New task", shown only where the connection
 // writes, opens the bot's empty chat. Beside the chat (iPhone Duo unfolded),
-// the open task's row is marked as the selected one. Touching and holding a
-// task offers its actions, a swipe left offers Archive, and the bot's archived
-// tasks are under the list, where the connection writes (components/TaskActions.tsx).
+// the open task's row is marked as the selected one. The circle at a task's left
+// settles it, touching and holding a task offers its actions, a swipe right offers
+// Settle, and the bot's settled tasks are under the list, where the connection
+// writes (components/TaskActions.tsx).
 
 import { actionWords, type Bot, type ClawtrateState, type Task } from "@clawtrate/core";
 import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
-import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { PinIcon } from "../components/icons.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
-import { useTaskActions } from "../components/TaskActions.tsx";
+import { SettleCircle, useTaskActions } from "../components/TaskActions.tsx";
 import { HeldMenu } from "../components/ChatMenuButton.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -69,12 +70,21 @@ export function BotTasks({
   /** Where Back goes, in words: Search while it is in the stack. */
   backLabel?: string;
 }) {
+  const indicators = useSidePaneIndicators(besideChat, true);
   const { c } = useTheme();
   const { redact, drafts } = useRuntime();
   const saved = state.connection.engine ? drafts.list(state.connection.gatewayId) : undefined;
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const tasks = state.tasksByBot[bot.id] ?? [];
-  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone, onOpenBeside });
+  const actions = useTaskActions({
+    state,
+    bot,
+    now,
+    openKey,
+    onTaskGone,
+    onOpenBeside,
+    onOpen: onOpenTask,
+  });
   // The row swiped open: one at a time, closed by a scroll or a tap on any row.
   const [swiped, setSwiped] = useState<string | null>(null);
   const rows = taskRows(
@@ -97,12 +107,15 @@ export function BotTasks({
   if (swiped !== null && !rows.some((row) => row.task.key === swiped)) setSwiped(null);
   const stack = stacked(useWindowDimensions().fontScale);
   const navBar = useNavBar();
-  const vertical = useVerticalBar(!navBar);
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const rail = useVerticalBar();
+  const vertical = rail && !navBar;
   const back = redact(backLabel);
   return (
     <ScreenFrame
       top={!navBar}
-      rail={vertical}
+      rail={rail}
       pane={besideChat ? "list" : undefined}
       bottom={false}
       style={{ flex: 1, backgroundColor: c.bg }}
@@ -157,6 +170,7 @@ export function BotTasks({
       />
       <ScrollView
         keyboardShouldPersistTaps={besideChat ? "handled" : "never"}
+        {...indicators}
         testID={`bot-tasks-${redact(bot.id)}`}
         accessibilityLabel={redact(`${bot.name}'s tasks`)}
         onScrollBeginDrag={() => setSwiped(null)}
@@ -258,8 +272,9 @@ export function BotTasks({
             />
           ) : null;
           const swipe = actions.swipe(row.task, () => setSwiped(null));
+          const circle = actions.circle(row.task);
           const { context, ...held } = actions.row(row.task, row.unread);
-          const drawn = (
+          const pressable = (
             <HeldMenu key={row.task.key} context={context}>
               <Pressable
                 testID={`task-${key}`}
@@ -281,6 +296,7 @@ export function BotTasks({
                   alignItems: "center",
                   gap: S["space-3"],
                   paddingHorizontal: S["space-3"],
+                  ...(circle && { paddingLeft: TOUCH.taskRow }),
                   paddingVertical: stack || waiting ? S["space-2"] : 0,
                   borderRadius: S["radius-sm"],
                   backgroundColor: pressed
@@ -356,11 +372,21 @@ export function BotTasks({
               </Pressable>
             </HeldMenu>
           );
+          const drawn = circle ? (
+            <View key={row.task.key}>
+              {pressable}
+              <SettleCircle circle={circle} />
+            </View>
+          ) : (
+            pressable
+          );
           return swipe.length === 0 ? (
             drawn
           ) : (
             <SwipeRow
               key={row.task.key}
+              edge="leading"
+              full
               actions={swipe}
               open={swiped === row.task.key}
               onOpenChange={(opened) => setSwiped(opened ? row.task.key : null)}

@@ -155,6 +155,7 @@ export class ClaudeSession implements AgentSession {
   #offers: Offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
   /** The list last reported, as JSON. */
   #reported: string | null = null;
+  #toolsReported: string | null = null;
   /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
   #unheard: AgentEvent[] = [];
   /** By agent session, the tool servers said not to have started: each is said once. */
@@ -168,13 +169,16 @@ export class ClaudeSession implements AgentSession {
     this.#input = input;
     this.#deps = deps;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
+      this.#asks.blocked(id),
+    );
     this.#asks = new Asks(
       (event) => this.#emit(event),
       input.permissionMode === "ask",
       input.filesFolder,
       input.cwd,
       engineServer(input),
+      input.rules,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -348,7 +352,9 @@ export class ClaudeSession implements AgentSession {
       stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
     });
     this.#prompts = new AsyncQueue<SDKUserMessage>();
-    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
+      this.#asks.blocked(id),
+    );
     this.#answering = null;
     this.#stderr = "";
     const query = this.#deps.run({ prompt: this.#prompts, options });
@@ -406,6 +412,7 @@ export class ClaudeSession implements AgentSession {
         });
       }
       this.#toolServers(message.session_id, servers);
+      this.#tools(message.tools, servers);
       const listed = (value: unknown) => (Array.isArray(value) ? (value as string[]) : null);
       this.#offers.names = listed(message.slash_commands);
       this.#offers.skills = listed(message.skills) ?? [];
@@ -472,6 +479,25 @@ export class ClaudeSession implements AgentSession {
     if (shown === this.#reported) return;
     this.#reported = shown;
     this.#emit({ type: "commands", commands });
+  }
+
+  /** Reports the tools the first frame lists and its tool servers, when they differ from the last report. */
+  #tools(given: unknown, servers: readonly ToolServer[]) {
+    // A frame that lists none says nothing of them.
+    if (!Array.isArray(given)) return;
+    const engine = engineServer(this.#input)?.name;
+    const own = (name: string) => engine !== undefined && name.startsWith(`mcp__${engine}__`);
+    const names = given.filter((name) => typeof name === "string");
+    const tools = [
+      ...new Set([
+        ...names.filter((name) => !own(name)),
+        ...servers.flatMap(({ name }) => (name === engine ? [] : [`mcp__${name}`])),
+      ]),
+    ];
+    const shown = JSON.stringify(tools);
+    if (shown === this.#toolsReported) return;
+    this.#toolsReported = shown;
+    this.#emit({ type: "tools", tools });
   }
 
   /**

@@ -99,8 +99,11 @@ import {
   type StagedSetting,
 } from "./gateway-settings.ts";
 import {
+  BRIEF_READS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
+  type BriefDelivery,
+  type BriefRead,
   MAX_ROUTINE_RUN_TEXT_CHARS,
   type Routine,
   type RoutineSchedule,
@@ -276,6 +279,12 @@ import type {
   NameRecordChange,
   SentAttachment,
   SentThreadLink,
+  BriefAnswer,
+  BriefCount,
+  BriefRow,
+  BriefSource,
+  BriefSummary,
+  RoutineBrief,
 } from "./types.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
@@ -284,6 +293,8 @@ import type {
 export const MAX_ID_CHARS = 1_024;
 /** Short gateway strings: phases, reasons, kinds, model and agent names. */
 export const MAX_NAME_CHARS = 256;
+/** A bot's `closedTo`: the engine names at most 64 bots, each id a folder name of at most 48. */
+export const MAX_CLOSED_TO_CHARS = 64 * 51 + 16;
 /** A step's title. */
 export const MAX_TITLE_CHARS = 256;
 /** Each of a step's arguments, output and result as displayed; the raw table holds them whole. */
@@ -332,6 +343,11 @@ export const MAX_APPROVAL_FIELD_CHARS = 2_048;
 export const MAX_RECORD_CHARS = 2_048;
 /** A bot's avatar (a data: or https: URL); a larger one is not kept. */
 export const MAX_AVATAR_CHARS = 32_768;
+/** A bot's rules and their status, as JSON; larger ones are not kept. */
+export const MAX_BOT_RULES_CHARS = 16_384;
+/** The tools a bot's agent said it has, and each one's name, as the engine keeps them. */
+export const MAX_BOT_TOOLS = 256;
+export const MAX_BOT_TOOL_CHARS = 512;
 /** A task's title or preview in the task list. */
 export const MAX_TASK_LINE_CHARS = 1_024;
 /** Connection and discovery messages, and the approve commands shown. */
@@ -401,6 +417,26 @@ export const MAX_HISTORY_FILES = 40;
 export const MAX_ATTACHMENTS_PER_ITEM = 20;
 export const MAX_HISTORY_ATTACHMENTS = 40;
 export const MAX_HISTORY_QUOTES = 40;
+/**
+ * A brief a brief routine published (`RoutineBrief`), as the engine bounds it (its `briefs/state.ts`):
+ * a title of 120 characters, 8 rows a section, 500 characters, 5 sources and 2 answers a row. Each
+ * text has room for every character to be escaped once. Across a task's history page, the briefs'
+ * rows draw on one count, two whole briefs' worth: past it the oldest briefs lose their rows (the
+ * item's `cut` says so), and their reply's words still read whole.
+ */
+export const MAX_BRIEF_TITLE_CHARS = 120;
+export const MAX_BRIEF_SECTION_ROWS = 8;
+export const MAX_BRIEF_ROW_CHARS = 500;
+export const MAX_BRIEF_ROW_SOURCES = 5;
+export const MAX_BRIEF_ROW_ANSWERS = 2;
+export const MAX_HISTORY_BRIEF_ROWS = 2 * 3 * MAX_BRIEF_SECTION_ROWS;
+/**
+ * The ids of a brief's sources that the engine makes, its task's and bot's (at most 128, as the
+ * engine caps a started task's id and a bot's), its messages', files', turns' and routines': one
+ * longer is kept as its digest, so that source no longer opens. A question's own id is the
+ * agent's, an `ID`.
+ */
+export const MAX_BRIEF_ID_CHARS = 130;
 /** Threads a person's message links (`SentThreadLink`): the most the engine lets one link. */
 export const MAX_SENT_LINKS_PER_ITEM = 8;
 
@@ -561,6 +597,7 @@ export const STEP: Bound = flagged<Step>()({
   // one. The title is the row's (`engineRowTitle`): 60 characters, whose JSON is at most 122.
   engineTool: id(66),
   engineTitle: text(128),
+  existed: FLAG,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -928,6 +965,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     agent: ENUM,
   }),
+  // The engine cuts what was blocked and the rule to 200 characters each.
+  blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({
+    kind: ENUM,
+    what: NAME,
+    rule: NAME,
+  }),
   // A made bot's job is cut to 300 characters.
   "bot-made": object<Extract<EngineLine, { kind: "bot-made" }>>()({
     kind: ENUM,
@@ -946,7 +989,89 @@ const engineLine = union<EngineLine, "kind">("kind")({
     to: NAME,
     undone: FLAG,
   }),
+  "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    name: NAME,
+    change: ENUM,
+    undone: FLAG,
+  }),
 });
+const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
+const briefSource = union<BriefSource, "kind">("kind")({
+  task: object<Extract<BriefSource, { kind: "task" }>>()({
+    kind: ENUM,
+    taskId: BRIEF_ID,
+    botId: BRIEF_ID,
+  }),
+  message: object<Extract<BriefSource, { kind: "message" }>>()({
+    kind: ENUM,
+    messageId: BRIEF_ID,
+    taskId: BRIEF_ID,
+    botId: BRIEF_ID,
+  }),
+  request: object<Extract<BriefSource, { kind: "request" }>>()({
+    kind: ENUM,
+    turnId: BRIEF_ID,
+    requestId: ID,
+    taskId: BRIEF_ID,
+    botId: BRIEF_ID,
+  }),
+  file: object<Extract<BriefSource, { kind: "file" }>>()({
+    kind: ENUM,
+    fileId: BRIEF_ID,
+    taskId: BRIEF_ID,
+    botId: BRIEF_ID,
+  }),
+  routine: object<Extract<BriefSource, { kind: "routine" }>>()({
+    kind: ENUM,
+    routineId: BRIEF_ID,
+    botId: BRIEF_ID,
+    at: NUMBER,
+  }),
+  unknown: object<Extract<BriefSource, { kind: "unknown" }>>()({ kind: ENUM }),
+});
+const briefRow = object<BriefRow>()({
+  text: text(2 * MAX_BRIEF_ROW_CHARS + 2),
+  sources: list(MAX_BRIEF_ROW_SOURCES, briefSource),
+  answers: list(
+    MAX_BRIEF_ROW_ANSWERS,
+    object<BriefAnswer>()({ turnId: BRIEF_ID, requestId: ID, taskId: BRIEF_ID }),
+  ),
+});
+const briefRows = list(MAX_BRIEF_SECTION_ROWS, briefRow, { pool: "briefRows" });
+const briefCount = object<BriefCount>()({ handed: NUMBER, total: NUMBER });
+const routineBrief = object<RoutineBrief>()({
+  routineId: BRIEF_ID,
+  title: text(2 * MAX_BRIEF_TITLE_CHARS + 2),
+  needsYou: briefRows,
+  today: briefRows,
+  overnight: briefRows,
+  read: object<BriefSummary>()({
+    since: NUMBER,
+    bots: NUMBER,
+    overnight: briefCount,
+    questions: briefCount,
+    approvals: briefCount,
+    failed: briefCount,
+    routines: briefCount,
+  }),
+});
+
+const briefFields = flagged<Pick<TranscriptItem, "routineBrief" | "cut">>()({ routineBrief });
+
+/** The engine client builds its own history. Share the page's row limit across its briefs
+ * without changing the reply text or writing cuts back into the cached message items. */
+export function boundHistoryBriefs(items: TranscriptItem[]): TranscriptItem[] {
+  if (!items.some((item) => item.routineBrief)) return items;
+  const fields = items.map(({ routineBrief, cut }) => ({ routineBrief, cut }));
+  const page = list(items.length, briefFields, { pools: { briefRows: MAX_HISTORY_BRIEF_ROWS } });
+  const kept = enforce(page, fields);
+  if (kept === fields) return items;
+  return items.map((item, i) => (kept[i] === fields[i] ? item : { ...item, ...kept[i] }));
+}
+
 const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
@@ -985,6 +1110,7 @@ const item = flagged<TranscriptItem>()({
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
   callId: ID,
   heardUpTo: NUMBER,
+  routineBrief,
 });
 const call = object<TaskCall>()({
   id: ID,
@@ -1047,6 +1173,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
       files: MAX_HISTORY_FILES,
       attachments: MAX_HISTORY_ATTACHMENTS,
       quotes: MAX_HISTORY_QUOTES,
+      briefRows: MAX_HISTORY_BRIEF_ROWS,
     },
   }),
   error: text(MAX_MESSAGE_LINE_CHARS),
@@ -1111,8 +1238,11 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   pushKinds: FLAG,
   routineRestore: FLAG,
+  routineGuards: FLAG,
   macComputer: FLAG,
   calls: FLAG,
+  briefs: FLAG,
+  briefRoutines: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
@@ -1196,7 +1326,11 @@ const bot = flagged<Bot>()({
   createdAt: NUMBER,
   renameId: ID,
   permissions: ENUM,
+  closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
+  usesProfile: FLAG,
+  rules: json(MAX_BOT_RULES_CHARS),
+  tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
 });
 const nameLine = object<NameLine>()({
@@ -1331,6 +1465,7 @@ const task = flagged<Task>()({
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
+  startedByBot: ID,
   stillSettingUp: ID,
   filesRev: NUMBER,
 });
@@ -2050,6 +2185,7 @@ const routineSchedule = object<RoutineSchedule>()({
   name: NAME,
 });
 const routine = object<Routine>()({
+  change: ID,
   id: ID,
   botId: ID,
   name: NAME,
@@ -2067,12 +2203,16 @@ const routine = object<Routine>()({
   lastRunAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
+  lastSkip: ENUM,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitingSessionKey: ID,
   madeBy: ENUM,
   pausedReason: ENUM,
   importedFrom: ENUM,
+  purpose: ENUM,
+  reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
+  deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
   gated: FLAG,

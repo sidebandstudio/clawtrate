@@ -237,10 +237,10 @@ export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 export const closeMenu: Step = tap({ point: "5%,10%" });
 
 /** Open a secondary action from the chat's menu. */
-export const chatAction = (action: Selector | string): Step[] => [
-  tap({ id: "chat-more" }),
-  tap(action),
-];
+/** The chat's More: a system bar item on iPhone and the folded Duo, found by its words. */
+export const chatMore = { text: "More chat actions" };
+
+export const chatAction = (action: Selector | string): Step[] => [tap(chatMore), tap(action)];
 
 export const chatTasks = (): Step[] => chatAction("Other tasks \\(\\d+\\)");
 
@@ -254,12 +254,30 @@ export const openBotTasks = (botId: string): Step[] => [
 export const navBack = (title?: string): Step =>
   tap({ id: "BackButton", ...(title === undefined ? {} : { text: title }) });
 
+/**
+ * Home's items in the system navigation bar on iPhone and the folded Duo, which carry no test id.
+ * Settings' words name the connection after it.
+ */
+export const homeBar = {
+  settings: { text: "Settings(?:[.,] .*)?" },
+  search: { text: "Search" },
+  newTask: { text: "New task" },
+} as const;
+/** The system search field's Cancel, which iOS draws as a cross and names Close. */
+export const searchCancel: Selector = { text: "Close" };
+/**
+ * Search's system search field in the navigation bar, found by its words beside its Cancel, which
+ * shows while the field is active: a system view carries no test id. With `text`, the words typed.
+ */
+export const searchField = (text = "Search"): Selector => ({ text, leftOf: searchCancel });
+/** One of Search's scopes, a segment of the system segmented control. */
+export const searchScope = (label: string): Selector => ({
+  text: label,
+  childOf: { id: "search-scopes" },
+});
+
 /** Back from the list, through the bot's conversation, to Home. */
-export const backToBots = (): Step[] => [
-  navBack(),
-  waitFor({ id: "chat-more" }),
-  tap({ id: "back", text: "Back to bots" }),
-];
+export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
 export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { visible: selector, timeout: ms },
@@ -625,7 +643,7 @@ export type LayoutMap = Map<string, LayoutBox[]>;
 /** Parse Maestro's `hierarchy` output into element bounds plus its raw JSON text. */
 export function parseLayout(
   stdout: string,
-  accessibleText?: string,
+  accessibleText?: string | RegExp,
 ): { boxes: LayoutMap; raw: string } {
   const start = stdout.indexOf("{");
   if (start === -1) {
@@ -638,8 +656,12 @@ export function parseLayout(
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    const key =
-      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    // A pattern keys what it matches by its own text, as `String(pattern)`.
+    const named =
+      accessibleText instanceof RegExp
+        ? accessibleText.test(a.accessibilityText ?? "")
+        : !!accessibleText && a.accessibilityText === accessibleText;
+    const key = named ? String(accessibleText) : a["resource-id"];
     if (key && m) {
       const list = found.get(key) ?? [];
       list.push({
@@ -657,8 +679,11 @@ export function parseLayout(
   return { boxes: found, raw };
 }
 
-/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
-export async function layout(accessibleText?: string): Promise<LayoutMap> {
+/**
+ * Bounds in points, keyed by element id, or by the requested accessible text (or pattern) for
+ * system views.
+ */
+export async function layout(accessibleText?: string | RegExp): Promise<LayoutMap> {
   return parseLayout(await hierarchy(), accessibleText).boxes;
 }
 
@@ -714,7 +739,7 @@ export async function waitForLayout<T>(
   pick: (at: LayoutMap) => T | null | undefined,
   options: {
     describe?: (at: LayoutMap) => string;
-    accessibleText?: string;
+    accessibleText?: string | RegExp;
     ms?: number;
     read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
     save?: (name: string, raw: string | null) => { png: string | null; json: string | null };

@@ -13,6 +13,9 @@ import { DEFAULT_THEME_ID, type Theme } from "./themes.ts";
 export const hasScene = (theme: Theme) =>
   !theme.saved || !!(theme.art || theme.scene || theme.designed || theme.look || theme.layout);
 
+/** A picture, drawing or scene of the theme's own; a colors-only theme has none to show or guess. */
+export const ownPicture = (theme: Theme) => !!theme.wallpaper || hasScene(theme);
+
 export const DRAW_FAILURE =
   "Studio couldn’t render this wallpaper. Your theme is unchanged. Try a simpler scene or turn Extended theme off.";
 
@@ -134,7 +137,7 @@ function checkBound(
   }
 }
 
-type Picture = {
+export type Picture = {
   canvas: HTMLCanvasElement;
   bound: string;
   step: ArtContrast;

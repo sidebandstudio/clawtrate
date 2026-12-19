@@ -14,17 +14,20 @@ import {
   type Task,
   type TranscriptItem,
 } from "@clawtrate/core";
+import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainBot, plainClient, type PlainClient } from "./fixtures/plain-state.ts";
 import { said, task, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import { createAttached } from "../src/attached.ts";
 import { Composer } from "../src/components/Composer.tsx";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
@@ -289,7 +292,7 @@ async function mount(runtime: Runtime, tree: ReactElement) {
  * Search over Home, drawn from the client's state; `cover` puts a place over it or takes it
  * away (Back). `ahead` moves core's connection, as a press reads it, before the screen has heard.
  */
-async function searchOn(client: SearchClient) {
+async function searchOn(client: SearchClient, bar?: NavBarScreenValue) {
   const made = runtimeOf(client);
   const ahead: { connection: ConnectionState | null } = { connection: null };
   const store = {
@@ -313,9 +316,13 @@ async function searchOn(client: SearchClient) {
       onOpen: (target: SearchTarget) => void opened.push(target),
     });
   }
-  const renderer = await mount(runtime, createElement(Live, { covered: false }));
+  const page = (covered: boolean) =>
+    bar
+      ? createElement(NavBarScreen.Provider, { value: bar }, createElement(Live, { covered }))
+      : createElement(Live, { covered });
+  const renderer = await mount(runtime, page(false));
   const cover = (covered: boolean) =>
-    act(async () => renderer.update(within(runtime, createElement(Live, { covered }))));
+    act(async () => renderer.update(within(runtime, page(covered))));
   return { ...made, runtime, renderer, opened, cancelled, cover, ahead };
 }
 
@@ -643,6 +650,110 @@ describe("where a result opens", () => {
     );
     expect(opened).toEqual([]);
     expect(commands).not.toContainEqual({ type: "openSession", key: other });
+  });
+});
+
+describe("#3483: Search under the system navigation bar", () => {
+  async function barred() {
+    const { client } = await phone([hit()]);
+    const setOptions = vi.fn<(options: NativeStackNavigationOptions) => void>();
+    const systemField = { focus: vi.fn(), blur: vi.fn(), setText: vi.fn() };
+    const ends = new Set<() => void>();
+    const onShown = (run: () => void) => {
+      ends.add(run);
+      return () => void ends.delete(run);
+    };
+    const drawn = await searchOn(client, { setOptions, holdBack: vi.fn(), onShown });
+    const pushEnds = () => act(async () => [...ends].forEach((run) => run()));
+    const options = () => setOptions.mock.lastCall![0].headerSearchBarOptions!;
+    // The bar draws its field and hands the screen its ref.
+    (options().ref as { current: unknown }).current = systemField;
+    await act(() => sleep(10));
+    const typeInBar = (text: string) =>
+      act(async () => options().onChangeText!({ nativeEvent: { text } } as never));
+    return { ...drawn, setOptions, systemField, options, typeInBar, pushEnds };
+  }
+  const scopes = (renderer: ReactTestRenderer) => renderer.root.findByType("Picker" as never);
+  const choose = (renderer: ReactTestRenderer, scope: string) =>
+    act(async () => scopes(renderer).props.onSelectionChange(scope));
+
+  it("#3483: the search bar's options name it Search and focus it, with no field of its own", async () => {
+    const { renderer, setOptions, options, systemField, pushEnds } = await barred();
+    expect(setOptions.mock.lastCall![0]).toMatchObject({
+      title: "Search",
+      headerTransparent: false,
+    });
+    expect(options()).toMatchObject({
+      placeholder: "Search",
+      placement: "stacked",
+      hideWhenScrolling: false,
+      autoCapitalize: "none",
+    });
+    // Focused once the push has drawn the bar, and only after that first push.
+    systemField.focus.mockClear();
+    await pushEnds();
+    expect(systemField.focus).toHaveBeenCalledTimes(1);
+    await pushEnds();
+    expect(systemField.focus).toHaveBeenCalledTimes(1);
+    // The search key only puts the keyboard away.
+    await act(async () => options().onSearchButtonPress!({} as never));
+    expect(systemField.blur).toHaveBeenCalledTimes(1);
+    expect(all(renderer, "search-field")).toEqual([]);
+    expect(all(renderer, "search-cancel")).toEqual([]);
+    // The scopes are a segmented control, All chosen first.
+    expect(scopes(renderer).props.selection).toBe("all");
+    expect(modifierOf(scopes(renderer).props, "pickerStyle")).toBe("segmented");
+    expect(
+      scopes(renderer).props.children.map((each: ReactElement<{ children: string }>) => [
+        each.props.children,
+        modifierOf(each.props as never, "tag"),
+      ]),
+    ).toEqual([
+      ["All", "all"],
+      ["Messages", "messages"],
+      ["Bots", "bots"],
+    ]);
+  });
+
+  it("#3483: typing in the bar asks the engine once typing pauses", async () => {
+    const { renderer, commands, typeInBar } = await barred();
+    await typeInBar("cache");
+    expect(commands.filter((each) => each.type === "searchMessages")).toEqual([]);
+    await act(() => sleep(PAUSE_MS + 50));
+    await settle(() => all(renderer, `search-option-${MESSAGE}`).length === 1);
+    expect(commands.filter((each) => each.type === "searchMessages")).toHaveLength(1);
+  });
+
+  it("#3483: the bar's Cancel clears Search and goes Home", async () => {
+    const { cancelled, options } = await barred();
+    await act(async () => options().onCancelButtonPress!({} as never));
+    expect(cancelled).toEqual([1]);
+  });
+
+  it("#3483: another scope shows only what it holds", async () => {
+    const { renderer, typeInBar } = await barred();
+    await typeInBar("ott");
+    expect(startsWith(renderer, "search-group-").map((node) => node.props.testID)).toContain(
+      "search-group-bots",
+    );
+    await choose(renderer, "messages");
+    expect(scopes(renderer).props.selection).toBe("messages");
+    expect(all(renderer, "search-group-bots")).toEqual([]);
+  });
+
+  it("#3483: Back from a result keeps the query and its results", async () => {
+    const { renderer, cover, typeInBar, systemField, opened } = await barred();
+    await typeInBar("cache");
+    await act(() => sleep(PAUSE_MS + 50));
+    await settle(() => all(renderer, `search-option-${MESSAGE}`).length === 1);
+    await press(option(renderer, MESSAGE));
+    await settle(() => opened.length === 1);
+    systemField.setText.mockClear();
+    await cover(true);
+    expect(systemField.blur).toHaveBeenCalled();
+    await cover(false);
+    expect(systemField.setText).not.toHaveBeenCalled();
+    expect(all(renderer, `search-option-${MESSAGE}`)).toHaveLength(1);
   });
 });
 

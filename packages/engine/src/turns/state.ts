@@ -177,6 +177,7 @@ export const toItem = (row: Row): WorkItem => ({
   ...(row.engine_tool == null || row.engine_title == null
     ? {}
     : { engineTitle: String(row.engine_title) }),
+  ...(row.engine_tool != null && row.engine_existed === 1 ? { existed: true as const } : {}),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -783,9 +784,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     attemptTo(db, turnId, "accepted", event.occurredAt);
     db.prepare(
       `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
-         ordinal, started_task_id, started_at, ended_at, changes_json, engine_tool, engine_title)
+         ordinal, started_task_id, started_at, ended_at, changes_json, engine_tool, engine_title,
+         engine_existed)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?, ?, ?, ?)
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
          title = excluded.title, detail_json = excluded.detail_json,
          input_json = COALESCE(excluded.input_json, items.input_json),
@@ -793,7 +795,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          ended_at = COALESCE(items.ended_at, excluded.ended_at),
          changes_json = COALESCE(excluded.changes_json, items.changes_json),
          engine_tool = COALESCE(items.engine_tool, excluded.engine_tool),
-         engine_title = COALESCE(items.engine_title, excluded.engine_title)`,
+         engine_title = COALESCE(items.engine_title, excluded.engine_title),
+         engine_existed = COALESCE(items.engine_existed, excluded.engine_existed)`,
     ).run(
       turnId,
       value(event, "itemId"),
@@ -816,6 +819,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       typeof event.payload.engineTool === "string" ? event.payload.engineTool : null,
       typeof event.payload.engineTool === "string" && typeof event.payload.engineTitle === "string"
         ? event.payload.engineTitle
+        : null,
+      typeof event.payload.engineTool === "string" && event.payload.engineExisted === true
+        ? 1
         : null,
     );
     if (event.payload.status === "completed") {

@@ -27,7 +27,7 @@ describe("F-782: a command sent once under its own id", () => {
       frames.length = 0;
       const asked = requests.addOnce("import.start", {}, "import-start:1", taking);
       requests[end]();
-      requests.resend(taking, true);
+      requests.resend(taking, { replyQuotes: true });
       await expect(asked, end).rejects.toBeInstanceOf(OutcomeUnknownError);
       await expect(asked, end).rejects.not.toBeInstanceOf(ReadCutOff);
       expect(frames.map((frame) => frame.id)).toEqual(["import-start:1"]);
@@ -66,7 +66,7 @@ describe("F-782: a command sent once under its own id", () => {
     void requests.add("command", "task.create", {}, taking).catch(() => {});
     void requests.addOnce("import.start", {}, "import-start:2", taking).catch(() => {});
     requests.dropped();
-    requests.resend(taking, true);
+    requests.resend(taking, { replyQuotes: true });
     expect(frames.map((frame) => frame.kind)).toEqual([
       "task.create",
       "import.start",

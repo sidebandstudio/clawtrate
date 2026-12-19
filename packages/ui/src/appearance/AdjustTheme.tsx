@@ -38,6 +38,7 @@ import {
   layoutNames,
   layoutValue,
   SCENE_CHOICES,
+  sceneDraft,
   framingOf,
 } from "./layout.ts";
 import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
@@ -139,13 +140,18 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   const [look, setLook] = useState(original);
   // A theme with no layout starts from what it shows on this side: a gallery theme's own light or
   // weather, so a framing chosen here keeps it. Untouched, nothing of it is saved.
-  const framing = theme.layout ?? { ...DEFAULT_LAYOUT, ...theme.alive?.[mode] };
+  const [framing] = useState(() => theme.layout ?? { ...DEFAULT_LAYOUT, ...theme.alive?.[mode] });
   const [layout, setLayout] = useState(framing);
   const [scene, setScene] = useState(!!theme.layout);
   const scroller = useRef<HTMLDivElement>(null);
   const reframed = changedLayout(framing, layout);
-  // A theme gains a layout only when a scene choice changes.
-  const presentation = theme.layout || reframed ? layout : undefined;
+  // A theme gains a layout only when a scene choice changes, and not for Atmosphere and Light
+  // changed alone on a side where its own already moves: that changes or stops its own there and
+  // keeps its whole picture. Kept between renders, so the chat is painted only when a choice changes.
+  const { layout: presentation, own } = useMemo(
+    () => sceneDraft(framing, layout, !!theme.layout),
+    [framing, layout, theme.layout],
+  );
   const dirty = changedLook(original, look) || reframed;
   const editor = useThemeEditor(theme.name, () => dirty, close);
   const [canKeep, setCanKeep] = useState(true);
@@ -165,8 +171,8 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
     };
   }, [store]);
   useLayoutEffect(
-    () => store.previewLook(look, revision, presentation),
-    [look, presentation, revision, store],
+    () => store.previewLook(look, revision, presentation, own),
+    [look, presentation, revision, own, store],
   );
   useEffect(() => {
     let active = true;
@@ -202,7 +208,10 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
     return () => cancelAnimationFrame(frame);
   }, [exporting]);
   const image = picture && "canvas" in picture ? picture : null;
-  const framed = useScenePicture(presentation ? image?.canvas : undefined);
+  // Settings covers the chat. Show the chosen light or weather in the sample too, over the
+  // whole canvas when the side has no layout. None on both rows leaves only the canvas.
+  const alive = !presentation && (own === undefined ? scene && theme.alive?.[mode] : own);
+  const pictureUrl = useScenePicture(presentation || alive ? image?.canvas : undefined);
   // Cropping repositions the same picture. Contrast depends on its
   // framing and strength, and stays the same as the focal point moves.
   const frame = framingOf(presentation);
@@ -240,6 +249,8 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
       revision,
       theme.wallpaper ? check.step : undefined,
       presentation,
+      own,
+      mode,
     );
     if ("refused" in result) return setError(result.refused);
     haptic("confirm");
@@ -303,6 +314,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
           aria-label="Conversation preview"
           data-solid={check?.solid || undefined}
           data-stage={presentation ? "" : undefined}
+          data-alive={alive ? "" : undefined}
         >
           <div
             className={theme.wallpaper ? "conversation-wallpaper" : "chat-landscape"}
@@ -311,7 +323,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
             style={style as CSSProperties}
           >
             <canvas width="900" height="600" ref={sample} />
-            {presentation && <SceneFrame picture={framed} />}
+            {(presentation || alive) && <SceneFrame picture={pictureUrl} layout={presentation} />}
           </div>
           {presentation ? (
             <strong>Morning notes</strong>

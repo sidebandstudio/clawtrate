@@ -43,6 +43,11 @@ function palettesOf(theme: DesignedTheme, source?: Theme) {
 // intact so Undo can restore the exact drawing.
 function inheritedSettings(source: ThemeSettings | undefined, replacement?: ThemeSettings) {
   const settings = source ? themeSettings(source, "read") : {};
+  // A new design isn't a copy: it never brings the source's light or weather. A refinement keeps
+  // the theme's own through the save, unless it changes or frames the picture.
+  delete settings.alive;
+  // Nor where its details fall, which a refinement keeps through the save as well.
+  delete settings.seed;
   // A new picture replaces the drawing, and a moving wallpaper whose still frame it was.
   if (replacement?.wallpaper) {
     delete settings.art;
@@ -267,8 +272,20 @@ export function storeHost(given?: AppearanceStore): ThemeDesignerHost {
           .slice(0, NAME_LIMIT - 5)
           .join("")
           .trim()} copy`;
+        // A framing keeps the scene's details but replaces its light and weather.
+        const original = landscape(inUse, side);
+        const sameScene =
+          !theme.artwork && !colours.art && !colours.wallpaper && colours.scene === original.scene;
         const kept = store.saveTheme(
-          { id: "", name: store.uniqueName(stem), ...colours, ...theme.artwork, designed: true },
+          {
+            id: "",
+            name: store.uniqueName(stem),
+            ...colours,
+            ...(sameScene && { seed: original.seed }),
+            ...(sameScene && !colours.layout && inUse.alive && { alive: inUse.alive }),
+            ...theme.artwork,
+            designed: true,
+          },
           show,
           "studio",
         );

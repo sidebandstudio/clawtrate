@@ -1,7 +1,7 @@
 // The commands, reads and calls waiting for the engine's answer, each under its own id. The engine
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
-import type { RefusedLinkState } from "@clawtrate/core";
+import type { ConnectionState, RefusedLinkState } from "@clawtrate/core";
 import {
   ASK_END_KINDS,
   LINK_ARCHIVED,
@@ -62,8 +62,41 @@ export type Committed = { sequence: number; made: string[] };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
+type Support = Pick<ConnectionState, "replyQuotes" | "briefs" | "briefRoutines" | "routineGuards">;
+
+/** A command may already have taken effect. Never try it again where its fields would be ignored. */
+function canRepeat(
+  { frame: { kind, payload }, sentWithBriefRoutines }: Pending,
+  now: Support,
+): boolean {
+  if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
+    return now.replyQuotes === true;
+  if (
+    (kind === "checkin.update" || kind === "checkin.remove") &&
+    payload.ifChange !== undefined &&
+    now.routineGuards !== true
+  )
+    return false;
+  if (kind !== "checkin.create" && kind !== "checkin.update") return true;
+  const { purpose, reads, deliver, taskId } = payload;
+  if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
+  if (now.briefs !== true) return false;
+  if (now.briefRoutines === true) return true;
+  if (taskId !== undefined) return false;
+  // Older engines can keep a delivery choice without honouring it. A retry must not lose
+  // the promise that this brief stays off the phone.
+  const quiet =
+    typeof deliver === "object" &&
+    deliver !== null &&
+    "phone" in deliver &&
+    deliver.phone === false;
+  return !quiet || sentWithBriefRoutines === false;
+}
+
 interface Pending {
   frame: Request;
+  /** The first welcome at send time. A change of address can reset the connection before retry. */
+  sentWithBriefRoutines?: boolean | undefined;
   /** Its id, and how many times it went out. */
   went: Went;
   /** A read sent once: never kept for a later connection, and never sent again. */
@@ -77,7 +110,7 @@ interface Pending {
   reject(error: unknown): void;
 }
 
-export function createRequests(prefix: string) {
+export function createRequests(prefix: string, support: () => Support = () => ({})) {
   const pending = new Map<string, Pending>();
   let count = 0;
 
@@ -120,7 +153,14 @@ export function createRequests(prefix: string) {
         if (send === null) return reject(new Error(NOT_CONNECTED));
         const frame = { t, id: went.id ?? `${prefix}:${++count}`, kind, payload };
         went.id = frame.id;
-        const entry: Pending = { frame, went, once, resolve, reject };
+        const entry: Pending = {
+          frame,
+          went,
+          once,
+          resolve,
+          reject,
+          sentWithBriefRoutines: support().briefRoutines,
+        };
         pending.set(frame.id, entry);
         let taken: boolean;
         try {
@@ -170,16 +210,11 @@ export function createRequests(prefix: string) {
         }
       });
     },
-    /** On a new connection: everything still waiting goes (again), but what goes only once. */
-    resend(send: (frame: Request) => void, replyQuotes: boolean) {
+    /** On a new connection, repeat only requests that still mean the same thing. */
+    resend(send: (frame: Request) => void, now: Support) {
       for (const entry of pending.values()) {
         if (entry.once || entry.oneShot === true) continue;
-        if (
-          !replyQuotes &&
-          entry.frame.kind === "message.send" &&
-          Array.isArray(entry.frame.payload.quotes) &&
-          entry.frame.payload.quotes.length
-        ) {
+        if (!canRepeat(entry, now)) {
           pending.delete(entry.frame.id);
           entry.reject(new OutcomeUnknownError());
           continue;

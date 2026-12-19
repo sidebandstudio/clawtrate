@@ -108,6 +108,7 @@ export const MACOS_PATHS = [
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
   "apps/desktop/src/preload/**",
+  "apps/desktop/src/renderer/**",
   "apps/desktop/src/setup/**",
   "apps/desktop/src/host/runtime.ts",
   "apps/desktop/src/host/engine-runtime.ts",
@@ -149,10 +150,9 @@ export const MACOS_PATHS = [
 ];
 
 // The windows job runs on a pull request only when it changes one of WINDOWS_PATHS: the files its
-// steps use, the desktop app's main/preload/setup/engine/packaging layers, the engine packages
+// steps use, the desktop app's main/preload/renderer/setup/engine/packaging layers, the engine packages
 // bundled into the Windows installer, and shared files with Windows-specific branches.
-// test/ci-windows-gate.test.ts checks this list against the job's steps. Every push to main still
-// runs the windows job unconditionally.
+// test/ci-windows-gate.test.ts checks this list against the job's steps.
 export const WINDOWS_PATHS = [
   ".github/workflows/ci.yml",
   "package.json",
@@ -165,6 +165,7 @@ export const WINDOWS_PATHS = [
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
   "apps/desktop/src/preload/**",
+  "apps/desktop/src/renderer/**",
   "apps/desktop/src/setup/**",
   "apps/desktop/src/host/runtime.ts",
   "apps/desktop/src/host/engine-runtime.ts",
@@ -256,6 +257,8 @@ export const ENGINE_PACKAGE_PATHS = [
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/frames.ts",
+  // The memory page reads items with the engine's parser.
+  "packages/engine/src/memory/items.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
   "packages/engine/pages/build.ts",
   "packages/engine/pages/display.js",
@@ -264,6 +267,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/pages/react.js",
   "packages/agents/package.json",
   "packages/agents/src/text.ts",
+  // The wire frames name a bot's rules with these types.
+  "packages/agents/src/rules.ts",
   // Where your bots live's pictures list machines with the real grouping (found.ts).
   "packages/machines/src/found.ts",
   "packages/machines/src/checks.ts",
@@ -407,7 +412,7 @@ const inE2eEngineTest = anyOf(E2E_ENGINE_TEST_PATHS);
 export interface Run {
   /** GITHUB_EVENT_NAME. */
   event: string;
-  /** A pull request's or merge group's changed files; null when they could not be listed. */
+  /** Changed files on a pull request, merge group or push; null when the diff failed. */
   files?: readonly string[] | null | undefined;
   /** A run by hand's inputs. */
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
@@ -453,8 +458,8 @@ export function plan(run: Run): Decision {
     decided.why.keychain = "the run's keychain input";
     return decided;
   }
-  if (run.event !== "pull_request" && run.event !== "merge_group")
-    return every(true, run.event === "push" ? "a push" : `a ${run.event} run`);
+  if (!["pull_request", "merge_group", "push"].includes(run.event))
+    return every(true, `a ${run.event} run`);
 
   const files = run.files;
   if (files === null || files === undefined) return every(true, "the changed files are not known");
@@ -538,11 +543,11 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
   return { passed, lines };
 }
 
-/** The changed files from `base` to `head`, as a pull request's; null when git cannot say. */
-function changed(base: string, head: string): string[] | null {
+/** A push replaces one tree with another. Branches compare from the merge base. */
+function changed(...revisions: string[]): string[] | null {
   try {
     // Without rename detection a file moved into docs/ also lists the path it left.
-    const out = execFileSync("git", ["diff", "--name-only", "--no-renames", `${base}...${head}`], {
+    const out = execFileSync("git", ["diff", "--name-only", "--no-renames", ...revisions, "--"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
     });
@@ -570,17 +575,19 @@ function main(args: string[]): void {
     return;
   }
   if (env.GITHUB_ACTIONS !== "true") {
-    const files = changed(args[0] ?? "origin/main", "HEAD");
+    const files = changed(`${args[0] ?? "origin/main"}...HEAD`);
     print(plan({ event: "pull_request", files }), files);
     return;
   }
   const event = env.GITHUB_EVENT_NAME ?? "";
   const files =
     event === "pull_request"
-      ? changed(`origin/${env.BASE}`, "HEAD")
+      ? changed(`origin/${env.BASE}...HEAD`)
       : event === "merge_group"
-        ? changed(env.MERGE_GROUP_BASE ?? "", env.MERGE_GROUP_HEAD ?? "")
-        : undefined;
+        ? changed(`${env.MERGE_GROUP_BASE}...${env.MERGE_GROUP_HEAD}`)
+        : event === "push" && env.PUSH_BASE
+          ? changed(env.PUSH_BASE, "HEAD")
+          : undefined;
   const decided = plan({
     event,
     files,

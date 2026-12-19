@@ -365,6 +365,10 @@ describe("the Codex adapter", () => {
     });
     expect(warnings).toHaveLength(2);
     expect(warnings[0]?.startsWith(OWN_SETTING_WARNING)).toBe(true);
+    // #3548: each tool server of this conversation, once, as a rule names it.
+    expect(play.events.of("tools")).toEqual([
+      { type: "tools", tools: ["mcp__clawtrate", "mcp__docs"] },
+    ]);
   });
 
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {

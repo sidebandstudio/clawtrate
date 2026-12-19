@@ -180,11 +180,11 @@ export const ARCHIVED_WORDS = {
   more: "Showing the 50 most recent.",
 } as const;
 
-// The desktop's words ---------------------------------------------------------------
-// On the desktop a task is settled and reopened: the same archive and restore underneath, said in
-// the desktop's words. The words above stay the iPhone's until it says "settle" too.
+// The settle words ------------------------------------------------------------------
+// On the desktop and the iPhone a task is settled and reopened: the same archive and restore
+// underneath, said in these words. The archive words above are what these are made from.
 
-/** The desktop's menu words: Settle for Archive, Reopen for Restore. */
+/** The menu words: Settle for Archive, Reopen for Restore. */
 export const SETTLE_MENU_WORDS = {
   ...TASK_MENU_WORDS,
   archive: "Settle",
@@ -213,7 +213,7 @@ export function stopAndSettleQuestion(title: string, botName: string): TaskQuest
   };
 }
 
-/** What a task action did on the desktop, as it is announced; the notice after a settle says it. */
+/** What a task action did, as it is announced; the notice after a settle says it. */
 export const SETTLE_SAID = {
   ...TASK_SAID,
   archived: (title: string) => `Settled “${title}”`,

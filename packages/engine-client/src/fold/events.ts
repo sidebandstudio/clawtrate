@@ -8,6 +8,7 @@ import {
   recoveryOf,
   type AgentRequest,
   type Call,
+  type Brief,
   type HandoffStop,
   type Message,
   type Payload,
@@ -76,16 +77,22 @@ const startedTask = (
     : {};
 
 /**
- * An item's call of the engine's own tool and its title as an event names them; nothing for any
- * other, and a title only with its tool.
+ * An item's call of the engine's own tool, its title and whether it found its item already there,
+ * as an event names them; nothing for any other, and a title or `existed` only with its tool.
  */
-const engineCallOf = (payload: Payload): Pick<WorkItem, "engineTool" | "engineTitle"> => {
+const engineCallOf = (
+  payload: Payload,
+): Pick<WorkItem, "engineTool" | "engineTitle" | "existed"> => {
   const tool = payload.engineTool;
   if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
   const title = payload.engineTitle;
   const titled =
     typeof title === "string" && title !== "" && title.length <= MAX_ENGINE_TITLE_CHARS;
-  return { engineTool: tool, ...(titled ? { engineTitle: title } : {}) };
+  return {
+    engineTool: tool,
+    ...(titled ? { engineTitle: title } : {}),
+    ...(payload.engineExisted === true ? { existed: true } : {}),
+  };
 };
 
 /** A message's command id as the engine gave it; null for a value that is not one. */
@@ -158,6 +165,10 @@ function editCall(record: TaskRecord, event: StoredEvent, edit: (call: Call) => 
   const next = change(calls, (call) => call.id === text(event.payload, "callId"), edit);
   return next === calls ? record : { ...record, calls: next };
 }
+
+/** A brief routine's brief on a bot's reply, as the engine sent it (`Message.brief`). */
+const briefOf = (value: unknown): Pick<Message, "brief"> =>
+  typeof value === "object" && value !== null ? { brief: value as Brief } : {};
 
 /** A steer or answer the running turn couldn't take gets a turn of its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
@@ -398,6 +409,11 @@ export const PROJECT: Record<string, Projector> = {
       record,
       (line) => line.kind === "bot-renamed" && line.renameId === text(event.payload, "renameId"),
     ),
+  "skill.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "skill-learned" && line.changeId === text(event.payload, "changeId"),
+    ),
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
   "turn.began": (record, event) =>
@@ -602,6 +618,8 @@ export const PROJECT: Record<string, Projector> = {
       // A reply's call is fixed by its first piece, and what was heard of it stays as told.
       ...(known?.call === undefined ? callOf(payload.call) : { call: known.call }),
       ...(known?.heardUpTo === undefined ? {} : { heardUpTo: known.heardUpTo }),
+      // As the engine's projector keeps it: a brief comes with the reply's first row, and stays.
+      ...briefOf(known === undefined ? payload.brief : known.brief),
     };
     const others = record.messages.filter((each) => each.id !== id);
     return { ...begun, messages: [...others, message].sort(byOrdinal) };
@@ -639,6 +657,11 @@ export const PROJECT: Record<string, Projector> = {
           engine.engineTool === item.engineTool &&
           engine.engineTitle !== undefined
             ? { engineTitle: engine.engineTitle }
+            : {}),
+          ...(item.engineTool !== undefined &&
+          engine.engineTool === item.engineTool &&
+          engine.existed === true
+            ? { existed: true as const }
             : {}),
           ...(item.endedAt === undefined ? ended : {}),
         }),
@@ -736,7 +759,12 @@ export const PROJECT: Record<string, Projector> = {
       pace: typeof payload.pace === "number" ? payload.pace : 1,
       feedback: null,
     };
-    return { ...record, calls: keptCalls([...(record.calls ?? []), call]) };
+    const commandId = commandIdOf(event.commandId);
+    return {
+      ...record,
+      calls: keptCalls([...(record.calls ?? []), call]),
+      ...(commandId && { lastCallStart: { commandId, callId: id } }),
+    };
   },
   "call.ended": (record, event) =>
     editCall(record, event, (call) => ({

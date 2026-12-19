@@ -10,6 +10,7 @@ import type {
   HostInfo,
   Run,
   Task,
+  TaskCall,
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
@@ -86,6 +87,7 @@ import {
 import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
+import { useClippedText } from "./clipped-text.ts";
 import {
   CardScope,
   CardSlot,
@@ -173,6 +175,10 @@ import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
+import { openFoldsAround } from "./folds.ts";
+import { foldCalls } from "./calls.ts";
+import { CallRow, type OpenedCalls } from "./CallRow.tsx";
+import { CallLayer, CallProvider } from "./Call.tsx";
 
 /** No task confirmed: a conversation drawn without the shell's confirmations. */
 const NO_CONFIRMATIONS: Confirmations = new Map();
@@ -374,9 +380,13 @@ function TaskTranscript({
 /** Only the floor moves. Passing its position through the scroller's style
  * would make the browser revisit the visible messages on every change. */
 function moveFloor(scroller: HTMLElement, top: number) {
-  const floor = scroller.lastElementChild;
-  if (floor instanceof HTMLElement && floor.classList.contains("transcript-floor"))
-    floor.style.top = `${top}px`;
+  // Among the scroller's own last children, since a mark can be drawn after the floor (Repeat.tsx).
+  // Read from the end: this runs on every scroll, and a search would walk the whole transcript.
+  for (let child = scroller.lastElementChild; child; child = child.previousElementSibling)
+    if (child instanceof HTMLElement && child.classList.contains("transcript-floor")) {
+      child.style.top = `${top}px`;
+      return;
+    }
 }
 
 /**
@@ -711,6 +721,13 @@ const TranscriptView = memo(function TranscriptView({
     ],
   );
   const items = transcript.items;
+  const heldCalls = transcript.calls;
+  const hasMore = transcript.hasMore;
+  // The calls opened here, kept while this task's transcript is drawn: a row moved into another
+  // history section by an earlier page is drawn anew and opens as it was.
+  const [openedCalls] = useState<OpenedCalls>(() => new Set());
+  // Good call and Bad call write, as a reaction does: offered to a connection that may operate.
+  const callWrites = liveOptions.interactive && liveOptions.connected;
   // The task's scroller, kept through its states (`TaskTranscript`), found from this view's own
   // mark in it before anything else here reads it.
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -1047,8 +1064,7 @@ const TranscriptView = memo(function TranscriptView({
     const element = scroller.current;
     if (!element || opensAt === null) return;
     const turn = element.querySelector(`[data-item="${CSS.escape(opensAt.item)}"]`);
-    const fold = turn?.closest<HTMLDetailsElement>(".reply-updates");
-    if (fold) fold.open = true;
+    if (turn) openFoldsAround(turn);
     if (turn === null) element.scrollTop = 0;
     else {
       prepareHistoryJump(turn);
@@ -1100,12 +1116,59 @@ const TranscriptView = memo(function TranscriptView({
           rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
     };
     let earlier: TranscriptItem[] = [];
+    // A held call is one row at its start; the messages said in it fold under that row.
+    const calls = foldCalls({ items, calls: heldCalls, hasMore });
+    const callRows = (list: readonly TaskCall[] | undefined) => {
+      for (const call of list ?? [])
+        rows.push(
+          <CallRow
+            key={`call-${call.id}`}
+            call={call}
+            said={calls.said.get(call.id) ?? []}
+            taskKey={task.key}
+            bot={bot.name}
+            canWrite={callWrites}
+            announce={onAnnounce}
+            opened={openedCalls}
+          />,
+        );
+    };
     // Save each message's first row, including a stamp or group that introduces it.
     const starts = new Map<string, number>();
+    // Each call's first row: a message folded under it starts where its call's row does, so a
+    // window of drawn rows, or a section, never begins inside a call and leaves its row out.
+    const callStarts = new Map<string, number>();
     for (const [index, item] of items.entries()) {
       const start = rows.length;
       starts.set(item.id, start);
       if (exchanges.length) addExchanges(index);
+      const callId = calls.folded.get(item.id);
+      if (callId !== undefined) {
+        const first = callStarts.get(callId);
+        if (first === undefined) callStarts.set(callId, start);
+        else starts.set(item.id, first);
+        // What ended the turn before still shows; the message itself is under its call's row,
+        // which its first message introduces with the time, as a message would be.
+        const before = item.role === "user" ? endingsBefore.get(item.id) : undefined;
+        if (before) rows.push(...before);
+        const at = item.timestamp;
+        const opens = calls.before.get(item.id);
+        if (opens && at !== null) {
+          changeLines(at);
+          if (previous === null || at - previous > STAMP_GAP_MS || daysAgo(previous, at) !== 0)
+            rows.push(
+              <div className="stamp" key={`stamp-${item.id}`}>
+                {stampTime(at, now)}
+              </div>,
+            );
+        }
+        if (at !== null) previous = at;
+        callRows(opens);
+        earlier = [];
+        continue;
+      }
+      // A call with nothing said shown sits before what came after it began.
+      callRows(calls.before.get(item.id));
       const resumed = live.resumedBefore.get(item.id);
       if (resumed) rows.push(resumed);
       // A skill note folded into its run's line is drawn there (F-560).
@@ -1190,10 +1253,16 @@ const TranscriptView = memo(function TranscriptView({
     }
     const trailing = endingsBefore.get(null);
     if (trailing) rows.push(...trailing);
+    callRows(calls.after);
     changeLines(Infinity);
     addExchanges(items.length);
     return { rows, starts };
   }, [
+    heldCalls,
+    hasMore,
+    openedCalls,
+    callWrites,
+    onAnnounce,
     items,
     changes,
     live,
@@ -1896,6 +1965,7 @@ function MissingFolder({
 }
 
 export function Conversation({
+  onCalling,
   aboveComposer,
   task,
   bot,
@@ -1930,6 +2000,7 @@ export function Conversation({
 }: {
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
+  onCalling?: (task: string | null) => void;
   /** Each task the window saw writable and in sync on the engine (the shell's). */
   confirmations?: Confirmations;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
@@ -1993,7 +2064,8 @@ export function Conversation({
     () => given && withOpenQuestions(given, connection.engine === true),
     [given, connection.engine],
   );
-  const itemCount = transcript?.items.length ?? 0;
+  // Even before anyone speaks, the call has a row of its own.
+  const itemCount = (transcript?.items.length ?? 0) + (transcript?.calls?.length ?? 0);
   // Reopening a task on this machine can reuse its Markdown.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- A machine change must discard every cached reply.
   const replyCache = useMemo(() => createReplyCache(), [connection.target, connection.gatewayId]);
@@ -2013,6 +2085,7 @@ export function Conversation({
   // A file of this task in the reading view: its composer floats over the view (rule 6). The
   // composer is drawn once, into an element of its own that moves between its place here and the
   // view's slot, so it is never rebuilt: its files, chips, menu and focus stay as they were.
+  const { speech, voice } = useBridge();
   const readingSlot = useReadingAsk(connection.gatewayId, task?.key ?? "")?.slot ?? null;
   const [composerHost] = useState(() => {
     const host = document.createElement("div");
@@ -2177,6 +2250,7 @@ export function Conversation({
       // Storage may be unavailable: nothing old is read, and nothing is lost.
     }
   }
+  const [measureName, nameClipped] = useClippedText(bot?.name);
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -2184,6 +2258,15 @@ export function Conversation({
         : `${bot.name}, ${task.title}. Show details.`
       : `${bot.name}, no task selected. Show details.`
     : "";
+
+  const pillTitle =
+    task && !firstRun && task.isMain !== true
+      ? nameClipped && bot
+        ? `${bot.name} · ${task.title}`
+        : task.title
+      : (task && !firstRun) || nameClipped
+        ? bot?.name
+        : undefined;
 
   const active = currentRun(transcript);
   const { canApprove, canAnswer } = connection;
@@ -2681,7 +2764,7 @@ export function Conversation({
     </>
   );
 
-  return (
+  const section = (
     <section
       ref={sectionRef}
       className="conversation"
@@ -2717,11 +2800,13 @@ export function Conversation({
             aria-description={
               saved ? `${OTHER_WORDS.syncing} ${OTHER_WORDS.lastSynced(saved.at)}` : undefined
             }
-            title={task && !firstRun ? (task.isMain !== true ? task.title : bot.name) : undefined}
+            title={pillTitle}
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
-            <bdi className="title-pill-name">{bot.name}</bdi>
+            <bdi ref={measureName} className="title-pill-name">
+              {bot.name}
+            </bdi>
             {task && !firstRun && task.isMain !== true && (
               <span className="title-pill-task">{task.title}</span>
             )}
@@ -2850,6 +2935,29 @@ export function Conversation({
           </p>
         </div>
       )}
+      {task && bot && !firstRun && (
+        <CallLayer
+          bot={bot}
+          transcript={transcript}
+          wrap={readingSlot?.parentElement ?? transcriptWrap}
+        />
+      )}
     </section>
+  );
+  // A call belongs to the task: another task is another scope, and leaving one hangs up.
+  return speech && voice && task && bot && !firstRun ? (
+    <CallProvider
+      key={task.key}
+      taskKey={task.key}
+      transcript={transcript}
+      connection={connection}
+      interactive={interactive && !!hasComposer}
+      blocked={held !== null}
+      onCalling={onCalling}
+    >
+      {section}
+    </CallProvider>
+  ) : (
+    section
   );
 }

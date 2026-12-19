@@ -3,6 +3,7 @@
 import type {
   AgentRequest,
   Call,
+  Brief,
   LivePiece,
   Message,
   ServerFrame,
@@ -33,6 +34,8 @@ export interface TaskRecord {
    * `MAX_TASK_CALLS`, the newest. Absent from an engine before calls, which sends none.
    */
   calls?: readonly Call[];
+  /** The latest call.started event, to identify a start whose command answer was lost. */
+  lastCallStart?: { commandId: string; callId: string };
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
   /**
@@ -286,16 +289,48 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   return result;
 }
 
+/**
+ * A brief with `hide` over its bot's words, its title and each row's; the same brief when none.
+ * Only words are touched: a row or section a newer engine shapes otherwise is kept as it came.
+ */
+function shownBrief(brief: Brief, hide: HideFn): Brief {
+  const title = typeof brief.title === "string" ? hide(brief.title) : brief.title;
+  let changed = title !== brief.title;
+  const given = (brief.sections ?? {}) as Record<string, unknown>;
+  const sections: Record<string, unknown> = {};
+  for (const [section, rows] of Object.entries(given)) {
+    sections[section] = !Array.isArray(rows)
+      ? rows
+      : rows.map((row: { text?: unknown }) => {
+          if (typeof row !== "object" || row === null || typeof row.text !== "string") return row;
+          const text = hide(row.text);
+          if (text === row.text) return row;
+          changed = true;
+          return { ...row, text };
+        });
+  }
+  return changed ? { ...brief, title, sections: sections as Brief["sections"] } : brief;
+}
+
 function shownMessage(message: Message, hide: HideFn): Message {
   const cache = cacheFor(messageCache, hide);
   const cached = cache.get(message);
   if (cached !== undefined) return cached;
   const text = hide(message.text);
   const quotes = message.quotes ? shownQuotes(message.quotes, hide) : undefined;
+  const brief =
+    typeof message.brief === "object" && message.brief !== null
+      ? shownBrief(message.brief, hide)
+      : message.brief;
   const result =
-    text === message.text && quotes === message.quotes
+    text === message.text && quotes === message.quotes && brief === message.brief
       ? message
-      : { ...message, text, ...(quotes !== undefined && { quotes }) };
+      : {
+          ...message,
+          text,
+          ...(quotes !== undefined && { quotes }),
+          ...(brief !== undefined && { brief }),
+        };
   cache.set(message, result);
   return result;
 }

@@ -1231,7 +1231,8 @@ describe("F-775: the card after a pick, and after the window opens again", () =>
     const plain = storeHost(realStore(new Map(imported.storage)).store);
     const other = render(heldBridge().bridge, ["claude"], plain);
     expect(other).not.toContain("Refine Midnight Gold…");
-    expect(other).toContain("Describe a theme…");
+    // It has no picture of its own, so Studio follows the row's Colors only (#3557).
+    expect(other).toContain("Describe a color palette…");
   });
 });
 

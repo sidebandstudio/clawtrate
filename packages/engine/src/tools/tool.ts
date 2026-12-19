@@ -16,6 +16,8 @@ export interface ToolContext {
   readonly record: EngineRecord;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
+  /** The folder of the person's profile, in the engine's home. */
+  readonly profile: string;
   readonly files: Pick<FileStore, "hold" | "release">;
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
@@ -97,6 +99,8 @@ export type ToolResult =
       readonly startedTaskId?: string;
       readonly png?: string;
       readonly title?: string;
+      /** It found what it was to make already there, and made nothing. */
+      readonly existed?: true;
     };
 
 export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {

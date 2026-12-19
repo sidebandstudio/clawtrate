@@ -11,6 +11,7 @@ import {
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
+import { AccessibilityInfo } from "react-native";
 import { expect, it, vi } from "vitest";
 import { cutText } from "../../../packages/core/src/bounds.ts";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
@@ -35,7 +36,7 @@ import {
 
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { NavBarScreen } from "../src/components/NavBar.tsx";
-import { themeFor, ThemeContext, TOUCH } from "../src/theme/index.ts";
+import { themeFor, ThemeContext } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
@@ -72,6 +73,28 @@ const runtime = vi.hoisted(() => vi.fn());
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** A row a person presses: React Native's, or the form's system button. */
+const pressable = (node: ReactTestInstance) =>
+  node.type === ("Pressable" as never) || node.type === ("Button" as never);
+/** What VoiceOver says for a pressable row, from its props or its form modifiers. */
+const spoken = (node: ReactTestInstance): string =>
+  node.props.accessibilityLabel ?? modifierOf(node.props, "accessibilityLabel") ?? node.props.label;
+/** The words a view shows: its own text, or its first text's, as a form row wraps them. */
+const shown = (node: ReactTestInstance | undefined) =>
+  node?.findAll((each) => each.type === ("Text" as never))[0]?.children.join("");
+/** Pull to refresh on the profile's form. */
+const pull = (root: ReactTestInstance) =>
+  act(async () =>
+    (
+      modifierOf(
+        root.find(
+          (node) => node.type === ("Form" as never) && !!modifierOf(node.props, "refreshable"),
+        ).props,
+        "refreshable",
+      ) as () => Promise<void>
+    )(),
+  );
 
 const botId = "pip";
 
@@ -585,7 +608,11 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
           matches(node),
       );
     const press = (match: (node: ReactTestInstance) => boolean) =>
-      act(async () => node("Pressable", match).props.onPress({ nativeEvent: {} }));
+      act(async () =>
+        view!.root
+          .find((node) => pressable(node) && match(node))
+          .props.onPress({ nativeEvent: {} }),
+      );
     const backDetail = () =>
       act(async () =>
         node("BackButton", (node) => node.props.label === "Back to profile").props.onPress({
@@ -596,19 +623,11 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
       JSON.stringify(view!.toJSON(), (key, value: unknown) =>
         key === "refreshControl" ? undefined : value,
       );
-    // VoiceOver's Headings rotor stops at Model and Effort, as before they shared a row (#1947),
-    // while Effort loads as well as once it is read: two rows, each a heading (#2210).
-    const headings = () =>
-      view!.root
-        .findAll(
-          (node) =>
-            node.type === ("Text" as ReactTestInstance["type"]) &&
-            node.props.accessibilityRole === "header",
-        )
-        .map((node) => node.children.join(""));
+    // The Model section's header names it while Effort loads, and once it is read (#1947, #2210).
     expect(tree()).toContain("Loading ");
+    expect(tree()).toContain("Loading effort…");
     expect(tree()).toContain("demo/one");
-    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
+    expect(tree()).toContain("profile-section-Model");
     await act(async () =>
       first.resolve({
         model: { text: "", cut: false },
@@ -619,16 +638,14 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
       }),
     );
     expect(tree()).toContain("Medium");
-    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
+    expect(tree()).toContain("profile-section-Model");
     expect(tree()).toContain("Couldn't load personality.");
     expect(tree()).not.toContain(token);
     client.readProfileInstruction.mockResolvedValue({ text: `Plan with ${token}`, cut: false });
-    await press((node) => node.props.accessibilityLabel === "Try again");
+    await press((node) => spoken(node) === "Try again");
     expect(tree()).toContain("profile-SOUL.md");
     // #2433: the first level names each file as the desktop does; its file name is one level down.
-    const rowNames = view!.root
-      .findAll((node) => node.type === ("Pressable" as ReactTestInstance["type"]))
-      .map((node) => String(node.props.accessibilityLabel));
+    const rowNames = view!.root.findAll(pressable).map((node) => String(spoken(node)));
     expect(rowNames).toEqual(
       expect.arrayContaining([
         "How it works",
@@ -639,17 +656,14 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
     );
     expect(rowNames.filter((name) => /\b(AGENTS|SOUL|MEMORY|USER)\.md\b/.test(name))).toEqual([]);
 
-    const scroll = node("ScrollView", (node) => !!node.props.refreshControl);
     const count = client.readProfileSettings.mock.calls.length;
-    await act(async () => scroll.props.refreshControl.props.onRefresh());
+    await pull(view!.root);
     expect(client.readProfileSettings.mock.calls).toHaveLength(count + 1);
     expect(
       node("SafeAreaView", (node) => node.props.testID === "bot-profile").props.style
         .backgroundColor,
     ).toBe(themeFor("dark").c.bg);
-    const instruction = node("Pressable", (node) => node.props.testID === "profile-AGENTS.md");
-    expect(instruction.props.accessibilityRole).toBe("button");
-    expect(instruction.props.style({ pressed: false }).minHeight).toBe(TOUCH.taskRow);
+    expect(node("Button", (node) => node.props.testID === "profile-AGENTS.md")).toBeTruthy();
     await press((node) => node.props.testID === "profile-AGENTS.md");
     expect(tree()).toContain("Plan with •••");
     expect(node("Text", (node) => node.props.testID === "profile-file-name").children).toEqual([
@@ -663,10 +677,10 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
     await swipe.release(220);
     expect(tree()).not.toContain("profile-detail");
 
-    await press((node) => node.props.accessibilityLabel.startsWith("memory/review.md, "));
+    await press((node) => String(spoken(node)).startsWith("memory/review.md, "));
     await act(() => until(() => tree().includes("Review notes.")));
     await backDetail();
-    await press((node) => node.props.accessibilityLabel === "Demo, On · Find notes");
+    await press((node) => spoken(node) === "Demo, On · Find notes");
     await act(() =>
       until(
         () =>
@@ -787,7 +801,7 @@ async function checkProfileEffort(available: boolean) {
     const hosts = (id: string) =>
       view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
     const change = () => hosts("profile-effort");
-    const modelName = () => hosts("profile-model-value")[0]?.props.children;
+    const modelName = () => shown(hosts("profile-model-value")[0]);
     const choices = () => hosts("profile-effort-choice");
     const press = async (n: ReactTestInstance) =>
       act(async () => n.props.onPress({ nativeEvent: {} }));
@@ -821,11 +835,13 @@ async function checkProfileEffort(available: boolean) {
       const effortHeading = view!.root.find(
         (n) =>
           n.type === ("Text" as ReactTestInstance["type"]) &&
-          n.props.accessibilityRole === "header" &&
+          ((modifierOf(n.props, "accessibilityAddTraits") ?? []) as string[]).includes(
+            "isHeader",
+          ) &&
           n.children.join("") === "Effort",
       );
       for (let up = effortHeading.parent; up; up = up.parent)
-        expect(up.props.accessibilityRole === "button" || up.props.accessible === true).toBe(false);
+        expect(["Button", "Menu"]).not.toContain(up.type);
       // Its levels in the system's inline picker, which checks the one that is set.
       const picker = view!.root.findByType("Picker" as never);
       expect(modifierOf(picker.props, "pickerStyle")).toBe("inline");
@@ -844,10 +860,15 @@ async function checkProfileEffort(available: boolean) {
     await draw();
     // #2805: the phone has no picker for a bot's model, so its row reads as information: a muted
     // name, as read-only rows have, and nothing to press.
-    const modelLabel = hosts("profile-model-label")[0]!;
-    expect(JSON.stringify(modelLabel.props.style)).toContain(themeFor("light").c["text-muted"]);
-    for (let up = modelLabel.parent; up; up = up.parent)
-      expect(up.props.accessibilityRole === "button" || !!up.props.onPress).toBe(false);
+    const modelRow = hosts("profile-model-value")[0]!;
+    expect(modifierOf(modelRow.findByType("Text" as never).props, "foregroundStyle")).toBe(
+      themeFor("light").c["text-muted"],
+    );
+    expect(modifierOf(hosts("profile-model-label")[0]!.props, "accessibilityAddTraits")).toEqual([
+      "isHeader",
+    ]);
+    for (let up = modelRow.parent; up; up = up.parent)
+      expect(pressable(up) || !!up.props.onPress).toBe(false);
     expect(modelName()).toBe(available ? "Demo One" : "one");
     const reads = client.readProfileSettings.mock.calls.length;
     // An acknowledged write alone doesn't establish the displayed value.
@@ -862,25 +883,33 @@ async function checkProfileEffort(available: boolean) {
     });
     // The profile reads its settings again once the save is answered.
     expect(client.readProfileSettings.mock.calls.length).toBeGreaterThan(reads);
-    expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
+    expect(shown(hosts("profile-effort-value")[0])).toBe("Low");
     saves = "applied";
     const sent = () => send.mock.calls.filter(([command]) => command.type === "setBotEffort");
     const saved = sent().length;
     client.readProfileSettings.mockRejectedValueOnce(new Error("Read timed out."));
     await pick(choices()[1]!);
     expect(hosts("profile-effort-value")).toHaveLength(0);
+    // #3599: the problem is read out, but not from behind a page over the profile.
+    const announce = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    expect(announce).toHaveBeenLastCalledWith("Couldn't load effort.", { queue: true });
+    announce.mockClear();
+    await draw({ visible: false });
+    expect(announce).not.toHaveBeenCalled();
+    await draw();
+    expect(announce).toHaveBeenCalledWith("Couldn't load effort.", { queue: true });
     await press(hosts("profile-effort-retry")[0]!);
-    expect(hosts("profile-effort-value")[0]!.props.children).toBe("High");
+    expect(shown(hosts("profile-effort-value")[0])).toBe("High");
     await act(async () => view!.unmount());
     view = undefined;
     await draw();
-    expect(hosts("profile-effort-value")[0]!.props.children).toBe("High");
+    expect(shown(hosts("profile-effort-value")[0])).toBe("High");
     expect(sent().slice(saved)).toEqual([[expect.objectContaining({ effort: "high" })]]);
     // Another admin changed the configured model before this phone's menu caught up.
     entry = { ...entry, model: "demo/two" };
     await pick(choices()[0]!);
     expect(sent()).toHaveLength(3);
-    expect(hosts("profile-effort-error")[0]!.props.children).toContain("model has changed");
+    expect(shown(hosts("profile-effort-error")[0])).toContain("model has changed");
 
     const reopen = async () => {
       await act(async () => view!.unmount());
@@ -889,7 +918,7 @@ async function checkProfileEffort(available: boolean) {
     };
     entry = { model: boundModel };
     await reopen();
-    expect(hosts("profile-effort-value")[0]!.props.children).toBe("Not reported");
+    expect(shown(hosts("profile-effort-value")[0])).toBe("Not reported");
     expect(choices().map((n) => modifierOf(n.props, "tag"))).not.toContain(
       view!.root.findByType("Picker" as never).props.selection,
     );
@@ -904,7 +933,7 @@ async function checkProfileEffort(available: boolean) {
     own = false;
     const catalogs = client.readProfileModel.mock.calls.length;
     await reopen();
-    expect(hosts("profile-effort-value")[0]!.props.children).toBe("Medium");
+    expect(shown(hosts("profile-effort-value")[0])).toBe("Medium");
     // The default model still has its model read for the bot switch.
     expect(client.readProfileModel.mock.calls.slice(catalogs).map(([, , ref]) => ref)).toEqual([
       expect.objectContaining({ provider: "demo", model: "one" }),
@@ -1000,18 +1029,13 @@ it.each([true, false])(
         view!.root.findAll(
           (n) => typeof n.type === "string" && n.props.children === "Saving effort…",
         );
-      const refresh = () =>
-        act(async () =>
-          view!.root
-            .find((n) => typeof n.type === "string" && !!n.props.refreshControl)
-            .props.refreshControl.props.onRefresh(),
-        );
+      const refresh = () => pull(view!.root);
       await pick(hosts("profile-effort-choice")[1]!);
       expect(sent()).toHaveLength(1);
 
       // Read again before the write lands: the save is still under way and takes no second choice.
       await refresh();
-      expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
+      expect(shown(hosts("profile-effort-value")[0])).toBe("Low");
       expect(saving()).toHaveLength(1);
       expect(held()).toBe(true);
       await pick(hosts("profile-effort-choice")[0]!);
@@ -1024,11 +1048,11 @@ it.each([true, false])(
       await act(async () => write.resolve());
       await act(async () => reading.resolve());
       if (saved) {
-        await act(() => until(() => hosts("profile-effort-value")[0]?.props.children === "High"));
+        await act(() => until(() => shown(hosts("profile-effort-value")[0]) === "High"));
         expect(held()).toBe(false);
       } else {
-        expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
-        expect(hosts("profile-effort-error")[0]!.props.children).toContain("Config refused.");
+        expect(shown(hosts("profile-effort-value")[0])).toBe("Low");
+        expect(shown(hosts("profile-effort-error")[0])).toContain("Config refused.");
         expect(saving()).toHaveLength(0);
         expect(held()).toBe(false);
 
@@ -1051,7 +1075,7 @@ it.each([true, false])(
   },
 );
 
-it("#3451: a bot's effort is the system's menu of its levels in the app's tint; a level gives the selection tap, sends that level and holds the menu until it is answered", async () => {
+it("#3451 #3540: a bot's effort is the system's menu of its levels, in the system's colours with no accent tint; a level gives the selection tap, sends that level and holds the menu until it is answered", async () => {
   const { client, open } = fixture(true);
   client.readProfileSettings.mockResolvedValue({
     model: { text: "demo/one", cut: false },
@@ -1108,7 +1132,7 @@ it("#3451: a bot's effort is the system's menu of its levels in the app's tint; 
     const menu = () => menus()[0]!;
     const picker = () => view!.root.findByType("Picker" as never);
     await act(() => until(() => menus().length === 1));
-    expect(modifierOf(menu().props, "tint")).toBe(themeFor("dark").c.accent);
+    expect(modifierOf(menu().props, "tint")).toBeUndefined();
     expect(modifierOf(menu().props, "disabled")).toBe(false);
     expect(view!.root.findByType("Host" as never).props.colorScheme).toBe("dark");
     expect(
@@ -1225,10 +1249,7 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
     expect(texts()).not.toContain(job);
     expect(view!.root.findAllByProps({ testID: "bot-job-value" })).toHaveLength(0);
     const tap = async (testID: string) => {
-      const button = view!.root.find(
-        (node) =>
-          node.type === ("Pressable" as ReactTestInstance["type"]) && node.props.testID === testID,
-      );
+      const button = view!.root.find((node) => pressable(node) && node.props.testID === testID);
       await act(async () => button.props.onPress({ nativeEvent: {} }));
     };
     await tap("bot-job-personality");
@@ -1266,6 +1287,80 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
   } finally {
     if (view) await act(async () => view!.unmount());
     client.stop();
+  }
+});
+
+it("F-043 #3599: fast mode stays offered while the model is read and when its details can't be read, and goes only when the model has none", async () => {
+  const { client, open } = fixture(true);
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "demo/one", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    const read = deferred<void>();
+    let model: "unreadable" | "without fast" = "unreadable";
+    vi.spyOn(client, "readProfileModel").mockImplementation(async () => {
+      await read.promise;
+      if (model === "unreadable") throw new Error("The model list can't be read.");
+      return {
+        provider: "demo",
+        id: "one",
+        name: "Garden Large",
+        available: true,
+        levels: [],
+        defaultLevel: null,
+        supportsFast: false,
+      };
+    });
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
+    runtime.mockReturnValue({
+      client,
+      send: vi.fn(async (command: BridgeCommand) => refuse(command)),
+      redact: String,
+      redactExcerpt: String,
+    });
+    const tree = (state = client.state) =>
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("light") },
+        createElement(BotProfile, {
+          bot: state.bots[0]!,
+          state,
+          stamp,
+          left: 0,
+          reader: createProfileReader(),
+          visible: true,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+          onDelete: vi.fn(),
+        }),
+      );
+    await act(async () => {
+      view = create(tree());
+    });
+    const byId = (id: string) =>
+      view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    // Shown, and held, while the model is read.
+    await act(() => until(() => byId("bot-fast-mode").length > 0));
+    expect(byId("bot-fast-mode")[0]!.props.disabled).toBe(true);
+    await act(async () => read.resolve());
+    await act(() => until(() => byId("bot-fast-mode")[0]?.props.disabled === false));
+    model = "without fast";
+    await act(async () => view!.unmount());
+    await act(async () => {
+      view = create(tree());
+    });
+    await act(() => until(() => byId("bot-fast-mode").length === 0));
+  } finally {
+    await act(async () => view?.unmount());
   }
 });
 
@@ -1354,7 +1449,7 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
     );
     const readsOfTwo = () => readModel.mock.calls.filter(([, , ref]) => ref.model === "two").length;
     await act(() => until(() => readsOfTwo() > 1));
-    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    await act(() => until(() => shown(byId("profile-model-value")[0]) === "Garden Small"));
     expect(byId("bot-fast-mode-refused")).toHaveLength(0);
   } finally {
     await act(async () => view?.unmount());
@@ -1453,7 +1548,7 @@ it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, hold
     expect(byId("bot-fast-mode-refused")).toHaveLength(0);
     // Back on the refused model, with no press since, the profile reads it and offers nothing.
     await change({ model: "demo/two" });
-    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    await act(() => until(() => shown(byId("profile-model-value")[0]) === "Garden Small"));
     expect(byId("bot-fast-mode-refused")).toHaveLength(0);
     expect(byId("bot-fast-mode")).toHaveLength(0);
   } finally {
@@ -1527,10 +1622,7 @@ it("F-717: a profile lists the bot's tasks first, main conversation and pinned o
     const press = (id: string) =>
       act(async () =>
         view!.root
-          .find(
-            (node) =>
-              node.type === ("Pressable" as ReactTestInstance["type"]) && node.props.testID === id,
-          )
+          .find((node) => pressable(node) && node.props.testID === id)
           .props.onPress({ nativeEvent: {} }),
       );
     const texts = () =>
@@ -1615,10 +1707,7 @@ it("#3418: in the system's navigation bar the profile is titled Profile, and a d
 
     await act(async () =>
       view!.root
-        .find(
-          (node) =>
-            node.type === ("Pressable" as never) && node.props.testID === "profile-AGENTS.md",
-        )
+        .find((node) => pressable(node) && node.props.testID === "profile-AGENTS.md")
         .props.onPress({ nativeEvent: {} }),
     );
     expect(bar()).toMatchObject({ title: "How it works", headerBackTitle: "Profile" });

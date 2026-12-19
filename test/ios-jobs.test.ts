@@ -93,6 +93,7 @@ describe("the iOS job lists", () => {
         name.slice(`${SUITE} > `.length),
       );
       const open = [
+        expect.stringMatching(/^on the engine: #3602:/),
         expect.stringMatching(/^on the engine: F-666:/),
         expect.stringMatching(/^on the engine: F-667:/),
         expect.stringMatching(/^on the engine: F-695 F-696:/),

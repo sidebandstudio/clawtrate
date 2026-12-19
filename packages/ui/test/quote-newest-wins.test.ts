@@ -146,7 +146,7 @@ describe("a quote still waiting for its page", () => {
     await act(() => listeners.get("keydown")!({ type: "keydown", target: null, key: "a" }));
     await act(() => listeners.get("pointerdown")!({ type: "pointerdown", target: {} }));
     await pageArrives();
-    expect(looked).toEqual(['.msg-unit[data-message="m-old"]']);
+    expect(looked).toEqual([':is(.msg-unit, .call-line)[data-message="m-old"]']);
 
     const next = await quoteWaiting();
     await act(() =>
@@ -159,6 +159,6 @@ describe("a quote still waiting for its page", () => {
   it("#3401: with nothing done meanwhile, the quote is looked for once its page comes", async () => {
     const { looked, pageArrives } = await quoteWaiting();
     await pageArrives();
-    expect(looked).toEqual(['.msg-unit[data-message="m-old"]']);
+    expect(looked).toEqual([':is(.msg-unit, .call-line)[data-message="m-old"]']);
   });
 });

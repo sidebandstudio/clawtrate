@@ -1,6 +1,10 @@
 // A followed task's record as the transcript an open task draws.
 import {
   type AnsweredQuestion,
+  boundHistoryBriefs,
+  type BriefRow,
+  type BriefSource,
+  type BriefSummary,
   type ChatDocument,
   chatDocument,
   cleanFileName,
@@ -13,6 +17,7 @@ import {
   MAX_HISTORY_ITEMS,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type RoutineBrief,
   type Run,
   type SentThreadLink,
   type TaskCall,
@@ -22,6 +27,7 @@ import {
 import type {
   AgentRequest,
   Call,
+  Brief,
   Message,
   Task,
   TaskFile,
@@ -124,6 +130,8 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       return { kind: line.kind, count: line.count };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
+    case "blocked":
+      return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
       const { botId, name, makeId, job, jobCut, undone } = line;
       return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
@@ -131,6 +139,10 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
     case "bot-renamed": {
       const { botId, renameId, from, to, undone } = line;
       return { kind: line.kind, botId, renameId, from, to, undone };
+    }
+    case "skill-learned": {
+      const { botId, changeId, name, change, undone } = line;
+      return { kind: line.kind, botId, changeId, name, change, undone };
     }
     default:
       return null;
@@ -256,6 +268,95 @@ function answerOf(
   return { answers: { id: cardId(request), question: request.prompt }, words };
 }
 
+// A brief is read as given, a field at a time: a newer engine can add a source's kind, an action's
+// or a section, and what this app can't read never breaks the fold or drops a row.
+type Fields = Record<string, unknown>;
+const fieldsOf = (value: unknown): Fields =>
+  typeof value === "object" && value !== null ? (value as Fields) : {};
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const words = (value: unknown): string => (typeof value === "string" ? value : "");
+const isId = (value: unknown): value is string => typeof value === "string" && value !== "";
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** The ids a source has, by its kind, each besides `kind`; the routine's `at` is a time. */
+const SOURCE_IDS = {
+  task: ["taskId", "botId"],
+  message: ["messageId", "taskId", "botId"],
+  request: ["turnId", "requestId", "taskId", "botId"],
+  file: ["fileId", "taskId", "botId"],
+} as const;
+
+/**
+ * A source of a brief's row as the app keeps it. One of a kind this app doesn't know, or that
+ * lacks what its kind needs, is `unknown`: it keeps its place, so the row still counts it.
+ */
+function briefSourceOf(value: unknown): BriefSource {
+  const source = fieldsOf(value);
+  const { kind } = source;
+  if (kind === "routine") {
+    const { checkInId, botId, at } = source;
+    return isId(checkInId) && isId(botId) && isCount(at)
+      ? { kind, routineId: checkInId, botId, at }
+      : { kind: "unknown" };
+  }
+  if (kind !== "task" && kind !== "message" && kind !== "request" && kind !== "file")
+    return { kind: "unknown" };
+  const ids = SOURCE_IDS[kind];
+  if (!ids.every((name) => isId(source[name]))) return { kind: "unknown" };
+  return Object.fromEntries([
+    ["kind", kind],
+    ...ids.map((name) => [name, source[name]]),
+  ]) as BriefSource;
+}
+
+/** A row: its words, every source, and the questions it answers; no other action is one. */
+function briefRowOf(value: unknown): BriefRow {
+  const row = fieldsOf(value);
+  return {
+    text: words(row.text),
+    sources: listOf(row.sources).map(briefSourceOf),
+    answers: listOf(row.actions).flatMap((each) => {
+      const { kind, turnId, requestId, taskId } = fieldsOf(each);
+      return kind === "answer" && isId(turnId) && isId(requestId) && isId(taskId)
+        ? [{ turnId, requestId, taskId }]
+        : [];
+    }),
+  };
+}
+
+/** A brief's summary as the engine counted it, with each kind its routine read. */
+function briefSummaryOf(value: unknown): BriefSummary {
+  const read = fieldsOf(value);
+  const summary: BriefSummary = {
+    since: isCount(read.since) ? read.since : 0,
+    bots: isCount(read.bots) ? read.bots : 0,
+  };
+  for (const kind of ["overnight", "questions", "approvals", "failed", "routines"] as const) {
+    const { handed, total } = fieldsOf(read[kind]);
+    if (isCount(handed) && isCount(total)) summary[kind] = { handed, total };
+  }
+  return summary;
+}
+
+/**
+ * A published brief (`Message.brief`) as the app keeps it beside its reply's words: its three
+ * sections, a section a newer engine adds being in its words only. Its routine is null for a brief
+ * with none behind it, and for an id that is not one.
+ */
+export function routineBriefOf(brief: Brief): RoutineBrief {
+  const sections = fieldsOf(brief.sections);
+  const routine: unknown = brief.checkInId;
+  return {
+    routineId: isId(routine) ? routine : null,
+    title: words(brief.title),
+    needsYou: listOf(sections.needsYou).map(briefRowOf),
+    today: listOf(sections.today).map(briefRowOf),
+    overnight: listOf(sections.overnight).map(briefRowOf),
+    read: briefSummaryOf(brief.read),
+  };
+}
+
 /**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`).
@@ -306,6 +407,9 @@ function itemOf(
     ...(answer === null ? {} : { answers: answer.answers }),
     ...(message.call === undefined ? {} : { callId: message.call.id }),
     ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
+    ...(bot && typeof message.brief === "object" && message.brief !== null
+      ? { routineBrief: routineBriefOf(message.brief) }
+      : {}),
   };
   items.set(message, item);
   return item;
@@ -885,7 +989,7 @@ function staticFoldOf(
     record,
     turnIndexes,
     outbox,
-    finalItems,
+    finalItems: boundHistoryBriefs(finalItems),
     incoming,
     questions,
     approvals,

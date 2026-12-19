@@ -48,13 +48,14 @@ import {
   DEFAULT_LOOK,
   LOOK_FIELDS,
   themeSettings,
+  type Alive,
   type Layout,
   type Look,
   type ThemeSettings,
 } from "./theme-settings.ts";
 import { styleLayout } from "./layout.ts";
 import { DEFAULT_THEME_ID, THEMES, type Theme } from "./themes.ts";
-import { checkScene, hasScene } from "./scene.ts";
+import { checkScene, hasScene, ownPicture } from "./scene.ts";
 
 export type ModeChoice = Mode | "system";
 
@@ -106,7 +107,9 @@ const selection = ({ mode, light, dark, extendedChoice }: Selection): Selection 
 /** The most picks Undo can step back through. */
 const PICK_LIMIT = 24;
 
-const extendedFor = (choice: boolean | null, id: string) => choice ?? id !== DEFAULT_THEME_ID;
+/** Unset, the switch is on only for a theme with a picture of its own, never the default. */
+const extendedFor = (choice: boolean | null, theme: Theme | undefined) =>
+  choice ?? (!!theme && theme.id !== DEFAULT_THEME_ID && ownPicture(theme));
 
 /** Limit new saves only. Earlier builds or simultaneous changes in two windows can leave more. */
 const SAVED_LIMIT = 200;
@@ -255,6 +258,40 @@ const KEYS = [
   "paint",
 ] as const;
 
+/**
+ * A theme's own light or weather with `side`'s as Adjust changed it alone (`own`; null stops that
+ * side, undefined leaves it), as a setting: nothing when no side moves.
+ */
+function aliveWith(alive: Theme["alive"], side: Mode, own: Alive | null | undefined) {
+  const sides = { ...alive };
+  if (own) sides[side] = own;
+  else if (own === null) delete sides[side];
+  return Object.keys(sides).length ? { alive: sides } : {};
+}
+
+/**
+ * What a copy of gallery theme `theme` keeps beside its colours: its subject and where its details
+ * fall, its look and its own light or weather. With the same colours, the copy draws the original's
+ * own picture; with others, the same picture in its own colours.
+ */
+function galleryCopy(theme: Theme) {
+  // One subject and one seed per theme, the same on both sides.
+  const { scene, seed } = landscape(theme, "dark");
+  return {
+    scene,
+    seed,
+    look: theme.look ?? DEFAULT_LOOK,
+    ...(theme.alive && { alive: theme.alive }),
+  };
+}
+
+/** A saved scene can take its subject from the name and its details from the id. A copy changes both. */
+function keptScene(theme: Theme) {
+  if (!hasScene(theme) || theme.art || theme.wallpaper) return {};
+  const { scene, seed } = landscape(theme, "dark");
+  return { scene, seed };
+}
+
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
 
@@ -354,7 +391,16 @@ export function createAppearanceStore(host: AppearanceHost) {
   let given: string | null = null;
   let stopSystem: (() => void) | null = null;
   /** A theme painted over the one in use while it is made; nothing of it is kept. */
-  let lookDraft: { look: Look; layout: Layout | undefined; revision: number } | null = null;
+  let lookDraft: {
+    look: Look;
+    layout: Layout | undefined;
+    /**
+     * Adjust's Atmosphere and Light changed alone on a side where the theme's own moves: that
+     * side's own as tried, or null for stopped. Undefined leaves it as it is.
+     */
+    own: Alive | null | undefined;
+    revision: number;
+  } | null = null;
   let preview: { theme: Theme; side: Mode } | null = null;
   /**
    * The picks made in this window, oldest first, each undone in turn. Anything else that changes
@@ -412,7 +458,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   /** How many times another window changed or removed each saved theme, while this one was open. */
   const elsewhere = new Map<string, number>();
 
-  const find = (at: Appearance, id: string) =>
+  const find = (at: Pick<Appearance, "saved">, id: string) =>
     at.saved.find((theme) => theme.id === id) ?? builtIn(id);
 
   /** A new stamp, after every one this window has; it counts once it is kept. */
@@ -473,7 +519,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   }
 
   function resolveAppearance(at: Omit<Appearance, "extended">): Appearance {
-    return { ...at, extended: extendedFor(at.extendedChoice, at[shownMode(at)]) };
+    return { ...at, extended: extendedFor(at.extendedChoice, find(at, at[shownMode(at)])) };
   }
 
   const shownMode = (at: InUse = read()): Mode =>
@@ -516,11 +562,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (!look) delete root.dataset[key];
       else if (root.dataset[key] !== look[field]) root.dataset[key] = look[field];
     }
-    // A gallery theme's own light or weather, for the side shown, moves while it has no layout.
+    // A theme's own light or weather (a gallery theme's, or a copy's kept from it), for the side
+    // shown, moves while it has no layout and Adjust hasn't stopped it.
     styleLayout(
       root,
       shown ? ((draft ? draft.layout : theme.layout) ?? null) : null,
-      shown ? (theme.alive?.[side] ?? null) : null,
+      shown ? ((draft?.own !== undefined ? draft.own : theme.alive?.[side]) ?? null) : null,
     );
   }
 
@@ -743,7 +790,12 @@ export function createAppearanceStore(host: AppearanceHost) {
         saved = saved.filter((each) => each.id !== id);
         if (theme) saved.splice(at, 0, theme);
       } else if (theme) {
-        const copy = { ...theme, id: newThemeId(), name: nameAmong(saved, copyStem(theme.name)) };
+        const copy = {
+          ...theme,
+          ...keptScene(theme),
+          id: newThemeId(),
+          name: nameAmong(saved, copyStem(theme.name)),
+        };
         saved.splice(at, 0, copy);
         beside.set(id, copy.id);
       }
@@ -830,6 +882,14 @@ export function createAppearanceStore(host: AppearanceHost) {
   /** `stem`, or with a number after it when another theme already has that name. */
   const uniqueName = (stem: string, ignore?: string) => nameAmong(read().saved, stem, ignore);
 
+  /** What a copy of `theme` keeps beside its colours, for Duplicate and Customize a copy alike. */
+  function copySettings(at: Appearance, theme: Theme) {
+    if (theme.saved) return { ...themeSettings(theme, "write"), ...keptScene(theme) };
+    // With the switch unset the app's own theme is plain, and a copy is not: its copy keeps
+    // colours only, so a copy brings no picture, look or weather the original didn't show.
+    return at.extendedChoice === null && theme.id === DEFAULT_THEME_ID ? {} : galleryCopy(theme);
+  }
+
   // A new design supplies both appearances. Switching on can bring back a different theme for each.
   function checkWallpaper(at: Appearance, design?: Theme): Refusal | undefined {
     for (const mode of SIDES) {
@@ -846,7 +906,7 @@ export function createAppearanceStore(host: AppearanceHost) {
   function saveTheme(
     theme: Omit<Theme, "saved">,
     show?: Mode | "gallery" | "matching",
-    source?: "studio" | "wallpaper" | "adjust" | "restore",
+    source?: "studio" | "wallpaper" | "adjust" | "restore" | "copy",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
     const checked = (palette: ThemePalette): ThemePalette => {
@@ -876,6 +936,19 @@ export function createAppearanceStore(host: AppearanceHost) {
     const previous =
       editing >= 0 && source !== "restore" ? themeSettings(at.saved[editing]!, "write") : {};
     if (theme.wallpaper) delete previous.art;
+    // Light or weather moves over the whole drawn scene it came with: a new picture, drawing or
+    // scene, or a framing, drops it. Adjust gives what it keeps.
+    if (
+      theme.wallpaper ||
+      theme.art ||
+      theme.layout ||
+      (theme.scene && theme.scene !== previous.scene) ||
+      source === "adjust"
+    )
+      delete previous.alive;
+    // A new subject, drawing or picture has details of its own.
+    if (theme.wallpaper || theme.art || (theme.scene && theme.scene !== previous.scene))
+      delete previous.seed;
     const kept: Theme = {
       id: editing >= 0 ? theme.id : newThemeId(),
       name: uniqueName(name, editing >= 0 ? theme.id : undefined),
@@ -890,7 +963,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     // A drawing can arrive for the gallery after the person switches to Colors only.
     const studioDrawing = source === "studio" && kept.art !== undefined;
     const extendedDesign =
-      (source === "studio" || source === "adjust") && extendedFor(at.extendedChoice, kept.id);
+      (source === "studio" || source === "adjust" || source === "copy") &&
+      extendedFor(at.extendedChoice, kept);
     if (studioDrawing || extendedDesign) {
       const problem = checkWallpaper(at, kept);
       if (problem) return problem;
@@ -1220,8 +1294,8 @@ export function createAppearanceStore(host: AppearanceHost) {
     uniqueName,
     saveTheme,
     // A trial changes only the presentation, never the selection, Undo list or storage.
-    previewLook(look: Look | null, revision = themeRevision, layout?: Layout) {
-      lookDraft = look ? { look, layout, revision } : null;
+    previewLook(look: Look | null, revision = themeRevision, layout?: Layout, own?: Alive | null) {
+      lookDraft = look ? { look, layout, own, revision } : null;
       const root = host.root();
       if (root) paintLook(root, themeOf(read(), shownMode()), shownMode());
     },
@@ -1230,22 +1304,25 @@ export function createAppearanceStore(host: AppearanceHost) {
       revision: number,
       wallpaperContrast?: ArtContrast,
       layout?: Layout,
+      /** The shown side's own light or weather as changed alone; null stops it. */
+      own?: Alive | null,
+      openedOn?: Mode,
     ): KeptTheme | Refusal {
       follow(STAMP_KEY);
-      if (themeRevision !== revision || !read().extended) return { refused: SELECTION_CHANGED };
       const side = shownMode();
+      // The system can switch sides before its change event advances the revision.
+      if (themeRevision !== revision || !read().extended || (openedOn && openedOn !== side))
+        return { refused: SELECTION_CHANGED };
       const theme = themeOf(read(), side);
-      const copy = theme.saved
+      const { alive, ...copy } = theme.saved
         ? theme
-        : {
-            ...theme,
-            id: "",
-            name: copyStem(theme.name),
-            scene: landscape(theme, side).scene,
-          };
+        : { ...theme, id: "", name: copyStem(theme.name), ...galleryCopy(theme) };
       return saveTheme(
         {
           ...copy,
+          // A copy keeps its own light or weather over its whole picture, with the shown side's as
+          // changed alone; a layout replaces it.
+          ...(layout ? {} : aliveWith(alive, side, own)),
           look,
           ...(layout ? { layout } : {}),
           ...(theme.wallpaper && wallpaperContrast ? { wallpaperContrast } : {}),
@@ -1254,18 +1331,40 @@ export function createAppearanceStore(host: AppearanceHost) {
         "adjust",
       );
     },
-    /** A copy of a theme, saved and used: "NAME copy". `unkept` says whether it was kept. */
+    /**
+     * A copy of a theme, saved and used: "NAME copy", looking as the original does. `unkept` says
+     * whether it was kept.
+     */
     duplicateTheme(id: string): Theme | Refusal | null {
-      const theme = find(read(), id);
+      // The switch as another window may have just set it.
+      follow(STAMP_KEY);
+      const at = read();
+      const theme = find(at, id);
       if (!theme) return null;
       const result = saveTheme({
         id: "",
         name: uniqueName(copyStem(theme.name)),
-        ...themeSettings(theme, "write"),
+        ...copySettings(at, theme),
         light: theme.light,
         dark: theme.dark,
       });
       return "refused" in result ? result : result.theme;
+    },
+    /**
+     * Customize a copy of gallery theme `of`, saved and used: `theme`'s name and colours with what
+     * Duplicate keeps beside them, checked for readable text as Adjust's copy is.
+     */
+    saveCopy(of: Theme, theme: Omit<Theme, "saved">, show?: Mode): KeptTheme | Refusal {
+      // The switch as another window may have just set it.
+      follow(STAMP_KEY);
+      return saveTheme({ ...theme, ...copySettings(read(), of) }, show, "copy");
+    },
+    /**
+     * The copy the theme panel saves when saved theme `of` changed or went in another window while
+     * it was being edited: `draft`'s colours as "NAME copy", keeping the details `of` draws with.
+     */
+    conflictCopy(of: Theme, draft: Omit<Theme, "saved">, name: string): Omit<Theme, "saved"> {
+      return { ...of, ...draft, ...keptScene(of), id: "", name: copyStem(name) };
     },
     deleteTheme,
     /**
@@ -1291,11 +1390,33 @@ export function createAppearanceStore(host: AppearanceHost) {
       );
     },
     /**
+     * Undo for an install, only while nothing has followed it: `live` turns false for good once any
+     * theme or mode is picked or any saved theme changes (each moves `themeRevision`), or once
+     * anything else is written to the appearance on this device, in this window or another (each
+     * write makes a new stamp). Another window that switches away and back leaves the same choice
+     * but not the same stamp. So Undo never takes back later work. `undo` checks again, after
+     * taking in another window's saves, just before it applies, and does nothing once it isn't live.
+     */
+    installUndo(installed: KeptTheme): { live: () => boolean; undo: () => boolean } {
+      // Use the stamp this window wrote. Storage may already hold a later edit by the time the
+      // notice opens. Its render must never follow a write, repaint or notify other subscribers.
+      const stamp = applied;
+      const at = themeRevision;
+      const live = () => {
+        if (themeRevision !== at || applied !== stamp || !read().saved.includes(installed.theme))
+          return false;
+        const latest = host.read(STAMP_KEY);
+        return stamp ? sameStamp(stamp, readStamp(latest)) : latest === null;
+      };
+      return { live, undo: () => this.uninstallTheme(installed, live) };
+    },
+    /**
      * Undo for an install: the theme it saved taken away, and what was in use before back (a theme
      * removed since then gives way to the default). False when it lasts for this session.
      */
-    uninstallTheme(installed: KeptTheme): boolean {
+    uninstallTheme(installed: KeptTheme, live?: () => boolean): boolean {
       follow(STAMP_KEY);
+      if (live && !live()) return false;
       const at = read();
       if (!at.saved.some((theme) => theme.id === installed.theme.id)) return true;
       const saved = at.saved.filter((theme) => theme.id !== installed.theme.id);
@@ -1395,7 +1516,13 @@ export function createAppearanceStore(host: AppearanceHost) {
       | { ok: false; line: string; full?: true } {
       const file = readThemeFile(text);
       if (!file.ok) return file;
-      const result = saveTheme({ id: "", ...file, ...picture });
+      // Light or weather moves only over a drawn scene: a file's picture replaces it.
+      const { alive, seed, ...rest } = file;
+      const result = saveTheme({
+        id: "",
+        ...rest,
+        ...(picture ?? { ...(alive && { alive }), ...(seed !== undefined && { seed }) }),
+      });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
       const colorsOnly =

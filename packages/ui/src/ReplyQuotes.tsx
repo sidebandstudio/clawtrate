@@ -15,7 +15,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { addQuote, type QuotePlace } from "./quotes.ts";
+import { DRAWN_BRIEF, quotedInBrief, selectedInBrief, storedWordsOf } from "./brief/quote.ts";
 import { ASK_WORDS, inSight } from "./work/ask-about-this.tsx";
+import { openFoldsAround } from "./folds.ts";
 
 const MARKDOWN =
   '.msg[data-role="assistant"] > .bubble > [data-markdown], .msg[data-role="assistant"] > .bubble > .cut-text > [data-markdown]';
@@ -30,7 +32,11 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
   let first = -1;
   let last = -1;
   let block: Element | null = null;
-  for (const root of unit.querySelectorAll(MARKDOWN)) {
+  // A message said on a call is its words on its line under the call's row.
+  const roots = unit.matches(".call-line")
+    ? unit.querySelectorAll(".call-line-words")
+    : unit.querySelectorAll(MARKDOWN);
+  for (const root of roots) {
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const parent = node.parentElement!;
@@ -122,8 +128,11 @@ export function QuoteAction({
       const range =
         selection?.rangeCount === 1 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
       const common = range?.commonAncestorContainer;
-      const root = (common instanceof Element ? common : common?.parentElement)?.closest(MARKDOWN);
-      const unit = root?.closest<HTMLElement>(".msg-unit[data-message]");
+      const element = common instanceof Element ? common : common?.parentElement;
+      const root = element?.closest(MARKDOWN);
+      // A brief drawn as a brief: only its rows' words, at their place in the stored reply.
+      const brief = root ? null : element?.closest<HTMLElement>(DRAWN_BRIEF);
+      const unit = (root ?? brief)?.closest<HTMLElement>(".msg-unit[data-message]");
       if (
         !range ||
         !unit ||
@@ -131,12 +140,12 @@ export function QuoteAction({
         !wrap.querySelector(".transcript-inner")?.contains(unit)
       )
         return setSelected(null);
-      const found = passage(unit, range);
+      const found = brief ? selectedInBrief(brief, range) : passage(unit, range);
       setSelected(
         found && {
           ...found,
           messageId: unit.dataset.message!,
-          focus: unit.querySelector<HTMLElement>(".msg")!,
+          focus: (brief ?? unit.querySelector<HTMLElement>(".msg"))!,
         },
       );
     };
@@ -318,7 +327,7 @@ export function QuoteNavigation({
     anchor: string;
     scroll: HTMLElement;
     top: number;
-    range: Range;
+    ranges: Range[];
   } | null>(null);
 
   // The newest action wins (#3401): Jump to latest, a send or the reader's own scrolling drops a
@@ -370,16 +379,23 @@ export function QuoteNavigation({
       const { scroll, anchor, quote, top } = pending;
       const report = (words: string) => setStatus({ anchor, words });
       const unit = scroll.querySelector<HTMLElement>(
-        '.msg-unit[data-message="' + CSS.escape(quote.messageId) + '"]',
+        // A message's unit in the chat, or its line under a call's row.
+        ':is(.msg-unit, .call-line)[data-message="' + CSS.escape(quote.messageId) + '"]',
       );
       const known = transcript.items.some((item) => item.messageId === quote.messageId);
       if (unit) {
-        const fold = unit.closest<HTMLDetailsElement>(".reply-updates");
-        if (fold) fold.open = true;
-        const found = passage(unit, quote);
-        if (found) {
+        openFoldsAround(unit);
+        // A brief drawn as a brief finds the quote by its place in the stored reply's words.
+        const brief = unit.querySelector<HTMLElement>(DRAWN_BRIEF);
+        const words = brief ? storedWordsOf(brief) : undefined;
+        const ranges = brief
+          ? words === undefined
+            ? null
+            : quotedInBrief(brief, words, quote)
+          : [passage(unit, quote)?.range].filter((range) => range !== undefined);
+        if (ranges?.length) {
           setStatus(null);
-          setBack({ anchor, scroll, top, range: found.range });
+          setBack({ anchor, scroll, top, ranges });
         } else report("Original unavailable.");
       } else if (!known && first && askEarlier("quote")) {
         report("Loading earlier messages…");
@@ -402,10 +418,10 @@ export function QuoteNavigation({
 
   useLayoutEffect(() => {
     if (!back) return;
-    const { scroll, range } = back;
-    const rect = range.getClientRects()[0]!;
+    const { scroll, ranges } = back;
+    const rect = ranges[0]!.getClientRects()[0]!;
     scroll.scrollBy(0, rect.top - scroll.getBoundingClientRect().top - scroll.clientHeight / 3);
-    CSS.highlights.set("quoted", new Highlight(range));
+    CSS.highlights.set("quoted", new Highlight(...ranges));
     const timer = setTimeout(() => CSS.highlights.delete("quoted"), 2200);
     return () => {
       clearTimeout(timer);

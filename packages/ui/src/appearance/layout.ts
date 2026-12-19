@@ -1,5 +1,4 @@
-import { LAYOUT, type Layout } from "./theme-settings.ts";
-import type { Alive } from "./themes.ts";
+import { LAYOUT, type Alive, type Layout } from "./theme-settings.ts";
 
 /** Where a scene starts before anyone frames it: both sides, close up, nothing moving. */
 export const DEFAULT_LAYOUT: Layout = {
@@ -86,6 +85,26 @@ export const framingOf = (layout: Layout | undefined): Framing | null =>
 export const changedLayout = (before: Layout, after: Layout) =>
   (Object.keys(DEFAULT_LAYOUT) as (keyof Layout)[]).some((key) => before[key] !== after[key]);
 
+/**
+ * What Adjust's Scene tab gives a theme, from where the tab `start`ed and the rows `chosen`: the
+ * layout to preview and save, if any. A theme with a layout (`framed`) keeps one. One with none
+ * gets one for any Scene change, except on a side where its own light or weather already moves:
+ * there Atmosphere and Light changed alone, with nothing else, change only that side's own
+ * (`own`) over its whole picture, and both None (`null`) stops it.
+ */
+export function sceneDraft(
+  start: Layout,
+  chosen: Layout,
+  framed: boolean,
+): { layout?: Layout; own?: Alive | null } {
+  if (framed) return { layout: chosen };
+  if (!changedLayout(start, chosen)) return {};
+  const moving = start.effect !== "none" || start.aura !== "none";
+  const { effect, aura } = chosen;
+  if (!moving || changedLayout({ ...start, effect, aura }, chosen)) return { layout: chosen };
+  return { own: effect === "none" && aura === "none" ? null : { effect, aura } };
+}
+
 // Motif shapes are drawn by the app. A theme names one; it never carries a path.
 const EMBLEMS: Record<Layout["emblem"], string> = {
   none: "",
@@ -124,6 +143,11 @@ export function styleLayout(root: Marked, layout: Layout | null, alive: Alive | 
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${EMBLEMS[layout.emblem]}" fill="none" stroke="black" stroke-linecap="round" stroke-width="1.6"/></svg>`;
     style.setProperty("--scene-emblem", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
   } else style.removeProperty("--scene-emblem");
+  styleFocus(style, layout);
+}
+
+/** The still leaving keeps the same horizontal and vertical crop as the live picture. */
+export function styleFocus(style: Marked["style"], layout: Layout | null) {
   for (const key of FOCUS) {
     const name = "--scene-" + key.replace("Focus", "");
     if (!layout) {
