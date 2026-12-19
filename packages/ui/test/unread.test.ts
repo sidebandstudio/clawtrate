@@ -57,13 +57,15 @@ it("F-023: a followed task counts only new replies or a wait while hidden, and n
   expect(badgeCount({ otto: [waiting] }, {}, waiting.key)).toBe(0);
 });
 
-it("#3535: a hidden call leaves replies off the badge, but waits and other tasks still count", () => {
+it("#3535: a hidden call leaves replies off the badge, but failures, waits and other tasks still count", () => {
   const atHide = task(100, false);
   const reply = task(150, true);
   const other = { ...task(160), key: "agent:otto:disk-space" };
   const tasks = { otto: [reply, other] };
   expect(badgeCount(tasks, {}, null, atHide)).toBe(2);
   expect(badgeCount(tasks, {}, null, atHide, reply.key)).toBe(1);
+  const failed: Task = { ...reply, status: "failed" };
+  expect(badgeCount({ otto: [failed] }, {}, null, atHide, reply.key)).toBe(1);
   const waiting: Task = { ...reply, status: "waiting", waitingFor: "approval" };
   expect(badgeCount({ otto: [waiting] }, {}, null, atHide, reply.key)).toBe(1);
 });

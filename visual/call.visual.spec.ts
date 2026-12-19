@@ -919,3 +919,113 @@ test("#3535: Dictate alone offers neither Call nor Call again on a past row", as
   await page.locator('[data-call="call-subject"] .call-row-toggle').click();
   await expect(page.getByRole("button", { name: "Call again" })).toHaveCount(0);
 });
+
+for (const phase of ["listening", "working"]) {
+  test(`#3535: Escape in the empty field closes only the transcript while ${phase}`, async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    if (phase === "working") {
+      await say(page);
+      await run(page, SAY_MS + 50);
+      await expect(state(page)).toContainText("Otto is working");
+    }
+    await strip(page).getByRole("button", { name: "Transcript" }).click();
+    await expect(sheet(page)).toBeVisible();
+    await field(page).click();
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await run(page, 100);
+    expect(await sent(page, ["stopRun", "endCall"])).toEqual([]);
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(strip(page)).toHaveAttribute("data-phase", phase);
+    if (phase === "working") {
+      await field(page).press("Escape");
+      expect(await sent(page, ["stopRun"])).toHaveLength(1);
+    }
+  });
+}
+
+for (const words of ["constructor", "Testing"]) {
+  test(`#3535: the scripted voice reads the default reply to “${words}”`, async ({ page }) => {
+    await open(page);
+    await callOn(page);
+    expect(await say(page, words)).toBe(true);
+    await run(page, 240 + 600 + WORK_MS + 100);
+    expect((await voice(page)).spoken).toEqual(["Okay."]);
+  });
+}
+
+for (const onCall of [true, false]) {
+  for (const activity of ["done", "failed", "question", "approval"] as const) {
+    test(`#3535: the hidden window's badge for ${activity} ${onCall ? "during and after a call" : "without a call"}`, async ({
+      page,
+    }) => {
+      await open(page, "&calls=history&callspeech=on&notify=on&engine=on");
+      if (onCall) await callOn(page);
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          get: () => "hidden",
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await run(page, 100);
+      const badge = () => page.evaluate(() => (window as unknown as Host).clawtrateFixture.badge!);
+      const before = await badge();
+      await page.evaluate(
+        ({ key, activity }) => {
+          const change =
+            activity === "approval" || activity === "question"
+              ? { status: "waiting" as const, waitingFor: activity }
+              : { status: activity };
+          (window as unknown as Host).clawtrateFixture.setState((state) => ({
+            ...state,
+            tasksByBot: {
+              ...state.tasksByBot,
+              otto: state.tasksByBot.otto!.map((task) =>
+                task.key === key
+                  ? { ...task, ...change, updatedAt: Date.now() + 1, unread: true }
+                  : task,
+              ),
+            },
+          }));
+        },
+        { key: TASK, activity },
+      );
+      await run(page, 100);
+      const expected = onCall && activity === "done" ? before : before + 1;
+      expect.soft(await badge()).toBe(expected);
+      if (onCall) {
+        await hangUp(page).click();
+        await run(page, 100);
+        expect(await badge()).toBe(expected);
+      }
+    });
+  }
+}
+
+test("#3535: Escape closes the send menu above the transcript before the sheet", async ({
+  page,
+}) => {
+  await open(page);
+  await callOn(page);
+  await say(page);
+  await run(page, SAY_MS + 50);
+  await expect(state(page)).toContainText("working");
+  await strip(page).getByRole("button", { name: "Transcript" }).click();
+  await field(page).fill("Next");
+  await composer(page)
+    .getByRole("button", { name: /How to send/ })
+    .click();
+  const menu = page.getByRole("menu", { name: "How to send" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(sheet(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Next");
+  expect(await sent(page, ["stopRun", "endCall"])).toEqual([]);
+});

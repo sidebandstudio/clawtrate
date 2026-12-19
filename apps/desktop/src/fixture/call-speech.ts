@@ -98,7 +98,7 @@ export function fixtureCallSpeech(
         const on = held.calls?.find((call) => call.id === callId);
         const runs = held.runs.filter((run) => run.id !== runId);
         // A call that ended meanwhile still gets its reply, as the engine keeps the turn's end.
-        const words = REPLIES[said] ?? ANYTHING_ELSE;
+        const words = Object.hasOwn(REPLIES, said) ? REPLIES[said]! : ANYTHING_ELSE;
         const reply = (n: number, text: string) => ({
           id: `${id}-${n}`,
           role: "assistant" as const,

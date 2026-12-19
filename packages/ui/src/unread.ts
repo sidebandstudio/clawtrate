@@ -28,6 +28,10 @@ export function markSeen(seen: SeenMap, task: Task): SeenMap {
   return seen[task.key] === at ? seen : { ...seen, [task.key]: at };
 }
 
+/** Only a completed reply is heard on this window's call. Failures and waits still count. */
+export const heardOnCall = (task: Task, calling: string | null) =>
+  task.key === calling && task.status === "done";
+
 /** A task may be both waiting and unread, but gets only one place on the badge. */
 export function badgeCount(
   tasksByBot: Record<string, Task[]>,
@@ -45,7 +49,7 @@ export function badgeCount(
         task.key === atHide?.key
           ? (task.updatedAt ?? 0) > (atHide.updatedAt ?? 0)
           : isUnread(task, seen);
-      if (task.status === "waiting" || (unread && task.key !== calling)) count += 1;
+      if (task.status === "waiting" || (unread && !heardOnCall(task, calling))) count += 1;
     }
   }
   return count;

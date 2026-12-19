@@ -73,7 +73,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount } from "./unread.ts";
+import { badgeCount, heardOnCall } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
@@ -825,7 +825,7 @@ export function Shell({
   // A reply heard while hidden is still heard after the call ends.
   if (
     hiddenTask?.key !== atHide?.key ||
-    (calling === hiddenTask?.key && hiddenTask?.updatedAt !== atHide?.updatedAt)
+    (hiddenTask && heardOnCall(hiddenTask, calling) && hiddenTask.updatedAt !== atHide?.updatedAt)
   )
     setAtHide(hiddenTask);
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.

@@ -335,12 +335,6 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
         data-phase={view.phase}
         data-muted={view.muted || undefined}
         data-nudged={nudged > 0 || undefined}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && call.sheet) {
-            event.preventDefault();
-            call.setSheet(false);
-          }
-        }}
       >
         <span
           className="call-face"
@@ -423,6 +417,30 @@ function CallSheet({
   const close = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => close.current?.focus(), []);
+  // The sheet stays open as focus moves back to the field. Let a picker or menu above it
+  // take Escape first, then close the sheet before the window's shortcuts see the press.
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.repeat
+      )
+        return;
+      if (
+        document.querySelector('[role="menu"], dialog[open], [aria-modal="true"]') ||
+        close.current?.closest("[inert]")
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [onClose]);
   // The latest words stay in view as they come.
   useLayoutEffect(() => {
     const element = body.current;
@@ -433,12 +451,6 @@ function CallSheet({
       className="call-sheet"
       aria-label={CALL_SCREEN_WORDS.liveTranscript}
       data-testid="call-sheet"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }}
     >
       <header className="call-sheet-head">
         <span className="call-hears-dot" aria-hidden="true" />

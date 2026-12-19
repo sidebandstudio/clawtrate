@@ -1643,7 +1643,7 @@ export function Composer({
       view.stoppable &&
       fieldEscape(event.nativeEvent, {
         menu: menu !== null,
-        otherMenu: document.querySelector('[role="menu"]') !== null,
+        otherMenu: call?.sheet || document.querySelector('[role="menu"]') !== null,
         draft: hasContent,
       });
     if (escape) {
