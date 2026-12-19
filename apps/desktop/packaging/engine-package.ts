@@ -10,7 +10,7 @@
 // manifest and the licences. A macOS Node.js must run on the oldest macOS the desktop supports.
 // A Linux one needs libatomic, which a plain server may lack: the package carries Ubuntu's in
 // `lib/`, with its licence, and `patchelf`, at the version engine-pins.ts pins, points Node.js's
-// RUNPATH at its own folder. Signed, it signs and notarizes the macOS programs (engine-sign.ts) and
+// RUNPATH at its own folder. Signed, it signs and notarizes the macOS Node.js (engine-sign.ts) and
 // signs engine-feed.json with the vault's Ed25519 key. Each folder becomes a tarball with the same
 // bytes on every run from the same commit, beside engine-feed.json and engine-SHA256SUMS.
 // The files go on the same GitHub release as that version's Mac beta, tag `v<version>`, whose
@@ -37,7 +37,6 @@ import { parseArgs } from "node:util";
 import { zstdDecompressSync } from "node:zlib";
 import type { KeyObject } from "node:crypto";
 import { MACOS_OLDEST } from "@clawtrate/machines";
-import { COMPUTER_APP, COMPUTER_BIN, DRIVER_BIN, stageEngineComputer } from "./computer.ts";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
 import { EM_AARCH64, EM_X86_64, machOMinos, readElf, type ElfDynamic } from "./engine-binary.ts";
 import {
@@ -189,18 +188,12 @@ export interface Layout {
   engine: Uint8Array;
   manifest: Manifest;
   nodeLicense: Uint8Array;
-  computer?: Array<{ path: string; data: Uint8Array }>;
   notices: Uint8Array;
   /** On Linux: Ubuntu's libatomic, its copyright file and the GPL version 3 that file names. */
   libatomic?: { library: Uint8Array; copyright: Uint8Array; gpl: Uint8Array };
 }
 
-const EXECUTABLES = new Set([
-  "bin/clawtrate-engine",
-  "lib/node",
-  `${COMPUTER_APP}/${COMPUTER_BIN}`,
-  `${COMPUTER_APP}/${DRIVER_BIN}`,
-]);
+const EXECUTABLES = new Set(["bin/clawtrate-engine", "lib/node"]);
 /** Where a Linux package carries libatomic: beside Node.js, which finds it through `$ORIGIN`. */
 export const LIBATOMIC_FILE = "lib/libatomic.so.1";
 
@@ -209,7 +202,6 @@ export function layoutFiles(layout: Layout): Array<{ path: string; data: Uint8Ar
     { path: "bin/clawtrate-engine", data: Buffer.from(layout.launcher) },
     { path: "lib/node", data: layout.node },
     { path: "lib/engine.mjs", data: layout.engine },
-    ...(layout.computer ?? []),
     { path: "manifest.json", data: Buffer.from(manifestText(layout.manifest)) },
     { path: "LICENSES/node-LICENSE", data: layout.nodeLicense },
     { path: "LICENSES/THIRD-PARTY-NOTICES.txt", data: layout.notices },
@@ -225,7 +217,7 @@ export function layoutFiles(layout: Layout): Array<{ path: string; data: Uint8Ar
 
 /**
  * The tarball of `files` under `top/`: sorted, at `mtime`, owned by 0:0 with no names, the
- * executables 0755, folders 0755, every other file 0644, gzipped with no time in its header.
+ * launcher and Node.js 0755, folders 0755, every other file 0644, gzipped with no time in its header.
  */
 export function packTarball(
   top: string,
@@ -555,7 +547,6 @@ export function parseOptions(argv: string[], root = ROOT): Options {
 export interface Deps {
   runner: Run;
   fetch: Fetch;
-  stageComputer: typeof stageEngineComputer;
   platform: NodeJS.Platform;
   now: () => Date;
   env: NodeJS.ProcessEnv;
@@ -577,7 +568,6 @@ export interface Deps {
 export const DEPS = (): Deps => ({
   runner: run,
   fetch: realFetch,
-  stageComputer: stageEngineComputer,
   platform: process.platform,
   now: () => new Date(),
   env: process.env,
@@ -769,42 +759,22 @@ export async function packageEngine(
     }
 
     // Signed in place: with the session's keychain when given one, else under a lock of its own.
-    const mac = {
-      nodes: macTargets.map((target) => ({ target, file: nodeFile(target, "node") })),
-      app: join(work, "Clawtrate.app"),
-    };
-    // Only a Mac can compile the helper. Unsigned cross-builds keep the command-line engine.
-    const buildComputer = deps.platform === "darwin" && macTargets.length > 0;
-    if (buildComputer) {
-      deps.stageComputer(mac.app, team, sha256(engine));
-      await stopping.checkpoint();
-    }
+    const macNodes = macTargets.map((target) => ({ target, file: nodeFile(target, "node") }));
     if (team && session) {
-      await codesignNodes(deps.runner, session.signing, mac, team, stopping);
+      await codesignNodes(deps.runner, session.signing, macNodes, team, stopping);
       await notarizeNodes(
         deps.runner,
         session.signing,
         session.folder,
-        mac,
+        macNodes,
         team,
         stopping,
         session.submit,
       );
     } else if (team) {
-      await signMacNodes(deps.runner, secrets!, deps.state, mac, team, stopping);
+      await signMacNodes(deps.runner, secrets!, deps.state, macNodes, team, stopping);
     }
 
-    const computer = buildComputer
-      ? [
-          COMPUTER_BIN,
-          DRIVER_BIN,
-          "Contents/Info.plist",
-          ...(team ? ["Contents/_CodeSignature/CodeResources"] : []),
-        ].map((name) => ({
-          path: `${COMPUTER_APP}/${name}`,
-          data: readFileSync(join(mac.app, name)),
-        }))
-      : undefined;
     const staged = join(work, "out");
     mkdirSync(staged);
     const tarballs: Written[] = [];
@@ -812,7 +782,6 @@ export async function packageEngine(
       const layout: Layout = {
         launcher: LAUNCHER,
         node: readFileSync(nodeFile(target, "node")),
-        ...(!isLinuxTarget(target) && computer && { computer }),
         engine,
         manifest: {
           version,

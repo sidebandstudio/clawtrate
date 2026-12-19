@@ -28,7 +28,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
@@ -739,6 +739,7 @@ export function TaskInfo({
   attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
 }) {
+  const indicators = useSidePaneIndicators(besideChat);
   const { c } = useTheme();
   const { send, client, redact, redactExcerpt = redact, readOn, engine } = useRuntime();
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
@@ -831,6 +832,7 @@ export function TaskInfo({
       <ScrollView
         key={JSON.stringify([folder?.path, file?.source, fileKey])}
         keyboardShouldPersistTaps="handled"
+        {...indicators}
         contentContainerStyle={styles.content}
         testID={
           preview

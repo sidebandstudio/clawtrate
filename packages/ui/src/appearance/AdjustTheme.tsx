@@ -38,6 +38,7 @@ import {
   layoutNames,
   layoutValue,
   SCENE_CHOICES,
+  sceneDraft,
   framingOf,
 } from "./layout.ts";
 import { SceneFrame, useScenePicture } from "./SceneFrame.tsx";
@@ -144,8 +145,9 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
   const [scene, setScene] = useState(!!theme.layout);
   const scroller = useRef<HTMLDivElement>(null);
   const reframed = changedLayout(framing, layout);
-  // A theme gains a layout only when a scene choice changes.
-  const presentation = theme.layout || reframed ? layout : undefined;
+  // A theme gains a layout only when a scene choice changes, and not for Atmosphere and Light both
+  // turned to None alone: that stops its own light or weather and keeps its whole picture.
+  const { layout: presentation, stilled } = sceneDraft(framing, layout, !!theme.layout);
   const dirty = changedLook(original, look) || reframed;
   const editor = useThemeEditor(theme.name, () => dirty, close);
   const [canKeep, setCanKeep] = useState(true);
@@ -165,8 +167,8 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
     };
   }, [store]);
   useLayoutEffect(
-    () => store.previewLook(look, revision, presentation),
-    [look, presentation, revision, store],
+    () => store.previewLook(look, revision, presentation, stilled),
+    [look, presentation, revision, stilled, store],
   );
   useEffect(() => {
     let active = true;
@@ -240,6 +242,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
       revision,
       theme.wallpaper ? check.step : undefined,
       presentation,
+      stilled,
     );
     if ("refused" in result) return setError(result.refused);
     haptic("confirm");

@@ -225,7 +225,7 @@ describe("#3218: optional theme settings", () => {
     heightFocus: 50,
   } as const;
   const settings = { scene: "harbor", look, layout } as const;
-  // As a record keeps it: a gallery theme's own light and weather is never stored.
+  // Without Ocean's own snow, which a file leaves out: these are the choices both keep.
   const { alive: _alive, ...stored } = OCEAN;
   const theme = { ...stored, id: "custom-0123456789abcdef", ...settings };
 

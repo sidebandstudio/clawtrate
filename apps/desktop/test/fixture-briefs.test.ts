@@ -84,7 +84,12 @@ const briefs = () => fixtureBriefs(NOW).map((item) => item.routineBrief!);
 
 describe("#3365: the fixture's briefs", () => {
   it("#3365: are one with all three sections, one that read nothing and one where nothing needs the person", () => {
-    const [empty, quiet, full] = briefs();
+    const [older, empty, quiet, full] = briefs();
+    // Older than the two newest full briefs: the state cut its rows, so its words are drawn.
+    expect(fixtureBriefs(NOW)[0]!.cut).toEqual(
+      expect.arrayContaining(["routineBrief.needsYou", "routineBrief.overnight"]),
+    );
+    expect(older!.title).toBe("Friday brief");
     // All three sections; rows with one source and with several; a question answered there.
     expect(full!.needsYou.length).toBeGreaterThan(0);
     expect(full!.today.length).toBeGreaterThan(0);
@@ -112,6 +117,8 @@ describe("#3365: the fixture's briefs", () => {
     // Nothing needs the person, and overnight still shows.
     expect(quiet!.needsYou).toEqual([]);
     expect(quiet!.overnight.length).toBeGreaterThan(0);
+    // A source of a kind added after this app counts, and opens nothing.
+    expect(quiet!.overnight.flatMap((row) => row.sources)).toContainEqual({ kind: "unknown" });
     // Every brief is its routine's, and every row rests on a source.
     for (const brief of briefs()) expect(brief.routineId).toBe(BRIEF_ROUTINE);
     for (const brief of briefs())
@@ -123,7 +130,7 @@ describe("#3365: the fixture's briefs", () => {
     const state = withBriefs(base(), NOW);
     expect(state.connection.briefs).toBe(true);
     const chat = state.transcripts[BRIEF_TASK]!;
-    expect(chat.items.filter((item) => item.routineBrief)).toHaveLength(3);
+    expect(chat.items.filter((item) => item.routineBrief)).toHaveLength(4);
     const times = chat.items.map((item) => item.timestamp ?? 0);
     expect(times).toEqual([...times].sort((a, b) => a - b));
     expect(state.transcripts[ASKING_TASK]!.questions.map((each) => each.id)).toEqual([ASKED_CARD]);
@@ -139,7 +146,7 @@ describe("#3365: the fixture's briefs", () => {
     ]);
     // The state keeps all of it as it is, a source this app can't read included.
     expect(enforceState(state).transcripts).toEqual(state.transcripts);
-    const unread = fixtureBriefs(NOW)[2]!;
+    const unread = fixtureBriefs(NOW)[3]!;
     const odd = {
       ...unread,
       routineBrief: {

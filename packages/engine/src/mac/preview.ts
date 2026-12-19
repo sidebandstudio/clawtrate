@@ -5,7 +5,7 @@ import type { ComputerPreview } from "../computer.ts";
 type Probe = "?" | "a" | "r" | "s" | "i";
 
 // Only one question can be outstanding on a pipe. Stop on EOF, a late reply or an idle viewer.
-export function macPipe(binary: string, role: "full" | "mini" | "check") {
+export function macPipe(binary: string, role: "full" | "mini" | "check", userStopped?: () => void) {
   function begin() {
     const child = spawn(binary, [role], {
       stdio: ["pipe", "pipe", "ignore"],
@@ -23,9 +23,21 @@ export function macPipe(binary: string, role: "full" | "mini" | "check") {
       child.kill();
       pending?.("failed");
     };
+    if (userStopped && role !== "check") {
+      child.once("exit", (code) => {
+        // preview.m reserves 2 for the system menu. Ignore an old stream we already closed.
+        if (code !== 2 || active?.stop !== stop) return;
+        stop();
+        userStopped();
+      });
+    }
     child.once("error", stop);
     child.once("close", stop);
-    child.stdin.on("error", stop);
+    child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+      // A write can hit the closed pipe before Node delivers the stream's exit status.
+      // Keep the exit listener active until close or the existing timeout in that case.
+      if (error.code !== "EPIPE" || !userStopped || role === "check") stop();
+    });
     lines.on("line", (line) => {
       if (!pending || active?.stop !== stop) return;
       const done = pending;
@@ -58,8 +70,8 @@ export function macPipe(binary: string, role: "full" | "mini" | "check") {
   };
 }
 
-function previewSize(binary: string, role: "mini" | "full") {
-  const pipe = macPipe(binary, role);
+function previewSize(binary: string, role: "mini" | "full", userStopped?: () => void) {
+  const pipe = macPipe(binary, role, userStopped);
   let pending: Promise<ComputerPreview> | undefined;
   return {
     read(): Promise<ComputerPreview> {
@@ -84,9 +96,9 @@ function previewSize(binary: string, role: "mini" | "full") {
   };
 }
 
-export function screenPreview(binary: string) {
-  const large = previewSize(binary, "full");
-  const small = previewSize(binary, "mini");
+export function screenPreview(binary: string, userStopped?: () => void) {
+  const large = previewSize(binary, "full", userStopped);
+  const small = previewSize(binary, "mini", userStopped);
   return {
     read: (full: boolean) => (full ? large : small).read(),
     close() {

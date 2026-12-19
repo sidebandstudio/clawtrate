@@ -10,6 +10,7 @@ import type {
   HostInfo,
   Run,
   Task,
+  TaskCall,
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
@@ -173,6 +174,9 @@ import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
+import { openFoldsAround } from "./folds.ts";
+import { foldCalls } from "./calls.ts";
+import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 
 /** No task confirmed: a conversation drawn without the shell's confirmations. */
 const NO_CONFIRMATIONS: Confirmations = new Map();
@@ -711,6 +715,13 @@ const TranscriptView = memo(function TranscriptView({
     ],
   );
   const items = transcript.items;
+  const heldCalls = transcript.calls;
+  const hasMore = transcript.hasMore;
+  // The calls opened here, kept while this task's transcript is drawn: a row moved into another
+  // history section by an earlier page is drawn anew and opens as it was.
+  const [openedCalls] = useState<OpenedCalls>(() => new Set());
+  // Good call and Bad call write, as a reaction does: offered to a connection that may operate.
+  const callWrites = liveOptions.interactive && liveOptions.connected;
   // The task's scroller, kept through its states (`TaskTranscript`), found from this view's own
   // mark in it before anything else here reads it.
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -1047,8 +1058,7 @@ const TranscriptView = memo(function TranscriptView({
     const element = scroller.current;
     if (!element || opensAt === null) return;
     const turn = element.querySelector(`[data-item="${CSS.escape(opensAt.item)}"]`);
-    const fold = turn?.closest<HTMLDetailsElement>(".reply-updates");
-    if (fold) fold.open = true;
+    if (turn) openFoldsAround(turn);
     if (turn === null) element.scrollTop = 0;
     else {
       prepareHistoryJump(turn);
@@ -1100,12 +1110,59 @@ const TranscriptView = memo(function TranscriptView({
           rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
     };
     let earlier: TranscriptItem[] = [];
+    // A held call is one row at its start; the messages said in it fold under that row.
+    const calls = foldCalls({ items, calls: heldCalls, hasMore });
+    const callRows = (list: readonly TaskCall[] | undefined) => {
+      for (const call of list ?? [])
+        rows.push(
+          <CallRow
+            key={`call-${call.id}`}
+            call={call}
+            said={calls.said.get(call.id) ?? []}
+            taskKey={task.key}
+            bot={bot.name}
+            canWrite={callWrites}
+            announce={onAnnounce}
+            opened={openedCalls}
+          />,
+        );
+    };
     // Save each message's first row, including a stamp or group that introduces it.
     const starts = new Map<string, number>();
+    // Each call's first row: a message folded under it starts where its call's row does, so a
+    // window of drawn rows, or a section, never begins inside a call and leaves its row out.
+    const callStarts = new Map<string, number>();
     for (const [index, item] of items.entries()) {
       const start = rows.length;
       starts.set(item.id, start);
       if (exchanges.length) addExchanges(index);
+      const callId = calls.folded.get(item.id);
+      if (callId !== undefined) {
+        const first = callStarts.get(callId);
+        if (first === undefined) callStarts.set(callId, start);
+        else starts.set(item.id, first);
+        // What ended the turn before still shows; the message itself is under its call's row,
+        // which its first message introduces with the time, as a message would be.
+        const before = item.role === "user" ? endingsBefore.get(item.id) : undefined;
+        if (before) rows.push(...before);
+        const at = item.timestamp;
+        const opens = calls.before.get(item.id);
+        if (opens && at !== null) {
+          changeLines(at);
+          if (previous === null || at - previous > STAMP_GAP_MS || daysAgo(previous, at) !== 0)
+            rows.push(
+              <div className="stamp" key={`stamp-${item.id}`}>
+                {stampTime(at, now)}
+              </div>,
+            );
+        }
+        if (at !== null) previous = at;
+        callRows(opens);
+        earlier = [];
+        continue;
+      }
+      // A call with nothing said shown sits before what came after it began.
+      callRows(calls.before.get(item.id));
       const resumed = live.resumedBefore.get(item.id);
       if (resumed) rows.push(resumed);
       // A skill note folded into its run's line is drawn there (F-560).
@@ -1190,10 +1247,16 @@ const TranscriptView = memo(function TranscriptView({
     }
     const trailing = endingsBefore.get(null);
     if (trailing) rows.push(...trailing);
+    callRows(calls.after);
     changeLines(Infinity);
     addExchanges(items.length);
     return { rows, starts };
   }, [
+    heldCalls,
+    hasMore,
+    openedCalls,
+    callWrites,
+    onAnnounce,
     items,
     changes,
     live,
@@ -1993,7 +2056,8 @@ export function Conversation({
     () => given && withOpenQuestions(given, connection.engine === true),
     [given, connection.engine],
   );
-  const itemCount = transcript?.items.length ?? 0;
+  // Even before anyone speaks, the call has a row of its own.
+  const itemCount = (transcript?.items.length ?? 0) + (transcript?.calls?.length ?? 0);
   // Reopening a task on this machine can reuse its Markdown.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- A machine change must discard every cached reply.
   const replyCache = useMemo(() => createReplyCache(), [connection.target, connection.gatewayId]);

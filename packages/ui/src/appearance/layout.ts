@@ -1,5 +1,4 @@
-import { LAYOUT, type Layout } from "./theme-settings.ts";
-import type { Alive } from "./themes.ts";
+import { LAYOUT, type Alive, type Layout } from "./theme-settings.ts";
 
 /** Where a scene starts before anyone frames it: both sides, close up, nothing moving. */
 export const DEFAULT_LAYOUT: Layout = {
@@ -85,6 +84,26 @@ export const framingOf = (layout: Layout | undefined): Framing | null =>
 
 export const changedLayout = (before: Layout, after: Layout) =>
   (Object.keys(DEFAULT_LAYOUT) as (keyof Layout)[]).some((key) => before[key] !== after[key]);
+
+/**
+ * What Adjust's Scene tab gives a theme, from where the tab `start`ed and the rows `chosen`: the
+ * layout to preview and save, if any. A theme with a layout (`framed`) keeps one. One with none
+ * gets one for any Scene change, except Atmosphere and Light both turned to None with nothing else
+ * changed: that only stops the theme's own light or weather (`stilled`) over its whole picture.
+ */
+export function sceneDraft(
+  start: Layout,
+  chosen: Layout,
+  framed: boolean,
+): { layout?: Layout; stilled: boolean } {
+  if (framed) return { layout: chosen, stilled: false };
+  if (!changedLayout(start, chosen)) return { stilled: false };
+  const stopped =
+    chosen.effect === "none" &&
+    chosen.aura === "none" &&
+    !changedLayout({ ...start, effect: "none", aura: "none" }, chosen);
+  return stopped ? { stilled: true } : { layout: chosen, stilled: false };
+}
 
 // Motif shapes are drawn by the app. A theme names one; it never carries a path.
 const EMBLEMS: Record<Layout["emblem"], string> = {
