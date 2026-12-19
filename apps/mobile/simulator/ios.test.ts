@@ -8248,10 +8248,10 @@ describe("the iOS app", () => {
       await steps("engine-rules-add", [
         scrollTo({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
         tap({ id: "profile-rule-add-web" }),
-        scrollTo({ id: "profile-rule-web" }, "UP", SETTINGS_SCROLL_MS),
       ]);
       await until("the engine keeps No web", async () => (await kept()).includes("web"));
       await steps("engine-rules-remove", [
+        scrollTo({ id: "profile-rule-web" }, "UP", SETTINGS_SCROLL_MS),
         scrollTo(mail, "UP", SETTINGS_SCROLL_MS),
         { swipe: { from: mail, direction: "LEFT" } },
         tap("Remove"),
@@ -8263,6 +8263,16 @@ describe("the iOS app", () => {
         return !deny.includes("mcp__mail") && deny.includes("web");
       });
       await shoot("engine-rules-changed");
+      if (!canUnfold) return;
+      // Open, the page keeps its rows and their statuses.
+      try {
+        await duoPosture("upright");
+        await waitForDuoLabels({ id: "profile-rule-web" }, { id: "profile-rule-shell" });
+        await shoot("engine-rules-duo-open");
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
     },
   );
 

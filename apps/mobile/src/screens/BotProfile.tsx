@@ -923,7 +923,8 @@ export function BotProfile({
                           null
                         }
                         name={name}
-                        shown={identityStamp}
+                        // The profile's own rows take no edits while a page covers them; this is that page.
+                        shown={visible && scope !== null && connection.canAdmin ? roster : null}
                       />
                     )}
                   </>
