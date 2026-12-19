@@ -869,8 +869,8 @@ textarea {
   position: fixed;
   z-index: 30;
   width: 232px;
-  /* A list longer than a short window scrolls inside it rather than past its foot. */
-  max-height: calc(100vh - 16px);
+  /* A long list scrolls between the two margins, below the Windows title row. */
+  max-height: calc(100vh - var(--titlebar-height, 0px) - 16px);
   overflow-y: auto;
 }
 

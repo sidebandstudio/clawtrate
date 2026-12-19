@@ -1,0 +1,158 @@
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+
+const desktop = SIZES.find((size) => size.name === "1440")!;
+test.use(contextFor(desktop));
+
+// The first connection to a new engine, with one agent still to set up and no other machines.
+async function firstRun(page: Page, query: string) {
+  await openFixture(
+    page,
+    `scene=first-bot&access=admin&accounts=none&host=windows&engine=on&${query}`,
+  );
+  await page.getByTestId("new-bot").waitFor();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("new-bot")).toHaveCount(0);
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: {
+        invoke(command: { type: string }): Promise<unknown>;
+        setState(change: (state: ClawtrateState) => ClawtrateState): void;
+      };
+    };
+    const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+    clawtrateFixture.invoke = (command) =>
+      command.type === "machinesFound" ? Promise.resolve([]) : invoke(command);
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        engine: true,
+        computer: "this computer",
+        scopes: ["read", "operate", "manage", "owner"],
+      },
+      engineAgents: [
+        {
+          agent: "codex",
+          state: "not-signed-in",
+          canInstall: true,
+          canSignIn: true,
+          installCommand: null,
+          installing: false,
+          installUnfinished: false,
+          signingIn: false,
+          lastSignIn: null,
+        },
+      ],
+    }));
+  });
+}
+
+for (const { name, width, height, query, row } of [
+  { name: "a wide window", width: 1440, height: 900, query: "zoom=1", row: 40 },
+  {
+    name: "one pane in full screen",
+    width: 600,
+    height: 450,
+    query: "zoom=2&fullScreen=true",
+    row: 24,
+  },
+]) {
+  test(`#312: on Windows both first-run pages fill the space below the title row in ${name}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await firstRun(page, query);
+    await expect(page.getByTestId("titlebar")).toHaveCSS("height", `${row}px`);
+    for (const id of ["where-bots-live", "first-run"]) {
+      const dialog = page.getByTestId(id);
+      await expect(dialog).toBeVisible();
+      expect(await dialog.boundingBox()).toEqual({ x: 0, y: row, width, height: height - row });
+      expect(await dialog.evaluate((el) => getComputedStyle(el, "::backdrop").top)).toBe(
+        `${row}px`,
+      );
+      const bar = page.getByTestId("titlebar");
+      const menu = bar.getByRole("button", { name: "Menu", exact: true });
+      await expect(bar).toHaveCSS("-webkit-app-region", "drag");
+      await expect(menu).toHaveCSS("-webkit-app-region", "no-drag");
+      const box = (await menu.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(row);
+      await menu.click();
+      await page.keyboard.press("F10");
+      expect(
+        await page.evaluate(() =>
+          (window as unknown as { windowMenus: { keyboard: boolean }[] }).windowMenus
+            .slice(-2)
+            .map((at) => at.keyboard),
+        ),
+      ).toEqual([false, true]);
+      await expect(dialog).toBeVisible();
+      if (id === "where-bots-live")
+        await dialog.getByRole("button", { name: "Use this computer" }).click();
+    }
+    await page.getByTestId("first-run").getByRole("button", { name: "Skip for now" }).click();
+    await expect(page.getByTestId("first-run")).toHaveCount(0);
+    await expect(page.locator(".app > [data-testid=titlebar] .window-menu")).toBeVisible();
+    await expect(page.locator(".window-menu")).toHaveCount(1);
+  });
+}
+
+test("#312: a Windows restart confirmation stays usable when the title row narrows to one pane", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 688, height: 560 });
+  await openFixture(
+    page,
+    `scene=stopped-not-sent&${OTTO_DISK}&updates=ready&host=windows&panel=closed`,
+  );
+  const bar = page.getByTestId("titlebar");
+  await bar.locator(".update-button").click();
+  await bar
+    .getByTestId("update-panel")
+    .getByRole("button", { name: "Restart", exact: true })
+    .click();
+  const confirm = page.getByRole("alertdialog", { name: "Restart to update?" });
+  const cancel = confirm.getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeFocused();
+  await page.setViewportSize({ width: 687, height: 560 });
+  await expect(bar.locator(".update-button")).toBeHidden();
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  expect((await confirm.boundingBox())!.y).toBeGreaterThanOrEqual(
+    (await bar.boundingBox())!.height,
+  );
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(confirm).toHaveCount(0);
+  await expect(bar).toHaveCSS("-webkit-app-region", "drag");
+});
+
+test("#312: minimizing the theme editor leaves the Windows title row draggable until a modal opens", async ({
+  page,
+}) => {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&host=windows&panel=closed&access=admin&engine=on&designer=on`,
+  );
+  const bar = page.getByTestId("titlebar");
+  const editor = page.getByTestId("theme-panel");
+  const pill = page.getByTestId("theme-panel-pill");
+  await page.keyboard.press("ControlOrMeta+Shift+E");
+  await editor.getByRole("button", { name: "Minimize" }).click();
+  await expect(editor).toBeHidden();
+  await expect(bar).toHaveCSS("-webkit-app-region", "drag");
+  await expect(bar.getByRole("button", { name: "Menu", exact: true })).toHaveCSS(
+    "-webkit-app-region",
+    "no-drag",
+  );
+  await expect(pill).toHaveCSS("-webkit-app-region", "no-drag");
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.locator(".search-layer:modal")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-covered", "");
+  // Chromium can serialize a cleared app region as no-drag.
+  await expect(bar).not.toHaveCSS("-webkit-app-region", "drag");
+  await page.keyboard.press("Escape");
+  await expect(bar).toHaveCSS("-webkit-app-region", "drag");
+  await pill.click();
+  await expect(editor).toBeVisible();
+});

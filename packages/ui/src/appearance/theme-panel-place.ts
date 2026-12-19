@@ -7,11 +7,14 @@ import { readPreference, writePreference } from "../preferences.ts";
 
 /** Its place; `height` null while it is as tall as what it holds, until the person resizes it. */
 export type Place = { left: number; top: number; width: number; height: number | null };
-export type Room = { width: number; height: number };
+export type Room = { width: number; height: number; titlebarHeight?: number };
 
 /** The room kept around the panel: from the window's edges, and the title band above it. */
 export const EDGE = 16;
 export const TITLE_BAND = 48;
+// The Windows row follows the caption buttons at each zoom. Leave 8 whole pixels below it.
+const titleBand = (room: Room) =>
+  room.titlebarHeight === undefined ? TITLE_BAND : Math.ceil(room.titlebarHeight) + 8;
 /** The panel's width as it opens, and the least size it may be resized to. */
 export const OPEN_WIDTH = 360;
 export const LEAST_SIZE = { width: 320, height: 260 };
@@ -24,9 +27,10 @@ const KEY = "themePanel.place";
  * taller than the room under its top (`mostHeight`), and scrolls inside past that.
  */
 export function clampPlace(place: Place, room: Room): Place {
+  const band = titleBand(room);
   const most = {
     width: Math.max(LEAST_SIZE.width, room.width - 2 * EDGE),
-    height: Math.max(LEAST_SIZE.height, room.height - TITLE_BAND - EDGE),
+    height: mostHeight(band, room),
   };
   const width = Math.round(Math.min(most.width, Math.max(LEAST_SIZE.width, place.width)));
   const height =
@@ -35,19 +39,19 @@ export function clampPlace(place: Place, room: Room): Place {
       : Math.round(Math.min(most.height, Math.max(LEAST_SIZE.height, place.height)));
   const left = Math.round(Math.min(Math.max(EDGE, place.left), room.width - EDGE - width));
   const top = Math.round(
-    Math.min(Math.max(TITLE_BAND, place.top), room.height - EDGE - (height ?? LEAST_SIZE.height)),
+    Math.min(Math.max(band, place.top), room.height - EDGE - (height ?? LEAST_SIZE.height)),
   );
-  return { left: Math.max(EDGE, left), top: Math.max(TITLE_BAND, top), width, height };
+  return { left: Math.max(EDGE, left), top: Math.max(band, top), width, height };
 }
 
-/** The most a panel at `top` may be tall: the room under it, less the window's margin. */
+/** At high zoom the room below the Windows row can be shorter than the usual minimum. */
 export const mostHeight = (top: number, room: Room) =>
-  Math.max(LEAST_SIZE.height, room.height - top - EDGE);
+  Math.max(room.titlebarHeight === undefined ? LEAST_SIZE.height : 0, room.height - top - EDGE);
 
 /** Where the panel opens in `room`: its top right, below the title band, as tall as it needs. */
 export function openPlace(room: Room): Place {
   return clampPlace(
-    { left: room.width - EDGE - OPEN_WIDTH, top: TITLE_BAND, width: OPEN_WIDTH, height: null },
+    { left: room.width - EDGE - OPEN_WIDTH, top: titleBand(room), width: OPEN_WIDTH, height: null },
     room,
   );
 }

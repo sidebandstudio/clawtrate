@@ -467,7 +467,7 @@ test.describe("Windows caption colours", () => {
         row: "rgb(246, 246, 245)",
       });
     // A theme of the same appearance changes only the colours painted on the root.
-    await settings.getByRole("button", { name: "Solstice", exact: true }).click();
+    await settings.getByRole("button", { name: "Use Solstice", exact: true }).click();
     await expect
       .poll(async () => {
         const { named, row } = await captionColour(page);

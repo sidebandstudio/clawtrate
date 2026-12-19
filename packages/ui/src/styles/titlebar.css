@@ -114,6 +114,25 @@
   }
 }
 
+/* First-run pages fill the window below the row, without a card's height cap or a sheet's gap. */
+[data-host="desktop"][data-platform="win32"] .b-dialog[data-kind="page"]:modal {
+  max-height: calc(100dvh - var(--titlebar-height));
+}
+
+/* The setup page alone leaves its own row available, even while its content scrolls. */
+[data-host="desktop"][data-platform="win32"] .b-dialog[data-kind="page"]:modal > .titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  -webkit-app-region: drag !important;
+}
+
+[data-host="desktop"][data-platform="win32"]
+  .b-dialog[data-kind="page"]:modal
+  > .titlebar
+  .window-menu {
+  -webkit-app-region: no-drag !important;
+}
+
 /* The brand: the mark, the name and, on a Beta build only, the Beta pill. Not a control. */
 .brand {
   display: flex;
@@ -407,7 +426,8 @@
     display: flex;
   }
 
-  [data-host="desktop"][data-platform="win32"] .titlebar > :not(.window-menu) {
+  /* A restart confirmation opened from the wider row is still in the top layer. */
+  [data-host="desktop"][data-platform="win32"] .titlebar > :not(.window-menu, :modal) {
     display: none;
   }
 

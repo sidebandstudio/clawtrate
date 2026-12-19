@@ -121,6 +121,29 @@ describe("#3384: where the panel sits", () => {
   });
 });
 
+describe("#312: the theme editor below the Windows title row", () => {
+  it("#312: opening, dragging and restoring a tall editor clear the fractional row at 75% zoom", () => {
+    const room = { width: 1920, height: 1200, titlebarHeight: 40 / 0.75 };
+    const top = 62;
+    expect(openPlace(room).top).toBe(top);
+    const moved = clampPlace({ ...openPlace(room), top: -100 }, room);
+    expect(moved.top).toBe(top);
+    const restored = clampPlace({ ...moved, top: 48, height: 1200 }, room);
+    expect(restored.top).toBe(top);
+    expect(restored.height).toBe(room.height - top - EDGE);
+    expect(mostHeight(top, room)).toBe(restored.height);
+  });
+
+  it("#312: at 200% zoom even a short window keeps the footer and resize corner on screen", () => {
+    const room = { width: 720, height: 280, titlebarHeight: 24 };
+    const opened = openPlace(room);
+    expect(opened.top).toBe(32);
+    expect(mostHeight(opened.top, room)).toBe(232);
+    const resized = clampPlace({ ...opened, top: 90, height: 400 }, room);
+    expect(resized).toMatchObject({ top: 32, height: 232 });
+  });
+});
+
 describe("#3497: a listener that fires inside a call to the panel", () => {
   const draft = () => ({
     name: "Harbour",

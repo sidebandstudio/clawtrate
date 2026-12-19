@@ -134,7 +134,7 @@ export function App({
   // With Machines: the machine whose page it opens on.
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
-  useOpenOverWindow();
+  const setupPage = useOpenOverWindow(!!windowMenu);
   // Cmd/Ctrl+Z runs the Undo on offer (#3355).
   useUndoShortcut();
   // The chosen theme painted over the page, following the system where that is chosen.
@@ -307,6 +307,7 @@ export function App({
                   onOpenUpdates={openUpdates}
                   inert={helpOpen}
                   windowMenu={windowMenu}
+                  setupPage={setupPage}
                   bare={drawn !== "shell"}
                 />
               )}

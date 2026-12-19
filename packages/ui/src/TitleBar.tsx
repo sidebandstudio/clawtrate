@@ -3,9 +3,11 @@
 // one-pane layout the rail's top band shows the same brand and button instead.
 
 import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
+import { createPortal } from "react-dom";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
 import { ClockIcon, DownloadIcon, MoreIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
+import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { keepWorkingLine, restartCapability } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
@@ -281,6 +283,10 @@ function WindowMenuButton({ menu }: { menu: WindowMenu }) {
       aria-label="Menu"
       aria-haspopup="menu"
       title="Menu (Alt)"
+      onPointerDown={(event) => {
+        // Keep the editor and its selection for the native Edit menu. A click still opens Menu.
+        if (event.button === 0 && keyKept(document.activeElement, false)) event.preventDefault();
+      }}
       onKeyDown={(event) => {
         // Windows owns Alt+Space. Chromium can still click the focused button on Space up,
         // by which time Alt may already be up. Leave the keys alone and skip that click.
@@ -328,6 +334,7 @@ export const TitleBar = memo(function TitleBar({
   onOpenUpdates,
   inert = false,
   windowMenu,
+  setupPage,
   bare = false,
 }: {
   reading: Reading;
@@ -337,9 +344,25 @@ export const TitleBar = memo(function TitleBar({
   inert?: boolean;
   /** The host's window menu, where it shows no menu bar of its own (Windows). */
   windowMenu?: WindowMenu | undefined;
+  setupPage: HTMLDialogElement | null;
   /** Without the brand and the update button: over a screen that isn't the app's frame. */
   bare?: boolean;
 }) {
+  // A modal page makes everything outside it inert, including the visible Menu button.
+  // Keep the row's space above the shell and draw the active row inside setup's top layer.
+  if (windowMenu && setupPage)
+    return (
+      <>
+        <div className="titlebar" aria-hidden="true" />
+        {createPortal(
+          <header className="titlebar" data-testid="titlebar">
+            <WindowMenuButton menu={windowMenu} />
+            <Brand reading={reading} />
+          </header>,
+          setupPage,
+        )}
+      </>
+    );
   return (
     <header className="titlebar" data-testid="titlebar" inert={inert}>
       {windowMenu && <WindowMenuButton menu={windowMenu} />}

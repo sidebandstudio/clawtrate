@@ -160,9 +160,8 @@
   );
 }
 
-/* What it leaves while minimized: its theme's pearl and its name, resting in the title band at its
-   right end, on the panel's own edge, where nothing is pressed. It takes no part in dragging the
-   window by that band. */
+/* Minimized, the theme's pearl and name rest at the right of the title band. Pressing the pill
+   never drags the window. */
 .tp-pill {
   position: fixed;
   top: 6px;
@@ -198,6 +197,29 @@
   flex: none;
   width: 22px;
   height: 22px;
+}
+
+/* The narrow Windows row hides its other children. Keep the pill displayed even before the
+   resize reaches React, or the browser drops focus as the pill moves above the composer. */
+:root[data-host="desktop"][data-platform="win32"] .titlebar > .tp-pill {
+  display: flex;
+}
+
+/* In the Windows row the caption buttons can be at either end or absent. The row already keeps
+   their space. Let a long name give way to the update button and keep the focus ring inside. */
+.titlebar > .tp-pill:not([data-sheet]) {
+  position: static;
+  order: 1;
+  min-width: 0;
+  margin-left: auto;
+  margin-right: 4px;
+  height: min(28px, var(--titlebar-height) - 8px);
+  line-height: 1;
+}
+
+.titlebar > .tp-pill:not([data-sheet]) .ap-pearl {
+  width: min(22px, var(--titlebar-height) - 14px);
+  height: min(22px, var(--titlebar-height) - 14px);
 }
 
 .tp-pill:focus-visible {
