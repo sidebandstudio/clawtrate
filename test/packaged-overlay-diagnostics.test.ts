@@ -48,6 +48,7 @@ import {
   type OverlayStep,
 } from "../e2e-packaged/overlay-diagnostics.ts";
 import type * as Diagnostics from "../e2e-packaged/overlay-diagnostics.ts";
+import { FIRST_SCREEN_MS, machineNow } from "../e2e-packaged/window-ready.ts";
 import {
   askToClose,
   forceEnd,
@@ -2373,6 +2374,26 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
       expect(app && exitOf(app), "ended by its handle").not.toBe("not reported");
     },
   );
+
+  it("#311: sets when the app's first screen is due as its debugging port answers, on a clock its test workers share", async () => {
+    let answer = (_port: number) => {};
+    await windowsRun(
+      { port: (() => new Promise((resolve) => (answer = resolve))) as typeof debuggingPort },
+      async ({ setup }) => {
+        const settingUp = setup();
+        // Held a while: a deadline set at the launch instead would be the earlier one.
+        await new Promise((resolve) => realSetTimeout(resolve, 50));
+        const answered = machineNow();
+        answer(1);
+        const teardown = await settingUp;
+        const done = machineNow();
+        const due = Number(process.env.CLAWTRATE_PACKAGED_FIRST_SCREEN_BY);
+        expect(due).toBeGreaterThanOrEqual(answered + FIRST_SCREEN_MS);
+        expect(due).toBeLessThanOrEqual(done + FIRST_SCREEN_MS);
+        await expect(teardown()).resolves.toBeUndefined();
+      },
+    );
+  });
 
   it("closes the run before anything else once the test's steps run out of time: a port answering after that changes nothing, and the run says what it was waiting on", async () => {
     const outer = packagedEnv();

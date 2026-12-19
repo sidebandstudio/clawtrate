@@ -27,7 +27,7 @@ import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { debuggingPort } from "./desktop-driver.ts";
-import { quitWithin } from "./quit.ts";
+import { quitWithin, withCleanup } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -43,7 +43,8 @@ import {
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
-import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
+import { exitOf, overlayEvidence, reportedExit, type OverlayStep } from "./overlay-diagnostics.ts";
+import { FIRST_SCREEN_MS, firstScreen, machineNow } from "./window-ready.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const APP = process.env.CLAWTRATE_PACKAGED_APP!;
@@ -53,6 +54,8 @@ const SANDBOX = process.env.CLAWTRATE_PACKAGED_SANDBOX!;
 const RECORD = process.env.CLAWTRATE_PACKAGED_RECORD ?? "";
 /** Where the runner writes the first app's exit status once it has reaped it. */
 const APP_EXIT = process.env.CLAWTRATE_PACKAGED_EXIT ?? "";
+/** When the first app's first screen is due, as the runner set it on finding its debugging port. */
+const FIRST_SCREEN_BY = Number(process.env.CLAWTRATE_PACKAGED_FIRST_SCREEN_BY);
 const WINDOWS = process.platform === "win32";
 
 type Hello = { state: ClawtrateState };
@@ -112,17 +115,20 @@ function kernelSaysSandboxed(pid: number): number {
 
 let browser: Browser;
 let page: Page;
+/** The first app's first screen: its window, then its title and bot list. */
+let firstApp: ReturnType<typeof firstScreen>;
 
 // No retries: the relaunch test quits the app global setup started, which a
 // retry's beforeAll would connect to again. A failed run is rerun whole.
 test.describe.configure({ mode: "serial", retries: 0 });
 
 test.beforeAll(async () => {
-  browser = await chromium.connectOverCDP(process.env.CLAWTRATE_PACKAGED_CDP!);
-  await expect
-    .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
-    .toBeGreaterThan(0);
-  page = browser.contexts().flatMap((context) => context.pages())[0]!;
+  firstApp = firstScreen(FIRST_SCREEN_BY, () => reportedExit(APP_EXIT));
+  // Kept as soon as it opens, so that afterAll closes one that opened too late as well.
+  await firstApp.step("debugging connection", async (timeout) => {
+    browser = await chromium.connectOverCDP(process.env.CLAWTRATE_PACKAGED_CDP!, { timeout });
+  });
+  page = await firstApp.window(browser);
 });
 
 test.afterAll(async () => {
@@ -143,10 +149,12 @@ test("opens its window from the packaged app, connected to its own engine", asyn
       )
     : `file://${realpathSync(APP)}/Contents/Resources/app.asar/out/renderer/index.html`;
   expect(decodeURI(page.url())).toBe(bundled);
-  await expect(page).toHaveTitle("Clawtrate");
+  await firstApp.step("title", (timeout) => expect(page).toHaveTitle("Clawtrate", { timeout }));
   // The engine listens on this computer only, and the window is on it from the start: no connect
   // screen. Its process is the app's own, apart from the window's.
-  await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
+  await firstApp.step("bot list", (timeout) =>
+    expect(page.getByTestId("bot-list")).toBeVisible({ timeout }),
+  );
   const { connection } = (await hello()).state;
   expect(connection.status).toBe("connected");
   expect(connection.gatewayUrl).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/);
@@ -774,18 +782,22 @@ test("F-393: checking spelling asks for no dictionary", async () => {
       return [];
     }
   };
-  let view: Browser | undefined;
-  let left: number[];
-  try {
+  async function checkSpelling() {
+    let view: Browser | undefined;
     await once(pictures.listen(0, "127.0.0.1"), "listening");
     const picturesAt = `https://127.0.0.1:${(pictures.address() as AddressInfo).port}/`;
-    view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
-    await expect
-      .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
-      .toBeGreaterThan(0);
-    const shown = view.contexts().flatMap((context) => context.pages())[0]!;
+    const port = await debuggingPort(data, copy);
+    // Its first screen within 30 seconds of its debugging port, the window's own start included.
+    const copyApp = firstScreen(machineNow() + FIRST_SCREEN_MS, () => exitOf(copy));
+    await copyApp.step("debugging connection", async (timeout) => {
+      view = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout });
+    });
+    const shown = await copyApp.window(view!);
+    await copyApp.step("title", (timeout) => expect(shown).toHaveTitle("Clawtrate", { timeout }));
     // The copy is on an engine of its own, in its own data folder.
-    await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
+    await copyApp.step("bot list", (timeout) =>
+      expect(shown.getByTestId("bot-list")).toBeVisible({ timeout }),
+    );
     // Chromium writes events only once 15 are waiting, and an idle app logs
     // none, so a request can sit unwritten until the app quits. Each picture
     // the page asks for adds events, and events are written in the order they
@@ -818,9 +830,9 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     );
     expect(quit, "the copy quits within 15 seconds").toBe(true);
     expect(copy.exitCode, "the copy's exit code").toBe(0);
-  } finally {
+  }
+  await withCleanup(checkSpelling, async () => {
     pictures.close();
-    // Whatever is left is ended by PID: nothing outlives the test.
     if (copy.exitCode === null && copy.signalCode === null) {
       // Only the copy: on Windows this ends its process alone, not its tree.
       copy.kill("SIGKILL");
@@ -830,9 +842,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     // Its helpers end by themselves once it has. Any left fail the test, listed
     // but not ended: only the copy was started here.
     for (let i = 0; i < 50 && processesUsing(data).length > 0; i += 1) await sleep(200);
-    left = processesUsing(data);
-  }
-  expect(left, "the copy's processes end within 10 seconds of it").toEqual([]);
+    expect(processesUsing(data), "the copy's processes end within 10 seconds of it").toEqual([]);
+  });
   expect(
     dictionaryRequests(readFileSync(netLog, "utf8")),
     "the dictionaries the network log shows requests for",
