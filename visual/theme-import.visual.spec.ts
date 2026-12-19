@@ -594,5 +594,23 @@ for (const rate of [6, 30]) {
       await expect(notice.getByRole("button", { name: "Undo" })).toHaveCount(0);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     });
+
+    test("#3507: two files pair, a collision waits, and the pair previews dark first", async ({
+      page,
+    }) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await start(page, "dark");
+      const dialog = await importDialog(page);
+      await choose(dialog, [FILES.light, FILES.dark]);
+      const files = dialog.getByRole("list", { name: "Files to import" });
+      const light = files.getByRole("radiogroup", { name: `${FILES.light.name} is` });
+      await light.getByRole("radio", { name: "Dark" }).click();
+      await expect(dialog.getByRole("button", { name: "Preview" })).toBeDisabled();
+      await light.getByRole("radio", { name: "Light" }).click();
+      await dialog.getByRole("button", { name: "Preview" }).click();
+      await importing(page, "Harbour · Dark");
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    });
   });
 }
