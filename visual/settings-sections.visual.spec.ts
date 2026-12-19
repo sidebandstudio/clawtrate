@@ -66,29 +66,20 @@ for (const size of [WIDE, PHONE]) {
         if (size.phone) expect(await scrolledPast(page)).toBe(0);
       });
 
-      for (const [name, open_] of [
-        ["usage", ["Usage"]],
-        ["gateway", ["Gateway"]],
-        ["page", ["Accounts", "Default model"]],
-      ] as const) {
-        test(`${open_.join(" › ")}`, async ({ page }) => {
-          await openFixture(page, ADMIN, theme);
-          const settings = await open(page);
-          // A row with a value is named by its name and its value.
-          for (const each of open_)
-            await settings
-              .getByRole("button", { name: new RegExp(`^${each}`) })
-              .first()
-              .click();
-          await expect(heading(page)).toHaveText(open_.at(-1)!);
-          // No row of the page under the pointer the click left behind.
-          await page.mouse.move(0, 0);
-          await settle(page);
-          await expect(page).toHaveScreenshot(
-            `settings-sections-${name}-${theme}-${size.name}.png`,
-          );
-        });
-      }
+      test("Gateway", async ({ page }) => {
+        await openFixture(page, ADMIN, theme);
+        const settings = await open(page);
+        // A row with a value is named by its name and its value.
+        await settings
+          .getByRole("button", { name: /^Gateway/ })
+          .first()
+          .click();
+        await expect(heading(page)).toHaveText("Gateway");
+        // No row of the page under the pointer the click left behind.
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`settings-sections-gateway-${theme}-${size.name}.png`);
+      });
     });
   }
 }

@@ -11,7 +11,6 @@ import {
   fitsTranscript,
   joinEarlier,
   MAX_EARLIER_PAGES,
-  runCutAtStart,
   runStartIndex,
   spliceHeld,
   trimToFit,
@@ -112,17 +111,6 @@ function historyGateway(answer: (params: Row) => unknown) {
 }
 
 describe("the rows a page begins in (#1670)", () => {
-  it("a page whose first row is a run's, not a person's message, begins inside that run", () => {
-    const rows = task();
-    expect(runCutAtStart(rows.slice(20))).toBe("run-a");
-    expect(runCutAtStart(rows)).toBeNull();
-    expect(runCutAtStart([{ role: "assistant", content: [] }])).toBeNull();
-    expect(
-      runCutAtStart([{ role: "assistant", content: [], openclawAbort: { runId: "run-c" } }]),
-    ).toBe("run-c");
-    expect(runCutAtStart([])).toBeNull();
-  });
-
   it("asks for the rows before a page by its cursor, else by its offset, else not at all", () => {
     expect(earlierSelector({ olderCursor: "older-1", hasMore: true, nextOffset: 9 })).toEqual({
       cursor: "older-1",
@@ -276,7 +264,6 @@ describe("the rows a page begins in (#1670)", () => {
       provenance: { kind: "inter_session" },
       __openclaw: { id: "x1", idempotencyKey: "run-x:user", runId: "run-x" },
     };
-    expect(runCutAtStart([opener, ...run("run-x", 1, "Two are.")])).toBeNull();
     // Its start, when the rows above it are another run's, or a steer: the opener itself.
     const steer = {
       role: "user",

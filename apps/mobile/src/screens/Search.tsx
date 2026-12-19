@@ -9,6 +9,7 @@
 // there are and of which kinds.
 
 import { MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import {
   useEffect,
   useLayoutEffect,
@@ -25,7 +26,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import {
   openingOutcome,
@@ -76,6 +77,7 @@ export function Search({
   onCancel: () => void;
   onOpen: (target: SearchTarget) => void;
 }) {
+  const indicators = useSidePaneIndicators(besideChat, true);
   const { send, redact, redactExcerpt, handOver, client, drafts } = useRuntime();
   const { c, scheme } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
@@ -432,7 +434,10 @@ export function Search({
                 accessibilityRole="tab"
                 accessibilityLabel={scope.label}
                 accessibilityState={{ selected: chosen }}
-                onPress={() => search.choose(scope.id)}
+                onPress={() => {
+                  if (!chosen) void Haptics.selectionAsync().catch(() => {});
+                  search.choose(scope.id);
+                }}
                 style={({ pressed }) => ({
                   minHeight: S["tap-min"],
                   paddingHorizontal: S["space-4"],
@@ -456,6 +461,7 @@ export function Search({
       <KeyboardPadding style={{ flex: 1 }}>
         <ScrollView
           testID="search-results"
+          {...indicators}
           accessibilityLabel={scopeLabel}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"

@@ -3,9 +3,7 @@
 // one plain refusal. It starts no task and writes no conversation. The agent is started as a task's
 // name is asked of it (`AgentAdapter.askOnce`, beside `nameTask`), with no tools and no access.
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { crc32 } from "node:zlib";
 import {
   ASK_DEADLINE_MS,
   cleanText,
@@ -33,6 +31,7 @@ import {
   type AskEndKind,
 } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { questionFolder, removeQuestionFolder } from "./question-folders.ts";
 
 export { ASK_DEADLINE_MS };
 
@@ -50,7 +49,55 @@ export const ASK_ANSWER_MAX_CHARS = 32_000;
 /** The longest model id a question may name. */
 const MODEL_MAX_CHARS = 200;
 
-const ASK_FIELDS = new Set(["subscription", "model", "prompt", "schema", "effort", "wait"]);
+const ASK_FIELDS = new Set([
+  "subscription",
+  "model",
+  "prompt",
+  "schema",
+  "effort",
+  "wait",
+  "images",
+  "illustration",
+]);
+/** Check the PNG structure and limits. Studio redraws its pictures. The engine forwards the bytes. */
+const PREVIEW_CHARS = 960 * 1024 - 512;
+function previews(value: unknown): value is string[] {
+  if (!Array.isArray(value) || !value.length || value.length > 4) return false;
+  const limit = Math.floor(PREVIEW_CHARS / value.length);
+  return value.every((data) => {
+    if (
+      typeof data !== "string" ||
+      data.length > limit ||
+      data.length % 4 ||
+      !/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(data)
+    )
+      return false;
+    const bytes = Buffer.from(data, "base64");
+    if (
+      bytes.length < 57 ||
+      bytes.readUInt32BE(8) !== 13 ||
+      bytes.toString("latin1", 12, 16) !== "IHDR"
+    )
+      return false;
+    const width = bytes.readUInt32BE(16),
+      height = bytes.readUInt32BE(20);
+    if (!width || !height || width > 960 || height > 960) return false;
+    let pixels = false;
+    for (let at = 8; at + 12 <= bytes.length;) {
+      const size = bytes.readUInt32BE(at);
+      const end = at + 8 + size;
+      if (end + 4 > bytes.length || crc32(bytes.subarray(at + 4, end)) !== bytes.readUInt32BE(end))
+        return false;
+      const kind = bytes.toString("latin1", at + 4, at + 8);
+      if (kind === "IEND") return pixels && !size && end + 4 === bytes.length;
+      if (kind === "IDAT" && size) pixels = true;
+      if (kind === "acTL" || (kind === "IHDR" && at !== 8)) return false;
+      at = end + 4;
+    }
+    return false;
+  });
+}
+
 const ASK_UNSUPPORTED = "Update the engine to use this.";
 const ASK_EFFORT_NOT_OFFERED = "That model doesn't offer this quality level. Choose another level.";
 
@@ -90,6 +137,9 @@ export const askLines = {
 };
 
 export interface AskerOptions {
+  /** The locked engine home, separate from every subscription home. */
+  home: string;
+  log?: (line: string) => void;
   record: EngineRecord;
   agents: ReadonlyMap<string, AgentAdapter>;
   /** The environment an agent's program runs with. */
@@ -317,7 +367,18 @@ export function createAsker(options: AskerOptions): Asker {
         kind: "engine-busy",
       };
     }
-    const { wait } = payload;
+    const { wait, images, illustration } = payload;
+    if (
+      illustration !== undefined &&
+      (illustration !== true ||
+        payload.schema !== undefined ||
+        wait !== "long" ||
+        typeof payload.prompt !== "string" ||
+        payload.prompt.length > 4800)
+    )
+      return { refused: "Choose a shorter artwork brief.", kind: "bad-request" };
+    if (images !== undefined && !previews(images))
+      return { refused: "Choose up to four readable image previews.", kind: "bad-request" };
     if (
       Object.keys(payload).some((key) => !ASK_FIELDS.has(key)) ||
       (wait !== undefined && wait !== "short" && wait !== "long")
@@ -359,6 +420,20 @@ export function createAsker(options: AskerOptions): Asker {
       return { refused: homeChangedLine(subscription.name), kind: "home-changed" };
     }
     const adapter = answererOf(subscription)!;
+    if (
+      illustration &&
+      (subscription.agent !== "codex" ||
+        !adapter.illustrate ||
+        !adapter.acceptsAskImages ||
+        !adapter.reportsFirstOutput)
+    )
+      return { refused: "This subscription doesn't offer illustrations.", kind: "unsupported" };
+    if (images && !adapter.acceptsAskImages)
+      return {
+        refused:
+          "This subscription can’t receive image references. Choose another model or remove the images.",
+        kind: "unsupported",
+      };
     const stop = new AbortController();
     const end = (): void => stop.abort();
     gone.addEventListener("abort", end, { once: true });
@@ -407,13 +482,19 @@ export function createAsker(options: AskerOptions): Asker {
         : {};
     let folder: string | undefined;
     try {
-      // An empty folder of its own: nothing there to read, and no project's instructions.
-      folder = await mkdtemp(join(tmpdir(), "clawtrate-ask-"));
+      // A fresh folder for this question alone, including any temporary image files.
+      try {
+        folder = await questionFolder(options.home, images !== undefined);
+      } catch {
+        if (stop.signal.aborted) return stopped();
+        return { refused: askLines.noAnswer(who), kind: "failed" };
+      }
       if (stop.signal.aborted) return stopped();
       let ended: AskOnceAnswer | "stopped";
       try {
-        const asked = adapter.askOnce!({
+        const input = {
           prompt,
+          ...(images ? { images } : {}),
           ...(schema === undefined ? {} : { schema: schema as Record<string, unknown> }),
           model,
           ...(effort === undefined ? {} : { effort }),
@@ -423,8 +504,45 @@ export function createAsker(options: AskerOptions): Asker {
           deadlineMs: limits.totalMs + BACKSTOP_MARGIN_MS,
           ...progress,
           signal: stop.signal,
-        });
-        ended = await unlessStopped(asked, stop.signal);
+        };
+        if (illustration) {
+          const result = await unlessStopped(
+            adapter.illustrate!({
+              ...input,
+              onIllustrationIssue(line) {
+                try {
+                  options.log?.("Studio illustration: " + line);
+                } catch {
+                  // A broken local log must not change the refusal or strand a question.
+                }
+              },
+            }),
+            stop.signal,
+          );
+          if (result === "stopped" || stop.signal.aborted) return stopped();
+          if ("kind" in result) {
+            const messages = {
+              "image-setup":
+                "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.",
+              "image-access":
+                "GPT Image isn’t available on this plan. Set Use GPT Image Gen to No to continue.",
+              "image-limit":
+                "Your ChatGPT image allowance is used up. Try later or set Use GPT Image Gen to No.",
+              "image-empty":
+                "ChatGPT didn’t return an illustration. Your draft is here. Try again or set Use GPT Image Gen to No.",
+              "signed-out": askLines.signedOut(who),
+            };
+            return { refused: messages[result.kind], kind: result.kind };
+          }
+          const answer = { route: "chatgpt", model: "gpt-image", photo: result.photo };
+          if (
+            JSON.stringify(answer).length > 3 * 1024 * 1024 ||
+            !/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(result.photo)
+          )
+            return { refused: "The illustration could not be read.", kind: "image-empty" };
+          return { value: { answer } };
+        }
+        ended = await unlessStopped(adapter.askOnce!(input), stop.signal);
       } catch {
         if (stop.signal.aborted) return stopped();
         return { refused: askLines.noAnswer(who), kind: "failed" };
@@ -438,7 +556,7 @@ export function createAsker(options: AskerOptions): Asker {
       gone.removeEventListener("abort", end);
       if (asking.get(gone) === stop) asking.delete(gone);
       // Only the folder made above, which the program had for this one call.
-      if (folder !== undefined) await rm(folder, { recursive: true, force: true }).catch(() => {});
+      if (folder !== undefined) await removeQuestionFolder(folder, options.log);
     }
   };
 
@@ -460,13 +578,19 @@ export function createAsker(options: AskerOptions): Asker {
           if (!adapter) continue;
           subscriptions.push(subscription.id);
           const limits = waitFor(adapter, "long", options);
-          asks[subscription.agent] =
+          asks[subscription.agent] = {
+            effort: true,
+            ...(adapter.acceptsAskImages ? { images: true } : {}),
+            ...(subscription.agent === "codex" &&
+            adapter.illustrate &&
+            adapter.acceptsAskImages &&
             limits.wait === "long"
-              ? {
-                  effort: true,
-                  long: { firstReplyMs: limits.firstReplyMs, totalMs: limits.totalMs },
-                }
-              : { effort: true };
+              ? { illustration: true }
+              : {}),
+            ...(limits.wait === "long"
+              ? { long: { firstReplyMs: limits.firstReplyMs, totalMs: limits.totalMs } }
+              : {}),
+          };
         }
         return { value: { subscriptions, asks } satisfies AgentAskSubscriptions };
       },

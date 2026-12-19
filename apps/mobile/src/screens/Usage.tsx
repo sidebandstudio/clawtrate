@@ -3,11 +3,19 @@ import {
   gatewayStamp,
   sameStamp,
   type ClawtrateState,
+  type EngineAgent,
   type ProviderLimit,
   type ProviderLimits,
   type UsagePeriod,
   type UsageReport,
 } from "@clawtrate/core";
+import { Gauge, Host, ProgressView } from "@expo/ui/swift-ui";
+import {
+  accessibilityHidden,
+  gaugeStyle,
+  progressViewStyle,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
 import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import {
@@ -37,7 +45,10 @@ import {
   limitsErrorOn,
   limitsNone,
   limitWords,
+  NO_LIMITS,
+  noLimitsLine,
   PERIODS,
+  quietAgents,
   silentLimit,
   sourceBars,
   sourcesNote,
@@ -84,23 +95,26 @@ function Note({ children, testID }: { children: string; testID?: string }) {
   );
 }
 
-function Bar({ width, limit, warning }: { width: number; limit?: boolean; warning?: boolean }) {
-  const { c } = useTheme();
+/** A limit is a capacity, as iOS draws one; a bot's share of the usage is progress along it. */
+export function Bar({
+  width,
+  limit,
+  warning,
+}: {
+  width: number;
+  limit?: boolean;
+  warning?: boolean;
+}) {
+  const { c, scheme } = useTheme();
+  const modifiers = [tint(warning ? c.warn : c["accent-line"]), accessibilityHidden(true)];
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{ backgroundColor: c["bg-inset"], borderRadius: 6, height: limit ? 10 : 6 }}
-    >
-      <View
-        style={{
-          width: `${width}%`,
-          height: "100%",
-          borderRadius: 6,
-          backgroundColor: warning ? c.warn : c["accent-line"],
-        }}
-      />
-    </View>
+    <Host matchContents={{ vertical: true }} colorScheme={scheme}>
+      {limit ? (
+        <Gauge value={width / 100} modifiers={[gaugeStyle("linearCapacity"), ...modifiers]} />
+      ) : (
+        <ProgressView value={width / 100} modifiers={[progressViewStyle("linear"), ...modifiers]} />
+      )}
+    </Host>
   );
 }
 
@@ -110,9 +124,24 @@ function entryKeys(providers: readonly ProviderLimit[]): string[] {
   return named.map((key, at) => (named.indexOf(key) === named.lastIndexOf(key) ? key : `${at}`));
 }
 
-function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: string) => string }) {
-  const keys = entryKeys(limits.providers);
-  const windows = limits.providers.flatMap((provider, at) =>
+function LimitList({
+  limits,
+  agents,
+  clean,
+}: {
+  limits: ProviderLimits;
+  /** On the engine, the agents it found on its computer. */
+  agents: readonly EngineAgent[] | undefined;
+  clean: (text: string) => string;
+}) {
+  // On the engine, the agents that never report their limits: one line names those installed on
+  // its computer; one not there is not mentioned.
+  const never = agents ? quietAgents(limits.providers, agents) : [];
+  const providers = agents
+    ? limits.providers.filter((each) => !NO_LIMITS.includes(each.provider))
+    : limits.providers;
+  const keys = entryKeys(providers);
+  const windows = providers.flatMap((provider, at) =>
     provider.windows.map((window, index) => ({
       id: `${keys[at]}:${index}`,
       ...limitWords(
@@ -123,12 +152,12 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
     })),
   );
   // Those that report none, and say no reason, in one line.
-  const silent = limits.providers
+  const silent = providers
     .filter((provider) => provider.windows.length === 0 && provider.error === null)
     .map((provider) => clean(provider.displayName));
   return (
     <>
-      {windows.length === 0 && silent.length === 0 && (
+      {windows.length === 0 && silent.length === 0 && never.length === 0 && (
         <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
       )}
       {windows.map((window) => (
@@ -164,7 +193,8 @@ function LimitList({ limits, clean }: { limits: ProviderLimits; clean: (text: st
           {noLimitsFor(silent, windows.length === 0 ? limits.updatedAt : null)}
         </Note>
       )}
-      {limits.providers.map(
+      {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
+      {providers.map(
         (provider, at) =>
           provider.windows.length === 0 &&
           provider.error !== null && (
@@ -325,7 +355,7 @@ export function Usage({
   onBot,
   preview,
 }: {
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots">;
+  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "engineAgents">;
   now: number;
   botId: string | null;
   botName?: string | undefined;
@@ -469,6 +499,7 @@ export function Usage({
           {fresh?.limits?.status === "ready" ? (
             <LimitList
               limits={fresh.limits.value}
+              agents={connection.engine ? (state.engineAgents ?? []) : undefined}
               clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
             />
           ) : fresh?.limits?.status === "unavailable" ? (

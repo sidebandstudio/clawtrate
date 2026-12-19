@@ -18,15 +18,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { deferred, memoryStorage, sleep } from "./fixtures/waits.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, MAX_DRAFTS } from "../src/drafts.ts";
-import {
-  back,
-  created,
-  current,
-  newTask,
-  panesFor,
-  settled,
-  startedTask,
-} from "../src/navigation.ts";
+import { back, current, newTask, panesFor, settled, startedTask } from "../src/navigation.ts";
 import {
   composerView,
   FIELD_LINES,
@@ -568,32 +560,10 @@ describe("a new task's route", () => {
     const open = { name: "task", botId: "otto", key: "agent:otto:fresh" } as const;
     expect(settled(open, state())).toBe(open);
   });
-
-  it("a creation that ends opens its task only over the screen it was asked from", () => {
-    const asked = { name: "new", botId: "otto", key: null } as const;
-    expect(created(asked, "agent:otto:fresh")(asked)).toEqual({
-      name: "new",
-      botId: "otto",
-      key: "agent:otto:fresh",
-    });
-    // Since gone elsewhere, or to another new task: that screen stays.
-    const since = [
-      { name: "bot", botId: "otto" },
-      { name: "task", botId: "otto", key: KEY },
-      { name: "new", botId: "otto", key: null },
-    ] as const;
-    for (const now of since) expect(created(asked, "agent:otto:fresh")(now)).toBe(now);
-  });
-
   it("New task pressed again while that bot's new task is open keeps it, so its creation still opens its task there", () => {
     const open = newTask({ name: "bot", botId: "otto" }, "otto");
     expect(open).toEqual({ name: "new", botId: "otto", key: null });
     expect(newTask(open, "otto")).toBe(open);
-    expect(created(open, "agent:otto:fresh")(newTask(open, "otto"))).toEqual({
-      name: "new",
-      botId: "otto",
-      key: "agent:otto:fresh",
-    });
     // Another bot's, or a new task already created: a new one.
     expect(newTask(open, "pip")).toEqual({ name: "new", botId: "pip", key: null });
     const made = { name: "new", botId: "otto", key: "agent:otto:fresh" } as const;

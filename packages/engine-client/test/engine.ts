@@ -85,6 +85,7 @@ export async function engine(
     look?: AgentAdapter["look"];
     computer?: Computer;
     computerHost?: ComputerHost;
+    control?: StartEngineOptions["control"];
     agents?: ReadonlyMap<string, AgentAdapter>;
     env?: Record<string, string>;
     setUp?: AgentSetUp;
@@ -107,6 +108,7 @@ export async function engine(
     clock,
     ...(options.port === undefined ? {} : { port: options.port }),
     ...(options.computerHost && { computerHost: options.computerHost }),
+    ...(options.control && { control: options.control }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),
     ...(options.trash === undefined ? {} : { trash: options.trash }),
     ...(options.update === undefined ? {} : { update: options.update }),
@@ -148,6 +150,7 @@ function apart(
   socket: WebSocket,
   drop?: (frame: Record<string, unknown>) => boolean,
   hold?: Hold,
+  reshape?: (frame: Record<string, unknown>) => void,
 ): EngineSocket {
   const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
     onopen: null,
@@ -159,6 +162,10 @@ function apart(
     socket[name] = ((event: unknown) => {
       const frame = name === "onmessage" && JSON.parse(String((event as MessageEvent).data));
       if (frame && drop?.(frame)) return;
+      if (frame && reshape) {
+        reshape(frame);
+        event = { data: JSON.stringify(frame) };
+      }
       if (frame && hold?.when?.(frame)) {
         hold.frames.push({ frame, deliver: () => handlers[name]?.(event) });
         return void hold.onHeld?.();
@@ -191,6 +198,7 @@ export async function peer(
   address: string,
   options: {
     credential?: string;
+    pair?: { code: string; name: string };
     rewrite?: (frame: Record<string, unknown>) => void;
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
@@ -200,6 +208,8 @@ export async function peer(
     recovery?: StartRecovery;
     /** Frames recorded as sent that never reach the engine. */
     withhold?: (frame: Record<string, unknown>) => boolean;
+    /** Changes each frame the client is sent before it reaches it, as another engine would send it. */
+    reshape?: (frame: Record<string, unknown>) => void;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
@@ -207,7 +217,9 @@ export async function peer(
   const cut: Peer["cut"] = { after: null };
   const hold: Hold = { when: null, frames: [] };
   const client = createEngineClient({
-    credential: options.credential ?? SECRET,
+    ...(options.pair
+      ? { pair: options.pair, onPaired() {} }
+      : { credential: options.credential ?? SECRET }),
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
@@ -229,7 +241,7 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return apart(socket, options.drop, hold);
+      return apart(socket, options.drop, hold, options.reshape);
     },
   });
   onTestFinished(() => client.stop());

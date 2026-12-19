@@ -61,7 +61,10 @@ export type RoutineParams = {
   save?: "refused" | "noanswer" | "conflict" | "changed" | null;
   pause?: "fail" | null;
   run?: "already" | "fail" | "held" | null;
-  remove?: "fail" | null;
+  /** `keep`: as the engine does, a deleted routine is kept for Undo (`restoreRoutine`). */
+  remove?: "fail" | "keep" | null;
+  /** Undo of a delete: `gone`, purged meanwhile; `unknown`, an engine that doesn't know it. */
+  restore?: "gone" | "unknown" | null;
   botOmitted?: number;
 };
 
@@ -92,7 +95,8 @@ export function routineParams(params: URLSearchParams): RoutineParams {
     save: oneOf(params.get("save"), ["refused", "noanswer", "conflict", "changed"] as const),
     pause: oneOf(params.get("pause"), ["fail"] as const),
     run: oneOf(params.get("run"), ["already", "fail", "held"] as const),
-    remove: oneOf(params.get("delete"), ["fail"] as const),
+    remove: oneOf(params.get("delete"), ["fail", "keep"] as const),
+    restore: oneOf(params.get("restore"), ["gone", "unknown"] as const),
     botOmitted: Number(params.get("botomitted")) || 0,
   };
 }
@@ -520,6 +524,8 @@ export function routineCommands(now: number, params: RoutineParams) {
   let manualRuns = 0;
   /** Each id's removals: a removed routine's run never lands on one made again with its id. */
   const removals = new Map<string, number>();
+  /** With `delete=keep`, each deleted routine with its runs and its place, for Undo. */
+  const deleted = new Map<string, { routine: Routine; runs: RoutineRun[]; at: number }>();
   const runsOf = (routine: Routine) => {
     let runs = recorded.get(routine.id);
     if (!runs) {
@@ -690,10 +696,14 @@ export function routineCommands(now: number, params: RoutineParams) {
         return later(300, () => {
           const current = kept(command.id);
           if (!current) return { status: "deleted" };
+          const { pausedReason: _, ...rest } = current;
           const next = {
-            ...current,
+            ...rest,
             enabled: command.enabled,
             nextRunAt: command.enabled ? now + DAY : null,
+            ...(!command.enabled && command.pausedReason === "imported"
+              ? { pausedReason: "imported" as const }
+              : {}),
           };
           replace(next);
           return { status: "saved", routine: next };
@@ -746,10 +756,30 @@ export function routineCommands(now: number, params: RoutineParams) {
         if (params.remove === "fail")
           return later(400, () => ({ status: "refused", error: "missing scope: operator.admin" }));
         return later(300, () => {
+          const all = get().routines.routines;
+          const at = all.findIndex((each) => each.id === command.id);
+          const routine = all[at];
+          if (params.remove === "keep" && routine)
+            deleted.set(command.id, { routine, runs: runsOf(routine), at });
           put((all) => all.filter((each) => each.id !== command.id));
           recorded.delete(command.id);
           removals.set(command.id, (removals.get(command.id) ?? 0) + 1);
-          return { status: "removed" };
+          return params.remove === "keep" && routine
+            ? { status: "removed", restorable: true }
+            : { status: "removed" };
+        });
+      }
+      case "restoreRoutine": {
+        if (!admin()) return Promise.resolve({ status: "not-sent", reason: "admin" });
+        const keptFor = deleted.get(command.id);
+        if (params.restore === "unknown" || !keptFor)
+          return later(300, () => ({ status: "unsupported" }));
+        if (params.restore === "gone") return later(300, () => ({ status: "gone" }));
+        return later(300, () => {
+          deleted.delete(command.id);
+          recorded.set(command.id, keptFor.runs);
+          put((all) => [...all.slice(0, keptFor.at), keptFor.routine, ...all.slice(keptFor.at)]);
+          return { status: "restored" };
         });
       }
       case "refreshRoutines":

@@ -140,49 +140,50 @@
     - tablist "View":
       - tab "Preview" [selected]
       - tab "Source"
-    - textbox "Filter rows"
-    - tablist "See as":
-      - tab "Table" [selected]
-      - tab "Chart"
-    - status: 5 rows
-    - button "Copy table"
-    - grid "disk-by-folder.csv":
-      - rowgroup:
-        - row "folder before_gb after_gb note":
-          - columnheader "folder":
-            - button "folder"
-          - columnheader "before_gb":
-            - button "before_gb"
-          - columnheader "after_gb":
-            - button "after_gb"
-          - columnheader "note":
-            - button "note"
-      - rowgroup:
-        - row "transcode cache 180 0 Moved to transcode-cache.old":
-          - gridcell "transcode cache"
-          - gridcell "180"
-          - gridcell "0"
-          - gridcell "Moved to transcode-cache.old"
-        - row "container images 40 40 In use, kept":
-          - gridcell "container images"
-          - gridcell "40"
-          - gridcell "40"
-          - gridcell "In use, kept"
-        - row "rotated logs 6 6 Weekly, \"keep 4\"":
-          - gridcell "rotated logs"
-          - gridcell "6"
-          - gridcell "6"
-          - gridcell "Weekly, \"keep 4\""
-        - row "media library 1210 1210":
-          - gridcell "media library"
-          - gridcell "1210"
-          - gridcell "1210"
-          - gridcell
-        - row "backups 24 24 Two copies; one on rack-1":
-          - gridcell "backups"
-          - gridcell "24"
-          - gridcell "24"
-          - gridcell "Two copies; one on rack-1"
-    - status
+    - region "disk-by-folder.csv":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table" [selected]
+        - tab "Chart"
+      - status: 5 rows
+      - button "Copy table"
+      - grid "disk-by-folder.csv":
+        - rowgroup:
+          - row "folder before_gb after_gb note":
+            - columnheader "folder":
+              - button "folder"
+            - columnheader "before_gb":
+              - button "before_gb"
+            - columnheader "after_gb":
+              - button "after_gb"
+            - columnheader "note":
+              - button "note"
+        - rowgroup:
+          - row "transcode cache 180 0 Moved to transcode-cache.old":
+            - gridcell "transcode cache"
+            - gridcell "180"
+            - gridcell "0"
+            - gridcell "Moved to transcode-cache.old"
+          - row "container images 40 40 In use, kept":
+            - gridcell "container images"
+            - gridcell "40"
+            - gridcell "40"
+            - gridcell "In use, kept"
+          - row "rotated logs 6 6 Weekly, \"keep 4\"":
+            - gridcell "rotated logs"
+            - gridcell "6"
+            - gridcell "6"
+            - gridcell "Weekly, \"keep 4\""
+          - row "media library 1210 1210":
+            - gridcell "media library"
+            - gridcell "1210"
+            - gridcell "1210"
+            - gridcell
+          - row "backups 24 24 Two copies; one on rack-1":
+            - gridcell "backups"
+            - gridcell "24"
+            - gridcell "24"
+            - gridcell "Two copies; one on rack-1"
+      - status
   - status
 - status

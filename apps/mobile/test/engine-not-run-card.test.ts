@@ -10,6 +10,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
+import { writeView } from "../../../packages/ui/src/actions/view-state.ts";
 import { TurnError } from "../src/components/RunEnd.tsx";
 import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
 import type * as MobileRuntime from "../src/runtime.ts";
@@ -153,6 +154,7 @@ let view: ReactTestRenderer | undefined;
 afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
+  writeView(KEY, "turn-error:dismissed:u1", false);
 });
 
 /** The card drawn on the engine, and what its presses send. */

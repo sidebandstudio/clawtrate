@@ -20,6 +20,7 @@ import { ASK_COMMANDS } from "./commands/ask.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COPY_COMMANDS } from "./commands/bot-copy.ts";
 import { BOT_COMMANDS } from "./commands/bots.ts";
+import { CALL_COMMANDS } from "./commands/calls.ts";
 import { ENGINE_UPDATE_COMMANDS } from "./commands/engine-update.ts";
 import { LINE_COMMANDS } from "./commands/lines.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
@@ -47,6 +48,10 @@ type Of<K extends Kind> = Extract<BridgeCommand, { type: K }>;
 /** What a command's handler may use of its viewer. */
 export interface Viewer {
   client: EngineClient;
+  /** A renderer may disappear before its dialog gets a close event. */
+  mac?: { key: string; view: string; leave(): void };
+  /** Only subscriptions that offered image input on this connection. */
+  imageOffers: Map<string, { agent: string; illustration?: true; connectedAt: number | null }>;
   policy: BridgePolicy;
   /** The key of a task this viewer has open; any other throws. */
   mine(key: string): string;
@@ -104,6 +109,7 @@ export const ANSWERED: Handlers = {
   ...MODEL_COMMANDS,
   ...MENU_COMMANDS,
   ...ROUTINE_COMMANDS,
+  ...CALL_COMMANDS,
 };
 
 export function createEngineSession(
@@ -128,6 +134,7 @@ export function createEngineSession(
   };
   const viewer: Viewer = {
     client,
+    imageOffers: new Map(),
     policy,
     clock,
     mine(key) {
@@ -142,6 +149,7 @@ export function createEngineSession(
     },
     close(key) {
       if (!opened.delete(key)) return;
+      if (viewer.mac?.key === key) viewer.mac.leave();
       client.unfollow(key);
     },
     async created(make) {
@@ -187,6 +195,7 @@ export function createEngineSession(
     dispose() {
       if (disposed) return;
       disposed = true;
+      viewer.mac?.leave();
       for (const key of opened) client.unfollow(key);
       opened.clear();
       viewer.transfers.release(viewer);

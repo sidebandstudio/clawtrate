@@ -2,6 +2,7 @@
 // screens read, its runs as routine runs. Every run goes to the bot as a message, in a new task each
 // run or in the same task every time, and nothing is delivered anywhere else.
 import {
+  BRIEF_READS,
   callFromStep,
   changedFields,
   fieldsOf,
@@ -13,15 +14,18 @@ import {
   MAX_ROUTINES,
   sameStamp,
   savedAs,
+  type BriefDelivery,
+  type BriefRead,
   type GatewayStamp,
   type Routine,
   type RoutineFields,
   type RoutineHistoryRun,
   type RoutineRun,
   type RoutineSchedule,
+  type RoutineWrite,
 } from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { shownRecord } from "../fold/record.ts";
 import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
@@ -69,6 +73,10 @@ interface CheckIn {
   madeBy: "person" | "bot" | "import";
   /** For one the import brought over: the product it came from. */
   importedFrom?: "openclaw" | "hermes";
+  /** A brief's, on an engine that keeps briefs; absent on every other routine. */
+  purpose?: "brief";
+  reads?: BriefRead[];
+  deliver?: BriefDelivery;
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = {
@@ -123,6 +131,14 @@ const lastOf = (status: string | null): Routine["lastStatus"] =>
 const turnOf = (turn: Turn) =>
   turn === null || turn.state === "failed" ? {} : { state: turn.state };
 
+/** A brief's purpose, reads and delivery, as `checkin.get` gave them; none for any other. */
+function briefFieldsOf(checkIn: CheckIn): Pick<Routine, "purpose" | "reads" | "deliver"> {
+  const { purpose, reads, deliver } = checkIn;
+  if (purpose !== "brief" || reads === undefined || deliver === undefined) return {};
+  const kinds = reads.flatMap(({ kind }) => (BRIEF_READS.includes(kind) ? [{ kind }] : []));
+  return { purpose, reads: kinds, deliver: { chat: true, phone: deliver.phone === true } };
+}
+
 /** A check-in as a routine, with the turn its last run started. */
 export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
@@ -151,6 +167,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
     ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
+    ...briefFieldsOf(checkIn),
     runningAt: null,
     deleteAfterRun: false,
     gated: false,
@@ -256,7 +273,9 @@ const listedOn = (client: EngineClient) => client.state.connection.hello;
 /**
  * Reads the list into `state.routines`; a read asked for while one runs goes again after it. Each
  * check-in is read whole again only when the list changed since the last read on this connection;
- * one whose last run's turn was running is read again until it ends, which changes no list.
+ * one whose last run's turn was running is read again until it ends, which changes no list. A
+ * rebuild (`fresh`) reads every one whole again, in a read that starts after it is asked for: a
+ * read from before a change can match the last list while the screen's list has moved on.
  */
 function lister(client: EngineClient) {
   let reading: Promise<void> | null = null;
@@ -275,7 +294,8 @@ function lister(client: EngineClient) {
       if (now === seen && client.state.routines.status === "loaded") return settle(on);
       const { routines, omitted } = await wholeOf(client, listed);
       if (listedOn(client) !== on) return;
-      seen = now;
+      // A list with one it could not read whole is not kept as seen: the next read reads all again.
+      seen = routines.length + omitted === listed.length ? now : "";
       client.store.update((state) => ({
         ...state,
         routines: {
@@ -314,10 +334,12 @@ function lister(client: EngineClient) {
       },
     }));
   };
-  return (): Promise<void> => {
+  return (fresh = false): Promise<void> => {
+    if (fresh) seen = "";
     if (reading !== null) {
       again = true;
-      return reading;
+      // A rebuild waits for the read that goes after this one.
+      return fresh ? reading.then(() => refresh(client)) : reading;
     }
     reading = read().finally(() => {
       reading = null;
@@ -329,11 +351,11 @@ function lister(client: EngineClient) {
     return reading;
   };
 }
-const listers = new WeakMap<EngineClient, () => Promise<void>>();
-function refresh(client: EngineClient): Promise<void> {
+const listers = new WeakMap<EngineClient, (fresh?: boolean) => Promise<void>>();
+function refresh(client: EngineClient, fresh = false): Promise<void> {
   let list = listers.get(client);
   if (list === undefined) listers.set(client, (list = lister(client)));
-  return list();
+  return list(fresh);
 }
 
 /**
@@ -342,6 +364,13 @@ function refresh(client: EngineClient): Promise<void> {
  */
 export const keepRoutines = (client: EngineClient): (() => void) =>
   client.onShell(() => void refresh(client));
+
+/** The engine's refusal of a restore once the routine is no longer kept. */
+const NOT_KEPT = "That routine can't be put back.";
+
+/** An Undo that did nothing, since its change was superseded: as the routine reads now. */
+const changedSince = (back: RoutineWrite): RoutineWrite =>
+  back.status === "saved" ? { status: "conflict", current: back.routine } : back;
 
 type NotSent = { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" };
 
@@ -399,6 +428,15 @@ function checkInFields(fields: RoutineFields, keys: readonly (keyof RoutineField
   };
 }
 const EVERY_FIELD = ["name", "text", "schedule", "target", "delivery"] as const;
+
+/**
+ * The client, once its engine has said it keeps briefs (`ConnectionState.briefs`): any other is
+ * sent nothing of one, as it would make a plain routine of it.
+ */
+function briefing(client: EngineClient): EngineClient {
+  if (client.state.connection.briefs !== true) throw new NotAvailable();
+  return client;
+}
 
 /** The routine as written, once the list is read again. */
 async function saved(client: EngineClient, id: string) {
@@ -578,6 +616,45 @@ export const ROUTINE_COMMANDS = {
     }
     return readBack(client, made);
   },
+  // A brief routine: a routine whose runs write the person a brief, with what it reads and where
+  // it goes. Its runs never go anywhere but its task.
+  async createBriefRoutine(command, { client }) {
+    briefing(client);
+    const held = notSent(client, command.stamp, "canAdmin");
+    if (held !== null) return held;
+    let made: string;
+    try {
+      const { botId, reads, deliver, ...input } = command.input;
+      const fields = checkInFields({ ...input, delivery: "none" }, EVERY_FIELD);
+      const brief = { purpose: "brief", reads, deliver };
+      const committed = await client.command("checkin.create", { botId, ...fields, ...brief });
+      made = committed.made[0]!;
+    } catch (error) {
+      return failed(error);
+    }
+    return readBack(client, made);
+  },
+  // Only the fields the edit gives are sent: the engine keeps the rest, a brief's reads included.
+  async updateBriefRoutine(command, { client }) {
+    briefing(client);
+    const held = notSent(client, command.stamp, "canAdmin");
+    if (held !== null) return held;
+    const { name, text, schedule, reads, deliver } = command.edit;
+    try {
+      const payload = {
+        ...(name === undefined ? {} : { name }),
+        ...(text === undefined ? {} : { text }),
+        ...(schedule === undefined ? {} : { schedule: engineSchedule(schedule, Date.now()) }),
+        ...(reads === undefined ? {} : { reads }),
+        ...(deliver === undefined ? {} : { deliver }),
+      };
+      if (Object.keys(payload).length > 0)
+        await client.command("checkin.update", { checkInId: command.id, ...payload });
+    } catch (error) {
+      return failed(error);
+    }
+    return readBack(client, command.id);
+  },
   // The engine keeps no draft's key: a create in doubt is the routine that reads as its fields.
   // An "every" with no anchor was given the time it was made: then any anchor matches.
   async checkRoutineCreate(command, { client }) {
@@ -622,13 +699,25 @@ export const ROUTINE_COMMANDS = {
   async setRoutineEnabled(command, { client }) {
     const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
     if (held !== null) return held;
+    // An Undo of a pause or resume that changed nothing does nothing.
+    if (command.ifChange === null) return changedSince(await readBack(client, command.id));
+    let made: string[];
     try {
       const kind = command.enabled ? "checkin.enable" : "checkin.disable";
-      await client.command(kind, { checkInId: command.id });
+      // Undo of a resume puts back one that came over with its bot as it was.
+      const reason =
+        !command.enabled && command.pausedReason === "imported" ? { pausedReason: "imported" } : {};
+      // An Undo names the change it undoes; the engine does nothing once that is superseded.
+      const undoing = command.ifChange === undefined ? {} : { ifChange: command.ifChange };
+      ({ made } = await client.command(kind, { checkInId: command.id, ...reason, ...undoing }));
     } catch (error) {
       return failed(error);
     }
-    return readBack(client, command.id);
+    const back = await readBack(client, command.id);
+    if (command.ifChange !== undefined && made.length === 0) return changedSince(back);
+    // The engine that keeps deleted routines marks each change, for an Undo of it.
+    if (back.status !== "saved" || client.state.connection.routineRestore !== true) return back;
+    return { ...back, change: made[0] ?? null };
   },
   async runRoutineNow(command, { client }) {
     const held = notSent(client, command.stamp, "canWrite", command.listedOn);
@@ -644,8 +733,9 @@ export const ROUTINE_COMMANDS = {
   async removeRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
     if (held !== null) return held;
+    let made: string[];
     try {
-      await client.command("checkin.remove", { checkInId: command.id });
+      ({ made } = await client.command("checkin.remove", { checkInId: command.id }));
       client.store.update((state) => ({
         ...state,
         routines: {
@@ -655,9 +745,34 @@ export const ROUTINE_COMMANDS = {
           removed: { id: command.id, ranOnce: false, runAt: null },
         },
       }));
-      return { status: "removed" };
+      // Kept for Undo only by an engine that said so as it welcomed this connection.
+      if (client.state.connection.routineRestore !== true) return { status: "removed" };
+      const change = made[0];
+      return change === undefined
+        ? { status: "removed", restorable: true }
+        : { status: "removed", restorable: true, change };
     } catch (error) {
       return failed(error);
     }
+  },
+  // Undo of a delete: the routine as it was, with its runs, while the engine still keeps it.
+  async restoreRoutine(command, { client }) {
+    const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
+    if (held !== null) return held;
+    let made: string[];
+    try {
+      const undoing = command.ifChange === undefined ? {} : { ifChange: command.ifChange };
+      ({ made } = await client.command("checkin.restore", { checkInId: command.id, ...undoing }));
+    } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === "unknown command")
+        return { status: "unsupported" };
+      if (error instanceof EngineRefusal && error.reason === NOT_KEPT) return { status: "gone" };
+      return failed(error);
+    }
+    // Rebuilt: a read from before the delete could leave the list without it.
+    await refresh(client, true).catch(() => undefined);
+    // Put back and deleted again since: not this Undo's delete, so nothing was done.
+    if (command.ifChange !== undefined && made.length === 0) return { status: "conflict" };
+    return { status: "restored" };
   },
 } satisfies Handlers;

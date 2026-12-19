@@ -80,6 +80,8 @@ export type Shown = {
   /** The message it replies to, so its thread shows it while it goes. */
   replyToId?: string;
   quotes?: OutgoingMessage["quotes"];
+  /** The call it is said in, so its row shows in that call while it goes. */
+  callId?: string;
 };
 
 /** The row a message on its way shows in, which the command that sends it names (`command`). */
@@ -275,7 +277,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
-  const hideOwn = (text: string) => withoutOwn(text, credential);
+  const makeHide = (secret: string | null) =>
+    secret ? (text: string) => withoutOwn(text, secret) : (text: string) => text;
+  let hideOwn = makeHide(credential);
   const hideOwnExcerpt = (text: string) => excerptWithoutOwn(text, credential);
   const shownPreview = (task: ShellTask) => {
     const preview = hideOwnExcerpt(task.preview);
@@ -468,6 +472,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
           pair = null;
           credential = frame.device.token;
+          hideOwn = makeHide(credential);
           options.onPaired({ ...frame.device });
         }
         ready = true;
@@ -479,12 +484,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         shellRead = true;
         unanswered.clear();
         // The agent kinds this app reads, before the shell: an engine sends nothing of another.
+        // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
+        // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
+        // And that it reads a message's quotes: an app that doesn't is sent them as text.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
           id: KINDS_CALL_ID,
           kind: "connection.understands",
-          payload: { agents: [...KNOWN_AGENTS] },
+          payload: { agents: [...KNOWN_AGENTS], recovery: true, quotes: true },
         });
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
@@ -834,7 +842,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     async connect({ url, token, engineId: expected }: ConnectOptions) {
       if (reconnect) close();
       else drop();
-      if (token) credential = token;
+      if (token) {
+        credential = token;
+        hideOwn = makeHide(credential);
+      }
       const target = store.get().connection.target + 1;
       // A new address is another engine unless the host says it is the same one this client last
       // let in (its port changed): then what is held stays, until a welcome says otherwise.
@@ -963,6 +974,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         attachments: shown.attachments,
         ...(shown.quotes?.length && { quotes: shownQuotes(shown.quotes, hideOwn) }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
+        ...(shown.callId && { callId: shown.callId }),
         onItsWay: true,
       };
       const went: Went = { id, sends: 0 };
@@ -1075,7 +1087,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (held?.messages[0]?.id === before) setRecord(taskId, withEarlier(held, page));
     },
     record: (taskId) => records.get(taskId),
-    hideOwn,
+    get hideOwn() {
+      return hideOwn;
+    },
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,

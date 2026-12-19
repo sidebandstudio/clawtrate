@@ -1,7 +1,8 @@
-// The sidebar's width (#792): its limits, the snap to the rail of pictures, the keyboard's
-// moves, the fit to the window, and what this device keeps.
+// The sidebar's width (#792): its limits, where a drag let go rests, the edge held under the
+// pointer, the keyboard's moves, the fit to the window, and what this device keeps.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { edgeTimeAt } from "../src/rail-fold.ts";
 import {
   RAIL_DEFAULT,
   RAIL_DEFAULT_COMPACT,
@@ -10,9 +11,13 @@ import {
   RAIL_WIDEST,
   isFoldKey,
   railDefault,
+  railDragStep,
   railFoldToggled,
+  railLetGo,
+  railLetGoFlips,
   railWidthAfterKey,
   railWidthAt,
+  railWidthDragged,
   railWidthShown,
   railWidthWords,
   readRailUnfolded,
@@ -79,6 +84,126 @@ describe("the sidebar's width", () => {
   it("#792: is announced in words", () => {
     expect(railWidthWords(72)).toBe("Pictures only");
     expect(railWidthWords(280)).toBe("280 pixels");
+  });
+});
+
+describe("the sidebar's edge dragged, with motion", () => {
+  const fold = { from: 280, to: RAIL_PICTURES, folding: true };
+  const unfold = { from: RAIL_PICTURES, to: RAIL_NARROWEST, folding: false };
+
+  it("#3332: is drawn under the pointer at every pixel from the rail to the widest, with no snap", () => {
+    expect([139, 140, 207, 208, 400].map(railWidthDragged)).toEqual([139, 140, 207, 208, 400]);
+    expect(railWidthDragged(100.4)).toBe(100);
+    expect(railWidthDragged(20)).toBe(72);
+    expect(railWidthDragged(900)).toBe(400);
+    expect(railWidthDragged(Number.NaN)).toBe(72);
+  });
+
+  it("#3332: let go, rests in the rail under 140 px, at 208 px up to 208, and where it is above", () => {
+    expect([139, 140, 207, 208, 400].map(railWidthAt)).toEqual([72, 208, 208, 208, 400]);
+  });
+
+  it("#3332: from a width with names: follows the pointer down to 208 px, and under it holds the fold from where it is drawn", () => {
+    expect(railDragStep(400, null, 280)).toEqual({ kind: "lay", width: 400 });
+    expect(railDragStep(208, null, 280)).toEqual({ kind: "lay", width: 208 });
+    expect(railDragStep(207, null, 280)).toEqual({ kind: "begin", toward: 72 });
+    // Held, under the pointer all the way to the rail, and past it.
+    for (const edge of [207, 140, 139, 72, 72])
+      expect(railDragStep(edge, fold, 72)).toEqual({ kind: "seek" });
+    // Back above where the fold began, a width with names again.
+    expect(railDragStep(300, fold, 72)).toEqual({ kind: "lay", width: 300 });
+    // Begun at 208: back at 208 the fold is undone, and the width follows.
+    expect(railDragStep(208, { ...fold, from: 208 }, 72)).toEqual({ kind: "seek" });
+    expect(railDragStep(209, { ...fold, from: 208 }, 72)).toEqual({ kind: "lay", width: 209 });
+  });
+
+  it("#3332: from the rail outward: holds the unfold from 72 px to 208 px, then follows the pointer", () => {
+    expect(railDragStep(72, null, 72)).toEqual({ kind: "lay", width: 72 });
+    expect(railDragStep(73, null, 72)).toEqual({ kind: "begin", toward: 208 });
+    for (const edge of [73, 139, 140, 207, 208])
+      expect(railDragStep(edge, unfold, 208)).toEqual({ kind: "seek" });
+    expect(railDragStep(209, unfold, 208)).toEqual({ kind: "lay", width: 209 });
+    expect(railDragStep(400, unfold, 208)).toEqual({ kind: "lay", width: 400 });
+    // Straight out past 208 in one step: the width, as the pointer has it.
+    expect(railDragStep(300, null, 72)).toEqual({ kind: "lay", width: 300 });
+  });
+
+  it("#3332: a move picked up mid-way turns round when the pointer goes back past where it began", () => {
+    // Settling back to 208 from 170, taken in hand and dragged on toward the rail: a fold from there.
+    const settling = { from: 170, to: RAIL_NARROWEST, folding: false };
+    expect(railDragStep(180, settling, 208)).toEqual({ kind: "seek" });
+    expect(railDragStep(160, settling, 208)).toEqual({ kind: "begin", toward: 72 });
+    // Folding from 170, dragged back out: an unfold from there; above 208, a width with names.
+    const folding = { from: 170, to: RAIL_PICTURES, folding: true };
+    expect(railDragStep(100, folding, 72)).toEqual({ kind: "seek" });
+    expect(railDragStep(180, folding, 72)).toEqual({ kind: "begin", toward: 208 });
+    expect(railDragStep(250, folding, 72)).toEqual({ kind: "lay", width: 250 });
+  });
+
+  it("#3332: let go folding: under 140 px it plays on to the rail; at 140 px and above it turns round to 208, or to where it is above that", () => {
+    const go = (edge: number) => railLetGo(edge, fold, RAIL_PICTURES, false);
+    expect(go(139)).toEqual({ width: 72, then: "release" });
+    expect(go(72)).toEqual({ width: 72, then: "release" });
+    expect(go(140)).toEqual({ width: 208, then: "turn" });
+    expect(go(207)).toEqual({ width: 208, then: "turn" });
+    expect(go(208)).toEqual({ width: 208, then: "turn" });
+    expect(go(250)).toEqual({ width: 250, then: "turn" });
+  });
+
+  it("#3332: let go unfolding from the rail: at 140 px and above it plays on to 208; under it turns round to the rail", () => {
+    const go = (edge: number) => railLetGo(edge, unfold, RAIL_NARROWEST, false);
+    expect(go(140)).toEqual({ width: 208, then: "release" });
+    expect(go(207)).toEqual({ width: 208, then: "release" });
+    expect(go(208)).toEqual({ width: 208, then: "release" });
+    expect(go(139)).toEqual({ width: 72, then: "turn" });
+    expect(go(73)).toEqual({ width: 72, then: "turn" });
+  });
+
+  it("#3332: a button's unfold taken in hand: the release decides, so let go between 140 and 208 px it lands at 208", () => {
+    const toKept = { from: RAIL_PICTURES, to: 280, folding: false };
+    const go = (edge: number) => railLetGo(edge, toKept, 280, false);
+    // Turned to 208 from where it is drawn: a width with names to another is still a turn.
+    expect(go(170)).toEqual({ width: 208, then: "turn" });
+    expect(go(140)).toEqual({ width: 208, then: "turn" });
+    expect(go(139)).toEqual({ width: 72, then: "turn" });
+    expect(go(250)).toEqual({ width: 250, then: "turn" });
+    expect(go(280)).toEqual({ width: 280, then: "release" });
+  });
+
+  it("#3332: the pointer decides even when the move has ended under it: a resize mid-hold still lands where the pointer says", () => {
+    // Held at 170 over a rail laid out as pictures, the move gone: it turns to 208 from there.
+    expect(railLetGo(170, null, RAIL_PICTURES, false)).toEqual({ width: 208, then: "turn" });
+    expect(railLetGo(100, null, RAIL_PICTURES, false)).toEqual({ width: 72, then: "keep" });
+    expect(railLetGo(100, null, 280, false)).toEqual({ width: 72, then: "turn" });
+    expect(railLetGo(300, null, 300, false)).toEqual({ width: 300, then: "keep" });
+  });
+
+  it("#3332: with motion turned off mid-hold, it goes where the pointer says at once", () => {
+    expect(railLetGo(170, fold, RAIL_PICTURES, true)).toEqual({ width: 208, then: "lay" });
+    expect(railLetGo(100, fold, RAIL_PICTURES, true)).toEqual({ width: 72, then: "keep" });
+    expect(railLetGo(100, unfold, RAIL_NARROWEST, true)).toEqual({ width: 72, then: "lay" });
+    expect(railLetGo(170, null, RAIL_NARROWEST, true)).toEqual({ width: 208, then: "keep" });
+  });
+
+  it("#3332: is felt as a step where letting go turns, at 140 px, either way, and nowhere else", () => {
+    expect(railLetGoFlips(139, 140)).toBe(true);
+    expect(railLetGoFlips(140, 139)).toBe(true);
+    expect(railLetGoFlips(100, 300)).toBe(true);
+    // Not where the fold begins, at 208, nor anywhere else on either side.
+    expect(railLetGoFlips(207, 209)).toBe(false);
+    expect(railLetGoFlips(141, 400)).toBe(false);
+    expect(railLetGoFlips(72, 139)).toBe(false);
+  });
+
+  it("#3332: the edge's place is found on the fold's own curve: at its ends, and as far through as the curve has come", () => {
+    expect(edgeTimeAt(0)).toBeCloseTo(0, 5);
+    expect(edgeTimeAt(1)).toBeCloseTo(1, 5);
+    expect(edgeTimeAt(-1)).toBeCloseTo(0, 5);
+    expect(edgeTimeAt(2)).toBeCloseTo(1, 5);
+    // cubic-bezier(.32,.74,.2,1) at s = 0.5: x = 0.32, y = 0.7775.
+    expect(edgeTimeAt(0.7775)).toBeCloseTo(0.32, 4);
+    // It eases out: the edge comes most of its way early.
+    expect(edgeTimeAt(0.5)).toBeLessThan(0.5);
   });
 });
 

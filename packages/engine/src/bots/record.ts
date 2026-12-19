@@ -514,7 +514,7 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
 
 /** What a bot's file work settles in its row. */
 function settle(state: StateView, command: Command, newId: () => string): Decision {
-  const { botId, work, ok, bot, set, entry, failure, rename, requestId, makeId, pictureSet } =
+  const { botId, work, ok, bot, set, entry, failure, rename, requestId, makeId, pictureSet, own } =
     command.payload as {
       botId: string;
       work: BotWork;
@@ -529,6 +529,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
       makeId?: string;
       /** The work set, replaced or cleared the bot's picture. */
       pictureSet?: true;
+      /** A change found the bot's own `bot.json` in the folder it wrote. */
+      own?: boolean;
     };
   const row = state.bot(botId);
   if (row === undefined) return NOTHING;
@@ -552,12 +554,13 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // A change finds the folder as it is, and `bot.folder` leaves a row with queued work to it. Gone,
-  // the bot is missing its folder, as a read or a turn would record; written, a bot that was
-  // missing it is ready again. Any other failure leaves a missing bot missing, so Check again works.
+  // or another bot's, the bot is missing its folder, as a read or a turn would record; written over
+  // the bot's own `bot.json`, a bot that was missing it is ready again. Anything else leaves a
+  // missing bot missing, so Check again works.
   if (work === "change" && (row.status === "ready" || row.failure === "missing")) {
     if (failed === "not-found") Object.assign(patch, { status: "failed", failure: "missing" });
     else if (row.failure === "missing")
-      Object.assign(patch, ok ? { status: "ready" } : { failure: "missing" });
+      Object.assign(patch, ok && own === true ? { status: "ready" } : { failure: "missing" });
   }
   // The command the work was for, so what waits on it knows its own report.
   if (typeof requestId === "string") patch.requestId = requestId;
@@ -1243,7 +1246,16 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id IN (${TASKS}))`,
     ).run(id);
-    for (const table of ["files", "task_changes", "requests", "items", "turns", "messages"]) {
+    for (const table of [
+      "files",
+      "task_changes",
+      "requests",
+      "items",
+      "turns",
+      "messages",
+      "calls",
+      "brief_handoffs",
+    ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
     // What its tasks' tools started goes with them, as a deleted task's does.

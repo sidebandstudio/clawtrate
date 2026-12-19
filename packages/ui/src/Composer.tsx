@@ -49,7 +49,15 @@ import { useBridge } from "./bridge.tsx";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
-import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
+import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, MicIcon, PlusIcon } from "./icons.tsx";
+import {
+  createDictation,
+  DICTATION_WORDS,
+  OFF,
+  placeWords,
+  type DictationView,
+} from "./dictation.ts";
+import { DictationBar, DictationNote } from "./Dictation.tsx";
 import {
   composerFor,
   couldNotStart,
@@ -76,7 +84,7 @@ import {
   shown,
   TAG,
 } from "./menu-rows.ts";
-import { drawable, previewOf } from "./picture-preview.ts";
+import { drawable, tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
 import {
@@ -84,6 +92,7 @@ import {
   editQuote,
   bringBack,
   onQuotes,
+  quotesAt,
   recalled,
   removeQuote,
   takeQuotes,
@@ -102,6 +111,7 @@ import {
 } from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
+import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
   themeCommandOf,
@@ -136,6 +146,8 @@ type Attached = {
   drawing: File | null;
   /** The picture itself, while its tile is shown: the thumbnail opens it larger (#1369). */
   picture: File | null;
+  /** For a picture over 5 MB, the reduced copy its tile opens larger instead of the file. */
+  opened?: string | null;
 };
 
 // Drafts are the person's unsent words: kept per gateway and task for this
@@ -512,15 +524,31 @@ export function Composer({
   // A file open in the reading view over this conversation: the field asks about it (its page as a
   // chip), and a message takes the file with it.
   const reading = useReadingAsk(gatewayId, taskKey);
-  // A passage just added here: the field takes focus, once the pane has given the window back.
-  useEffect(
-    () =>
-      onQuotes((added) => {
-        if (added?.gatewayId !== gatewayId || added.taskKey !== taskKey) return;
-        requestAnimationFrame(() => requestAnimationFrame(() => focusRef.current?.focus()));
-      }),
-    [gatewayId, taskKey, focusRef],
-  );
+  // Focus a visible field at once. Only a drawer has to give the window back
+  // first, and its delayed focus must not steal a selection after a quick send.
+  useEffect(() => {
+    let frame: number | undefined;
+    const stop = onQuotes((added) => {
+      if (added?.gatewayId !== gatewayId || added.taskKey !== taskKey) return;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      if (reachable(focusRef.current)) {
+        frame = undefined;
+        focusRef.current?.focus();
+        return;
+      }
+      const quote = quotesAt(added).at(-1);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          if (quote && quotesAt(added).includes(quote)) focusRef.current?.focus();
+        });
+      });
+    });
+    return () => {
+      stop();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [gatewayId, taskKey, focusRef]);
   // The skill or command chosen from the "/" menu: a chip sent before the words. A chip that still
   // carries `attach` is a library skill on its way onto the task.
   const [tokens, setTokens] = useState<MenuRow[]>([]);
@@ -550,13 +578,6 @@ export function Composer({
   const [menuRows, setMenuRows] = useState<MenuState | null>(null);
   // `/theme`: the app's own command where the engine can ask a question, and the theme it saved.
   const themeCommand = useThemeCommand();
-  const [themeSaved, setThemeSaved] = useState<{
-    name: string;
-    line?: string;
-    undo(): string | undefined;
-  } | null>(null);
-  // What the store said of a `/theme` Undo that lasts for this session: a quiet row, not an error.
-  const [themeLine, setThemeLine] = useState<string | null>(null);
   // Whether it is the app's here is read only once the box needs to know.
   const { check: checkTheme } = themeCommand;
   const wantsTheme = picker?.trigger === "/" || text.startsWith("/the");
@@ -682,6 +703,96 @@ export function Composer({
   const [threadOver, setThreadOver] = useState(false);
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
+  // Dictate, where the host turns speech into text on this device: the bar stands in for the row
+  // until Done puts the words where the caret was, or Discard or Esc drops them. Nothing is sent.
+  const speech = bridge.speech;
+  const [dictating, setDictating] = useState<DictationView>(OFF);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const dictatedAt = useRef({ start: 0, end: 0 });
+  // A queued Edit or a refused send can come back after listening starts. Move the selection
+  // with the draft it belongs to, before a speech result or a task switch can use it.
+  const restoreWords = useCallback(
+    (words: string, from: "engine edit" | "gateway edit" | "failed send") => {
+      const current = readDraft(draftKey);
+      if (!current.trim()) {
+        dictatedAt.current = { start: words.length, end: words.length };
+        setText(words);
+      } else if (from === "gateway edit") {
+        setText(`${current}\n${words}`);
+      } else {
+        const prefix = words + (from === "engine edit" ? "\n\n" : "\n");
+        const { start, end } = dictatedAt.current;
+        dictatedAt.current = { start: start + prefix.length, end: end + prefix.length };
+        setText(prefix + current);
+      }
+    },
+    [draftKey, setText],
+  );
+  const putWords = useCallback(
+    (words: string) => {
+      const { start, end } = dictatedAt.current;
+      const placed = placeWords(readDraft(draftKey), start, end, words);
+      setText(placed.text);
+      caretAt.current = placed.caret;
+    },
+    [draftKey, setText],
+  );
+  const dictation = useMemo(
+    () => (speech ? createDictation(speech, setDictating, putWords) : null),
+    [speech, putWords],
+  );
+  // Another task or bot opened, or the conversation left: the words heard so far go into this
+  // task's draft, written as the composer goes, and the microphone is let go.
+  useEffect(() => {
+    if (!dictation) return;
+    const at = dictatedAt;
+    return () => {
+      const words = dictation.leave();
+      if (words)
+        writeDraft(
+          draftKey,
+          placeWords(readDraft(draftKey), at.current.start, at.current.end, words).text,
+        );
+    };
+  }, [dictation, draftKey]);
+  const listening = dictating.phase !== "off";
+  // A window hidden or closed does the same, into the box; one only behind another keeps listening.
+  useEffect(() => {
+    if (!listening || !dictation) return;
+    const closed = () => {
+      const words = dictation.leave();
+      if (words) putWords(words);
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden") closed();
+    };
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", closed);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", closed);
+    };
+  }, [listening, dictation, putWords]);
+  // Focus is on Done while the bar is up, and back in the field after it.
+  const wasListening = useRef(false);
+  useLayoutEffect(() => {
+    if (listening && !wasListening.current) doneRef.current?.focus();
+    if (!listening && wasListening.current) focusRef.current?.focus();
+    wasListening.current = listening;
+  }, [listening, focusRef]);
+  const startDictation = () => {
+    if (!dictation) return;
+    const field = focusRef.current;
+    dictatedAt.current = {
+      start: field?.selectionStart ?? text.length,
+      end: field?.selectionEnd ?? text.length,
+    };
+    setMenu(null);
+    dictation.clearLine();
+    dictation.start();
+  };
+  // Done, and every key that would send while the bar is up: the words land, and nothing is sent.
+  const finishDictation = () => dictation?.done();
 
   const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
   const view: ComposerView = composerFor(transcript, {
@@ -792,13 +903,13 @@ export function Composer({
       if (theme && themeSubscriptions !== null) {
         // One question at a time: the box holds its words until it ends.
         if (themeCommand.asking) return;
-        setThemeSaved(null);
-        setThemeLine(null);
-        const end = await themeCommand.run(theme.words, themeSubscriptions);
-        if ("saved" in end) setThemeSaved(end.saved);
-        if ("saved" in end || "opened" in end) setText("");
-        // A failure keeps the words in the box.
-        else if ("failure" in end) onNotice({ title: end.failure, reason: null });
+        const end = await themeCommand.run(theme.words, themeSubscriptions, {
+          scope: chatScope(gateway, taskKey),
+          after: transcript?.items.at(-1)?.id ?? null,
+          text,
+        });
+        if ("answered" in end || "opened" in end) setText("");
+        else if ("failure" in end && !end.inChat) onNotice({ title: end.failure, reason: null });
         focusRef.current?.focus();
         return;
       }
@@ -946,11 +1057,7 @@ export function Composer({
       setRefusedLinks({});
       setPicker(null);
       const putBack = () => {
-        setTextState((current) => {
-          const back = current.trim() ? `${words}\n${current}` : words;
-          writeDraft(draftKey, back);
-          return back;
-        });
+        restoreWords(words, "failed send");
         setFiles((current) => [...taken, ...current]);
         if (missingFiles.length) setMissingFiles(missingFiles);
         setTokens((current) => [...chips, ...current]);
@@ -1051,6 +1158,8 @@ export function Composer({
     },
     [
       themeCommand,
+      gateway,
+      transcript,
       focusRef,
       reading,
       ready,
@@ -1075,6 +1184,7 @@ export function Composer({
       taskKey,
       draftKey,
       setText,
+      restoreWords,
       setPicker,
       onAnnounce,
       onNotice,
@@ -1088,7 +1198,35 @@ export function Composer({
   // that answers it, ⌘I focuses the field, ⌘L adds the selected text.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!command(event) || event.defaultPrevented) return;
+      if (event.defaultPrevented) return;
+      if (listening && dictation && event.key === "Escape") {
+        if (
+          event.isComposing ||
+          event.keyCode === 229 ||
+          event.repeat ||
+          !reachable(doneRef.current)
+        )
+          return;
+        event.preventDefault();
+        if (dictation.view().phase !== "finishing") dictation.discard();
+        return;
+      }
+      if (!command(event)) return;
+      // While the bar is up, ⌘. still stops the run and leaves the dictation as it is, and ⌘↵ is
+      // Done: the words land, and a second press sends.
+      if (listening) {
+        if (!reachable(doneRef.current)) return;
+        if (event.key === "." && !event.shiftKey) {
+          if (view.stoppable) {
+            event.preventDefault();
+            stop(view.stoppable);
+          }
+        } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          dictation?.done();
+        }
+        return;
+      }
       if (!reachable(focusRef.current)) return;
       const target = event.target as Element | null;
       if (event.key === "." && !event.shiftKey) {
@@ -1099,6 +1237,7 @@ export function Composer({
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
         event.preventDefault();
+        if (dictation && event.repeat) return;
         void sendAs(view.mode);
       } else if (event.key.toLowerCase() === "i" && !event.shiftKey) {
         event.preventDefault();
@@ -1113,7 +1252,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, stop, sendAs, focusRef, setText, text]);
+  }, [view, stop, sendAs, focusRef, setText, text, listening, dictation]);
 
   // The "/" and "@" menus (F-071, F-070): read when a menu opens, and again with the typed query
   // when an answer hit MAX_MENU_ROWS or was read for a narrower query. Only the latest read's
@@ -1542,6 +1681,8 @@ export function Composer({
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.shiftKey && !command(event)) return; // a new line
     event.preventDefault();
+    // A held Enter that pressed Done may still be repeating after focus returns here.
+    if (dictation && event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
     else if (event.altKey) void sendAs("queue");
     else void sendAs(view.mode);
@@ -1578,15 +1719,15 @@ export function Composer({
     if (!next?.drawing) return;
     const { key } = next;
     drawingOne.current = { count: drawn + 1 };
-    void previewOf(next.drawing)
-      .catch(() => null)
-      .then((preview) => {
+    void tileOf(next.drawing)
+      .catch(() => ({ preview: null, opened: null }))
+      .then(({ preview, opened }) => {
         setDrawn((count) => count + 1);
         setFiles((current) =>
           current.map((each) =>
             // One that can't be decoded is a chip, and has no picture to open.
             each.key === key
-              ? { ...each, preview, drawing: null, picture: preview ? each.picture : null }
+              ? { ...each, preview, opened, drawing: null, picture: preview ? each.picture : null }
               : each,
           ),
         );
@@ -1694,15 +1835,7 @@ export function Composer({
           bringBack(place, taken.quotes, message.quotes);
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
-          setTextState((current) => {
-            const next = !current.trim()
-              ? taken.words
-              : engine
-                ? `${taken.words}\n\n${current}`
-                : `${current}\n${taken.words}`;
-            writeDraft(draftKey, next);
-            return next;
-          });
+          restoreWords(taken.words, engine ? "engine edit" : "gateway edit");
           if (engine) {
             const links = back.links ?? [];
             setTaskKeys((current) => [
@@ -1798,59 +1931,6 @@ export function Composer({
           aria-label="Dismiss"
           title="Dismiss"
           onClick={() => act(() => setAttached(null))}
-        >
-          <CloseIcon />
-        </button>
-      </div>,
-    );
-  }
-  if (themeSaved) {
-    rows.push(
-      <div className="shelf-row" key="theme-saved" data-testid="theme-saved">
-        <span className="shelf-text" role="status">
-          {themeSaved.line ?? `Saved ${themeSaved.name}`}
-        </span>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          aria-label={`Undo: saved ${themeSaved.name}`}
-          onClick={() =>
-            act(() => {
-              const line = themeSaved.undo();
-              setThemeSaved(null);
-              if (line !== undefined) setThemeLine(line);
-            })
-          }
-        >
-          Undo
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Dismiss"
-          title="Dismiss"
-          onClick={() => act(() => setThemeSaved(null))}
-        >
-          <CloseIcon />
-        </button>
-      </div>,
-    );
-  }
-  if (themeLine) {
-    rows.push(
-      <div className="shelf-row" key="theme-line" data-testid="theme-line">
-        <span className="shelf-text" role="status">
-          {themeLine}
-        </span>
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Dismiss"
-          title="Dismiss"
-          onClick={() => act(() => setThemeLine(null))}
         >
           <CloseIcon />
         </button>
@@ -1986,7 +2066,7 @@ export function Composer({
           bot={bot.name}
           empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
           full={quotes.length >= MAX_QUOTES}
-          send={() => void sendAs(view.mode, true)}
+          send={() => (listening ? finishDictation() : void sendAs(view.mode, true))}
         />
       )}
       <div className="composer-inner">
@@ -2003,6 +2083,7 @@ export function Composer({
         <div
           className="composer-box"
           data-drop={threadOver ? "thread" : undefined}
+          data-dictating={dictating.phase !== "off" || undefined}
           onDragOver={onDragOver}
           onDragLeave={onDragLeave}
           onDrop={onDrop}
@@ -2155,6 +2236,7 @@ export function Composer({
                             name={file.name}
                             mimeType={file.mimeType}
                             picture={file.picture}
+                            opened={file.opened ?? null}
                           >
                             <img
                               className="chip-preview"
@@ -2201,7 +2283,15 @@ export function Composer({
             </div>
           )}
           {readingRefused && <p className="attachments-note">{readingRefused}</p>}
-          <div className="composer-row">
+          {dictating.phase !== "off" && (
+            <DictationBar
+              view={dictating}
+              doneRef={doneRef}
+              onDone={finishDictation}
+              onDiscard={() => dictation?.discard()}
+            />
+          )}
+          <div className="composer-row" hidden={dictating.phase !== "off" || undefined}>
             <button
               type="button"
               className="icon-button"
@@ -2315,6 +2405,19 @@ export function Composer({
                 onClick={() => act(() => stop(view.stoppable!))}
               />
             )}
+            {dictation && !themeCommand.asking && (
+              <button
+                type="button"
+                className="icon-button"
+                data-variant="quiet"
+                aria-label={DICTATION_WORDS.dictate}
+                title={DICTATION_WORDS.dictate}
+                data-testid="dictate"
+                onClick={startDictation}
+              >
+                <MicIcon />
+              </button>
+            )}
             <button
               ref={sendRef}
               type="button"
@@ -2367,6 +2470,9 @@ export function Composer({
             <Menu label="How to send" entries={menuEntries} onClose={closeMenu} trigger={trigger} />
           )}
         </div>
+        {dictating.phase === "off" && dictating.line && (
+          <DictationNote line={dictating.line} openSettings={speech?.openSettings?.bind(speech)} />
+        )}
       </div>
       {menu && touch && (
         <>

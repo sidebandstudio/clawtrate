@@ -19,6 +19,7 @@ import {
   type AnimationEvent,
   type ReactNode,
 } from "react";
+import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
@@ -798,7 +799,7 @@ export function focusCard(domId: string): void {
   const element = document.getElementById(domId);
   if (!element) return;
   if (element instanceof HTMLDetailsElement) element.open = true;
-  element.scrollIntoView({ block: "nearest" });
+  scrollToMessage(element, "nearest");
   const target =
     element instanceof HTMLDetailsElement
       ? element.querySelector<HTMLElement>(":scope > summary")

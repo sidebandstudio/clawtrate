@@ -6,11 +6,21 @@ import {
   TailscaleCheckProvider,
   WaitPressProvider,
 } from "./OtherComputer.tsx";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { appearanceStore } from "./appearance/store.ts";
-import { readPreference } from "./preferences.ts";
+import { readPreference, writePreference } from "./preferences.ts";
+import { designerSession } from "./appearance/designer/session.ts";
+import { designerProgress } from "./appearance/designer/progress.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
@@ -20,11 +30,13 @@ import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
-import { OpenSettings } from "./settings-close.ts";
-import { GetHelp, HelpProvider } from "./GetHelp.tsx";
+import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
+import { GetHelp } from "./GetHelp.tsx";
+import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
+import { useUndoShortcut } from "./undo-shortcut.ts";
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -88,7 +100,24 @@ export function App({
   onUnreadCount?: ((count: number) => void) | undefined;
 }) {
   const state = useClawtrateState();
-  const { desktopUpdates } = useBridge();
+  const bridge = useBridge();
+  const { desktopUpdates } = bridge;
+  // Only the window going away can interrupt Studio. Remember that fact once at next launch,
+  // never the question, its pictures or any subscription details.
+  useEffect(() => {
+    const studio = designerSession(bridge);
+    const key = "studio-interrupted";
+    if (readPreference(key) === "yes") {
+      writePreference(key, null);
+      designerProgress(studio).stopped();
+    }
+    const closing = (event: PageTransitionEvent) => {
+      const { asking, fromChat } = studio.get();
+      if (!event.persisted && asking && !fromChat) writePreference(key, "yes");
+    };
+    window.addEventListener("pagehide", closing);
+    return () => window.removeEventListener("pagehide", closing);
+  }, [bridge]);
   const updated = useDesktopUpdateSnapshot(
     desktopUpdates,
     state.connection,
@@ -103,6 +132,8 @@ export function App({
   const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
+  // Cmd/Ctrl+Z runs the Undo on offer (#3355).
+  useUndoShortcut();
   // The chosen theme painted over the page, following the system where that is chosen.
   useLayoutEffect(() => appearanceStore().start(), []);
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
@@ -130,18 +161,12 @@ export function App({
     requestAnimationFrame(() => {
       // Focus that went on somewhere (a chat opened from search) stays there.
       if (document.activeElement && document.activeElement !== document.body) return;
-      if (opener?.isConnected && opener.getClientRects().length && !opener.closest("[inert]"))
-        opener.focus();
-      // The control that opened it is gone (another gateway was chosen): the
-      // first control on the screen now showing.
-      else {
-        const gateway =
-          opener?.classList.contains("update-button") &&
-          [...document.querySelectorAll<HTMLElement>(".gateway-pill")].find(
-            (el) => el.getClientRects().length,
-          );
-        (gateway || firstControl())?.focus();
-      }
+      // What opened it, else the chat; with neither (the connection screen), the first control.
+      const to =
+        settingsReturn(opener, (selector) => [
+          ...document.querySelectorAll<HTMLElement>(selector),
+        ]) ?? firstControl();
+      if (to) returnFocus(to);
     });
   }, []);
   // A chat's line about a subscription's moved folder opens Providers on that subscription.
@@ -214,7 +239,21 @@ export function App({
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
   const waitingMessages = restartWaitingMessages(state, unsentHere);
-  const openUpdates = () => openSettings("updates");
+  const openUpdates = useCallback(() => openSettings("updates"), [openSettings]);
+  const railTop = useMemo(
+    () => (
+      <>
+        <Brand reading={updated} />
+        <UpdateButton
+          reading={updated}
+          waitingMessages={waitingMessages}
+          onOpenUpdates={openUpdates}
+          round
+        />
+      </>
+    ),
+    [updated, waitingMessages, openUpdates],
+  );
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
   const botLink = useRef<((botId: string) => void) | null>(null);
   const openBot = useCallback((botId: string) => {
@@ -307,17 +346,7 @@ export function App({
                       : {})}
                     info={info}
                     onUnreadCount={onUnreadCount}
-                    railTop={
-                      <>
-                        <Brand reading={updated} />
-                        <UpdateButton
-                          reading={updated}
-                          waitingMessages={waitingMessages}
-                          onOpenUpdates={openUpdates}
-                          round
-                        />
-                      </>
-                    }
+                    railTop={railTop}
                     onOpenSettings={openSettings}
                     settings={settings || null}
                     onCloseSettings={closeSettings}

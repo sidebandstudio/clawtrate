@@ -20,6 +20,9 @@ function innerDisplayUI() {
       display?: { id: number };
       entries: Array<{
         label: string;
+        uniqueId?: string;
+        role: string;
+        states: string[];
         frame: { x: number; y: number; width: number; height: number };
       }>;
     };
@@ -28,22 +31,48 @@ function innerDisplayUI() {
   return data;
 }
 
+/** A system tab, which carries no test id. */
+type DuoTab = { tab: string };
+
 /** Maestro's coordinates can be clipped to the cover display while the Duo is open. */
-export function tapDuo(selector: { id: string } | { label: string }) {
+export function tapDuo(selector: { id: string } | { label: string } | DuoTab) {
+  if ("tab" in selector) {
+    const tab = innerDisplayUI().entries.find((entry) => isTarget(selector, entry));
+    if (!tab) throw new Error(`The ${selector.tab} tab is not on the Duo's inner display.`);
+    const { x, y, width, height } = tab.frame;
+    duoTouch("tap", "--point", `${x + width / 2},${y + height / 2}`, "--post-delay", "0.35");
+    return;
+  }
   const target = "id" in selector ? ["--id", selector.id] : ["--label", selector.label];
   duoTouch("tap", ...target, "--wait-timeout", "20", "--post-delay", "0.35");
 }
 
-export async function waitForDuoLabels(...patterns: RegExp[]) {
+/** An element on the inner display, by its accessibility label or its test id. */
+export type DuoTarget = RegExp | { id: string } | (DuoTab & { selected?: boolean });
+type Entry = { label: string; uniqueId?: string; role: string; states: string[] };
+const isTarget = (target: DuoTarget, entry: Entry) =>
+  target instanceof RegExp
+    ? target.test(entry.label)
+    : "tab" in target
+      ? entry.role === "RadioButton" &&
+        entry.label === target.tab &&
+        (target.selected === undefined || entry.states.includes("selected") === target.selected)
+      : entry.uniqueId === target.id;
+
+export async function waitForDuoLabels(...targets: DuoTarget[]) {
   return until("the labels on the Duo's inner display", async () => {
     const { screen, entries } = innerDisplayUI();
-    const found = patterns.map((pattern) => entries.find(({ label }) => pattern.test(label)));
+    const found = targets.map((target) => entries.find((entry) => isTarget(target, entry)));
     return found.every((entry) => entry !== undefined) ? { screen, entries: found } : null;
   });
 }
 
-export function hasDuoLabel(pattern: RegExp) {
-  return innerDisplayUI().entries.some(({ label }) => pattern.test(label));
+export function hasDuoLabel(target: DuoTarget) {
+  return innerDisplayUI().entries.some((entry) => isTarget(target, entry));
+}
+
+export async function waitForDuoGone(target: DuoTarget) {
+  await until("an element to leave the Duo's inner display", async () => !hasDuoLabel(target));
 }
 
 /** The external tool is supplied by the owner of this local Simulator. */
@@ -109,5 +138,7 @@ export function scrollDuoUntilVisible(text: string, direction: "UP" | "DOWN") {
 
 export function stopDuoTouch() {
   if (duoTouchTool)
-    execFileSync(duoTouchTool, ["daemon", "stop", "--device", env.device], { timeout: 10_000 });
+    execFileSync(duoTouchTool, ["daemon", "stop", "--device", env.device], {
+      timeout: 10_000,
+    });
 }

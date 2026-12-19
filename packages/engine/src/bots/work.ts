@@ -159,14 +159,14 @@ export function botEffectHandlers(
       if (typeof name === "string") next.name = name;
       if (next.label === null) delete next.label;
       return {
-        bot: writeBot(botsRoot, botId, next as unknown as Bot),
+        ...writeBot(botsRoot, botId, next as unknown as Bot),
         ...(payload.rename === undefined ? {} : { rename: payload.rename }),
       };
     }),
     "bot.picture": report("change", (payload) => {
       const botId = text(payload, "botId");
-      const bot = setPicture(botsRoot, botId, pictureInput(payload.picture), heldNow(botId));
-      return { bot, pictureSet: true };
+      const written = setPicture(botsRoot, botId, pictureInput(payload.picture), heldNow(botId));
+      return { ...written, pictureSet: true };
     }),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
@@ -227,6 +227,17 @@ function folderChanged(record: EngineRecord, botId: string, missing: boolean): v
     payload: { botId, missing },
     at: Date.now(),
   });
+}
+
+/** Marks a bot that was missing its folder ready again once its own folder is back at its path. */
+export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
+  const row = record.view((state) => state.bot(botId));
+  if (row?.failure !== "missing") return;
+  try {
+    if (readBot(botsRoot, botId).createdAt === row.createdAt) folderChanged(record, botId, false);
+  } catch {
+    // Still gone, or not a bot: it stays missing.
+  }
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
@@ -315,7 +326,7 @@ export function createBotResolver(options: {
 }
 
 export const isReady = (record: EngineRecord, botId: string): boolean =>
-  record.shell().bots.some((bot) => bot.id === botId && bot.status === "ready");
+  record.view((state) => state.bot(botId)?.status === "ready");
 
 /** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
 export type DirectRequest = (payload: Payload) => { value: unknown } | { refused: string };
@@ -461,10 +472,8 @@ export function botReaders(options: {
       };
       try {
         // A folder put back under the same name must still belong to this bot.
-        if (row.failure === "missing" && readBot(botsRoot, botId).createdAt !== row.createdAt) {
-          return missing();
-        }
-        const value = readBotFile(botsRoot, botId, payloadText(payload, "name"));
+        const own = row.failure === "missing" ? row.createdAt : undefined;
+        const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own);
         if (row.failure === "missing") folderChanged(record, botId, false);
         return { value };
       } catch (error) {

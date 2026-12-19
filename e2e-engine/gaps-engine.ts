@@ -66,7 +66,7 @@ export function gapScript(text: string): ScriptStep[] {
   const both = /\bstart a task to (.+?), then message (\S+) about (.+)$/i.exec(text);
   if (both !== null)
     return [
-      tool("start-1", "start_task", { message: both[1]!, title: both[1]! }),
+      tool("start-1", "start_task", { handoff: "background", message: both[1]!, title: both[1]! }),
       tool("message-1", "message_bot", { bot: both[2]!, message: both[3]!.trim() }),
       say(`I started a task and messaged ${both[2]}.`),
     ];
@@ -433,10 +433,11 @@ export async function startGapsEngine(options: GapsEngineOptions = {}): Promise<
       const server = input.toolServer;
       const token = server?.bearerToken ?? "";
       if (relay !== null && server !== undefined) relay.route(token, server.url);
+      // The engine's tickets go with the calls the relay passes on, so it marks them its own.
       const opened =
         relay === null || server === undefined
           ? input
-          : { ...input, toolServer: { url: relay.url, bearerToken: token } };
+          : { ...input, toolServer: { ...server, url: relay.url } };
       const session = await new ScriptedAgent({ turns: script, clock }).openSession(opened);
       return {
         subscribe: (listener) => session.subscribe(listener),

@@ -40,6 +40,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { Avatar } from "../src/components/Avatar.tsx";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
 import { fieldMaxHeight } from "../src/presentation/composer.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
@@ -90,7 +91,16 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -169,6 +179,7 @@ function runtimeOf(
       read: async () => "",
       remove: () => {},
     }),
+    pickers: { pasted: () => () => {} },
   } as unknown as Runtime;
   return { runtime, commands };
 }
@@ -195,6 +206,8 @@ type Screen = {
   newTask?: boolean;
   /** New task's Back with its menu of other tasks. */
   backMenu?: boolean;
+  /** The screen's system navigation bar, which New task sets. */
+  bar?: NavBarScreenValue;
   dark?: boolean;
   bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -249,7 +262,11 @@ async function draw(
       createElement(
         ThemeContext.Provider,
         { value: themeFor(each.dark ? "dark" : "light", each.bubbles) },
-        createElement(Live, each),
+        createElement(
+          NavBarScreen.Provider,
+          { value: each.bar ?? null },
+          createElement(Live, each),
+        ),
       ),
     );
   let renderer!: ReactTestRenderer;
@@ -351,82 +368,20 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     client.stop();
   });
 
-  it("what comes in while the chat still goes to the end is followed; a drag, or a chat left elsewhere, isn't", async () => {
+  it("opens at the end and keeps a reader there as what comes in grows the chat; one who moved up stays where they are", async () => {
     const { client } = await openTask();
     const drawn = await draw(client);
-    const view = () => one(drawn, "transcript").props;
-    const at = (y: number, height: number) =>
-      act(async () =>
-        view().onScroll({
-          nativeEvent: {
-            contentOffset: { x: 0, y },
-            contentSize: { width: 390, height },
-            layoutMeasurement: { width: 390, height: 500 },
-          },
-        }),
-      );
-    const grow = (height: number) => act(async () => view().onContentSizeChange(390, height));
-    await act(async () =>
-      view().onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 500 } } }),
-    );
-    await grow(3_000);
-    // The chat opened at its end; the reader drags back to the top.
-    await act(async () => view().onScrollBeginDrag());
-    await at(0, 3_000);
+    // The list does the keeping: at the end, it follows what comes in; elsewhere, it holds the
+    // rows in view as rows come or grow above or below them.
+    expect(one(drawn, "transcript").props).toMatchObject({
+      initialScrollAtEnd: true,
+      maintainScrollAtEnd: true,
+      maintainVisibleContentPosition: true,
+    });
+    await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
     scroll.scrollToEnd.mockClear();
-    // Not at the end: nothing is followed.
-    await grow(3_050);
-    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     await sendText(drawn, "Check the disk");
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
-    // On its way there, the message and then the bot's card come in: the chat goes to the new end.
-    await at(1_200, 3_050);
-    scroll.scrollToEnd.mockClear();
-    await grow(3_150);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
-    await at(2_400, 3_150);
-    scroll.scrollToEnd.mockClear();
-    await grow(3_400);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
-    // Once there, a chat that goes elsewhere, as VoiceOver's scroll takes it, is followed no more.
-    await at(2_900, 3_400);
-    // There, what comes in is followed also when a scroll event brings its height first.
-    await sendText(drawn, "And the logs");
-    await at(2_900, 3_700);
-    await at(2_950, 3_700);
-    scroll.scrollToEnd.mockClear();
-    await grow(3_700);
-    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
-    await at(3_200, 3_700);
-    // Dragged up a point at a time past the near-end margin, the chat has left the end as one
-    // move takes it: what comes in then stays below.
-    await act(async () => view().onScrollBeginDrag());
-    for (let y = 3_199; y >= 3_100; y -= 1) await at(y, 3_700);
-    scroll.scrollToEnd.mockClear();
-    await grow(3_750);
-    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    const left = async (y: number, height: number) => {
-      await at(y, height);
-      scroll.scrollToEnd.mockClear();
-      await grow(height + 100);
-      expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    };
-    await left(1_000, 3_700);
-    // Nor on the way there, once the reader drags it, or it has come to rest short of the end.
-    await sendText(drawn, "And the backups");
-    await at(1_500, 3_800);
-    await act(async () => view().onScrollBeginDrag());
-    // At once: what comes in before the drag's first scroll event moves nothing.
-    scroll.scrollToEnd.mockClear();
-    await grow(3_850);
-    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
-    await left(1_400, 3_850);
-    await sendText(drawn, "And the rest");
-    await at(1_500, 3_950);
-    await act(async () =>
-      view().onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 1_500 } } }),
-    );
-    await left(1_400, 3_950);
     client.stop();
   });
 });
@@ -442,7 +397,9 @@ describe("sending (F-075, F-106, F-287)", () => {
     try {
       const colors = (id: string, fill: string, ink: string) => {
         const bubble = one(drawn, id);
-        expect(bubble.props.style).toMatchObject({
+        // A held bubble's look is its menu's, which lifts it whole as the menu's preview.
+        const held = bubble.parent!.props.testID === "held-menu";
+        expect((held ? bubble.parent! : bubble).props.style).toMatchObject({
           backgroundColor: fill,
           borderRadius: S["radius-lg"],
           maxWidth: "78%",
@@ -464,7 +421,7 @@ describe("sending (F-075, F-106, F-287)", () => {
           colors("outgoing-accepted", fill, ink);
           colors("turn-user", fill, ink);
           expect(one(drawn, "outgoing").props.style.alignItems).toBe("flex-end");
-          expect(one(drawn, "turn-user").props.style.alignSelf).toBe("flex-end");
+          expect(one(drawn, "turn-user").parent!.props.style.alignSelf).toBe("flex-end");
         }
       }
     } finally {
@@ -498,11 +455,16 @@ describe("sending (F-075, F-106, F-287)", () => {
       "Sent",
     ]);
     // Refused by the gateway: never Sent.
+    const accepted = gateway.handlers["chat.history"]!(null);
+    // A rejected request never appears in history if the client rereads after the refusal.
+    gateway.handlers["chat.history"] = () => accepted;
     native.announced = [];
     gateway.handlers["chat.send"] = () => {
       throw new GatewayError({ code: "INVALID_REQUEST", message: "Budget exhausted" });
     };
     await sendText(drawn, "Try this");
+    await settle(() => gateway.calls("chat.send").length === 2);
+    expect(gateway.handlers["chat.history"]!(null)).toEqual(accepted);
     await settle(() => transcript().outbox[0]?.status === "failed");
     // The run it would have started ended as the desktop says it (`lifecycleWords`).
     expect(native.announced).toEqual([
@@ -653,6 +615,14 @@ describe("Stop (F-097)", () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
     expect(all(drawn, "stop")).toHaveLength(0);
+    // The run goes on until the gateway says how it ended, and a history read meanwhile says so:
+    // one that said nothing runs would settle the Stop as stopped before the gateway's word.
+    let running = true;
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      sessionInfo: { hasActiveRun: running },
+    });
     await sendText(drawn, "Take your time");
     await settle(() => transcript().outbox[0]?.status === "sent");
     expect(buttons(drawn, "Stop Otto")).toHaveLength(1);
@@ -671,6 +641,7 @@ describe("Stop (F-097)", () => {
     expect(native.announced).toEqual(["Otto is working", "Sending", "Sent", "Stopping"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
+    running = false;
     gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });
     await settle(() => transcript().runs.at(-1)?.state === "stopped");
     expect(all(drawn, "stopping")).toHaveLength(0);
@@ -683,6 +654,12 @@ describe("Stop (F-097)", () => {
   it("typed as Stop now during a run, it stops and is not sent as words", async () => {
     const { client, gateway, transcript } = await openTask();
     const drawn = await draw(client);
+    // The run goes on: a history read while it stops says so, as in the case above.
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      sessionInfo: { hasActiveRun: true },
+    });
     await sendText(drawn, "Take your time");
     await settle(() => transcript().outbox[0]?.status === "sent");
     await sendText(drawn, "Stop now");
@@ -1053,6 +1030,30 @@ describe("a new task on the engine (F-282)", () => {
       (node) => typeof node !== "string" && node.props.testID === "round-fill",
     );
     expect(fills).toHaveLength(1);
+  });
+
+  it("#3418: in the system's navigation bar New task is titled New task, with the system's Back for its own and the bot picker kept", async () => {
+    const setOptions = vi.fn();
+    const drawn = await drawOn(await engineChat([]), {
+      newTask: true,
+      backMenu: true,
+      bar: { setOptions, holdBack: vi.fn() },
+    });
+    const bar = setOptions.mock.lastCall![0];
+    expect(bar).toMatchObject({ title: "New task", headerBackTitle: "" });
+    expect(bar.unstable_headerRightItems()).toEqual([]);
+    // The page's own Back and its heading give way to the bar's.
+    expect(all(drawn, "back")).toEqual([]);
+    const headings = drawn.renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "header",
+    );
+    expect(headings.map(textOf)).toEqual(["Otto"]);
+    expect(texts(drawn, "new-task-bot")).toEqual(["Otto"]);
+    // The page starts below the bar, so the composer's room for the keyboard is measured in the window.
+    expect(
+      drawn.renderer.root.findAll((node) => node.type === ("KeyboardAvoidingView" as never)),
+    ).toMatchObject([{ props: { automaticOffset: true } }]);
+    expect(drawn.backs).toEqual([]);
   });
 
   it("F-708: opens as the start of a conversation with the bot: its picture, its name and what Send does", async () => {

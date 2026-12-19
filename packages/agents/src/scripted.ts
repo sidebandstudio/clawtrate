@@ -11,6 +11,7 @@ import type {
   AskOnceAnswer,
   AskOnceInput,
   ChangedFile,
+  MessageEvent,
   NameTaskInput,
   NoticeEvent,
   OpenSessionInput,
@@ -27,12 +28,18 @@ import type {
 } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { forConversation, turnText } from "./context.ts";
-import { startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
+import { ENGINE_TICKET, startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
 import { OpenWork } from "./settle.ts";
 
 export type ScriptStep =
   /** One message, streamed piece by piece; the last piece ends its streaming. */
-  | { readonly type: "say"; readonly pieces: readonly string[]; readonly id?: string }
+  | {
+      readonly type: "say";
+      readonly pieces: readonly string[];
+      readonly id?: string;
+      readonly phase?: MessageEvent["phase"];
+      readonly responseId?: string;
+    }
   /** Shows a work item, or updates one shown earlier with the same id. */
   | {
       readonly type: "work";
@@ -367,7 +374,9 @@ class ScriptedSession implements AgentSession {
     const calling = new AbortController();
     turn.calling = calling;
     try {
-      const result = await callTool(server, step.tool, input, calling.signal);
+      // The engine's ticket for this item, sent with this call alone: the engine marks the item.
+      const ticket = server.ticket?.(turn.id, step.id);
+      const result = await callTool(server, step.tool, input, calling.signal, ticket);
       if (result.isError) {
         this.#emitFor(turn, { ...item, status: "failed", detail: result.text });
       } else {
@@ -394,7 +403,15 @@ class ScriptedSession implements AgentSession {
       if (this.#turn !== turn) return;
       text += piece;
       const streaming = index < pieces.length - 1;
-      this.#emitFor(turn, { type: "message", turnId: turn.id, id, text, streaming });
+      this.#emitFor(turn, {
+        type: "message",
+        turnId: turn.id,
+        id,
+        text,
+        streaming,
+        ...(!streaming && step.phase && { phase: step.phase }),
+        ...(!streaming && step.responseId && { responseId: step.responseId }),
+      });
     }
   }
 
@@ -443,6 +460,7 @@ async function callTool(
   tool: string,
   input: Readonly<Record<string, unknown>>,
   signal: AbortSignal,
+  ticket?: string,
 ): Promise<ToolCallResult> {
   /** One message; `version`, the one `initialize` agreed, on each after it. */
   const post = async (
@@ -480,7 +498,15 @@ async function callTool(
     typeof opened?.protocolVersion === "string" ? opened.protocolVersion : MCP_VERSION;
   await post({ method: "notifications/initialized" }, version);
   const result = await post(
-    { id: 2, method: "tools/call", params: { name: tool, arguments: input } },
+    {
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: tool,
+        arguments: input,
+        ...(ticket === undefined ? {} : { _meta: { [ENGINE_TICKET]: ticket } }),
+      },
+    },
     version,
   );
   const content = Array.isArray(result?.content) ? (result.content as unknown[]) : [];

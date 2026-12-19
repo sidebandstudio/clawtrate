@@ -129,4 +129,91 @@ describe("a scripted agent's tool step on the engine", () => {
     expect(bytes).toMatchObject({ ok: true, value: { done: true, type: "image/png" } });
     expect((bytes.value as Frame).bytes).toBe(PICTURE.toString("base64"));
   });
+
+  it("records the files a turn names as one document under one id, and nothing on the others", async () => {
+    const home = join(tempDir("engine-scripted-document-"), "home");
+    const send = (id: string, path: string, document?: string): ScriptStep => ({
+      type: "tool",
+      id,
+      tool: "send_file",
+      input: { path, ...(document === undefined ? {} : { document }) },
+    });
+    const turns: ScriptStep[][] = [
+      [
+        send("call-1", "out/report.pdf", "Trail report"),
+        send("call-2", "out/report.docx", " Trail\nreport "),
+        // The same ending and a like name, with no document: a file of its own.
+        send("call-3", "out/report-notes.docx"),
+        send("call-4", "out/rota.docx", "Crew rota"),
+        { type: "say", pieces: ["Here they are."] },
+      ],
+      [send("call-5", "out/report.pdf", "Trail report"), { type: "say", pieces: ["Again."] }],
+    ];
+    const agent = new ScriptedAgent({ turns });
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map([
+        [
+          "codex",
+          {
+            kind: agent.kind,
+            capabilities: () => agent.capabilities(),
+            openSession: (input) => agent.openSession(input),
+          },
+        ],
+      ]),
+      env: {},
+    });
+    onTestFinished(() => engine.close());
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    const botId = made(
+      await command(peer, "bot.create", { name: "Ada", job: "Writes.", agent: "codex" }),
+    );
+    await until(
+      peer,
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
+    );
+    peer.send({ t: "unfollow", stream: "shell" });
+    const out = join(home, "bots", botId, "out");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "report.pdf"), "%PDF-1.4 report");
+    writeFileSync(join(out, "report.docx"), "PK report");
+    writeFileSync(join(out, "report-notes.docx"), "PK notes");
+    writeFileSync(join(out, "rota.docx"), "PK rota");
+    const taskId = made(await command(peer, "task.create", { botId, title: "Report" }));
+    await command(peer, "message.send", { taskId, text: "Write the report" });
+    const first = await ended(peer, taskId);
+    const files = (first.messages as Frame[])
+      .filter((each) => each.file)
+      .map((each) => each.file as Frame);
+    expect(files.map((file) => file.name)).toEqual([
+      "report.pdf",
+      "report.docx",
+      "report-notes.docx",
+      "rota.docx",
+    ]);
+    const [pdf, docx, notes, rota] = files.map((file) => file.document as Frame | undefined);
+    expect(pdf).toEqual({ id: expect.any(String), name: "Trail report" });
+    // The same name, as one line, in the same turn: the same document.
+    expect(docx).toEqual(pdf);
+    expect(notes).toBeUndefined();
+    // A document named on one file alone is recorded so; a client shows that file as itself.
+    expect(rota).toEqual({ id: expect.any(String), name: "Crew rota" });
+    expect(rota!.id).not.toBe(pdf!.id);
+
+    // Sent again in a later turn, the same name is another delivery of it.
+    await command(peer, "message.send", { taskId, text: "Send it again" });
+    let shown = first;
+    while ((shown.turns as Frame[]).filter((turn) => turn.status === "finished").length < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      shown = await ended(peer, taskId);
+    }
+    const again = (shown.messages as Frame[]).filter((each) => each.file).at(-1)!.file as Frame;
+    expect(again.document).toEqual({ id: expect.any(String), name: "Trail report" });
+    expect((again.document as Frame).id).not.toBe(pdf!.id);
+  });
 });

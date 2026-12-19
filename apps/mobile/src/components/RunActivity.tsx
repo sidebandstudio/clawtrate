@@ -1,6 +1,13 @@
 import type { Bot } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
-import { Animated, Easing, Pressable, View, type AccessibilityActionEvent } from "react-native";
+import { useEffect, useRef } from "react";
+import { Pressable, type AccessibilityActionEvent } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { statusLineName } from "../../../../packages/ui/src/live.ts";
 import { ENDING_WORDS } from "../presentation/endings.ts";
 import type { ActivityRow } from "../presentation/run-activity.ts";
@@ -12,16 +19,7 @@ import { useInFront, useReduceMotion } from "./motion.ts";
 import { StatusLine } from "./StatusLine.tsx";
 import { Txt } from "./ui.tsx";
 
-const DISCLOSE_MS = 140;
-
-function ease(value: Animated.Value, toValue: number) {
-  return Animated.timing(value, {
-    toValue,
-    duration: DISCLOSE_MS,
-    easing: Easing.out(Easing.quad),
-    useNativeDriver: true,
-  });
-}
+const DISCLOSE = { duration: 140, easing: Easing.out(Easing.quad) };
 
 export function RunActivity({
   id,
@@ -53,9 +51,8 @@ export function RunActivity({
   const front = useInFront(onScreen);
   const reduce = useReduceMotion(front);
   const moves = front && !reduce;
-  const [turn, setTurn] = useState<Animated.Value | null>(null);
-  const [fade, setFade] = useState<Animated.Value | null>(null);
-  const disclosure = useRef<Animated.CompositeAnimation | null>(null);
+  const turn = useSharedValue(open ? 1 : 0);
+  const fade = useSharedValue(1);
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
   const running = line !== null;
@@ -64,35 +61,20 @@ export function RunActivity({
     const ended = wasRunning.current && !running;
     wasRunning.current = running;
     if (!ended || !moves) return;
-    const opacity = new Animated.Value(0.55);
-    const animation = ease(opacity, 1);
-    const frame = requestAnimationFrame(() => {
-      setFade(opacity);
-      animation.start(({ finished }) => {
-        if (finished) setFade(null);
-      });
-    });
+    fade.set(0.55);
+    fade.set(withTiming(1, DISCLOSE));
     return () => {
-      cancelAnimationFrame(frame);
-      animation.stop();
+      cancelAnimation(fade);
+      fade.set(1);
     };
-  }, [running, moves]);
-  useEffect(() => () => disclosure.current?.stop(), []);
+  }, [running, moves, fade]);
+  useEffect(() => {
+    turn.set(moves ? withTiming(open ? 1 : 0, DISCLOSE) : open ? 1 : 0);
+  }, [open, moves, turn]);
+  const faded = useAnimatedStyle(() => ({ opacity: fade.get() }));
+  const turned = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get() * 90}deg` }] }));
 
-  const toggle = () => {
-    const next = !open;
-    disclosure.current?.stop();
-    if (moves) {
-      const angle = turn ?? new Animated.Value(open ? 1 : 0);
-      setTurn(angle);
-      const animation = ease(angle, next ? 1 : 0);
-      disclosure.current = animation;
-      animation.start(({ finished }) => {
-        if (finished) setTurn(null);
-      });
-    }
-    onToggle(taskKey, id, next);
-  };
+  const toggle = () => onToggle(taskKey, id, !open);
 
   if (line && !hasDetails) return <StatusLine line={line} bot={bot} onScreen={onScreen} />;
   const label = line
@@ -101,7 +83,7 @@ export function RunActivity({
   const summary = (
     <Txt testID="run-line-text" size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
       {finished?.head ?? text}
-      {finished?.failed && <Txt size={S["text-sm"]} color="danger">{` · ${finished.failed}`}</Txt>}
+      {finished?.failed ? ` · ${finished.failed}` : null}
       {finished?.problems ? ` · ${finished.problems}` : null}
     </Txt>
   );
@@ -142,24 +124,10 @@ export function RunActivity({
     >
       {line ? (
         <StatusLine line={line} bot={bot} onScreen={onScreen} insideButton />
-      ) : moves && fade ? (
-        <Animated.View style={{ flexShrink: 1, opacity: fade }}>{summary}</Animated.View>
       ) : (
-        summary
+        <Animated.View style={[{ flexShrink: 1 }, faded]}>{summary}</Animated.View>
       )}
-      {!hasDetails ? null : moves && turn ? (
-        <Animated.View
-          style={{
-            transform: [
-              { rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "90deg"] }) },
-            ],
-          }}
-        >
-          {chevron}
-        </Animated.View>
-      ) : (
-        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>{chevron}</View>
-      )}
+      {hasDetails && <Animated.View style={turned}>{chevron}</Animated.View>}
     </Pressable>
   );
 }

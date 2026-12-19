@@ -14,6 +14,7 @@ export const SHORTCUTS: Array<[keys: string, does: string]> = [
   ["⌘L", "Add the selected text to the message"],
   ["⌘F", "Find in this conversation"],
   ["⌘K", "Search bots, tasks, messages and more"],
+  ["⇧⌘Y", "Change theme"],
   ["⇧⌘F", "Search bots in the sidebar"],
   ["⌘T", "New task for the open bot; ⌥T in a browser"],
   ["⌘1–9", "Open the bot in that place"],
@@ -25,6 +26,7 @@ export const SHORTCUTS: Array<[keys: string, does: string]> = [
   ["⌘\\", "Show or hide the work panel"],
   ["⌘N", "New bot"],
   ["⌘,", "Settings"],
+  ["⇧⌘E", "Edit the theme in use"],
   ["⌘/", "Show these shortcuts"],
 ];
 

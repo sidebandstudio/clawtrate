@@ -1,6 +1,13 @@
 import type { ChatPicture } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
-import { Animated, Easing, Pressable } from "react-native";
+import { useEffect, useState } from "react";
+import { Pressable } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { lookedAtWords } from "../../../../packages/ui/src/picture-words.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -21,16 +28,21 @@ export function LookedAtPictures({
 }) {
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
-  const [progress] = useState(() => new Animated.Value(0));
+  const progress = useSharedValue(0);
   const reduce = useReduceMotion(props.onScreen);
-  const animation = useRef<Animated.CompositeAnimation | null>(null);
   useEffect(() => {
-    if (reduce) {
-      animation.current?.stop();
-      progress.setValue(open ? 1 : 0);
-    }
+    if (!reduce) return;
+    cancelAnimation(progress);
+    progress.set(open ? 1 : 0);
   }, [open, progress, reduce]);
-  useEffect(() => () => animation.current?.stop(), []);
+  // Under Reduce Motion the drawn state is `open` itself, not the value the effect sets after.
+  const turned = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${(reduce ? Number(open) : progress.get()) * 90}deg` }],
+  }));
+  const shown = useAnimatedStyle(() => ({
+    opacity: reduce ? 1 : progress.get(),
+    transform: [{ translateY: reduce ? 0 : (progress.get() - 1) * 4 }],
+  }));
 
   const words = lookedAtWords(pictures.length);
   return (
@@ -44,14 +56,12 @@ export function LookedAtPictures({
         onPress={() => {
           setOpen(!open);
           if (reduce) return;
-          animation.current?.stop();
-          animation.current = Animated.timing(progress, {
-            toValue: open ? 0 : 1,
-            duration: 140,
-            easing: Easing.out(Easing.quad),
-            useNativeDriver: true,
-          });
-          animation.current.start();
+          progress.set(
+            withTiming(open ? 0 : 1, {
+              duration: 140,
+              easing: Easing.out(Easing.quad),
+            }),
+          );
         }}
         style={{
           alignSelf: "flex-start",
@@ -65,38 +75,16 @@ export function LookedAtPictures({
         <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
           {words}
         </Txt>
-        <Animated.View
-          style={{
-            transform: [
-              {
-                rotate: reduce
-                  ? open
-                    ? "90deg"
-                    : "0deg"
-                  : progress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "90deg"] }),
-              },
-            ],
-          }}
-        >
+        <Animated.View style={turned}>
           <ChevronIcon color={c["text-muted"]} size={12} />
         </Animated.View>
       </Pressable>
       {open && (
         <Animated.View
-          style={{
-            alignSelf: "stretch",
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: S["space-2"],
-            opacity: reduce ? 1 : progress,
-            transform: [
-              {
-                translateY: reduce
-                  ? 0
-                  : progress.interpolate({ inputRange: [0, 1], outputRange: [-4, 0] }),
-              },
-            ],
-          }}
+          style={[
+            { alignSelf: "stretch", flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] },
+            shown,
+          ]}
         >
           {pictures.map((picture, index) => (
             <BotPicture

@@ -75,3 +75,41 @@ test("F-321: on the engine, the file a run changed is marked Changed this run, t
   own.release();
   await expect(page.getByTestId("transcript").getByText(SAID.revised)).toBeVisible();
 });
+
+test("a run that called a Clawtrate tool folds its steps under its line, and Show in chat on a file it changed opens the fold to reach that step", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Knotwing");
+  await seedTask(own.url, botId, "Tide log");
+  await page.goto(own.url);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Knotwing(,|$)/ });
+  if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+  await page
+    .getByTestId("bot-list")
+    .getByRole("list", { name: "Knotwing's tasks" })
+    .getByTestId("task")
+    .filter({ hasText: "Tide log" })
+    .click();
+  await expect(field(page)).toBeVisible();
+  if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane(page).getByRole("tab", { name: "Library" }).click();
+
+  own.write(botId, { [PLAN]: "High water at 21:40.\n" });
+  await send(page, "Read this task, then write the plan.");
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText(SAID.readThenPlanned)).toBeVisible();
+  // The run read its task with the engine's read_task: its two steps are under one folded line.
+  const fold = transcript.locator("details.run-line[data-fold]");
+  await expect(fold.locator(":scope > summary")).toHaveAccessibleName(/^2 actions( · \d+:\d\d)?$/);
+  await expect(fold).not.toHaveAttribute("open", "");
+  const step = transcript.locator('[data-call="noted"]');
+  await expect(step).toBeHidden();
+  // Show in chat on the change opens the fold and reaches the step, focused.
+  await plan(page).click();
+  const reader = pane(page).getByTestId("file-reader");
+  await reader.getByRole("tab", { name: "Changes" }).click();
+  await reader.getByTestId("changes").getByRole("button", { name: "Show in chat" }).click();
+  await expect(fold).toHaveAttribute("open", "");
+  await expect(step.locator(":scope > summary")).toBeFocused();
+  await expect(step).toBeInViewport();
+});

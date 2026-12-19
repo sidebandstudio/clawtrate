@@ -8,6 +8,7 @@
 
 import { toBase64 } from "@clawtrate/core";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { impactAsync, notificationAsync } from "expo-haptics";
 import type { ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -65,7 +66,16 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
@@ -90,6 +100,8 @@ vi.mock("../src/host/index.ts", () => ({
 
 beforeEach(() => {
   native.sheets = [];
+  vi.mocked(impactAsync).mockClear();
+  vi.mocked(notificationAsync).mockClear();
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -215,6 +227,7 @@ describe("your message on its way to the engine", () => {
       chat.held.hold(answersAndEvents);
       await send(NEXT);
       await settle(() => chat.held.waiting().some(isResult));
+      expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
       expect(one(renderer, "outgoing-waiting").props.accessibilityLabel).toBe(`${NEXT}, Sending`);
       expect(shown(renderer, NEXT)).toBe(0);
       if (how === "its event first") {
@@ -241,6 +254,8 @@ describe("your message on its way to the engine", () => {
       expect(all(renderer, "outgoing")).toHaveLength(0);
       const persons = chat.me.client.record(chat.key)!.messages.filter((m) => m.role === "person");
       expect(persons.map((message) => message.text)).toEqual([NEXT]);
+      expect(impactAsync).toHaveBeenCalledTimes(1);
+      expect(notificationAsync).not.toHaveBeenCalled();
       // Sent again after the reconnect only under its own id.
       expect(new Set(sendIds(chat).map((frame) => frame.id)).size).toBe(1);
     },
@@ -254,9 +269,8 @@ describe("your message on its way to the engine", () => {
       label: "Roof",
     });
     runtime.drafts.set(draft(), "", null, [other]);
-    await press(one(renderer, "attach"));
     await act(async () =>
-      native.sheets.at(-1)!.choose(native.sheets.at(-1)!.options.options.indexOf("Files")),
+      one(renderer, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } }),
     );
     await settle(() => all(renderer, "attached-file").length === 1);
     // The engine refuses it: the task it names is no task of its own.
@@ -268,12 +282,15 @@ describe("your message on its way to the engine", () => {
     await settle(() => chat.held.waiting().some(isResult));
     expect(all(renderer, "attached-file")).toHaveLength(0);
     expect(runtime.drafts.taskKeys(draft())).toEqual([]);
+    expect(notificationAsync).not.toHaveBeenCalled();
     await act(async () => one(renderer, "composer-field").props.onChangeText("And the drains"));
     await act(() => chat.held.release());
     await settle(() => all(renderer, "composer-notice").length === 1);
     expect(one(renderer, "composer-field").props.value).toBe(`${NEXT}\nAnd the drains`);
     expect(all(renderer, "attached-file")).toHaveLength(1);
     expect(runtime.drafts.taskKeys(draft())).toEqual([other]);
+    expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 

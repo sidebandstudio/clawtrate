@@ -54,6 +54,9 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaListener: "SafeAreaListener",
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -76,6 +79,8 @@ const state: ClawtrateState = {
   },
 };
 const VIEWER = "viewer-1";
+/** What the engine client answers when a task's file is opened. */
+let taskFileRead: () => Promise<unknown> = () => new Promise(() => {});
 const drawn: ReactTestRenderer[] = [];
 
 afterEach(() => {
@@ -93,6 +98,7 @@ async function draw(
 ) {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listTaskFiles") return listTaskFiles();
+    if (command.type === "readTaskFile") return taskFileRead();
     if (command.type === "readChatFile")
       return { status: "content", bytes: 3, transfer: { id: null, chunks: 1, data: "AQID" } };
     throw new Error(`unexpected ${command.type}`);
@@ -271,6 +277,28 @@ describe("Task details", () => {
     });
   const fileRows = (renderer: ReactTestRenderer) =>
     byId(renderer, "task-file-row").map((row) => row.props.accessibilityLabel as string);
+
+  it.each([
+    ["This file is gone.", false, []],
+    ["The bot isn't allowed to read this file.", false, []],
+    ["The file couldn't be read.", undefined, ["Try again"]],
+  ])(
+    "F-320: a file read refused with %s offers Try again only when asking again may help",
+    async (message, retryable, offered) => {
+      taskFileRead = async () => ({
+        status: "failed",
+        message,
+        ...(retryable === false && { retryable }),
+      });
+      const renderer = await draw(TASK, listed([{ name: "a.txt", updatedAt: 1 }]), true);
+      const [row] = byId(renderer, "task-file-row");
+      await act(async () => row!.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      const [error] = byId(renderer, "task-files-error");
+      expect(textOf(error!)).toBe(`Couldn't open a.txt. ${message}${offered.join("")}`);
+      expect(buttons(renderer).filter((label) => label === "Try again")).toEqual(offered);
+    },
+  );
 
   it("F-446: with no files, shows only No files yet and the workspace, with no sort, Refresh or Checked line (#2432)", async () => {
     const renderer = await draw(TASK, listed([]), false);

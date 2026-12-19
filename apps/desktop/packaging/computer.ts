@@ -18,7 +18,7 @@ const { sourceUrl, version } = credits.portedCode.find((entry) => entry.id === "
 const sha256 = "7d491f67f54be5f3b380ffd85c64b242" + "eaefd05dad6df78012cde227c95aee2a";
 
 /** Only the pinned universal executable, outside the archive, before signing the app. */
-export function stageComputer(helpers: string) {
+function stageDriver(helpers: string) {
   const folder = mkdtempSync(join(tmpdir(), "computer-"));
   try {
     const archive = join(folder, "driver.tar.gz");
@@ -48,35 +48,39 @@ export function stageComputer(helpers: string) {
     const target = join(helpers, "cua-driver");
     copyFileSync(driver, target);
     chmodSync(target, 0o755);
-    execFileSync("/usr/bin/xcrun", [
-      "clang",
-      "-fobjc-arc",
-      "-Wall",
-      "-Werror",
-      "-O2",
-      "-arch",
-      "arm64",
-      "-arch",
-      "x86_64",
-      "-mmacosx-version-min=12.0",
-      "-framework",
-      "Foundation",
-      "-framework",
-      "IOKit",
-      "-framework",
-      "CoreGraphics",
-      "-weak_framework",
-      "ScreenCaptureKit",
-      "-framework",
-      "CoreMedia",
-      "-framework",
-      "CoreImage",
-      join(import.meta.dirname, "mac", "console.m"),
-      join(import.meta.dirname, "mac", "preview.m"),
-      "-o",
-      join(helpers, "ClawtrateConsole"),
-    ]);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+export function stageComputer(helpers: string) {
+  stageDriver(helpers);
+  execFileSync("/usr/bin/xcrun", [
+    "clang",
+    "-fobjc-arc",
+    "-Wall",
+    "-Werror",
+    "-O2",
+    "-arch",
+    "arm64",
+    "-arch",
+    "x86_64",
+    "-mmacosx-version-min=12.0",
+    "-framework",
+    "Foundation",
+    "-framework",
+    "IOKit",
+    "-framework",
+    "CoreGraphics",
+    "-weak_framework",
+    "ScreenCaptureKit",
+    "-framework",
+    "CoreMedia",
+    "-framework",
+    "CoreImage",
+    join(import.meta.dirname, "mac", "console.m"),
+    join(import.meta.dirname, "mac", "preview.m"),
+    "-o",
+    join(helpers, "ClawtrateConsole"),
+  ]);
 }

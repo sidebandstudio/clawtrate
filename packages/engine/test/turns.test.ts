@@ -889,7 +889,15 @@ describe("migration 38", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM items").all()).toEqual(
-      before.map((row) => ({ ...row, started_at: null, ended_at: null, changes_json: null })),
+      // And from 52, no item from before is a call of the engine's own.
+      before.map((row) => ({
+        ...row,
+        started_at: null,
+        ended_at: null,
+        changes_json: null,
+        engine_tool: null,
+        engine_title: null,
+      })),
     );
   });
 });

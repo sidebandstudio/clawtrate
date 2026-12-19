@@ -18,6 +18,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
+import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Note } from "../bots/parts.tsx";
@@ -44,6 +45,7 @@ import {
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { atStart, machineName } from "../format.ts";
+import { TimeScale } from "./TimeScale.tsx";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -730,6 +732,9 @@ export function Editor({
             </div>
           )}
         </div>
+        {draft.when !== "every" && (
+          <TimeScale time={draft.time} onChange={(time) => set({ time })} />
+        )}
         {draft.when === "once" && (
           <div className="r-field">
             <label htmlFor="e-date">Date</label>
@@ -754,15 +759,16 @@ export function Editor({
                 type="button"
                 aria-pressed={draft.days.includes(day)}
                 aria-label={DAY_NAMES[day]}
-                onClick={() =>
+                onClick={() => {
                   set({
                     days: weekly
                       ? [day]
                       : draft.days.includes(day)
                         ? draft.days.filter((each) => each !== day)
                         : [...draft.days, day],
-                  })
-                }
+                  });
+                  haptic("align");
+                }}
               >
                 {label.slice(0, 2)}
               </button>
@@ -952,9 +958,11 @@ export function Editor({
                 {...described("text")}
               />
             </Field>
-            {when}
-            {!draft.locked && tzField}
-            {more}
+            <div className="r-timing">
+              {when}
+              {!draft.locked && tzField}
+              {more}
+            </div>
           </fieldset>
           {mine && (
             <details className="b-disclosure" data-testid="your-version">

@@ -8,6 +8,11 @@ import type { FileStore } from "./files.ts";
 export interface ToolContext {
   readonly botId: string;
   readonly taskId: string;
+  /**
+   * The turn this call was made in: its ticket's, else the task's running turn when the call came;
+   * undefined with neither.
+   */
+  readonly turnId?: string;
   readonly record: EngineRecord;
   /** Where the bots' folders are. */
   readonly botsRoot: string;
@@ -36,7 +41,7 @@ export interface ToolContext {
    */
   holdWait(): (() => void) | undefined;
   /** The tasks this token's turn has started so far, with `start_task` and `message_bot`. */
-  startedThisTurn(turnId: string): { count: number };
+  startedThisTurn(turnId: string): { count: number; handedOff?: boolean };
 }
 
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
@@ -67,6 +72,7 @@ export function startCounted(
   const result = context.commit("task.start", { ...payload, startedBy });
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
   started.count += 1;
+  if (tool === "start_task" && payload.handoff !== undefined) started.handedOff = true;
   return result.events;
 }
 
@@ -79,10 +85,19 @@ export const refuse = (message: string): never => {
   throw new ToolRefusal(message);
 };
 
-/** A tool can return its text with a started task or a private PNG preview. */
+/**
+ * A tool can return its text with a started task or a private PNG preview, and the title of the
+ * record it acted on, as the record had it at this call: a task's name, a published page's or a
+ * sent file's name, a check-in's or a made bot's. Never one of the call's arguments.
+ */
 export type ToolResult =
   | string
-  | { readonly text: string; readonly startedTaskId?: string; readonly png?: string };
+  | {
+      readonly text: string;
+      readonly startedTaskId?: string;
+      readonly png?: string;
+      readonly title?: string;
+    };
 
 export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;

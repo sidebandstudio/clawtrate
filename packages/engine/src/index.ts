@@ -143,6 +143,7 @@ export {
   STILL_READING,
   checkBots,
   createBotResolver,
+  recheckFolder,
   type DirectRequest,
 } from "./bots/work.ts";
 export { trashFolder, type FolderGone, type TrashPlace } from "./bots/trash.ts";
@@ -215,7 +216,13 @@ export {
 } from "./agents/setup.ts";
 export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
-export { PortTakenError, startEngine, type Engine, type StartEngineOptions } from "./start.ts";
+export {
+  EngineHeldError,
+  PortTakenError,
+  startEngine,
+  type Engine,
+  type StartEngineOptions,
+} from "./start.ts";
 export {
   tailscaleStarter,
   TUNNEL_ADD_WAIT_MS,

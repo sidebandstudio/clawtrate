@@ -12,6 +12,10 @@ import {
   type NoticeTarget,
   type Transcript,
 } from "@clawtrate/core";
+import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
+import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
+import { themePanel } from "./appearance/theme-panel.ts";
+import { scrollToMessage } from "./reading-line.ts";
 import { canWrite } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
@@ -26,11 +30,14 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/theme-choice.ts";
+import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
+import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
+import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
-import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
+import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth, useMainLayout } from "./layout.ts";
 import {
-  paneWidthNow,
   readPanelWidth,
   readReadingWidth,
   writePanelWidth,
@@ -85,7 +92,8 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
-import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
+import { BringNotice } from "./import/BringParts.tsx";
 import { setBringOverHandler } from "./import/door.ts";
 import {
   connectedEngine,
@@ -120,20 +128,22 @@ import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import { ExportBot } from "./bots/ExportBot.tsx";
 import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
-import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
+import { RoutinesView } from "./routines/RoutinesView.tsx";
+import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
-import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
+import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { SettingsSlotsContext, type SettingsSection } from "./Settings.tsx";
+import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
-import { engineMachine } from "./format.ts";
+import { availableMac, engineMachine } from "./format.ts";
+import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
@@ -322,7 +332,7 @@ export function Shell({
   const closeRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const shellWidth = useElementWidth(shellRef);
-  const mainWidth = useElementWidth(mainRef);
+  const layout = useMainLayout(mainRef);
   const onePane = shellWidth !== null && shellWidth < ONE_PANE_BELOW;
   // The sidebar's width (#792): the one this device keeps, else the default, fitted to the window.
   // At phone width the sidebar is the list pane and has no width of its own.
@@ -335,7 +345,7 @@ export function Shell({
       : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
   // The width kept before ⌘B folded the sidebar (F-626), kept beside the width itself.
   const [railBefore, setRailBefore] = useState(readRailUnfolded);
-  const fold = useRailFold(shellRef, railWidth === RAIL_PICTURES);
+  const fold = useRailFold(shellRef);
   const keepRailWidth = useCallback((width: number | null, before: number | null = null) => {
     setRailLive(null);
     setRailKept(width);
@@ -354,6 +364,7 @@ export function Shell({
         const next = railFoldToggled(railWidth, railKept, railBefore);
         fold.prepare();
         keepRailWidth(next.kept, next.before);
+        haptic("align");
       },
       inert,
     };
@@ -372,7 +383,7 @@ export function Shell({
 
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
   // in the stylesheet by the same width (DOCK_FROM); nowhere else.
-  const overlay = mainWidth !== null && mainWidth < DOCK_FROM;
+  const overlay = layout !== null && layout !== "docked";
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
   // Settings takes the main pane too, Work included.
   const settingsShown = settings !== null;
@@ -470,15 +481,18 @@ export function Shell({
 
   const [shortcuts, setShortcuts] = useState(false);
   // The search palette (search.md): ⌘K or Ctrl+K anywhere, unless another dialog is open.
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [palette, setPalette] = useState<"search" | "themes" | null>(null);
+  const searchOpen = palette !== null;
+  const themeEditor = useRef<ThemeEditorHandle>(null);
+  const themeNotice = useActionRunner(setChatNote);
   const searchOpener = useRef<HTMLElement | null>(null);
-  const openPalette = useCallback(() => {
+  const openPalette = useCallback((view: "search" | "themes" = "search") => {
     const active = document.activeElement as HTMLElement | null;
     searchOpener.current = canFocus(active) ? active : null;
-    setSearchOpen(true);
+    setPalette(view);
   }, []);
   const closePalette = useCallback((refocus: boolean) => {
-    setSearchOpen(false);
+    setPalette(null);
     const opener = searchOpener.current;
     searchOpener.current = null;
     if (refocus)
@@ -711,14 +725,25 @@ export function Shell({
     if (inert || dialogShown) return;
     const onKey = (event: KeyboardEvent) => {
       if (
-        (mac ? event.metaKey : event.ctrlKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "k"
-      ) {
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        !(mac ? event.metaKey : event.ctrlKey)
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === "e") {
+        // The floating panel cannot take focus through a modal, such as Import theme.
+        if (document.querySelector("dialog[open]")) return;
         event.preventDefault();
-        openPalette();
+        if (event.repeat) return;
+        if (themePanel.get().open) themePanel.forward();
+        else themePanel.open({ kind: "edit", theme: appearanceStore().shownTheme() });
+        return;
       }
+      if (event.shiftKey ? key !== "y" : key !== "k") return;
+      event.preventDefault();
+      if (!event.repeat) openPalette(event.shiftKey ? "themes" : "search");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1072,7 +1097,7 @@ export function Shell({
     drawerWasOpen.current = drawerNow;
     panelWasOpen.current = panelOpen;
     settingsWasShown.current = settingsShown;
-  }, [drawerOpen, panelOpen, mainWidth, settingsShown]);
+  }, [drawerOpen, panelOpen, layout, settingsShown]);
 
   // One pane at a time: moving between the list and a conversation hides the
   // control that was used, so focus goes to the destination. Into a
@@ -1305,6 +1330,18 @@ export function Shell({
 
   const openFromSearch = useCallback(
     (target: SearchTarget) => {
+      if (target.kind === "theme") {
+        const store = appearanceStore();
+        store.themeRevision();
+        if (!store.catalog().some((theme) => theme.id === target.id)) return;
+        if (target.id === store.shownTheme().id || themeEditor.current?.beforeSwitch() === false)
+          return closePalette(true);
+        // A blocked pick gives focus to the panel, even if Search opened from another control.
+        if (!themePanel.allowsChoice()) return closePalette(false);
+        closePalette(true);
+        if (!chooseTheme(bridge, target.id)) themeNotice.show({ text: SESSION_LINE, tone: "info" });
+        return;
+      }
       if (target.kind === "setting") {
         closePalette(false);
         onOpenSettings(target.section);
@@ -1351,6 +1388,8 @@ export function Shell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       settingsShown,
+      bridge,
+      themeNotice.show,
       closePalette,
       onOpenSettings,
       selection,
@@ -1382,7 +1421,7 @@ export function Shell({
       setReveal(null);
       const updates = unit.closest<HTMLDetailsElement>(".reply-updates");
       if (updates) updates.open = true;
-      unit.scrollIntoView({ block: "nearest" });
+      scrollToMessage(unit, "nearest");
       const turn = unit.closest<HTMLElement>(".turn") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
       // The ring on its bubbles marks it; the turn takes focus for the screen reader.
@@ -1398,7 +1437,8 @@ export function Shell({
         });
       }
       // With reduced motion the ring stays until the next scroll or key.
-      const clear = () => {
+      const clear = (event: Event) => {
+        if (event.type === "keydown" && document.documentElement.dataset.inspect) return;
         for (const bubble of bubbles) bubble.classList.remove("search-hit");
         window.removeEventListener("keydown", clear, true);
         mainRef.current?.querySelector(".transcript")?.removeEventListener("wheel", clear);
@@ -1501,7 +1541,7 @@ export function Shell({
         const row = document.getElementById(rowId);
         const found = row !== null && row.closest(".transcript") !== null;
         if (found) {
-          row.scrollIntoView({ block: "center" });
+          scrollToMessage(row, "center");
           row.dataset.flash = "true";
           const clear = () => delete row.dataset.flash;
           row.addEventListener("animationend", clear, { once: true });
@@ -1737,10 +1777,10 @@ export function Shell({
   // The whole window is the pane's only while it shows a handed-over file in Files.
   const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
   const reading = readerOpen && workTab === "files";
-  const panelWidth =
-    mainWidth === null || onePane || overlay
-      ? null
-      : paneWidthNow(reading, { panel: panelKept, reading: readingKept }, mainWidth);
+  // CSS fits a kept width to the available space. A reader without one follows half
+  // of the main pane as it changes. Only the separator needs the exact pixels.
+  const docked = !onePane && layout === "docked";
+  const panelWidth = reading ? readingKept : panelKept;
   // The edge keeps whichever width shows: the reading width while a file is open, else the pane's.
   const keepPanelWidth = (width: number | null) => {
     if (reading) {
@@ -1776,6 +1816,24 @@ export function Shell({
     () => ({ nav: settingsNav, pane: settingsPane, onPane: setSettingsShows }),
     [settingsNav, settingsPane],
   );
+  // On a phone the rail disappears while reading a chat or a Settings section.
+  const railHidden =
+    onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
+  const aboveComposer = railHidden && !settingsShown && !routines;
+  const noticeSlot = railHidden && !aboveComposer;
+  const studioNotice = (
+    <>
+      {themeNotice.notice && (
+        <RailNoticeLine
+          notice={themeNotice.notice}
+          dismiss={themeNotice.dismiss}
+          onHold={themeNotice.hold}
+        />
+      )}
+      <StudioNotice open={() => onOpenSettings("appearance")} />
+      <ThemePanelNotice />
+    </>
+  );
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
   const settingsWide = settingsShown && railWidth === RAIL_PICTURES;
   // A chat or Routines opened while Settings is shown (from search, a link or a shortcut) is
@@ -1795,6 +1853,7 @@ export function Shell({
     <>
       <div
         className="shell"
+        data-notice-slot={noticeSlot || undefined}
         ref={shellRef}
         data-panel={panelOpen && !routines && !settingsShown ? "open" : "closed"}
         data-view={
@@ -1815,9 +1874,12 @@ export function Shell({
             ...(railWidth === null || (railKept === null && railLive === null) || settingsWide
               ? {}
               : { [EDGE_WIDTHS.rail.kept]: `${railWidth}px` }),
-            ...(panelWidth === null || (panelKept === null && !reading)
+            ...(!docked || (panelWidth === null && !reading)
               ? {}
-              : { [EDGE_WIDTHS.panel.kept]: `${panelWidth}px` }),
+              : {
+                  [EDGE_WIDTHS.panel.kept]:
+                    panelWidth === null ? "round(nearest, 50%, 1px)" : `${panelWidth}px`,
+                }),
           } as CSSProperties
         }
         inert={inert}
@@ -1841,14 +1903,17 @@ export function Shell({
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={
-            cover && onePane ? (
-              <div className="rail-cover">{cover}</div>
-            ) : state.connection.engine ? (
-              // Another engine's welcome puts away a notice of the one before.
-              <EngineUpdatedNotice key={state.connection.gatewayId} />
-            ) : (
-              <DevicesAsking onReview={() => onOpenSettings("gateway")} />
-            )
+            <>
+              {!railHidden && studioNotice}
+              {cover && onePane ? (
+                <div className="rail-cover">{cover}</div>
+              ) : state.connection.engine ? (
+                // Another engine's welcome puts away a notice of the one before.
+                <EngineUpdatedNotice key={state.connection.gatewayId} />
+              ) : (
+                <DevicesAsking onReview={() => onOpenSettings("gateway")} />
+              )}
+            </>
           }
           onOpenSettings={onOpenSettings}
           updating={updating}
@@ -1873,7 +1938,7 @@ export function Shell({
           onOpenRoutineRun={(id, runAt) =>
             openRoutines({ ...ROUTINES_HOME, routine: id, run: runAt === null ? null : { runAt } })
           }
-          onOpenPalette={openPalette}
+          onOpenPalette={() => openPalette()}
           paletteKeys={mac ? "⌘K" : "Ctrl+K"}
           inert={drawerOpen || inert || searchOpen || wideShown}
           interactive={interactive}
@@ -1882,6 +1947,7 @@ export function Shell({
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
+        {noticeSlot && studioNotice}
         {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there.
             Settings shows the rail at its own width when it is only pictures: no edge then either. */}
         {railWidth !== null && !wideShown && !settingsWide && (
@@ -1890,6 +1956,7 @@ export function Shell({
             windowWidth={shellWidth}
             shellRef={shellRef}
             controls="bots-rail"
+            fold={fold}
             onLive={setRailLive}
             onChange={keepRailWidth}
           />
@@ -1918,7 +1985,7 @@ export function Shell({
                   selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
                   openDetail();
                 }}
-                narrow={onePane || (mainWidth !== null && mainWidth < 520)}
+                narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
               />
@@ -1934,8 +2001,10 @@ export function Shell({
                 <ThreadLinksContext.Provider value={threadLinks}>
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
+                      aboveComposer={aboveComposer && studioNotice}
                       confirmations={confirmations}
                       machine={lastVerified}
+                      revealing={reveal !== null && reveal.key === taskKey}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}
@@ -2028,7 +2097,7 @@ export function Shell({
                   tab={
                     state.connection.engine &&
                     workTab === "computer" &&
-                    (bot?.canUseMac === undefined || !state.connection.scopes.includes("owner"))
+                    (bot?.canUseMac === undefined || !availableMac(state.connection))
                       ? "details"
                       : workTab
                   }
@@ -2061,12 +2130,12 @@ export function Shell({
                   onMessageBot={messageFromPane}
                   drawer={drawerOpen}
                   edge={
-                    panelWidth !== null &&
+                    docked &&
                     !wideShown && (
                       <PanelEdge
-                        width={panelWidth}
-                        mainWidth={mainWidth}
-                        docked
+                        mainRef={mainRef}
+                        reading={reading}
+                        kept={{ panel: panelKept, reading: readingKept }}
                         shellRef={shellRef}
                         controls="work-panel"
                         onChange={keepPanelWidth}
@@ -2103,8 +2172,11 @@ export function Shell({
           />
         )}
         {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
+        {/* Above every screen, so an edit survives moving between them. */}
+        <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (
           <SearchPalette
+            themesFirst={palette === "themes"}
             state={state}
             mac={mac}
             onOpen={openFromSearch}
@@ -2311,7 +2383,7 @@ export function Shell({
         </p>
         {settingsShown && settingsNav && settingsPane && (
           <SettingsSlotsContext.Provider value={settingsSlots}>
-            {settings}
+            <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
           </SettingsSlotsContext.Provider>
         )}
       </div>

@@ -2,6 +2,8 @@
 // says so with Undo, Undo puts it back, and the Settled group reopens it. Underneath it is the
 // engine's archive and restore. The desktop's words are its own; the iPhone keeps "archive".
 // Runs the real Rail and useSelection over a real in-process engine.
+import { createElement, useEffect } from "react";
+import { RailNoticeLine, useActionRunner } from "../src/RailActions.tsx";
 import { refusedActiveRun } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
@@ -23,6 +25,7 @@ import {
 import {
   act,
   byClass,
+  create,
   drawRail,
   pressBot,
   setUpRailWorld,
@@ -91,6 +94,33 @@ const press = (node: Instance, event: unknown = {}) =>
   act(async () => {
     (node.props.onClick as (event: unknown) => void)(event);
   });
+
+it("keeps the confirmation that replaces a rail notice when Undo is pressed", async () => {
+  function Example() {
+    const { show, notice, dismiss } = useActionRunner(() => {});
+    useEffect(() => {
+      show({
+        text: "Scene on",
+        tone: "info",
+        action: { label: "Undo", onSelect: () => show({ text: "Colors only", tone: "info" }) },
+      });
+    }, [show]);
+    return notice && createElement(RailNoticeLine, { notice, dismiss });
+  }
+  let tree!: Renderer;
+  await act(() => {
+    tree = create(createElement(Example));
+  });
+  try {
+    await press(notice(tree)!.findAllByProps({ children: "Undo" })[0]!);
+    expect(notice(tree)).toBeDefined();
+    expect(textOf(notice(tree)!)).toBe("Colors only");
+    await press(notice(tree)!.findAllByProps({ "aria-label": "Dismiss notice" })[0]!);
+    expect(notice(tree)).toBeUndefined();
+  } finally {
+    await act(() => tree.unmount());
+  }
+});
 
 describe("F-769: Settle in the rail's task block", () => {
   it("settles with one press, says so with Undo, puts it back, and Settled reopens it", async () => {

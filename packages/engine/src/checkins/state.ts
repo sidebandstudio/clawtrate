@@ -4,6 +4,11 @@ import type { BotCheckIns } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
+
+/** How long a routine the person deleted is kept, with its runs, so Undo can put it back. */
+export const REMOVED_KEEP_MS = 60 * 60 * 1000;
+/** A bot holds at most this many check-ins it scheduled itself. */
+export const MAX_BOT_CHECKINS = 10;
 export type PauseReason = "person" | "imported" | "bot-removed";
 /** `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here. */
 export type RunStatus =
@@ -14,6 +19,16 @@ export type RunStatus =
   | "skipped-no-subscription"
   | "failed";
 export type MadeBy = "person" | "bot" | "import";
+
+/**
+ * What a brief may read, all of it from the engine's own record: `overnight`, the bots' work since
+ * its last run; `questions`, the questions and approvals bots asked that wait on the person;
+ * `routines`, the routines due; `tasks`, the tasks that need the person.
+ */
+export const BRIEF_READS = ["overnight", "questions", "routines", "tasks"] as const;
+export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
+/** Where a brief goes: always its routine's chat; with `phone`, as a phone notification too. */
+export type BriefDelivery = { chat: true; phone: boolean };
 
 /** A message sent to a bot by itself at set times. */
 export interface CheckIn {
@@ -41,6 +56,12 @@ export interface CheckIn {
   startedByTask: string | null;
   /** How deep in a chain of started tasks the tasks its runs make are. */
   chainDepth: number;
+  /** `brief`: marked to write the person a brief. Absent on any other routine, as are the two below. */
+  purpose?: "brief";
+  /** A brief's: what it may read, each kind once. */
+  reads?: BriefRead[];
+  /** A brief's: where it goes. */
+  deliver?: BriefDelivery;
 }
 
 export interface CheckInRun {
@@ -112,6 +133,13 @@ export const toCheckIn = (row: Row): CheckIn => ({
   createdAt: Number(row.created_at),
   startedByTask: orNull(row.started_by_task, String),
   chainDepth: Number(row.chain_depth ?? 0),
+  ...(row.purpose === "brief"
+    ? {
+        purpose: "brief" as const,
+        reads: JSON.parse(String(row.reads_json)) as BriefRead[],
+        deliver: JSON.parse(String(row.deliver_json)) as BriefDelivery,
+      }
+    : {}),
 });
 
 export const toRun = (row: Row): CheckInRun => ({
@@ -127,6 +155,15 @@ export const toRun = (row: Row): CheckInRun => ({
 
 export interface CheckInView {
   checkIn(id: string): CheckIn | undefined;
+  /** A check-in the person deleted that is still kept to be put back (`checkin.restore`). */
+  removedCheckIn(id: string): CheckIn | undefined;
+  /** When a check-in the person deleted was deleted; undefined for one not deleted. */
+  removedAt(id: string): number | undefined;
+  /**
+   * The id of a check-in's last pause, resume, delete or put-back, deleted or not; null before the
+   * first, undefined for none.
+   */
+  changeOf(id: string): string | null | undefined;
   checkInOfSource(sourceId: string): CheckIn | undefined;
   /** The check-in's latest run that sent its text. */
   lastSentRun(checkInId: string): CheckInRun | undefined;
@@ -152,9 +189,28 @@ export function checkInView(db: DatabaseSync): CheckInView {
       checkInId,
     );
   return {
-    checkIn: (id) => one(toCheckIn, "SELECT * FROM check_ins WHERE id = ?", id),
+    checkIn: (id) =>
+      one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL", id),
+    removedCheckIn: (id) =>
+      one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NOT NULL", id),
+    removedAt: (id) =>
+      one(
+        (row) => Number(row.removed_at),
+        "SELECT removed_at FROM check_ins WHERE id = ? AND removed_at IS NOT NULL",
+        id,
+      ),
+    changeOf: (id) =>
+      one(
+        (row) => (row.change_id === null ? null : String(row.change_id)),
+        "SELECT change_id FROM check_ins WHERE id = ?",
+        id,
+      ),
     checkInOfSource: (sourceId) =>
-      one(toCheckIn, "SELECT * FROM check_ins WHERE source_id = ?", sourceId),
+      one(
+        toCheckIn,
+        "SELECT * FROM check_ins WHERE source_id = ? AND removed_at IS NULL",
+        sourceId,
+      ),
     lastSentRun: latest("status = 'sent'"),
     lastRunWithTask: latest("task_id IS NOT NULL"),
     ranAt: (checkInId, slot) =>
@@ -167,7 +223,10 @@ export function checkInView(db: DatabaseSync): CheckInView {
     botMadeCheckIns: (botId) =>
       Number(
         db
-          .prepare("SELECT COUNT(*) AS made FROM check_ins WHERE bot_id = ? AND made_by = 'bot'")
+          .prepare(
+            `SELECT COUNT(*) AS made FROM check_ins
+             WHERE bot_id = ? AND made_by = 'bot' AND removed_at IS NULL`,
+          )
           .get(botId)?.made ?? 0,
       ),
   };
@@ -182,7 +241,7 @@ export function withCheckIns<T extends { id: string }>(
     db
       .prepare(
         `SELECT bot_id, COUNT(*) AS enabled, MIN(next_run_at) AS next_run_at FROM check_ins
-         WHERE enabled = 1 GROUP BY bot_id`,
+         WHERE enabled = 1 AND removed_at IS NULL GROUP BY bot_id`,
       )
       .all()
       .map((row) => [String(row.bot_id), row]),
@@ -211,11 +270,14 @@ export function botChanged(
   if (change === "removed") {
     db.prepare(
       `UPDATE check_ins SET enabled = 0, paused_reason = 'bot-removed', next_run_at = NULL
-       WHERE bot_id = ? AND enabled = 1`,
+       WHERE bot_id = ? AND enabled = 1 AND removed_at IS NULL`,
     ).run(botId);
   } else if (change === "restored") {
     const paused = db
-      .prepare("SELECT * FROM check_ins WHERE bot_id = ? AND paused_reason = 'bot-removed'")
+      .prepare(
+        `SELECT * FROM check_ins
+         WHERE bot_id = ? AND paused_reason = 'bot-removed' AND removed_at IS NULL`,
+      )
       .all(botId)
       .map(toCheckIn);
     for (const checkIn of paused) {
@@ -246,6 +308,10 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   lastRunAt: { column: "last_run_at" },
   lastStatus: { column: "last_status" },
   lastError: { column: "last_error" },
+  changeId: { column: "change_id" },
+  purpose: { column: "purpose" },
+  reads: { column: "reads_json", json: true },
+  deliver: { column: "deliver_json", json: true },
 };
 
 function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
@@ -255,7 +321,7 @@ function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
     const known = COLUMNS[key];
     if (known === undefined) throw new Error(`A check-in has no ${key}`);
     sets.push(`${known.column} = ?`);
-    if (known.json) values.push(JSON.stringify(value));
+    if (known.json) values.push(value === null ? null : JSON.stringify(value));
     else if (known.flag) values.push(value === true ? 1 : 0);
     else values.push((value ?? null) as string | number | null);
   }
@@ -278,8 +344,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
-         chain_depth)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         chain_depth, purpose, reads_json, deliver_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -296,11 +362,15 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.taskId ?? null,
       made.startedByTask ?? null,
       made.chainDepth ?? 0,
+      made.purpose ?? null,
+      made.reads === undefined ? null : JSON.stringify(made.reads),
+      made.deliver === undefined ? null : JSON.stringify(made.deliver),
     );
   },
   "checkin.changed"(db, event) {
     setFields(db, idOf(event), event.payload.fields as Payload);
   },
+  /** Deleted, but kept with its runs for an hour, so Undo can put it back (`checkin.restored`). */
   "checkin.removed"(db, event) {
     const id = idOf(event);
     const { sourceId } = event.payload;
@@ -309,8 +379,27 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         sourceId,
       );
     }
+    const { changeId } = event.payload;
+    db.prepare("UPDATE check_ins SET removed_at = ?, change_id = ? WHERE id = ?").run(
+      event.occurredAt,
+      typeof changeId === "string" ? changeId : null,
+      id,
+    );
+  },
+  /** Put back as it was, with its runs; an imported one's source is no longer one it removed. */
+  "checkin.restored"(db, event) {
+    const id = idOf(event);
+    const { sourceId } = event.payload;
+    if (typeof sourceId === "string")
+      db.prepare("DELETE FROM removed_check_in_sources WHERE source_id = ?").run(sourceId);
+    db.prepare("UPDATE check_ins SET removed_at = NULL WHERE id = ?").run(id);
+    setFields(db, id, event.payload.fields as Payload);
+  },
+  /** Gone for good, with its runs: deleted more than an hour before. */
+  "checkin.purged"(db, event) {
+    const id = idOf(event);
     db.prepare("DELETE FROM check_in_runs WHERE check_in_id = ?").run(id);
-    db.prepare("DELETE FROM check_ins WHERE id = ?").run(id);
+    db.prepare("DELETE FROM check_ins WHERE id = ? AND removed_at IS NOT NULL").run(id);
   },
   "checkin.ran"(db, event) {
     const run = event.payload.run as Omit<CheckInRun, "firedAt">;

@@ -55,6 +55,8 @@ const state = {
 let guide = "";
 let soul = "Calm.";
 let failWrite: string | null = null;
+/** The file as another writer left it, answered to a write as "changed". */
+let changedTo: InstructionRead | null = null;
 const writes: { name: string; content: string }[] = [];
 const bridge = {
   invoke: async (command: { type: string; name?: InstructionRead["name"]; content?: string }) => {
@@ -62,6 +64,7 @@ const bridge = {
       return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", soul)];
     if (command.type === "writeBotInstruction") {
       if (failWrite !== null) throw new Error(failWrite);
+      if (changedTo !== null) return { outcome: "changed", file: changedTo };
       writes.push({ name: command.name!, content: command.content! });
       return { outcome: "written", file: read(command.name!, command.content!), at: 1 };
     }
@@ -71,6 +74,7 @@ const bridge = {
 vi.mock("../src/bridge.tsx", () => ({
   useBridge: () => bridge,
   useClawtrateState: () => state,
+  useClawtrateSelector: (select: (state: unknown) => unknown) => select(state),
 }));
 
 // The preview's background parse: each one waits for the test's answer.
@@ -96,6 +100,7 @@ beforeEach(() => {
   storage.clear();
   writes.length = 0;
   failWrite = null;
+  changedTo = null;
   guide = "";
   soul = "Calm.";
   parses.length = 0;
@@ -285,6 +290,23 @@ describe("F-772: the Instructions tab", () => {
     await type("Short enough.");
     expect(all((node) => node.props.role === "alert")).toEqual([]);
     expect(button("Save")!.props.disabled).toBe(false);
+  });
+
+  it("#3160: a conflict measures the draft against the file as it is now, so a disabled Save mine over it says why", async () => {
+    await open();
+    // Fits the file as it was opened, with no section of Clawtrate's; not the one written since.
+    const draft = "a".repeat(64 * 1024 - 10);
+    await type(draft);
+    changedTo = { ...read("AGENTS.md", "Waters the beds.", GUIDE), hash: "1".repeat(64) };
+    await press("Save");
+    expect(writes).toEqual([]);
+    expect(button("Save mine over it")!.props.disabled).toBe(true);
+    const alerts = () =>
+      all((node) => node.props.role === "alert").map((node) => node.props.children);
+    expect(alerts()).toEqual(["These instructions are too long to save. Shorten them a little."]);
+    await type("Short enough.");
+    expect(alerts()).toEqual([]);
+    expect(button("Save mine over it")!.props.disabled).toBe(false);
   });
 });
 

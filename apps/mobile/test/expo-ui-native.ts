@@ -1,0 +1,45 @@
+// The parts of @expo/ui/swift-ui the app draws with, for a test without the native runtime: each
+// view is a host element named after it, holding its props, so a test presses a Button by calling
+// its onPress and flips a Toggle by calling its onIsOnChange. Modifiers are in expo-ui-modifiers.ts.
+
+import { createElement, type ReactNode } from "react";
+
+export const Button = "Button";
+export const Gauge = "Gauge";
+export const HStack = "HStack";
+export const Host = "Host";
+export const Image = "Image";
+export const LabeledContent = "LabeledContent";
+export const List = "List";
+export const Picker = "Picker";
+export const ProgressView = "ProgressView";
+export const Spacer = "Spacer";
+export const Text = "Text";
+export const Toggle = "Toggle";
+export const VStack = "VStack";
+// A view with slots or views in its props is a function, since a host element's name can't hold
+// them or draw them.
+const host = (name: string) => (props: object) => createElement(name, props);
+export const ContextMenu = Object.assign(host("ContextMenu"), {
+  Items: "ContextMenu.Items",
+  Trigger: "ContextMenu.Trigger",
+});
+export const SwipeActions = Object.assign(host("SwipeActions"), {
+  Actions: "SwipeActions.Actions",
+});
+// A section's header and footer are views, drawn around its rows.
+export const Section = ({
+  header,
+  footer,
+  children,
+  ...props
+}: {
+  header?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) => createElement("Section", props, header, children, footer);
+// A menu's label may be views, drawn ahead of its items.
+export const Menu = ({ label, children, ...props }: { label: ReactNode; children: ReactNode }) =>
+  createElement("Menu", { label, ...props }, typeof label === "string" ? null : label, children);
+export const ContentUnavailableView = ({ actions, ...props }: { actions?: ReactNode }) =>
+  createElement("ContentUnavailableView", props, actions);

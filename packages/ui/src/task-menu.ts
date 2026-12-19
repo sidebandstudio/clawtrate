@@ -153,8 +153,14 @@ export const TASK_FAILED = {
   regenerate: "regenerate the name",
 } as const;
 
-/** How long the line after an action stays, with its Restore: then it goes. */
+/** On the iPhone, how long the line after an action stays, with its Restore: then it goes. */
 export const NOTICE_MS = 8000;
+
+/**
+ * How long the rail's notice stays, unheld: longer with a way on to reach (Undo, Open), shorter
+ * as a line alone. Hovered or focused, it stays; let go, it starts again.
+ */
+export const RAIL_NOTICE_MS = { action: 6800, alone: 2800 } as const;
 
 /** A refusal in the notice's words. */
 export function couldnt(what: string, failure: unknown): string {

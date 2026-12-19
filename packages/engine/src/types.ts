@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
+import type { BriefView } from "./briefs/state.ts";
+import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
@@ -9,6 +11,7 @@ import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
 import type {
   AgentRequest,
+  Call,
   HandoffStop,
   LinkState,
   Message,
@@ -98,8 +101,29 @@ export interface Receipt {
 }
 
 /** What a decider may read. */
+/** An attempt to start a turn's work: see the `turn_attempts` table. */
+export interface TurnAttempt {
+  turnId: string;
+  generation: number;
+  phase: "queued" | "claimed" | "sending" | "accepted" | "ended";
+  recoveredAt: number | null;
+  startedAt: number | null;
+  subscriptionId: string | null;
+  model: string | null;
+  folder: string | null;
+}
+
 export interface StateView
-  extends BotView, MakeView, CheckInView, ImportView, SubscriptionView, SettingsView {
+  extends
+    BotView,
+    BriefView,
+    MakeView,
+    CheckInView,
+    CallView,
+    ImportView,
+    SubscriptionView,
+    SettingsView {
+  readonly engineId: string;
   task(id: string): Task | undefined;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
@@ -155,6 +179,10 @@ export interface StateView
   callCount(turnId: string): number;
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
+  /** A whole job handed to a task, and which call still needs a receipt, if any. */
+  delegation(
+    turnId: string,
+  ): { taskId: string; firstTurnId: string; missingItemId: string | null } | undefined;
   /** The started task whose first turn this is, if a tool started one with it. */
   handoffTo(turnId: string): Handoff | undefined;
   /** The bot's started tasks whose first turn a Stop asked to stop and has not ended yet. */
@@ -178,6 +206,26 @@ export interface StateView
   openRequests(taskId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
+  /** The turn's latest attempt to start its work; undefined before its first began. */
+  attempt(turnId: string): TurnAttempt | undefined;
+  /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
+  firstAttempt(turnId: string): TurnAttempt | undefined;
+  /**
+   * The attempts a restart put back for the turn at `since` or later, counted after its last one
+   * the agent answered on: restarts with nothing to show between them.
+   */
+  recoveriesSince(turnId: string, since: number): number;
+  /**
+   * What the turn put out so far: its last item's ordinal among its items, its last action still
+   * running (not its thinking), and its last reply's ordinal in the task; each undefined for none.
+   */
+  turnOutput(turnId: string): {
+    lastItem: number | undefined;
+    unfinishedItem: number | undefined;
+    lastMessage: number | undefined;
+  };
+  /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
+  turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
@@ -211,7 +259,7 @@ export interface Handoff {
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;
-  /** Its first turn's reply goes back to the source task: the call that made it did not wait. */
+  /** Return the first turn's answer. A same-bot task delivers it without starting another turn. */
   replyBack: boolean;
   /**
    * Its first turn's reply goes back to the source task with no turn of its own: the call waited,
@@ -263,6 +311,8 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
+  /** The calls of its messages, those started among them, and any call on (`pageCalls`). */
+  calls: Call[];
 }
 
 export interface FollowCursor {

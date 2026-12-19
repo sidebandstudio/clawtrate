@@ -272,6 +272,23 @@ export function contextFor(size: Size, theme: Theme = "dark") {
   } as const;
 }
 
+/** Start a scene with an explicit choice, leaving later changes intact across reloads. */
+export async function enableExtended(page: Page) {
+  await page.addInitScript(() => {
+    if (localStorage.getItem("clawtrate.extended") === null)
+      localStorage.setItem("clawtrate.extended", "on");
+  });
+}
+
+export async function keepWidth(page: Page, key: "readingWidth" | "railWidth", width: string) {
+  await page.addInitScript(
+    ({ key, width }) => {
+      localStorage.setItem("clawtrate." + key, width);
+    },
+    { key, width },
+  );
+}
+
 /** Open the fixture on a scene, with the clock fixed and the fonts loaded. */
 export async function openFixture(page: Page, query: string, theme: Theme = "dark"): Promise<void> {
   await page.clock.setFixedTime(NOW);

@@ -8,6 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { bigPicture } from "../packages/core/test/big-picture-fixture.ts";
 import {
   handedList,
   handOver,
@@ -390,4 +391,37 @@ test("F-065 F-115 a bot publishes one React page in chat, saved and restored fro
   await page.reload();
   await openTask(page, HOST, "Verbena", "Study planets");
   await expect(card).toHaveText("Which planet has Titan?", { timeout: 30000 });
+});
+
+test("#3358: a 5.5 MiB picture the bot hands over draws in the conversation from a reduced copy, never as a file", async ({
+  page,
+}) => {
+  const banner = Buffer.from(bigPicture("small"));
+  const botId = await seedBot(HOST, "Clary");
+  await seedTask(HOST, botId, "Hike banner");
+  madeByBot(botId, { "out/banner.png": banner });
+  await openTask(page, HOST, "Clary", "Hike banner");
+  await handOver(page, ["out/banner.png"]);
+  await expectCalls(page, 1);
+  const shown = page.getByTestId("transcript").getByTestId("picture");
+  await expect(shown).toHaveAttribute("data-state", "shown", { timeout: 30_000 });
+  // 2400 × 800, drawn 2048 long: a copy this device made, not the whole picture.
+  await expect
+    .poll(() =>
+      shown
+        .getByRole("img", { name: PICTURE })
+        .evaluate((img: HTMLImageElement) =>
+          img.complete ? [img.naturalWidth, img.naturalHeight] : null,
+        ),
+    )
+    .toEqual([2048, 683]);
+  await expect(page.getByTestId("transcript").getByTestId("bot-file")).toHaveCount(0);
+  // It is drawn again after a reload.
+  await page.reload();
+  await openTask(page, HOST, "Clary", "Hike banner");
+  await expect(page.getByTestId("transcript").getByTestId("picture")).toHaveAttribute(
+    "data-state",
+    "shown",
+    { timeout: 30_000 },
+  );
 });

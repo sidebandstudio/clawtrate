@@ -8,7 +8,12 @@
 
 import type { MessageReaction, Transcript } from "@clawtrate/core";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
-import { messageOf, replyQuoteWords } from "../../../../packages/ui/src/message-words.ts";
+import {
+  messageOf,
+  REACTIONS,
+  replyQuoteWords,
+} from "../../../../packages/ui/src/message-words.ts";
+import type { ChatMenuRow } from "./chat-menu.ts";
 
 export const MESSAGE_ACTION_WORDS = {
   reply: "Reply",
@@ -51,6 +56,38 @@ export function messageActions(can: {
   if (can.writes && can.reacts) actions.push("react");
   if (can.words !== false) actions.push("copy", "select");
   return actions;
+}
+
+const MESSAGE_SYMBOLS: Record<MessageAction, string> = {
+  reply: "arrowshape.turn.up.left",
+  react: "face.smiling",
+  copy: "doc.on.doc",
+  select: "selection.pin.in.out",
+};
+
+/**
+ * The system's context menu for a held message, titled with when it was stored: its choices with
+ * their symbols, React a submenu of the desktop's reactions.
+ */
+export function messageMenu(
+  title: string,
+  actions: MessageAction[],
+): { title: string; rows: ChatMenuRow[] } {
+  return {
+    title,
+    rows: actions.map((action) => ({
+      id: `message:${action}`,
+      title: MESSAGE_ACTION_WORDS[action],
+      symbol: MESSAGE_SYMBOLS[action],
+      ...(action === "react" && {
+        rows: REACTIONS.map(({ emoji, name }) => ({
+          id: `react:${emoji}` as const,
+          title: `${emoji} ${name}`,
+          symbol: "",
+        })),
+      }),
+    })),
+  };
 }
 
 /**
