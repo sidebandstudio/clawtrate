@@ -173,6 +173,7 @@ const api: DesktopHostApi = {
       return () => ipcRenderer.removeListener("clawtrate:notifications:changed", changed);
     },
     showing: (botId) => ipcRenderer.send("clawtrate:notifications:showing", botId),
+    calling: (taskKey) => ipcRenderer.send("clawtrate:notifications:calling", taskKey),
     onOpen(listener) {
       const subscribed = (target: NoticeTarget) => listener(target);
       openListeners.add(subscribed);

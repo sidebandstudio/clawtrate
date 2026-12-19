@@ -578,6 +578,7 @@ describe("migration 35", () => {
       changes_json: null,
       engine_tool: null,
       engine_title: null,
+      engine_existed: null,
     }));
     const unasked = requests?.map((row) => ({
       ...row,

@@ -1068,6 +1068,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // here alone, never in its `bot.json`, which its agent can write.
     sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
   },
+  {
+    version: 62,
+    // A call of the engine's own tool that found what it was to make already there (`remember`).
+    sql: `ALTER TABLE items ADD COLUMN engine_existed INTEGER;`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

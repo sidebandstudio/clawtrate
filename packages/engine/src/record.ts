@@ -9,6 +9,7 @@ import { listBotRows, toShellBot } from "./bots/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { shellImport } from "./import/record.ts";
+import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
@@ -221,6 +222,18 @@ export class EngineRecord {
     );
   }
 
+  /** Whether a turn of one of the bot's tasks is running. */
+  turnRunningFor(botId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+           WHERE tasks.bot_id = ? AND turns.status = 'running' LIMIT 1`,
+        )
+        .get(botId) !== undefined
+    );
+  }
+
   /** The machines bots work on that some bot works on, by their sessions' ids. */
   machinesWorkedOn(): string[] {
     return this.#db
@@ -350,12 +363,20 @@ export class EngineRecord {
     }
     made.unshift(...(decision.made ?? []));
     if (decision.seal !== undefined) {
-      if (command.kind !== "import.settle") throw new Error(`${command.kind} can't settle a start`);
+      if (command.kind !== "import.settle" && command.kind !== "call.settle")
+        throw new Error(`${command.kind} can't settle a start`);
+      const call = command.kind === "call.settle";
       // Settled before it came: a start under that id, arriving later, is given this refusal.
       db.prepare(
         `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, error)
-         VALUES (?, 'import.settled', ?, ?, 'refused', ?)`,
-      ).run(decision.seal, command.at, log.headSequence(db), SETTLED_LINE);
+         VALUES (?, ?, ?, ?, 'refused', ?)`,
+      ).run(
+        decision.seal,
+        call ? "call.settled" : "import.settled",
+        command.at,
+        log.headSequence(db),
+        call ? CALL_SETTLED : SETTLED_LINE,
+      );
     }
     const events = decision.events.map((event) => this.#append(command, event));
     markClientUse(db, command, events);

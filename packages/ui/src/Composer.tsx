@@ -49,7 +49,17 @@ import { useBridge } from "./bridge.tsx";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
-import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, MicIcon, PlusIcon } from "./icons.tsx";
+import {
+  ArrowUpIcon,
+  ChevronIcon,
+  CloseIcon,
+  FileIcon,
+  MicIcon,
+  PlusIcon,
+  WaveIcon,
+} from "./icons.tsx";
+import { CallNote, useCall } from "./Call.tsx";
+import { CALL_SCREEN_WORDS } from "./calls.ts";
 import {
   createDictation,
   DICTATION_WORDS,
@@ -780,6 +790,20 @@ export function Composer({
     if (!listening && wasListening.current) focusRef.current?.focus();
     wasListening.current = listening;
   }, [listening, focusRef]);
+  // Call, where the host listens and speaks on this device and the engine keeps calls. During one
+  // the microphone is the call's: Dictate waits, and pressing Call again nudges the strip.
+  const call = useCall();
+  const onCall = call?.on ?? false;
+  const reportDictation = call?.setDictating;
+  useLayoutEffect(() => {
+    reportDictation?.(listening);
+    return () => reportDictation?.(false);
+  }, [listening, reportDictation]);
+  useEffect(() => {
+    if (onCall) dictation?.clearLine();
+  }, [onCall, dictation]);
+  const callDisabled = call !== null && !onCall && (call.offer.disabled || !connected);
+  const callReason = call?.offer.disabled ? call.offer.reason : null;
   const startDictation = () => {
     if (!dictation) return;
     const field = focusRef.current;
@@ -1619,7 +1643,7 @@ export function Composer({
       view.stoppable &&
       fieldEscape(event.nativeEvent, {
         menu: menu !== null,
-        otherMenu: document.querySelector('[role="menu"]') !== null,
+        otherMenu: call?.sheet || document.querySelector('[role="menu"]') !== null,
         draft: hasContent,
       });
     if (escape) {
@@ -2411,11 +2435,43 @@ export function Composer({
                 className="icon-button"
                 data-variant="quiet"
                 aria-label={DICTATION_WORDS.dictate}
-                title={DICTATION_WORDS.dictate}
+                aria-disabled={onCall || undefined}
+                aria-description={onCall ? CALL_SCREEN_WORDS.dictateBusy : undefined}
+                title={onCall ? CALL_SCREEN_WORDS.dictateBusy : DICTATION_WORDS.dictate}
                 data-testid="dictate"
-                onClick={startDictation}
+                onClick={() => {
+                  if (onCall) return;
+                  call?.clearLine();
+                  startDictation();
+                }}
               >
                 <MicIcon />
+              </button>
+            )}
+            {call && !themeCommand.asking && (
+              <button
+                type="button"
+                className="call-button"
+                aria-label={
+                  onCall
+                    ? `${CALL_SCREEN_WORDS.onCall}: ${CALL_SCREEN_WORDS.strip(bot.name)}`
+                    : CALL_SCREEN_WORDS.call
+                }
+                aria-disabled={callDisabled || undefined}
+                aria-description={(!onCall && callReason) || undefined}
+                title={
+                  callDisabled ? (callReason ?? undefined) : CALL_SCREEN_WORDS.callTitle(bot.name)
+                }
+                data-on={onCall || undefined}
+                data-testid="call"
+                onClick={() => {
+                  if (callDisabled) return;
+                  if (!onCall) dictation?.clearLine();
+                  call.start();
+                }}
+              >
+                {onCall ? <span className="call-button-dot" aria-hidden="true" /> : <WaveIcon />}
+                <span>{onCall ? CALL_SCREEN_WORDS.onCall : CALL_SCREEN_WORDS.call}</span>
               </button>
             )}
             <button
@@ -2473,6 +2529,7 @@ export function Composer({
         {dictating.phase === "off" && dictating.line && (
           <DictationNote line={dictating.line} openSettings={speech?.openSettings?.bind(speech)} />
         )}
+        {!(dictating.phase === "off" && dictating.line) && <CallNote />}
       </div>
       {menu && touch && (
         <>

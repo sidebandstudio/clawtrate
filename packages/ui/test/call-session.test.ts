@@ -700,3 +700,14 @@ it("#3530: leaving after a recorded disconnect sends no second end when the star
   expect(h.sent).toEqual([start]);
   h.off(ended);
 });
+
+it("#3535: disconnect while starting releases the listener and never writes through a late answer", async () => {
+  const pending = Promise.withResolvers<{ callId: string }>();
+  const h = harness({ startCall: () => pending.promise });
+  await h.open();
+  h.session.disconnected();
+  h.off({ kind: "dropped" });
+  pending.resolve({ callId: "c1" });
+  await run();
+  expect(h.sent).toEqual([start]);
+});

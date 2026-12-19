@@ -34,6 +34,8 @@ export interface TaskRecord {
    * `MAX_TASK_CALLS`, the newest. Absent from an engine before calls, which sends none.
    */
   calls?: readonly Call[];
+  /** The latest call.started event, to identify a start whose command answer was lost. */
+  lastCallStart?: { commandId: string; callId: string };
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
   /**
