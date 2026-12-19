@@ -1421,10 +1421,15 @@ describe("the iOS app", () => {
         await shoot("routine-detail-wide");
         // Edit opens the routine editor as a system sheet over both panes; Cancel closes it.
         tapDuo({ label: "Edit" });
-        // The sheet's bar reads as one group named for its title; its buttons are inside it.
-        await waitForDuoLabels({ id: "Edit routine" }, { id: "routine-name" });
+        // The sheet's bar reads as one group named for its title, without its buttons, so
+        // Cancel is tapped where it sits: at the bar's height, over the left edge of the fields.
+        const {
+          entries: [sheetBar, name],
+        } = await waitForDuoLabels({ id: "Edit routine" }, { id: "routine-name" });
         await shoot("routine-editor-wide");
-        tapDuo({ label: "Cancel" });
+        tapDuo({
+          point: { x: name!.frame.x + 20, y: sheetBar!.frame.y + sheetBar!.frame.height / 2 },
+        });
         await waitForDuoGone({ id: "routine-name" });
         await duoPosture("folded");
         await steps("routine-folded", [waitFor(detail), see({ text: "Morning notes" })]);
@@ -1588,7 +1593,6 @@ describe("the iOS app", () => {
           typeInto("routine-count", "2"),
           ...dismissKeyboard,
           scrollTo({ text: floor }, "DOWN"),
-          scrollTo({ id: "routine-bot-picker" }, "UP"), // PROBE
           see({ text: "Save", enabled: false }),
         ]);
         await shoot(`engine-routine-floor-${form}`, "dark");
