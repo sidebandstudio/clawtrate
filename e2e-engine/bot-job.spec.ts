@@ -220,7 +220,7 @@ test("#3631: a ready-made job can be edited and is saved only when I create the 
   const dialog = page.getByTestId("new-bot");
   const picker = dialog.getByRole("combobox", { name: "Choose a job" });
   const job = dialog.getByRole("textbox", { name: "What is it for?" });
-  await dialog.getByRole("textbox", { name: "Name" }).fill("Linden");
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Tamarack");
   await job.fill("Organize notes");
   await picker.selectOption("Inbox triage");
   await expect(job).toHaveValue(/Leave every message unchanged/);
@@ -231,14 +231,14 @@ test("#3631: a ready-made job can be edited and is saved only when I create the 
   await expect(job).toHaveValue("Organize notes");
   await picker.selectOption("Inbox triage");
   await expect(job).toHaveValue("Draft replies to yesterday’s invitations in chat.");
-  expect(botNamed("Linden")).toBeNull();
+  expect(botNamed("Tamarack")).toBeNull();
   await dialog.getByRole("button", { name: "Next" }).click();
   await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
   await dialog.getByRole("button", { name: "Create and set up" }).click();
-  await expect(botRow(page, "Linden")).toHaveAttribute("aria-current", "true");
+  await expect(botRow(page, "Tamarack")).toHaveAttribute("aria-current", "true");
   await expect(mine(page)).toHaveText([SET_UP]);
   await expect(replies(page)).toHaveCount(1);
-  expect(botFile(botNamed("Linden")!, "SOUL.md")).toBe(
+  expect(botFile(botNamed("Tamarack")!, "SOUL.md")).toBe(
     "Draft replies to yesterday’s invitations in chat.\n",
   );
 });
