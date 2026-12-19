@@ -370,7 +370,7 @@
       "shipsIn": [],
       "files": [
         {
-          "repoPath": "packages/agents/src/codex/launch.ts",
+          "repoPath": "packages/agents/src/acp/windows.ts",
           "upstream": "lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)",
           "shipsIn": []
         }

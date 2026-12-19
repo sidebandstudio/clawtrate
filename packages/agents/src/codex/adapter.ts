@@ -19,7 +19,7 @@ import type {
 import { COULD_NOT_LOOK } from "../adapter.ts";
 import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
-import { ProgramNotFoundError } from "../find.ts";
+import type { FoundProgram, LaunchHost } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
   codexAskCall,
@@ -28,13 +28,15 @@ import {
   previewName,
   codexLaunch,
   codexNameCall,
+  codexNameProgram,
   codexToolServerList,
   CODEX_PLANS,
   CODEX_SIGN_IN,
   CODEX_TOOL_SERVER_LIST_MS,
   codexProgramLaunch,
+  codexSessionLaunch,
   enabledToolServers,
-  findCodex,
+  findCodexProgram,
   refuseNul,
   type CodexLaunch,
 } from "./launch.ts";
@@ -57,6 +59,8 @@ export interface CodexAdapterOptions {
   readonly clock?: Clock;
   /** Starts the program a task's name is asked of; tests give a stand-in. */
   readonly startProgram?: StartProgram;
+  /** The computer its program is looked for on: this one, or a test's made-up one. */
+  readonly host?: LaunchHost;
   /** Gives back the engine's receipt on each done call of its tool; `CODEX_ENGINE_RECEIPTS` when not given. */
   readonly engineReceipts?: boolean;
 }
@@ -92,11 +96,12 @@ export class CodexAdapter implements AgentAdapter {
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
-    const launch = codexLaunch(input, this.#options.codexPath);
-    refuseNul(launch);
+    const { codexPath, host } = this.#options;
+    const named = codexLaunch(input, codexPath);
+    refuseNul(named);
     // A recording's transport stands in for the program, which is then not looked for.
-    if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
-      throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
+    const launch =
+      this.#options.start === undefined ? await codexSessionLaunch(input, codexPath, host) : named;
     const start = this.#options.start ?? spawnCodex;
     let process: CodexProcess;
     try {
@@ -119,7 +124,7 @@ export class CodexAdapter implements AgentAdapter {
    * at every look and `readModels` is not asked.
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await this.#find(input);
     if (codex === undefined) return { found: false };
     if (input.signal.aborted) return COULD_NOT_LOOK;
     const start = this.#options.start ?? spawnCodex;
@@ -158,7 +163,7 @@ export class CodexAdapter implements AgentAdapter {
 
   /** `codex login` of the `codex` a session would start. */
   async signInLaunch(input: LookInput): Promise<ProgramLaunch | undefined> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await this.#find(input);
     return codex === undefined ? undefined : codexProgramLaunch(codex, CODEX_SIGN_IN, input);
   }
 
@@ -167,7 +172,7 @@ export class CodexAdapter implements AgentAdapter {
    * short code and the page to hand over; the program runs until the login ends or is stopped.
    */
   async deviceSignIn(input: LookInput): Promise<DeviceSignInStart> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await this.#find(input);
     if (codex === undefined) return { failed: "not-found" };
     if (input.signal.aborted) return { failed: "could-not-start" };
     const start = this.#options.start ?? spawnCodex;
@@ -192,10 +197,11 @@ export class CodexAdapter implements AgentAdapter {
   async nameTask(input: NameTaskInput): Promise<string | undefined> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
-    const { codexPath } = this.#options;
     return withDeadline(program, input, async (signal) => {
-      const toolServers = await this.#toolServers(input, signal);
-      const call = codexNameCall(input, toolServers, codexPath);
+      // Looked for once: a later look could find another program, an install landing between.
+      const codex = codexNameProgram(input, this.#options.codexPath, this.#options.host);
+      const toolServers = await this.#toolServers(input, codex, signal);
+      const call = codexNameCall(input, codex, toolServers);
       refuseNul(call);
       return nameOf(
         await runProgram(start, call, program, signal),
@@ -206,6 +212,11 @@ export class CodexAdapter implements AgentAdapter {
     });
   }
 
+  /** The `codex` a session would start, with the launcher that led to it, looked for once. */
+  #find(input: LookInput) {
+    return findCodexProgram(input.env, this.#options.codexPath, this.#options.host);
+  }
+
   async illustrate(input: AskOnceInput): Promise<Illustration> {
     const safe = { ...input, env: imageEnvironment(input.env) };
     const options = this.#options;
@@ -214,10 +225,12 @@ export class CodexAdapter implements AgentAdapter {
       let process: CodexProcess;
       let step = "tool server discovery";
       try {
-        const tools = await this.#toolServers(safe, signal, true);
+        // Looked for once, in the environment it runs with: the list and the image program are one.
+        const codex = codexNameProgram(safe, options.codexPath, options.host);
+        const tools = await this.#toolServers(safe, codex, signal, true);
         signal.throwIfAborted();
         step = "program launch";
-        const launch = imageLaunch(safe, tools, options.codexPath);
+        const launch = imageLaunch(safe, codex, tools);
         refuseNul(launch);
         process = (options.start ?? spawnCodex)(launch);
       } catch {
@@ -233,10 +246,10 @@ export class CodexAdapter implements AgentAdapter {
   async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
-    const { codexPath } = this.#options;
     const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline(program, limits, async (signal) => {
-      const toolServers = await this.#toolServers(input, signal);
+      const codex = codexNameProgram(input, this.#options.codexPath, this.#options.host);
+      const toolServers = await this.#toolServers(input, codex, signal);
       // Only Codex needs files. The engine owns cleanup, including after Stop or a restart.
       for (const [index, data] of (input.images ?? []).entries()) {
         await writeFile(join(input.cwd, previewName(index)), Buffer.from(data, "base64"), {
@@ -245,7 +258,7 @@ export class CodexAdapter implements AgentAdapter {
           signal,
         });
       }
-      const call = codexAskCall(input, toolServers, codexPath);
+      const call = codexAskCall(input, codex, toolServers);
       refuseNul(call);
       let first = input.onFirstOutput;
       let answer: AskOnceAnswer | undefined;
@@ -294,6 +307,7 @@ export class CodexAdapter implements AgentAdapter {
   /** The person's enabled tool servers, so a one-call program can turn each off; none if unread. */
   async #toolServers(
     input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+    codex: FoundProgram,
     signal: AbortSignal,
     required = false,
   ): Promise<string[]> {
@@ -302,7 +316,7 @@ export class CodexAdapter implements AgentAdapter {
       "Codex",
       { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal },
       async (listing) => {
-        const call = codexToolServerList(input, this.#options.codexPath);
+        const call = codexToolServerList(input, codex);
         refuseNul(call);
         const listed = await runProgram(start, call, "Codex", listing);
         if (required && (listed.code !== 0 || !Array.isArray(JSON.parse(listed.stdout))))

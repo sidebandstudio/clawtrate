@@ -605,15 +605,17 @@ export function Shell({
     target: firstTarget,
     first: firstBotSetup,
     canAdmin,
+    interactive,
   });
   const holding = comingBack && lastSettled.target === firstTarget;
   if (
     !holding &&
     (lastSettled.target !== firstTarget ||
       lastSettled.first !== firstBotSetup ||
-      lastSettled.canAdmin !== canAdmin)
+      lastSettled.canAdmin !== canAdmin ||
+      lastSettled.interactive !== interactive)
   )
-    setLastSettled({ target: firstTarget, first: firstBotSetup, canAdmin });
+    setLastSettled({ target: firstTarget, first: firstBotSetup, canAdmin, interactive });
   const firstRunOn = holding ? lastSettled.first : firstBotSetup;
   // On the engine, the first run of a connection that may set agents up opens on what the bots run
   // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
@@ -637,8 +639,15 @@ export function Shell({
     setAgentsPage(false);
     setSignedInBacks((count) => count + 1);
   }
+  // The engine's client asks for no scopes of its own (`requestedScopes`), so while its link is down
+  // `interactive` reads false. Through a drop on the same target the page stays as the last welcome
+  // left it, and asks nothing of the engine until the next one, whose grant decides.
+  const agentsInteractive =
+    state.connection.status === "connected" ? interactive : holding && lastSettled.interactive;
   const agentsPageOpen =
-    interactive && engineAgents.length > 0 && (agentsPage === null ? firstRunOn : !!agentsPage);
+    agentsInteractive &&
+    engineAgents.length > 0 &&
+    (agentsPage === null ? firstRunOn : !!agentsPage);
   // Bring your bots over, opened from the first run or the machine's ready page, at its sources or
   // at a chosen folder's bots.
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
@@ -2255,6 +2264,9 @@ export function Shell({
               computer={state.connection.computer ?? "this computer"}
               away={!state.connection.scopes.includes("owner")}
               hello={state.connection.hello}
+              offline={state.connection.status !== "connected"}
+              engine={engineOn ?? ""}
+              stamp={state.connection.engine ? gatewayStamp(state.connection) : null}
               first={firstRunOn}
               opened={agentsPage ? agentsPage.open : null}
               machine={

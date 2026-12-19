@@ -10,7 +10,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -30,6 +32,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { npmScriptLauncher, PROGRAM, windowsHost } from "../../agents/test/windows-host.ts";
 import {
   INSTALLER_FETCH_MS,
   INSTALLER_MAX_BYTES,
@@ -83,10 +86,14 @@ const SCREEN_KEYCHAINS =
 const BACKGROUND_KEYCHAINS =
   '    "/Library/Keychains/System.keychain"\n    "/Library/Keychains/System.keychain"\n';
 
-/** A file named like the program, which nothing runs. */
+/**
+ * A file named like the program as this computer looks for it (on Windows `.exe`, starting as a
+ * program does, `PROGRAM`), which nothing runs.
+ */
 function placeProgram(folder: string, name: string): string {
-  const path = join(folder, name);
-  writeFileSync(path, "#!/bin/sh\nexit 3\n");
+  const windows = process.platform === "win32";
+  const path = join(folder, windows ? `${name}.exe` : name);
+  writeFileSync(path, windows ? PROGRAM : "#!/bin/sh\nexit 3\n");
   chmodSync(path, 0o755);
   return path;
 }
@@ -891,6 +898,31 @@ describe("the look at the agents' programs", () => {
     await work.lookAll();
     expect(entry("claude").state).toBe("not-signed-in");
   });
+
+  it.runIf(process.platform === "win32")(
+    "finds each program its Windows installer put in its folder after the engine started",
+    async () => {
+      const home = realpathSync.native(tempDir("person-"));
+      const env = ownEnvironment({ Path: "", USERPROFILE: home }, "win32", home);
+      const { work, entry } = setUpWork({ env, platform: "win32" });
+      await work.lookAll();
+      expect([entry("claude").state, entry("codex").state]).toEqual(["not-found", "not-found"]);
+      const [claudeFolder, codexFolder] = env.Path!.split(";");
+      // Each starts as a program does; nothing runs it.
+      for (const [folder, name] of [
+        [claudeFolder!, "claude.exe"],
+        [codexFolder!, "codex.exe"],
+      ] as const) {
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, name), PROGRAM);
+      }
+      await work.lookAll();
+      expect([entry("claude").state, entry("codex").state]).toEqual([
+        "not-signed-in",
+        "not-signed-in",
+      ]);
+    },
+  );
 });
 
 describe("an install", () => {
@@ -1138,11 +1170,7 @@ describe("an install", () => {
       expect(await call("agent.install", { agent: "claude" })).toEqual({
         value: { result: "failed", reason: "not-supported" },
       });
-      // A sign-in's command is checked exactly where it is started as is: not on Windows.
-      expect(entry("claude")).toMatchObject({
-        canInstall: false,
-        canSignIn: platform !== "win32",
-      });
+      expect(entry("claude")).toMatchObject({ canInstall: false, canSignIn: true });
       expect(entry("claude").installCommand).toContain("https://claude.ai/install.");
       expect(fetcher.asked).toEqual([]);
       expect(stand.launches).toEqual([]);
@@ -1372,6 +1400,15 @@ describe("the set-up starter", () => {
         },
       ],
     ]);
+  });
+
+  it("throws for a program Node could not start, and takes the error Node gives after", () => {
+    // Node's handle for a program it could not start: no process id, and the error a turn later.
+    const child = Object.assign(new EventEmitter(), { pid: undefined, kill: () => true });
+    const spawn = (() => child) as never;
+    const launch = { command: "/x/claude", args: ["auth", "login"], cwd: "/x", env: {} };
+    expect(() => setUpStarter(spawn)(launch)).toThrow();
+    expect(() => child.emit("error", new Error("spawn /x/claude ENOENT"))).not.toThrow();
   });
 });
 
@@ -1881,6 +1918,45 @@ describe("a sign-in stopped before it started", () => {
   });
 });
 
+describe("a sign-in whose program can't be started", () => {
+  it("answers could-not-start, never shows it signing in and keeps no end", async () => {
+    const folder = tempDir("agents-path-");
+    placeProgram(folder, "claude");
+    const claude = claudeChecks();
+    const work = createAgentWork({
+      record: testRecord(recordPath()),
+      agents: new Map<string, AgentAdapter>([
+        ["claude", new ClaudeAdapter({ ...claude, startProgram: claude.start })],
+      ]),
+      env: { PATH: folder },
+      cwd: tempDir("engine-home-"),
+      clock: countingClock(),
+      setUp: {
+        // The engine's own starter, its program gone after the check: Node gives back a handle
+        // and says only after that it could not start it. Nothing runs.
+        start: (launch) => {
+          rmSync(launch.command);
+          return setUpStarter()(launch);
+        },
+        home: tempDir("person-"),
+      },
+    });
+    onTestFinished(() => work.close());
+    const shown: ShellAgent[] = [];
+    work.subscribe(() => shown.push(...work.list()));
+    expect(
+      await work.callers["agent.sign-in"]!({ agent: "claude" }, new AbortController().signal),
+    ).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    await settle();
+    expect(shown.some((each) => each.signingIn)).toBe(false);
+    expect(work.list().find((each) => each.agent === "claude")).toMatchObject({
+      state: "not-signed-in",
+      signingIn: false,
+      lastSignIn: null,
+    });
+  });
+});
+
 describe("a sign-in's command", () => {
   /** Claude Code's adapter, with its sign-in's command changed by `change`. */
   class Changed extends ClaudeAdapter {
@@ -1932,13 +2008,533 @@ describe("a sign-in's command", () => {
     for (const call of claude.state.calls) expect(call.env).toEqual(env);
     expect((codex.state.launches[0] as ProgramLaunch).env).toEqual(env);
   });
+});
 
-  it("is not started on Windows", async () => {
-    const { folder, stand, call } = setUpWork({ platform: "win32" });
-    placeProgram(folder, "claude");
-    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
-      value: { result: "failed", reason: "not-supported" },
+describe("F-474: a sign-in on Windows", () => {
+  /** Claude Code's adapter, found signed out, whose sign-in starts `command`. */
+  class Starting extends ClaudeAdapter {
+    readonly #command: string;
+    constructor(command: string) {
+      super();
+      this.#command = command;
+    }
+    override async look(): Promise<AgentLook> {
+      return { found: true, signedIn: false };
+    }
+    override async signInLaunch(input: Parameters<ClaudeAdapter["signInLaunch"]>[0]) {
+      return { command: this.#command, args: ["auth", "login"], cwd: input.cwd, env: input.env };
+    }
+  }
+
+  it("starts only the program a session would start, its path compared as Windows resolves it, with the platform passed in", async () => {
+    // A made-up computer: only these files, each name matching whatever its case, and two links
+    // to Claude Code's program, a launcher's name and another program's.
+    const paths = ["C:\\Tools\\claude.exe", "C:\\Other\\claude.exe"];
+    const links = ["C:\\Tools\\claude.cmd", "C:\\Alias\\claude.exe"];
+    // `\\?\` before a drive's path hands the rest to the file system as it is.
+    const real = (given: string) => {
+      const path = given.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/u, "");
+      return links.some((link) => link.toLowerCase() === path.toLowerCase())
+        ? paths[0]
+        : paths.find((each) => each.toLowerCase() === path.toLowerCase());
+    };
+    const host = {
+      platform: "win32" as const,
+      exists: (path: string) => real(path) !== undefined,
+      read: () => undefined,
+      // Each file starts as a Windows program does.
+      withFile: <T>(path: string, use: (at: (position: number, length: number) => Buffer) => T) => {
+        if (real(path) === undefined) return undefined;
+        const bytes = Buffer.from(PROGRAM, "latin1");
+        return use((position, length) => bytes.subarray(position, position + length));
+      },
+      real,
+    };
+    const env = { Path: "C:\\Tools", PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+    const signIn = async (command: string, path = env) => {
+      // The engine's own starter, over a stand-in for Node's spawn: nothing runs.
+      const spawned: unknown[][] = [];
+      const child = Object.assign(new EventEmitter(), {
+        pid: 1,
+        kill: () => (setImmediate(() => child.emit("exit", null, "SIGTERM")), true),
+      });
+      const spawn = ((...args: unknown[]) => (spawned.push(args), child)) as never;
+      const cwd = tempDir("engine-home-");
+      const work = createAgentWork({
+        record: testRecord(recordPath()),
+        agents: new Map<string, AgentAdapter>([["claude", new Starting(command)]]),
+        env: path,
+        cwd,
+        clock: countingClock(),
+        setUp: { start: setUpStarter(spawn), platform: "win32", home: tempDir("person-"), host },
+      });
+      onTestFinished(() => work.close());
+      const asked = work.callers["agent.sign-in"]!(
+        { agent: "claude" },
+        new AbortController().signal,
+      );
+      return { answer: await asked, spawned, cwd };
+    };
+    for (const same of ["C:\\Tools\\claude.exe", "c:\\TOOLS\\Claude.EXE"]) {
+      const { answer, spawned, cwd } = await signIn(same);
+      expect(answer).toEqual({ value: { result: "started", id: expect.any(String) } });
+      // The program the engine found, not the adapter's spelling of it, with no shell and every
+      // stream ignored.
+      expect(spawned).toEqual([
+        [
+          "C:\\Tools\\claude.exe",
+          ["auth", "login"],
+          { cwd, env, stdio: ["ignore", "ignore", "ignore"], detached: false, shell: false },
+        ],
+      ]);
+    }
+    const refused = { answer: { value: { result: "failed", reason: "could-not-start" } } };
+    for (const other of [
+      // A launcher's name and another path, each leading to that program.
+      "C:\\Tools\\claude.cmd",
+      "C:\\Alias\\claude.exe",
+      "C:\\Other\\claude.exe",
+      "C:\\Missing\\claude.exe",
+      "C:\\Tools\\..\\Tools\\claude.exe",
+      "C:\\Tools\\claude.exe.",
+      "\\\\?\\C:\\Tools\\claude.exe",
+    ])
+      expect(await signIn(other)).toMatchObject({ ...refused, spawned: [] });
+    // A PATH folder written with `\\?\`: both looks find the program in its plain spelling, which
+    // starts; the adapter's `\\?\` spelling of it still doesn't.
+    const verbatim = { Path: "\\\\?\\C:\\Tools", PATHEXT: env.PATHEXT };
+    const plain = await signIn("C:\\Tools\\claude.exe", verbatim);
+    expect(plain.answer).toEqual({ value: { result: "started", id: expect.any(String) } });
+    expect(plain.spawned.map(([command]) => command)).toEqual(["C:\\Tools\\claude.exe"]);
+    expect(await signIn("\\\\?\\C:\\Tools\\claude.exe", verbatim)).toMatchObject({
+      ...refused,
+      spawned: [],
     });
+    // No program where a session would look: whatever the adapter names, nothing starts.
+    const nowhere = { Path: "C:\\Empty", PATHEXT: env.PATHEXT };
+    expect(await signIn("C:\\Tools\\claude.exe", nowhere)).toMatchObject({
+      ...refused,
+      spawned: [],
+    });
+  });
+
+  it("starts Codex with what its launcher's script would hand it, as the engine's own look finds it, and nothing else, with the platform passed in", async () => {
+    // A made-up computer with Codex as npm installs it; nothing runs.
+    const npm = "C:\\Users\\person\\AppData\\Roaming\\npm";
+    const codex = `${npm}\\node_modules\\@openai\\codex`;
+    const platform = `${codex}\\node_modules\\@openai\\codex-win32-x64`;
+    const program = `${platform}\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`;
+    const host = windowsHost({
+      [`${npm}\\codex.cmd`]: npmScriptLauncher("node_modules\\@openai\\codex\\bin\\codex.js"),
+      [`${codex}\\bin\\codex.js`]: "a script",
+      [`${codex}\\package.json`]: JSON.stringify({
+        name: "@openai/codex",
+        version: "0.177.3",
+        optionalDependencies: { "@openai/codex-win32-x64": "npm:@openai/codex@0.177.3-win32-x64" },
+      }),
+      [`${platform}\\package.json`]: JSON.stringify({
+        name: "@openai/codex",
+        version: "0.177.3-win32-x64",
+        os: ["win32"],
+        cpu: ["x64"],
+      }),
+      [program]: PROGRAM,
+    });
+    /** Codex's adapter on that computer, its sign-in's command changed by `change`. */
+    class Changed extends CodexAdapter {
+      readonly #change: (launch: ProgramLaunch) => ProgramLaunch;
+      constructor(
+        start: ConstructorParameters<typeof CodexAdapter>[0]["start"],
+        change: (launch: ProgramLaunch) => ProgramLaunch,
+      ) {
+        super({ version: "0.0.0", host, ...(start === undefined ? {} : { start }) });
+        this.#change = change;
+      }
+      override async signInLaunch(input: Parameters<CodexAdapter["signInLaunch"]>[0]) {
+        const launch = await super.signInLaunch(input);
+        return launch && this.#change(launch);
+      }
+    }
+    // Another manager's mark and a terminal's token, which Codex's script takes out.
+    const path = { Path: npm, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+    const env = { ...path, codex_managed_by_bun: "1", OSC7577_TOKEN: "pane" };
+    const managed = { ...path, CODEX_MANAGED_PACKAGE_ROOT: codex, CODEX_MANAGED_BY_NPM: "1" };
+    const signIn = async (
+      change: (launch: ProgramLaunch) => ProgramLaunch = (launch) => launch,
+    ) => {
+      const stand = setUpStand();
+      const cwd = tempDir("engine-home-");
+      const work = createAgentWork({
+        record: testRecord(recordPath()),
+        agents: new Map<string, AgentAdapter>([
+          ["codex", new Changed(codexChecks().start, change)],
+        ]),
+        env,
+        cwd,
+        clock: countingClock(),
+        setUp: { start: stand.start, platform: "win32", home: tempDir("person-"), host },
+      });
+      onTestFinished(() => work.close());
+      const asked = work.callers["agent.sign-in"]!(
+        { agent: "codex" },
+        new AbortController().signal,
+      );
+      return { answer: await asked, launches: stand.launches, cwd };
+    };
+    const started = await signIn();
+    expect(started.answer).toEqual({ value: { result: "started", id: expect.any(String) } });
+    expect(started.launches).toEqual([
+      { command: program, args: ["login"], cwd: started.cwd, env: managed },
+    ]);
+    const without = (from: Readonly<Record<string, string>>, name: string) =>
+      Object.fromEntries(Object.entries(from).filter(([key]) => key !== name));
+    for (const change of [
+      // As a program found as itself starts: the environment as it was given.
+      (launch: ProgramLaunch) => ({ ...launch, env }),
+      (launch: ProgramLaunch) => ({ ...launch, env: path }),
+      // Another manager's mark, Codex's package elsewhere, a mark in another case, a token kept.
+      (launch: ProgramLaunch) => ({
+        ...launch,
+        env: { ...without(launch.env, "CODEX_MANAGED_BY_NPM"), CODEX_MANAGED_BY_PNPM: "1" },
+      }),
+      (launch: ProgramLaunch) => ({
+        ...launch,
+        env: { ...launch.env, CODEX_MANAGED_PACKAGE_ROOT: `${npm}\\elsewhere` },
+      }),
+      (launch: ProgramLaunch) => ({ ...launch, env: { ...launch.env, codex_managed_by_npm: "1" } }),
+      (launch: ProgramLaunch) => ({ ...launch, env: { ...launch.env, OSC7577_TOKEN: "pane" } }),
+      // Its launcher, which leads to the same program.
+      (launch: ProgramLaunch) => ({ ...launch, command: `${npm}\\codex.cmd` }),
+    ]) {
+      const refused = await signIn(change);
+      expect(refused.answer).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+      expect(refused.launches).toEqual([]);
+    }
+  });
+
+  it.runIf(process.platform === "win32")(
+    "starts the program npm's launcher leads to, never the launcher, on this computer",
+    async () => {
+      const { folder, cwd, env, stand, call } = setUpWork({ platform: "win32" });
+      // Nothing there yet: the look says so, and nothing starts.
+      for (const agent of ["claude", "codex"])
+        expect(await call("agent.sign-in", { agent })).toEqual({
+          value: { result: "failed", reason: "not-found" },
+        });
+      expect(stand.launches).toEqual([]);
+      /** A file at `path`, its folders made; nothing runs it. */
+      const place = (path: string, text: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, text);
+        return path;
+      };
+      // Each launcher as npm (cmd-shim 8) writes it, for a program and for a Node script.
+      const head =
+        "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n";
+      place(
+        join(folder, "claude.cmd"),
+        `${head}"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n`,
+      );
+      place(
+        join(folder, "codex.cmd"),
+        `${head}\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`,
+      );
+      // Each program first the text an install leaves when it is missing: no program, so no look
+      // finds one and nothing starts.
+      const placeholder = 'echo "Error: native binary not installed." >&2\nexit 1\n';
+      const claudePath = place(
+        join(folder, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
+        placeholder,
+      );
+      const codex = join(folder, "node_modules", "@openai", "codex");
+      place(join(codex, "bin", "codex.js"), "a script");
+      const [name, triple] =
+        process.arch === "arm64"
+          ? ["codex-win32-arm64", "aarch64-pc-windows-msvc"]
+          : ["codex-win32-x64", "x86_64-pc-windows-msvc"];
+      // Each manifest as 0.177.3 publishes it.
+      const version = `0.177.3-win32-${process.arch}`;
+      place(
+        join(codex, "package.json"),
+        JSON.stringify({
+          name: "@openai/codex",
+          version: "0.177.3",
+          optionalDependencies: { [`@openai/${name}`]: `npm:@openai/codex@${version}` },
+        }),
+      );
+      const platform = join(codex, "node_modules", "@openai", name);
+      place(
+        join(platform, "package.json"),
+        JSON.stringify({ name: "@openai/codex", version, os: ["win32"], cpu: [process.arch] }),
+      );
+      const codexPath = place(join(platform, "vendor", triple, "bin", "codex.exe"), placeholder);
+      for (const agent of ["claude", "codex"])
+        expect(await call("agent.sign-in", { agent })).toEqual({
+          value: { result: "failed", reason: "not-found" },
+        });
+      expect(stand.launches).toEqual([]);
+      // Then programs, starting as every Windows program does; none ever runs.
+      place(claudePath, PROGRAM);
+      place(codexPath, PROGRAM);
+      expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+        value: { result: "started", id: expect.any(String) },
+      });
+      expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
+        value: { result: "started", id: expect.any(String) },
+      });
+      // Codex with what its launcher's script would hand it: its package, and npm's mark.
+      const managed = {
+        ...env,
+        CODEX_MANAGED_PACKAGE_ROOT: realpathSync.native(codex),
+        CODEX_MANAGED_BY_NPM: "1",
+      };
+      expect(stand.launches).toEqual([
+        { command: realpathSync.native(claudePath), args: ["auth", "login"], cwd, env },
+        { command: realpathSync.native(codexPath), args: ["login"], cwd, env: managed },
+      ]);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "starts the program in a PATH folder written with \\\\?\\ in its plain spelling, on this computer",
+    async () => {
+      const folder = realpathSync.native(tempDir("agents-path-"));
+      const env = { PATH: `\\\\?\\${folder}` };
+      const { cwd, stand, call } = setUpWork({ platform: "win32", env });
+      const program = placeProgram(folder, "claude");
+      expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+        value: { result: "started", id: expect.any(String) },
+      });
+      expect(stand.launches).toEqual([{ command: program, args: ["auth", "login"], cwd, env }]);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "starts nothing in another package that a junction at the agent's package leads to, on this computer",
+    async () => {
+      const { folder, stand, call } = setUpWork({ platform: "win32" });
+      const place = (path: string, text: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, text);
+      };
+      const head =
+        "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n";
+      place(
+        join(folder, "claude.cmd"),
+        `${head}"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n`,
+      );
+      place(
+        join(folder, "codex.cmd"),
+        `${head}\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`,
+      );
+      // Another package beside them, with a program where each agent's would be; none ever runs.
+      const [name, triple] =
+        process.arch === "arm64"
+          ? ["codex-win32-arm64", "aarch64-pc-windows-msvc"]
+          : ["codex-win32-x64", "x86_64-pc-windows-msvc"];
+      const other = join(folder, "node_modules", "other");
+      // Its manifest Codex's for this processor, as Codex's own declares it: only where the
+      // junction leads keeps it out.
+      const version = `0.177.3-win32-${process.arch}`;
+      place(
+        join(other, "package.json"),
+        JSON.stringify({ name: "@openai/codex", version, os: ["win32"], cpu: [process.arch] }),
+      );
+      place(join(other, "bin", "claude.exe"), PROGRAM);
+      place(join(other, "vendor", triple, "bin", "codex.exe"), PROGRAM);
+      // Claude Code's package, and Codex's package for this processor, each a junction to it.
+      const junction = (from: string) => {
+        mkdirSync(dirname(from), { recursive: true });
+        symlinkSync(other, from, "junction");
+      };
+      junction(join(folder, "node_modules", "@anthropic-ai", "claude-code"));
+      const codex = join(folder, "node_modules", "@openai", "codex");
+      place(join(codex, "bin", "codex.js"), "a script");
+      place(
+        join(codex, "package.json"),
+        JSON.stringify({
+          name: "@openai/codex",
+          version: "0.177.3",
+          optionalDependencies: { [`@openai/${name}`]: `npm:@openai/codex@${version}` },
+        }),
+      );
+      junction(join(codex, "node_modules", "@openai", name));
+      for (const agent of ["claude", "codex"])
+        expect(await call("agent.sign-in", { agent })).toEqual({
+          value: { result: "failed", reason: "not-found" },
+        });
+      expect(stand.launches).toEqual([]);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "starts Codex's program through the alias pnpm 11 links for this processor, and none another version's, on this computer",
+    async () => {
+      const place = (path: string, text: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, text);
+        return path;
+      };
+      const junction = (from: string, to: string) => {
+        mkdirSync(dirname(from), { recursive: true });
+        symlinkSync(to, from, "junction");
+      };
+      const [tag, triple] =
+        process.arch === "arm64"
+          ? ["win32-arm64", "aarch64-pc-windows-msvc"]
+          : ["win32-x64", "x86_64-pc-windows-msvc"];
+      /**
+       * Codex installed by pnpm 11.9 in a home of its own: its launcher in `bin`, its install a
+       * junction to Codex in the store, and the alias Codex declares for this processor a junction to
+       * Codex at `version` there, under Codex's own name. Each manifest as 0.177.3 publishes it.
+       */
+      const pnpm11 = (version: string) => {
+        const home = join(realpathSync.native(tempDir("pnpm-")), "pnpm");
+        const install = "1ab8-1a269efd57f";
+        const target = `..\\global\\v11\\${install}\\node_modules\\@openai\\codex\\bin\\codex.js`;
+        place(
+          join(home, "bin", "codex.CMD"),
+          `@SETLOCAL\r\n@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\${target}" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  "%~dp0\\${target}" %*\r\n)\r\n`,
+        );
+        const inStore = (at: string) =>
+          join(home, "store", "v11", "links", "@openai", "codex", at, "97467f61", "node_modules");
+        const codex = join(inStore("0.177.3"), "@openai", "codex");
+        place(
+          join(codex, "package.json"),
+          JSON.stringify({
+            name: "@openai/codex",
+            version: "0.177.3",
+            bin: { codex: "bin/codex.js" },
+            optionalDependencies: {
+              [`@openai/codex-${tag}`]: `npm:@openai/codex@0.177.3-${tag}`,
+            },
+          }),
+        );
+        place(join(codex, "bin", "codex.js"), "a script");
+        junction(join(home, "global", "v11", install, "node_modules", "@openai", "codex"), codex);
+        const platform = join(inStore(version), "@openai", "codex");
+        place(
+          join(platform, "package.json"),
+          JSON.stringify({ name: "@openai/codex", version, os: ["win32"], cpu: [process.arch] }),
+        );
+        const program = place(join(platform, "vendor", triple, "bin", "codex.exe"), PROGRAM);
+        junction(join(dirname(codex), `codex-${tag}`), platform);
+        return { env: { PATH: join(home, "bin") }, program, codex };
+      };
+
+      const declared = pnpm11(`0.177.3-${tag}`);
+      const { cwd, stand, call } = setUpWork({ platform: "win32", env: declared.env });
+      expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
+        value: { result: "started", id: expect.any(String) },
+      });
+      // With what Codex's script would hand it: its package where the store keeps it, and pnpm's mark.
+      const env = {
+        ...declared.env,
+        CODEX_MANAGED_PACKAGE_ROOT: realpathSync.native(declared.codex),
+        CODEX_MANAGED_BY_PNPM: "1",
+      };
+      expect(stand.launches).toEqual([
+        { command: realpathSync.native(declared.program), args: ["login"], cwd, env },
+      ]);
+
+      const another = setUpWork({ platform: "win32", env: pnpm11(`0.170.0-${tag}`).env });
+      expect(await another.call("agent.sign-in", { agent: "codex" })).toEqual({
+        value: { result: "failed", reason: "not-found" },
+      });
+      expect(another.stand.launches).toEqual([]);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "starts Codex's program that pnpm's launcher in a project's .bin leads to in the project's own store, and none outside it, on this computer",
+    async () => {
+      const place = (path: string, text: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, text);
+        return path;
+      };
+      const [tag, triple] =
+        process.arch === "arm64"
+          ? ["win32-arm64", "aarch64-pc-windows-msvc"]
+          : ["win32-x64", "x86_64-pc-windows-msvc"];
+      /**
+       * A project's pnpm 11.9 install of Codex: its launcher in `node_modules\.bin`, Codex in one
+       * folder of the project's store, and the alias Codex declares for this processor a junction
+       * to Codex at that processor's version, at `platform` or in that store. Each manifest as
+       * 0.177.3 publishes it.
+       */
+      const project = (platform?: string) => {
+        const modules = join(realpathSync.native(tempDir("pnpm-project-")), "node_modules");
+        const at = "@openai+codex@0.177.3";
+        const target = `..\\.pnpm\\${at}\\node_modules\\@openai\\codex\\bin\\codex.js`;
+        const nodePath = join(modules, ".pnpm", "node_modules");
+        place(
+          join(modules, ".bin", "codex.CMD"),
+          `@SETLOCAL\r\n@IF NOT DEFINED NODE_PATH (\r\n  @SET "NODE_PATH=${nodePath}"\r\n) ELSE (\r\n  @SET "NODE_PATH=${nodePath};%NODE_PATH%"\r\n)\r\n@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\${target}" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  "%~dp0\\${target}" %*\r\n)\r\n`,
+        );
+        const codex = join(modules, ".pnpm", at, "node_modules", "@openai", "codex");
+        place(
+          join(codex, "package.json"),
+          JSON.stringify({
+            name: "@openai/codex",
+            version: "0.177.3",
+            bin: { codex: "bin/codex.js" },
+            optionalDependencies: {
+              [`@openai/codex-${tag}`]: `npm:@openai/codex@0.177.3-${tag}`,
+            },
+          }),
+        );
+        place(join(codex, "bin", "codex.js"), "a script");
+        const processor =
+          platform ?? join(modules, ".pnpm", `${at}-${tag}`, "node_modules", "@openai", "codex");
+        place(
+          join(processor, "package.json"),
+          JSON.stringify({
+            name: "@openai/codex",
+            version: `0.177.3-${tag}`,
+            os: ["win32"],
+            cpu: [process.arch],
+          }),
+        );
+        const program = place(join(processor, "vendor", triple, "bin", "codex.exe"), PROGRAM);
+        symlinkSync(processor, join(dirname(codex), `codex-${tag}`), "junction");
+        return { env: { PATH: join(modules, ".bin") }, program, codex };
+      };
+
+      const local = project();
+      const { cwd, stand, call } = setUpWork({ platform: "win32", env: local.env });
+      expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
+        value: { result: "started", id: expect.any(String) },
+      });
+      // With what Codex's script would hand it: its package in the project's store, and pnpm's mark.
+      const env = {
+        ...local.env,
+        CODEX_MANAGED_PACKAGE_ROOT: realpathSync.native(local.codex),
+        CODEX_MANAGED_BY_PNPM: "1",
+      };
+      expect(stand.launches).toEqual([
+        { command: realpathSync.native(local.program), args: ["login"], cwd, env },
+      ]);
+
+      // The alias a junction to a package of Codex's name outside the project's store.
+      const outside = join(realpathSync.native(tempDir("pnpm-outside-")), "node_modules");
+      const escaped = setUpWork({
+        platform: "win32",
+        env: project(join(outside, "@openai", "codex")).env,
+      });
+      expect(await escaped.call("agent.sign-in", { agent: "codex" })).toEqual({
+        value: { result: "failed", reason: "not-found" },
+      });
+      expect(escaped.stand.launches).toEqual([]);
+    },
+  );
+
+  it("from another computer is not offered: it reads the program's output and its browser is a POSIX path", async () => {
+    const { stand, call } = setUpWork({ platform: "win32" });
+    for (const agent of ["claude", "codex"])
+      expect(await call("agent.sign-in.away", { agent })).toEqual({
+        value: { result: "failed", reason: "not-supported" },
+      });
     expect(stand.launches).toEqual([]);
   });
 });
@@ -1980,6 +2576,60 @@ describe("agents.look asked again at once", () => {
       value: { subscription: work.id, state: "not-signed-in" },
     });
     expect(claude.state.calls).toHaveLength(calls + 4);
+  });
+
+  it("looks now at the one subscription a person asks again for, a moment after a look said it was signed out", async () => {
+    const { work, folder, claude, codex, clock, call, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    await call("agents.look");
+    expect(entry("codex").state).toBe("not-signed-in");
+    const looks = codex.state.launches.length;
+    const checks = claude.state.calls.length;
+    // Signed in just now, in the program itself.
+    codex.state.signed = "yes";
+    // Asked as before, the look a moment old is the answer, and nothing starts.
+    await call("agents.look");
+    expect(await call("agents.look", { subscription: "codex" })).toMatchObject({
+      value: { subscription: "codex", state: "not-signed-in" },
+    });
+    expect(codex.state.launches).toHaveLength(looks);
+    // Asked again, it looks now; two asks together share the one look.
+    const [first, second] = await Promise.all([
+      call("agents.look", { subscription: "codex", again: true }),
+      call("agents.look", { subscription: "codex", again: true }),
+    ]);
+    expect(first).toMatchObject({ value: { subscription: "codex", state: "ready" } });
+    expect(second).toEqual(first);
+    expect(codex.state.launches).toHaveLength(looks + 1);
+    expect(entry("codex").state).toBe("ready");
+    // Claude Code's program is not looked at.
+    expect(claude.state.calls).toHaveLength(checks);
+    // That look is what an ask without again then gets, with nothing started.
+    await call("agents.look");
+    expect(await call("agents.look", { subscription: "codex" })).toMatchObject({
+      value: { state: "ready" },
+    });
+    expect(codex.state.launches).toHaveLength(looks + 1);
+    // A look under way, as a follow starts one, is joined rather than started again.
+    clock.advance(FOLLOW_LOOK_MS);
+    work.followed();
+    await call("agents.look", { subscription: "codex", again: true });
+    expect(codex.state.launches).toHaveLength(looks + 2);
+  });
+
+  it("refuses again that is not true, or that names no subscription, and starts nothing", async () => {
+    const { folder, claude, codex, call } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    const refused = { refused: "Name one subscription to look at again, with again: true." };
+    for (const again of [false, "true", 1, null, {}])
+      expect(await call("agents.look", { subscription: "codex", again })).toEqual(refused);
+    expect(await call("agents.look", { again: true })).toEqual(refused);
+    expect(codex.state.launches).toEqual([]);
+    expect(claude.state.calls).toEqual([]);
+    // A client that sends no again is answered as before.
+    expect(await call("agents.look", {})).toMatchObject({ value: { agents: [{}, {}] } });
   });
 
   it("looks again when a person pressed for it, however recent the last look", async () => {

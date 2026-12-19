@@ -733,10 +733,17 @@ export type BridgeCommand =
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
-   * engine, each added subscription is also looked at on its own folder. `fresh`, from a person's
-   * Check again: on the engine, the agents are looked at again however recent the last look.
+   * engine, each added subscription is also looked at on its own folder. `fresh` skips a recent
+   * look when refreshing all agents. Check again names one agent in `again`. Only its default
+   * subscription gets a fresh look, and only on the engine named by `stamp` when given.
    */
-  | { type: "refreshAccounts"; named?: true; fresh?: true }
+  | {
+      type: "refreshAccounts";
+      named?: true;
+      fresh?: true;
+      again?: EngineAgentKind;
+      stamp?: GatewayStamp;
+    }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -754,12 +761,13 @@ export type BridgeCommand =
   | { type: "dismissEngineUpdate" }
   /**
    * `away`: for a person at another computer, the sign-in that opens nothing there: its address,
-   * and the device way's code, come in the answer alone, for the screen that asked.
+   * and the device way's code, come in the answer alone, for the screen that asked. `stamp`: the
+   * engine the screen asked, or its sign-in started on (`GatewayStamp`); any other is sent nothing.
    */
-  | { type: "signInAgent"; agent: EngineAgentKind; away?: true }
-  | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true }
+  | { type: "signInAgent"; agent: EngineAgentKind; away?: true; stamp?: GatewayStamp }
+  | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true; stamp?: GatewayStamp }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
-  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
+  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; stamp?: GatewayStamp }
   /**
    * On the engine, one question asked of a subscription's own agent outside any bot or task, on
    * the model named, with the shape its answer must have when one is given; no task is made and
@@ -3054,12 +3062,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
         stamp: gatewayStampOf(command.stamp),
       };
-    case "refreshAccounts":
-      return {
-        type: command.type,
-        ...(command.named === true ? { named: true as const } : {}),
-        ...(command.fresh === true ? { fresh: true as const } : {}),
-      };
+    case "refreshAccounts": {
+      const named = command.named === true ? { named: true as const } : {};
+      const stamp = command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) };
+      const fresh = command.fresh === true ? { fresh: true as const } : {};
+      if (command.again === undefined) return { type: command.type, ...named, ...fresh, ...stamp };
+      if (
+        command.again !== "claude" &&
+        command.again !== "codex" &&
+        command.again !== "opencode" &&
+        command.again !== "kiro" &&
+        command.again !== "copilot"
+      )
+        throw new Error("invalid agent");
+      return { type: command.type, ...named, ...fresh, again: command.again, ...stamp };
+    }
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };
@@ -3069,11 +3086,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "sendAgentSignInCode": {
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       const { agent } = command;
+      if (command.type === "installAgent") return { type: command.type, agent };
+      const stamp = command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) };
       if (command.type === "sendAgentSignInCode")
-        return { type: command.type, agent, code: secretText(command.code) };
-      if (command.type === "installAgent" || command.away !== true)
-        return { type: command.type, agent };
-      return { type: command.type, agent, away: true };
+        return { type: command.type, agent, code: secretText(command.code), ...stamp };
+      if (command.away !== true) return { type: command.type, agent, ...stamp };
+      return { type: command.type, agent, away: true, ...stamp };
     }
     case "checkEngineUpdate":
     case "dismissEngineUpdate":

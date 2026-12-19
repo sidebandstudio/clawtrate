@@ -96,6 +96,91 @@ describe("parseBridgeCommand", () => {
   });
 });
 
+describe("parseBridgeCommand for reading the accounts again", () => {
+  it("takes no agent, or one engine agent to check again at once, and refuses any other", () => {
+    expect(parseBridgeCommand({ type: "refreshAccounts" })).toEqual({ type: "refreshAccounts" });
+    expect(parseBridgeCommand({ type: "refreshAccounts", subscription: "codex" })).toEqual({
+      type: "refreshAccounts",
+    });
+    for (const again of ["claude", "codex", "opencode", "kiro", "copilot"] as const)
+      expect(parseBridgeCommand({ type: "refreshAccounts", again })).toEqual({
+        type: "refreshAccounts",
+        again,
+      });
+    for (const again of [true, "openclaw", "Codex", "", null, 1, ["codex"]])
+      expect(() => parseBridgeCommand({ type: "refreshAccounts", again })).toThrow("invalid agent");
+  });
+
+  it("keeps the engine a Check again is for, and refuses a stamp that names no engine", () => {
+    const stamp = { gatewayId: "made-up-studio-engine", target: 3 };
+    expect(parseBridgeCommand({ type: "refreshAccounts", again: "codex", stamp })).toEqual({
+      type: "refreshAccounts",
+      again: "codex",
+      stamp,
+    });
+    expect(parseBridgeCommand({ type: "refreshAccounts", stamp })).toEqual({
+      type: "refreshAccounts",
+      stamp,
+    });
+    expect(parseBridgeCommand({ type: "refreshAccounts", named: true, stamp })).toEqual({
+      type: "refreshAccounts",
+      named: true,
+      stamp,
+    });
+    for (const bad of [
+      null,
+      "made-up-studio-engine",
+      { gatewayId: 3, target: 3 },
+      { gatewayId: "x" },
+    ])
+      expect(() =>
+        parseBridgeCommand({ type: "refreshAccounts", again: "claude", stamp: bad }),
+      ).toThrow();
+  });
+});
+
+describe("parseBridgeCommand for an agent's sign-in on the engine", () => {
+  const stamp = { gatewayId: "made-up-studio-engine", target: 3 };
+
+  it("keeps the engine a sign-in's start, stop or code is for, and takes one without it", () => {
+    for (const away of [{ away: true }, {}] as const) {
+      for (const type of ["signInAgent", "stopAgentSignIn"] as const) {
+        expect(parseBridgeCommand({ type, agent: "codex", ...away, stamp })).toEqual({
+          type,
+          agent: "codex",
+          ...away,
+          stamp,
+        });
+        expect(parseBridgeCommand({ type, agent: "codex", ...away })).toEqual({
+          type,
+          agent: "codex",
+          ...away,
+        });
+      }
+    }
+    const code = { type: "sendAgentSignInCode", agent: "claude", code: "made-up-code-4b" } as const;
+    expect(parseBridgeCommand({ ...code, stamp })).toEqual({ ...code, stamp });
+    expect(parseBridgeCommand(code)).toEqual(code);
+    // An install has no stamp to keep.
+    expect(parseBridgeCommand({ type: "installAgent", agent: "claude", stamp })).toEqual({
+      type: "installAgent",
+      agent: "claude",
+    });
+  });
+
+  it("refuses a stamp that names no engine", () => {
+    for (const bad of [
+      null,
+      "made-up-studio-engine",
+      { gatewayId: 3, target: 3 },
+      { gatewayId: "x" },
+    ])
+      expect(() =>
+        parseBridgeCommand({ type: "stopAgentSignIn", agent: "claude", away: true, stamp: bad }),
+      ).toThrow();
+  });
+});
+
 describe("parseBridgeCommand for routines", () => {
   it("takes a run by its start when it has no run id, and the calendar's dates", () => {
     const session = "agent:marlow:cron:job-1:run:abc";

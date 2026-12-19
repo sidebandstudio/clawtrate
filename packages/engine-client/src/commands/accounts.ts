@@ -138,6 +138,12 @@ function lookAtNamed(client: EngineClient): Promise<void> {
 
 export const ACCOUNT_COMMANDS = {
   async refreshAccounts(command, { client }) {
+    if (command.stamp !== undefined) heldTo(client, command.stamp);
+    if (command.again !== undefined) {
+      // Engines that predate the targeted Check again also know to skip their cache.
+      await client.call("agents.look", { subscription: command.again, again: true, fresh: true });
+      return;
+    }
     // A press looks afresh; the app's own reads may be answered with a look from a moment ago.
     const look = command.fresh ? { fresh: true } : {};
     await Promise.all([

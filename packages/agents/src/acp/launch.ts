@@ -2,9 +2,9 @@
 // `AcpAgent`; the rest is the same for every one.
 
 import type { AgentModel, OpenSessionInput, PermissionMode, ProgramLaunch } from "../adapter.ts";
-import { isProgram, programOnPath } from "../find.ts";
-import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
+import { isProgram, programOnPath, THIS_HOST, type LaunchHost } from "../find.ts";
 import type { QuestionForm } from "./asks.ts";
+import { resolveOnWindows, windowsCommand } from "./windows.ts";
 import type { SettingName } from "./config.ts";
 
 /** One agent that speaks ACP: its program and what it does differently. */

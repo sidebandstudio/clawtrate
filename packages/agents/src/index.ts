@@ -26,7 +26,15 @@ export {
   proofIn,
   STARTED_TASK_ADDRESS,
 } from "./engine-tools.ts";
-export { ProgramNotFoundError, programOnPath, SignInNeededError } from "./find.ts";
+export {
+  ProgramNotFoundError,
+  SignInNeededError,
+  programOnPath,
+  sameProgram,
+  THIS_HOST,
+  type LaunchHost,
+} from "./find.ts";
+export { sessionProgram, sessionStart } from "./sign-in.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,

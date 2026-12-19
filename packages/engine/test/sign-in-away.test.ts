@@ -19,6 +19,7 @@ import { PassThrough } from "node:stream";
 import {
   ClaudeAdapter,
   SIGN_IN_BROWSER,
+  THIS_HOST,
   claudeSignInAddress,
   CodexAdapter,
   type AgentAdapter,
@@ -28,6 +29,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { PROGRAM } from "../../agents/test/windows-host.ts";
 import {
   awayStarter,
   createAgentWork,
@@ -142,10 +144,15 @@ function claudeScript(
   return { read };
 }
 
-/** A file named `codex`, which nothing runs: the adapter's stand-in transport is started instead. */
+/**
+ * A file named `codex` (on Windows `codex.exe`, starting as a program does, `PROGRAM`), which
+ * nothing runs: the adapter's stand-in transport is started instead.
+ */
 function placeCodex(folder: string) {
-  writeFileSync(join(folder, "codex"), "#!/bin/sh\nexit 3\n");
-  chmodSync(join(folder, "codex"), 0o755);
+  const windows = process.platform === "win32";
+  const path = join(folder, windows ? "codex.exe" : "codex");
+  writeFileSync(path, windows ? PROGRAM : "#!/bin/sh\nexit 3\n");
+  chmodSync(path, 0o755);
 }
 
 /**
@@ -165,6 +172,9 @@ function codexServer() {
     /** The start is left unanswered, as by an app-server that is slow. */
     holdStart: false,
     cancels: [] as unknown[],
+    holdCancel: false,
+    holdExit: false,
+    answerCancel: (_success: boolean) => {},
     deviceStops: 0,
   };
   const devices: { emit(frame: unknown): void; exit(): void }[] = [];
@@ -195,6 +205,11 @@ function codexServer() {
         }
         if (method === "account/login/cancel") {
           state.cancels.push(params);
+          if (state.holdCancel) {
+            state.answerCancel = (success) =>
+              reply(success ? { id, result: {} } : { id, error: { code: -32600, message: "no" } });
+            return;
+          }
           return reply({ id, result: {} });
         }
         reply({ id, error: { code: -32601, message: "unknown" } });
@@ -204,7 +219,7 @@ function codexServer() {
         return () => frames.off("frame", listener);
       },
       onExit(listener) {
-        const once = () => listener({ status: "error", error: "ended" });
+        const once = () => listener({ status: "cancelled" });
         exits.on("exit", once);
         return () => exits.off("exit", once);
       },
@@ -213,6 +228,7 @@ function codexServer() {
       transport,
       stop: () => {
         if (device) state.deviceStops += 1;
+        if (!state.holdExit) exits.emit("exit");
       },
     };
   };
@@ -243,11 +259,17 @@ async function awayEngine(options: { codex?: boolean } = {}) {
   const claude = claudeLooks();
   const codex = codexServer();
   const awayChildren: AwayChild[] = [];
+  const deadlines = { sleep: (ms: number) => new Promise<void>((done) => clock.after(ms, done)) };
   const agents = new Map<string, AgentAdapter>([
     ["claude", claude.adapter],
     ...(options.codex === false
       ? []
-      : [["codex", new CodexAdapter({ version: "0.0.0", start: codex.start })] as const]),
+      : [
+          [
+            "codex",
+            new CodexAdapter({ version: "0.0.0", start: codex.start, clock: deadlines }),
+          ] as const,
+        ]),
   ]);
   const work = createAgentWork({
     record,
@@ -704,6 +726,62 @@ describe("Claude Code's sign-in from another computer", () => {
 });
 
 describe("Codex's sign-in from another computer", () => {
+  for (const answer of ["success", "refusal", "timeout", "no exit"] as const) {
+    it(`F-474: both stops wait for the old login and its program before another can start, cancel ${answer}`, async () => {
+      const engine = await awayEngine();
+      placeCodex(engine.folder);
+      const phone = await engine.device();
+      const again = await phone.hello();
+      const other = await engine.device();
+      const payload = { agent: "codex" };
+      const { state, devices } = engine.codex;
+      expect(await ask(phone.peer, "agent.sign-in.away", payload)).toMatchObject({
+        value: { result: "started" },
+      });
+      state.holdCancel = state.holdExit = true;
+      const answers: unknown[] = [];
+      const stop = (peer: Peer) =>
+        ask(peer, "agent.sign-in.away.stop", payload).then((answer) => answers.push(answer));
+      const first = stop(phone.peer);
+      await until(() => expect(state.cancels).toHaveLength(1));
+      const second = stop(again);
+      try {
+        expect(await ask(other.peer, "agent.sign-in.away.stop", payload)).toEqual(NOT_YOURS);
+        const stillHeld = async () => {
+          expect(await ask(engine.me, "agent.sign-in.away", payload)).toEqual({
+            value: { result: "failed", reason: "signing-in" },
+          });
+          expect(engine.entry("codex").signingIn).toBe(true);
+          expect(devices).toHaveLength(1);
+          expect(answers).toEqual([]);
+        };
+        await stillHeld();
+        expect(state.deviceStops).toBe(0);
+        if (answer === "timeout") engine.clock.advance(5_000);
+        else state.answerCancel(answer === "success");
+        await until(() => expect(state.deviceStops).toBe(1));
+        await stillHeld();
+      } finally {
+        state.holdCancel = state.holdExit = false;
+        state.answerCancel(false);
+        if (answer !== "no exit") devices[0]!.exit();
+        else engine.clock.advance(4_000);
+      }
+      await Promise.all([first, second]);
+      const result =
+        answer === "no exit"
+          ? { refused: "The sign-in couldn't be stopped." }
+          : { value: { result: "stopped" } };
+      expect(answers).toEqual([result, result]);
+      expect(state.cancels).toHaveLength(1);
+      expect(state.deviceStops).toBe(1);
+      expect(await ask(again, "agent.sign-in.away", payload)).toMatchObject({
+        value: { result: "started" },
+      });
+      expect(devices).toHaveLength(2);
+    });
+  }
+
   it("hands the device way's page and short code over, ignores another login, and ends signed in", async () => {
     const engine = await awayEngine();
     placeCodex(engine.folder);
@@ -778,6 +856,40 @@ describe("Codex's sign-in from another computer", () => {
     expect(engine.codex.state.deviceStops).toBe(2);
     // Nothing was started on its side, so there is nothing to cancel.
     expect(engine.codex.state.cancels).toEqual([]);
+  });
+
+  it("started for a device whose connection ended before the answer: it runs on, refusing another start, until that device stops it", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    // The start goes, and the connection ends before its answer comes.
+    phone.peer.send({
+      t: "call",
+      id: "cut-off",
+      kind: "agent.sign-in.away",
+      payload: { agent: "codex" },
+    });
+    phone.peer.socket.close();
+    await until(() => expect(engine.entry("codex")).toMatchObject({ signingIn: true }));
+    const again = await phone.hello();
+    expect(await ask(again, "agent.sign-in.away", { agent: "codex" })).toEqual({
+      value: { result: "failed", reason: "signing-in" },
+    });
+    // The same device, on its new connection, stops it; then a start goes through.
+    expect(await ask(again, "agent.sign-in.away.stop", { agent: "codex" })).toEqual({
+      value: { result: "stopped" },
+    });
+    await until(() => expect(engine.codex.state.cancels).toEqual([{ loginId: "login-1" }]));
+    expect(await ask(again, "agent.sign-in.away", { agent: "codex" })).toEqual({
+      value: {
+        result: "started",
+        id: expect.any(String),
+        way: "device",
+        url: DEVICE_PAGE,
+        code: SHORT_CODE,
+        expiresAt: AWAY_SIGN_IN_LIMIT_MS,
+      },
+    });
   });
 
   it("answers device-off when the device way is not on, and ends expired or failed as Codex says", async () => {
@@ -1455,13 +1567,17 @@ describe("a sign-in under way belongs to the folder it began on", () => {
   /**
    * A named subscription with stand-in programs only: Claude Code's sign-in, local or from another
    * computer, as a child that records its starts, stops and the code written to it; and Codex's
-   * device way, as a start that hands back a child the test ends.
+   * device way, as a start that hands back a child the test ends. Claude Code's program is a file
+   * named as this computer's look finds it (on Windows `claude.exe`, starting as a program does,
+   * `PROGRAM`), which nothing runs.
    */
   function underWay(agent: "claude" | "codex") {
     const cwd = realpathSync(tempDir("under-way-"));
     const home = join(realpathSync(tempDir("under-way-folder-")), "work");
     mkdirSync(home);
-    writeFileSync(join(cwd, "claude"), "", { mode: 0o700 });
+    const windows = process.platform === "win32";
+    const program = join(cwd, windows ? "claude.exe" : "claude");
+    writeFileSync(program, windows ? PROGRAM : "", { mode: 0o700 });
     const record = testRecord(recordPath(), {
       deciders: subscriptionDeciders({ engineHome: cwd }),
     });
@@ -1484,8 +1600,11 @@ describe("a sign-in under way belongs to the folder it began on", () => {
         write: (text: string) => (state.writes.push(text), true),
       };
     };
-    /** Set to swap the folder while the launch is being made, before its program would start. */
-    const during = { launch: () => {} };
+    /**
+     * Set to swap the folder while the launch is being made, before its program would start;
+     * `check` runs at each file the engine looks at as it checks that program.
+     */
+    const during = { launch: () => {}, check: () => {} };
     const adapter = {
       kind: agent,
       look: async () => {
@@ -1496,7 +1615,7 @@ describe("a sign-in under way belongs to the folder it began on", () => {
         during.launch();
         return {
           cwd,
-          command: join(cwd, "claude"),
+          command: program,
           env: {
             PATH: cwd,
             CLAUDE_CONFIG_DIR: home,
@@ -1531,6 +1650,8 @@ describe("a sign-in under way belongs to the folder it began on", () => {
         start: child,
         startAway: child,
         canRun: () => true,
+        // This computer, as the engine looks for the program on it, with `during.check` at each file.
+        host: { ...THIS_HOST, exists: (path: string) => (during.check(), THIS_HOST.exists(path)) },
       } as never,
     });
     onTestFinished(() => work.close());
@@ -1566,8 +1687,17 @@ describe("a sign-in under way belongs to the folder it began on", () => {
   for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
     it(`${kind} on a folder replaced while its program is checked starts nothing, and the change is recorded`, async () => {
       const e = underWay("claude");
-      // Swapped once the launch is made, while its program is still being checked.
-      e.during.launch = () => process.nextTick(e.replace);
+      // Swapped once the launch is made, while its program is still being checked: at the first file
+      // the check looks at, or on the next turn while it waits on the file system, whichever comes
+      // first. On Windows the check reads each file with no wait between.
+      let swap = () => {
+        swap = () => {};
+        e.replace();
+      };
+      e.during.launch = () => {
+        e.during.check = () => swap();
+        process.nextTick(() => swap());
+      };
       expect(await e.call(kind)).toEqual({
         value: { result: "failed", reason: "could-not-start" },
       });

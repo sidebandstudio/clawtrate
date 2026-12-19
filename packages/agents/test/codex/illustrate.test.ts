@@ -1,6 +1,18 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { CodexAdapter } from "../../src/index.ts";
-import type { CodexLaunch } from "../../src/codex/launch.ts";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { CodexAdapter, type ProgramCall } from "../../src/index.ts";
+import type { CodexLaunch, LaunchHost } from "../../src/codex/launch.ts";
+import { npmScriptLauncher, PROGRAM, windowsHost } from "../windows-host.ts";
+
+/**
+ * The PATH the program is looked for on. On Windows, where the very program started is looked for
+ * first, a folder holding `codex.exe` (starting as a program does, `PROGRAM`), which nothing runs.
+ */
+const BIN = process.platform === "win32" ? tempDir("illustrate-bin-") : "bin";
+const CODEX = process.platform === "win32" ? join(BIN, "codex.exe") : "codex";
+if (process.platform === "win32") writeFileSync(CODEX, PROGRAM);
 
 const data =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -20,6 +32,8 @@ function setup(
     turn?: Record<string, unknown>;
     launchFailure?: boolean;
     listFailure?: boolean;
+    host?: LaunchHost;
+    env?: Record<string, string>;
   } = {},
 ) {
   const issues: string[] = [];
@@ -28,17 +42,22 @@ function setup(
   const sent: Record<string, unknown>[] = [];
   let receive!: (frame: unknown) => void;
   const launches: CodexLaunch[] = [];
+  const lists: ProgramCall[] = [];
   const stop = vi.fn();
   const turn = Promise.withResolvers<void>();
   const adapter = new CodexAdapter({
     version: "1",
-    startProgram: () => ({
-      ended: Promise.resolve({
-        code: options.listFailure ? 1 : 0,
-        stdout: '[{"name":"tools","enabled":true}]',
-      }),
-      stop() {},
-    }),
+    ...(options.host ? { host: options.host } : {}),
+    startProgram: (call) => {
+      lists.push(call);
+      return {
+        ended: Promise.resolve({
+          code: options.listFailure ? 1 : 0,
+          stdout: '[{"name":"tools","enabled":true}]',
+        }),
+        stop() {},
+      };
+    },
     start(launch) {
       if (options.launchFailure) throw Error("private program text");
       launches.push(launch);
@@ -120,8 +139,8 @@ function setup(
   });
   const controller = new AbortController();
   const result = adapter.illustrate({
-    env: {
-      PATH: "bin",
+    env: options.env ?? {
+      PATH: BIN,
       OPENAI_API_KEY: "unused",
       OPENAI_BASE_URL: "unused",
       CODEX_API_KEY: "unused",
@@ -134,14 +153,15 @@ function setup(
     images: [data],
     signal: controller.signal,
   });
-  return { sent, launches, stop, result, controller, turn, issues };
+  return { sent, launches, lists, stop, result, controller, turn, issues };
 }
 
 it("uses the selected plan and one isolated turn, taking only an inline image", async () => {
   const job = setup();
   expect(await job.result).toEqual({ photo: "data:image/png;base64," + data });
   expect(job.issues).toEqual([]);
-  expect(job.launches[0]?.env).toEqual({ PATH: "bin", CODEX_HOME: "subscription" });
+  expect(job.launches[0]?.command).toBe(CODEX);
+  expect(job.launches[0]?.env).toEqual({ PATH: BIN, CODEX_HOME: "subscription" });
   expect(job.launches[0]?.args).toEqual(
     expect.arrayContaining([
       "features.shell_tool=false",
@@ -376,4 +396,110 @@ it("reports the turn check that rejected otherwise usable inline artwork", async
   expect(failed.issues).toEqual([
     "turn/completed turn completion, id present, status present, error missing",
   ]);
+});
+
+it("lists tool servers and starts its image and a question's previews from the one program a Windows look finds", async () => {
+  // Codex as npm installs it on a made-up Windows computer: its launcher leads to the program.
+  const npm = "C:\\Users\\person\\AppData\\Roaming\\npm";
+  const root = `${npm}\\node_modules\\@openai\\codex`;
+  const platform = `${root}\\node_modules\\@openai\\codex-win32-x64`;
+  const program = `${platform}\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`;
+  const found = windowsHost({
+    [`${npm}\\codex.cmd`]: npmScriptLauncher("node_modules\\@openai\\codex\\bin\\codex.js"),
+    [`${root}\\bin\\codex.js`]: "a script",
+    [`${root}\\package.json`]: JSON.stringify({
+      name: "@openai/codex",
+      version: "0.177.3",
+      bin: { codex: "bin/codex.js" },
+      optionalDependencies: { "@openai/codex-win32-x64": "npm:@openai/codex@0.177.3-win32-x64" },
+    }),
+    [`${platform}\\package.json`]: JSON.stringify({
+      name: "@openai/codex",
+      version: "0.177.3-win32-x64",
+      os: ["win32"],
+      cpu: ["x64"],
+      files: ["vendor"],
+    }),
+    [program]: PROGRAM,
+  });
+  let looks = 0;
+  const host: LaunchHost = {
+    ...found,
+    read: (path) => ((looks += path.endsWith("codex.cmd") ? 1 : 0), found.read!(path)),
+  };
+  const given = { Path: npm, PATHEXT: ".COM;.EXE;.BAT;.CMD", OPENAI_API_KEY: "unused" };
+  // The image program's environment keeps only what it needs, then gets what Codex's script sets.
+  const env = {
+    Path: npm,
+    PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    CODEX_HOME: "subscription",
+    CODEX_MANAGED_PACKAGE_ROOT: root,
+    CODEX_MANAGED_BY_NPM: "1",
+  };
+  const job = setup(current, complete, "openai", "completed", { host, env: given });
+  expect(await job.result).toEqual({ photo: "data:image/png;base64," + data });
+  expect(looks).toBe(1);
+  expect(job.lists.map(({ command, args, env }) => ({ command, args, env }))).toEqual([
+    { command: program, args: expect.arrayContaining(["mcp", "list", "--json"]), env },
+  ]);
+  expect(job.launches.map(({ command, env }) => ({ command, env }))).toEqual([
+    { command: program, env },
+  ]);
+  expect(job.launches[0]?.args).toEqual(
+    expect.arrayContaining(["app-server", "mcp_servers.tools.enabled=false"]),
+  );
+  expect(job.sent.find((x) => x.method === "turn/start")?.params).toMatchObject({
+    input: [{ type: "text" }, { type: "image", url: "data:image/png;base64," + data }],
+  });
+
+  // A question's previews go to the same program, found by one look of its own.
+  looks = 0;
+  const calls: ProgramCall[] = [];
+  const answer = [
+    { type: "item.completed", item: { id: "i", type: "agent_message", text: "Amber" } },
+    {
+      type: "turn.completed",
+      usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 },
+    },
+  ];
+  const asking = new CodexAdapter({
+    version: "1",
+    host,
+    startProgram: (call) => {
+      calls.push(call);
+      const stdout = call.args.includes("list")
+        ? "[]"
+        : answer.map((line) => JSON.stringify(line)).join("\n");
+      call.onStdout?.(stdout);
+      return { ended: Promise.resolve({ code: 0, stdout }), stop() {} };
+    },
+  });
+  const cwd = tempDir("illustrate-question-");
+  const question = { prompt: "A warm theme?", model: "model", env: given, home: "subscription" };
+  await expect(asking.askOnce({ ...question, cwd, images: [data] })).resolves.toEqual({
+    answer: "Amber",
+  });
+  expect(looks).toBe(1);
+  const withHome = {
+    ...given,
+    CODEX_HOME: "subscription",
+    CODEX_MANAGED_PACKAGE_ROOT: root,
+    CODEX_MANAGED_BY_NPM: "1",
+  };
+  expect(calls.map(({ command, env }) => ({ command, env }))).toEqual([
+    { command: program, env: withHome },
+    { command: program, env: withHome },
+  ]);
+  expect(calls[1]?.args.join(" ")).toContain("--image preview-1.png");
+  expect(readFileSync(join(cwd, "preview-1.png"), "base64")).toBe(data);
+
+  // With no program found, nothing is listed or started, not even a bare name.
+  const none = setup(current, complete, "openai", "completed", {
+    host: windowsHost({}),
+    env: given,
+  });
+  expect(await none.result).toEqual({ kind: "image-setup" });
+  expect(none.issues).toEqual(["tool server discovery"]);
+  expect(none.lists).toEqual([]);
+  expect(none.launches).toEqual([]);
 });

@@ -1,7 +1,38 @@
 import type * as Wire from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
 import { decodeServerFrame } from "../src/socket.ts";
-import { createRequests, EngineRefusal } from "../src/requests.ts";
+import { OutcomeUnknownError } from "../src/errors.ts";
+import { createRequests, EngineRefusal, NOT_CONNECTED, type Went } from "../src/requests.ts";
+
+describe("a call that goes now or not at all", () => {
+  it("fails at once when no socket is ready, and the next connection sends none of it", async () => {
+    const requests = createRequests("client");
+    const look = requests.add("call", "agents.look", {}, () => false);
+    const went: Went = { id: null, sends: 0 };
+    const code = { code: "made-up" };
+    const now = requests.add("call", "agent.sign-in.code", code, () => false, went);
+    await expect(look).rejects.toThrow(NOT_CONNECTED);
+    await expect(now).rejects.toThrow(NOT_CONNECTED);
+    expect(went).toEqual({ id: "client:2", sends: 0 });
+    const resent: string[] = [];
+    requests.resend((frame) => resent.push(frame.kind), true);
+    expect(resent).toEqual([]);
+  });
+
+  it("goes on the socket ready now, and when that drops before its answer, is never sent again", async () => {
+    const requests = createRequests("client");
+    let sent = 0;
+    const went: Went = { id: null, sends: 0 };
+    const send = () => ((sent += 1), true);
+    const now = requests.add("call", "agent.sign-in.away", {}, send, went);
+    expect(sent).toBe(1);
+    requests.dropped();
+    await expect(now).rejects.toBeInstanceOf(OutcomeUnknownError);
+    requests.resend(() => (sent += 1), false);
+    expect(sent).toBe(1);
+    expect(went.sends).toBe(1);
+  });
+});
 
 // A client that knows question codes but predates the program and effort endings. The current
 // client's full list is exercised over the socket in ask.test.ts.

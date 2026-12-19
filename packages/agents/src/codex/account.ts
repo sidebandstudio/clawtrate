@@ -5,6 +5,7 @@
 import type { AgentModel, DeviceSignIn, DeviceSignInStart } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { MODELS_READ_MS } from "../models.ts";
+import { STOP_KILL_MS } from "../name.ts";
 import type { AgentTransport } from "../transport.ts";
 import type { Account } from "./protocol/v2/Account.ts";
 import type { GetAccountRateLimitsResponse } from "./protocol/v2/GetAccountRateLimitsResponse.ts";
@@ -12,7 +13,7 @@ import type { GetAccountResponse } from "./protocol/v2/GetAccountResponse.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import { readCodexModels } from "./models.ts";
 import { handshake, Rpc, RpcError, SYSTEM_CLOCK } from "./rpc.ts";
-import type { CodexProcess } from "./transport.ts";
+import { childEnded, type CodexProcess } from "./transport.ts";
 
 export interface CodexAccount {
   readonly signedIn: boolean;
@@ -176,12 +177,28 @@ export async function startCodexDeviceSignIn(
     ended,
     stop: () =>
       (stopping ??= (async () => {
-        if (pending) {
-          pending = false;
-          await rpc.request("account/login/cancel", { loginId }).catch(() => undefined);
+        if (!pending) return end();
+        pending = false;
+        // Cancel has its own deadline. Even on refusal or timeout, let the old app-server
+        // exit before handing the slot back. Allow one grace period after the forced stop.
+        await rpc.request("account/login/cancel", { loginId }).catch(() => undefined);
+        let detach = () => {};
+        const exited = new Promise<void>((resolve) => {
+          detach = process.transport.onExit((exit) => {
+            if (childEnded(exit)) resolve();
+          });
+        });
+        try {
+          end();
+          const stopped = await Promise.race([
+            exited.then(() => true),
+            clock.sleep(2 * STOP_KILL_MS).then(() => false),
+          ]);
+          if (!stopped) throw new Error("Codex didn't confirm its exit.");
+        } finally {
+          detach();
+          finish("failed");
         }
-        end();
-        finish("failed");
       })()),
   };
   return { started: signIn };

@@ -2,18 +2,27 @@
 // protocol's requests and answers matched by id.
 
 import { spawn } from "node:child_process";
-import { chmodSync, realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentTransport, ProgramExit } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
-import { acpLaunch } from "../../src/acp/launch.ts";
+import { acpLaunch, findAcpProgram } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
 import { AcpRpc, AcpRpcError } from "../../src/acp/rpc.ts";
+import { programStarter } from "../../src/name.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
+import type { LaunchHost } from "../../src/find.ts";
 import { Heard, ManualClock } from "./scripted.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-acp.mjs", import.meta.url));
+// Windows cannot run the fixture's shebang. Give Node the same script and ACP arguments.
+const fakeProgram =
+  process.platform === "win32"
+    ? { agent: { ...OPENCODE, args: [FAKE, ...OPENCODE.args] }, programPath: process.execPath }
+    : { agent: OPENCODE, programPath: FAKE };
 const HERE = realpathSync(fileURLToPath(new URL(".", import.meta.url)));
 const env = { PATH: process.env.PATH ?? "" };
 
@@ -31,9 +40,8 @@ async function openFake() {
   chmodSync(FAKE, 0o755);
   let pid = 0;
   const adapter = new AcpAdapter({
-    agent: OPENCODE,
+    ...fakeProgram,
     version: "1",
-    programPath: FAKE,
     clock: new ManualClock(),
     start: (launch) =>
       spawnCodex(launch, ((...args: Parameters<typeof spawn>) => {
@@ -54,7 +62,7 @@ async function openFake() {
 describe("an ACP agent's program over a real child process", () => {
   it("is found on the path given, started in the session's folder, and answers a turn", async () => {
     chmodSync(FAKE, 0o755);
-    const adapter = new AcpAdapter({ agent: OPENCODE, version: "1", programPath: FAKE });
+    const adapter = new AcpAdapter({ ...fakeProgram, version: "1" });
     const session = await adapter.openSession({
       cwd: HERE,
       instructions: "",
@@ -99,7 +107,36 @@ describe("an ACP agent's program over a real child process", () => {
   });
 });
 
+/**
+ * A made-up Windows computer: only these files exist, and nothing on this one is looked at. Its
+ * names match whatever their case, as Windows' do.
+ */
+const windows = (...files: string[]): LaunchHost => ({
+  platform: "win32",
+  exists: (path) => files.some((file) => file.toLowerCase() === path.toLowerCase()),
+});
+const onWindows = {
+  Path: "C:\\Tools;C:\\npm",
+  PATHEXT: ".COM;.EXE;.BAT;.CMD",
+  ComSpec: "C:\\Windows\\System32\\cmd.exe",
+};
+
 describe("starting an ACP agent on Windows", () => {
+  it("finds its program or launcher by the PATH and PATHEXT, in their order, and none when there is none", async () => {
+    const find = (host: LaunchHost, programPath?: string) =>
+      findAcpProgram(OPENCODE, onWindows, programPath, host);
+    expect(await find(windows("C:\\npm\\opencode.cmd"))).toBe("C:\\npm\\opencode.CMD");
+    const both = windows("C:\\npm\\opencode.exe", "C:\\Tools\\opencode.bat");
+    expect(await find(both)).toBe("C:\\Tools\\opencode.BAT");
+    const one = windows("C:\\Tools\\opencode.cmd", "C:\\Tools\\opencode.exe");
+    expect(await find(one)).toBe("C:\\Tools\\opencode.EXE");
+    expect(await find(windows())).toBeUndefined();
+    // A path given is looked at alone, with PATHEXT's extensions when it names none.
+    const given = windows("D:\\agents\\opencode.cmd", "C:\\npm\\opencode.cmd");
+    expect(await find(given, "D:\\agents\\opencode")).toBe("D:\\agents\\opencode.CMD");
+    expect(await find(windows("C:\\npm\\opencode.cmd"), "D:\\agents\\opencode")).toBeUndefined();
+  });
+
   it("runs npm's .cmd shim through cmd.exe, its arguments quoted for the shim's second reading", () => {
     const host = { platform: "win32" as const, exists: () => true };
     const launch = acpLaunch(
@@ -114,6 +151,94 @@ describe("starting an ACP agent on Windows", () => {
       windowsVerbatimArguments: true,
     });
   });
+
+  it("runs another .cmd or .bat through cmd.exe, escaping once what cmd.exe would read", () => {
+    const agent = { ...OPENCODE, args: ["acp", "a=1&b=2", 'say "hi"', "C:\\dir\\"] };
+    const input = { cwd: "C:\\work", env: onWindows };
+    expect(acpLaunch(agent, "C:\\Tools\\opencode.BAT", input, windows())).toEqual({
+      command: "C:\\Windows\\System32\\cmd.exe",
+      args: [
+        "/d",
+        "/s",
+        "/c",
+        '"C:\\Tools\\opencode.BAT ^"acp^" ^"a=1^&b=2^" ^"say^ \\^"hi\\^"^" ^"C:\\dir\\\\^""',
+      ],
+      windowsVerbatimArguments: true,
+      cwd: "C:\\work",
+      env: onWindows,
+    });
+  });
+
+  it("starts a program found as itself directly, with its arguments as they are", () => {
+    const input = { cwd: "C:\\work", env: onWindows };
+    expect(acpLaunch(OPENCODE, "C:\\Tools\\opencode.EXE", input, windows())).toEqual({
+      command: "C:\\Tools\\opencode.EXE",
+      args: ["acp"],
+      cwd: "C:\\work",
+      env: onWindows,
+    });
+  });
+
+  it("gives cmd.exe its line as quoted, for Node to pass on unchanged", () => {
+    const input = { cwd: "C:\\work", env: onWindows };
+    const launch = acpLaunch(OPENCODE, "C:\\npm\\opencode.cmd", input, windows());
+    let given: unknown;
+    const start = ((_command: string, _args: readonly string[], options: unknown) => {
+      given = options;
+      throw new Error("not started");
+    }) as unknown as typeof spawn;
+    expect(() => spawnCodex(launch, start)).toThrow("not started");
+    expect(given).toMatchObject({ windowsVerbatimArguments: true });
+    // A short sign-in or model look uses the same shim through the one-call starter.
+    given = undefined;
+    expect(() => programStarter(start)({ ...launch, stdin: "" })).toThrow("not started");
+    expect(given).toMatchObject({ windowsVerbatimArguments: true });
+  });
+
+  it.runIf(process.platform === "win32")(
+    "starts through a .cmd shim on this computer, and the agent gets its arguments as given",
+    async () => {
+      const root = realpathSync.native(tempDir("acp-shim-"));
+      const npm = join(root, "npm");
+      mkdirSync(npm);
+      const report = join(root, "report.json");
+      const agent = join(root, "agent.mjs");
+      const fake = JSON.stringify(pathToFileURL(FAKE).href);
+      writeFileSync(
+        agent,
+        `import { writeFileSync } from "node:fs";\n` +
+          `const said = { pid: process.pid, args: process.argv.slice(2) };\n` +
+          `writeFileSync(${JSON.stringify(report)}, JSON.stringify(said));\n` +
+          `await import(${fake});\n`,
+      );
+      // As npm's shim does, `%*` hands the arguments to cmd.exe a second time.
+      const shim = `@ECHO off\r\n"${process.execPath}" "${agent}" %*\r\n`;
+      writeFileSync(join(npm, "opencode.cmd"), shim);
+      const args = ["acp", "a&b|c", "<in> (out)", 'say "hi"', "x^y", "C:\\dir\\"];
+      const adapter = new AcpAdapter({ agent: { ...OPENCODE, args }, version: "1" });
+      const onThis = { PATH: npm, PATHEXT: ".CMD", ComSpec: process.env.ComSpec ?? "" };
+      const session = await adapter.openSession({
+        cwd: HERE,
+        instructions: "",
+        env: onThis,
+        model: "fake/one",
+      });
+      const heard = new Heard(session);
+      expect(heard.events[0]).toMatchObject({ status: "ready", agentSessionId: `fake in ${HERE}` });
+      await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      const said = JSON.parse(readFileSync(report, "utf8")) as { pid: number; args: string[] };
+      expect(said.args).toEqual(args);
+      await session.close();
+      expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+      // Its standard input closes once cmd.exe has ended, and this agent ends with it. Ending
+      // cmd.exe does not end the agent itself: one that runs on after that is left running.
+      await new Promise<void>((resolve) => {
+        const check = () => (running(said.pid) ? setImmediate(check) : resolve());
+        check();
+      });
+    },
+  );
 });
 
 /** A transport the test plays the other end of. */

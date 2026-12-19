@@ -195,9 +195,9 @@ SOFTWARE.
 
 Source: https://github.com/moxystudio/node-cross-spawn, v7.0.6. Licence: MIT.
 
-| File in this repository               | Ported from                                                                         |
-| ------------------------------------- | ----------------------------------------------------------------------------------- |
-| `packages/agents/src/codex/launch.ts` | `lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)` |
+| File in this repository              | Ported from                                                                         |
+| ------------------------------------ | ----------------------------------------------------------------------------------- |
+| `packages/agents/src/acp/windows.ts` | `lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)` |
 
 ```text
 MIT License

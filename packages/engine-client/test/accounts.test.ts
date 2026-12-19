@@ -356,6 +356,31 @@ describe("accounts on the engine", () => {
     await until(me.client, () => codex() === "not-found");
   });
 
+  it("checks one agent again at once for Check again, a moment after a look said it was signed out", async () => {
+    let found: AgentLook = { found: true, signedIn: false };
+    let looks = 0;
+    const { address } = await engine([], { look: async () => ((looks += 1), found) });
+    const me = await peer(address);
+    const codex = () =>
+      me.client.state.accounts.accounts.find((each) => each.id === "codex:codex")?.status;
+    await until(me.client, () => codex() === "missing");
+    const before = looks;
+    // Signed in just now: Refresh is answered with the look a moment old, and starts none.
+    found = { found: true, signedIn: true };
+    await me.apply({ type: "refreshAccounts" });
+    expect(looks).toBe(before);
+    expect(codex()).toBe("missing");
+    // Check again asks the engine to look at Codex's default subscription now.
+    await me.apply({ type: "refreshAccounts", again: "codex" });
+    await until(me.client, () => codex() === "ok");
+    expect(looks).toBe(before + 1);
+    const asked = me.sockets[0]!.sent.filter((frame) => frame.kind === "agents.look");
+    expect(asked.map((frame) => frame.payload)).toEqual([
+      {},
+      { subscription: "codex", again: true, fresh: true },
+    ]);
+  });
+
   it("shows an agent whose look was cut short as unchecked, not missing, until a look again finds it", async () => {
     let look: () => Promise<AgentLook> = async () => {
       throw new Error("The look was cut short.");

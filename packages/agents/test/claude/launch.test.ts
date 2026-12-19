@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { findClaude, queryOptions } from "../../src/claude/launch.ts";
 import {
@@ -117,9 +117,9 @@ describe("how Claude Code is started", () => {
 
   it("skips a folder named claude on the PATH and keeps searching for the program", async () => {
     const decoy = mkdtempSync(join(tmpdir(), "claude-adapter-decoy-"));
-    mkdirSync(join(decoy, "claude"));
+    mkdirSync(join(decoy, basename(second.path)));
     try {
-      const path = [decoy, second.dir].join(":");
+      const path = [decoy, second.dir].join(delimiter);
       expect(await findClaude({ PATH: path })).toBe(second.path);
     } finally {
       rmSync(decoy, { recursive: true, force: true });

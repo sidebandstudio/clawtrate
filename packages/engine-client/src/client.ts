@@ -274,6 +274,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         ? options.device.token
         : null;
   let pair = "pair" in options ? options.pair : null;
+  // A pending sign-in belongs to this pairing, even if the same engine pairs again.
+  let deviceId = "device" in options ? options.device.id : null;
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
@@ -472,6 +474,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
           pair = null;
           credential = frame.device.token;
+          deviceId = frame.device.id;
           hideOwn = makeHide(credential);
           options.onPaired({ ...frame.device });
         }
@@ -510,7 +513,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           }
           return {
             ...state,
-            connection: welcomed(state.connection, frame, clock.now(), fileLimits),
+            connection: { ...welcomed(state.connection, frame, clock.now(), fileLimits), deviceId },
             transcripts,
           };
         });

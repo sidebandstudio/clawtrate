@@ -305,7 +305,11 @@ export interface ProgramLaunch {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-  /** The arguments are already quoted for `cmd.exe`. */
+  /**
+   * The arguments are already quoted for `cmd.exe`. Only an ACP agent's start sets it, for a
+   * `.cmd` or `.bat` it runs through `cmd.exe` (`acp/windows.ts`). Claude Code and Codex never go
+   * through `cmd.exe`, and the engine refuses a sign-in or an install that sets it.
+   */
   readonly windowsVerbatimArguments?: true;
 }
 

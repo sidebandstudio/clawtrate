@@ -413,6 +413,14 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # The launcher, package and sign-in tests use temporary files and stand-in programs only.
+      - name: Check agent discovery and sign-in on Windows
+        run: |
+          pnpm exec vitest run ./packages/agents/test/windows-find.test.ts ./packages/engine/test/agents.test.ts ./packages/agents/test/acp/process.test.ts -t "on Windows|on this Windows computer|its Windows installer|whether two paths name the same program|as this computer reads it|the set-up starter" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\sign-in.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\sign-in.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 88 -or $ran.numFailedTests -ne 0) {
+            throw "Expected 88 Windows agent checks to pass. $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
       # Windows PowerShell open the copies, and PowerShell holds some open while their task is

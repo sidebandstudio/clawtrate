@@ -3,6 +3,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { EventEmitter } from "node:events";
+import { writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -18,8 +19,12 @@ import {
 import { questionLines } from "../src/ask.ts";
 import { programStarter, spawnProgram } from "../src/name.ts";
 import { claude } from "./claude/harness.ts";
+import { PROGRAM } from "./windows-host.ts";
 
 afterAll(() => claude.remove());
+
+const CODEX = process.platform === "win32" ? join(claude.dir, "codex.exe") : "codex";
+if (process.platform === "win32") writeFileSync(CODEX, PROGRAM);
 
 type Outcome = ProgramResult | "never ends";
 
@@ -275,7 +280,8 @@ describe("a question from the Codex program", () => {
       answer: "Amber.\n",
     });
     const [call] = asked();
-    expect(call).toMatchObject({ command: "codex", cwd: "/tmp/ask-empty", env });
+    expect(calls.map((each) => each.command)).toEqual([CODEX, CODEX]);
+    expect(call).toMatchObject({ command: CODEX, cwd: "/tmp/ask-empty", env });
     const args = call!.args;
     expect(args[0]).toBe("exec");
     expect(args.at(-1)).toBe("-");

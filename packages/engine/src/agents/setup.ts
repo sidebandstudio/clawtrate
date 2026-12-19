@@ -17,11 +17,14 @@ import {
   claudeSignInAddress,
   CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
-  programOnPath,
+  sameProgram,
+  sessionStart,
   SIGN_IN_ADDRESS_MAX_CHARS,
   SIGN_IN_BROWSER,
+  THIS_HOST,
   type AgentAdapter,
   type AgentLook,
+  type LaunchHost,
   type LookInput,
   type ProgramLaunch,
 } from "@clawtrate/agents";
@@ -167,6 +170,11 @@ export interface AgentSetUp {
   readonly fetch?: InstallerGet;
   /** Whether a program is there and may be run (`lockf`, `bash`); tests give a stand-in. */
   readonly canRun?: (path: string) => boolean;
+  /**
+   * The computer a sign-in's program is looked for on, as the agents' adapters look: this one, or
+   * a test's made-up one with its own platform.
+   */
+  readonly host?: LaunchHost;
 }
 
 /** Whether `promise` settles within `ms`. */
@@ -182,7 +190,7 @@ const within = (promise: Promise<unknown>, ms: number): Promise<boolean> =>
 /**
  * Starts a program as a plain child of the engine: no shell, in the engine's own process group,
  * and all three streams ignored, so the engine holds no pipe or terminal to it and reads nothing
- * of it. It is ended only through its own handle.
+ * of it. It is ended only through its own handle. A program that could not be started throws.
  */
 export const setUpStarter =
   (spawn: typeof nodeSpawn = nodeSpawn): StartSetUpProgram =>
@@ -198,20 +206,24 @@ export const setUpStarter =
       }),
     );
 
-/** A started program's end, and its end by its own handle. */
+/**
+ * A started program's end, and its end by its own handle. A program Node could not start has no
+ * process id once `spawn` returns, and Node says why only after: that throws here, before anything
+ * shows it as started.
+ */
 function handleOf(child: ChildProcess): SetUpChild {
+  if (child.pid === undefined) {
+    child.on("error", () => {});
+    throw new Error("the program could not be started");
+  }
   let done = false;
   const exited = new Promise<SetUpEnd>((resolve) => {
     child.once("exit", (code, signal) => {
       done = true;
       resolve({ code, signal, started: true });
     });
-    // Only an error before it ran is its end: one once it runs is a signal that could not be sent.
-    child.on("error", () => {
-      if (child.pid !== undefined) return;
-      done = true;
-      resolve({ code: null, signal: null, started: false });
-    });
+    // It runs: an error now is a signal that could not be sent, not its end.
+    child.on("error", () => {});
   });
   let ending: Promise<void> | undefined;
   return {
@@ -293,9 +305,6 @@ export const awayStarter =
       if (!looking) return;
       if (!dropping && line !== "" && offer(line)) return;
       done(undefined);
-    });
-    void handle.exited.then(({ started }) => {
-      if (!started) done(undefined);
     });
     // Its end is seen once what it printed has been read too, so its address comes first.
     const closed = new Promise<void>((resolve) => stdout.once("close", () => resolve()));
@@ -506,6 +515,8 @@ interface SignIn {
   child: { readonly exited: Promise<unknown>; end(): Promise<void> } | undefined;
   away?: Away;
   over: boolean;
+  /** A second stop of an away sign-in waits for the same program to finish. */
+  ending?: Promise<boolean>;
   cancel: (() => void)[];
   /** Ends every wait of it at once. */
   stop: () => void;
@@ -605,6 +616,8 @@ const STALE_ANSWER = {
 const NOT_A_CODE = { refused: "That is not a code the sign-in can take." };
 const NOT_YOURS = { refused: "No sign-in of yours is running." };
 const AWAY_ELSEWHERE = { refused: "A sign-in from another computer is agent.sign-in.away." };
+/** `agents.look`'s `again` is `true`, with the one subscription to look at again. */
+const LOOK_AGAIN_REFUSED = { refused: "Name one subscription to look at again, with again: true." };
 
 /** Who started a call: a device session, or null for the owner. */
 const starterOf = (caller: Caller | undefined): string | null => caller?.deviceId ?? null;
@@ -620,8 +633,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const platform = setUp?.platform ?? process.platform;
   /** Installs are offered where the desktop app's install has been proven: macOS. */
   const canInstallHere = setUp !== undefined && platform === "darwin";
-  /** A sign-in is started only where its command can be checked exactly: not on Windows. */
-  const canSignInHere = setUp !== undefined && platform !== "win32";
+  const canSignInHere = setUp !== undefined;
+  /** An away sign-in reads its program's output, and its `BROWSER` is a POSIX path: not on Windows. */
+  const canSignInAwayHere = canSignInHere && platform !== "win32";
+  /** Where a sign-in's program is found, as a session's adapter finds it. */
+  const host = setUp?.host ?? THIS_HOST;
   const kinds = AGENTS.filter((agent) => agents.get(agent)?.look !== undefined);
   const defaults = new Map<BotAgent, Seen>();
   /** Named subscriptions' last looks, for `agents.look`. */
@@ -687,7 +703,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     for (const cancel of signIn.cancel) cancel();
     signIn.cancel = [];
     if (signIns.get(target.id) === signIn) signIns.delete(target.id);
-    void signIn.child?.end();
+    void signIn.child?.end().catch(() => {});
     changed();
   };
   /** A named target whose folder the record no longer holds as the one it was checked on. */
@@ -699,7 +715,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    */
   const activeOf = (id: string): SignIn | undefined => {
     const going = signIns.get(id);
-    if (going === undefined || going.over) return undefined;
+    if (going === undefined || (going.over && !going.ending)) return undefined;
     if (!replaced(going.target)) return going;
     dropStale(going.target, going);
     return undefined;
@@ -1170,16 +1186,43 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     signIn.stop();
     for (const cancel of signIn.cancel) cancel();
     signIn.cancel = [];
-    if (signIns.get(target.id) === signIn) signIns.delete(target.id);
-    // How a sign-in of a folder since replaced ended is not said of the one now there.
-    if (signIn.child !== undefined && !stale(target)) {
-      lastSignIns.set(target.id, { end, identity: target.identity ?? null, id: signIn.id });
-    }
-    changed();
-    void signIn.child?.end().then(() => {
+    const finish = () => {
+      if (signIns.get(target.id) !== signIn) return;
+      signIns.delete(target.id);
+      // How a sign-in of a folder since replaced ended is not said of the one now there.
+      if (signIn.child !== undefined && !stale(target)) {
+        lastSignIns.set(target.id, { end, identity: target.identity ?? null, id: signIn.id });
+      }
+      changed();
+    };
+    const after = () => {
       // Never a look of a folder other than the one it signed in.
       if (!looked && !closed && !replaced(target)) void look(target);
-    });
+    };
+    if (signIn.away && signIn.child) {
+      // The child's end includes cancelling its login. Keep its owner and place until then,
+      // even when the connection that asked for the stop has already gone.
+      signIn.ending = signIn.child
+        .end()
+        .then(
+          () => true,
+          () => false,
+        )
+        .finally(() => {
+          finish();
+          after();
+        });
+    } else {
+      finish();
+      void signIn.child?.end().then(after);
+    }
+  };
+
+  const stopSignIn = async (target: Target, going: SignIn) => {
+    endSignIn(target, going, "not-finished", false);
+    if (going.ending && !(await going.ending))
+      return { refused: "The sign-in couldn't be stopped." };
+    return { value: { result: "stopped" } };
   };
 
   /**
@@ -1233,17 +1276,22 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * The check right before a sign-in's start: the program is the one a session of the agent starts
-   * (the first on the agents' PATH), the arguments exactly its sign-in's, the folder the engine's
-   * home, and the environment exactly a session's (the agents' own, with a named subscription's
-   * home variable). It throws before anything starts.
+   * (the first on the agents' PATH; on Windows a program, never a launcher, its path compared as
+   * Windows resolves it: `sameProgram`), the arguments exactly its sign-in's, the folder the
+   * engine's home, and the environment exactly a session's (the agents' own, with a named
+   * subscription's home variable, and what Codex's launcher would add on Windows, from the engine's
+   * own look: `sessionStart`). It throws before anything starts, and gives what is started: the
+   * program the engine found, with the arguments, folder and environment it expects, never the
+   * adapter's spelling of them.
    */
   const checkSignIn = async (
     target: Target,
     launch: ProgramLaunch,
     away = false,
-  ): Promise<void> => {
+  ): Promise<ProgramLaunch> => {
+    if (target.agent !== "claude" && target.agent !== "codex")
+      throw new Error("refusing a sign-in the engine doesn't start");
     const sign = SIGN_INS[target.agent];
-    const program = await programOnPath(sign.program, env);
     // A home for a kind with no home of its own is never started.
     if (target.home !== undefined && sign.homeVariable === null)
       throw new Error("refusing a sign-in the engine doesn't start");
@@ -1251,19 +1299,21 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       target.home === undefined || sign.homeVariable === null
         ? { ...env }
         : { ...env, [sign.homeVariable]: target.home };
-    // Away, its arguments are its away sign-in's, and nothing opens a browser here.
-    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : session;
+    const start = await sessionStart(target.agent, session, host);
     const args = away ? sign.away : sign.args;
+    if (start === undefined || args === undefined)
+      throw new Error("refusing a sign-in the engine doesn't start");
+    // Away, its arguments are its away sign-in's, and nothing opens a browser here.
+    const expected = away ? { ...start.env, BROWSER: SIGN_IN_BROWSER } : start.env;
     if (
-      program === undefined ||
-      args === undefined ||
-      launch.command !== program ||
+      !sameProgram(launch.command, start.command, host) ||
       !sameList(launch.args, args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||
       !sameEnv(launch.env, expected)
     )
       throw new Error("refusing a sign-in the engine doesn't start");
+    return { command: start.command, args, cwd, env: expected };
   };
 
   /**
@@ -1332,14 +1382,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     if (away) return pasteSignIn(target, going, launch, release);
     try {
-      await checkSignIn(target, launch);
+      const checked = await checkSignIn(target, launch);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
       // Checked again after the wait: never started on a folder other than the one checked.
       if (stale(target)) {
         release();
         return { result: "failed", reason: "could-not-start" };
       }
-      going.child = setUp!.start(launch);
+      going.child = setUp!.start(checked);
     } catch {
       release();
       return { result: "failed", reason: "could-not-start" };
@@ -1361,13 +1411,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   ): Promise<SignInAnswer> => {
     let child: AwayChild;
     try {
-      await checkSignIn(target, launch, true);
+      const checked = await checkSignIn(target, launch, true);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
       if (stale(target)) {
         release();
         return { result: "failed", reason: "could-not-start" };
       }
-      child = (setUp!.startAway ?? spawnAwayProgram)(launch, claudeSignInAddress);
+      child = (setUp!.startAway ?? spawnAwayProgram)(checked, claudeSignInAddress);
     } catch {
       release();
       return { result: "failed", reason: "could-not-start" };
@@ -1417,11 +1467,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     const device = answer.started;
     if (going.over || closed) {
-      void device.stop();
+      void device.stop().catch(() => {});
       return { result: "failed", reason: "could-not-start" };
     }
     if (stale(target)) {
-      void device.stop();
+      void device.stop().catch(() => {});
       dropStale(target, going);
       return { result: "failed", reason: "could-not-start" };
     }
@@ -1498,9 +1548,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     callers: {
       async "agents.look"(payload) {
         if (closed) return CLOSING;
+        if (
+          payload.again !== undefined &&
+          (payload.again !== true || payload.subscription === undefined)
+        )
+          return LOOK_AGAIN_REFUSED;
         // A person's press looks afresh; a look the app asks for by itself may be answered with
         // one from a moment ago.
-        const held = (target: Target) => (payload.fresh === true ? undefined : recent(target));
+        const held = (target: Target) =>
+          payload.fresh === true || payload.again === true ? undefined : recent(target);
         if (payload.subscription === undefined) {
           // A target looked at a moment ago is answered as it is, with nothing started.
           await Promise.all(
@@ -1579,8 +1635,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (typeof target === "string") return { refused: target };
         const going = activeOf(target.id);
         if (going === undefined) return { value: { result: "none" } };
-        endSignIn(target, going, "not-finished", false);
-        return { value: { result: "stopped" } };
+        return stopSignIn(target, going);
       },
       // A sign-in for a person at another computer: nothing opens here, and what the person needs
       // goes in this answer, to whoever asked, who alone may send its code.
@@ -1594,7 +1649,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const adapter = agents.get(target.agent);
         const way = adapter?.deviceSignIn ?? SIGN_INS[target.agent].away;
         if (adapter?.signInLaunch === undefined || way === undefined) return notAvailable;
-        if (!canSignInHere) return { value: { result: "failed", reason: "not-supported" } };
+        if (!canSignInAwayHere) return { value: { result: "failed", reason: "not-supported" } };
         const answer = await signIn(target, starterOf(caller));
         return closed ? CLOSING : { value: answer };
       },
@@ -1607,7 +1662,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const code = typeof payload.code === "string" ? payload.code.trim() : "";
         if (code === "" || code.length > SIGN_IN_CODE_MAX_CHARS || /[\s\p{Cc}]/u.test(code))
           return NOT_A_CODE;
-        const away = activeOf(target.id)?.away;
+        const going = activeOf(target.id);
+        const away = going?.over ? undefined : going?.away;
         if (away?.write === undefined || away.codeSent || away.by !== starterOf(caller))
           return NO_CODE_WAITED;
         if (!away.write(`${code}\n`)) return NO_CODE_WAITED;
@@ -1624,8 +1680,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (going === undefined) return { value: { result: "none" } };
         const by = starterOf(caller);
         if (going.away === undefined || (by !== null && going.away.by !== by)) return NOT_YOURS;
-        endSignIn(target, going, "not-finished", false);
-        return { value: { result: "stopped" } };
+        return stopSignIn(target, going);
       },
     },
     async close() {
@@ -1634,11 +1689,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       closing.abort();
       unwatchFolders();
       const ending = [...signIns.values()].map((going) => {
+        if (going.ending) return going.ending;
         going.over = true;
         going.stop();
         for (const cancel of going.cancel) cancel();
         going.cancel = [];
-        return going.child?.end();
+        return going.child?.end().catch(() => {});
       });
       signIns.clear();
       await Promise.all(ending);
