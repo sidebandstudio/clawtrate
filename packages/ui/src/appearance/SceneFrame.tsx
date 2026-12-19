@@ -11,7 +11,7 @@ import {
 import { pictureUrl } from "./layout.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import { watchHostHold } from "./moving-play.ts";
-import { watchShown } from "./on-screen.ts";
+import { watchRoom, watchShown } from "./on-screen.ts";
 import "./scene-frame.css";
 
 const encoded = new WeakMap<HTMLCanvasElement, Promise<string | undefined>>();
@@ -113,17 +113,23 @@ export const SceneFrame = memo(function SceneFrame({
     return () => void holder.style.removeProperty("--scene-picture");
   }, [url]);
   // Weather and light move only while the frame is seen (in view, in a visible window, its chat
-  // not covered by Settings or a pane over the whole window) and the host asks for no hold: the
-  // Mac running hot or in Low Power Mode (#3406), by the moving wallpaper's own rule.
+  // not covered by Settings or a pane over the whole window), they have room beside the column to
+  // show in, and the host asks for no hold: the Mac running hot or in Low Power Mode (#3406), by
+  // the moving wallpaper's own rule.
   const bridge = useBridgeIfAny();
   useEffect(() => {
     const frame = ref.current;
     if (!frame) return;
     let shown = false;
+    let room = false;
     let held = false;
-    const update = () => frame.toggleAttribute("data-moving", shown && !held);
+    const update = () => frame.toggleAttribute("data-moving", shown && room && !held);
     const stopWatching = watchShown(frame, (now) => {
       shown = now;
+      update();
+    });
+    const stopRoom = watchRoom(frame, (now) => {
+      room = now;
       update();
     });
     const stopHolding = watchHostHold(bridge, (now) => {
@@ -132,6 +138,7 @@ export const SceneFrame = memo(function SceneFrame({
     });
     return () => {
       stopWatching();
+      stopRoom();
       stopHolding();
     };
   }, [url, bridge]);
