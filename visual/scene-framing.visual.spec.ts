@@ -865,16 +865,32 @@ test.describe("light and weather", () => {
   // capture with the moving layer shown and one with it hidden differ only by what it paints.
   // Counted, as pixels where any channel differs by 10 or more, in the outer 15% of each side
   // (leaving out a 12 px rim) and over each text surface or control, where it must paint nothing.
-  // A side crop's own inner edge, which its layer draws again when the moving layer inside it is
-  // hidden, is left out there (3 px either way): the moving layer's mask ends at least 16 px
-  // before the text, so anything it painted under text would show inside the surface too.
+  // Each side crop's own pieces of the picture are hidden in both captures, and the pixel columns
+  // within 3 px of a side crop's edge are left out over the text: the crop's layer is drawn again
+  // when the moving layer inside it is hidden, and its first columns with it. The moving layer's
+  // mask ends at least 16 px before the text, so anything it painted under text would show across
+  // the text between the column's start and the crop's edge, 13 px or more.
   type Area = { x: number; y: number; width: number; height: number };
   const paintOf = async (page: Page, area: Locator, covered: string[]) => {
     const box = (await area.boundingBox())!;
+    const plain = await page.addStyleTag({
+      content: ".scene-side > :not(.scene-motion) { visibility: hidden }",
+    });
     const shown = await area.screenshot();
     const hide = await page.addStyleTag({ content: ".scene-motion { visibility: hidden }" });
     const hidden = await area.screenshot();
     await hide.evaluate((tag) => (tag as HTMLStyleElement).remove());
+    await plain.evaluate((tag) => (tag as HTMLStyleElement).remove());
+    const split = await area.evaluate((element) =>
+      [...element.querySelectorAll(".scene-side")].flatMap((side) => {
+        const { left, right } = side.getBoundingClientRect();
+        return [left, right];
+      }),
+    );
+    const edgeColumns = split.flatMap((x) => {
+      const at = Math.round(x - box.x);
+      return [-3, -2, -1, 0, 1, 2, 3].map((step) => at + step);
+    });
     const under = await page.evaluate(
       (covered) =>
         covered
@@ -884,12 +900,6 @@ test.describe("light and weather", () => {
           .map((each) => ({ x: each.x, y: each.y, width: each.width, height: each.height })),
       covered,
     );
-    const edges = await area.evaluate((element) => {
-      const left = element.querySelector(".scene-left")?.getBoundingClientRect();
-      const right = element.querySelector(".scene-right")?.getBoundingClientRect();
-      return [left?.right, right?.left].filter((x): x is number => x !== undefined);
-    });
-    const sideEdges = edges.map((x) => Math.round(x - box.x));
     const inside = (each: Area): Area => {
       const x = Math.max(0, Math.floor(each.x - box.x));
       const y = Math.max(0, Math.floor(each.y - box.y));
@@ -908,7 +918,7 @@ test.describe("light and weather", () => {
       ...under.map(inside).filter((each) => each.width > 0 && each.height > 0),
     ];
     const counts = await page.evaluate(
-      async ([shown, hidden, regions, sideEdges]) => {
+      async ([shown, hidden, regions, edgeColumns]) => {
         const read = async (png: string) => {
           const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
           const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
@@ -922,7 +932,7 @@ test.describe("light and weather", () => {
           let count = 0;
           for (let row = y; row < y + height; row++)
             for (let column = x; column < x + width; column++) {
-              if (index > 1 && sideEdges.some((edge) => Math.abs(column - edge) <= 3)) continue;
+              if (index > 1 && edgeColumns.includes(column)) continue;
               const i = (row * a.width + column) * 4;
               if (
                 Math.abs(a.data[i]! - b.data[i]!) >= 10 ||
@@ -934,7 +944,7 @@ test.describe("light and weather", () => {
           return count;
         });
       },
-      [shown.toString("base64"), hidden.toString("base64"), regions, sideEdges] as const,
+      [shown.toString("base64"), hidden.toString("base64"), regions, edgeColumns] as const,
     );
     return { left: counts[0]!, right: counts[1]!, under: counts.slice(2) };
   };
