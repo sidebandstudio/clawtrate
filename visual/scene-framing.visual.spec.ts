@@ -1563,6 +1563,20 @@ for (const [size, theme] of RECORDS)
   test.describe(`Adjust's scene tabs at ${size.name}, ${theme}`, () => {
     // Weather holds still, so nothing moves while a record is taken.
     test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+    test("#3501: turning off the light keeps the whole preview and its bot name", async ({
+      page,
+    }) => {
+      await start(page, theme);
+      const dialog = sheet(page);
+      await opened(dialog);
+      await press(page, "Scene");
+      await choose(page, "Light", "None");
+      await expect(dialog.getByRole("button", { name: "Save copy" })).toBeEnabled();
+      await dialog.locator(".ap-adjust-scroll").evaluate((el) => el.scrollTo({ top: 0 }));
+      await expect(dialog.getByRole("img", { name: "Conversation preview" })).toBeInViewport();
+      await picture(dialog, `adjust-none-${theme}-${size.name}.png`);
+    });
+
     test(`the Scene and Interface tabs with a framed preview, ${theme}`, async ({ page }) => {
       await start(page, theme);
       await press(page, "Scene");
