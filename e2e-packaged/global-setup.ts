@@ -186,7 +186,7 @@ function windowsUsing(rows: WindowsProcess[], dir: string): number[] {
  * On Windows the list's query may take `timeout` ms, at most its own 5 seconds.
  */
 export function processesUsing(dir: string, timeout?: number): number[] {
-  if (process.platform === "win32") return windowsUsing(windowsProcesses(timeout), dir);
+  if (process.platform === "win32") return windowsUsing(windowsProcesses(timeout, { dir }), dir);
   const out = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
   return out
     .split("\n")

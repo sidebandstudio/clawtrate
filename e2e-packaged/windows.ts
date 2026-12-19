@@ -35,20 +35,27 @@ function powershell(
 /** The longest one process list may take. */
 const PROCESS_LIST_MS = 5_000;
 
+function processId(pid: number): number {
+  if (!Number.isInteger(pid) || pid < 1 || pid > 0xffffffff)
+    throw new RangeError("invalid process id");
+  return pid;
+}
+
+type ProcessScope =
+  | { parent: number }
+  | { app: number }
+  | { dir: string; helper?: number | undefined };
+
 /**
- * By default every process with its parent and full command line. For the
- * Energy Saver check, ask for the app and its children at launch, and only
- * the helper and processes naming the run's folder at teardown. Neither
- * scoped query sends command lines back to the runner.
+ * Ask for command lines only for the app's direct children. For Energy Saver
+ * at launch, identify the app and its children by path and creation time.
+ * At teardown look for the run's folder and, if observed, its helper by PID.
  * Throws if the query reports an error, rather than return the part it listed,
  * or if it takes longer than `timeout` ms, or 5 seconds if that is less. What
  * the query writes to stderr, which may name paths, is dropped: the caller
  * says by its own words that the list could not be read.
  */
-export function windowsProcesses(
-  timeout = PROCESS_LIST_MS,
-  scope?: { app: number } | { helper: number | undefined; dir: string },
-): WindowsProcess[] {
+export function windowsProcesses(timeout = PROCESS_LIST_MS, scope: ProcessScope): WindowsProcess[] {
   const limit = Math.min(timeout, PROCESS_LIST_MS);
   // execFileSync takes whole milliseconds alone, and 0 as no limit at all.
   if (!Number.isInteger(limit) || limit < 1)
@@ -56,25 +63,43 @@ export function windowsProcesses(
   // Keep the full creation time as decimal text. JSON numbers round Windows file times.
   const created =
     "@{Name='Created'; Expression={ if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc().ToString() } }}";
-  let query = "Get-CimInstance Win32_Process";
-  let fields = "CommandLine";
+  let filter: string;
+  let fields: string;
+  let guard = "";
+  let where = "";
   const env: NodeJS.ProcessEnv = {};
-  if (scope && "app" in scope) {
-    const pid = Number(scope.app);
-    query += ` -Filter 'ProcessId = ${pid} OR ParentProcessId = ${pid}'`;
+  if ("parent" in scope) {
+    filter = `ParentProcessId = ${processId(scope.parent)}`;
+    fields = "CommandLine";
+  } else if ("app" in scope) {
+    const pid = processId(scope.app);
+    filter = `ProcessId = ${pid} OR ParentProcessId = ${pid}`;
     fields = `ExecutablePath, ${created}`;
-  } else if (scope) {
+  } else {
+    // Each data folder is directly under a fresh mkdtemp folder. Only that
+    // name is safe in LIKE. A path may contain quotes or WQL wildcards.
+    const sandbox = win32.basename(win32.dirname(scope.dir));
+    if (!/^(?:clawtrate-setup|spelling|clawtrate-e2e)-[A-Za-z0-9]{6}$/.test(sandbox))
+      throw new Error("invalid process list sandbox");
+    env.CLAWTRATE_CHECK_SANDBOX = sandbox;
     env.CLAWTRATE_CHECK_FOLDER = scope.dir;
+    guard =
+      "if (!$env:CLAWTRATE_CHECK_SANDBOX -or !$env:CLAWTRATE_CHECK_FOLDER) { throw 'missing process scope' }";
+    filter = "CommandLine LIKE '%$env:CLAWTRATE_CHECK_SANDBOX%'";
+    const helper = scope.helper === undefined ? undefined : processId(scope.helper);
+    if (helper !== undefined) filter = `ProcessId = ${helper} OR ${filter}`;
+    // LIKE only narrows the candidates. Keep the exact, case-sensitive
+    // substring test and return its result without disclosing command lines.
     const uses = "$_.CommandLine -and $_.CommandLine.Contains($env:CLAWTRATE_CHECK_FOLDER)";
-    const tracked =
-      scope.helper === undefined ? "" : `$_.ProcessId -eq ${Number(scope.helper)} -or `;
-    query += ` | Where-Object { ${tracked}(${uses}) }`;
+    const tracked = helper === undefined ? "" : `$_.ProcessId -eq ${helper} -or `;
+    where = ` | Where-Object { ${tracked}(${uses}) }`;
     fields = `@{Name='UsesFolder'; Expression={ ${uses} }}, ${created}`;
   }
   const out = powershell(
     `$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$rows = @(${query} | Select-Object ProcessId, ParentProcessId, ${fields})
+${guard}
+$rows = @(Get-CimInstance Win32_Process -Filter "${filter}"${where} | Select-Object ProcessId, ParentProcessId, ${fields})
 ConvertTo-Json -InputObject $rows -Compress`,
     env,
     limit,
