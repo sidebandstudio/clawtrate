@@ -426,7 +426,11 @@ describe("#3558: a brief routine that names its chat", () => {
   });
 
   it("#3558: leaves the taskId out for an engine whose welcome doesn't say briefRoutines, which would ignore it", async () => {
-    const { me, wren } = await setUp();
+    const { me, wren } = await setUp({
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.briefRoutines;
+      },
+    });
     expect(me.client.state.connection.briefs).toBe(true);
     expect(me.client.state.connection.briefRoutines).toBe(false);
     const chat = await wrensChat(me, wren);
@@ -444,6 +448,70 @@ describe("#3558: a brief routine that names its chat", () => {
     // So its first run makes a task of its own.
     expect(made.status === "saved" && made.routine.sharedSessionKey).toBeFalsy();
   });
+
+  for (const [choice, next, repeat] of [
+    ["named chat", "current", true],
+    ["named chat", "briefs only", false],
+    ["phone off", "briefs only", false],
+    ["phone off edit", "briefs only", false],
+    ["legacy phone off", "briefs only", true],
+    ["unnamed chat", "briefs only", true],
+    ["unnamed chat", "no briefs", false],
+  ] as const) {
+    it(`#3558: after a drop, ${choice} on an engine with ${next} support is ${repeat ? "retried once" : "left unconfirmed"}`, async () => {
+      let dropped = false;
+      let held = false;
+      const { me, wren } = await setUp({
+        reshape(frame) {
+          if (frame.t !== "welcome") return;
+          if ((!dropped && choice !== "legacy phone off") || next === "current")
+            frame.briefRoutines = true;
+          else delete frame.briefRoutines;
+          if (dropped && next === "no briefs") delete frame.briefs;
+        },
+        withhold: (frame) => held && frame.t === "command",
+      });
+      const taskId = await wrensChat(me, wren);
+      const input = briefRoutine(wren);
+      const stampNow = stamp(me.client);
+      let editId: string | undefined;
+      if (choice === "phone off edit") {
+        const made = await me.apply({ type: "createBriefRoutine", input, stamp: stampNow });
+        if (made.status !== "saved") throw new Error("Expected a saved routine");
+        editId = made.routine.id;
+      }
+      const before = commands(me).length;
+      const off = { chat: true, phone: false } as const;
+      held = true;
+      const pending = editId
+        ? me.apply({
+            type: "updateBriefRoutine",
+            id: editId,
+            edit: { deliver: off },
+            stamp: stampNow,
+          })
+        : me.apply({
+            type: "createBriefRoutine",
+            input: {
+              ...input,
+              ...(choice === "named chat" && { taskId }),
+              ...((choice === "phone off" || choice === "legacy phone off") && { deliver: off }),
+            },
+            stamp: stampNow,
+          });
+      await expect.poll(() => commands(me).length).toBe(before + 1);
+      me.sockets[0]!.socket.terminate();
+      await until(me.client, (s) => s.connection.status === "reconnecting");
+      held = false;
+      dropped = true;
+      me.clock.advance(RETRY_FIRST_MS);
+      const result = await pending;
+      const sent = commands(me).slice(before);
+      expect(sent).toHaveLength(repeat ? 2 : 1);
+      expect(result.status).toBe(repeat ? "saved" : "unknown");
+      if (repeat) expect(sent[1]).toEqual(sent[0]);
+    });
+  }
 
   it("#3558: never sends a taskId with an edit or any other routine write, even on an engine that takes one", async () => {
     const { me, wren } = await setUp({ reshape: newer });

@@ -498,7 +498,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const taskId of follows.keys()) send(followFrame(taskId));
         // What waits goes again before anything sees the connection, so a request a listener of
         // the connected state makes is sent once, never again with it.
-        requests.resend(send, frame.replyQuotes === true);
+        requests.resend(send, frame, store.get().connection);
         updates.welcomed(frame.startId, frame.version);
         // Connected, and in the same state each task followed behind until its follow on this
         // connection is answered: nothing reads it as in sync in between.

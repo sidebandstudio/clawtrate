@@ -1,7 +1,7 @@
 // The commands, reads and calls waiting for the engine's answer, each under its own id. The engine
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
-import type { RefusedLinkState } from "@clawtrate/core";
+import type { ConnectionState, RefusedLinkState } from "@clawtrate/core";
 import {
   ASK_END_KINDS,
   LINK_ARCHIVED,
@@ -61,6 +61,28 @@ export type Went = { id: string | null; sends: number };
 export type Committed = { sequence: number; made: string[] };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
+
+type Support = Pick<ConnectionState, "replyQuotes" | "briefs" | "briefRoutines">;
+
+/** A command may already have taken effect. Never try it again where its fields would be ignored. */
+function canRepeat({ kind, payload }: Request, now: Support, before: Support): boolean {
+  if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
+    return now.replyQuotes === true;
+  if (kind !== "checkin.create" && kind !== "checkin.update") return true;
+  const { purpose, reads, deliver, taskId } = payload;
+  if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
+  if (now.briefs !== true) return false;
+  if (now.briefRoutines === true) return true;
+  if (taskId !== undefined) return false;
+  // Older engines can keep a delivery choice without honouring it. A retry must not lose
+  // the promise that this brief stays off the phone.
+  const quiet =
+    typeof deliver === "object" &&
+    deliver !== null &&
+    "phone" in deliver &&
+    deliver.phone === false;
+  return !quiet || before.briefRoutines === false;
+}
 
 interface Pending {
   frame: Request;
@@ -170,16 +192,11 @@ export function createRequests(prefix: string) {
         }
       });
     },
-    /** On a new connection: everything still waiting goes (again), but what goes only once. */
-    resend(send: (frame: Request) => void, replyQuotes: boolean) {
+    /** On a new connection, repeat only requests that still mean the same thing. */
+    resend(send: (frame: Request) => void, now: Support, before: Support) {
       for (const entry of pending.values()) {
         if (entry.once || entry.oneShot === true) continue;
-        if (
-          !replyQuotes &&
-          entry.frame.kind === "message.send" &&
-          Array.isArray(entry.frame.payload.quotes) &&
-          entry.frame.payload.quotes.length
-        ) {
+        if (!canRepeat(entry.frame, now, before)) {
           pending.delete(entry.frame.id);
           entry.reject(new OutcomeUnknownError());
           continue;
