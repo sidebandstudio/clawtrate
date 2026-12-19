@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 describe("the picture leaving the chat", () => {
-  it("is held until the next is drawn, then fades, and is gone when the fade ends", () => {
+  it("#3586: is held until the next is drawn, then fades, and is gone when the fade ends", () => {
     const { element, hold } = make();
     hold.leave(still(), "scene", { "--scene-tint": "40%" });
     expect(element.children).toHaveLength(1);
@@ -60,7 +60,7 @@ describe("the picture leaving the chat", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it(`fades anyway after ${HOLD_BOUND_MS} ms of page time when the next never comes`, () => {
+  it(`#3586: fades anyway after ${HOLD_BOUND_MS} ms of page time when the next never comes`, () => {
     const { element, hold } = make();
     hold.leave(still(), "scene", {});
     vi.advanceTimersByTime(HOLD_BOUND_MS - 1);
@@ -73,7 +73,7 @@ describe("the picture leaving the chat", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("holds one picture at a time: a second leaving takes the place of the first", () => {
+  it("#3586: holds one picture at a time: a second leaving takes the place of the first", () => {
     const { element, hold } = make();
     const first = still();
     const second = still();
@@ -88,7 +88,7 @@ describe("the picture leaving the chat", () => {
     expect(element.children).toEqual([second]);
   });
 
-  it("swaps straight under reduced motion, from the system or the app's own setting", () => {
+  it("#3586: swaps straight under reduced motion, from the system or the app's own setting", () => {
     for (const how of ["system", "app"] as const) {
       reduce = how === "system";
       vi.stubGlobal("document", {
@@ -104,7 +104,7 @@ describe("the picture leaving the chat", () => {
     }
   });
 
-  it("does nothing when nothing is held, and leaves no timer when the chat goes", () => {
+  it("#3586: does nothing when nothing is held, and leaves no timer when the chat goes", () => {
     const { element, hold } = make();
     hold.arrived();
     hold.ended();

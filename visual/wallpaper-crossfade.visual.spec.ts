@@ -16,6 +16,7 @@ import {
   NOW,
   OTTO_DISK,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 
@@ -120,6 +121,9 @@ async function frames(page: Page, act: () => Promise<void>, picture = true) {
     seen.push(now);
     if (now.fading || now.arriving) await finishFades(page);
     else if (!now.held && (picture ? now.pictures === 1 : true) && step > 2) break;
+    // A framed picture is encoded off the page clock. Let the browser paint before advancing
+    // that clock again, or the whole second the picture is held can pass during one encoding.
+    else if (now.held || !now.pictures) await settle(page);
   }
   return seen;
 }
@@ -167,7 +171,7 @@ for (const rate of [1, 6, 30]) {
       ["ocean", "Framed"],
       ["custom-00112233445566ff", "Ocean"],
     ] as const)
-      test(`from ${from} to ${to}, the picture leaving stays until the next is drawn and fades out over it`, async ({
+      test(`#3586: from ${from} to ${to}, the picture leaving stays until the next is drawn and fades out over it`, async ({
         page,
       }) => {
         await open(page, from);
@@ -177,7 +181,7 @@ for (const rate of [1, 6, 30]) {
         expect(seen.some((each) => each.held && each.fading)).toBe(true);
       });
 
-    test("the theme panel's Save on a pictured theme in use repaints it with no frame without a picture", async ({
+    test("#3586: the theme panel's Save on a pictured theme in use repaints it with no frame without a picture", async ({
       page,
     }) => {
       await open(page, "custom-0123456789abcdef");
@@ -193,7 +197,7 @@ for (const rate of [1, 6, 30]) {
       expect(seen.some((each) => each.held && each.fading)).toBe(true);
     });
 
-    test("Customize a copy's Save keeps the picture until the copy's own is drawn", async ({
+    test("#3586: Customize a copy's Save keeps the picture until the copy's own is drawn", async ({
       page,
     }) => {
       await open(page, "ocean");
@@ -209,7 +213,7 @@ for (const rate of [1, 6, 30]) {
       expect(seen.some((each) => each.held && each.fading)).toBe(true);
     });
 
-    test("a reload shows the picture as before, with nothing held and no fade", async ({
+    test("#3586: a reload shows the picture as before, with nothing held and no fade", async ({
       page,
     }) => {
       await open(page, "ocean");
@@ -220,7 +224,7 @@ for (const rate of [1, 6, 30]) {
       expect(seen.at(-1)!.pictures).toBe(1);
     });
 
-    test("light to dark by the system, and back, never shows the chat without its picture", async ({
+    test("#3586: light to dark by the system, and back, never shows the chat without its picture", async ({
       page,
     }) => {
       await page.emulateMedia({ colorScheme: "dark" });
@@ -229,7 +233,7 @@ for (const rate of [1, 6, 30]) {
         pictured(await frames(page, () => page.emulateMedia({ colorScheme: scheme })));
     });
 
-    test("another window choosing a theme is followed with no frame without a picture", async ({
+    test("#3586: another window choosing a theme is followed with no frame without a picture", async ({
       page,
     }) => {
       await open(page, "ocean");
@@ -242,7 +246,7 @@ for (const rate of [1, 6, 30]) {
       await other.close();
     });
 
-    test("a second change one frame in ends on the last one chosen, with at most two pictures", async ({
+    test("#3586: a second change one frame in ends on the last one chosen, with at most two pictures", async ({
       page,
     }) => {
       await open(page, "ocean");
@@ -255,7 +259,7 @@ for (const rate of [1, 6, 30]) {
       expect(seen.at(-1)!.palette).toBe("iris");
     });
 
-    test("a second change while the first is fading ends on it, with at most two pictures", async ({
+    test("#3586: a second change while the first is fading ends on it, with at most two pictures", async ({
       page,
     }) => {
       await open(page, "ocean");
@@ -273,7 +277,7 @@ for (const rate of [1, 6, 30]) {
       expect(seen.at(-1)!.palette).toBe("iris");
     });
 
-    test("a pictured theme to a colours-only one: the picture fades out and nothing comes in; and back, it fades in", async ({
+    test("#3586: a pictured theme to a colours-only one: the picture fades out and nothing comes in; and back, it fades in", async ({
       page,
     }) => {
       await open(page, "ocean");
@@ -290,7 +294,7 @@ for (const rate of [1, 6, 30]) {
   });
 }
 
-test("a photo wallpaper to a scene and back: a picture in every frame", async ({ page }) => {
+test("#3586: a photo wallpaper to a scene and back: a picture in every frame", async ({ page }) => {
   test.slow();
   await open(page, "ocean");
   await page.keyboard.press("ControlOrMeta+,");
@@ -318,7 +322,7 @@ test.describe("under reduced motion", () => {
     ["ocean", "Lagoon"],
     ["ocean", "Framed"],
   ] as const)
-    test(`from ${from} to ${to} it swaps straight, with no fade and no frame without a picture`, async ({
+    test(`#3586: from ${from} to ${to} it swaps straight, with no fade and no frame without a picture`, async ({
       page,
     }) => {
       await open(page, from);
@@ -327,7 +331,9 @@ test.describe("under reduced motion", () => {
       expect(seen.some((each) => each.fading || each.arriving)).toBe(false);
     });
 
-  test("a colours-only theme to a pictured one: the picture comes in at once", async ({ page }) => {
+  test("#3586: a colours-only theme to a pictured one: the picture comes in at once", async ({
+    page,
+  }) => {
     await open(page, "custom-fedcba9876543210");
     const seen = await frames(page, () => pick(page, "Ocean"));
     expect(seen.some((each) => each.fading || each.arriving)).toBe(false);
@@ -335,7 +341,7 @@ test.describe("under reduced motion", () => {
   });
 });
 
-test("with Settings over the chat nothing is held, and closing it shows the new picture", async ({
+test("#3586: with Settings over the chat nothing is held, and closing it shows the new picture", async ({
   page,
 }) => {
   await open(page, "ocean");
