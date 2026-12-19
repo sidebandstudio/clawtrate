@@ -1,5 +1,5 @@
-// The routine editor is a system sheet drawn by SwiftUI: its own navigation bar with Cancel and
-// Save, a grouped form, and the time zones a page pushed inside the sheet. It lives with the
+// The routine editor is a page sheet holding a SwiftUI navigation stack: its own bar with Cancel
+// and Save, a grouped form, and the time zones a page pushed inside the sheet. It lives with the
 // Routines page that opens it, so a save goes straight back to that page.
 
 import {
@@ -13,7 +13,6 @@ import {
   type RoutineWrite,
 } from "@clawtrate/core";
 import {
-  BottomSheet,
   Button,
   DatePicker,
   DisclosureGroup,
@@ -46,7 +45,6 @@ import {
   environment,
   font,
   foregroundStyle,
-  interactiveDismissDisabled,
   keyboardType,
   lineLimit,
   listRowBackground,
@@ -54,7 +52,6 @@ import {
   navigationTitle,
   onSubmit,
   pickerStyle,
-  presentationBackground,
   scrollContentBackground,
   scrollDismissesKeyboard,
   searchable,
@@ -64,7 +61,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Modal } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   draftOf,
@@ -91,6 +88,8 @@ import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
+import { useSheetAnimation } from "./motion.ts";
+import { SHEET_TURNS } from "./ui.tsx";
 
 export type RoutineEditorTarget =
   | { mode: "new"; botId: string }
@@ -250,7 +249,7 @@ export function RoutineEditor({
   const [openedTarget] = useState(connection.target);
   const stamp = { gatewayId: gateway, target: openedTarget };
   const [openedAt] = useState(connection.connectedAt);
-  const [presented, setPresented] = useState(true);
+  const animation = useSheetAnimation();
   const [path, setPath] = useState<string[]>([]);
   const [tzQuery, setTzQuery] = useState("");
   const tzSearch = useNativeState("");
@@ -507,7 +506,7 @@ export function RoutineEditor({
   };
 
   const close = () => {
-    if (!saving) setPresented(false);
+    if (!saving) onClose();
   };
 
   const rows = [listRowBackground(c["bg-bubble"])];
@@ -883,17 +882,23 @@ export function RoutineEditor({
   );
 
   return (
-    <Host matchContents colorScheme={scheme}>
-      <BottomSheet isPresented={presented} onIsPresentedChange={setPresented} onDismiss={onClose}>
+    // React Native's page sheet, not SwiftUI's: on the folded Duo's short screen SwiftUI's sheet
+    // rose over the keyboard past the top of the screen and stayed there.
+    <Modal
+      visible
+      supportedOrientations={SHEET_TURNS}
+      animationType={animation}
+      presentationStyle="pageSheet"
+      allowSwipeDismissal={!saving}
+      onRequestClose={close}
+    >
+      <Host style={{ flex: 1, backgroundColor: c.bg }} colorScheme={scheme}>
+        {/* The bar's Cancel takes the label colour of the app's other bar items; the form tints its
+        controls, and Save, with the accent. */}
         <NavigationStack
           path={path}
           onPathChange={setPath}
-          modifiers={[
-            environment("colorScheme", scheme),
-            presentationBackground(c.bg),
-            interactiveDismissDisabled(saving),
-            tint(c.accent),
-          ]}
+          modifiers={[environment("colorScheme", scheme), tint(c.text)]}
         >
           <Toolbar>
             <Form
@@ -1016,7 +1021,7 @@ export function RoutineEditor({
                     testID="routine-editor-save"
                     label={saving ? "Saving…" : "Save"}
                     onPress={() => submit()}
-                    modifiers={[disabled(saving || !valid)]}
+                    modifiers={[tint(c.accent), disabled(saving || !valid)]}
                   />
                 </ToolbarItem>
               )}
@@ -1059,8 +1064,8 @@ export function RoutineEditor({
             </Form>
           </NavigationDestination>
         </NavigationStack>
-      </BottomSheet>
-    </Host>
+      </Host>
+    </Modal>
   );
 }
 
