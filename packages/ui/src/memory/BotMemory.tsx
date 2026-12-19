@@ -23,6 +23,7 @@ import type { FolderWords } from "../live.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { PartArt } from "../work/art/PartArt.tsx";
+import { ContextPreview } from "./ContextPreview.tsx";
 
 export function MemoryRow({ onOpen }: { onOpen: () => void }) {
   return (
@@ -166,6 +167,8 @@ export function MemoryView({
     remove: (item: Item) => void;
     keep: () => void;
     confirmRemove: () => void;
+    /** Opens Preview context; on the engine only. */
+    preview?: () => void;
   };
 }) {
   const locked = busy || !!missingFolder;
@@ -328,6 +331,13 @@ export function MemoryView({
         <InfoTip id="memory-info" about={`${name}'s memory`} />
       </div>
       <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
+      {on.preview && !missingFolder && (
+        <p>
+          <button type="button" className="link-button" disabled={busy} onClick={on.preview}>
+            Preview context
+          </button>
+        </p>
+      )}
       {!online && <p className="b-hint">Connect to {where} to read memory.</p>}
       {online && !missingFolder && !data && <p role="status">Loading memory…</p>}
       {data && (
@@ -398,10 +408,12 @@ export function BotMemory({
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const online = connection.status === "connected";
   const canEdit = online && connection.canAdmin && !info.readOnly;
 
-  useEffect(() => title.current?.focus(), []);
+  // Back from Preview context too.
+  useEffect(() => title.current?.focus(), [previewing]);
   const editing = draft !== null;
   useEffect(() => editor.current?.focus(), [editing]);
   useEffect(() => {
@@ -482,6 +494,16 @@ export function BotMemory({
     }
   }
 
+  if (previewing)
+    return (
+      <ContextPreview
+        botId={botId}
+        name={name}
+        connection={connection}
+        onBack={() => setPreviewing(false)}
+      />
+    );
+
   return (
     <MemoryView
       name={name}
@@ -526,6 +548,7 @@ export function BotMemory({
         confirmRemove: () => {
           if (deleting) void save(deleting.item.file.path, null, deleting.item, deleting.stamp);
         },
+        ...(connection.engine && { preview: () => setPreviewing(true) }),
       }}
     />
   );

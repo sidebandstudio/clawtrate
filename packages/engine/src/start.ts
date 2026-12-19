@@ -691,7 +691,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         options.computerHost?.preview &&
         tools.computer && { macComputer: true as const }),
       readers: {
-        ...botReaders({ record, botsRoot, profile }),
+        ...botReaders({
+          record,
+          botsRoot,
+          profile,
+          preview: async (taskId) => runner?.preview(taskId),
+        }),
         ...taskFileReaders({ record, botsRoot }),
         ...tools.readers(),
         ...(importFrom === undefined

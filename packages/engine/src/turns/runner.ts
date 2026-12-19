@@ -50,6 +50,7 @@ import {
   signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
+  type ContextPart,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
 import { withQuotes } from "./quotes.ts";
@@ -175,6 +176,8 @@ export interface BotSetup {
   readonly permissions?: PermissionMode;
   /** The bot's own text. */
   readonly instructions: string;
+  /** That text in its labelled parts, when the resolver gives them. */
+  readonly parts?: readonly ContextPart[];
   /** The engine's rules, which follow it. */
   readonly rules?: string;
   /** Values no event may show. */
@@ -201,6 +204,8 @@ export interface TurnRunnerOptions {
   resolveBot: ((botId: string, taskId?: string) => Promise<BotSetup | undefined>) & {
     current?(botId: string): BotSettingsNow | undefined;
     missing?(botId: string): string | undefined;
+    /** As a turn resolves it, with nothing recorded; without it the resolver itself. */
+    preview?(botId: string, taskId: string): Promise<BotSetup | undefined>;
   };
   live: Live;
   clock: TurnClock;
@@ -287,6 +292,14 @@ export interface TurnRunner {
    * closed. Windows refuses to move a folder a program is running in.
    */
   closeBot(botId: string): Promise<void>;
+  /**
+   * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
+   * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
+   * message. Starts nothing and records nothing. Undefined when the task or its bot is gone.
+   */
+  preview(
+    taskId: string,
+  ): Promise<{ bot: BotSetup; parts: readonly ContextPart[]; note: string } | undefined>;
 }
 
 /**
@@ -1228,6 +1241,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
+  /** The start text of a session of `task`, a turn's and a preview's alike. */
+  const startOf = (
+    task: Task,
+    messages: readonly Message[],
+    bot: BotSetup,
+    adapter: AgentAdapter | undefined,
+  ) => {
+    // An agent that asks as its own settings say is given no mode, and its start text names none.
+    const ownPermissions = adapter?.capabilities().ownPermissions === true;
+    const { permissions: _permissions, ...unmoded } = bot;
+    return situation?.start(task, messages, ownPermissions ? unmoded : bot);
+  };
+
   const sessionFor = async (
     task: Task,
     messages: readonly Message[],
@@ -1239,7 +1265,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     reopened = false,
   ): Promise<Held> => {
     // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
-    const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
+    const { model: _model, effort: _effort, fast: _fast, parts: _parts, ...setup } = bot;
     const key = JSON.stringify(setup);
     // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
     const home = confirmedHome(bot);
@@ -1273,10 +1299,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     linkFor(turn, task.botId);
-    // An agent that asks as its own settings say is given no mode, and its start text names none.
     const ownPermissions = adapter.capabilities().ownPermissions === true;
-    const { permissions: _permissions, ...unmoded } = bot;
-    const start = situation?.start(task, messages, ownPermissions ? unmoded : bot);
+    const start = startOf(task, messages, bot, adapter);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
@@ -1802,6 +1826,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   return {
     handlers,
     closeBot,
+    async preview(taskId) {
+      const { task, messages } = record.snapshot(taskId);
+      if (task === undefined) return undefined;
+      const bot = await (resolveBot.preview ?? resolveBot)(task.botId, task.id);
+      const start = bot && startOf(task, messages, bot, agents.get(bot.agent));
+      if (bot === undefined || start === undefined) return undefined;
+      // An open session's note tells what changed since it was told; a new one's, since its start.
+      const note = situation!.note(task, sessions.get(task.id)?.told ?? start.told);
+      return { bot, parts: start.parts, note: note.context };
+    },
     async close() {
       closing = true;
       unsubscribe();

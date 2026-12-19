@@ -130,6 +130,8 @@
     - button "Back to settings"
     - heading "Otto's memory" [level=3]
     - button "About Otto's memory"
+    - paragraph:
+      - button "Preview context"
     - heading "What Otto knows about you" [level=4]
     - list:
       - listitem:

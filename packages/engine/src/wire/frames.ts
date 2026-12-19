@@ -1219,6 +1219,35 @@ export interface MemoryEntry {
   updatedAt: number;
 }
 
+/**
+ * One labelled piece of the text a bot's session opens with: the pieces, in order, are that text.
+ * `instructions` is its `AGENTS.md`, for a program that doesn't load it itself; `job` its
+ * `SOUL.md`; `memory` one memory file, `cut` when the size limit left its rest out; `left-out` the
+ * line that says what was; `frame` Clawtrate's words around the memory; `situation` where the bot
+ * is, with the engine's rules.
+ */
+export interface ContextPart {
+  kind: "instructions" | "job" | "frame" | "memory" | "left-out" | "situation";
+  text: string;
+  scope?: MemoryScope;
+  /** A memory part's file: `USER.md` of the profile, or a path in the bot's folder. */
+  file?: string;
+  cut?: boolean;
+}
+
+/** What `task.context` answers: what a bot gets when its next turn starts in the task. */
+export interface TurnContext {
+  taskId: string;
+  /** The text its session opens with, in parts. */
+  parts: ContextPart[];
+  /** The note ahead of the turn's message, with the date and time as it was read. */
+  note: string;
+  /** The files in its folder its agent program loads itself, not in `parts`, with their bytes. */
+  loads: { name: string; size: number }[];
+  /** The skills the program said it loads at the bot's last turn; null before it said. */
+  skills: { name: string; source: "bot" | "agent" }[] | null;
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
