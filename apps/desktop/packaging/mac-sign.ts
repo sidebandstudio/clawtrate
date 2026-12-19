@@ -154,6 +154,11 @@ export function nestedCode(app: string, folder = join(app, "Contents")): string[
   return found;
 }
 
+/** Whether `file` is a bundle's own executable, which the bundle's signature signs. */
+const mainExecutable = (file: string) =>
+  /\.app\/Contents\/MacOS\/[^/]+$/.test(file) ||
+  /\/([^/]+)\.framework\/Versions\/[^/]+\/\1$/.test(file);
+
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((key, index) => key === b[index]);
 
@@ -270,7 +275,8 @@ export function signAdHoc(app: string, helpers: readonly string[]): void {
   for (const entry of frameworks) {
     const bundle = join(contents, "Frameworks", entry);
     for (const code of nestedCode(app, bundle))
-      if (lstatSync(code).isFile() && unsigned(code)) codesign(["--force", "--sign", "-", code]);
+      if (lstatSync(code).isFile() && !mainExecutable(code) && unsigned(code))
+        codesign(["--force", "--sign", "-", code]);
     codesign(["--force", "--deep", "--sign", "-", bundle]);
   }
   codesign(["--force", "--sign", "-", "--entitlements", APP_ENTITLEMENTS, app]);

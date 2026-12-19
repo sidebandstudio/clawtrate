@@ -68,34 +68,38 @@ const signedAtAll = (file: string) =>
   spawnSync("codesign", ["--display", file], { encoding: "utf8" }).status === 0;
 
 /**
- * A framework in the app's Frameworks the way Electron's Intel build comes: its own code signed
- * by nobody yet, a library in Libraries and an executable in Resources with no signature at all.
+ * A framework in the app's Frameworks the way Electron's Intel build comes: nothing in it signed,
+ * its own executable and a helper of its own (which the framework's signature signs), and a
+ * library in Libraries and an executable in Resources (which it does not).
  */
 function intelFramework(contents: string): string[] {
-  const framework = join(contents, "Frameworks", "Leafy.framework");
+  const framework = join(contents, "Frameworks", "Engine.framework");
   const version = join(framework, "Versions", "A");
-  for (const folder of ["Libraries", "Resources"])
+  for (const folder of ["Helpers", "Libraries", "Resources"])
     mkdirSync(join(version, folder), { recursive: true });
   writeFileSync(
     join(version, "Resources", "Info.plist"),
     `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.clawtrate.test.leafy</string>
-<key>CFBundleExecutable</key><string>Leafy</string>
+<key>CFBundleIdentifier</key><string>dev.clawtrate.test.engine</string>
+<key>CFBundleExecutable</key><string>Engine</string>
 <key>CFBundlePackageType</key><string>FMWK</string>
 </dict></plist>
 `,
   );
-  compileC("int leafy(void) { return 0; }", join(version, "Leafy"), "x86_64", ["-dynamiclib"]);
+  compileC("int engine(void) { return 0; }", join(version, "Engine"), "x86_64", ["-dynamiclib"]);
   const leaves = [
     join(version, "Libraries", "libleaf.dylib"),
     join(version, "Resources", "Shipper"),
   ];
   compileC("int leaf(void) { return 0; }", leaves[0]!, "x86_64", ["-dynamiclib"]);
   compileC("int main(void) { return 0; }", leaves[1]!, "x86_64");
+  // Nested code of the framework's own, which its signature signs, as Electron's helpers are; its
+  // executable comes first in the folder, as Electron's does.
+  compileC("int main(void) { return 0; }", join(version, "Helpers", "handler"), "x86_64");
   symlinkSync("A", join(framework, "Versions", "Current"));
-  symlinkSync("Versions/Current/Leafy", join(framework, "Leafy"));
+  symlinkSync("Versions/Current/Engine", join(framework, "Engine"));
   symlinkSync("Versions/Current/Resources", join(framework, "Resources"));
   return leaves;
 }
