@@ -889,7 +889,7 @@ describe("migration 38", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM items").all()).toEqual(
-      // And from 52, no item from before is a call of the engine's own; from 61, none found its
+      // And from 52, no item from before is a call of the engine's own; from 62, none found its
       // item already there.
       before.map((row) => ({
         ...row,

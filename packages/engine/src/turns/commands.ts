@@ -21,6 +21,8 @@ import {
   type BotAgent,
   LINE_SKILL_CHARS,
   LINE_TOOL_SERVER_CHARS,
+  LINE_BLOCKED_CHARS,
+  blockedText,
   LINE_WARNING_CHARS,
   LINK_ARCHIVED,
   LINK_GONE,
@@ -126,18 +128,23 @@ export function skillLineText(line: SkillLine): string {
 
 type NoticeLine = Extract<
   TaskLine,
-  { kind: "agent-warning" | "agent-warnings" | "tool-server-failed" | "tools-shadowed" }
+  {
+    kind: "agent-warning" | "agent-warnings" | "tool-server-failed" | "tools-shadowed" | "blocked";
+  }
 >;
 
 /** The line a `turn.notice` report gives, cut; undefined for one that is not. */
 function noticeLine(payload: Payload): NoticeLine | undefined {
-  const { warning, more, toolServer, agent, toolsShadowed } = payload;
+  const { warning, more, toolServer, agent, toolsShadowed, blocked, rule } = payload;
   // Only the two programs that say their servers' state: another server has the engine's name.
   if (toolsShadowed === "claude" || toolsShadowed === "codex") {
     return { kind: "tools-shadowed", agent: toolsShadowed };
   }
   const shown = (value: unknown, max: number) =>
     typeof value === "string" ? cleanText(value, max) : "";
+  const what = shown(blocked, LINE_BLOCKED_CHARS);
+  const by = shown(rule, LINE_BLOCKED_CHARS);
+  if (what !== "" && by !== "") return { kind: "blocked", what, rule: by };
   const name = shown(toolServer, LINE_TOOL_SERVER_CHARS);
   if (name !== "") return { kind: "tool-server-failed", name };
   // A warning's line names its program: an agent the engine knows, or no line.
@@ -168,6 +175,8 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
       return `The tool server "${line.name}" didn't start.`;
     case "tools-shadowed":
       return toolsShadowedText(bot, AGENT_NAMES[line.agent]);
+    case "blocked":
+      return blockedText(line.what, line.rule);
   }
 }
 

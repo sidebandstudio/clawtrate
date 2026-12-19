@@ -1064,6 +1064,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 61,
+    // A bot's rules as a person set them with `bot.update`, as JSON; null when it has none. Kept
+    // here alone, never in its `bot.json`, which its agent can write.
+    sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
+  },
+  {
+    version: 62,
     // A call of the engine's own tool that found what it was to make already there (`remember`).
     sql: `ALTER TABLE items ADD COLUMN engine_existed INTEGER;`,
   },

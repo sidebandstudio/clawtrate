@@ -36,12 +36,14 @@ import {
   enabledToolServers,
   findCodex,
   refuseNul,
+  THIS_HOST,
   type CodexLaunch,
 } from "./launch.ts";
 import { illustrate } from "./illustrate.ts";
 import { readCodexAccount, startCodexDeviceSignIn } from "./account.ts";
 import { CODEX_ENGINE_RECEIPTS } from "./items.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
+import { RULES_ENFORCED, ruleKind, unenforced } from "../rules.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
 import { spawnCodex, type CodexProcess } from "./transport.ts";
@@ -88,11 +90,24 @@ export class CodexAdapter implements AgentAdapter {
 
   /**
    * One process a session. Resolves once the conversation is started or resumed. Fails with
-   * `ProgramNotFoundError` when there is no `codex` to start.
+   * `ProgramNotFoundError` when there is no `codex` to start, and before starting anything when
+   * the bot's rules cannot all be held (`codexRuleArgs`), or a denied tool server's could not be
+   * checked against the person's list.
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
-    const launch = codexLaunch(input, this.#options.codexPath);
+    const rules = input.rules;
+    const cannot = rules === undefined ? [] : unenforced(rules, RULES_ENFORCED.codex ?? []);
+    if (cannot.length > 0)
+      throw new Error(`This bot's rules are not enforced on Codex: ${cannot.join(", ")}.`);
+    const listed = rules?.deny.some((pattern) => ruleKind(pattern) === "server")
+      ? await this.#toolServers(input, new AbortController().signal, true).catch(() => {
+          throw new Error(
+            "Codex's tool servers could not be read, so this bot's rules can't be held.",
+          );
+        })
+      : [];
+    const launch = codexLaunch(input, this.#options.codexPath, THIS_HOST, listed);
     refuseNul(launch);
     // A recording's transport stands in for the program, which is then not looked for.
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
