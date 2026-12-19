@@ -10554,16 +10554,30 @@ describe("the iOS app", () => {
         see(saved),
       ]);
       // Off, Moss no longer gets the profile: About you leaves its page, with a line saying why.
+      // The switch's left side: on the folded Duo the vertical bar lies over its right end.
+      const tapSwitchLeft = async () => {
+        const [box] = (await layout()).get(usesProfile.id) ?? [];
+        if (!box) throw new Error("Uses your profile isn't on screen.");
+        return tap({ point: `${Math.round(box.x1 + 12)},${Math.round((box.y1 + box.y2) / 2)}` });
+      };
       // The switch is tapped where it is once scrolled to, so each tap is a step of its own.
       const toSwitch: Step[] = [
         navBack(),
         waitFor({ id: "bot-profile" }, 20_000),
-        scrollTo(usesProfile, "DOWN", SETTINGS_SCROLL_MS),
+        // Centred, so the folded Duo's short screen doesn't leave it at the edge, out of reach.
+        {
+          scrollUntilVisible: {
+            element: usesProfile,
+            direction: "DOWN",
+            timeout: SETTINGS_SCROLL_MS,
+            centerElement: true,
+          },
+        },
         still,
       ];
       await steps("memory-profile-to-switch", toSwitch);
       await steps("memory-profile-off", [
-        await tapFastSwitch(usesProfile.id),
+        await tapSwitchLeft(),
         waitFor({ ...usesProfile, checked: false }, 30_000),
         ...openMemory,
         see(hidden),
@@ -10573,7 +10587,7 @@ describe("the iOS app", () => {
       await pictures("memory-profile-off", new RegExp(`^${hidden}$`));
       await steps("memory-profile-to-switch-again", toSwitch);
       await steps("memory-profile-on", [
-        await tapFastSwitch(usesProfile.id),
+        await tapSwitchLeft(),
         waitFor({ ...usesProfile, checked: true }, 30_000),
         ...openMemory,
         see(saved),
