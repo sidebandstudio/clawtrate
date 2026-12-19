@@ -134,6 +134,8 @@ export type ActionCall = {
   engineTool?: string;
   /** With `engineTool`: the title of the record the call acted on (`Step.engineTitle`). */
   engineTitle?: string;
+  /** With `engineTool`: it found its item already there and made nothing (`Step.existed`). */
+  existed?: true;
 };
 
 /** What the reading needs to know beyond the call. */

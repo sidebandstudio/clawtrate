@@ -325,8 +325,9 @@ export function fixtureAskedQuestion(now: number): QuestionCard {
 }
 
 /**
- * `state` on an engine that keeps briefs: the brief routine listed, its briefs in its bot's chat,
- * and the question one of them answers waiting in its task, each task where the state holds it.
+ * `state` on an engine that keeps briefs, and whose brief routines can name their chat: the brief
+ * routine listed, its briefs in its bot's chat, and the question one of them answers waiting in
+ * its task, each task where the state holds it.
  */
 export function withBriefs(state: ClawtrateState, now: number): ClawtrateState {
   const put = (key: string, change: (open: Transcript) => Transcript) => {
@@ -336,7 +337,7 @@ export function withBriefs(state: ClawtrateState, now: number): ClawtrateState {
   const routines = state.routines.routines.filter((each) => each.id !== BRIEF_ROUTINE);
   return {
     ...state,
-    connection: { ...state.connection, engine: true, briefs: true },
+    connection: { ...state.connection, engine: true, briefs: true, briefRoutines: true },
     routines: { ...state.routines, routines: [...routines, fixtureBriefRoutine(now)] },
     transcripts: {
       ...state.transcripts,
@@ -384,11 +385,31 @@ export function briefCommands() {
           status: "refused",
           error: "A routine here runs in a new task each run or in the same task.",
         });
-      // As made: never run yet, and no task of its own until its first run.
+      // As made: never run yet. Its runs go to the chat it names, on an engine that takes one, else
+      // to a task its first run makes.
       const { sharedSessionKey: _, lastTurn: __, ...like } = fixtureBriefRoutine(Date.now());
+      const { taskId, ...fields } = input;
+      const chat = taskId !== undefined && state.connection.briefRoutines === true;
+      if (chat && input.target !== "other")
+        return Promise.resolve({
+          status: "refused",
+          error: "A routine that names its chat runs in that chat every time.",
+        });
+      if (
+        chat &&
+        routines.some(
+          (each) =>
+            each.purpose === "brief" && each.target === "other" && each.sharedSessionKey === taskId,
+        )
+      )
+        return Promise.resolve({
+          status: "refused",
+          error: "That chat already has a brief routine.",
+        });
       const routine: Routine = {
         ...like,
-        ...input,
+        ...fields,
+        ...(chat ? { sharedSessionKey: taskId } : {}),
         id: `routine-brief-${++made}`,
         lastRunAt: null,
         lastStatus: null,

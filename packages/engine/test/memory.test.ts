@@ -1,35 +1,68 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createBot, turnText, TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
+import type * as Bots from "../src/bots/index.ts";
 import {
+  createBot,
+  turnText,
+  TURN_MEMORY_MAX_BYTES,
+  TURN_PROFILE_MAX_BYTES,
+} from "../src/bots/index.ts";
+import {
+  addItem,
   changeItem,
   forget,
   listMemory,
   remember,
+  restore,
   seeMemory,
+  watchMemory,
   writtenByPerson,
 } from "../src/memory/index.ts";
 import type { MemorySource } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 
+/** Runs just before each write of a bot's file, by its name: how a test changes a file meanwhile. */
+const writing = vi.hoisted(() => ({ before: undefined as ((name: string) => void) | undefined }));
+vi.mock("../src/bots/index.ts", async (actual) => {
+  const real = await actual<typeof Bots>();
+  return {
+    ...real,
+    writeBotFile: (...args: Parameters<typeof real.writeBotFile>) => {
+      writing.before?.(args[2]);
+      return real.writeBotFile(...args);
+    },
+  };
+});
+
 const TASK = "task-1";
 const PLANNER: MemorySource = { by: "bot", botId: "planner", taskId: TASK, turnId: "turn-1" };
 
-/** A record, a bot's folder and a profile folder, all of the test's own. */
+/** A record, a bot's folder with its bot and task `TASK` in the record, and a profile folder. */
 function setUp() {
   const home = tempDir("memory-home-");
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot);
-  const record = testRecord(recordPath());
+  const path = recordPath();
+  let ids = 0;
+  // The first new id is the task's.
+  const record = testRecord(path, { newId: () => (ids++ === 0 ? TASK : `id-${ids}`) });
   const { id } = createBot(botsRoot, { name: "Planner", job: "Plans the week.", agent: "codex" });
+  const db = new DatabaseSync(path);
+  db.prepare(
+    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+     VALUES (?, 'Planner', 'null', 'codex', 'full', 0, 'ready')`,
+  ).run(id);
+  db.close();
+  record.commit({ id: "create", kind: "task.create", payload: { botId: id }, at: 1 });
   const place = { record, botsRoot, profile: join(home, "profile") };
   return { place, record, botsRoot, id, home };
 }
 
 const items = (place: ReturnType<typeof setUp>["place"], id: string) =>
-  listMemory(place, id).map(({ scope, text, source }) => ({ scope, text, source }));
+  listMemory(place, id).items.map(({ scope, text, source }) => ({ scope, text, source }));
 
 describe("memory provenance", () => {
   it("#3546: keeps who saved each item while it stays, and finds what was there before as earlier", () => {
@@ -67,9 +100,11 @@ describe("memory provenance", () => {
     seeMemory(place, id, TASK);
     expect(
       remember(place, id, TASK, "personal", " Accepted an\n internship. ", PLANNER, 7000),
-    ).toBe("Accepted an internship.");
-    // The same item again is not saved twice.
-    remember(place, id, TASK, "personal", "Accepted an internship.", PLANNER, 7500);
+    ).toEqual({ text: "Accepted an internship.", existed: false });
+    // The same item again is not saved twice, and says it was there.
+    expect(remember(place, id, TASK, "personal", "Accepted an internship.", PLANNER, 7500)).toEqual(
+      { text: "Accepted an internship.", existed: true },
+    );
     remember(place, id, TASK, "task", "Draft the cover letter.", PLANNER, 8000);
     expect(readFileSync(join(home, "profile", "USER.md"), "utf8")).toBe(
       "- Accepted an internship.\n",
@@ -86,7 +121,7 @@ describe("memory provenance", () => {
       { scope: "bot", text: "Wakes at six.", source: PLANNER },
       { scope: "task", text: "Draft the cover letter.", source: PLANNER },
     ]);
-    const updated = listMemory(place, id).find((item) => item.text === "Wakes at six.");
+    const updated = listMemory(place, id).items.find((item) => item.text === "Wakes at six.");
     expect(updated).toMatchObject({ file: "MEMORY.md", updatedAt: 9000 });
     expect(forget(place, id, TASK, "bot", "Wakes at six.", PLANNER, 9500)).toBe("Wakes at six.");
     expect(forget(place, id, TASK, "bot", "Never said.", PLANNER, 9500)).toBeUndefined();
@@ -95,16 +130,16 @@ describe("memory provenance", () => {
   it("#3546: an edit or a removal from the app is the person's, and refused once the item changed", () => {
     const { place, botsRoot, id } = setUp();
     remember(place, id, TASK, "personal", "Lives in Lisbon.", PLANNER, 1000);
-    const [item] = listMemory(place, id);
+    const [item] = listMemory(place, id).items;
     changeItem(place, id, item!.id, "Lives in Porto.", 2000);
-    expect(listMemory(place, id)).toMatchObject([
+    expect(listMemory(place, id).items).toMatchObject([
       { scope: "personal", text: "Lives in Porto.", source: { by: "person" }, updatedAt: 2000 },
     ]);
     expect(() => changeItem(place, id, item!.id, null, 3000)).toThrow(
       /changed since it was listed/,
     );
-    changeItem(place, id, listMemory(place, id)[0]!.id, null, 3000);
-    expect(listMemory(place, id)).toEqual([]);
+    changeItem(place, id, listMemory(place, id).items[0]!.id, null, 3000);
+    expect(listMemory(place, id).items).toEqual([]);
     // A whole file written from the app: its new items are the person's.
     writtenByPerson(place, id, "USER.md", "- Prefers mornings.\n", 4000, () =>
       writeFileSync(join(botsRoot, id, "USER.md"), "- Prefers mornings.\n"),
@@ -112,6 +147,250 @@ describe("memory provenance", () => {
     expect(items(place, id)).toEqual([
       { scope: "bot", text: "Prefers mornings.", source: { by: "person" } },
     ]);
+  });
+});
+
+describe("an item the person adds", () => {
+  it("#3546: goes to the profile, the bot's memory or one of its conversations, as the person's", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "personal", "Started an internship.", undefined, 1000);
+    addItem(place, id, "bot", "Plans on Mondays.", undefined, 2000);
+    addItem(place, id, "task", "Keep it short.", TASK, 3000);
+    // The same again is not added twice.
+    addItem(place, id, "bot", "Plans on Mondays.", undefined, 4000);
+    expect(listMemory(place, id).items).toMatchObject([
+      { scope: "personal", text: "Started an internship.", source: { by: "person" } },
+      { scope: "bot", file: "MEMORY.md", text: "Plans on Mondays.", updatedAt: 2000 },
+      { scope: "task", taskId: TASK, text: "Keep it short.", source: { by: "person" } },
+    ]);
+    expect(listMemory(place, id).items).toHaveLength(3);
+    // Only into a conversation of this bot the record still has.
+    expect(() => addItem(place, id, "task", "Lost.", "elsewhere", 5000)).toThrow(/gone/);
+    expect(() => addItem(place, id, "task", "Lost.", undefined, 5000)).toThrow(/gone/);
+    expect(() => addItem(place, id, "bot", "  ", undefined, 5000)).toThrow(/needs some text/);
+  });
+});
+
+describe("memory edge cases", () => {
+  it("#3546: deleting a task removes its notes and who saved them, and notes of a task gone are not listed", () => {
+    const { place, record, botsRoot, id } = setUp();
+    const stop = watchMemory(place, () => 5000);
+    remember(place, id, TASK, "task", "Draft the cover letter.", PLANNER, 1000);
+    // Notes left by a task the record no longer has, from before deleting removed them.
+    const tasks = join(botsRoot, id, "memory", "tasks");
+    writeFileSync(join(tasks, "task-9.md"), "- Old notes.\n");
+    expect(items(place, id)).toEqual([
+      { scope: "task", text: "Draft the cover letter.", source: PLANNER },
+    ]);
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    stop();
+    expect(existsSync(join(tasks, `${TASK}.md`))).toBe(false);
+    expect(record.memoryRows().kept(`bot/${id}/memory/tasks/${TASK}.md`).size).toBe(0);
+    expect(listMemory(place, id).items).toEqual([]);
+  });
+
+  it("#3546: notes of a task deleted while the engine was stopped go when it starts again", () => {
+    const { place, record, botsRoot, id } = setUp();
+    remember(place, id, TASK, "task", "Draft the cover letter.", PLANNER, 1000);
+    // Deleted with nothing watching, as when the engine stops before the notes went.
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    const notes = join(botsRoot, id, "memory", "tasks", `${TASK}.md`);
+    expect(existsSync(notes)).toBe(true);
+    watchMemory(place, () => 3000)();
+    expect(existsSync(notes)).toBe(false);
+    expect(record.memoryRows().files()).not.toContain(`bot/${id}/memory/tasks/${TASK}.md`);
+  });
+
+  it("#3546: a save of formatted text already there is found as it would be saved, and written once", () => {
+    const { place, botsRoot, id } = setUp();
+    const save = () => remember(place, id, TASK, "bot", "**Likes tea.**", PLANNER, 1000);
+    expect(save()).toEqual({ text: "Likes tea.", existed: false });
+    expect(save()).toEqual({ text: "Likes tea.", existed: true });
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe("- **Likes tea.**\n");
+  });
+
+  it("#3546: a file it can't read is listed apart with why, and the other files' items stay", () => {
+    const { place, botsRoot, id } = setUp();
+    remember(place, id, TASK, "personal", "Lives in Lisbon.", PLANNER, 1000);
+    remember(place, id, TASK, "task", "Keep it short.", PLANNER, 1000);
+    writeFileSync(join(botsRoot, id, "MEMORY.md"), "x".repeat(1024 * 1024 + 1));
+    const listed = listMemory(place, id);
+    expect(listed.items.map((item) => item.text)).toEqual(["Lives in Lisbon.", "Keep it short."]);
+    expect(listed.unread).toEqual([
+      { scope: "bot", file: "MEMORY.md", reason: "The file is too large." },
+    ]);
+  });
+
+  it("#3546: a list while the bot's turn runs leaves its edit to the turn's end", () => {
+    const { place, record, botsRoot, id } = setUp();
+    seeMemory(place, id, TASK);
+    writeFileSync(join(botsRoot, id, "MEMORY.md"), "- Wakes at six.\n");
+    const running = vi.spyOn(record, "turnRunningFor").mockReturnValue(true);
+    expect(items(place, id)).toEqual([
+      { scope: "bot", text: "Wakes at six.", source: { by: "earlier" } },
+    ]);
+    running.mockReturnValue(false);
+    seeMemory(place, id, TASK, { source: PLANNER, at: 3000 });
+    expect(items(place, id)).toEqual([{ scope: "bot", text: "Wakes at six.", source: PLANNER }]);
+  });
+
+  it("#3546: refuses a save its file would hide, and forgets an item by its text however it wraps", () => {
+    const { place, botsRoot, id } = setUp();
+    const memory = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(memory, "- Likes tea\n  and coffee.\n\n<!-- an open comment\n");
+    expect(() => remember(place, id, TASK, "bot", "Runs on Fridays.", PLANNER, 1000)).toThrow(
+      /would hide a new item/,
+    );
+    expect(readFileSync(memory, "utf8")).not.toContain("Fridays");
+    const [item] = listMemory(place, id).items;
+    expect(forget(place, id, TASK, "bot", item!.text, PLANNER, 2000)).toBe(item!.text);
+    expect(listMemory(place, id).items).toEqual([]);
+  });
+});
+
+describe("the archive of what a bot forgot", () => {
+  const READER: MemorySource = { by: "bot", botId: "planner", taskId: TASK, turnId: "turn-2" };
+
+  it("#3563: a bot's forget moves the item to an archive in its folder, or beside the profile, never into a turn, and Undo puts it back as first saved", () => {
+    const { place, botsRoot, id, home } = setUp();
+    const saver = { ...PLANNER, botId: id };
+    const forgetter = { ...READER, botId: id };
+    writeFileSync(join(botsRoot, id, "USER.md"), "- Prefers short replies.\n");
+    seeMemory(place, id, TASK);
+    remember(place, id, TASK, "personal", "Lives in Lisbon.", saver, 1000);
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", saver, 1000);
+    remember(place, id, TASK, "task", "Draft the cover letter.", saver, 1000);
+    const before = listMemory(place, id).items;
+    for (const [scope, text] of [
+      ["personal", "Lives in Lisbon."],
+      ["bot", "Keeps a weekly plan."],
+      ["bot", "Prefers short replies."],
+      ["task", "Draft the cover letter."],
+    ] as const) {
+      expect(forget(place, id, TASK, scope, text, forgetter, 2000)).toBe(text);
+    }
+    expect(listMemory(place, id).items).toEqual([]);
+    const archive = readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8");
+    expect(archive).toMatch(/^# Archive\n/);
+    expect(archive).toContain("- Keeps a weekly plan. <!-- archived ");
+    expect(archive).toContain('"forgotAt":2000');
+    expect(archive).toContain(
+      `"by":{"by":"bot","botId":"${id}","taskId":"${TASK}","turnId":"turn-2"}`,
+    );
+    expect(archive).not.toContain("Lisbon");
+    // The profile's archive is beside it in the engine's home, outside every bot's folder.
+    expect(readFileSync(join(home, "profile", "archive.md"), "utf8")).toContain(
+      "- Lives in Lisbon.",
+    );
+    const text = turnText(botsRoot, id, { taskId: TASK, profile: place.profile });
+    for (const gone of ["Lisbon", "weekly plan", "short replies", "cover letter"]) {
+      expect(text).not.toContain(gone);
+    }
+
+    for (const each of ["Lives in Lisbon.", "Keeps a weekly plan.", "Prefers short replies."]) {
+      expect(restore(place, id, "turn-2", each)).toBe(each);
+    }
+    // A row's title can be the start of a long text alone.
+    expect(restore(place, id, "turn-2", "Draft the cover")).toBe("Draft the cover letter.");
+    // Back where it was, as whoever saved it then, and gone from the archive.
+    expect(listMemory(place, id).items).toEqual(expect.arrayContaining(before));
+    expect(listMemory(place, id).items).toHaveLength(before.length);
+    expect(readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8")).not.toContain(
+      "<!-- archived",
+    );
+    expect(() => restore(place, id, "turn-2", "Keeps a weekly plan.")).toThrow(
+      /no longer in the archive/,
+    );
+  });
+
+  it("#3563: Undo is refused once the item is back, or its entry is gone, or for another turn or bot", () => {
+    const { place, botsRoot, id } = setUp();
+    const forgetter = { ...READER, botId: id };
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 1000);
+    forget(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 2000);
+    expect(() => restore(place, id, "turn-9", "Keeps a weekly plan.")).toThrow(
+      /no longer in the archive/,
+    );
+    expect(() => restore(place, "another", "turn-2", "Keeps a weekly plan.")).toThrow();
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 3000);
+    expect(() => restore(place, id, "turn-2", "Keeps a weekly plan.")).toThrow(/already back/);
+    // The person removed its entry from the archive by hand.
+    forget(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 4000);
+    writeFileSync(join(botsRoot, id, "archive", "memory.md"), "# Archive\n");
+    expect(() => restore(place, id, "turn-2", "Keeps a weekly plan.")).toThrow(
+      /no longer in the archive/,
+    );
+  });
+
+  it("#3563: Undo puts a bot's archive entry back only into the bot's own files, never the profile", () => {
+    const { place, record, botsRoot, id, home } = setUp();
+    const forgetter = { ...READER, botId: id };
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 1000);
+    forget(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 2000);
+    // The bot's program edits its own archive to aim the entry at the profile.
+    const archive = join(botsRoot, id, "archive", "memory.md");
+    const aim = (from: string, to: string) =>
+      writeFileSync(archive, readFileSync(archive, "utf8").replace(from, to));
+    aim('"scope":"bot"', '"scope":"personal"');
+    expect(restore(place, id, "turn-2", "Keeps a weekly plan.")).toBe("Keeps a weekly plan.");
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toContain("weekly plan");
+    forget(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 2000);
+    aim('"file":"MEMORY.md"', '"file":"../profile/USER.md"');
+    expect(() => restore(place, id, "turn-2", "Keeps a weekly plan.")).toThrow(
+      /no longer in the archive/,
+    );
+    expect(existsSync(join(home, "profile", "USER.md"))).toBe(false);
+
+    // A profile entry is not put back for a bot the person turned the profile off for.
+    remember(place, id, TASK, "personal", "Lives in Lisbon.", forgetter, 1000);
+    forget(place, id, TASK, "personal", "Lives in Lisbon.", forgetter, 2000);
+    record.commit({
+      id: "off",
+      kind: "bot.update",
+      payload: { botId: id, usesProfile: false },
+      at: 3000,
+    });
+    expect(() => restore(place, id, "turn-2", "Lives in Lisbon.")).toThrow(
+      /no longer uses your profile/,
+    );
+    expect(readFileSync(join(home, "profile", "USER.md"), "utf8")).not.toContain("Lisbon");
+  });
+
+  it("#3563: deleting a task drops what the bot forgot from its notes from the archive too", () => {
+    const { place, record, botsRoot, id } = setUp();
+    const forgetter = { ...READER, botId: id };
+    remember(place, id, TASK, "task", "Draft the cover letter.", forgetter, 1000);
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 1000);
+    forget(place, id, TASK, "task", "Draft the cover letter.", forgetter, 2000);
+    forget(place, id, TASK, "bot", "Keeps a weekly plan.", forgetter, 2000);
+    // Deleted with nothing watching: the sweep at the next start drops them.
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 3000 });
+    watchMemory(place, () => 4000)();
+    const archive = readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8");
+    expect(archive).not.toContain("cover letter");
+    expect(archive).toContain("- Keeps a weekly plan.");
+  });
+
+  it("#3563: a forget whose file changed meanwhile keeps the item, and the archive without it", () => {
+    const { place, botsRoot, id } = setUp();
+    const memory = join(botsRoot, id, "MEMORY.md");
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", PLANNER, 1000);
+    // The bot's program edits MEMORY.md while the archive is written.
+    writing.before = (name) => {
+      if (name === "archive/memory.md")
+        writeFileSync(memory, "- Keeps a weekly plan.\n- Wakes at six.\n");
+    };
+    try {
+      expect(() => forget(place, id, TASK, "bot", "Keeps a weekly plan.", PLANNER, 2000)).toThrow(
+        /changed since it was read/,
+      );
+    } finally {
+      writing.before = undefined;
+    }
+    expect(readFileSync(memory, "utf8")).toContain("Keeps a weekly plan.");
+    expect(readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8")).not.toContain(
+      "weekly plan",
+    );
   });
 });
 
@@ -150,5 +429,29 @@ describe("a turn's start text", () => {
     expect(text).toContain(
       "[Left out to fit: the rest of USER.md; the rest of MEMORY.md; the rest of this task's notes.]",
     );
+  });
+
+  it("#3546: gives the profile no more than its share, so the bot's own memory still fits", () => {
+    const { place, botsRoot, id, home } = setUp();
+    mkdirSync(join(home, "profile"));
+    writeFileSync(join(home, "profile", "USER.md"), "p".repeat(TURN_MEMORY_MAX_BYTES));
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", PLANNER, 1000);
+    remember(place, id, TASK, "task", "Draft the cover letter.", PLANNER, 1000);
+    const text = turnText(botsRoot, id, { taskId: TASK, profile: place.profile });
+    expect(text).toContain("p".repeat(TURN_PROFILE_MAX_BYTES));
+    expect(text).not.toContain("p".repeat(TURN_PROFILE_MAX_BYTES + 1));
+    expect(text).toContain("Keeps a weekly plan.");
+    expect(text).toContain("Draft the cover letter.");
+    expect(text).toContain("[Left out to fit: the rest of the person's profile.]");
+  });
+
+  it("#3546: keeps bytes that are not text within the limit, and still says what came after was left out", () => {
+    const { botsRoot, id } = setUp();
+    writeFileSync(join(botsRoot, id, "USER.md"), Buffer.alloc(TURN_MEMORY_MAX_BYTES, 0xff));
+    writeFileSync(join(botsRoot, id, "MEMORY.md"), "- Keeps a weekly plan.\n");
+    const text = turnText(botsRoot, id);
+    const memory = text.slice(text.indexOf("About the person"), text.indexOf("[Left out"));
+    expect(Buffer.byteLength(memory)).toBeLessThan(TURN_MEMORY_MAX_BYTES + 200);
+    expect(text).toContain("[Left out to fit: the rest of USER.md; the rest of MEMORY.md.]");
   });
 });

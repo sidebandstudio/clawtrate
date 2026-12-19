@@ -1,0 +1,236 @@
+// A bot's rules against a whole engine, on the scripted agent: a person sets them with
+// `bot.update`, the shell says whether its agent's program holds each, its turns' sessions are given
+// them, a call they deny is blocked and recorded as a card, and a bot whose program can't hold them
+// does not run.
+
+import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { startEngine } from "../src/index.ts";
+import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
+import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let ids = 0;
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  return until(peer, (frame) => frame.t === "result" && frame.id === id);
+}
+
+/** The task as the engine holds it once its one turn has ended, however it ended. */
+async function ended(peer: Peer, taskId: string): Promise<Frame> {
+  for (;;) {
+    peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    const turns = shown.turns as Frame[];
+    if (turns.some((turn) => turn.status === "finished" || turn.status === "failed")) return shown;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** The bot as the shell next shows it once `ready` holds of it. */
+async function shownBot(peer: Peer, botId: string, ready: (bot: Frame) => boolean) {
+  peer.send({ t: "follow", stream: "shell" });
+  const frame = await until(
+    peer,
+    (each) =>
+      each.t === "shell" &&
+      (each.bots as Frame[]).some(
+        (bot) => bot.id === botId && bot.status === "ready" && ready(bot),
+      ),
+  );
+  peer.send({ t: "unfollow", stream: "shell" });
+  return (frame.bots as Frame[]).find((bot) => bot.id === botId)!;
+}
+
+const made = (result: Frame) => (result.made as string[])[0] as string;
+
+/** An engine whose `agent` plays `agent`'s scripts, keeping what each session was opened with. */
+async function engineWith(kind: string, agent: ScriptedAgent) {
+  const home = join(tempDir("engine-bot-rules-"), "home");
+  const opened: OpenSessionInput[] = [];
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    openSession: (input) => (opened.push(input), agent.openSession(input)),
+  };
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map([[kind, adapter]]),
+    env: {},
+  });
+  onTestFinished(() => engine.close());
+  const peer = await owner(engine.port);
+  const botId = made(
+    await command(peer, "bot.create", { name: "Ada", job: "Plans.", agent: kind }),
+  );
+  await shownBot(peer, botId, () => true);
+  return { peer, botId, opened };
+}
+
+describe("#3548: a bot's rules on the engine", () => {
+  it("#3548: blocks a denied tool and a write outside its files as rows in the chat naming the rule, and lets the rest run", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "use", id: "send", tool: "mcp__mail__send", input: { to: "a@example.invalid" } },
+          { type: "use", id: "read", tool: "mcp__mail__read", input: {} },
+          {
+            type: "use",
+            id: "log",
+            tool: "Write",
+            input: { file_path: "habits.md", content: "x" },
+          },
+          {
+            type: "use",
+            id: "other",
+            tool: "Write",
+            input: { file_path: "plan.md", content: "x" },
+          },
+          { type: "say", pieces: ["Done."] },
+        ],
+      ],
+    });
+    const { peer, botId, opened } = await engineWith("claude", agent);
+    const rules = { deny: ["mcp__mail__send"], writeOnly: ["habits.md"] };
+    expect(await command(peer, "bot.update", { botId, rules })).toMatchObject({ ok: true });
+    // The shell says the shell is allowed, so each rule can be got around.
+    const bot = await shownBot(peer, botId, (each) => each.rules !== undefined);
+    expect(bot.rules).toEqual(rules);
+    expect(bot.ruleStatus).toEqual({
+      deny: { mcp__mail__send: "bypassable" },
+      writeOnly: "bypassable",
+    });
+
+    const taskId = made(await command(peer, "task.create", { botId, title: "Plan" }));
+    await command(peer, "message.send", { taskId, text: "Plan my week" });
+    const shown = await ended(peer, taskId);
+    expect(opened[0]?.rules).toEqual(rules);
+    const items = (shown.items as Frame[]).map(({ id, kind, status, title }) => ({
+      id,
+      kind,
+      status,
+      title,
+    }));
+    expect(items).toEqual([
+      { id: "send", kind: "tool_call", status: "failed", title: "mcp__mail__send" },
+      { id: "read", kind: "tool_call", status: "completed", title: "mcp__mail__read" },
+      { id: "log", kind: "tool_call", status: "completed", title: "Write" },
+      { id: "other", kind: "tool_call", status: "failed", title: "Write" },
+    ]);
+    // Each blocked call is a row in the chat: what, and the rule that blocked it.
+    const rows = (shown.messages as Frame[]).filter((each) => each.role === "system");
+    expect(rows.map(({ text, line }) => ({ text, line }))).toEqual([
+      {
+        text: "Blocked: using mail's send — rule: no mcp__mail__send",
+        line: { kind: "blocked", what: "using mail's send", rule: "no mcp__mail__send" },
+      },
+      {
+        text: "Blocked: changing plan.md — rule: only habits.md",
+        line: { kind: "blocked", what: "changing plan.md", rule: "only habits.md" },
+      },
+    ]);
+    // Nothing was put to the person.
+    expect(shown.requests ?? []).toEqual([]);
+
+    // With the shell denied too, nothing gets around them.
+    const held = { ...rules, deny: [...rules.deny, "shell"] };
+    await command(peer, "bot.update", { botId, rules: held });
+    const tightened = await shownBot(
+      peer,
+      botId,
+      (each) =>
+        (each.rules as Frame)?.deny !== undefined &&
+        ((each.rules as Frame).deny as string[]).includes("shell"),
+    );
+    expect(tightened.ruleStatus).toEqual({
+      deny: { mcp__mail__send: "enforced", shell: "enforced" },
+      writeOnly: "enforced",
+    });
+    // Null clears them; a pattern that is no tool is refused.
+    expect(await command(peer, "bot.update", { botId, rules: { deny: ["rm -rf"] } })).toMatchObject(
+      { ok: false },
+    );
+    await command(peer, "bot.update", { botId, rules: null });
+    const cleared = await shownBot(peer, botId, (each) => each.rules === undefined);
+    expect(cleared.ruleStatus).toBeUndefined();
+  });
+
+  it("#3559: a bot whose rules keep it out of skills/ is not told to write skills", async () => {
+    const say = [{ type: "say" as const, pieces: ["Noted."] }];
+    const agent = new ScriptedAgent({ turns: [say, say] });
+    const { peer, botId, opened } = await engineWith("claude", agent);
+    const told = async (writeOnly: string[]) => {
+      await command(peer, "bot.update", { botId, rules: { deny: [], writeOnly } });
+      await shownBot(peer, botId, (each) => (each.rules as Frame)?.writeOnly !== undefined);
+      const taskId = made(await command(peer, "task.create", { botId, title: "Plan" }));
+      await command(peer, "message.send", { taskId, text: "Plan my week" });
+      await ended(peer, taskId);
+      return opened.at(-1)?.instructions ?? "";
+    };
+    const held = await told(["habits.md"]);
+    expect(held).toContain(LEARN_TEXT);
+    expect(held).not.toContain(SKILL_TEXT);
+    expect(await told(["skills"])).toContain(SKILL_TEXT);
+  });
+
+  it("#3548: does not run a bot whose agent's program can't hold its rules, and says why", async () => {
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Sent."] }]] });
+    const { peer, botId, opened } = await engineWith("codex", agent);
+    await command(peer, "bot.update", { botId, rules: { deny: ["mcp__mail__send", "shell"] } });
+    const bot = await shownBot(peer, botId, (each) => each.rules !== undefined);
+    expect(bot.ruleStatus).toEqual({
+      deny: { mcp__mail__send: "not-enforced", shell: "bypassable" },
+    });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Mail" }));
+    await command(peer, "message.send", { taskId, text: "Send it" });
+    const shown = await ended(peer, taskId);
+    expect((shown.turns as Frame[])[0]?.status).toBe("failed");
+    expect(JSON.stringify(shown)).toContain(
+      "This bot's rules are not enforced on Codex: using mail's send.",
+    );
+    expect(opened).toEqual([]);
+  });
+
+  it("#3548: keeps the tools the bot's agent last said a session has, for its settings to offer", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          {
+            type: "tools",
+            tools: ["mcp__mail__send", "Bash", "mcp__mail", "rm -rf", "Bash", "mcp__mail__read"],
+          },
+          { type: "say", pieces: ["Hi."] },
+        ],
+        [
+          { type: "tools", tools: ["Bash", "mcp__course"] },
+          { type: "say", pieces: ["Hi again."] },
+        ],
+      ],
+    });
+    const { peer, botId } = await engineWith("claude", agent);
+    expect((await shownBot(peer, botId, () => true)).tools).toBeUndefined();
+    const taskId = made(await command(peer, "task.create", { botId, title: "Mail" }));
+    await command(peer, "message.send", { taskId, text: "Hello" });
+    // Sorted, once each, and only what a rule can name.
+    const first = await shownBot(peer, botId, (each) => each.tools !== undefined);
+    expect(first.tools).toEqual(["Bash", "mcp__mail", "mcp__mail__read", "mcp__mail__send"]);
+    await ended(peer, taskId);
+    await command(peer, "message.send", { taskId, text: "Again" });
+    // The next report replaces it.
+    const next = await shownBot(peer, botId, (each) =>
+      ((each.tools as string[] | undefined) ?? []).includes("mcp__course"),
+    );
+    expect(next.tools).toEqual(["Bash", "mcp__course"]);
+  });
+});

@@ -11,10 +11,14 @@
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 //
-// This file imports only `NOT_ONE_LINE`, from the agents' text, which imports nothing: an app can
-// take the frames and what they carry without Node.
+// This file imports only `NOT_ONE_LINE`, from the agents' text, and the types of a bot's rules, from
+// the agents' rules; neither imports anything: an app can take the frames and what they carry
+// without Node.
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
+import type { BotRules, RuleStatuses } from "@clawtrate/agents/rules";
+
+export type { BotRules, RuleStatus, RuleStatuses } from "@clawtrate/agents/rules";
 
 export type Payload = Record<string, unknown>;
 
@@ -131,8 +135,9 @@ export interface Message {
    */
   heardUpTo?: number;
   /**
-   * On a brief routine's reply that `publish_brief` wrote: its sections, rows, checked sources and
-   * read summary. Absent on every other message. An app from before briefs reads only `text`.
+   * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
+   * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other
+   * message. An app from before briefs reads only `text`.
    */
   brief?: Brief;
 }
@@ -194,11 +199,15 @@ export interface BriefSummary {
 }
 
 /**
- * What a brief routine's run published with `publish_brief`, kept on its reply beside the text (a
+ * What a brief's run published with `publish_brief`, kept on its reply beside the text (a
  * complete markdown brief, which an app that reads no `brief` shows).
  */
 export interface Brief {
-  checkInId: string;
+  /**
+   * The brief routine whose run published it; null for a brief its bot was asked for in an
+   * ordinary turn (`start_brief`), which no routine is behind.
+   */
+  checkInId: string | null;
   title: string;
   sections: Record<BriefSection, BriefItem[]>;
   read: BriefSummary;
@@ -303,6 +312,14 @@ export const settleIdOf = (startId: string): string =>
 const SETTLE_ID = /^import-settle:[0-9a-f]{32}$/;
 export const isSettleId = (id: unknown): id is string =>
   typeof id === "string" && SETTLE_ID.test(id);
+
+/** Only a call start with its own random id can be settled, under its one matching id. */
+export const isCallStartId = (id: unknown): id is string =>
+  typeof id === "string" && /^call-start:[0-9a-f]{32}$/.test(id);
+export const callSettleIdOf = (startId: string): string =>
+  `call-settle:${startId.slice("call-start:".length)}`;
+export const isCallSettleId = (id: unknown): id is string =>
+  typeof id === "string" && /^call-settle:[0-9a-f]{32}$/.test(id);
 
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
@@ -534,6 +551,20 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name`, a
+   * plain folder name, in the turn `turnId`. `bot.skill.undo` naming `changeId` archives it while
+   * the skill is as that turn left it; `undone` once it has.
+   */
+  | {
+      kind: "skill-learned";
+      botId: string;
+      turnId: string;
+      changeId: string;
+      name: string;
+      change: "made" | "changed";
+      undone: boolean;
+    }
+  /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
    * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
    * another case or form of that name, and `place` for a place (`.claude/skills` or
@@ -591,6 +622,16 @@ export type TaskLine =
   | {
       kind: "tools-shadowed";
       agent: "claude" | "codex";
+    }
+  /**
+   * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
+   * and the `rule` that refused it, each one line cut to `LINE_BLOCKED_CHARS`. A row in the chat,
+   * never a card and never a question. The sentence is `blockedText`.
+   */
+  | {
+      kind: "blocked";
+      what: string;
+      rule: string;
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -603,6 +644,11 @@ export const LINE_WARNING_CHARS = 300;
 export const WARNING_LINES_A_TURN = 1;
 /** The most characters of a tool server's name a `tool-server-failed` line shows. */
 export const LINE_TOOL_SERVER_CHARS = 100;
+/** The most characters of what was blocked, and of the rule, a `blocked` line shows. */
+export const LINE_BLOCKED_CHARS = 200;
+/** A `blocked` line's sentence. */
+export const blockedText = (what: string, rule: string): string =>
+  `Blocked: ${what} — rule: ${rule}`;
 
 /**
  * A file a task's agent made, changed or removed, with what happened to it last: what `task.files`
@@ -957,6 +1003,11 @@ export interface WorkItem {
    * Never one of the call's arguments. None on a failed call, or a tool without such a record.
    */
   engineTitle?: string;
+  /**
+   * With `engineTool`: the call found what it was to make already there and made nothing, as
+   * `remember` does for an item the file already holds. Nothing of it is the call's to undo.
+   */
+  existed?: true;
 }
 
 /**
@@ -1219,6 +1270,47 @@ export interface MemoryEntry {
   updatedAt: number;
 }
 
+/**
+ * One labelled piece of the text a bot's session opens with: the pieces, in order, are that text.
+ * `instructions` is its `AGENTS.md`, for a program that doesn't load it itself; `job` its
+ * `SOUL.md`; `memory` one memory file, `cut` when the size limit left its rest out; `left-out` the
+ * line that says what was; `frame` Clawtrate's words around the memory; `situation` where the bot
+ * is, with the engine's rules.
+ */
+export interface ContextPart {
+  kind: "instructions" | "job" | "frame" | "memory" | "left-out" | "situation";
+  text: string;
+  scope?: MemoryScope;
+  /** A memory part's file: `USER.md` of the profile, or a path in the bot's folder. */
+  file?: string;
+  cut?: boolean;
+  /** Its size in bytes when `text` was shortened to fit the answer; the bot gets all of it. */
+  fullSize?: number;
+}
+
+/** What `task.context` answers: what a bot gets when its next turn starts in the task. */
+export interface TurnContext {
+  taskId: string;
+  /** The text its session opens with, in parts. */
+  parts: ContextPart[];
+  /** The note ahead of the turn's message, with the date and time as it was read. */
+  note: string;
+  /** The files in its folder its agent program loads itself, not in `parts`, with their bytes. */
+  loads: { name: string; size: number }[];
+  /** The skills the program said it loads at the bot's last turn; null before it said. */
+  skills: { name: string; source: "bot" | "agent" }[] | null;
+}
+
+/** A memory file `bot.memory` could not read, beside the items of those it could. */
+export interface MemoryUnread {
+  scope: MemoryScope;
+  /** The task whose notes it holds, for scope `task`. */
+  taskId?: string;
+  file: string;
+  /** Why, as a sentence: "The file is too large." */
+  reason: string;
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
@@ -1246,6 +1338,22 @@ export interface ShellBot {
   permissions: BotPermissions;
   /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
   closedTo?: BotClosedTo;
+  /**
+   * What the engine stops it from doing, as a person set it with `bot.update` (`rules: null`
+   * clears them); there only when set. Its own agent can't change them.
+   */
+  rules?: BotRules;
+  /**
+   * With `rules`: whether its agent's program holds each one now (`RULES_ENFORCED`). A turn of a
+   * bot with a rule `not-enforced` does not run.
+   */
+  ruleStatus?: RuleStatuses;
+  /**
+   * The tools a session of its agent's program last said it has, by the program's names (`Bash`,
+   * `mcp__mail__send`, `mcp__<server>` for a tool server), sorted; only names `deny` takes. There
+   * only once a session of its agent now said them.
+   */
+  tools?: string[];
   /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
   subscription: string;
   /** When it was made, from its `bot.json`: a bot made again under the same id has another. */
@@ -1848,6 +1956,8 @@ export type ServerFrame =
        * offers a brief only after this.
        */
       briefs?: true;
+      /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
+      briefRoutines?: true;
       /** A paired manager can watch this Mac and manage its computer use. */
       macComputer?: true;
       protocol: number;

@@ -286,6 +286,23 @@ describe("who is looking (section 2)", () => {
     expect(shown.map((each) => each.botId)).toEqual(["pip"]);
   });
 
+  it("#3535: the live call's completion stays quiet, but questions, failures and other tasks still notify", () => {
+    for (const focused of [true, false]) {
+      const shown = noticesBetween(before, after, {
+        onScreenBot: null,
+        focused,
+        off: [],
+        calling: A,
+      });
+      const view = { ...VIEW, focused, calling: A };
+      expect(
+        between(running(), task(A, { status: "waiting", waitingFor: "question" }), view),
+      ).toHaveLength(1);
+      expect(between(running(), task(A, { status: "failed" }), view)).toHaveLength(1);
+      expect(shown.map((each) => each.taskKey)).toEqual([B]);
+    }
+  });
+
   it("F-204 a window in the background silences nothing, the bot on screen included", () => {
     const shown = noticesBetween(before, after, { onScreenBot: "marlow", focused: false, off: [] });
     expect(shown.map((each) => each.botId)).toEqual(["marlow", "pip"]);

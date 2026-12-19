@@ -29,6 +29,8 @@ import type {
 import type { Clock } from "./clock.ts";
 import { forConversation, turnText } from "./context.ts";
 import { ENGINE_TICKET, startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
+import { ruleRefusal } from "./rule-check.ts";
+import { type BotRules, refusalText } from "./rules.ts";
 import { OpenWork } from "./settle.ts";
 
 export type ScriptStep =
@@ -66,6 +68,8 @@ export type ScriptStep =
   | { readonly type: "limits"; readonly limits: AgentLimits }
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
+  /** Says the tools the session has, by the program's names (`ToolsEvent`). */
+  | { readonly type: "tools"; readonly tools: readonly string[] }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
   /**
@@ -75,6 +79,17 @@ export type ScriptStep =
    */
   | {
       readonly type: "tool";
+      readonly id: string;
+      readonly tool: string;
+      readonly input?: Readonly<Record<string, unknown>>;
+    }
+  /**
+   * Uses one of the agent program's own tools, by Claude Code's name for it (`mcp__mail__send`,
+   * `Write`, `Bash`), with its input: refused by the bot's rules as Claude Code's hook refuses it,
+   * shown as a failed call that names what was blocked and by which rule, or else shown as done.
+   */
+  | {
+      readonly type: "use";
       readonly id: string;
       readonly tool: string;
       readonly input?: Readonly<Record<string, unknown>>;
@@ -160,7 +175,9 @@ export class ScriptedAgent implements AgentAdapter {
       prompts: this.prompts,
       resumed: asked !== undefined && !gone,
     };
-    return new ScriptedSession(this.#options, sessionId, steered, given, server, gone);
+    const ruled =
+      input?.rules === undefined ? undefined : { rules: input.rules, folder: input.cwd };
+    return new ScriptedSession(this.#options, sessionId, steered, given, server, gone, ruled);
   }
 }
 
@@ -185,6 +202,8 @@ class ScriptedSession implements AgentSession {
   readonly #steered: string[] | undefined;
   readonly #given: { started: TurnInput[]; prompts: string[]; resumed: boolean };
   readonly #toolServer: ToolServer | undefined;
+  /** The bot's rules and folder, when it has rules. */
+  readonly #ruled: { rules: BotRules; folder: string } | undefined;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   #state: SessionEvent;
@@ -199,11 +218,13 @@ class ScriptedSession implements AgentSession {
     given: { started: TurnInput[]; prompts: string[]; resumed: boolean },
     toolServer: ToolServer | undefined,
     gone: boolean,
+    ruled?: { rules: BotRules; folder: string },
   ) {
     this.#options = options;
     this.#steered = steered;
     this.#given = given;
     this.#toolServer = toolServer;
+    this.#ruled = ruled;
     const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
     const said = gone ? { conversationGone: true as const } : {};
     this.#state = { type: "session", status: "ready", ...id, ...said };
@@ -333,10 +354,14 @@ class ScriptedSession implements AgentSession {
         this.#emit({ type: "limits", limits: step.limits });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });
+      } else if (step.type === "tools") {
+        this.#emit({ type: "tools", tools: step.tools });
       } else if (step.type === "notice") {
         this.#emit({ type: "notice", notice: step.notice });
       } else if (step.type === "tool") {
         await this.#call(turn, step);
+      } else if (step.type === "use") {
+        this.#use(turn, step);
       } else if (step.type === "heed") {
         if (turn.steers.length === 0) {
           await new Promise<void>((resolve) => (turn.heeding = resolve));
@@ -392,6 +417,28 @@ class ScriptedSession implements AgentSession {
     } finally {
       if (turn.calling === calling) turn.calling = null;
     }
+  }
+
+  #use(turn: Turn, step: Extract<ScriptStep, { type: "use" }>) {
+    const { id, tool, input = {} } = step;
+    const item = {
+      type: "work_item",
+      turnId: turn.id,
+      id,
+      kind: "tool_call",
+      status: "running",
+      title: tool,
+      input,
+    } as const;
+    this.#emitFor(turn, item);
+    const ruled = this.#ruled;
+    const blocked = ruled && ruleRefusal(ruled.rules, ruled.folder, tool, input);
+    this.#emitFor(
+      turn,
+      blocked === undefined
+        ? { ...item, status: "completed" }
+        : { ...item, status: "failed", detail: refusalText(blocked.what), blocked },
+    );
   }
 
   #say(turn: Turn, step: Extract<ScriptStep, { type: "say" }>) {

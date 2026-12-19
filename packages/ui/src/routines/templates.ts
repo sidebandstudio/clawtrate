@@ -20,31 +20,22 @@ export type RoutineTemplate = {
 
 export const ROUTINE_TEMPLATES: readonly RoutineTemplate[] = [
   {
-    art: "dawn",
-    title: "Morning briefing",
-    caption: "A plan for the day ahead.",
-    text: "Read today’s calendar and my open tasks. List the next meeting, any deadlines and the three things I should make time for.",
-    when: "weekdays",
-    time: "08:00",
-    days: [1],
-  },
-  {
     art: "city",
     title: "Reading roundup",
-    caption: "Highlights from saved articles.",
-    text: "Review the articles I saved this week. Give me three key ideas, one open question and a link to each source.",
+    caption: "This week's best writing on your work.",
+    text: "Find this week's best writing on what I'm working on. List five pieces, with a line on why each is worth reading.",
     when: "weekly",
     time: "17:00",
     days: [3],
   },
   {
     art: "sea",
-    title: "Weekly review",
-    caption: "What changed and what’s next.",
-    text: "Summarize the work I finished this week. Call out anything blocked and suggest three priorities for Monday.",
+    title: "Weekly tidy-up",
+    caption: "Your bot cleans up its memory and skills.",
+    text: "Tidy up your memory and skills in this turn. Merge memories that say the same thing into one. Forget the ones that are stale or no longer true; forgetting keeps them in your archive. Then tighten your skills: cut steps that repeat or are out of date. Tell me what you changed.",
     when: "weekly",
-    time: "16:30",
-    days: [5],
+    time: "18:00",
+    days: [0],
   },
 ];
 

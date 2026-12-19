@@ -1222,6 +1222,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       "read_task",
       "schedule_check_in",
       "make_bot",
+      "start_brief",
       "publish_brief",
       "remember",
       "forget",
@@ -1302,7 +1303,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       "- Accepted an internship.\n",
     );
     // Another bot lists it, as saved by this one in this task and turn.
-    expect(listMemory(place, "bo")).toMatchObject([
+    expect(listMemory(place, "bo").items).toMatchObject([
       {
         scope: "personal",
         text: "Accepted an internship.",
@@ -1325,7 +1326,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       text: "Nothing like that is in the person's profile.",
       error: true,
     });
-    expect(listMemory(place, "bo").filter((item) => item.scope === "personal")).toEqual([]);
+    expect(listMemory(place, "bo").items.filter((item) => item.scope === "personal")).toEqual([]);
   });
 
   it("#3546: keeps the profile from a bot that does not use it", async () => {
@@ -1343,6 +1344,24 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       text: "Remembered in your memory: Keeps a weekly plan.",
       error: false,
     });
+  });
+
+  it("#3563: a bot the person turned the profile off for can't forget from it, and nothing is archived", async () => {
+    const e = await engine();
+    mkdirSync(join(e.home, "profile"));
+    writeFileSync(join(e.home, "profile", "USER.md"), "- Accepted an internship.\n");
+    e.commit("bot.update", { botId: "ada", usesProfile: false });
+    await e.worker.drain();
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    expect(await call("forget", { scope: "personal", item: "Accepted an internship." })).toEqual({
+      text: "You don't use the person's profile: the person turned it off for you.",
+      error: true,
+    });
+    expect(readFileSync(join(e.home, "profile", "USER.md"), "utf8")).toBe(
+      "- Accepted an internship.\n",
+    );
+    expect(existsSync(join(e.home, "profile", "archive.md"))).toBe(false);
   });
 
   it("renames its own bot, with a line and an undo that holds only until the next rename", async () => {

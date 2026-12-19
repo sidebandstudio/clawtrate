@@ -19,8 +19,10 @@ import { utf8Length } from "./encoding.ts";
 import {
   MAX_MEMORY_BYTES,
   type MemoryDocument,
-  type MemoryEntry,
+  type MemoryItems,
   type MemoryList,
+  type TurnContext,
+  type MemoryScope,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
@@ -582,12 +584,23 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  /** On the engine: what the bot gets when its next turn starts in its main task. */
+  | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
   | {
       type: "changeMemoryItem";
       botId: string;
       id: string;
       text: string | null;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: one memory item added to a scope, a task's notes by `taskId`, saved as the person's. */
+  | {
+      type: "addMemoryItem";
+      botId: string;
+      scope: MemoryScope;
+      taskId?: string;
+      text: string;
       stamp: GatewayStamp;
     }
   | { type: "readMemory"; botId: string; path: string }
@@ -676,7 +689,8 @@ export type BridgeCommand =
   | { type: "createRoutine"; input: NewRoutine; key: string; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs (`ConnectionState.briefs`): make a brief routine, the engine's
-   * `checkin.create` with its `purpose`, `reads` and `deliver`. Answered as a routine's write.
+   * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
+   * that takes one (`ConnectionState.briefRoutines`). Answered as a routine's write.
    */
   | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
   /**
@@ -1074,6 +1088,11 @@ export type BridgeCommand =
   | { type: "setBotUsesProfile"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
+  /**
+   * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
+   * change), as a whole; null clears them.
+   */
+  | { type: "setBotRules"; botId: string; rules: BotRulesChange | null; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
   /** On the engine: which other bots may not message the bot; null opens it to every bot. */
@@ -1094,7 +1113,25 @@ export type BridgeCommand =
    * on this device.
    */
   | { type: "undoBotName"; botId: string; run: string; from: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a skill the bot made or changed in a turn, its `skill-learned` line's
+   * `changeId`. A new skill is archived; a changed one gets its earlier text back, the replaced
+   * text archived. Refused once the skill changed again.
+   */
+  | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
+  /**
+   * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
+   * was and as whoever saved it. `text` is the item's text, or its start, as its row has it.
+   * Refused once the item is back, or its entry is gone from the archive.
+   */
+  | {
+      type: "undoForgottenMemory";
+      botId: string;
+      turnId: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
   /**
    * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
    * rename path with its record and Undo, and a label (empty takes it away). `seen` is what the
@@ -1502,8 +1539,10 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listHandedFiles: HandedFileList;
   readTaskFile: FileRead;
   listMemory: MemoryList;
-  listMemoryItems: MemoryEntry[];
+  listMemoryItems: MemoryItems;
+  readTurnContext: TurnContext;
   changeMemoryItem: void;
+  addMemoryItem: void;
   readMemory: MemoryDocument;
   writeMemory: void;
   listWorkspace: WorkspacePage;
@@ -1627,12 +1666,15 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotEffort: void;
   setBotComputer: void;
   setBotUsesProfile: void;
+  setBotRules: void;
   setBotFastMode: void;
   setBotPermissions: void;
   setBotClosedTo: void;
   allowBotModel: void;
   undoModelAllowed: void;
   undoBotName: void;
+  undoForgottenMemory: void;
+  undoLearnedSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -2260,6 +2302,20 @@ function count(value: unknown, max: number, what: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max)
     throw new Error(`invalid ${what}`);
   return value;
+}
+
+/** A bot's rules as `setBotRules` gives them: what the engine takes, which checks each name. */
+export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
+
+/** As many names as the engine keeps (`RULES_MAX`), each as long as it takes (`RULE_MAX_CHARS`). */
+function botRules(value: unknown): BotRulesChange {
+  const { deny, writeOnly, ...rest } = record(value, "rules");
+  const names = (list: unknown) => {
+    if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
+    return list.map((each) => shortText(each, 512, "rule"));
+  };
+  if (Object.keys(rest).length > 0) throw new Error("invalid rules");
+  return { deny: names(deny), ...(writeOnly === undefined ? {} : { writeOnly: names(writeOnly) }) };
 }
 
 function botId(value: unknown): string {
@@ -2929,6 +2985,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           botId: botId(input.botId),
           reads: briefReads(input.reads),
           deliver: briefDelivery(input.deliver),
+          ...(input.taskId === undefined ? {} : { taskId: id(input.taskId, "task") }),
         },
         stamp: gatewayStampOf(command.stamp),
       };
@@ -3347,6 +3404,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         on: command.on,
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotRules":
+      return {
+        type: "setBotRules",
+        botId: botId(command.botId),
+        rules: command.rules === null ? null : botRules(command.rules),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotPermissions":
       if (command.permissions !== "full" && command.permissions !== "ask")
         throw new Error("invalid permissions");
@@ -3368,6 +3432,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoModelAllowed",
         botId: botId(command.botId),
         id: id(command.id, "addition"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoForgottenMemory":
+      return {
+        type: "undoForgottenMemory",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoLearnedSkill":
+      return {
+        type: "undoLearnedSkill",
+        botId: botId(command.botId),
+        changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoBotName":
@@ -4134,6 +4213,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "listMemory":
     case "listMemoryItems":
+    case "readTurnContext":
       return { type: command.type, botId: botId(command.botId) };
     case "changeMemoryItem": {
       const { text } = command;
@@ -4143,6 +4223,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "changeMemoryItem",
         botId: botId(command.botId),
         id: id(command.id, "memory id"),
+        text,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "addMemoryItem": {
+      const { scope, text, taskId } = command;
+      if (scope !== "personal" && scope !== "bot" && scope !== "task")
+        throw new Error("invalid memory scope");
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return {
+        type: "addMemoryItem",
+        botId: botId(command.botId),
+        scope,
+        ...(taskId === undefined ? {} : { taskId: id(taskId, "task id") }),
         text,
         stamp: gatewayStampOf(command.stamp),
       };
@@ -5204,8 +5299,13 @@ class ViewerSession implements BridgeSession {
       case "setBotPermissions":
       case "setBotClosedTo":
       case "setBotUsesProfile":
+      case "setBotRules":
       case "listMemoryItems":
+      case "readTurnContext":
       case "changeMemoryItem":
+      case "undoForgottenMemory":
+      case "addMemoryItem":
+      case "undoLearnedSkill":
         // Only the engine keeps these.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
