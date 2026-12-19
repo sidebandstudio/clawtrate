@@ -10597,8 +10597,20 @@ describe("the iOS app", () => {
         waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
         notSee({ text: `${lit(added)}, .+` }),
       ]);
+      // Halfway across the row: a swipe to the screen's edge forgets at once on a narrow row, and
+      // the check is that Forget shows.
+      const editedRow = new RegExp(`^${lit(edited)}, You · `);
+      const [row] = (await layout(editedRow)).get(String(editedRow)) ?? [];
+      if (!row) throw new Error("The edited item isn't on screen.");
+      const rowY = Math.round((row.y1 + row.y2) / 2);
       await steps("memory-forget", [
-        { swipe: { from: { text: `${lit(edited)}, You · .+` }, direction: "LEFT" } },
+        {
+          swipe: {
+            start: `${Math.round(row.x2 - 16)},${rowY}`,
+            end: `${Math.round((row.x1 + row.x2) / 2)},${rowY}`,
+            duration: 400,
+          },
+        },
         tap("Forget"),
         waitGone({ text: `${lit(edited)}, .+` }, 30_000),
         see("Nothing saved yet."),
