@@ -247,6 +247,51 @@ export function fixtureBriefs(now: number): TranscriptItem[] {
   ];
 }
 
+/** The heat pump task's message and the file it handed over, which a brief's sources quote. */
+function heatItems(now: number): TranscriptItem[] {
+  const at = now - 26 * HOUR;
+  return [
+    {
+      id: HEAT_NOTES,
+      role: "assistant",
+      timestamp: at,
+      blocks: [
+        {
+          kind: "text",
+          text: "Ask about the heat pump's rating at your coldest week, the warranty on the compressor, and what the quote leaves out.",
+          messageId: HEAT_NOTES,
+        },
+      ],
+      model: null,
+      messageId: HEAT_NOTES,
+    },
+    {
+      id: "msg-installer-quote",
+      role: "assistant",
+      timestamp: at + MINUTE,
+      blocks: [
+        {
+          kind: "text",
+          text: "Here is the quote, with the lines to ask about.",
+          messageId: "msg-installer-quote",
+        },
+      ],
+      model: null,
+      messageId: "msg-installer-quote",
+      files: [
+        {
+          artifactId: HEAT_FILE,
+          name: "installer-quote.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 84_000,
+          sentAt: at + MINUTE,
+          messageId: "msg-installer-quote",
+        },
+      ],
+    },
+  ];
+}
+
 /** The question the Monday brief lets the person answer, waiting in its own task. */
 export function fixtureAskedQuestion(now: number): QuestionCard {
   return {
@@ -301,6 +346,7 @@ export function withBriefs(state: ClawtrateState, now: number): ClawtrateState {
           (a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0),
         ),
       })),
+      ...put(HEAT_TASK, (open) => ({ ...open, items: [...open.items, ...heatItems(now)] })),
       ...put(ASKING_TASK, (open) => ({
         ...open,
         questions: [...open.questions, fixtureAskedQuestion(now)],

@@ -1131,7 +1131,7 @@ const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "te
       }
     >
       {ref.brief ? (
-        <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} />
+        <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} words={ref.text} />
       ) : drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
         // Its drafts are cards between bubbles of the bot's own words.
         <WithDrafts
