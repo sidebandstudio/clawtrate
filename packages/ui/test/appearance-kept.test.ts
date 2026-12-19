@@ -31,6 +31,7 @@ import { designerProgress } from "../src/appearance/designer/progress.ts";
 import { localThemeReply } from "../src/appearance/designer/theme-chat.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import {
+  copyStem,
   createAppearanceStore,
   SESSION_LINE,
   type AppearanceHost,
@@ -2587,6 +2588,285 @@ describe("a gallery theme's own light and weather", () => {
       look: DEFAULT_LOOK,
       alive: { dark: snow },
     });
+  });
+
+  /** A new accent on both sides, as the panel's colour field gives one. */
+  const ACCENT = "#d94f8a";
+  /**
+   * Customize a copy of gallery theme `id`, saved as the theme panel saves it: the name it
+   * offers, the theme's colours (with `accent` when given) and the side shown.
+   */
+  const customized = (
+    id: string,
+    {
+      accent,
+      page = device().window(),
+    }: { accent?: string | undefined; page?: ReturnType<ReturnType<typeof device>["window"]> } = {},
+  ) => {
+    const original = gallery(id);
+    const paint = (mode: "light" | "dark") =>
+      accent ? { ...original[mode], accent } : original[mode];
+    const kept = page.store.saveCopy(
+      original,
+      {
+        id: "",
+        name: page.store.uniqueName(copyStem(original.name)),
+        light: paint("light"),
+        dark: paint("dark"),
+      },
+      page.store.shownMode(),
+    );
+    if ("refused" in kept) throw new Error(kept.refused);
+    return kept.theme;
+  };
+  /** A window with Extended on, as a person who turned it on has it. */
+  const extended = (here = device()) => {
+    const page = here.window();
+    page.store.chooseExtended(true);
+    return { here, page };
+  };
+  const settingsOf = ({
+    id: _id,
+    name: _name,
+    light: _l,
+    dark: _d,
+    ...rest
+  }: Record<string, unknown>) => rest;
+
+  for (const id of THEMES.map((theme) => theme.id))
+    it(`#3568: Customize a copy of ${id} with only a new name keeps what its Duplicate keeps, and draws the original's picture`, () => {
+      const { here, page } = extended();
+      const copy = customized(id, { page });
+      const [record] = records(here);
+      const duplicate = duplicated(id).here;
+      expect(settingsOf(record!)).toEqual(settingsOf(records(duplicate)[0]!));
+      expect({ light: record!.light, dark: record!.dark }).toEqual({
+        light: records(duplicate)[0]!.light,
+        dark: records(duplicate)[0]!.dark,
+      });
+      expect(record).toMatchObject({ id: copy.id, name: `${gallery(id).name} copy` });
+      expect(page.store.shownTheme()).toEqual({ ...copy, saved: true });
+      expect(pictures(copy)).toEqual(pictures(gallery(id)));
+    });
+
+  it("#3568: Customize a copy with a new accent keeps the subject, look and snow, and draws its own colours", () => {
+    const { here, page } = extended();
+    const copy = customized("ocean", { page, accent: ACCENT });
+    expect(settingsOf(records(here)[0]!)).toEqual({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+    expect(records(here)[0]).toMatchObject({ dark: { accent: ACCENT }, light: { accent: ACCENT } });
+    const [dark, light] = pictures(copy);
+    const [oceanDark, oceanLight] = pictures(gallery("ocean"));
+    expect([dark!.scene, light!.scene]).toEqual(["alpine", "alpine"]);
+    expect(dark).not.toEqual(oceanDark);
+    expect(light).not.toEqual(oceanLight);
+    // Drawn as every saved scene is: the subject in the theme's own colours.
+    const { look: _look, ...unlooked } = copy;
+    expect(dark).toEqual(landscape(unlooked, "dark"));
+  });
+
+  for (const [id, alive] of [
+    ["ocean", { dark: snow }],
+    ["lagoon", { light: glints, dark: glints }],
+    ["clawtrate", { light: glints, dark: glints }],
+  ] as const)
+    for (const accent of [undefined, ACCENT])
+      it(`#3568: Customize a copy of ${id}${accent ? " with a new accent" : ""} moves on the original's sides, with its look`, () => {
+        const { page } = extended();
+        const copy = customized(id, { page, accent });
+        expect(page.store.shownTheme().id).toBe(copy.id);
+        for (const mode of ["dark", "light"] as const) {
+          page.store.chooseMode(mode);
+          expect(marks(page.dataset), mode).toEqual(moving(alive[mode as keyof typeof alive]));
+          expect(looks(page.dataset), mode).toEqual(DEFAULT_LOOK);
+        }
+      });
+
+  for (const id of ["sundown", "graphite"])
+    it(`#3568: Customize a copy of ${id}, which moves on neither side, keeps its picture and look with no light or weather`, () => {
+      const { here, page } = extended();
+      const copy = customized(id, { page });
+      expect(records(here)[0]).not.toHaveProperty("alive");
+      expect(records(here)[0]).toMatchObject({
+        scene: landscape(gallery(id), "dark").scene,
+        look: DEFAULT_LOOK,
+      });
+      expect(pictures(copy)).toEqual(pictures(gallery(id)));
+      for (const mode of ["dark", "light"] as const) {
+        page.store.chooseMode(mode);
+        expect(marks(page.dataset), mode).toEqual(none);
+        expect(looks(page.dataset), mode).toEqual(DEFAULT_LOOK);
+      }
+    });
+
+  it("#3568: two Customize copies one after another each get their own id and their own picture", () => {
+    const { here, page } = extended();
+    const first = customized("ocean", { page, accent: ACCENT });
+    const second = customized("ocean", { page, accent: ACCENT });
+    expect([second.name, first.name]).toEqual(["Ocean copy 2", "Ocean copy"]);
+    expect(second.id).not.toBe(first.id);
+    const [b, a] = records(here).map(settingsOf);
+    expect(a).toEqual(b);
+    // The same subject in the same colours, each seeded by its own id.
+    expect(pictures(second)).not.toEqual(pictures(first));
+    for (const each of [first, second]) {
+      page.store.chooseTheme(each.id);
+      expect(marks(page.dataset), each.name).toEqual(moving(snow));
+    }
+  });
+
+  it("#3568: takes the theme the panel opened on, even when another window changes the theme in use", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("ocean");
+    const other = here.window();
+    other.store.chooseTheme("lagoon");
+    // Opened on Ocean; Lagoon is in use by the time Save is pressed, its event not heard yet.
+    page.sync();
+    const copy = customized("ocean", { page });
+    expect(copy.name).toBe("Ocean copy");
+    expect(settingsOf(records(here)[0]!)).toEqual({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+    expect(pictures(copy)).toEqual(pictures(gallery("ocean")));
+  });
+
+  it("#3568: reads nothing of the side shown: a copy saved after the appearance switches is the same", () => {
+    const { here, page } = extended();
+    page.store.chooseMode("dark");
+    customized("lagoon", { page, accent: ACCENT });
+    page.store.chooseMode("light");
+    customized("lagoon", { page, accent: ACCENT });
+    const [light, dark] = records(here);
+    expect(settingsOf(light!)).toEqual(settingsOf(dark!));
+    expect({ light: light!.light, dark: light!.dark }).toEqual({
+      light: dark!.light,
+      dark: dark!.dark,
+    });
+  });
+
+  it("#3568: is checked for readable text with Extended on, and a refusal leaves storage and the selection as they were", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("lagoon");
+    const before = new Map(here.storage);
+    const shown = page.store.shownTheme();
+    const picks = page.store.picks();
+    const checked: string[] = [];
+    page.host.checkScene = (theme, mode) => {
+      checked.push(`${theme.scene} ${mode}`);
+      return mode === "dark" ? "Text would be hard to read." : undefined;
+    };
+    const original = gallery("ocean");
+    expect(
+      page.store.saveCopy(
+        original,
+        {
+          id: "",
+          name: "Ocean copy",
+          light: original.light,
+          dark: { ...original.dark, accent: ACCENT },
+        },
+        "dark",
+      ),
+    ).toEqual({ refused: "Text would be hard to read." });
+    expect(checked).toEqual(["alpine light", "alpine dark"]);
+    expect(here.storage).toEqual(before);
+    expect(page.store.shownTheme()).toEqual(shown);
+    expect(page.store.picks()).toEqual(picks);
+    // With Extended off nothing is drawn, so nothing is checked.
+    page.store.chooseExtended(false);
+    checked.length = 0;
+    expect(customized("ocean", { page, accent: ACCENT }).name).toBe("Ocean copy");
+    expect(checked).toEqual([]);
+  });
+
+  it("#3568: adds nothing to Undo: Delete, then Undo, is the way back", () => {
+    const { here, page } = extended();
+    page.store.chooseTheme("ocean");
+    expect(page.store.picks()).not.toEqual([]);
+    const copy = customized("ocean", { page, accent: ACCENT });
+    // As every new theme is: nothing to step back to.
+    expect(page.store.picks()).toEqual([]);
+    const written = here.storage.get("saved-themes");
+    const removed = page.store.deleteTheme(copy.id)!;
+    expect(page.store.restoreTheme(removed)).toBe(true);
+    expect(here.storage.get("saved-themes")).toBe(written);
+    expect(marks(page.dataset)).toEqual(moving(snow));
+  });
+
+  it("#3568: with Extended off, a copy stores the same and nothing is drawn until it is on", () => {
+    const here = device();
+    const page = here.window();
+    page.store.chooseExtended(false);
+    customized("ocean", { page, accent: ACCENT });
+    expect(settingsOf(records(here)[0]!)).toEqual({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+    expect(marks(page.dataset)).toEqual(none);
+    expect(looks(page.dataset)).toEqual(plainLooks);
+    page.store.chooseExtended(true);
+    expect(marks(page.dataset)).toEqual(moving(snow));
+    expect(looks(page.dataset)).toEqual(DEFAULT_LOOK);
+  });
+
+  it("#3568: another window and a reload show a Customize copy's picture, look and snow", () => {
+    const { here, page } = extended();
+    const second = here.window();
+    page.store.chooseMode("dark");
+    const copy = customized("ocean", { page, accent: ACCENT });
+    second.deliver();
+    expect(second.store.shownTheme()).toEqual({ ...copy, saved: true });
+    expect(marks(second.dataset)).toEqual(moving(snow));
+    expect(looks(second.dataset)).toEqual(DEFAULT_LOOK);
+    const reloaded = here.window();
+    expect(reloaded.store.shownTheme()).toEqual({ ...copy, saved: true });
+    expect(marks(reloaded.dataset)).toEqual(moving(snow));
+    const file = readThemeFile(themeFileText(copy, "dark"));
+    expect(file).toMatchObject({ scene: "alpine", look: DEFAULT_LOOK, alive: { dark: snow } });
+  });
+
+  for (const choice of [null, true, false] as const)
+    it(`#3568: Customize a copy of clawtrate with the Extended switch ${choice === null ? "unset" : choice ? "on" : "off"} keeps what its Duplicate keeps`, () => {
+      const here = device();
+      const page = here.window();
+      if (choice !== null) page.store.chooseExtended(choice);
+      page.store.chooseTheme("clawtrate");
+      page.store.chooseMode("dark");
+      const before = { marks: marks(page.dataset), looks: looks(page.dataset) };
+      customized("clawtrate", { page });
+      const [record] = records(here);
+      if (choice === null) {
+        // Unset, the app's own theme is plain, so its copy keeps colours only, as Duplicate's does.
+        expect(Object.keys(record!).sort()).toEqual(["dark", "id", "light", "name"]);
+        expect(before).toEqual({ marks: none, looks: plainLooks });
+      } else
+        expect(settingsOf(record!)).toEqual({
+          scene: "harbor",
+          look: DEFAULT_LOOK,
+          alive: { light: glints, dark: glints },
+        });
+      expect({ marks: marks(page.dataset), looks: looks(page.dataset) }).toEqual(before);
+      const duplicate = device();
+      const other = duplicate.window();
+      if (choice !== null) other.store.chooseExtended(choice);
+      other.store.duplicateTheme("clawtrate");
+      expect(settingsOf(record!)).toEqual(settingsOf(records(duplicate)[0]!));
+    });
+
+  it("#3568: the switch another window set while the panel was open decides Clawtrate's copy", () => {
+    const here = device();
+    const page = here.window();
+    here.window().store.chooseExtended(true);
+    // In storage, its event not heard yet: the save follows it.
+    page.sync();
+    customized("clawtrate", { page });
+    expect(records(here)[0]).toMatchObject({ scene: "harbor", look: DEFAULT_LOOK });
   });
 });
 
