@@ -314,6 +314,25 @@ export function listMemory(place: MemoryPlace, botId: string): MemoryEntry[] {
 }
 
 /**
+ * Adds the person's `text` to the scope's file as `remember` does: the profile, `MEMORY.md`, or the
+ * notes of `taskId`, which has to be one of the bot's tasks.
+ */
+export function addItem(
+  place: MemoryPlace,
+  botId: string,
+  scope: MemoryScope,
+  text: string,
+  taskId: string | undefined,
+  at: number,
+): void {
+  const own = (id: string) => place.record.view((state) => state.task(id)?.botId === botId);
+  if (scope === "task" && (taskId === undefined || !own(taskId))) {
+    throw new BotError("not-found", "that conversation is gone");
+  }
+  remember(place, botId, taskId ?? "", scope, text, PERSON, at);
+}
+
+/**
  * Changes the item `id` of the bot's memory to `text`, or removes it for null, as the person's.
  * Refused when no item has that id: it changed or went since it was listed.
  */

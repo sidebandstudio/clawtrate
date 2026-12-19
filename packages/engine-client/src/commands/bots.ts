@@ -280,6 +280,16 @@ export const BOT_COMMANDS = {
     const { botId, id, text } = command;
     await client.call("bot.memory.item", { botId, id, text });
   },
+  async addMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, scope, taskId, text } = command;
+    await client.call("bot.memory.add", {
+      botId,
+      scope,
+      text,
+      ...(taskId === undefined ? {} : { taskId }),
+    });
+  },
   async readMemory(command, { client }) {
     const { text, hash } = await readFile(client, command.botId, command.path);
     return { path: command.path, hash, modifiedAt: null, content: text };

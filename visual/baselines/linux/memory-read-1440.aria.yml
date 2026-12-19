@@ -130,16 +130,35 @@
     - button "Back to settings"
     - heading "Otto's memory" [level=3]
     - button "About Otto's memory"
-    - heading "What Otto knows about you" [level=4]
+    - heading "About you" [level=4]
+    - paragraph: Shared with every bot that uses your profile.
     - list:
       - listitem:
-        - paragraph: Prefers weekly summaries on Friday.
-    - heading "What Otto remembers" [level=4]
+        - paragraph: Accepted a summer internship in Lisbon, starting in June.
+        - text: Pip in Plan the week · 3:10 PM
+      - listitem:
+        - paragraph: Prefers short answers with the steps numbered.
+        - text: You · Fri
+    - heading "Otto remembers" [level=4]
+    - paragraph: Only Otto sees these.
     - list:
       - listitem:
         - paragraph: Run the checks before opening a pull request.
+        - text: Earlier · Nov 4
       - listitem:
-        - paragraph: Keep meeting notes in Markdown.
-    - button "Saved Nov 16, 5:40 PM"
+        - paragraph: Keep the media box disk under 80% full.
+        - text: Otto in Disk almost full on the media box · 5:36 PM
+    - heading "This conversation" [level=4]
+    - paragraph: Only Otto sees these, and only in the conversation they're from.
+    - heading "Disk almost full on the media box" [level=5]
+    - list:
+      - listitem:
+        - paragraph: Old episodes moved to the archive drive.
+        - text: Otto in Disk almost full on the media box · 5:35 PM
+    - heading "Weekly backup check" [level=5]
+    - list:
+      - listitem:
+        - paragraph: The nightly backup finishes around 3:25 AM.
+        - text: Otto in Weekly backup check · 2:34 PM
   - status
 - status

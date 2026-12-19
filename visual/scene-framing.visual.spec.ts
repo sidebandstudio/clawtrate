@@ -2008,6 +2008,220 @@ test.describe("light and weather", () => {
     });
   }
 
+  // Customize a copy of a gallery theme: the copy keeps the theme's subject, its interface look
+  // and its light or weather. With only a new name it draws the original's own painting; with new
+  // colours, the same subject in them. While the panel is open, the chat keeps the original's
+  // picture behind the new colours, with the weather stopped, as before.
+  const themePanel = (page: Page) => page.getByTestId("theme-panel");
+  /** The theme panel open on a copy of `name`, from its card in Settings › Appearance. */
+  const customizing = async (page: Page, name: string) => {
+    await themes(page);
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
+    await page.getByRole("menuitem", { name: "Customize a copy", exact: true }).click();
+    await expect(themePanel(page).getByRole("heading", { name: "Customize a copy" })).toBeVisible();
+  };
+  /** The panel saved, Settings closed and the copy in use, its picture drawn; its record. */
+  const saveCustomized = async (page: Page, drawn = true) => {
+    const inSettings = (await settingsPage(page).count()) > 0;
+    await themePanel(page).getByRole("button", { name: "Save theme" }).click();
+    await expect(themePanel(page)).toHaveCount(0);
+    const record = await newest(page);
+    const said = `Saved ${record.name as string}`;
+    // Said in Appearance when it is open, else in the rail.
+    if (inSettings)
+      await expect(settingsPage(page).getByRole("status").filter({ hasText: said })).toBeVisible();
+    else await expect(page.getByTestId("rail-notice").filter({ hasText: said })).toBeVisible();
+    await escapeSettings(page);
+    await expect(html(page)).toHaveAttribute("data-palette", record.id as string);
+    if (drawn) await framesUntilDrawn(page);
+    return record;
+  };
+  const ACCENT = "#d94f8a";
+  /**
+   * Settings left with the panel still open on its changed copy: the chat shows the new colours
+   * over the original's own picture, with its weather stopped.
+   */
+  const previewAsBefore = async (page: Page, original: string) => {
+    // Escape in the panel is the panel's: Settings is left from outside it.
+    await settingsPage(page).locator("#b-section-title").click();
+    await escapeSettings(page);
+    await expect(themePanel(page)).toBeVisible();
+    await expect(html(page)).toHaveAttribute("data-palette", "preview");
+    await framesUntilDrawn(page);
+    expect(await pictureOf(page)).toBe(original);
+    for (const mark of ["data-scene-alive", "data-scene-effect", "data-scene-aura"])
+      await expect(html(page)).not.toHaveAttribute(mark, /.*/);
+    await expect(chat(page).locator(".scene-frame")).toBeHidden();
+  };
+
+  for (const rate of [6, 30]) {
+    for (const accent of [null, ACCENT])
+      test(`#3568: Customize a copy of Ocean${accent ? " with a new accent" : " with only a new name"} keeps its look and snows in dark, still in light, at ${rate}x`, async ({
+        page,
+      }) => {
+        if (rate === 30) test.slow();
+        await galleryPaused(page, "Ocean");
+        const original = await pictureOf(page);
+        await customizing(page, "Ocean");
+        if (accent) {
+          await themePanel(page).getByLabel("Accent color").fill(accent);
+          await previewAsBefore(page, original);
+        }
+        const record = await saveCustomized(page);
+        expect(record).toMatchObject({
+          name: "Ocean copy",
+          scene: "alpine",
+          look: { font: "rounded", composer: "floating", finish: "glass" },
+          alive: { dark: { effect: "snow", aura: "none" } },
+        });
+        expect(record).not.toHaveProperty("layout");
+        if (accent) {
+          expect(record.dark).toMatchObject({ accent });
+          // The same subject in the copy's own colours.
+          expect(await pictureOf(page)).not.toBe(original);
+        } else expect(await pictureOf(page)).toBe(original);
+        await looked(page);
+        await wholeAndSnowing(page);
+        const frame = chat(page).locator(".scene-frame");
+        await slowed(page, rate, () => snowMoving(frame));
+        // Settings over the chat holds it, as for any moving theme.
+        await themes(page);
+        await expect(page.locator(".main-pane")).toHaveAttribute("data-settings", "true");
+        await slowed(page, rate, () => snowHeld(frame));
+        await escapeSettings(page);
+        await slowed(page, rate, () => snowMoving(frame));
+        await useMode(page, "Light");
+        await expect(html(page)).toHaveAttribute("data-palette", record.id as string);
+        await looked(page);
+        await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+        await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+      });
+
+    test(`#3568: Customize a copy of Lagoon with a new accent glints in dark and in light, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await galleryPaused(page, "Lagoon");
+      const original = await pictureOf(page);
+      await customizing(page, "Lagoon");
+      await themePanel(page).getByLabel("Accent color").fill(ACCENT);
+      await previewAsBefore(page, original);
+      const record = await saveCustomized(page);
+      expect(record.alive).toEqual({ dark: glints, light: glints });
+      await looked(page);
+      await ownMarked(page, "none", "glints");
+      await slowed(page, rate, () => ownMoving(page));
+      await useMode(page, "Light");
+      await looked(page);
+      await ownMarked(page, "none", "glints");
+      await slowed(page, rate, () => ownMoving(page));
+    });
+
+    test(`#3568: Customize a copy of Sundown keeps its own painting and look, still, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await galleryPaused(page, "Sundown");
+      const original = await pictureOf(page);
+      await customizing(page, "Sundown");
+      const record = await saveCustomized(page);
+      expect(record).toMatchObject({ scene: "cape" });
+      expect(record).not.toHaveProperty("alive");
+      expect(await pictureOf(page)).toBe(original);
+      await looked(page);
+      await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+    });
+
+    test(`#3568: two Customize copies of Ocean each get their own id and picture, and snow after a reload and in a second window, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await galleryPaused(page, "Ocean");
+      const pictures: string[] = [];
+      const records: Record<string, unknown>[] = [];
+      for (const name of ["Ocean copy", "Ocean copy 2"]) {
+        await customizing(page, "Ocean");
+        await expect(themePanel(page).getByRole("textbox", { name: "Theme name" })).toHaveValue(
+          name,
+        );
+        await themePanel(page).getByLabel("Accent color").fill(ACCENT);
+        records.push(await saveCustomized(page));
+        pictures.push(await pictureOf(page));
+        await wholeAndSnowing(page);
+      }
+      expect(records[1]!.id).not.toBe(records[0]!.id);
+      expect(pictures[1]).not.toBe(pictures[0]);
+      const other = await page.context().newPage();
+      await windowPaused(other);
+      await expect(html(other)).toHaveAttribute("data-palette", records[1]!.id as string);
+      await looked(other);
+      await wholeAndSnowing(other);
+      expect(await pictureOf(other)).toBe(pictures[1]);
+      await slowed(other, rate, () => snowMoving(chat(other).locator(".scene-frame")));
+      await other.close();
+      await page.reload();
+      await page.locator(".app").waitFor();
+      await framesUntilDrawn(page);
+      await expect(html(page)).toHaveAttribute("data-palette", records[1]!.id as string);
+      expect(await pictureOf(page)).toBe(pictures[1]);
+      await wholeAndSnowing(page);
+      await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
+    });
+
+    test(`#3568: with Extended off, a Customize copy of Ocean shows its colors only, and snows once Extended is on, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
+      await page.clock.install({ time: NOW });
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      await page.goto(`/?${scene}&theme=dark`);
+      await page.locator(".app").waitFor();
+      await customizing(page, "Ocean");
+      await themePanel(page).getByLabel("Accent color").fill(ACCENT);
+      const record = await saveCustomized(page, false);
+      expect(record).toMatchObject({
+        scene: "alpine",
+        alive: { dark: { effect: "snow", aura: "none" } },
+      });
+      await expect(chat(page).locator(".chat-landscape")).toHaveCount(0);
+      for (const mark of [...Object.keys(LOOK_MARKS), "data-scene-alive", "data-scene-effect"])
+        await expect(html(page)).not.toHaveAttribute(mark, /.*/);
+      await themes(page);
+      await extendedSwitch(page).click();
+      await expect(extendedSwitch(page)).toBeChecked();
+      await escapeSettings(page);
+      await framesUntilDrawn(page);
+      await looked(page);
+      await wholeAndSnowing(page);
+      await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
+    });
+
+    test(`#3568: with the Extended switch unset, a Customize copy of Clawtrate keeps its colors only, as its Duplicate does, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      await page.addInitScript(() => localStorage.removeItem("clawtrate.extended"));
+      await page.clock.install({ time: NOW });
+      await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+      await page.goto(`/?${scene}&theme=dark`);
+      await page.locator(".app").waitFor();
+      await page.clock.runFor(100);
+      await expect(chat(page).locator(".chat-landscape")).toHaveCount(0);
+      await customizing(page, "Clawtrate");
+      const record = await saveCustomized(page, false);
+      expect(Object.keys(record).sort()).toEqual(["dark", "id", "light", "name"]);
+      expect(await page.evaluate(() => localStorage.getItem("clawtrate.extended"))).toBeNull();
+      for (let step = 0; step < 40; step++) await page.clock.runFor(16);
+      await slowed(page, rate, async () => {
+        await expect(chat(page).locator(".chat-landscape")).toHaveCount(0);
+        for (const mark of [...Object.keys(LOOK_MARKS), "data-scene-alive", "data-scene-effect"])
+          await expect(html(page)).not.toHaveAttribute(mark, /.*/);
+      });
+    });
+  }
+
   for (const rate of [6, 30]) {
     for (const from of ["Save copy", "Save"] as const)
       test(`#3522: None alone on Lagoon's dark, by ${from}, stops dark at once over the whole picture with no layout, and light keeps its glints after a switch, a reload and in a second window, at ${rate}x`, async ({

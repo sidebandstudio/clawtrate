@@ -130,6 +130,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
+  // One memory item added, saved as the person's.
+  "bot.memory.add": "manage",
   "task.name.again": "operate",
   // One question asked of a subscription's agent outside any bot or task, its stop, and which
   // subscriptions can answer one: what lets a person send a message.
