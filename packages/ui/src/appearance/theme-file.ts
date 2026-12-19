@@ -192,11 +192,12 @@ export function readThemeFile(text: string): ThemeFile {
       extras: false,
     };
   }
-  // A file cannot refer to a picture on this device.
+  // A file cannot refer to a picture on this device, and doesn't carry light or weather yet.
   const {
     wallpaper: _local,
     wallpaperMotion: _moving,
     wallpaperContrast: _contrast,
+    alive: _alive,
     ...settings
   } = themeSettings(parsed, "read");
   const known = new Set([
@@ -234,6 +235,7 @@ export function themeFileText(theme: Theme, appearance: Mode): string {
     wallpaper: _local,
     wallpaperMotion: _moving,
     wallpaperContrast: _contrast,
+    alive: _alive,
     ...settings
   } = themeSettings(theme, "write");
   const file = {

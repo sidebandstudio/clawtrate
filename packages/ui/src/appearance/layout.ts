@@ -1,5 +1,4 @@
-import { LAYOUT, type Layout } from "./theme-settings.ts";
-import type { Alive } from "./themes.ts";
+import { LAYOUT, type Alive, type Layout } from "./theme-settings.ts";
 
 /** Where a scene starts before anyone frames it: both sides, close up, nothing moving. */
 export const DEFAULT_LAYOUT: Layout = {

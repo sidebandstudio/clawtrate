@@ -1294,7 +1294,7 @@ test.describe("light and weather", () => {
     }
   });
 
-  test("#3494: a copy saved without a Scene choice stores no layout and stays still", async ({
+  test("a copy saved without a Scene choice keeps its snow over its full picture, with no layout", async ({
     page,
   }) => {
     await adjustOn(page, "Ocean");
@@ -1306,12 +1306,11 @@ test.describe("light and weather", () => {
     await expect(sheet(page)).toHaveCount(0);
     const record = (JSON.parse((await saved(page))!) as Record<string, unknown>[])[0]!;
     expect(record).not.toHaveProperty("layout");
-    expect(record).not.toHaveProperty("alive");
+    expect(record.alive).toEqual({ dark: { effect: "snow", aura: "none" } });
     await escapeSettings(page);
-    await expect(html(page)).not.toHaveAttribute("data-scene-alive", /.*/);
-    await expect(html(page)).not.toHaveAttribute("data-scene-effect", /.*/);
-    await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
-    await expect(chat(page).locator(".scene-frame")).toBeHidden();
+    await expect(html(page)).toHaveAttribute("data-palette", record.id as string);
+    await wholeAndSnowing(page);
+    await snowMoving(chat(page).locator(".scene-frame"));
   });
 
   test("#3494: None chosen in Adjust's Scene tab is kept in the copy", async ({ page }) => {
@@ -1459,6 +1458,149 @@ test.describe("light and weather", () => {
         await slowed(page, rate, () => ownMoving(page));
       });
     }
+  }
+
+  /** Snow marked over the whole picture: no layout, and the picture drawn and unframed. */
+  const wholeAndSnowing = async (page: Page) => {
+    await expect(html(page)).toHaveAttribute("data-scene-alive", "");
+    await expect(html(page)).toHaveAttribute("data-scene-effect", "snow");
+    await expect(html(page)).toHaveAttribute("data-scene-motion", "slow");
+    await expect(html(page)).not.toHaveAttribute("data-scene-frame", /.*/);
+    await expect(chat(page).locator(".chat-landscape > canvas")).toBeVisible();
+  };
+  /**
+   * Ocean's copy saved by Adjust with only a typeface, in dark, with the chat shown again and its
+   * whole picture drawn. The clock is paused before the page loads, and stepped only to draw.
+   */
+  const oceanCopy = async (page: Page) => {
+    await adjustPaused(page, "Ocean");
+    await press(page, "Interface");
+    await choose(page, "Typeface", "Mono");
+    await press(page, "Save copy");
+    await expect(sheet(page)).toHaveCount(0);
+    await escapeSettings(page);
+    await framesUntilDrawn(page);
+    const [record] = JSON.parse((await saved(page))!) as Record<string, unknown>[];
+    expect(record).toMatchObject({ name: "Ocean copy", scene: "alpine" });
+    expect(record).not.toHaveProperty("layout");
+    expect(record!.alive).toEqual({ dark: { effect: "snow", aura: "none" } });
+    await expect(html(page)).toHaveAttribute("data-palette", record!.id as string);
+    await wholeAndSnowing(page);
+    return { id: record!.id as string, frame: chat(page).locator(".scene-frame") };
+  };
+  /** A window of the app opened on what storage holds, its clock paused before it loads. */
+  const windowPaused = async (page: Page) => {
+    await page.clock.install({ time: NOW });
+    await page.clock.pauseAt(new Date(NOW.getTime() + 1_000));
+    await page.goto(`/?${scene}&theme=dark`);
+    await page.locator(".app").waitFor();
+    await framesUntilDrawn(page);
+  };
+
+  for (const rate of [6, 30]) {
+    test(`a copy of Ocean keeps its snow moving beside the chat over its whole picture, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { frame } = await oceanCopy(page);
+      await slowed(page, rate, () => snowMoving(frame));
+    });
+
+    test(`a copy's snow holds with no room beside the column, and moves again with room, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { frame } = await oceanCopy(page);
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await slowed(page, rate, () => snowHeld(frame));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await slowed(page, rate, () => snowMoving(frame));
+    });
+
+    test(`a copy's snow holds in Low Power Mode and when the Mac runs hot, and moves again after, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { frame } = await oceanCopy(page);
+      const host = (name: "clawtrateLowPower" | "clawtrateThermal", value: unknown) =>
+        page.evaluate(
+          ([name, value]) =>
+            (window as unknown as Record<string, (v: unknown) => void>)[name as string]!(value),
+          [name, value] as const,
+        );
+      await slowed(page, rate, async () => {
+        await host("clawtrateLowPower", true);
+        await snowHeld(frame);
+        await host("clawtrateLowPower", false);
+        await snowMoving(frame);
+        await host("clawtrateThermal", "serious");
+        await snowHeld(frame);
+        await host("clawtrateThermal", "nominal");
+        await snowMoving(frame);
+      });
+    });
+
+    test(`a copy's snow holds while Settings covers the chat, at ${rate}x`, async ({ page }) => {
+      if (rate === 30) test.slow();
+      const { frame } = await oceanCopy(page);
+      await appearance(page);
+      await expect(page.locator(".main-pane")).toHaveAttribute("data-settings", "true");
+      await slowed(page, rate, () => snowHeld(frame));
+      await escapeSettings(page);
+      await slowed(page, rate, () => snowMoving(frame));
+    });
+
+    test(`Adjust on a copy starts from its snow, and None alone saves it still over its whole picture, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { id } = await oceanCopy(page);
+      await appearance(page);
+      await adjust(page).click();
+      await expect(sheet(page)).toBeVisible();
+      await opened(sheet(page));
+      await press(page, "Scene");
+      await expect(atmosphere(page)).toHaveValue("snow");
+      await expect(light(page)).toHaveText("None");
+      const sample = sheet(page).locator(".ap-sample");
+      await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+      await slowed(page, rate, async () => {
+        await atmosphere(page).selectOption({ label: "None" });
+        await expect(sheet(page).getByRole("button", { name: "Save", exact: true })).toBeVisible();
+        await expect(sample).not.toHaveAttribute("data-stage", /.*/);
+        await wholeAndStill(page, sample);
+      });
+      await press(page, "Save");
+      await expect(sheet(page)).toHaveCount(0);
+      const [record] = JSON.parse((await saved(page))!) as Record<string, unknown>[];
+      expect(record).toMatchObject({ id, scene: "alpine" });
+      expect(record).not.toHaveProperty("alive");
+      expect(record).not.toHaveProperty("layout");
+      await escapeSettings(page);
+      await framesUntilDrawn(page);
+      await slowed(page, rate, () => wholeAndStill(page, chat(page).locator(".chat-landscape")));
+    });
+
+    test(`a copy's snow moves in a second window and after a reload, at ${rate}x`, async ({
+      page,
+    }) => {
+      if (rate === 30) test.slow();
+      const { id } = await oceanCopy(page);
+      // A second window on the same storage opens on the copy, moving.
+      const second = await page.context().newPage();
+      await windowPaused(second);
+      await expect(html(second)).toHaveAttribute("data-palette", id);
+      await wholeAndSnowing(second);
+      await slowed(second, rate, () => snowMoving(chat(second).locator(".scene-frame")));
+      await second.close();
+      // This window loaded again.
+      await page.reload();
+      await page.locator(".app").waitFor();
+      await framesUntilDrawn(page);
+      await expect(html(page)).toHaveAttribute("data-palette", id);
+      await wholeAndSnowing(page);
+      await slowed(page, rate, () => snowMoving(chat(page).locator(".scene-frame")));
+    });
   }
 
   test.describe("the gallery's own under reduced motion", () => {
