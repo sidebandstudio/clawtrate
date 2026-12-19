@@ -20,7 +20,7 @@ import {
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { checkMicrophone, entitlementKeys, signAdHoc } from "../../packaging/mac-sign.ts";
 import {
   buildSpeech,
@@ -34,15 +34,14 @@ import { HAPTICS_FILE } from "../../src/main/haptics.ts";
 import { macVoice } from "../../src/main/call-voice.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 
-// Compile the universal helper once. Each signing case still gets a private, untouched copy.
-const helperFolder = process.platform === "darwin" ? tempDir("speech-") : "";
-let builtHelper: string | undefined;
-function speechBinary(): string {
-  if (!builtHelper) {
-    buildSpeech(helperFolder);
-    builtHelper = join(helperFolder, SPEECH_FILE);
-  }
-  return builtHelper;
+// Compile both architectures once as fixture setup. The compiler can take longer than a
+// behavioral check on a busy Mac. Each signing case still gets its own untouched copy.
+let speechBinary: string;
+function buildFixture() {
+  if (speechBinary) return;
+  const folder = tempDir("speech-");
+  buildSpeech(folder);
+  speechBinary = join(folder, SPEECH_FILE);
 }
 
 /** A small app with the helper and a stand-in for each other piece of nested code. */
@@ -62,7 +61,7 @@ function app(): { app: string; helper: string } {
 </dict></plist>
 `,
   );
-  copyFileSync(speechBinary(), join(contents, "Helpers", SPEECH_FILE));
+  copyFileSync(speechBinary, join(contents, "Helpers", SPEECH_FILE));
   // Any Mach-O executable stands in for the app's own and for the trackpad module.
   copyFileSync("/usr/bin/true", join(contents, "MacOS", "Clawtrate"));
   copyFileSync("/usr/bin/true", join(contents, "Helpers", HAPTICS_FILE));
@@ -119,8 +118,9 @@ function intelFramework(contents: string): string[] {
 describe.runIf(process.platform === "darwin")(
   "the speech helper, built as packaging builds it",
   () => {
+    beforeAll(buildFixture, 60_000);
     it("is universal, carries both usage strings in its own Info.plist, and imports only what it should", () => {
-      const file = speechBinary();
+      const file = speechBinary;
       execFileSync("/usr/bin/lipo", [file, "-verify_arch", "arm64", "x86_64"]);
       const binary = readFileSync(file, "latin1");
       for (const text of [SPEECH_ID, ...Object.values(USAGE_STRINGS)])
@@ -132,7 +132,7 @@ describe.runIf(process.platform === "darwin")(
     });
 
     it("answers --probe with one line, and does nothing without a mode", () => {
-      const file = speechBinary();
+      const file = speechBinary;
       const probe = spawnSync(file, ["--probe"], { encoding: "utf8", timeout: 30_000 });
       expect(probe.status, probe.stderr).toBe(0);
       expect(probeLine(probe.stdout), probe.stdout).toBe(true);
@@ -149,6 +149,7 @@ describe.runIf(process.platform === "darwin")(
 );
 
 describe.runIf(process.platform === "darwin")("an app signed ad hoc with the speech helper", () => {
+  beforeAll(buildFixture, 60_000);
   it("gives the microphone to the app and the helper alone, inside out, and the app's seal holds", () => {
     const { app: bundle, helper } = app();
     signAdHoc(bundle, [HAPTICS_FILE, SPEECH_FILE]);
