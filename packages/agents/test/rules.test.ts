@@ -9,11 +9,12 @@ import { queryOptions } from "../src/claude/launch.ts";
 import { Secrets } from "../src/codex/scrub.ts";
 import { codexRuleArgs } from "../src/codex/launch.ts";
 import { CodexAdapter } from "../src/codex/adapter.ts";
-import { ruleRefusal } from "../src/rule-check.ts";
+import { ruleRefusal, WRITE_TOOLS } from "../src/rule-check.ts";
 import {
   type BotRules,
   checkRules,
   denyingRule,
+  FILE_TOOLS,
   RULES_ENFORCED,
   ruleStatuses,
   unenforced,
@@ -95,16 +96,35 @@ describe("#3548: a bot's rules as a person sets them", () => {
       deny: { mcp__mail__send: "enforced", web: "enforced", shell: "enforced" },
       writeOnly: "enforced",
     });
+    // Codex holds no file rule, so its bot may always write any file.
     expect(ruleStatuses({ deny: [...noShell.deny, "mcp__mail"] }, codex)).toEqual({
       deny: {
         mcp__mail__send: "not-enforced",
-        web: "enforced",
-        shell: "enforced",
-        mcp__mail: "enforced",
+        web: "bypassable",
+        shell: "bypassable",
+        mcp__mail: "bypassable",
       },
     });
     expect(unenforced(noShell, codex)).toEqual(["using mail's send", "changing only some files"]);
     expect(unenforced(noShell, [])).toHaveLength(4);
+  });
+
+  it("#3548: calls every rule bypassable while the bot may write any file", () => {
+    const claude = RULES_ENFORCED.claude!;
+    // The shell is denied, but any file can be written: its program's settings among them.
+    expect(ruleStatuses({ deny: ["shell", "mcp__mail"] }, claude)).toEqual({
+      deny: { shell: "bypassable", mcp__mail: "bypassable" },
+    });
+    // Every file tool denied holds its writes as `writeOnly` does; some of them do not.
+    expect(
+      ruleStatuses({ deny: ["shell", "mcp__mail", ...FILE_TOOLS] }, claude).deny.mcp__mail,
+    ).toBe("enforced");
+    expect(ruleStatuses({ deny: ["shell", "mcp__mail", "Write"] }, claude).deny.shell).toBe(
+      "bypassable",
+    );
+    expect(ruleStatuses({ deny: ["shell"], writeOnly: [] }, claude).deny.shell).toBe("enforced");
+    // The file tools named are the ones whose writes the hook checks.
+    expect(FILE_TOOLS).toEqual([...WRITE_TOOLS.keys()]);
   });
 });
 

@@ -776,16 +776,21 @@ The shape is `{ deny, writeOnly? }` (`BotRules` in [`packages/agents/src/rules.t
 
 The shell's bot carries `rules` and `ruleStatus` when it has rules. `ruleStatus` says, for each pattern and for `writeOnly`, what the bot's agent program holds (`RULES_ENFORCED`):
 
-| Rule                    | Claude Code            | Codex                  | OpenCode, Kiro, Copilot |
-| ----------------------- | ---------------------- | ---------------------- | ----------------------- |
-| `shell`                 | enforced               | enforced               | not enforced            |
-| `web`                   | enforced or bypassable | enforced or bypassable | not enforced            |
-| `mcp__<server>`         | enforced or bypassable | enforced or bypassable | not enforced            |
-| `mcp__<server>__<tool>` | enforced or bypassable | not enforced           | not enforced            |
-| an agent's own tool     | enforced or bypassable | not enforced           | not enforced            |
-| `writeOnly`             | enforced or bypassable | not enforced           | not enforced            |
+| Rule                    | Claude Code            | Codex                 | OpenCode, Kiro, Copilot |
+| ----------------------- | ---------------------- | --------------------- | ----------------------- |
+| `shell`                 | enforced or bypassable | bypassable            | not enforced            |
+| `web`                   | enforced or bypassable | bypassable            | not enforced            |
+| `mcp__<server>`         | enforced or bypassable | bypassable            | not enforced            |
+| `mcp__<server>__<tool>` | enforced or bypassable | not enforced on Codex | not enforced            |
+| an agent's own tool     | enforced or bypassable | not enforced on Codex | not enforced            |
+| `writeOnly`             | enforced or bypassable | not enforced on Codex | not enforced            |
 
-A rule is `bypassable` while the shell is allowed. A command can call a site, run a tool server's program or write a file, so a rule about a connection or about files holds only when `shell` is denied too. A tool server that writes files is not covered by `writeOnly` either; deny it to hold the files.
+A rule is `enforced` only when two things hold: the bot's writes are limited, and, for any rule but `shell`, the shell is denied. Otherwise it is `bypassable`:
+
+- While the bot may write any file (no `writeOnly`, and not every file tool, `Write`, `Edit`, `MultiEdit` and `NotebookEdit`, denied), every rule is `bypassable`, `shell` included. A bot that can change any file can change what its agent program runs next time: the program's user settings (a hook that runs a command when a session starts, a tool server or the shell turned back on) or a shell's startup file. The engine adds no guard for those folders; limiting the bot's files is what makes rules hold. Codex holds no file rule, so on Codex every rule it holds is `bypassable`.
+- While the shell is allowed, a command can call a site, run a tool server's program or write a file, so a rule about a connection or about files holds only when `shell` is denied too.
+
+A tool server that writes files is not covered by `writeOnly` either; deny it to hold the files.
 
 A bot never runs without its rules. A turn of a bot with a rule its agent program can't hold fails before its session opens, with the line "This bot's rules are not enforced on ‹program›: ‹rules›. Change its rules or what it runs on." Each adapter also refuses a session given rules it can't hold.
 

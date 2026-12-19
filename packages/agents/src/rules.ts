@@ -19,9 +19,11 @@ export interface BotRules {
 export type RuleKind = "shell" | "web" | "server" | "tool" | "builtin" | "write-only";
 
 /**
- * `enforced`: the agent program cannot get past it. `bypassable`: enforced, but the shell is
- * allowed, and a command can reach a site or write a file all the same. `not-enforced`: this agent
- * program has no way for the engine to hold it, so the bot's turns do not run while it is set.
+ * `enforced`: the agent program cannot get past it. `bypassable`: enforced, but there is a way
+ * around it: the shell is allowed, and a command can reach a site or write a file all the same; or
+ * the bot may write any file, and a bot that can change any file can change what its agent program
+ * runs next time (its user settings, a shell's startup file). `not-enforced`: this agent program
+ * has no way for the engine to hold it, so the bot's turns do not run while it is set.
  */
 export type RuleStatus = "enforced" | "bypassable" | "not-enforced";
 
@@ -107,13 +109,24 @@ function isInFolder(path: string): boolean {
   return path.split(/[\\/]/u).every((part) => part !== "..");
 }
 
-/** Each rule's status on an agent program that enforces the kinds `enforced`. */
+/** Claude Code's tools that write a file, as `rule-check.ts` reads their paths. */
+export const FILE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+/**
+ * Each rule's status on an agent program that enforces the kinds `enforced`. Nothing is
+ * `enforced` while the bot may write any file: neither `writeOnly` nor a denial of every file tool
+ * holds its writes, so it could change what its program runs next time, its shell back on included.
+ * Past that, only `shell` is `enforced` while the shell is allowed.
+ */
 export function ruleStatuses(rules: BotRules, enforced: readonly RuleKind[]): RuleStatuses {
   const shellHeld = enforced.includes("shell") && rules.deny.includes("shell");
+  const writesHeld =
+    (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
+    (enforced.includes("builtin") && FILE_TOOLS.every((tool) => rules.deny.includes(tool)));
   const status = (kind: RuleKind): RuleStatus =>
     !enforced.includes(kind)
       ? "not-enforced"
-      : kind === "shell" || shellHeld
+      : writesHeld && (kind === "shell" || shellHeld)
         ? "enforced"
         : "bypassable";
   return {

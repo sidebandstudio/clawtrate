@@ -171,7 +171,7 @@ describe("#3548: a bot's rules on the engine", () => {
     await command(peer, "bot.update", { botId, rules: { deny: ["mcp__mail__send", "shell"] } });
     const bot = await shownBot(peer, botId, (each) => each.rules !== undefined);
     expect(bot.ruleStatus).toEqual({
-      deny: { mcp__mail__send: "not-enforced", shell: "enforced" },
+      deny: { mcp__mail__send: "not-enforced", shell: "bypassable" },
     });
     const taskId = made(await command(peer, "task.create", { botId, title: "Mail" }));
     await command(peer, "message.send", { taskId, text: "Send it" });
