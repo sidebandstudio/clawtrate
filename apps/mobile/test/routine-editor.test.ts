@@ -207,8 +207,6 @@ const typeText = async (testID: string, value: string) =>
 const fieldText = (testID: string) => byId(testID).props.text.value;
 const pick = async (testID: string, value: unknown) =>
   act(async () => byId(testID).props.onSelectionChange(value));
-const pickDate = async (testID: string, date: Date) =>
-  act(async () => byId(testID).props.onDateChange(date));
 const expand = async (testID: string) =>
   act(async () => byId(testID).props.onIsExpandedChange(true));
 const title = () => modifierOf(byId("routine-editor").props, "navigationTitle");
