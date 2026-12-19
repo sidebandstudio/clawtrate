@@ -14,8 +14,8 @@ const original = "Keep a weekly release log.";
 const revised = "Update the release log on Friday.";
 const added = "Review the release checklist on Monday.";
 const known = "Prefers plain summaries on Friday.";
-/** How the engine opens the notes of MEMORY.md it gives a new session. */
-const NOTES = "Your notes from MEMORY.md";
+/** How the engine opens the memory it gives a new session, MEMORY.md's part. */
+const NOTES = "From MEMORY.md (this bot):";
 
 let own: RecordingEngine;
 let botId: string;

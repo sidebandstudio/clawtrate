@@ -365,6 +365,8 @@ export type Bot = {
   /** On the engine, the other bots that may not message it; absent when every bot may. */
   closedTo?: BotClosedTo;
   canUseMac?: boolean;
+  /** On the engine, whether the person's profile goes into the bot's turns. */
+  usesProfile?: boolean;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */

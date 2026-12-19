@@ -1,10 +1,11 @@
 name: CI
 
 on:
-  # A push runs every job, so what a pull request leaves out (the light tests with a dark twin)
-  # still runs after each merge on main.
   push:
     branches: [main]
+  # Exercise every platform together even when recent changes only touched one.
+  schedule:
+    - cron: "17 6 * * *"
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -30,13 +31,12 @@ permissions:
 # A new push to a pull request cancels that pull request's older run. Runs on main each get a group
 # of their own, so every commit on main keeps its result.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Which jobs this run needs: .github/scripts/ci-plan.ts decides, from the event and, for a pull
-  # request or a merge group, the files it changes (`pnpm ci:plan` shows a branch's plan). Each
-  # job below runs when its output says so, and `check` holds each job's result to it.
+  # .github/scripts/ci-plan.ts chooses jobs from the event and the changed files.
+  # `pnpm ci:plan` shows a branch's plan. `check` holds each job's result to it.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -65,6 +65,7 @@ jobs:
       - id: plan
         env:
           BASE: ${{ github.base_ref }}
+          PUSH_BASE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
           KEYCHAIN_ONLY: ${{ inputs.keychain == true }}
@@ -186,8 +187,7 @@ jobs:
           retention-days: 3
 
   # What needs a Mac: the native helpers' tests and desktop update tests, run in parallel with
-  # macos-package. On a pull request it runs only when its own sources change (the changes job);
-  # every push runs it.
+  # macos-package.
   macos:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
@@ -299,7 +299,7 @@ jobs:
       # The github reporter puts each runner's summary on the run's page, naming each test that
       # passed only on its retry, so a flaky check is seen without opening every log.
       # A pull request's run leaves out the light tests that have a dark twin (their words are the
-      # same); a push's run and a run by hand run every one.
+      # same). Pushes, scheduled runs and runs by hand include both themes.
       - run: node tools/visual-shard.ts ${{ matrix.shard }} 16 --reporter=list,github
         env:
           CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}

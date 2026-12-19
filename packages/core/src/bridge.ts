@@ -16,7 +16,12 @@ import type {
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import { MAX_PICTURE_CHARS } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
-import { MAX_MEMORY_BYTES, type MemoryDocument, type MemoryList } from "./memory.ts";
+import {
+  MAX_MEMORY_BYTES,
+  type MemoryDocument,
+  type MemoryEntry,
+  type MemoryList,
+} from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
 import type { DesktopUpdates, UpdateTrack } from "./desktop-updates.ts";
@@ -575,6 +580,16 @@ export type BridgeCommand =
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
+  /** On the engine: the bot's memory items in every scope, the person's profile among them. */
+  | { type: "listMemoryItems"; botId: string }
+  /** On the engine: one memory item changed, or removed for null, saved as the person's. */
+  | {
+      type: "changeMemoryItem";
+      botId: string;
+      id: string;
+      text: string | null;
+      stamp: GatewayStamp;
+    }
   | { type: "readMemory"; botId: string; path: string }
   | {
       type: "writeMemory";
@@ -1055,6 +1070,8 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "setBotComputer"; botId: string; on: boolean; stamp: GatewayStamp }
+  /** On the engine: whether the person's profile goes into the bot's turns. */
+  | { type: "setBotUsesProfile"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
@@ -1485,6 +1502,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listHandedFiles: HandedFileList;
   readTaskFile: FileRead;
   listMemory: MemoryList;
+  listMemoryItems: MemoryEntry[];
+  changeMemoryItem: void;
   readMemory: MemoryDocument;
   writeMemory: void;
   listWorkspace: WorkspacePage;
@@ -1607,6 +1626,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
+  setBotUsesProfile: void;
   setBotFastMode: void;
   setBotPermissions: void;
   setBotClosedTo: void;
@@ -3311,10 +3331,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotComputer":
+    case "setBotUsesProfile":
     case "setBotFastMode":
       if (typeof command.on !== "boolean")
         throw new Error(
-          command.type === "setBotComputer" ? "invalid Mac access" : "invalid fast mode",
+          command.type === "setBotComputer"
+            ? "invalid Mac access"
+            : command.type === "setBotUsesProfile"
+              ? "invalid profile switch"
+              : "invalid fast mode",
         );
       return {
         type: command.type,
@@ -4108,7 +4133,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...pictureOffset(command.offset),
       };
     case "listMemory":
+    case "listMemoryItems":
       return { type: command.type, botId: botId(command.botId) };
+    case "changeMemoryItem": {
+      const { text } = command;
+      if (text !== null && (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES))
+        throw new Error("The memory exceeds the edit limit.");
+      return {
+        type: "changeMemoryItem",
+        botId: botId(command.botId),
+        id: id(command.id, "memory id"),
+        text,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
     case "readMemory":
     case "writeMemory": {
       const path = filePath(command.path);
@@ -5165,7 +5203,10 @@ class ViewerSession implements BridgeSession {
       case "setBotComputer":
       case "setBotPermissions":
       case "setBotClosedTo":
-        // Only the engine keeps these permissions.
+      case "setBotUsesProfile":
+      case "listMemoryItems":
+      case "changeMemoryItem":
+        // Only the engine keeps these.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
         return client.allowBotModel(

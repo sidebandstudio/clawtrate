@@ -1306,6 +1306,7 @@ const bot = flagged<Bot>()({
   permissions: ENUM,
   closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
+  usesProfile: FLAG,
   archivedTasks: NUMBER,
 });
 const nameLine = object<NameLine>()({

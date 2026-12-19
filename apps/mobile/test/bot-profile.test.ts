@@ -1051,7 +1051,7 @@ it.each([true, false])(
   },
 );
 
-it("#3451: a bot's effort is the system's menu of its levels in the app's tint; a level gives the selection tap, sends that level and holds the menu until it is answered", async () => {
+it("#3451 #3540: a bot's effort is the system's menu of its levels, in the system's colours with no accent tint; a level gives the selection tap, sends that level and holds the menu until it is answered", async () => {
   const { client, open } = fixture(true);
   client.readProfileSettings.mockResolvedValue({
     model: { text: "demo/one", cut: false },
@@ -1108,7 +1108,7 @@ it("#3451: a bot's effort is the system's menu of its levels in the app's tint; 
     const menu = () => menus()[0]!;
     const picker = () => view!.root.findByType("Picker" as never);
     await act(() => until(() => menus().length === 1));
-    expect(modifierOf(menu().props, "tint")).toBe(themeFor("dark").c.accent);
+    expect(modifierOf(menu().props, "tint")).toBeUndefined();
     expect(modifierOf(menu().props, "disabled")).toBe(false);
     expect(view!.root.findByType("Host" as never).props.colorScheme).toBe("dark");
     expect(

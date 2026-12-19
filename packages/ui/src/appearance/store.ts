@@ -267,6 +267,19 @@ function aliveWith(alive: Theme["alive"], side: Mode, own: Alive | null | undefi
   return Object.keys(sides).length ? { alive: sides } : {};
 }
 
+/**
+ * What a copy of gallery theme `theme` keeps beside its colours: its subject, its look and its own
+ * light or weather. With the same colours, the copy draws the original's own picture.
+ */
+function galleryCopy(theme: Theme) {
+  return {
+    // One subject per theme, the same on both sides.
+    scene: landscape(theme, "dark").scene,
+    look: theme.look ?? DEFAULT_LOOK,
+    ...(theme.alive && { alive: theme.alive }),
+  };
+}
+
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
 
@@ -1278,7 +1291,7 @@ export function createAppearanceStore(host: AppearanceHost) {
             ...theme,
             id: "",
             name: copyStem(theme.name),
-            scene: landscape(theme, side).scene,
+            scene: galleryCopy(theme).scene,
           };
       return saveTheme(
         {
@@ -1294,14 +1307,23 @@ export function createAppearanceStore(host: AppearanceHost) {
         "adjust",
       );
     },
-    /** A copy of a theme, saved and used: "NAME copy". `unkept` says whether it was kept. */
+    /**
+     * A copy of a theme, saved and used: "NAME copy", looking as the original does. `unkept` says
+     * whether it was kept.
+     */
     duplicateTheme(id: string): Theme | Refusal | null {
-      const theme = find(read(), id);
+      // The switch as another window may have just set it.
+      follow(STAMP_KEY);
+      const at = read();
+      const theme = find(at, id);
       if (!theme) return null;
+      // With the switch unset the app's own theme is plain, and a copy is not: its copy keeps
+      // colours only, so Duplicate brings no picture, look or weather the original didn't show.
+      const plain = at.extendedChoice === null && theme.id === DEFAULT_THEME_ID;
       const result = saveTheme({
         id: "",
         name: uniqueName(copyStem(theme.name)),
-        ...themeSettings(theme, "write"),
+        ...(theme.saved ? themeSettings(theme, "write") : plain ? {} : galleryCopy(theme)),
         light: theme.light,
         dark: theme.dark,
       });

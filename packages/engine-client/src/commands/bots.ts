@@ -17,6 +17,7 @@ import {
   type HelloStamp,
   type InstructionFile,
   type InstructionRead,
+  type MemoryEntry,
   type MemoryFile,
 } from "@clawtrate/core";
 import {
@@ -220,6 +221,10 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.call("computer.set", { botId: command.botId, on: command.on });
   },
+  async setBotUsesProfile(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, usesProfile: command.on });
+  },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, permissions } = command;
@@ -263,6 +268,17 @@ export const BOT_COMMANDS = {
       .filter((file) => isNote(file.name))
       .map((file) => ({ path: file.name, hash: file.hash, modifiedAt: null }));
     return { files: memory, notesError: null, truncated: false };
+  },
+  async listMemoryItems(command, { client }) {
+    const { items } = (await client.read("bot.memory", { botId: command.botId })) as {
+      items: MemoryEntry[];
+    };
+    return items;
+  },
+  async changeMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, text } = command;
+    await client.call("bot.memory.item", { botId, id, text });
   },
   async readMemory(command, { client }) {
     const { text, hash } = await readFile(client, command.botId, command.path);
