@@ -754,7 +754,12 @@ export const PROJECT: Record<string, Projector> = {
       pace: typeof payload.pace === "number" ? payload.pace : 1,
       feedback: null,
     };
-    return { ...record, calls: keptCalls([...(record.calls ?? []), call]) };
+    const commandId = commandIdOf(event.commandId);
+    return {
+      ...record,
+      calls: keptCalls([...(record.calls ?? []), call]),
+      ...(commandId && { lastCallStart: { commandId, callId: id } }),
+    };
   },
   "call.ended": (record, event) =>
     editCall(record, event, (call) => ({

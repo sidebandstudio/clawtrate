@@ -73,7 +73,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount } from "./unread.ts";
+import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
@@ -819,15 +819,25 @@ export function Shell({
 
   // The engine doesn't mark replies unread while we follow the task. Keep its row as it
   // was when the window hid, until the window returns or another task takes its place.
+  const [calling, setCalling] = useState<string | null>(null);
   const hiddenTask = windowShown ? null : task;
-  const [atHide, setAtHide] = useState(hiddenTask);
+  const [atHide, setAtHide] = useState<HiddenTask | null>(hiddenTask);
+  // Keep words exchanged on this call quiet even after hang-up.
   if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
+  else if (
+    hiddenTask &&
+    quietOnCall(hiddenTask, calling) &&
+    (!atHide?.onCall || hiddenTask.updatedAt !== atHide.updatedAt)
+  )
+    setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
+  // This window's own call: its replies are heard, so they count for nothing, hidden or not.
   const badge = badgeCount(
     listedTasksOf(state, selection.kept),
     selection.unreadSeen,
     conversationVisible ? (task?.key ?? null) : null,
     atHide,
+    calling,
   );
   useEffect(() => {
     onUnreadCount?.(badge);
@@ -1197,6 +1207,13 @@ export function Shell({
     notifyHost?.showing(showingBot);
   }, [notifyHost, showingBot]);
   useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+  const onCalling = useCallback(
+    (key: string | null) => {
+      setCalling(key);
+      notifyHost?.calling?.(key);
+    },
+    [notifyHost],
+  );
   const [, setNoticesChosen] = useState(0);
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
@@ -2021,6 +2038,7 @@ export function Shell({
                   <ThreadLinksContext.Provider value={threadLinks}>
                     <WorkLinksContext.Provider value={workLinks}>
                       <Conversation
+                        onCalling={onCalling}
                         aboveComposer={aboveComposer && studioNotice}
                         confirmations={confirmations}
                         machine={lastVerified}

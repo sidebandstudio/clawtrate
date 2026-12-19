@@ -278,8 +278,8 @@ export interface UntoldUnlink {
 export type Decision =
   /**
    * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
-   * `import.settle` alone, the start id whose receipt is written now as settled; any other kind
-   * that gives one fails its commit, and nothing of it is written.
+   * `import.settle` and `call.settle`, the start id whose receipt is written now as settled.
+   * Any other kind that gives one fails its commit, and nothing of it is written.
    */
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
   /**
