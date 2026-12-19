@@ -201,6 +201,7 @@ export const PR_CHECKS: readonly string[] = [
   "on the engine: F-002:",
   "on the engine: hidden controls:",
   "on the engine: on iPhone, Home lists", // the engine's bots, a chat's reply, and Stop
+  "on the engine: memory on iPhone:", // the memory page's groups, its changes, and Forget in a chat
 ];
 
 const ON_THE_ENGINE = /(?:#\d+: )?on the engine:/;
@@ -234,6 +235,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-034 F-035 F-472 F-520 F-627:", // runs on an engine, with no gateway
   "on the engine: F-476 F-477:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
+  "on the engine: memory on iPhone:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway
   "on the engine: F-022 F-056 F-277 F-278:", // runs on an engine, with no gateway
   "on the engine: F-715:", // runs on an engine, with no gateway

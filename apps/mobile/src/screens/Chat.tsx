@@ -1150,6 +1150,7 @@ export function Chat({
     state.connection,
     opened,
     taskOpen && !obscured,
+    task.botId,
   );
   // The Messaged cards: core's selection, each state only moving forward from the last, and each
   // card's view, kept while it says the same, so only a card that changed is drawn again.

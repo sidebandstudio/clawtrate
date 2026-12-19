@@ -258,6 +258,14 @@ export const ENGINE_TO_APPROVE = "rm -rf build";
 export const ENGINE_MAKER = "Makes new bots when asked.";
 export const ENGINE_MAIN_ONLY = "I can make a new bot only from my main chat.";
 
+/**
+ * The job of a bot whose turn saves `ENGINE_REMEMBERED` to the person's profile with the engine's
+ * `remember`, then says `ENGINE_KEPT`.
+ */
+export const ENGINE_REMEMBERER = "Keeps what you tell it about yourself for your other bots.";
+export const ENGINE_REMEMBERED = "Accepted an internship";
+export const ENGINE_KEPT = "I'll remember that you accepted an internship.";
+
 /** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
 export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
 export const ENGINE_WEEK = "Which plan should the garden follow this week?";
@@ -304,6 +312,20 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
       [
         { type: "tool", id: "make-here", tool: "make_bot", input: ENGINE_MADE },
         say(ENGINE_MAIN_ONLY),
+      ],
+    ],
+  ],
+  [
+    ENGINE_REMEMBERER,
+    [
+      [
+        {
+          type: "tool",
+          id: "remember-it",
+          tool: "remember",
+          input: { scope: "personal", text: ENGINE_REMEMBERED },
+        },
+        say(ENGINE_KEPT),
       ],
     ],
   ],
