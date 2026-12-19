@@ -35,12 +35,14 @@ import {
   type AppearanceStore,
 } from "../src/appearance/store.ts";
 
-import { DEFAULT_LOOK } from "../src/appearance/theme-settings.ts";
+import { DEFAULT_LOOK, LOOK_FIELDS } from "../src/appearance/theme-settings.ts";
+import { landscape } from "../src/appearance/landscape.ts";
+import { hasScene } from "../src/appearance/scene.ts";
 import { readThemeFile, themeFileText } from "../src/appearance/theme-file.ts";
 import { fileKind } from "../src/appearance/theme-import.ts";
 import { readDrawing } from "../src/appearance/designer/drawing.ts";
 import { DEFAULT_LAYOUT } from "../src/appearance/layout.ts";
-import { THEMES } from "../src/appearance/themes.ts";
+import { THEMES, type Theme } from "../src/appearance/themes.ts";
 const STAMP = "appearance-stamp";
 const ART = readDrawing(fullDesign.art)!;
 
@@ -1929,12 +1931,12 @@ describe("a gallery theme's own light and weather", () => {
     expect(marks(dataset)).toEqual(none);
   });
 
-  it("#3519: Duplicate keeps it only beside a drawn scene: Downtown's rain and a copy's snow, never Ocean's", () => {
+  it("#3519: Duplicate keeps it beside a drawn scene: Downtown's rain, a copy's snow, and Ocean's with its scene", () => {
     const { here, page, copy } = oceanCopy();
     const { store, dataset } = page;
     expect(store.duplicateTheme("ocean")).toMatchObject({ name: "Ocean copy 2" });
-    expect(Object.keys(records(here)[0]!).sort()).toEqual(["dark", "id", "light", "name"]);
-    expect(marks(dataset)).toEqual(none);
+    expect(records(here)[0]).toMatchObject({ scene: "alpine", alive: { dark: snow } });
+    expect(marks(dataset)).toEqual(moving(snow));
     expect(store.duplicateTheme("downtown")).toMatchObject({ name: "Downtown copy" });
     expect(records(here)[0]).toMatchObject({ scene: "city", alive: { dark: { effect: "rain" } } });
     expect(marks(dataset)).toEqual(moving({ effect: "rain", aura: "none" }));
@@ -2301,6 +2303,275 @@ describe("a gallery theme's own light and weather", () => {
     expect(renamed).toMatchObject({ name: "Peaks", scene: "alpine" });
     expect(JSON.stringify(renamed!.alive)).toBe(JSON.stringify(newer));
     expect(marks(dataset)).toEqual(none);
+  });
+
+  /** The page's interface look marks; none for a plain theme. */
+  const looks = (dataset: Record<string, string | undefined>) =>
+    Object.fromEntries(
+      LOOK_FIELDS.map((field) => [
+        field,
+        dataset["look" + field[0]!.toUpperCase() + field.slice(1)],
+      ]),
+    );
+  const plainLooks = Object.fromEntries(LOOK_FIELDS.map((field) => [field, undefined]));
+  const gallery = (id: string) => THEMES.find((theme) => theme.id === id)!;
+  /** What `theme` draws in the chat, in both appearances. */
+  const pictures = (theme: Theme) =>
+    (["dark", "light"] as const).map((mode) => landscape(theme, mode));
+  /** Gallery theme `id` duplicated on a window with Extended on, the copy in use. */
+  const duplicated = (id: string, here = device()) => {
+    const page = here.window();
+    page.store.chooseExtended(true);
+    const copy = page.store.duplicateTheme(id);
+    if (!copy || "refused" in copy) throw new Error("not copied");
+    return { here, page, copy };
+  };
+
+  for (const [id, scene] of [
+    ["clawtrate", "harbor"],
+    ["sundown", "cape"],
+    ["iris", "night"],
+    ["ocean", "alpine"],
+    ["grove", "pines"],
+    ["ember", "desert"],
+    ["downtown", "city"],
+    ["blossom", "petals"],
+    ["moonrise", "night"],
+    ["lagoon", "isle"],
+    ["solstice", "alpine"],
+    ["graphite", "peaks"],
+    ["orchid", "petals"],
+    ["afterglow", "isle"],
+  ] as const)
+    it(`#3533: Duplicate of ${id} keeps its subject, the default look and its own light or weather, and draws the original's picture`, () => {
+      const original = gallery(id);
+      const { here, page, copy } = duplicated(id);
+      const [record] = records(here);
+      const { light, dark } = record as Record<string, unknown>;
+      expect(record).toEqual({
+        id: copy.id,
+        name: `${original.name} copy`,
+        light,
+        dark,
+        scene,
+        look: DEFAULT_LOOK,
+        ...(original.alive && { alive: original.alive }),
+      });
+      expect(page.store.shownTheme()).toEqual({ ...copy, saved: true });
+      expect(hasScene(copy)).toBe(true);
+      expect(pictures(copy)).toEqual(pictures(original));
+    });
+
+  for (const [id, alive] of [
+    ["ocean", { dark: snow }],
+    ["lagoon", { light: glints, dark: glints }],
+    ["clawtrate", { light: glints, dark: glints }],
+  ] as const)
+    it(`#3533: Duplicate of ${id} looks as the original in the chat: its look, and its light or weather on the same sides`, () => {
+      const { page, copy } = duplicated(id);
+      const { store, dataset } = page;
+      for (const mode of ["dark", "light"] as const) {
+        store.chooseMode(mode);
+        expect(marks(dataset), mode).toEqual(moving(alive[mode as keyof typeof alive]));
+        expect(looks(dataset), mode).toEqual(DEFAULT_LOOK);
+        // The same marks as the original's.
+        store.chooseTheme(id);
+        expect(marks(dataset), `${id} in ${mode}`).toEqual(
+          moving(alive[mode as keyof typeof alive]),
+        );
+        expect(looks(dataset), `${id} in ${mode}`).toEqual(DEFAULT_LOOK);
+        store.chooseTheme(copy.id);
+      }
+    });
+
+  for (const id of ["sundown", "graphite"])
+    it(`#3533: Duplicate of ${id}, which moves on neither side, keeps its picture and look with no light or weather`, () => {
+      const { here, page, copy } = duplicated(id);
+      expect(records(here)[0]).not.toHaveProperty("alive");
+      expect(records(here)[0]).toMatchObject({ scene: landscape(gallery(id), "dark").scene });
+      expect(pictures(copy)).toEqual(pictures(gallery(id)));
+      for (const mode of ["dark", "light"] as const) {
+        page.store.chooseMode(mode);
+        expect(marks(page.dataset), mode).toEqual(none);
+        expect(looks(page.dataset), mode).toEqual(DEFAULT_LOOK);
+      }
+    });
+
+  it("#3533: Duplicate of Sundown and of Downtown draws the original's own painting, not the mixed one", () => {
+    for (const id of ["sundown", "downtown"]) {
+      const { copy } = duplicated(id);
+      // As Duplicate wrote them before: the subject alone, which draws it in mixed colours.
+      const { look: _look, ...before } = copy;
+      expect(pictures(before)).not.toEqual(pictures(gallery(id)));
+      expect(pictures(copy), id).toEqual(pictures(gallery(id)));
+    }
+  });
+
+  it("#3533: Duplicate's copy is Adjust's Save copy with nothing changed, but for its name and id", () => {
+    const { here, copy } = duplicated("ocean");
+    const page = here.window();
+    page.store.chooseTheme("ocean");
+    page.store.chooseMode("light");
+    const adjusted = page.store.adjustTheme(DEFAULT_LOOK, page.store.themeRevision());
+    if ("refused" in adjusted) throw new Error(adjusted.refused);
+    const [byAdjust, byDuplicate] = records(here);
+    expect(byAdjust).toEqual({ ...byDuplicate, id: adjusted.theme.id, name: "Ocean copy 2" });
+    expect(copy.id).not.toBe(adjusted.theme.id);
+  });
+
+  it("#3533: two Duplicates one after another, and a Duplicate of a Duplicate, each keep the original's", () => {
+    const { here, page, copy } = duplicated("ocean");
+    const second = page.store.duplicateTheme("ocean");
+    if (!second || "refused" in second) throw new Error("not copied");
+    const third = page.store.duplicateTheme(copy.id);
+    if (!third || "refused" in third) throw new Error("not copied");
+    expect([third.name, second.name, copy.name]).toEqual([
+      "Ocean copy copy",
+      "Ocean copy 2",
+      "Ocean copy",
+    ]);
+    expect(new Set([copy.id, second.id, third.id]).size).toBe(3);
+    const strip = ({ id: _id, name: _name, ...rest }: Record<string, unknown>) => rest;
+    const [a, b, c] = records(here).map(strip);
+    expect(a).toEqual(c);
+    expect(b).toEqual(c);
+    expect(c).toMatchObject({ scene: "alpine", look: DEFAULT_LOOK, alive: { dark: snow } });
+    for (const each of [copy, second, third]) {
+      page.store.chooseTheme(each.id);
+      expect(marks(page.dataset), each.name).toEqual(moving(snow));
+      expect(pictures(each)).toEqual(pictures(gallery("ocean")));
+    }
+  });
+
+  it("#3533: with Extended off, Duplicate stores the same and nothing changes on the page until it is on", () => {
+    const here = device();
+    const { store, dataset } = here.window();
+    store.chooseExtended(false);
+    store.chooseTheme("ocean");
+    expect(store.duplicateTheme("ocean")).toMatchObject({ name: "Ocean copy" });
+    expect(records(here)[0]).toMatchObject({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
+    expect(marks(dataset)).toEqual(none);
+    expect(looks(dataset)).toEqual(plainLooks);
+    store.chooseExtended(true);
+    expect(marks(dataset)).toEqual(moving(snow));
+    expect(looks(dataset)).toEqual(DEFAULT_LOOK);
+  });
+
+  it("#3533: a copy Duplicate made before reads, draws and writes exactly as it did", () => {
+    const here = device();
+    const first = here.window();
+    first.store.chooseTheme("ocean");
+    // As Duplicate kept a copy of Ocean before: its name and colours only.
+    const before = first.store.saveTheme({ ...gallery("ocean"), id: "", name: "Ocean copy" });
+    if ("refused" in before) throw new Error(before.refused);
+    expect(Object.keys(records(here)[0]!).sort()).toEqual(["dark", "id", "light", "name"]);
+    const written = here.storage.get("saved-themes");
+    const { store, dataset } = here.window();
+    store.chooseExtended(true);
+    store.chooseTheme(before.theme.id);
+    expect(store.shownTheme()).toEqual(before.theme);
+    expect(hasScene(store.shownTheme())).toBe(false);
+    for (const mode of ["dark", "light"] as const) {
+      store.chooseMode(mode);
+      expect(marks(dataset), mode).toEqual(none);
+      expect(looks(dataset), mode).toEqual(plainLooks);
+    }
+    store.chooseExtended(false);
+    store.chooseExtended(true);
+    expect(here.storage.get("saved-themes")).toBe(written);
+    // Its own Duplicate stays a colours-only copy.
+    expect(store.duplicateTheme(before.theme.id)).toMatchObject({ name: "Ocean copy copy" });
+    expect(Object.keys(records(here)[0]!).sort()).toEqual(["dark", "id", "light", "name"]);
+    expect(looks(dataset)).toEqual(plainLooks);
+  });
+
+  it("#3533: Delete and Undo, another window and a reload keep a Duplicate's picture, look and snow", () => {
+    const here = device();
+    const second = here.window();
+    const { page, copy } = duplicated("ocean", here);
+    const first = page;
+    first.store.chooseMode("dark");
+    const written = here.storage.get("saved-themes");
+    second.deliver();
+    expect(second.store.shownTheme()).toEqual({ ...copy, saved: true });
+    expect(marks(second.dataset)).toEqual(moving(snow));
+    expect(looks(second.dataset)).toEqual(DEFAULT_LOOK);
+    const removed = first.store.deleteTheme(copy.id)!;
+    expect(first.store.restoreTheme(removed)).toBe(true);
+    expect(here.storage.get("saved-themes")).toBe(written);
+    expect(marks(first.dataset)).toEqual(moving(snow));
+    second.deliver();
+    expect(marks(second.dataset)).toEqual(moving(snow));
+    const reloaded = here.window();
+    expect(reloaded.store.shownTheme()).toEqual(first.store.shownTheme());
+    expect(marks(reloaded.dataset)).toEqual(moving(snow));
+    expect(looks(reloaded.dataset)).toEqual(DEFAULT_LOOK);
+  });
+
+  for (const [id, alive] of [
+    ["clawtrate", { light: glints, dark: glints }],
+    ["ocean", { dark: snow }],
+  ] as const)
+    for (const choice of [null, true, false] as const)
+      it(`#3533: Duplicate of ${id} with the Extended switch ${choice === null ? "unset" : choice ? "on" : "off"} leaves the page as it was`, () => {
+        const here = device();
+        const { store, dataset } = here.window();
+        if (choice !== null) store.chooseExtended(choice);
+        store.chooseTheme(id);
+        store.chooseMode("dark");
+        const before = { marks: marks(dataset), looks: looks(dataset) };
+        expect(store.duplicateTheme(id)).toMatchObject({ name: `${gallery(id).name} copy` });
+        expect({ marks: marks(dataset), looks: looks(dataset) }).toEqual(before);
+        // Unset, the app's own theme is plain, so its copy keeps colours only, as before. Any
+        // other gallery theme, or the switch set either way: the picture, look and weather.
+        const plain = choice === null && id === "clawtrate";
+        const [record] = records(here);
+        if (plain) {
+          expect(Object.keys(record!).sort()).toEqual(["dark", "id", "light", "name"]);
+          expect(before).toEqual({ marks: none, looks: plainLooks });
+        } else {
+          const { id: _id, name: _name, light: _light, dark: _dark, ...settings } = record!;
+          expect(settings).toEqual({
+            scene: landscape(gallery(id), "dark").scene,
+            look: DEFAULT_LOOK,
+            alive,
+          });
+          expect(before).toEqual(
+            choice === false
+              ? { marks: none, looks: plainLooks }
+              : { marks: moving(alive.dark), looks: DEFAULT_LOOK },
+          );
+        }
+      });
+
+  it("#3533: with the switch unset, Clawtrate's colours-only copy stays plain once Extended is on", () => {
+    const here = device();
+    const { store, dataset } = here.window();
+    const copy = store.duplicateTheme("clawtrate");
+    if (!copy || "refused" in copy) throw new Error("not copied");
+    store.chooseExtended(true);
+    expect(store.shownTheme().id).toBe(copy.id);
+    expect({ marks: marks(dataset), looks: looks(dataset) }).toEqual({
+      marks: none,
+      looks: plainLooks,
+    });
+    store.chooseTheme("clawtrate");
+    expect(marks(dataset)).toEqual(moving(glints));
+  });
+
+  it("#3533: a Duplicate's theme file carries its subject, look and snow", () => {
+    const { copy } = duplicated("ocean");
+    const file = JSON.parse(themeFileText(copy, "dark")) as Record<string, unknown>;
+    expect(file).toMatchObject({ scene: "alpine", look: DEFAULT_LOOK, alive: { dark: snow } });
+    expect(readThemeFile(themeFileText(copy, "dark"))).toMatchObject({
+      scene: "alpine",
+      look: DEFAULT_LOOK,
+      alive: { dark: snow },
+    });
   });
 });
 
