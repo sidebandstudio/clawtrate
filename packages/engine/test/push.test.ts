@@ -404,7 +404,8 @@ describe("pushKindOf", () => {
       message: (id: string) => (id === start.id ? start : undefined),
       messages: () => [start, ...messages],
       checkIn: (id: string) => (id === "routine" ? { id, ...routine } : undefined),
-      briefHandoff: () => (routine.purpose === "brief" ? { turnId: turn.id } : undefined),
+      briefHandoff: () =>
+        routine.purpose === "brief" ? { turnId: turn.id, checkInId: start.checkInId } : undefined,
     } as unknown as StateView;
     const event = { kind: "turn.ended", payload: { turnId: "turn", status } };
     return pushKindOf(event as unknown as StoredEvent, state);
