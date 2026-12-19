@@ -1291,11 +1291,33 @@ export function createAppearanceStore(host: AppearanceHost) {
       );
     },
     /**
+     * Undo for an install, only while nothing has followed it: `live` turns false for good once any
+     * theme or mode is picked or any saved theme changes (each moves `themeRevision`), or once
+     * anything else is written to the appearance on this device, in this window or another (each
+     * write makes a new stamp). Another window that switches away and back leaves the same choice
+     * but not the same stamp. So Undo never takes back later work. `undo` checks again, after
+     * taking in another window's saves, just before it applies, and does nothing once it isn't live.
+     */
+    installUndo(installed: KeptTheme): { live: () => boolean; undo: () => boolean } {
+      // Use the stamp this window wrote. Storage may already hold a later edit by the time the
+      // notice opens. Its render must never follow a write, repaint or notify other subscribers.
+      const stamp = applied;
+      const at = themeRevision;
+      const live = () => {
+        if (themeRevision !== at || applied !== stamp || !read().saved.includes(installed.theme))
+          return false;
+        const latest = host.read(STAMP_KEY);
+        return stamp ? sameStamp(stamp, readStamp(latest)) : latest === null;
+      };
+      return { live, undo: () => this.uninstallTheme(installed, live) };
+    },
+    /**
      * Undo for an install: the theme it saved taken away, and what was in use before back (a theme
      * removed since then gives way to the default). False when it lasts for this session.
      */
-    uninstallTheme(installed: KeptTheme): boolean {
+    uninstallTheme(installed: KeptTheme, live?: () => boolean): boolean {
       follow(STAMP_KEY);
+      if (live && !live()) return false;
       const at = read();
       if (!at.saved.some((theme) => theme.id === installed.theme.id)) return true;
       const saved = at.saved.filter((theme) => theme.id !== installed.theme.id);

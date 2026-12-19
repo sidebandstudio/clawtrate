@@ -6,11 +6,18 @@
 
 import { useSyncExternalStore } from "react";
 import type { Mode } from "./colour.ts";
+import type { ImportDraft } from "./theme-import.ts";
 import type { ThemePalette } from "./theme-overrides.ts";
 import type { Theme } from "./themes.ts";
 
-/** What the panel edits: a new theme, or a theme (a saved one in place, a gallery one as a copy). */
-export type PanelView = { kind: "add" } | { kind: "edit"; theme: Theme };
+/**
+ * What the panel edits: a new theme, a theme (a saved one in place, a gallery one as a copy), or a
+ * theme read from files on this computer, installed as a new one.
+ */
+export type PanelView =
+  | { kind: "add" }
+  | { kind: "edit"; theme: Theme }
+  | { kind: "import"; draft: ImportDraft };
 
 /** An edit as it stands, kept when it is discarded so Undo can bring it back. */
 export type PanelDraft = {
@@ -25,8 +32,8 @@ export type PanelDraft = {
   version?: (sync?: boolean) => boolean;
 };
 
-/** A notice the panel leaves in the rail, with Undo where an edit can come back. */
-export type PanelNotice = { text: string; undo?: () => void; at: number };
+/** A notice the panel leaves in the rail, with Undo where an edit can come back, while `live`. */
+export type PanelNotice = { text: string; undo?: () => void; live?: () => boolean; at: number };
 
 type State = {
   /** The edit open, if any: its view, the draft it starts from, and a count that remounts it. */
@@ -107,15 +114,20 @@ export const themePanel = {
     const name = draft.name.trim() || (view.kind === "edit" ? view.theme.name : "");
     this.close();
     const notice: PanelNotice = {
-      text: name ? `Discarded your changes to ${name}.` : "Discarded your new theme.",
+      text:
+        view.kind === "import"
+          ? `${name || view.draft.name} wasn't imported.`
+          : name
+            ? `Discarded your changes to ${name}.`
+            : "Discarded your new theme.",
       undo: () => this.open(view, draft),
       at: ++serial,
     };
     set({ notice });
   },
   /** Says something in the rail: after Save, where Appearance isn't open to say it. */
-  tell(text: string) {
-    set({ notice: { text, at: ++serial } });
+  tell(text: string, undo?: () => void, live?: () => boolean) {
+    set({ notice: { text, ...(undo ? { undo } : {}), ...(live ? { live } : {}), at: ++serial } });
   },
   dismiss(at: number) {
     if (state.notice?.at === at) set({ notice: null });
