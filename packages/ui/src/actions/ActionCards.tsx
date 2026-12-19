@@ -1117,7 +1117,7 @@ export function RunLineView({
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
   // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
   const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
-  const record = actionWords.RUN_LINE.record(model, effort);
+  const record = model && actionWords.RUN_LINE.record(model, effort);
   const named = notes ? `${line.text} · ${notes.words}` : line.text;
   const time = line.worked !== null && line.worked >= 1000 ? elapsed(line.worked) : null;
   const extras = (
@@ -1223,15 +1223,16 @@ export function RunLineView({
       )}
       {children && <div className="run-actions">{children}</div>}
       {notes?.body}
-      <p className="run-record">
+      {/* The id is copied whole and kept on the line for what reads it, never drawn. */}
+      <p className="run-record" data-run-id={runId}>
+        {/* The dot stays with the record's last word, so a long model never leaves it alone. */}
         {record && (
-          <>
-            <span>{record}</span>
-            <span aria-hidden="true">·</span>
-          </>
+          <span>
+            {record}
+            <span aria-hidden="true">{"\u00a0·"}</span>
+          </span>
         )}
-        <span className="mono">{runId}</span>
-        <CopyButton what="run id" text={runId} />
+        <CopyButton what="run id" text={runId} words />
       </p>
     </details>
   );

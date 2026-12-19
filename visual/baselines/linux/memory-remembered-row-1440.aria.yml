@@ -90,7 +90,6 @@
         - button "Copy result"
         - text: "Remembered in your memory: Run the checks before opening a pull request."
       - paragraph:
-        - text: turn-1
         - button "Copy run id"
     - status
   - button "Attach files"

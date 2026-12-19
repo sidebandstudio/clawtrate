@@ -541,11 +541,30 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  /* Leave the keyboard focus ring clear of the dot even with the button pulled back. */
+  gap: 6px 14px;
   margin: 2px 0 4px;
   padding: 0 6px;
   font-size: var(--text-xs);
   color: var(--text-faint);
+}
+
+/* "Copy run id": quiet words at the line's own size. Pulled back by their padding, the words start
+   where the record does when alone or wrapped, and sit the line's gap after the dot. */
+.run-record .button.copy-words {
+  height: 24px;
+  margin-left: -8px;
+  padding: 0 8px;
+  font-size: inherit;
+}
+
+.run-record .copy-words-warning {
+  position: absolute;
+  color: var(--danger);
+}
+
+[data-input="touch"] .run-record .button.copy-words {
+  height: 32px;
 }
 
 /* Readable views particular to a kind. */
