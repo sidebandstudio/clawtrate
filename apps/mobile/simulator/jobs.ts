@@ -184,6 +184,7 @@ export const DUO_CHECKS = [
   "on the engine: F-686:",
   "on the engine: F-687:",
   "on the engine: F-695 F-696:",
+  "on the engine: #3602:",
 ] as const;
 
 export function duoPattern(): string {
@@ -308,6 +309,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: a routine's message:", // runs on an engine, with no gateway
   "on the engine: F-125 F-440:", // runs on an engine, with no gateway
   "on the engine: F-119 F-121 F-122 F-124 F-440:", // runs on an engine, with no gateway
+  "on the engine: #3602:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

@@ -371,10 +371,21 @@ export function MessageActions({
     const turn = turnRef.current;
     const toolbar = bar.current;
     if (!turn || !toolbar) return;
+    const turnBox = turn.getBoundingClientRect();
+    // A message with a byline, as a brief's name and time over its title: at the right end of
+    // that row, which keeps room for them (brief.css), wherever the row is scrolled.
+    const byline = turn.querySelector<HTMLElement>("[data-byline]");
+    if (byline) {
+      const row = byline.getBoundingClientRect();
+      setPlace({
+        top: row.top + (row.height - toolbar.offsetHeight) / 2 - turnBox.top,
+        left: row.right - turnBox.left - toolbar.offsetWidth,
+      });
+      return;
+    }
     const bubbles = turn.querySelectorAll<HTMLElement>(".msg > .bubble");
     const bubble = bubbles[bubbles.length - 1];
     if (!bubble) return;
-    const turnBox = turn.getBoundingClientRect();
     const box = bubble.getBoundingClientRect();
     const words = role === "user" ? [] : replyAreas(bubble);
     // A bot's bubble fills the column, even when its words leave room beside them.
