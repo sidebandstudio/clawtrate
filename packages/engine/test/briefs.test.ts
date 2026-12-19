@@ -701,7 +701,7 @@ describe("publish_brief", () => {
       }).receipt.error,
     ).toBeNull();
     expect(await run.call({ title: "Brief", ...EMPTY })).toEqual({
-      text: "Only a run of a brief routine, or a turn that called start_brief, publishes a brief.",
+      text: "Call start_brief before publish_brief. A brief routine's run doesn't need it.",
       error: true,
     });
   });
@@ -1012,7 +1012,7 @@ describe("publish_brief", () => {
     const e = await engine();
     const { call } = await e.ordinary();
     expect(await call({ title: "Brief", ...EMPTY })).toEqual({
-      text: "Only a run of a brief routine, or a turn that called start_brief, publishes a brief.",
+      text: "Call start_brief before publish_brief. A brief routine's run doesn't need it.",
       error: true,
     });
   });
@@ -1506,8 +1506,7 @@ describe("what a brief's run reads, on the record", () => {
     const ids = e.begin(fired);
     e.ok("checkin.remove", { checkInId: id });
     expect(e.record().readers()["brief.material"]?.(ids)).toEqual({
-      refused:
-        "Only a run of a brief routine, or a turn that called start_brief, publishes a brief.",
+      refused: "Call start_brief before publish_brief. A brief routine's run doesn't need it.",
     });
     expect(e.hand(ids)).toBeUndefined();
     expect(e.record().view((state) => state.briefHandoff(ids.turnId))).toBeUndefined();
@@ -1597,7 +1596,7 @@ describe("a brief's run while its session opens", () => {
     const run = await pending;
     expect(run.context ?? "").not.toContain("<brief-material>");
     expect(await run.call({ title: "Brief", ...EMPTY })).toEqual({
-      text: "Only a run of a brief routine, or a turn that called start_brief, publishes a brief.",
+      text: "Call start_brief before publish_brief. A brief routine's run doesn't need it.",
       error: true,
     });
   });
@@ -2426,6 +2425,20 @@ describe("a brief asked for in an ordinary turn", () => {
       text: "This run has already published its brief.",
       error: true,
     });
+  });
+
+  it("#3539: a brief asked for in chat notifies the phone as a finished reply", async () => {
+    const e = await engine();
+    const asked = await e.askFor();
+    expect((await asked.client.start()).error).toBe(false);
+    expect((await asked.client.call({ title: "This morning", ...EMPTY })).error).toBe(false);
+    const done = until(e.record, (event) => ended(event) && event.taskId === asked.taskId);
+    e.held.shift()!();
+    const event = await done;
+    expect(event.payload).toMatchObject({ turnId: asked.turnId, status: "finished" });
+    expect(handoffOf(e.record, asked.turnId)?.checkInId).toBeNull();
+    expect(e.briefs(asked.taskId)[0]?.brief?.checkInId).toBeNull();
+    expect(e.record.view((state) => pushKindOf(event, state))).toBe("finished");
   });
 
   it("#3539: tells the bot in its rules to call start_brief, then publish_brief, when the person asks for a brief", () => {
