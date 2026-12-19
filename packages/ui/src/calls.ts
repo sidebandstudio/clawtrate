@@ -59,8 +59,12 @@ export function foldCalls(transcript: {
   const items = transcript.items;
   for (const call of calls) {
     if (said.has(call.id)) continue;
+    // A later call's first line has a row here, even though its words are folded under it.
     const next = items.findIndex(
-      (item) => !folded.has(item.id) && item.timestamp !== null && item.timestamp > call.startedAt,
+      (item) =>
+        item.timestamp !== null &&
+        item.timestamp > call.startedAt &&
+        (!folded.has(item.id) || before.has(item.id)),
     );
     if (next === -1) after.push(call);
     else if (next === 0 && transcript.hasMore) continue;
@@ -105,12 +109,13 @@ export function subjectFloor(said: string | undefined): string | null {
   return `${chars.slice(0, end).join("").trimEnd()}…`;
 }
 
-/** A message's words, its text blocks joined. */
+/** The engine counts heardUpTo in the original text, including any leading whitespace. */
+function recordedWords(item: TranscriptItem): string {
+  return item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join("");
+}
+
 export function saidWords(item: TranscriptItem): string {
-  return item.blocks
-    .map((block) => (block.kind === "text" ? block.text : ""))
-    .join("")
-    .trim();
+  return recordedWords(item).trim();
 }
 
 /** The call's subject, or its first words while it has none, or null when neither. */
@@ -138,12 +143,12 @@ export const callLength = (call: TaskCall): number | null =>
  * and the rest, "" when it was heard whole. A place past the words, or none, is whole.
  */
 export function heardSplit(item: TranscriptItem): { heard: string; rest: string } {
-  const words = saidWords(item);
+  const words = recordedWords(item);
   const upTo = item.heardUpTo;
-  if (upTo === undefined || upTo >= words.length) return { heard: words, rest: "" };
+  if (upTo === undefined || upTo >= words.length) return { heard: words.trim(), rest: "" };
   // Never split inside a pair of UTF-16 units.
   const at = /[\uDC00-\uDFFF]/.test(words[upTo] ?? "") ? upTo - 1 : upTo;
-  return { heard: words.slice(0, Math.max(0, at)).trimEnd(), rest: words.slice(Math.max(0, at)) };
+  return { heard: words.slice(0, Math.max(0, at)).trim(), rest: words.slice(Math.max(0, at)) };
 }
 
 /** Every word a call's row shows. */

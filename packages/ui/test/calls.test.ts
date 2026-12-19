@@ -79,6 +79,17 @@ describe("foldCalls", () => {
     expect(fold.after.map((each) => each.id)).toEqual(["late"]);
   });
 
+  it("#3502: a quiet call stays before the next call, even when its first line is folded", () => {
+    const calls = [call("quiet", 10, { endedAt: 15 }), call("spoken", 20)];
+    const line = item("line", 21, "Hello", { callId: "spoken" });
+    const fold = foldCalls({ items: [item("a", 1, "Earlier"), line], calls, hasMore: false });
+    expect(fold.before.get("line")?.map((each) => each.id)).toEqual(["quiet", "spoken"]);
+    expect(fold.after).toEqual([]);
+    const page = foldCalls({ items: [line], calls, hasMore: true });
+    expect(page.before.get("line")?.map((each) => each.id)).toEqual(["spoken"]);
+    expect(page.after).toEqual([]);
+  });
+
   it("waits for the earlier page for a call with nothing said that began before what is shown", () => {
     const items = [item("a", 20, "One")];
     const calls = [call("before", 10)];
@@ -136,6 +147,16 @@ describe("the row's words", () => {
     expect(callTime(0)).toBe("0:00");
     expect(callTime(192_400)).toBe("3:12");
     expect(callTime(3_729_000)).toBe("1:02:09");
+  });
+
+  it("#3502: the heard position counts leading spaces in the recorded reply", () => {
+    const words = "  Hello!!";
+    expect(heardSplit(reply("r", 1, words, { heardUpTo: 7 }))).toEqual({
+      heard: "Hello",
+      rest: "!!",
+    });
+    expect(heardSplit(reply("r", 1, words, { heardUpTo: 2 })).heard).toBe("");
+    expect(heardSplit(reply("r", 1, words, { heardUpTo: words.length })).heard).toBe("Hello!!");
   });
 
   it("splits a cut reply where it was heard, from the record", () => {
