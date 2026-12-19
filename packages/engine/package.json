@@ -11,7 +11,8 @@
     "./computer": "./src/computer.ts",
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
-    "./version": "./src/version.ts"
+    "./version": "./src/version.ts",
+    "./memory-items": "./src/memory/items.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",

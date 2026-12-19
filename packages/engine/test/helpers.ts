@@ -4,11 +4,13 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Messages kept no brief, nor runs what they were handed, before the brief's migration (59). */
-export const BEFORE_PUBLISHED_BRIEFS =
-  "ALTER TABLE messages DROP COLUMN brief_json; DROP TABLE brief_handoffs;";
+/** Bots had no profile switch, nor memory items a source, before the memory's migration (60). */
+export const BEFORE_MEMORY_SOURCES =
+  "ALTER TABLE bots DROP COLUMN uses_profile; DROP TABLE memory_items; DROP TABLE memory_files;";
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_PUBLISHED_BRIEFS;
+export const BEFORE_LAST_MIGRATION = BEFORE_MEMORY_SOURCES;
+/** Messages kept no brief, nor runs what they were handed, before the brief's migration (59). */
+export const BEFORE_PUBLISHED_BRIEFS = `${BEFORE_MEMORY_SOURCES} ALTER TABLE messages DROP COLUMN brief_json; DROP TABLE brief_handoffs;`;
 /** What a person heard of a reply spoken on a call wasn't kept before migration 58. */
 export const BEFORE_HEARD = `${BEFORE_PUBLISHED_BRIEFS} ALTER TABLE messages DROP COLUMN heard_up_to;`;
 /** Routines had no purpose, reads or delivery before migration 57. Each earlier record builds on this one. */

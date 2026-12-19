@@ -21,6 +21,8 @@ export const BRIEF_TRIED = "I tried to publish a brief.";
 export const BRIEF_TITLE = "Garden brief";
 /** The overnight row of a brief written from its sources, which cites the first reply it is handed. */
 export const BRIEF_ROW = "The beds were watered overnight, and the shed door was left open.";
+/** What a bot says once it has saved something about the person. */
+export const REMEMBERED = "I'll remember that.";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
@@ -29,6 +31,19 @@ export const NARRATED = { middle: "Those are the notes.", last: "The oldest is f
  * brief routine's run, the list of what it may read.
  */
 export function scriptFor(text: string, context = ""): ScriptStep[] {
+  // "remember about me: <words>": the words saved to the person's profile with the engine's
+  // `remember`, then a line.
+  const aboutMe = /^remember about me: (.+)$/i.exec(text)?.[1];
+  if (aboutMe)
+    return [
+      {
+        type: "tool",
+        id: "remember",
+        tool: "remember",
+        input: { scope: "personal", text: aboutMe },
+      },
+      { type: "say", pieces: [REMEMBERED] },
+    ];
   // "write this morning's brief from its sources": a brief routine's run that publishes one
   // overnight row citing the first reply its list hands it, the reply's id as the list gives it.
   if (/\bwrite this morning's brief from its sources\b/i.test(text)) {
