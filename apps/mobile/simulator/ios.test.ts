@@ -7548,7 +7548,7 @@ describe("the iOS app", () => {
       const key = await engineLearnedSkill(engine.url, engine.credential, bot!);
       const task = { id: `task-${lit(key)}` };
       const row = { id: "bot-line-words", text: lit(`Learned a skill: ${LEARNED_SKILL}`) };
-      const undo = { id: "skill-line-undo", text: "Undo" };
+      const undo = { id: "skill-line-undo", text: lit(`Undo: Learned a skill: ${LEARNED_SKILL}`) };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });

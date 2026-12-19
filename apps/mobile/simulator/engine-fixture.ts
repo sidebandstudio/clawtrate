@@ -728,6 +728,14 @@ class LookedAgent extends ScriptedAgent {
         leaveSkills(input.cwd);
         tell({ type: "commands", commands: OFFERED });
       }
+      if (turn.text.includes(ENGINE_LEARN_SKILL)) {
+        // As the agent's own Write would: the engine finds it at the turn's end, whatever wrote it.
+        mkdirSync(join(input.cwd, "skills", LEARNED_SKILL), { recursive: true });
+        writeFileSync(
+          join(input.cwd, "skills", LEARNED_SKILL, "SKILL.md"),
+          "---\nname: tide-table\ndescription: Reads the harbour's tide table.\n---\nRead it.\n",
+        );
+      }
       const before = pauses.length;
       await start(turn);
       // The turn's pause began as it started: only that one is ended.
@@ -737,15 +745,7 @@ class LookedAgent extends ScriptedAgent {
         void handOver(input.cwd, server)
           .catch((error: unknown) => console.error(`The hand-over failed: ${String(error)}`))
           .finally(wake);
-      else if (turn.text.includes(ENGINE_LEARN_SKILL)) {
-        // As the agent's own Write would: the engine finds it at the turn's end, whatever wrote it.
-        mkdirSync(join(input.cwd, "skills", LEARNED_SKILL), { recursive: true });
-        writeFileSync(
-          join(input.cwd, "skills", LEARNED_SKILL, "SKILL.md"),
-          "---\nname: tide-table\ndescription: Reads the harbour's tide table.\n---\nRead it.\n",
-        );
-        wake();
-      } else if (turn.text.includes(ENGINE_MAKE_AND_RENAME))
+      else if (turn.text.includes(ENGINE_MAKE_AND_RENAME))
         void makeAndRename(server)
           .catch((error: unknown) => console.error(`Making and renaming failed: ${String(error)}`))
           .finally(wake);
