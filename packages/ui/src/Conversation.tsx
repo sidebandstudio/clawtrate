@@ -380,9 +380,13 @@ function TaskTranscript({
 /** Only the floor moves. Passing its position through the scroller's style
  * would make the browser revisit the visible messages on every change. */
 function moveFloor(scroller: HTMLElement, top: number) {
-  const floor = scroller.lastElementChild;
-  if (floor instanceof HTMLElement && floor.classList.contains("transcript-floor"))
-    floor.style.top = `${top}px`;
+  // Among the scroller's own last children, since a mark can be drawn after the floor (Repeat.tsx).
+  // Read from the end: this runs on every scroll, and a search would walk the whole transcript.
+  for (let child = scroller.lastElementChild; child; child = child.previousElementSibling)
+    if (child instanceof HTMLElement && child.classList.contains("transcript-floor")) {
+      child.style.top = `${top}px`;
+      return;
+    }
 }
 
 /**

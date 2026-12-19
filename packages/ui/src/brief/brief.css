@@ -20,13 +20,33 @@
   gap: var(--space-2);
 }
 
+/* Its right end is kept for the message's actions (conversation.css), at rest too, so the name and
+   the time wrap before it and nothing moves when they show. */
 .rbrief-from {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  padding-right: calc(var(--msg-actions-width) + var(--space-2));
   font-size: var(--text-sm);
   color: var(--text-faint);
+}
+
+/* At phone width the day goes without its weekday. Only drawn so: what is read out, found and
+   copied, and the tooltip, keep the whole date. */
+@container app (max-width: 687px) {
+  .rbrief-sent::before {
+    content: attr(data-short) / "";
+  }
+
+  .rbrief-sent-whole {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 
 .rbrief-from b {
@@ -348,6 +368,255 @@
 
 @keyframes rbrief-quote-out {
   to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* Under the newest brief (Repeat.tsx): the offer, the card that repeats it, and the line once it is
+   on. The card opens and the line arrives on opacity and a small rise, still under reduced motion. */
+.rrepeat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+/* The chat's end held where it was while a closed card's room is kept (Repeat.tsx). */
+.rrepeat-room {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Nothing to offer or say here: no rule under the brief either. */
+.rrepeat:empty {
+  display: none;
+}
+
+/* Only where the keyboard waits while an Undo is answered: not a stop of its own. */
+.rrepeat:focus {
+  outline: none;
+}
+
+.rrepeat p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.rrepeat-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rrepeat-offer .button {
+  gap: var(--space-2);
+}
+
+.rrepeat-on {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  animation: rrepeat-in var(--dur-base) var(--ease-out) both;
+}
+
+.rrepeat-on p {
+  flex: 1;
+  min-width: 0;
+}
+
+.rrepeat-on b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.rrepeat .rrepeat-on-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.rrepeat-card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  box-shadow: inset 0 0 0 1px var(--border);
+  animation: rrepeat-in var(--dur-base) var(--ease-out) both;
+}
+
+.rrepeat-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+}
+
+.rrepeat-card-head h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  outline: none;
+}
+
+.rrepeat-field {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.rrepeat-label {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rrepeat-value {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+
+.rrepeat-field .b-select,
+.rrepeat-field .input {
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.rrepeat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rrepeat-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rrepeat-chip[data-on] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
+}
+
+.rrepeat-chip[data-fixed] {
+  cursor: default;
+}
+
+.rrepeat-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rrepeat-days button {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rrepeat-days button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
+}
+
+.rrepeat-time {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rrepeat-time .input {
+  width: auto;
+}
+
+.rrepeat-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rrepeat-first {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.rrepeat-first b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.rrepeat-note {
+  color: var(--danger);
+}
+
+.rrepeat-acts {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* A narrow card puts each name over its controls. */
+@container (max-width: 460px) {
+  .rrepeat-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rrepeat .rail-notice {
+  align-self: center;
+  max-width: 100%;
+}
+
+@keyframes rrepeat-in {
+  from {
     opacity: 0;
     transform: translateY(-4px);
   }

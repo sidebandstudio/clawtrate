@@ -62,7 +62,8 @@ export type RoutineParams = {
   pause?: "fail" | null;
   run?: "already" | "fail" | "held" | null;
   /** `keep`: as the engine does, a deleted routine is kept for Undo (`restoreRoutine`). */
-  remove?: "fail" | "keep" | null;
+  /** `fail`, refused with a reason; `silent`, unsettled with none; `keep`, put back on Undo. */
+  remove?: "fail" | "silent" | "keep" | null;
   /** Undo of a delete: `gone`, purged meanwhile; `unknown`, an engine that doesn't know it. */
   restore?: "gone" | "unknown" | null;
   botOmitted?: number;
@@ -95,7 +96,7 @@ export function routineParams(params: URLSearchParams): RoutineParams {
     save: oneOf(params.get("save"), ["refused", "noanswer", "conflict", "changed"] as const),
     pause: oneOf(params.get("pause"), ["fail"] as const),
     run: oneOf(params.get("run"), ["already", "fail", "held"] as const),
-    remove: oneOf(params.get("delete"), ["fail", "keep"] as const),
+    remove: oneOf(params.get("delete"), ["fail", "silent", "keep"] as const),
     restore: oneOf(params.get("restore"), ["gone", "unknown"] as const),
     botOmitted: Number(params.get("botomitted")) || 0,
   };
@@ -755,6 +756,7 @@ export function routineCommands(now: number, params: RoutineParams) {
         if (!admin()) return Promise.resolve({ status: "not-sent", reason: "admin" });
         if (params.remove === "fail")
           return later(400, () => ({ status: "refused", error: "missing scope: operator.admin" }));
+        if (params.remove === "silent") return later(400, () => ({ status: "unknown", error: "" }));
         return later(300, () => {
           const all = get().routines.routines;
           const at = all.findIndex((each) => each.id === command.id);
