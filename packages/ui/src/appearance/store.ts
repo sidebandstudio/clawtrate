@@ -1299,21 +1299,25 @@ export function createAppearanceStore(host: AppearanceHost) {
      * taking in another window's saves, just before it applies, and does nothing once it isn't live.
      */
     installUndo(installed: KeptTheme): { live: () => boolean; undo: () => boolean } {
-      follow(STAMP_KEY);
+      // Use the stamp this window wrote. Storage may already hold a later edit by the time the
+      // notice opens. Its render must never follow a write, repaint or notify other subscribers.
+      const stamp = applied;
       const at = themeRevision;
-      const stamp = host.read(STAMP_KEY);
       const live = () => {
-        follow(STAMP_KEY);
-        return themeRevision === at && host.read(STAMP_KEY) === stamp;
+        if (themeRevision !== at || applied !== stamp || !read().saved.includes(installed.theme))
+          return false;
+        const latest = host.read(STAMP_KEY);
+        return stamp ? sameStamp(stamp, readStamp(latest)) : latest === null;
       };
-      return { live, undo: () => live() && this.uninstallTheme(installed) };
+      return { live, undo: () => this.uninstallTheme(installed, live) };
     },
     /**
      * Undo for an install: the theme it saved taken away, and what was in use before back (a theme
      * removed since then gives way to the default). False when it lasts for this session.
      */
-    uninstallTheme(installed: KeptTheme): boolean {
+    uninstallTheme(installed: KeptTheme, live?: () => boolean): boolean {
       follow(STAMP_KEY);
+      if (live && !live()) return false;
       const at = read();
       if (!at.saved.some((theme) => theme.id === installed.theme.id)) return true;
       const saved = at.saved.filter((theme) => theme.id !== installed.theme.id);

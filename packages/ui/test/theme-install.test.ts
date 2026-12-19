@@ -201,6 +201,39 @@ describe("#3497: Undo of an install, only until something follows it", () => {
     }
   });
 
+  it("#3497: checking whether to show Undo leaves a pending save to the storage event", () => {
+    const { here, there, deliver } = twoWindows();
+    const { kept, live, undo } = install(here.store);
+    deliver(there);
+    there.store.chooseTheme("iris");
+    let notified = 0;
+    here.store.subscribe(() => notified++);
+    // A notice renders before this window hears the other window's choice.
+    expect(live()).toBe(false);
+    expect(notified).toBe(0);
+    expect(here.store.get().dark).toBe(kept.theme.id);
+    // A click on the old button must still catch up and leave the new choice alone.
+    expect(undo()).toBe(false);
+    expect(here.store.get().dark).toBe("iris");
+    expect(notified).toBe(1);
+    deliver(here);
+    expect(notified).toBe(1);
+  });
+
+  it("#3497: Undo never takes away an edit made between the install and its notice", () => {
+    const { here, there, deliver } = twoWindows();
+    const kept = here.store.saveTheme(imported(), "dark");
+    if ("refused" in kept) throw new Error(kept.refused);
+    deliver(there);
+    there.store.saveTheme({ ...kept.theme, name: "Harbour night" }, "dark");
+    const { live, undo } = here.store.installUndo(kept);
+    expect(live()).toBe(false);
+    expect(undo()).toBe(false);
+    expect(here.store.shownTheme().name).toBe("Harbour night");
+    deliver(there);
+    expect(there.store.shownTheme().name).toBe("Harbour night");
+  });
+
   it("stays expired after another window switches away and back to where it started", () => {
     const { here, there, deliver } = twoWindows();
     const { kept, live, undo } = install(here.store);
