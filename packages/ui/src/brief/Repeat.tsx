@@ -69,8 +69,9 @@ type Choice = { botId: string; days: number[]; time: string; tz: string; phone: 
 /** Only this command's receipt on this engine can confirm a lost Turn on. */
 type Doubt = { commandId: string; stamp: GatewayStamp };
 
-/** A routine that runs again and again: the only kind the line says repeats. */
+/** Only a recurring brief can promise another brief. */
 const repeats = (routine: Routine) =>
+  routine.purpose === "brief" &&
   (routine.schedule.kind === "cron" || routine.schedule.kind === "every") &&
   !routine.deleteAfterRun;
 
@@ -749,6 +750,13 @@ function RepeatHere({
   const turnedOn = (made: Routine, change: string | null | undefined, back?: BriefRoutineEdit) => {
     doubt.current = null;
     close();
+    // A receipt proves who made it. Only the routine as it stands can say it still repeats.
+    if (!repeats(made))
+      return runner.tell({
+        tone: "danger",
+        text: writeNote("turn it on", { status: "conflict", current: made })!,
+      });
+    if (!made.enabled) return runner.tell({ tone: "info", text: `${bot.name}'s brief is paused.` });
     const tz = made.schedule.tz ?? viewerZone();
     const days = cadenceWords(made).replace(/ at .*$/u, "");
     const elsewhere = made.sharedSessionKey === env.taskKey ? "" : ` in ${bot.name}'s chat`;
@@ -778,8 +786,8 @@ function RepeatHere({
     choice: Choice,
     readOnly = false,
   ) => {
-    if (made?.purpose !== "brief") return void (await env.invoke({ type: "refreshRoutines" }));
-    if (made.change !== made.id) {
+    if (!made) return void (await env.invoke({ type: "refreshRoutines" }));
+    if (made.change !== made.id || !made.enabled || !repeats(made)) {
       await env.invoke({ type: "refreshRoutines" });
       return turnedOn(made, null);
     }

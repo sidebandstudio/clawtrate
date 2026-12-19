@@ -522,6 +522,34 @@ test.describe("Repeat this brief", () => {
       expect(await writes(page)).toHaveLength(sent.length);
     });
 
+  for (const mode of ["plain", "once"])
+    test(`#3606: Turn on leaves a routine changed to ${mode} alone and clears the retry`, async ({
+      page,
+    }) => {
+      const id = await unanswered(page, mode);
+      await run(page, 1_000);
+      await turnOn(page);
+      await expect(notice(page)).toHaveText("Couldn't turn it on: it changed meanwhile.");
+      await expect(card(page)).toHaveCount(0);
+      await expect(page.getByTestId("repeat-on")).toHaveCount(0);
+      expect(await writes(page)).toEqual(["createBriefRoutine"]);
+      if (mode === "once") {
+        // A one-time brief still holds its chat until it is removed.
+        await expect(repeat(page).getByRole("button", { name: "Repeat this brief" })).toHaveCount(
+          0,
+        );
+        expect(await briefList(page)).toMatchObject([{ schedule: { kind: "at" } }]);
+        await change(page, "no-routine");
+      }
+      await openCard(page);
+      await turnOn(page);
+      const sent = await creates(page);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]!.commandId).toBeTruthy();
+      expect(sent[1]!.commandId).not.toBe(id);
+      await expect(notice(page).getByRole("button", { name: "Undo" })).toBeVisible();
+    });
+
   test("#3606: retrying Turn on without receipt support recovers one routine without Undo", async ({
     page,
   }) => {

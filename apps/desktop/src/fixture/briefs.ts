@@ -539,7 +539,23 @@ export function briefCommands(turnOn: string | null = null) {
         return later({ status: "unknown", error: "The engine didn't answer in time." });
       }
       const routine = madeAs(`routine-brief-${++made}`);
-      const edited = () => {
+      const repurposed = attempts === 1 && (turnOn === "plain" || turnOn === "once");
+      const edited = (): Routine => {
+        if (turnOn === "plain") {
+          const plain = { ...routine, change: "later" };
+          delete plain.purpose;
+          delete plain.reads;
+          delete plain.deliver;
+          return plain;
+        }
+        if (turnOn === "once") {
+          const at = new Date(routine.nextRunAt!).toISOString();
+          return {
+            ...routine,
+            change: "later",
+            schedule: { ...routine.schedule, kind: "at", expr: null, at },
+          };
+        }
         const schedule = { ...routine.schedule, expr: "30 7 * * *" };
         return { ...routine, change: "later", schedule, nextRunAt: nextAt(schedule, Date.now()) };
       };
@@ -555,6 +571,7 @@ export function briefCommands(turnOn: string | null = null) {
         turnOn === "unlisted" ||
         omit ||
         (removed && attempts === 1) ||
+        repurposed ||
         turnOn === "edited" ||
         turnOn === "edited-before-read"
       ) {
