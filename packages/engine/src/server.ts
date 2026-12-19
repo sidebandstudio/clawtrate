@@ -951,7 +951,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
           send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
         };
-        const caller = { deviceId, host: connection.host };
+        const deviceName =
+          deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
+        const caller = { deviceId, host: connection.host, ...(deviceName && { deviceName }) };
         const answer = direct(scopes, frame, connection.gone.signal, caller);
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);

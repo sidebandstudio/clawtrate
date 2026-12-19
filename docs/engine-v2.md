@@ -161,6 +161,8 @@ When the standalone engine has an active Mac host, it sends `macComputer` in the
 
 Take control pauses bot input across the Mac. When a second device takes control, the first returns to Watching and the bot stays paused. Each click, drag, scroll or keystroke must refer to a recent full picture sent to the controlling view on its connection. The engine checks the task and the Mac again and drops stale or overlapping input. It never replays a gesture. Watching, closing or hiding the controlling view, losing its connection or locking the Mac hands it back. A viewer that stops refreshing also loses control. The bot needs a new screenshot before it can act again.
 
+A host with a local Stop action tracks the controlling device, the working bot or the watcher, in that order. Device names come from the pairing. A local Stop closes the driver and preview on that Mac first. The engine drops pending pictures and input, ends control and refuses further computer use for that turn. Refreshing a view or reconnecting cannot restart it. The bot’s access setting stays the same.
+
 ### In the desktop app
 
 The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.
