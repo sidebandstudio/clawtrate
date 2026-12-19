@@ -382,13 +382,13 @@ function checkInOf(state: StateView, command: Command): CheckIn | undefined {
 }
 
 const GONE = { refused: "That routine does not exist." };
+const CHANGED = { refused: "the routine has changed since." };
 /** Why a put-back is refused once the routine is no longer kept: purged, or past its hour. */
 const NOT_KEPT = { refused: "That routine can't be put back." };
 
 /**
- * Whether an Undo's change has been superseded: `ifChange` names the pause, resume or delete it
- * undoes (the id that change made), and anything since, the same state come back included, makes
- * it another change. An Undo that names none, as an older app's, is not held to one.
+ * A guard names the last change it requires, even if the same fields have come back.
+ * Older apps send no guard.
  */
 const superseded = (state: StateView, checkInId: string, command: Command): boolean => {
   const { ifChange } = command.payload;
@@ -469,11 +469,12 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   },
 
   /** Changes only the fields given. */
-  "checkin.update"(state, command) {
+  "checkin.update"(state, command, newId) {
     if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     if ("taskId" in command.payload) return { refused: CHAT_FIXED };
     const checkIn = checkInOf(state, command);
-    if (checkIn === undefined) return GONE;
+    if (checkIn === undefined) return command.payload.ifChange === undefined ? GONE : CHANGED;
+    if (superseded(state, checkIn.id, command)) return CHANGED;
     // One of a bot that can't run here is paused or removed, never changed.
     if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const fieldsGiven = fieldsOf(command.payload, true);
@@ -497,8 +498,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     }
     const given = { ...fieldsGiven, ...brief };
     if (Object.keys(given).length === 0) return NOTHING;
-    // An edit is a change of its own: an Undo of an earlier pause, resume or delete does nothing.
-    const fields: Payload = { ...given, changeId: null };
+    const fields: Payload = { ...given, changeId: newId() };
     if (fieldsGiven.schedule !== undefined && checkIn.enabled) {
       const next = firstRun(fieldsGiven.schedule, command.at);
       if (typeof next === "string") return { refused: next };
@@ -545,7 +545,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   /** Kept for an hour to be put back. The id this delete makes is the receipt's `made`. */
   "checkin.remove"(state, command, newId) {
     const checkIn = checkInOf(state, command);
-    if (checkIn === undefined) return GONE;
+    if (checkIn === undefined) return command.payload.ifChange === undefined ? GONE : CHANGED;
+    if (superseded(state, checkIn.id, command)) return CHANGED;
     // An imported one keeps its source, so the next import leaves it out.
     const source = checkIn.sourceId === null ? {} : { sourceId: checkIn.sourceId };
     const changeId = newId();

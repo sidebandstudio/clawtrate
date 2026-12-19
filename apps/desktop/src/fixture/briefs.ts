@@ -337,7 +337,13 @@ export function withBriefs(state: ClawtrateState, now: number): ClawtrateState {
   const routines = state.routines.routines.filter((each) => each.id !== BRIEF_ROUTINE);
   return {
     ...state,
-    connection: { ...state.connection, engine: true, briefs: true, briefRoutines: true },
+    connection: {
+      ...state.connection,
+      engine: true,
+      briefs: true,
+      briefRoutines: true,
+      routineGuards: true,
+    },
     routines: { ...state.routines, routines: [...routines, fixtureBriefRoutine(now)] },
     transcripts: {
       ...state.transcripts,
@@ -410,6 +416,7 @@ function nextAt(schedule: Routine["schedule"], now: number): number | null {
  */
 export function briefCommands(turnOn: string | null = null) {
   let made = 0;
+  let receipt: { commandId: string; id: string } | undefined;
   // Landed on the engine and not listed yet (`briefon=unlisted`): read, then listed on a refresh.
   let unlisted: Routine[] = [];
   return (
@@ -436,6 +443,8 @@ export function briefCommands(turnOn: string | null = null) {
       unlisted = [];
       return Promise.resolve();
     }
+    if (command.type === "readRoutineCreate")
+      return Promise.resolve(receipt?.commandId === command.commandId ? receipt.id : null);
     if (!isBriefCommand(command)) return undefined;
     const state = get();
     if (state.connection.briefs !== true) return Promise.reject(NOT_AVAILABLE());
@@ -476,6 +485,7 @@ export function briefCommands(turnOn: string | null = null) {
         ...fields,
         ...(chat ? { sharedSessionKey: taskId } : {}),
         id,
+        change: id,
         nextRunAt: nextAt(input.schedule, Date.now()),
         lastRunAt: null,
         lastStatus: null,
@@ -494,17 +504,25 @@ export function briefCommands(turnOn: string | null = null) {
           status: "refused",
           error: "That chat already has a brief routine.",
         });
+      if (turnOn === "other") {
+        // The next read sees another viewer's routine for this brief.
+        unlisted = [madeAs(BRIEF_ROUTINE)];
+        return later({ status: "unknown", error: "The engine didn't answer in time." });
+      }
       const routine = madeAs(`routine-brief-${++made}`);
       if (turnOn === "unknown" || turnOn === "unlisted") {
         // No answer comes; the routine lands a second later all the same, listed at once or only
         // on the next refresh.
         setTimeout(() => {
+          if (command.commandId) receipt = { commandId: command.commandId, id: routine.id };
           if (turnOn === "unlisted") unlisted = [...unlisted, routine];
           else put([...get().routines.routines, routine]);
         }, 1_000);
         return later({ status: "unknown", error: "The engine didn't answer in time." });
       }
-      return later({ status: "saved", routine }, () => put([...get().routines.routines, routine]));
+      return later({ status: "saved", routine, change: routine.change }, () =>
+        put([...get().routines.routines, routine]),
+      );
     }
     // An edit of one landed and not listed yet lists it.
     const waiting = unlisted.find((each) => each.id === command.id);
@@ -524,12 +542,18 @@ export function briefCommands(turnOn: string | null = null) {
     const routine: Routine = {
       ...current,
       ...command.edit,
+      change: `edit-${++made}`,
       ...(command.edit.schedule && current.enabled
         ? { nextRunAt: nextAt(command.edit.schedule, Date.now()) }
         : {}),
     };
-    return later({ status: "saved", routine }, () =>
-      put(get().routines.routines.map((each) => (each.id === command.id ? routine : each))),
-    );
+    return later(null).then(() => {
+      const all = get().routines.routines;
+      const latest = all.find((each) => each.id === command.id);
+      if (command.ifChange !== undefined && command.ifChange !== latest?.change)
+        return { status: "refused", error: "the routine has changed since." };
+      put(all.map((each) => (each.id === command.id ? routine : each)));
+      return { status: "saved", routine, change: routine.change };
+    });
   };
 }

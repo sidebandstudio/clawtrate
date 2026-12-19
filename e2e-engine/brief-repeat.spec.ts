@@ -5,10 +5,10 @@
 
 import { expect, test } from "@playwright/test";
 import { ASKED_BRIEF_TITLE } from "../apps/desktop/src/engine/scripted-agents.ts";
-import type { BotRoutines } from "../packages/core/src/index.ts";
+import type { BotRoutines, RoutineWrite } from "../packages/core/src/index.ts";
 import { openTask } from "./handed.ts";
 import { ownEngine } from "./own-engine.ts";
-import { seedBot, seedCommand, seedTask } from "./seed.ts";
+import { schedule, seedBot, seedCommand, seedTask } from "./seed.ts";
 
 const url = ownEngine();
 
@@ -46,4 +46,51 @@ test("a brief asked for in a chat is repeated there: one brief routine that name
   // Nothing more is offered under it: the chat has its brief routine.
   await expect(repeat.getByTestId("repeat-on").getByRole("button")).toHaveCount(0);
   await expect(repeat.getByRole("button", { name: "Repeat this brief" })).toHaveCount(0);
+});
+
+test("#3606: Undo of Turn on leaves a later edit in place on the engine", async () => {
+  const botId = await seedBot(url(), "Warbler");
+  const made = await seedCommand<RoutineWrite>(url(), (stamp) => ({
+    type: "createBriefRoutine",
+    stamp,
+    commandId: "repeat-warble",
+    input: {
+      botId,
+      name: "Morning",
+      text: "Write my brief.",
+      target: "other",
+      schedule: schedule({ kind: "cron", expr: "30 7 * * 1-5", tz: "America/New_York" }),
+      reads: [{ kind: "tasks" }],
+      deliver: { chat: true, phone: true },
+    },
+  }));
+  if (made.status !== "saved") throw new Error("Expected a saved routine");
+  const { id } = made.routine;
+  expect(made.change).toBe(id);
+  const edit = await seedCommand<RoutineWrite>(url(), (stamp) => ({
+    type: "updateBriefRoutine",
+    id,
+    stamp,
+    edit: { name: "Weekdays" },
+  }));
+  if (edit.status !== "saved") throw new Error("Expected the later edit to be saved");
+  expect(edit.change).toBeTruthy();
+  expect(edit.change).not.toBe(made.change);
+  expect(
+    await seedCommand(url(), (stamp) => ({
+      type: "readRoutineCreate",
+      stamp,
+      commandId: "repeat-warble",
+    })),
+  ).toBe(id);
+  const undo = await seedCommand(url(), (stamp, state) => ({
+    type: "removeRoutine",
+    stamp,
+    id,
+    listedOn: state.connection.hello,
+    ifChange: made.change,
+  }));
+  expect(undo).toEqual({ status: "refused", error: "the routine has changed since." });
+  const kept = await seedCommand<BotRoutines>(url(), () => ({ type: "readBotRoutines", botId }));
+  expect(kept.routines).toMatchObject([{ id, name: "Weekdays", change: edit.change }]);
 });

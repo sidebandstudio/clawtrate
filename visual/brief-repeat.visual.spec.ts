@@ -64,6 +64,12 @@ async function change(page: Page, kind: string, arg: unknown = null) {
         switch (kind) {
           case "no-routine":
             return put(routines.filter((each) => each.purpose !== "brief"));
+          case "edited":
+            return put(
+              routines.map((each) =>
+                each.purpose === "brief" ? { ...each, change: "later" } : each,
+              ),
+            );
           case "paused":
             // Paused on the Routines page, or on another device.
             return put(
@@ -425,7 +431,52 @@ test.describe("Repeat this brief", () => {
     expect(await writes(page)).toEqual(["createBriefRoutine"]);
   });
 
-  test("after Not confirmed, Turn on with the same choices writes nothing and shows the one that landed", async ({
+  for (const started of ["person", "bot"])
+    test(`#3606: a lost answer never claims a matching routine in a chat a ${started} started`, async ({
+      page,
+    }) => {
+      await open(page, "dark", SIZES[0], "&briefon=other");
+      await change(page, "no-routine");
+      if (started === "bot") await change(page, "own-bot-started");
+      await openCard(page);
+      await turnOn(page);
+      await expect(page.getByTestId("repeat-on")).toContainText(
+        "Marlow sends this brief weekdays at 1:40 PM New York.",
+      );
+      await expect(card(page)).toHaveCount(0);
+      await expect(notice(page)).toHaveCount(0);
+      await expect(repeat(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+      expect(await writes(page)).toEqual(["createBriefRoutine"]);
+    });
+
+  for (const edit of [false, true])
+    for (const race of [false, true])
+      test(`#3606: a change ${race ? "as Undo is pressed" : "before Undo"} protects the routine after ${edit ? "an edit" : "Turn on"}`, async ({
+        page,
+      }) => {
+        await open(page, "dark", SIZES[0], edit ? "&briefon=unlisted" : "");
+        await change(page, "no-routine");
+        await openCard(page);
+        await turnOn(page);
+        if (edit) {
+          await expect(card(page).getByTestId("repeat-first")).toContainText("Not confirmed.");
+          await run(page, 1_000);
+          await card(page).getByLabel("Time", { exact: true }).fill("07:30");
+          await turnOn(page);
+        }
+        const button = notice(page).getByRole("button", { name: "Undo" });
+        await expect(button).toBeVisible();
+        if (race) await button.click();
+        await change(page, "edited");
+        await run(page, 400);
+        await expect(button).toHaveCount(0);
+        if (race)
+          await expect(notice(page)).toHaveText("Couldn't undo: the routine has changed since.");
+        else await expect(notice(page)).toHaveCount(0);
+        await expect(page.getByTestId("repeat-on")).toContainText(edit ? "7:30 AM" : "1:40 PM");
+      });
+
+  test("#3606: after Not confirmed, Turn on with the same choices writes nothing and shows the one that landed", async ({
     page,
   }) => {
     await open(page, "dark", SIZES[0], "&briefon=unlisted");
@@ -441,9 +492,22 @@ test.describe("Repeat this brief", () => {
     await expect(card(page)).toHaveCount(0);
     await expect(page.getByTestId("repeat-on")).toContainText("weekdays at 1:40 PM New York.");
     await expect(notice(page)).toContainText("Repeats weekdays.");
+    const create = (await sentOf(page))[0]!;
+    expect(create).toHaveProperty("commandId", expect.any(String));
+    const reads = await page.evaluate(() =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+        (each) => each.type === "readRoutineCreate",
+      ),
+    );
+    expect(reads.at(-1)).toMatchObject({ commandId: (create as { commandId: string }).commandId });
+    await undo(page);
+    expect((await sentOf(page))[1]).toMatchObject({
+      type: "removeRoutine",
+      ifChange: "routine-brief-1",
+    });
   });
 
-  test("after Not confirmed, Turn on with other choices saves them onto the one that landed, with Undo", async ({
+  test("#3606: after Not confirmed, Turn on with other choices saves them onto the one that landed, with Undo", async ({
     page,
   }) => {
     await open(page, "dark", SIZES[0], "&briefon=unlisted");
@@ -455,6 +519,7 @@ test.describe("Repeat this brief", () => {
     await turnOn(page);
     const sent = await sentOf(page);
     expect(sent.map((each) => each.type)).toEqual(["createBriefRoutine", "updateBriefRoutine"]);
+    expect(sent[1]).toMatchObject({ ifChange: "routine-brief-1" });
     const edit = (sent[1] as { edit: Record<string, unknown> }).edit;
     expect(Object.keys(edit)).toEqual(["schedule"]);
     expect(edit.schedule).toMatchObject({ kind: "cron", expr: "30 7 * * 1-5" });
@@ -463,7 +528,7 @@ test.describe("Repeat this brief", () => {
     await notice(page).getByRole("button", { name: "Undo" }).click();
     await run(page, 400);
     const back = (await sentOf(page))[2] as { type: string; edit: Record<string, unknown> };
-    expect(back.type).toBe("updateBriefRoutine");
+    expect(back).toMatchObject({ type: "updateBriefRoutine", ifChange: "edit-2" });
     expect(Object.keys(back.edit)).toEqual(["schedule"]);
     expect(back.edit.schedule).toMatchObject({ kind: "cron", expr: "40 13 * * 1-5" });
   });
