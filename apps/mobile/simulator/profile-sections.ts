@@ -21,7 +21,9 @@ export const PROFILE_SECTIONS: readonly { name: string; mark: string; rows: read
     { name: MODEL, mark: header(MODEL), rows: ["profile-model-value", "profile-effort"] },
     { name: NOTIFICATIONS, mark: "bot-notifications", rows: [] },
     { name: ROUTINES, mark: "profile-routines", rows: [] },
-    { name: MORE_GROUP, mark: header(MORE_GROUP), rows: ["bot-messages", "profile-delete"] },
+    { name: MORE_GROUP, mark: header(MORE_GROUP), rows: ["bot-messages"] },
+    // Delete bot is a section of its own, after More.
+    { name: "Delete bot", mark: "profile-delete", rows: [] },
   ];
 
 export const PROFILE_SECTION_IDS = PROFILE_SECTIONS.flatMap(({ mark, rows }) => [mark, ...rows]);

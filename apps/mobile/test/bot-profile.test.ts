@@ -11,6 +11,7 @@ import {
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
+import { AccessibilityInfo } from "react-native";
 import { expect, it, vi } from "vitest";
 import { cutText } from "../../../packages/core/src/bounds.ts";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
@@ -834,11 +835,13 @@ async function checkProfileEffort(available: boolean) {
       const effortHeading = view!.root.find(
         (n) =>
           n.type === ("Text" as ReactTestInstance["type"]) &&
-          n.props.accessibilityRole === "header" &&
+          ((modifierOf(n.props, "accessibilityAddTraits") ?? []) as string[]).includes(
+            "isHeader",
+          ) &&
           n.children.join("") === "Effort",
       );
       for (let up = effortHeading.parent; up; up = up.parent)
-        expect(up.props.accessibilityRole === "button" || up.props.accessible === true).toBe(false);
+        expect(["Button", "Menu"]).not.toContain(up.type);
       // Its levels in the system's inline picker, which checks the one that is set.
       const picker = view!.root.findByType("Picker" as never);
       expect(modifierOf(picker.props, "pickerStyle")).toBe("inline");
@@ -857,12 +860,13 @@ async function checkProfileEffort(available: boolean) {
     await draw();
     // #2805: the phone has no picker for a bot's model, so its row reads as information: a muted
     // name, as read-only rows have, and nothing to press.
-    const modelRow = view!.root.find(
-      (n) => n.type === ("LabeledContent" as never) && n.props.label === "Model",
-    );
+    const modelRow = hosts("profile-model-value")[0]!;
     expect(modifierOf(modelRow.findByType("Text" as never).props, "foregroundStyle")).toBe(
       themeFor("light").c["text-muted"],
     );
+    expect(modifierOf(hosts("profile-model-label")[0]!.props, "accessibilityAddTraits")).toEqual([
+      "isHeader",
+    ]);
     for (let up = modelRow.parent; up; up = up.parent)
       expect(pressable(up) || !!up.props.onPress).toBe(false);
     expect(modelName()).toBe(available ? "Demo One" : "one");
@@ -886,6 +890,14 @@ async function checkProfileEffort(available: boolean) {
     client.readProfileSettings.mockRejectedValueOnce(new Error("Read timed out."));
     await pick(choices()[1]!);
     expect(hosts("profile-effort-value")).toHaveLength(0);
+    // #3599: the problem is read out, but not from behind a page over the profile.
+    const announce = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    expect(announce).toHaveBeenLastCalledWith("Couldn't load effort.", { queue: true });
+    announce.mockClear();
+    await draw({ visible: false });
+    expect(announce).not.toHaveBeenCalled();
+    await draw();
+    expect(announce).toHaveBeenCalledWith("Couldn't load effort.", { queue: true });
     await press(hosts("profile-effort-retry")[0]!);
     expect(shown(hosts("profile-effort-value")[0])).toBe("High");
     await act(async () => view!.unmount());
@@ -897,7 +909,7 @@ async function checkProfileEffort(available: boolean) {
     entry = { ...entry, model: "demo/two" };
     await pick(choices()[0]!);
     expect(sent()).toHaveLength(3);
-    expect(hosts("profile-effort-error")[0]!.props.children).toContain("model has changed");
+    expect(shown(hosts("profile-effort-error")[0])).toContain("model has changed");
 
     const reopen = async () => {
       await act(async () => view!.unmount());
@@ -1040,7 +1052,7 @@ it.each([true, false])(
         expect(held()).toBe(false);
       } else {
         expect(shown(hosts("profile-effort-value")[0])).toBe("Low");
-        expect(hosts("profile-effort-error")[0]!.props.children).toContain("Config refused.");
+        expect(shown(hosts("profile-effort-error")[0])).toContain("Config refused.");
         expect(saving()).toHaveLength(0);
         expect(held()).toBe(false);
 

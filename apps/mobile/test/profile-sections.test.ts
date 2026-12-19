@@ -46,6 +46,17 @@ describe("sectionOrderProblems", () => {
     ).toEqual(["bot-uses-profile is below profile-section-Permissions"]);
   });
 
+  it("names Delete bot above Messages from other bots", () => {
+    expect(
+      sectionOrderProblems(
+        screen([
+          ["profile-delete", 10],
+          ["bot-messages", 80],
+        ]),
+      ),
+    ).toEqual(["bot-messages is below profile-delete"]);
+  });
+
   it("names a row shown twice, and not one read twice at one height", () => {
     const at = new Map([
       ["profile-routines", [{ y1: 10 }, { y1: 400 }]],
