@@ -237,10 +237,10 @@ export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 export const closeMenu: Step = tap({ point: "5%,10%" });
 
 /** Open a secondary action from the chat's menu. */
-export const chatAction = (action: Selector | string): Step[] => [
-  tap({ id: "chat-more" }),
-  tap(action),
-];
+/** The chat's More: a system bar item on iPhone and the folded Duo, found by its words. */
+export const chatMore = { text: "More chat actions" };
+
+export const chatAction = (action: Selector | string): Step[] => [tap(chatMore), tap(action)];
 
 export const chatTasks = (): Step[] => chatAction("Other tasks \\(\\d+\\)");
 
@@ -263,13 +263,21 @@ export const homeBar = {
   search: { text: "Search" },
   newTask: { text: "New task" },
 } as const;
+/** The system search field's Cancel, which iOS draws as a cross and names Close. */
+export const searchCancel: Selector = { text: "Close" };
+/**
+ * Search's system search field in the navigation bar, found by its words beside its Cancel, which
+ * shows while the field is active: a system view carries no test id. With `text`, the words typed.
+ */
+export const searchField = (text = "Search"): Selector => ({ text, leftOf: searchCancel });
+/** One of Search's scopes, a segment of the system segmented control. */
+export const searchScope = (label: string): Selector => ({
+  text: label,
+  childOf: { id: "search-scopes" },
+});
 
 /** Back from the list, through the bot's conversation, to Home. */
-export const backToBots = (): Step[] => [
-  navBack(),
-  waitFor({ id: "chat-more" }),
-  tap({ id: "back", text: "Back to bots" }),
-];
+export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
 export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { visible: selector, timeout: ms },

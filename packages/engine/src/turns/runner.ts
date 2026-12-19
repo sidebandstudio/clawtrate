@@ -6,8 +6,11 @@ import { sep } from "node:path";
 import {
   cleanText,
   ProgramNotFoundError,
+  RULES_ENFORCED,
   SignInNeededError,
+  unenforced,
   type AgentAdapter,
+  type BotRules,
   type AgentEvent,
   type AgentSession,
   type MessageEvent,
@@ -37,8 +40,9 @@ import type {
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
-import { missingFolderLine } from "../bots/record.ts";
+import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
+import { learnedSkills, type SeenSkill } from "../bots/learned.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
@@ -50,6 +54,8 @@ import {
   signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
+  type BotAgent,
+  type ContextPart,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
 import { withQuotes } from "./quotes.ts";
@@ -110,6 +116,11 @@ export const MODEL_REFUSED_LINE =
 /** How many times a turn resolves its bot while the record keeps changing under it. */
 export const RESOLVE_TRIES = 3;
 
+/** Why a turn did not start: the program of `agent` can't hold the rules `cannot` names. */
+export const rulesNotHeldLine = (agent: string, cannot: readonly string[]): string =>
+  `This bot's rules are not enforced on ${AGENT_NAMES[agent as BotAgent] ?? agent}: ` +
+  `${cannot.join(", ")}. Change its rules or what it runs on.`;
+
 /** Why a turn did not start: its bot's settings kept changing as it was about to. */
 export const SETTINGS_CHANGED_LINE =
   "This bot's settings changed before it could start. Try again.";
@@ -126,7 +137,7 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
   if (row === undefined || task === undefined) return "";
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
-  const { agent, model, effort, fast, permissions, modelSubscription } = row;
+  const { agent, model, effort, fast, permissions, modelSubscription, rules } = row;
   return JSON.stringify([
     agent,
     subscription,
@@ -136,13 +147,14 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
     permissions,
     modelSubscription,
     task.model,
+    rules,
   ]);
 }
 
 /** The settings of a bot as the record has them now, as the engine's resolver answers them. */
 export type BotSettingsNow = Pick<
   BotSetup,
-  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions"
+  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions" | "botRules"
 >;
 
 /** Whether a resolved setup runs on exactly the settings the record has now. */
@@ -155,7 +167,8 @@ function sameSettings(resolved: BotSetup, now: BotSettingsNow | undefined): bool
     resolved.model === now.model &&
     resolved.effort === now.effort &&
     (resolved.fast ?? false) === (now.fast ?? false) &&
-    resolved.permissions === now.permissions
+    resolved.permissions === now.permissions &&
+    JSON.stringify(resolved.botRules) === JSON.stringify(now.botRules)
   );
 }
 
@@ -173,8 +186,12 @@ export interface BotSetup {
   /** Its turns run in the agent's faster mode only when true. */
   readonly fast?: boolean;
   readonly permissions?: PermissionMode;
+  /** What the engine stops it from doing: its rules, held by its agent's adapter or not run. */
+  readonly botRules?: BotRules;
   /** The bot's own text. */
   readonly instructions: string;
+  /** That text in its labelled parts, when the resolver gives them. */
+  readonly parts?: readonly ContextPart[];
   /** The engine's rules, which follow it. */
   readonly rules?: string;
   /** Values no event may show. */
@@ -194,12 +211,15 @@ export interface TurnRunnerOptions {
   record: EngineRecord;
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
-   * Undefined when the bot is gone. With `current`, the engine's own (`createBotResolver`): a
-   * setup it resolved is held to the record's settings for the bot now before a turn begins.
+   * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
+   * (`createBotResolver`): a setup it resolved is held to the record's settings for the bot now
+   * before a turn begins.
    */
-  resolveBot: ((botId: string) => Promise<BotSetup | undefined>) & {
+  resolveBot: ((botId: string, taskId?: string) => Promise<BotSetup | undefined>) & {
     current?(botId: string): BotSettingsNow | undefined;
     missing?(botId: string): string | undefined;
+    /** As a turn resolves it, with nothing recorded; without it the resolver itself. */
+    preview?(botId: string, taskId: string): Promise<BotSetup | undefined>;
   };
   live: Live;
   clock: TurnClock;
@@ -227,6 +247,8 @@ export interface TurnRunnerOptions {
 /** What the runner asks of the bots' folders about their skills. */
 export interface BotSkills {
   link(botId: string): readonly LeftSkill[];
+  /** The bot's own skills now, as a turn begins and ends: one made or changed between is its. */
+  read?(botId: string): ReadonlyMap<string, SeenSkill>;
 }
 
 /**
@@ -238,6 +260,8 @@ export interface EngineCall {
   readonly itemId: string;
   readonly tool: string;
   readonly title?: string;
+  /** The call found what it was to make already there, and made nothing (`remember`). */
+  readonly existed?: true;
 }
 
 /** What the session's grant is told and keeps of its calls of the engine's tools. */
@@ -286,6 +310,14 @@ export interface TurnRunner {
    * closed. Windows refuses to move a folder a program is running in.
    */
   closeBot(botId: string): Promise<void>;
+  /**
+   * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
+   * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
+   * message. Starts nothing and records nothing. Undefined when the task or its bot is gone.
+   */
+  preview(
+    taskId: string,
+  ): Promise<{ bot: BotSetup; parts: readonly ContextPart[]; note: string } | undefined>;
 }
 
 /**
@@ -550,6 +582,8 @@ interface Running {
   readonly asking: Set<string>;
   /** The lines about the bot's skills said so far this turn. */
   skillLines: number;
+  /** Its bot's own skills as it began, when they could be read. */
+  skillsBefore?: { botId: string; skills: ReadonlyMap<string, SeenSkill> };
   /** The program's warnings this turn: those said in a line, those only counted, and its agent. */
   warnings: { said: number; more: number; agent?: string };
   /** When each streaming message was last written to the record. */
@@ -560,7 +594,7 @@ interface Running {
    * The calls of the engine's own tools its handler took this turn, by item: the tool, and the
    * record's title once known. The first proof for an item holds; another tool's is not taken.
    */
-  readonly engine: Map<string, { tool: string; title?: string }>;
+  readonly engine: Map<string, { tool: string; title?: string; existed?: true }>;
   /** Each tool call's last report this turn, without its input: a proof that comes after it adds to it. */
   readonly reported: Map<string, Payload>;
   /** Set by the record, never by the program's account of a call. No more work on this turn. */
@@ -620,10 +654,16 @@ function newRunning(id: string, taskId: string): Running {
 export const MAX_ENGINE_CALLS_A_TURN = 256;
 
 /** An item's report's fields that say it is a call of the engine's own tool, and its title. */
-const engineFields = (call: { tool: string; title?: string } | undefined): Payload =>
+const engineFields = (
+  call: { tool: string; title?: string; existed?: true } | undefined,
+): Payload =>
   call === undefined
     ? {}
-    : { engineTool: call.tool, ...(call.title === undefined ? {} : { engineTitle: call.title }) };
+    : {
+        engineTool: call.tool,
+        ...(call.title === undefined ? {} : { engineTitle: call.title }),
+        ...(call.existed === true ? { engineExisted: true } : {}),
+      };
 
 /**
  * Runs each turn with the bot's agent, one open session a task, and commits what the agent reports
@@ -714,8 +754,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (known !== undefined && known.tool !== call.tool) return;
     if (known === undefined && turn.engine.size >= MAX_ENGINE_CALLS_A_TURN) return;
     const title = known?.title ?? call.title;
-    if (known !== undefined && known.title === title) return;
-    const kept = { tool: call.tool, ...(title === undefined ? {} : { title }) };
+    const existed = known?.existed ?? call.existed;
+    if (known !== undefined && known.title === title && known.existed === existed) return;
+    const kept = {
+      tool: call.tool,
+      ...(title === undefined ? {} : { title }),
+      ...(existed === true ? { existed } : {}),
+    };
     turn.engine.set(call.itemId, kept);
     const last = turn.reported.get(call.itemId);
     if (!again || last === undefined) return;
@@ -757,6 +802,34 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       taskId,
       more: rest.length,
     });
+  };
+
+  const readSkills = (botId: string): ReadonlyMap<string, SeenSkill> | undefined => {
+    try {
+      return skills?.read?.(botId);
+    } catch {
+      return undefined; // The bot's folder could not be read now: this turn learns nothing.
+    }
+  };
+
+  /**
+   * Tells the turn's task of each skill of its bot's own the turn made or changed, by any tool.
+   * shortcut: a person's edit of a skill while the turn runs, or another task's of the same bot, is
+   * taken as this turn's; upgrade to a look before each write the app makes if that shows up.
+   */
+  const sayLearned = (turn: Running): void => {
+    const before = turn.skillsBefore;
+    if (before === undefined) return;
+    const after = readSkills(before.botId);
+    if (after === undefined) return;
+    for (const each of learnedSkills(before.skills, after)) {
+      commitAs(turn.taskId, `${turn.prefix}:learned:${each.name}`, "turn.skill.learned", {
+        taskId: turn.taskId,
+        turnId: turn.id,
+        botId: before.botId,
+        ...each,
+      });
+    }
   };
 
   /** Makes the links the bot's skills need; the turn's task is told what was left as it was. */
@@ -831,6 +904,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
     // A skill the agent wrote in one program's place gets its link in the other's.
     if (turn.session !== undefined) linkFor(turn, turn.session.botId);
+    sayLearned(turn);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on.
     if (failure?.kind === "usage_limit" && turn.session !== undefined) {
@@ -1139,6 +1213,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       commitAs(taskId, `commands:${randomUUID()}`, "bot.commands.report", report);
       return;
     }
+    if (event.type === "tools") {
+      // The bot's last list under its agent: what its settings offer to deny.
+      const report = { botId: held.botId, agent: held.agent, tools: [...event.tools] };
+      if (record.view((state) => toolsReported(state, report)) === undefined) return;
+      commitAs(taskId, `tools:${randomUUID()}`, "bot.tools.report", report);
+      return;
+    }
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
@@ -1200,6 +1281,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...shown,
           ...inputOf(turn, itemId, files ? undefined : event.input),
         });
+        // A call the bot's rules refused is a row in the chat: what, and the rule. Once an item.
+        if (event.blocked !== undefined && status === "failed") {
+          commitAs(turn.taskId, `${turn.prefix}:blocked:${itemId}`, "turn.notice", {
+            taskId: turn.taskId,
+            blocked: event.blocked.what,
+            rule: event.blocked.rule,
+          });
+        }
         if (turn.delegated) handedOff(turn);
         return;
       }
@@ -1227,37 +1316,41 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
-  const sessionFor = async (
+  /** The start text of a session of `task`, a turn's and a preview's alike. */
+  const startOf = (
     task: Task,
     messages: readonly Message[],
-    messageId: string,
     bot: BotSetup,
-    adapter: AgentAdapter,
-    choice: TurnChoice,
-    turn: Running,
-    reopened = false,
-  ): Promise<Held> => {
-    // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
-    const { model: _model, effort: _effort, fast: _fast, ...setup } = bot;
-    const key = JSON.stringify(setup);
-    // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
-    const home = confirmedHome(bot);
-    const kept = sessions.get(task.id);
+    adapter: AgentAdapter | undefined,
+  ) => {
+    // An agent that asks as its own settings say is given no mode, and its start text names none.
+    const ownPermissions = adapter?.capabilities().ownPermissions === true;
+    const { permissions: _permissions, ...unmoded } = bot;
+    return situation?.start(task, messages, ownPermissions ? unmoded : bot);
+  };
+
+  // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
+  const keyOf = (bot: BotSetup): string => {
+    const { model: _model, effort: _effort, fast: _fast, parts: _parts, ...setup } = bot;
+    return JSON.stringify(setup);
+  };
+
+  /** Whether a turn on `choice` goes on in the session `kept`, or opens one anew. */
+  const keeps = (kept: Held, bot: BotSetup, adapter: AgentAdapter, choice: TurnChoice) => {
     // An agent held to one model a session opens anew for another, carrying on the conversation.
     const remodel =
-      adapter.capabilities().modelPerSession === true && kept?.choice.model !== choice.model;
-    if (kept?.key === key && kept.home === home && !drops(kept.choice, choice) && !remodel) {
-      kept.closeIdle?.();
-      kept.closeIdle = undefined;
-      return kept;
-    }
-    if (kept !== undefined) await closeSession(task.id, kept);
-    if (closing) throw new EngineClosingError();
-    // Read again after that wait, together and with nothing between them and the open: the folder
-    // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
-    // What was read before the wait may be of a folder replaced and confirmed meanwhile.
-    checkHome(turn, bot);
-    const openedIn = confirmedHome(bot);
+      adapter.capabilities().modelPerSession === true && kept.choice.model !== choice.model;
+    // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
+    return (
+      kept.key === keyOf(bot) &&
+      kept.home === confirmedHome(bot) &&
+      !drops(kept.choice, choice) &&
+      !remodel
+    );
+  };
+
+  /** The conversation a new session of `task` opened in `openedIn` carries on, if any. */
+  const carriedOn = (task: Task, bot: BotSetup, adapter: AgentAdapter, openedIn: string | null) => {
     const saved = record.view((state) => ({
       id: state.task(task.id)?.agentSessionId ?? null,
       subscription: state.task(task.id)?.agentSubscription ?? null,
@@ -1270,12 +1363,48 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       earlier !== null &&
       (saved.subscription !== subscription ||
         !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
-    const resume = moved ? null : earlier;
+    return { saved, subscription, moved, resume: moved ? null : earlier };
+  };
+
+  /** The models the bot's subscription's program last listed, or null. */
+  const modelsOf = (bot: BotSetup): KeptModel[] | null =>
+    record.view((state) => {
+      const subscription = bot.subscription ?? bot.agent;
+      const stored =
+        state.subscriptionState(subscription)?.models ??
+        state.subscriptionState(bot.agent)?.models ??
+        null;
+      return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
+    });
+
+  const sessionFor = async (
+    task: Task,
+    messages: readonly Message[],
+    messageId: string,
+    bot: BotSetup,
+    adapter: AgentAdapter,
+    choice: TurnChoice,
+    turn: Running,
+    reopened = false,
+  ): Promise<Held> => {
+    const key = keyOf(bot);
+    const kept = sessions.get(task.id);
+    if (kept !== undefined && keeps(kept, bot, adapter, choice)) {
+      kept.closeIdle?.();
+      kept.closeIdle = undefined;
+      return kept;
+    }
+    if (kept !== undefined) await closeSession(task.id, kept);
+    if (closing) throw new EngineClosingError();
+    // Read again after that wait, together and with nothing between them and the open: the folder
+    // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
+    // What was read before the wait may be of a folder replaced and confirmed meanwhile.
+    checkHome(turn, bot);
+    const openedIn = confirmedHome(bot);
+    const { saved, subscription, moved, resume } = carriedOn(task, bot, adapter, openedIn);
     linkFor(turn, task.botId);
-    // An agent that asks as its own settings say is given no mode, and its start text names none.
     const ownPermissions = adapter.capabilities().ownPermissions === true;
-    const { permissions: _permissions, ...unmoded } = bot;
-    const start = situation?.start(task, messages, ownPermissions ? unmoded : bot);
+    const start = startOf(task, messages, bot, adapter);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
@@ -1303,6 +1432,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.permissions === undefined || ownPermissions
         ? {}
         : { permissionMode: bot.permissions }),
+      ...(bot.botRules === undefined ? {} : { rules: bot.botRules }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
       ...(granted?.card === undefined ? {} : { engineToolCard: granted.card }),
@@ -1413,7 +1543,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     for (let tries = 1; ; tries++) {
       const botId = task.botId;
       const before = record.view((state) => settingsOf(state, task.id, botId));
-      bot = await resolveBot(botId);
+      bot = await resolveBot(botId, task.id);
       if (bot === undefined) {
         const missing = record.view((state) => missingFolderLine(state.bot(botId)));
         const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
@@ -1449,16 +1579,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         message: `No agent "${bot.agent}" is set up.`,
       });
     }
+    // A bot never runs without its rules: one its agent's program can't hold stops the turn.
+    const cannot = bot.botRules ? unenforced(bot.botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
+    if (cannot.length > 0) {
+      return finish(turn, "failed", { kind: "other" }, rulesNotHeldLine(bot.agent, cannot));
+    }
     const { canSteer } = adapter.capabilities();
     const subscription = bot.subscription ?? bot.agent;
-    const models = record.view((state) => {
-      const stored =
-        state.subscriptionState(subscription)?.models ??
-        state.subscriptionState(bot.agent)?.models ??
-        null;
-      return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
-    });
-    const { choice, fastUnavailable } = choiceFor(task, bot, models);
+    const { choice, fastUnavailable } = choiceFor(task, bot, modelsOf(bot));
     turn.model = choice.model;
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a
@@ -1489,6 +1617,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     if (began !== true) return;
     active.set(turn.taskId, turn);
+    const seen = readSkills(task.botId);
+    if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     watchLimits();
@@ -1801,6 +1931,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   return {
     handlers,
     closeBot,
+    async preview(taskId) {
+      const { task, messages } = record.snapshot(taskId);
+      if (task === undefined) return undefined;
+      const bot = await (resolveBot.preview ?? resolveBot)(task.botId, task.id);
+      const adapter = bot && agents.get(bot.agent);
+      const start = bot && startOf(task, messages, bot, adapter);
+      if (bot === undefined || adapter === undefined || start === undefined) return undefined;
+      // As `sessionFor` decides, opening nothing: a session kept goes on from what it was told; a
+      // resumed one was told nothing, so its note tells everything; a new one, since its start.
+      const kept = sessions.get(task.id);
+      const { choice } = choiceFor(task, bot, modelsOf(bot));
+      const told =
+        kept !== undefined && keeps(kept, bot, adapter, choice)
+          ? kept.told
+          : carriedOn(task, bot, adapter, confirmedHome(bot)).resume === null
+            ? start.told
+            : undefined;
+      const note = situation!.note(task, told);
+      return { bot, parts: start.parts, note: note.context };
+    },
     async close() {
       closing = true;
       unsubscribe();

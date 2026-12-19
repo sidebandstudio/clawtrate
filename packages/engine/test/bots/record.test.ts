@@ -421,6 +421,7 @@ describe("bots in the record", () => {
       "renameId",
       "status",
       "subscription",
+      "usesProfile",
     ]);
     expect(JSON.stringify(e.shells)).not.toContain(".removed");
   });
@@ -1255,6 +1256,7 @@ describe("bots in the record", () => {
       fast: false,
       permissions: "full-access",
       instructions: "Keeps notes.\n",
+      parts: [{ kind: "job", text: "Keeps notes.\n" }],
       rules: "The engine's rules.",
     });
     expect(await resolve("nobody")).toBeUndefined();

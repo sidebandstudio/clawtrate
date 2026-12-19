@@ -3,12 +3,16 @@
  * hold-place.ts): the first one drawn at or below the reading line, just
  * under the transcript column's top padding, holds the place. Shared with the
  * checks that measure the reading line, so they measure what the
- * conversation holds.
+ * conversation holds. A drawn brief is not a bubble: its own lines hold the place, so what opens
+ * in it grows below the line it is read at instead of pushing it up.
  */
 export const TEXT_BLOCKS =
   ".task-line, .stamp, .event-line, .action > summary, .step > summary, .status-phrase, " +
   ".request-title, .card > summary, " +
-  ".bubble :is(p, li, h1, h2, h3, h4, h5, h6, pre, td, th, blockquote)";
+  ".bubble :is(p, li, h1, h2, h3, h4, h5, h6, pre, td, th, blockquote), " +
+  ".rbrief :is(.rbrief-from, .rbrief-title, .rbrief-read, .rbrief-section-name, .rbrief-empty, " +
+  ".rbrief-card-text, .rbrief-acts, .rbrief-row-text, .rbrief-quote-words, .rbrief-quote-note, " +
+  ".rrepeat-offer, .rrepeat-on, .rrepeat-card-head, .rrepeat-field, .rrepeat-foot)";
 
 /**
  * A jump can cross hundreds of turns after a change of width. Lay out the

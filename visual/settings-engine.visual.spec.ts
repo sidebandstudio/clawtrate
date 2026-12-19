@@ -6,6 +6,7 @@ import { pairedMac } from "./paired-mac.ts";
 import { test, type Page } from "@playwright/test";
 import {
   NO_FAST_MODE,
+  type Bot,
   type ClawtrateState,
   type GatewayAccount,
 } from "../packages/core/src/index.ts";
@@ -148,6 +149,50 @@ async function asksFirst(page: Page, permissions: "full" | "ask") {
       record(command.permissions!);
     };
   }, permissions);
+}
+
+/**
+ * Otto's record says which bots may not message it; a `setBotClosedTo` the fixture takes is the
+ * record's from then on. The ids of the other bots the sidebar lists, in its order.
+ */
+async function botMessagesOtto(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    type Command = { type: string; closedTo?: unknown };
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: {
+          invoke(command: Command): Promise<unknown>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      }
+    ).clawtrateFixture;
+    const shown = window as unknown as { asked: Command[] };
+    shown.asked = [];
+    let others: string[] = [];
+    fixture.setState((state) => {
+      // The gateway's own bot stays out of view while others exist (F-562), as in the sidebar.
+      others = state.bots
+        .filter((each) => each.id !== "otto" && !each.isDefault)
+        .map((each) => each.id);
+      return state;
+    });
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      if (command.type !== "setBotClosedTo") return invoke(command);
+      shown.asked.push(command);
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((each) => {
+          if (each.id !== "otto") return each;
+          const { closedTo: _was, ...open } = each;
+          return command.closedTo === null
+            ? open
+            : { ...open, closedTo: command.closedTo as NonNullable<Bot["closedTo"]> };
+        }),
+      }));
+    };
+    return others;
+  });
 }
 
 const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", ...path);
@@ -664,6 +709,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect.poll(() => changes(page)).toEqual([off]);
         });
       });
+
+    test.describe(`Messages from other bots on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#3550: every bot, every bot except those switched off, or no bot, each written to the bot's record", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        const others = await botMessagesOtto(page);
+        const tab = page.getByTestId("bot-settings");
+        const choice = tab.getByRole("combobox", { name: "Messages from other bots" });
+        const line = tab.getByTestId("bot-messages-line");
+        const switches = tab.getByTestId("bot-messages-bot").getByRole("switch");
+        const asked = () =>
+          page.evaluate(() =>
+            (window as unknown as { asked: { closedTo: unknown }[] }).asked.map(
+              (command) => command.closedTo,
+            ),
+          );
+        await expect(choice).toHaveValue("every");
+        await expect(line).toHaveText("Any of your other bots can message Otto.");
+        await expect(switches).toHaveCount(0);
+        await tab.getByTestId("bot-messages").scrollIntoViewIfNeeded();
+        await picture(page, `bot-messages-every-engine-${theme}-${size.name}.png`);
+
+        // Every bot except…: each bot on; switching one off leaves it out.
+        await choice.selectOption("except");
+        await expect(choice).toHaveValue("except");
+        await expect(line).toHaveText("Bots switched off can't message Otto.");
+        await expect(switches).toHaveCount(others.length);
+        await expect(tab.getByRole("switch", { name: "main", exact: true })).toHaveCount(0);
+        await expect(switches.first()).toBeChecked();
+        await switches.first().click();
+        await expect(switches.first()).not.toBeChecked();
+        await expect(switches.nth(1)).toBeChecked();
+        await tab.getByTestId("bot-messages").scrollIntoViewIfNeeded();
+        await picture(page, `bot-messages-except-engine-${theme}-${size.name}.png`);
+
+        await choice.selectOption("none");
+        await expect(line).toHaveText("No other bot can message Otto.");
+        await expect(switches).toHaveCount(0);
+        await choice.selectOption("every");
+        await expect(choice).toHaveValue("every");
+        expect(await asked()).toEqual([[others[0]], "all", null]);
+      });
+    });
 
     test.describe(`Ask before changes on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));

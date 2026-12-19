@@ -149,20 +149,21 @@ export type * from "./desktop-updates.ts";
 export { noDesktopUpdates } from "./no-desktop-updates.ts";
 
 export {
+  FORGOTTEN_PUT_BACK,
+  forgottenItem,
   MEMORY_NOTES_WRITABLE,
   ROOT_MEMORY,
   type MemoryDocument,
+  type MemoryEntry,
   type MemoryFile,
   type MemoryList,
+  type MemoryScope,
+  type MemorySource,
+  type ContextPart,
+  type TurnContext,
+  type MemoryItems,
+  type MemoryUnread,
 } from "./memory.ts";
-export {
-  addMemoryItem,
-  changeMemoryItem,
-  memoryItems,
-  memoryItemSource,
-  USER_TEMPLATES,
-  type MemoryItem,
-} from "./memory-items.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
@@ -173,3 +174,4 @@ export * from "./claude-code.ts";
 export * from "./drafts.ts";
 export * from "./state-patch.ts";
 export * from "./speech.ts";
+export * from "./call-speech.ts";

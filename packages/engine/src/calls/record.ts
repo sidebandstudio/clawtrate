@@ -8,6 +8,8 @@ import { missingFolderLine } from "../bots/record.ts";
 import { ARCHIVED } from "../turns/commands.ts";
 import type { Decider, Message, Projector, StateView, StoredEvent } from "../types.ts";
 import {
+  callSettleIdOf,
+  isCallStartId,
   CALL_PACE_MAX,
   CALL_PACE_MIN,
   MAX_CALL_SUBJECT_CHARS,
@@ -20,6 +22,8 @@ import {
   type CallSpeech,
 } from "../wire/frames.ts";
 
+export const CALL_SETTLED = "That call was cancelled before it started.";
+export const CALL_NOT_SETTLEABLE = "That isn't a call start that can be settled.";
 export const NO_CALL = "That call does not exist.";
 export const CALL_OVER = "That call has ended.";
 export const CALL_ON_IN_TASK = "This chat already has a call on.";
@@ -241,6 +245,18 @@ function ending(state: StateView, call: Call, ended: CallEnd, incomplete: boolea
 const NOTHING = { events: [], effects: [] };
 
 export const CALL_DECIDERS: Record<string, Decider> = {
+  // A start can still be in flight on the old connection. Either report its outcome
+  // or close its id in this same commit, without starting or ending a call here.
+  "call.settle"(state, command) {
+    const { commandId } = command.payload;
+    if (!isCallStartId(commandId) || command.id !== callSettleIdOf(commandId))
+      return { refused: CALL_NOT_SETTLEABLE };
+    const receipt = state.receipt(commandId);
+    if (!receipt) return { ...NOTHING, seal: commandId };
+    if (receipt.kind === "call.settled") return NOTHING;
+    if (receipt.kind !== "call.start") return { refused: CALL_NOT_SETTLEABLE };
+    return receipt.status === "accepted" ? { ...NOTHING, made: receipt.made.slice(0, 1) } : NOTHING;
+  },
   /**
    * A call with the task's bot, from the device the server names (`startedBy`; none is the
    * owner's own app). One call on a task at a time, and one a device.

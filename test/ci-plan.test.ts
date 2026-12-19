@@ -232,8 +232,13 @@ describe("the plan", () => {
     expect(plan({ event: "merge_group", files: null }).plan).toEqual(ALL);
   });
 
-  it("runs everything on a push to main", () => {
+  it("uses the pushed files on main and runs everything daily or without a known diff", () => {
+    const files = ["apps/mobile/src/a.ts"];
+    expect(plan({ event: "push", files }).plan).toEqual(pr(files));
+    expect(plan({ event: "push", files: ["docs/README.md"] }).plan).toEqual(DOCS_ONLY);
+    expect(plan({ event: "push", files: null }).plan).toEqual(ALL);
     expect(plan({ event: "push" }).plan).toEqual(ALL);
+    expect(plan({ event: "schedule" }).plan).toEqual(ALL);
   });
 
   it("runs what a run by hand's inputs choose", () => {
@@ -377,9 +382,11 @@ describe("ci.yml", () => {
       "merge_group",
       "pull_request",
       "push",
+      "schedule",
       "workflow_dispatch",
     ]);
     expect(workflow.on.push).toEqual({ branches: ["main"] });
+    expect(workflow.on.schedule).toEqual([{ cron: "17 6 * * *" }]);
   });
 
   it("no unit test needs OpenClaw or launches Playwright Chromium", () => {

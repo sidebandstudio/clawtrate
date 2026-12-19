@@ -136,6 +136,8 @@ export type ConnectionState = {
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
    */
   routineRestore?: boolean;
+  /** The engine proves creates by receipt and guards edits and removals against later changes. */
+  routineGuards?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
   /**
@@ -149,6 +151,13 @@ export type ConnectionState = {
    * is sent nothing of one.
    */
   briefs?: boolean;
+  /**
+   * The engine's brief routines can name the chat their runs go to and honour `deliver.phone`, and
+   * a brief can be written with no routine behind it (its welcome's `briefRoutines`). False on a
+   * gateway and on an engine from before, which is sent no chat for a brief routine and ignores a
+   * brief's phone setting: nothing may rely on turning the phone off there.
+   */
+  briefRoutines?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -334,6 +343,9 @@ export type SendLimits = {
   files: number;
 };
 
+/** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
+export type BotClosedTo = "all" | readonly string[];
+
 export type Bot = {
   /** Where its folder should be on the engine's machine, only while the folder is missing. */
   missingFolder?: string;
@@ -359,7 +371,26 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  /** On the engine, the other bots that may not message it; absent when every bot may. */
+  closedTo?: BotClosedTo;
   canUseMac?: boolean;
+  /** On the engine, whether the person's profile goes into the bot's turns. */
+  usesProfile?: boolean;
+  /**
+   * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
+   * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while
+   * the shell is allowed, or "not-enforced", when its turns don't run).
+   */
+  rules?: {
+    deny: string[];
+    writeOnly?: string[];
+    status: { deny: Record<string, string>; writeOnly?: string };
+  };
+  /**
+   * On the engine, the tools its agent's program last said a session has, by the program's names
+   * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.
+   */
+  tools?: string[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
@@ -444,6 +475,11 @@ export type Task = {
    * it was started from (`spawnedBy`) and that task's bot. Absent for every other task.
    */
   startedBy?: TaskStarter;
+  /**
+   * The id of the bot the engine says started this task, even if it belongs to another bot
+   * or the starter has since been deleted. Absent on a gateway or when the row names no bot.
+   */
+  startedByBot?: string;
   /**
    * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
    * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
@@ -853,8 +889,11 @@ export type BriefSummary = {
 
 /** A published brief: its routine, title, three sections in the order they are read, and summary. */
 export type RoutineBrief = {
-  /** The brief routine whose run published it (`Routine.id`). */
-  routineId: string;
+  /**
+   * The brief routine whose run published it (`Routine.id`); null for a brief its bot was asked for
+   * in an ordinary turn, which no routine is behind.
+   */
+  routineId: string | null;
   title: string;
   needsYou: BriefRow[];
   today: BriefRow[];
@@ -1182,6 +1221,11 @@ export type EngineLine =
    * tool server's name, so the bot can't use the engine's tools. Once an agent session.
    */
   | { kind: "tools-shadowed"; agent: "claude" | "codex" }
+  /**
+   * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
+   * and the `rule` that refused it as the engine names it (`no mcp__mail__send`, `only habits.md`).
+   */
+  | { kind: "blocked"; what: string; rule: string }
   | {
       kind: "bot-made";
       botId: string;
@@ -1197,6 +1241,18 @@ export type EngineLine =
       renameId: string;
       from: string;
       to: string;
+      undone: boolean;
+    }
+  /**
+   * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
+   * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
+   */
+  | {
+      kind: "skill-learned";
+      botId: string;
+      changeId: string;
+      name: string;
+      change: "made" | "changed";
       undone: boolean;
     };
 

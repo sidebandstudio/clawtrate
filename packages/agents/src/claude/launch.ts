@@ -19,9 +19,11 @@
 // - permissionMode: the bot never asks (bypassPermissions) unless asking is turned on, which is
 //   Claude Code's own asking mode (default). Only modes Claude Code enforces itself are offered.
 // - canUseTool: installed in every mode, for questions to the person and, when asking, approvals.
-// - hooks: when asking, one in-process hook before each tool is used and before a skill's shell
-//   command runs (`PreToolUse`, `PreSkillShellCommand`), which refuses a change to the bot's own
-//   settings files before any permission rule or mode decides (`Asks.beforeTool`).
+// - hooks: when asking or for a bot with rules, one in-process hook before each tool is used and
+//   before a skill's shell command runs (`PreToolUse`, `PreSkillShellCommand`), which refuses what
+//   the bot's rules deny and a change to the bot's own settings files before any permission rule
+//   or mode decides (`Asks.beforeTool`). Claude Code calls it in every mode, bypassing included,
+//   and for a sub-agent's tools too.
 // - stderr: read only to recognise known failures; never passed on.
 // - includePartialMessages: the reply's text arrives as it is written.
 // - resume: the conversation to carry on, when there is one; otherwise Claude Code starts one.
@@ -259,7 +261,7 @@ export { TOOL_SERVER_NAME };
 
 export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
-  /** The hook before each tool is used; given only when asking. */
+  /** The hook before each tool is used; installed only when asking or for a bot with rules. */
   readonly beforeTool?: HookCallback;
   /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
   readonly ticketTool?: HookCallback;
@@ -306,7 +308,7 @@ export function queryOptions(
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
     ...hooksOf(
-      permissionMode === "default" ? callbacks.beforeTool : undefined,
+      permissionMode === "default" || input.rules !== undefined ? callbacks.beforeTool : undefined,
       callbacks.ticketTool,
     ),
     stderr: callbacks.stderr,

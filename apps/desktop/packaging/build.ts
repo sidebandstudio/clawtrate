@@ -29,8 +29,10 @@ import {
 } from "./config.ts";
 import { checkLinkModule, LINK_MODULE } from "./computer-link.ts";
 import { checkHaptics } from "./haptics.ts";
+import { checkMicrophone } from "./mac-sign.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
+import { checkSpeech } from "./speech.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
 
 const APP_DIR = join(import.meta.dirname, "..");
@@ -128,5 +130,9 @@ if (target === "mac") {
     execFileSync("codesign", ["--verify", "--strict", "--all-architectures", module]);
     checkLinkModule(app);
     console.log(`The computer connection module of ${output.label}/${folder} loads.`);
+    // The microphone, on the app and its speech helper alone; the helper and the usage strings.
+    checkMicrophone(app, plan.mac);
+    checkSpeech(app);
+    console.log(`The speech helper of ${output.label}/${folder} is signed and answers its probe.`);
   }
 }

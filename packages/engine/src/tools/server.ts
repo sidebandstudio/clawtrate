@@ -4,6 +4,7 @@
 // task. The engine server checks `Host` and refuses an `Origin` before a request reaches here.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
@@ -30,6 +31,8 @@ import { computerTool } from "./computer.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
+import { forgetTool, rememberTool } from "./memory.ts";
+import { PROFILE_FOLDER } from "../memory/index.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { botNamed, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
@@ -40,6 +43,7 @@ import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
+import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { ToolRefusal, type Tool, type ToolContext, type ToolResult } from "./tool.ts";
 
@@ -65,7 +69,10 @@ export const TOOLS: readonly Tool[] = [
   readTask,
   scheduleCheckIn,
   makeBot,
+  startBrief,
   publishBrief,
+  rememberTool,
+  forgetTool,
 ];
 
 export interface ToolEndpointOptions {
@@ -105,7 +112,9 @@ interface Grant {
   /** The tickets made for this session's calls and not yet taken, each with its work item. */
   readonly tickets: Map<string, { turnId: string; itemId: string }>;
   /** With receipts on: each answered call's receipt not yet taken, with what the call was. */
-  readonly receipts: Map<string, { turnId: string; tool: string; title?: string }> | undefined;
+  readonly receipts:
+    | Map<string, { turnId: string; tool: string; title?: string; existed?: true }>
+    | undefined;
   /** Told of each call of the engine's tool its handler took with its ticket. */
   readonly onCall: ((call: EngineCall) => void) | undefined;
   /** A request has come with this session's token: its program reached the engine's tools. */
@@ -223,6 +232,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     taskId: grant.taskId,
     record,
     botsRoot,
+    profile: join(options.home, PROFILE_FOLDER),
     files,
     sweepFiles,
     signal,
@@ -298,6 +308,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let startedTaskId: string | undefined;
         let png: string | undefined;
         let title: string | undefined;
+        let existed: true | undefined;
         let isError = false;
         try {
           // Between acceptance and the program reporting the completed call, a parallel
@@ -307,7 +318,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           const turnId = claim?.turnId ?? runningTurnOf(grant.taskId);
           const call = turnId === undefined ? context : { ...context, turnId };
           const result: ToolResult = await tool.run(input as never, call);
-          ({ text, startedTaskId, png, title } =
+          ({ text, startedTaskId, png, title, existed } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
@@ -336,8 +347,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 },
               ];
         // The title the record had at this call: only for a call that did what it was asked.
-        const titled = !isError && title !== undefined && title !== "" ? { title } : {};
-        if (claim !== undefined && "title" in titled)
+        const titled = {
+          ...(!isError && title !== undefined && title !== "" ? { title } : {}),
+          ...(!isError && existed === true ? { existed } : {}),
+        };
+        if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
         const receipt =
           answering === undefined

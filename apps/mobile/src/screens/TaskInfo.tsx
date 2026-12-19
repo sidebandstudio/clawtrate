@@ -816,7 +816,10 @@ export function TaskInfo({
   const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
   const handedOver = transcript && handedOverEntries(transcript);
   const navBar = useNavBar();
-  const vertical = useVerticalBar(!navBar);
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const rail = useVerticalBar();
+  const vertical = rail && !navBar;
   const fileKey = file?.source === "attachment" ? file.artifactId : file?.path;
 
   const page = (
@@ -833,7 +836,10 @@ export function TaskInfo({
         key={JSON.stringify([folder?.path, file?.source, fileKey])}
         keyboardShouldPersistTaps="handled"
         {...indicators}
-        contentContainerStyle={styles.content}
+        // Under the bar no page title parts the first line from it.
+        contentContainerStyle={
+          navBar ? [styles.content, { paddingTop: S["space-3"] }] : styles.content
+        }
         testID={
           preview
             ? undefined
@@ -1030,7 +1036,7 @@ export function TaskInfo({
     return (
       <ScreenFrame
         top={!navBar}
-        rail={vertical && !computerExpanded}
+        rail={rail && !computerExpanded}
         pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
@@ -1059,8 +1065,24 @@ export function TaskInfo({
     >
       {navBar && (
         <NavBar
-          title={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-          inner={start ? undefined : { back: redact(parent?.name ?? rootTitle), onBack: goBack }}
+          title={
+            pickingModel
+              ? "Model"
+              : fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))
+          }
+          // Over a chat, its first page's Back closes it and goes back to the chat.
+          inner={
+            start && !pickingModel && ownScreen
+              ? undefined
+              : {
+                  back: pickingModel
+                    ? redact(task?.title ?? rootTitle)
+                    : start
+                      ? "Chat"
+                      : redact(parent?.name ?? rootTitle),
+                  onBack: goBack,
+                }
+          }
         />
       )}
       {vertical && !computerExpanded && (
@@ -1090,7 +1112,7 @@ export function TaskInfo({
         {pickingModel && task ? (
           <ScreenFrame
             top={!navBar}
-            rail={vertical && !computerExpanded}
+            rail={rail && !computerExpanded}
             pane={besideChat ? "list" : !vertical && left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
           >
@@ -1103,7 +1125,7 @@ export function TaskInfo({
             {/* The choices are the system's own list, which scrolls itself. */}
             <View testID="task-model-page" style={{ flex: 1 }}>
               <View style={[styles.content, { paddingBottom: S["space-3"] }]}>
-                <LevelTitle text="Model" active />
+                {!navBar && <LevelTitle text="Model" active />}
                 {!canChooseModel && (
                   <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
                 )}

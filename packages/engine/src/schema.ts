@@ -1045,6 +1045,86 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
     `,
   },
+  {
+    version: 60,
+    // Whether the person's profile goes into a bot's turns: on for every bot. And who saved each
+    // item of a memory file and when, with the hash the file had when the engine last looked
+    // (`memory/rows.ts`): a source of null is an item from before anyone recorded one.
+    sql: `
+      ALTER TABLE bots ADD COLUMN uses_profile INTEGER NOT NULL DEFAULT 1;
+      CREATE TABLE memory_items (
+        file TEXT NOT NULL,
+        text TEXT NOT NULL,
+        source_json TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (file, text)
+      );
+      CREATE TABLE memory_files (file TEXT PRIMARY KEY, hash TEXT NOT NULL);
+    `,
+  },
+  {
+    version: 61,
+    // A bot's rules as a person set them with `bot.update`, as JSON; null when it has none. Kept
+    // here alone, never in its `bot.json`, which its agent can write.
+    sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
+  },
+  {
+    version: 62,
+    // A call of the engine's own tool that found what it was to make already there (`remember`).
+    sql: `ALTER TABLE items ADD COLUMN engine_existed INTEGER;`,
+  },
+  {
+    version: 63,
+    // A turn the bot handed a brief itself (`start_brief`), with no routine behind it: its
+    // hand-off's `check_in_id` is null, and `time_zone` is the zone its day is told in, which a
+    // routine's run takes from its routine (null there). Every hand-off before is a routine's.
+    sql: `
+      CREATE TABLE brief_handoffs_next (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        check_in_id TEXT,
+        time_zone TEXT,
+        sources_json TEXT NOT NULL,
+        read_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO brief_handoffs_next
+        (turn_id, task_id, check_in_id, sources_json, read_json, created_at)
+        SELECT turn_id, task_id, check_in_id, sources_json, read_json, created_at
+        FROM brief_handoffs;
+      DROP TABLE brief_handoffs;
+      ALTER TABLE brief_handoffs_next RENAME TO brief_handoffs;
+      CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
+    `,
+  },
+  {
+    version: 64,
+    // Each skill a bot made or changed in a turn (`bots/learned.ts`), with the hash its file had
+    // then and, for a changed one, its earlier text, which Undo puts back.
+    sql: `
+      CREATE TABLE skill_changes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        change TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        before_text TEXT,
+        changed_at INTEGER NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX skill_changes_by_task ON skill_changes (task_id);
+    `,
+  },
+  {
+    version: 65,
+    // The tools a session of the bot's agent program last said it has, with that agent, as JSON
+    // `{ agent, tools }`; null before any said.
+    sql: "ALTER TABLE bots ADD COLUMN tools_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

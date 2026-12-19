@@ -102,6 +102,16 @@ describe("bots on this Mac keep working with the window closed", () => {
     expect(menuBarOf("darwin", elsewhere)).toBeNull();
   });
 
+  it("#3348: only a Mac can stay for a session without the usual menu", () => {
+    const elsewhere = engine({}, true);
+    for (const state of [null, elsewhere]) {
+      expect(staysOnLastClose("darwin", state, true)).toBe(true);
+      expect(staysOnLastClose("darwin", state, false)).toBe(false);
+      expect(staysOnLastClose("linux", state, true)).toBe(false);
+      expect(staysOnLastClose("win32", state, true)).toBe(false);
+    }
+  });
+
   it("adds or removes the item as the app switches between this Mac and another computer", () => {
     expect(menuBarOf("darwin", engine({}, false))).not.toBeNull();
     expect(menuBarOf("darwin", engine({}, true))).toBeNull();

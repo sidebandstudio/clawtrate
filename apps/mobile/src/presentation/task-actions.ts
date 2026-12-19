@@ -2,7 +2,7 @@
 // menu as packages/ui/src/task-menu.ts decides it (pins on the engine); its words;
 // what a row shows while a rename is on its way; whether a sheet still belongs to the gateway it
 // was opened for and to the same session of its task; and what follows a task leaving the list
-// (F-022, F-056, F-277, F-278, F-424, F-715).
+// (F-022, F-056, F-277, F-278, F-424, F-715); and the circle that settles a task (#3602).
 // components/TaskActions.tsx draws it. Pure, so the unit tests cover it.
 
 import {
@@ -13,13 +13,14 @@ import {
 } from "@clawtrate/core";
 import {
   archivedMenuItems,
-  archiveNote,
-  archiveWords,
-  ARCHIVED_WORDS,
   isActive,
   linkOffered,
   markWords,
   pinWords,
+  SETTLE_MENU_WORDS,
+  SETTLED_WORDS,
+  settleNote,
+  settleWords,
   TASK_MENU_WORDS,
   taskMenuItems,
   type ArchivedMenuItem,
@@ -73,26 +74,20 @@ export function heldTaskWords(action: HeldTaskAction, task: Task, unread: boolea
     case "copy":
       return TASK_MENU_WORDS.copyLink;
     case "archive":
-      return archiveWords(task);
+      return settleWords(task);
     case "delete":
       return TASK_MENU_WORDS.delete;
   }
 }
 
 /**
- * A choice as VoiceOver's custom action names it: the sheet's words, and for an Archive that asks
- * nothing, what the sheet says under its title, since an action has no line of its own.
+ * A choice as VoiceOver's custom action names it: the sheet's words, and for a Settle that asks
+ * nothing, what the menu says under it, since an action has no line of its own.
  */
 export function spokenTaskWords(action: HeldTaskAction, task: Task, unread: boolean): string {
-  return action === "archive"
-    ? (archiveSays(task) ?? archiveWords(task))
+  return action === "archive" && !isActive(task)
+    ? `${settleWords(task)}: ${lowerFirst(settleNote(task))}`
     : heldTaskWords(action, task, unread);
-}
-
-/** What the sheet says of Archive when it asks nothing first: archiving ends anything running. */
-function archiveSays(task: Task): string | null {
-  const note = archiveNote(task);
-  return note ? `${TASK_MENU_WORDS.archive}: ${lowerFirst(note)}` : null;
 }
 
 export type TaskSheet = {
@@ -109,7 +104,7 @@ const TASK_SYMBOLS: Record<Exclude<HeldTaskAction, "pin" | "mark">, string> = {
   rename: "pencil",
   regenerate: "arrow.triangle.2.circlepath",
   copy: "link",
-  archive: "archivebox",
+  archive: "checkmark.circle",
   delete: "trash",
 };
 
@@ -126,8 +121,8 @@ const taskSymbol = (action: HeldTaskAction, task: Task, unread: boolean) =>
 
 /**
  * The system's context menu for a held task: its whole title, then the choices with their
- * symbols, Delete destructive. Where Archive is offered without a question, the line under it says
- * what the desktop's menu says beside it: archiving ends anything running in the task.
+ * symbols, Delete destructive. Under Settle, the desktop's note: where the task goes, or, while
+ * something runs, that settling ends it.
  */
 export function taskMenu(
   task: Task,
@@ -135,14 +130,13 @@ export function taskMenu(
   unread: boolean,
   regenerating = false,
 ): { title: string; rows: ChatMenuRow[] } {
-  const note = archiveNote(task);
   return {
     title: task.title,
     rows: actions.map((action) => ({
       id: `task:${action}`,
       title: heldTaskWords(action, task, unread),
       symbol: taskSymbol(action, task, unread),
-      ...(action === "archive" && note ? { subtitle: note } : {}),
+      ...(action === "archive" && { subtitle: settleNote(task) }),
       ...(action === "delete" && { destructive: true as const }),
       ...(action === "regenerate" && regenerating && { disabled: true as const }),
     })),
@@ -151,19 +145,19 @@ export function taskMenu(
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-/** An archived task's choices: Restore and Delete where the connection writes. */
+/** A settled task's choices: Reopen and Delete where the connection writes. */
 export const archivedTaskActions = (writes: boolean): ArchivedMenuItem[] =>
   archivedMenuItems(writes);
 
 export const archivedTaskWords = (action: ArchivedMenuItem) =>
-  action === "restore" ? TASK_MENU_WORDS.restore : TASK_MENU_WORDS.delete;
+  action === "restore" ? SETTLE_MENU_WORDS.restore : TASK_MENU_WORDS.delete;
 
-/** The sheet for an archived task: its title, then Restore and Delete. */
+/** The sheet for a settled task: its title, then Reopen and Delete. */
 export function archivedSheet(task: ArchivedTask, actions: ArchivedMenuItem[]): TaskSheet {
   const destructive = actions.indexOf("delete");
   return {
     title: task.title,
-    message: ARCHIVED_WORDS.group,
+    message: SETTLED_WORDS.group,
     options: [...actions.map(archivedTaskWords), W.cancel],
     cancelButtonIndex: actions.length,
     ...(destructive >= 0 ? { destructiveButtonIndex: destructive } : {}),
@@ -196,7 +190,7 @@ export const TASK_ACTION_WORDS = {
   nameUnchanged: "The name already fits this task.",
   nameTimedOut: "Clawtrate couldn't confirm a new name in time.",
   newMainFailed: (botName: string) => `start a task for ${botName}`,
-  archivedOpen: (botName: string) => `Show ${botName}'s archived tasks`,
+  archivedOpen: (botName: string) => `Show ${botName}'s settled tasks`,
   dismiss: "Dismiss",
   tryAgain: "Try again",
 } as const;
@@ -338,3 +332,22 @@ export function sameTask(
 /** After a confirmed delete: the deleted session is gone, unless the key's row is another session now. */
 export const replacedSince = (held: HeldTask, listed: readonly Task[]): boolean =>
   listed.some((task) => task.key === held.key && task.sessionId !== held.sessionId);
+
+/** How long a row stays checked after its circle is tapped, so a second tap takes it back. */
+export const SETTLE_HOLD_MS = 1500;
+
+/**
+ * The circle at a task row's left: none where the task can't be settled (a bot's Main, read-only),
+ * the working ring while something runs, is queued or waits, checked once tapped, else open.
+ */
+export type SettleCircle = "open" | "checked" | "busy";
+
+export function settleCircle(
+  task: Task,
+  offered: readonly HeldTaskAction[],
+  checked: boolean,
+): SettleCircle | null {
+  if (!offered.includes("archive")) return null;
+  if (checked) return "checked";
+  return isActive(task) ? "busy" : "open";
+}

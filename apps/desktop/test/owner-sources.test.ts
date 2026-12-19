@@ -38,11 +38,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
   "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
-  "packages/core/src/memory-items.ts:USER_TEMPLATES":
-    "static, the two forms of the template OpenClaw writes as USER.md",
-  "packages/core/src/memory-items.ts:TEMPLATE": "static, the blocks of those two templates",
-  "packages/core/src/memory-items.ts:blocks>found":
-    "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
   "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
   "packages/core/src/instructions.ts:SHORTEN_STEPS":
     "static, the five share steps for instructions over the save limit",
@@ -254,6 +249,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
+  "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the four reasons an engine skips a run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
   "packages/core/src/accounts.ts:initialAccountsState.accounts":
@@ -373,6 +369,8 @@ const ALLOWED: Record<string, string> = {
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
+  "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":
+    "static, the nine made-up tools a scripted session says it has",
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
@@ -489,6 +487,11 @@ const ALLOWED: Record<string, string> = {
     "static, the last line of each section a build has written (two)",
   "packages/core/src/guides.ts:readGuidesLimits>shown":
     "one call; the bot ids of the one agents.list its caller read, held by the limit function that call returns",
+  // Scripted stand-ins for a call's speech (call-speech.ts): made by a check, never by a host.
+  "packages/core/src/call-speech.ts:scriptedVoice>spoken":
+    "a check's record; one text for each reply one scripted voice was asked to read, dropped with it",
+  "packages/core/src/call-speech.ts:listen>mine.timers":
+    "one listening's pending timers; each leaves as it fires and all are cleared when it ends",
 };
 
 describe("the source keeps no collection outside the registry", () => {

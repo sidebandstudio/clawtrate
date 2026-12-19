@@ -977,12 +977,11 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     render: (focused: boolean) => ReactNode,
     navigation: ScreenNavigation,
     bar = false,
-    routeTitled = false,
   ) => (
     // A screen keeps its rail layout out of focus, so the one beneath a push or a swipe back doesn't reflow.
     <VerticalBarScope active={!settingsInline} owns={navigation.isFocused() && !listBarActive}>
       <StackBack navigation={navigation}>
-        <NavBarHost navigation={navigation} shown={bar && !split} routeTitled={routeTitled}>
+        <NavBarHost navigation={navigation} shown={bar && !split}>
           <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
             {render(navigation.isFocused())}
           </View>
@@ -1271,7 +1270,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                 )
               }
             </Stack.Screen>
-            <Stack.Screen name="search" options={{ title: SEARCH_SCREEN_WORDS.search }}>
+            <Stack.Screen
+              name="search"
+              options={{ title: SEARCH_SCREEN_WORDS.search, headerShown: !split }}
+            >
               {({ navigation }) =>
                 screen(
                   (focused) => (
@@ -1296,6 +1298,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                     />
                   ),
                   navigation,
+                  true,
                 )
               }
             </Stack.Screen>
@@ -1323,7 +1326,11 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
             </Stack.Screen>
             <Stack.Screen
               name="task"
-              options={(props) => ({ ...paneOptions(props), ...taskTitle(props) })}
+              options={(props) => ({
+                ...paneOptions(props),
+                ...taskTitle(props),
+                headerShown: !split && !!routeTask(state, props.route.params),
+              })}
             >
               {({ navigation, route }) => {
                 const bot = state.bots.find((each) => each.id === route.params.botId);
@@ -1352,6 +1359,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                       })
                     )),
                   navigation,
+                  !!task,
                 );
               }}
             </Stack.Screen>
@@ -1360,8 +1368,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
               options={(props) => ({
                 ...paneOptions(props),
                 ...taskTitle(props),
-                // Once its task exists the page is that task's chat, under the chat's own header.
-                headerShown: !split && !routeTask(state, props.route.params),
+                headerShown: !split,
               })}
             >
               {({ navigation, route }) => {
@@ -1421,7 +1428,6 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                       </ThreadLinksContext.Provider>
                     )),
                   navigation,
-                  !task,
                   true,
                 );
               }}
@@ -1703,16 +1709,10 @@ function StackBack({
 function NavBarHost({
   navigation,
   shown,
-  routeTitled,
   children,
 }: {
-  navigation: Pick<ScreenNavigation, "setOptions">;
+  navigation: Pick<ScreenNavigation, "setOptions" | "addListener">;
   shown: boolean;
-  /**
-   * The route's options keep the title, not the page: a title set from the page would outlast it,
-   * as New task's would under the chat that takes its place.
-   */
-  routeTitled: boolean;
   children: ReactNode;
 }) {
   const [inner, setInner] = useState<{ back: () => void } | null>(null);
@@ -1721,14 +1721,12 @@ function NavBarHost({
     () =>
       shown
         ? {
-            setOptions: ({ title, ...options }: NativeStackNavigationOptions) =>
-              navigation.setOptions(
-                routeTitled || title === undefined ? options : { title, ...options },
-              ),
+            setOptions: (options: NativeStackNavigationOptions) => navigation.setOptions(options),
             holdBack: (back: (() => void) | null) => setInner(back && { back }),
+            onShown: (run: () => void) => navigation.addListener("transitionEnd", run),
           }
         : null,
-    [navigation, shown, routeTitled],
+    [navigation, shown],
   );
   return <NavBarScreen.Provider value={bar}>{children}</NavBarScreen.Provider>;
 }

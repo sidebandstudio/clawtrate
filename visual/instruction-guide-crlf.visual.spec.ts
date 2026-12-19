@@ -1,16 +1,17 @@
-// A bot's instructions in the Work pane's Instructions tab (F-040; #1474): an AGENTS.md whose
+// A bot's instructions in its Settings' How it works (F-040; #1474): an AGENTS.md whose
 // Clawtrate guide section isn't laid out as Clawtrate writes it, but is still its intact one at the
 // top: Windows line breaks, a marker line the person wrote further down, or a file that ends on its
 // end marker. The field holds only the person's text, and Save sends the section's own bytes as
-// read, then the text. Each file is put in the fixture with its own save, before the tab is first
-// shown, so the tab reads it as any other.
+// read, then the text. Each file is put in the fixture with its own save, before the page is first
+// shown, so the page reads it as any other.
 import { test, type Page } from "@playwright/test";
 import { GUIDES_SECTION } from "../packages/core/src/guides.ts";
 import { PUBLISHED_SECTIONS } from "../packages/core/test/guides-published.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { openInstructions } from "./bots-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
-// The pane opens on Details: the Instructions tab reads nothing until it is shown.
+// The pane opens on Details: the instructions are read only once How it works is shown.
 const ADMIN = `scene=main&${OTTO_DISK}&panel=open&tab=details&access=admin`;
 const RULES = "# How you work\n\nKeep answers short.\nAsk before you delete anything.\n";
 const crlf = (text: string) => text.replaceAll("\n", "\r\n");
@@ -83,13 +84,11 @@ const status = (page: Page) => page.getByTestId("instructions-AGENTS.md").getByR
 const saved = (page: Page) => expect(status(page)).toHaveText("Saved");
 const lostAnswer = (page: Page) =>
   page.getByTestId("instructions-AGENTS.md").getByText("Clawtrate couldn't read AGENTS.md back");
-const instructionsTab = (page: Page) => page.getByRole("tab", { name: /^Instructions/ });
-/** Put the file in, then show the Instructions tab, which reads it. */
+/** Put the file in, then show How it works, which reads it. */
 const openWith = async (page: Page, content: string, query = ADMIN) => {
   await openFixture(page, query, "dark");
   await putAgents(page, content);
-  await instructionsTab(page).click();
-  await expect(page.getByRole("tabpanel", { name: /^Instructions/ })).toBeVisible();
+  await openInstructions(page);
 };
 
 test.describe("bot instructions behaviour: Clawtrate's section as the file has it", () => {
@@ -184,10 +183,12 @@ test.describe("bot instructions behaviour: Clawtrate's section as the file has i
     await expect(status(page)).toHaveCount(0);
     await expect(agentsField(page)).toHaveCount(0);
     // The text typed is kept, and is back in the field once the file can be edited again.
-    await page.getByRole("tab", { name: "Details" }).click();
-    await expect(page.getByRole("tab", { name: "Instructions, unsaved changes" })).toBeVisible();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Bot settings, unsaved instructions" }),
+    ).toBeVisible();
     await landOn(page, `${guide}${RULES}`);
-    await instructionsTab(page).click();
+    await openInstructions(page);
     await release(page);
     await expect(agentsField(page)).toHaveValue(typed);
   });

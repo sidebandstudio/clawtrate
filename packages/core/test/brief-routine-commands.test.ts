@@ -102,6 +102,33 @@ describe("#3365: the brief routine commands as the bridge takes them", () => {
     }
   });
 
+  it("#3558: keeps the chat a new brief routine names, and refuses one that is not an id", () => {
+    expect(
+      parseBridgeCommand({
+        type: "createBriefRoutine",
+        input: { ...input, taskId: "task-7" },
+        stamp,
+      }),
+    ).toEqual({ type: "createBriefRoutine", input: { ...input, taskId: "task-7" }, stamp });
+    expect(parseBridgeCommand({ type: "createBriefRoutine", input, stamp })).not.toHaveProperty(
+      "input.taskId",
+    );
+    for (const taskId of ["", 7, null, {}, ["task-7"], "a\nb", "t".repeat(1025)]) {
+      expect(() =>
+        parseBridgeCommand({ type: "createBriefRoutine", input: { ...input, taskId }, stamp }),
+      ).toThrow();
+    }
+    // An edit never names one.
+    expect(() =>
+      parseBridgeCommand({
+        type: "updateBriefRoutine",
+        id: "routine-1",
+        edit: { taskId: "task-7" },
+        stamp,
+      }),
+    ).toThrow();
+  });
+
   it("#3365: are not available on a gateway, which is asked nothing", async () => {
     const asked: string[] = [];
     const client = new Proxy({} as ClawtrateClient, {

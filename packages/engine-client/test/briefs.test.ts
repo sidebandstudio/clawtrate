@@ -391,3 +391,320 @@ describe("#3365: an engine whose welcome doesn't say it keeps briefs", () => {
     expect(me.client.state.routines.routines).toEqual([]);
   });
 });
+
+describe("#3558: a brief routine that names its chat", () => {
+  /** The person's own chat with Wren, which the brief routine names. */
+  async function wrensChat(me: Peer, wren: string) {
+    const { key } = await me.apply({ type: "newTask", botId: wren, label: "Morning" });
+    return key;
+  }
+
+  it("#3558: sends its taskId on checkin.create to an engine whose welcome says briefRoutines", async () => {
+    const { me, wren } = await setUp();
+    expect(me.client.state.connection.briefRoutines).toBe(true);
+    const chat = await wrensChat(me, wren);
+    const before = routineWrites(me).length;
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: { ...briefRoutine(wren), taskId: chat },
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error(`not saved: ${JSON.stringify(made)}`);
+    expect(routineWrites(me).slice(before)).toEqual([
+      {
+        kind: "checkin.create",
+        payload: expect.objectContaining({ botId: wren, purpose: "brief", taskId: chat }),
+      },
+    ]);
+    // The engine keeps it: its runs go to that chat.
+    expect(made.routine.sharedSessionKey).toBe(chat);
+  });
+
+  it("#3558: leaves the taskId out for an engine whose welcome doesn't say briefRoutines, which would ignore it", async () => {
+    const { me, wren } = await setUp({
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.briefRoutines;
+      },
+    });
+    expect(me.client.state.connection.briefs).toBe(true);
+    expect(me.client.state.connection.briefRoutines).toBe(false);
+    const chat = await wrensChat(me, wren);
+    const before = routineWrites(me).length;
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: { ...briefRoutine(wren), taskId: chat },
+      stamp: stamp(me.client),
+    });
+    expect(made.status).toBe("saved");
+    const sent = routineWrites(me).slice(before);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.kind).toBe("checkin.create");
+    expect(sent[0]!.payload).not.toHaveProperty("taskId");
+    // So its first run makes a task of its own.
+    expect(made.status === "saved" && made.routine.sharedSessionKey).toBeFalsy();
+  });
+
+  for (const supported of [false, true]) {
+    it(`#3558: after a port change a quiet create ${supported ? "cannot lose phone support" : "retries on the same older engine"}`, async () => {
+      const first = await engine([]);
+      let moved = false;
+      const me = await peer(first.address, {
+        reconnect: false,
+        reshape(frame) {
+          if (frame.t !== "welcome") return;
+          if (supported && !moved) frame.briefRoutines = true;
+          else delete frame.briefRoutines;
+        },
+        withhold: (frame) => !moved && frame.kind === "checkin.create",
+      });
+      const wren = await bot(me, "Wren", "Writes the morning brief.");
+      const before = commands(me).length;
+      const pending = me.apply({
+        type: "createBriefRoutine",
+        input: { ...briefRoutine(wren), deliver: { chat: true, phone: false } },
+        stamp: stamp(me.client),
+      });
+      await expect.poll(() => commands(me).length).toBe(before + 1);
+      await first.close();
+      await until(me.client, (s) => s.connection.status === "reconnecting");
+      const again = await engine([], { home: first.home });
+      expect(again.address).not.toBe(first.address);
+      moved = true;
+      await me.client.connect({ url: again.address });
+      const result = await pending;
+      const sent = commands(me).slice(before);
+      expect(sent).toHaveLength(supported ? 1 : 2);
+      if (!supported) expect(sent[1]).toEqual(sent[0]);
+      expect(result.status).toBe(supported ? "unknown" : "saved");
+    });
+  }
+
+  for (const [choice, next, repeat] of [
+    ["named chat", "current", true],
+    ["named chat", "briefs only", false],
+    ["phone off", "briefs only", false],
+    ["phone off edit", "briefs only", false],
+    ["legacy phone off", "briefs only", true],
+    ["unnamed chat", "briefs only", true],
+    ["unnamed chat", "no briefs", false],
+  ] as const) {
+    it(`#3558: after a drop, ${choice} on an engine with ${next} support is ${repeat ? "retried once" : "left unconfirmed"}`, async () => {
+      let dropped = false;
+      let held = false;
+      const { me, wren } = await setUp({
+        reshape(frame) {
+          if (frame.t !== "welcome") return;
+          if ((!dropped && choice !== "legacy phone off") || next === "current")
+            frame.briefRoutines = true;
+          else delete frame.briefRoutines;
+          if (dropped && next === "no briefs") delete frame.briefs;
+        },
+        withhold: (frame) => held && frame.t === "command",
+      });
+      const taskId = await wrensChat(me, wren);
+      const input = briefRoutine(wren);
+      const stampNow = stamp(me.client);
+      let editId: string | undefined;
+      if (choice === "phone off edit") {
+        const made = await me.apply({ type: "createBriefRoutine", input, stamp: stampNow });
+        if (made.status !== "saved") throw new Error("Expected a saved routine");
+        editId = made.routine.id;
+      }
+      const before = commands(me).length;
+      const off = { chat: true, phone: false } as const;
+      held = true;
+      const pending = editId
+        ? me.apply({
+            type: "updateBriefRoutine",
+            id: editId,
+            edit: { deliver: off },
+            stamp: stampNow,
+          })
+        : me.apply({
+            type: "createBriefRoutine",
+            input: {
+              ...input,
+              ...(choice === "named chat" && { taskId }),
+              ...((choice === "phone off" || choice === "legacy phone off") && { deliver: off }),
+            },
+            stamp: stampNow,
+          });
+      await expect.poll(() => commands(me).length).toBe(before + 1);
+      me.sockets[0]!.socket.terminate();
+      await until(me.client, (s) => s.connection.status === "reconnecting");
+      held = false;
+      dropped = true;
+      me.clock.advance(RETRY_FIRST_MS);
+      const result = await pending;
+      const sent = commands(me).slice(before);
+      expect(sent).toHaveLength(repeat ? 2 : 1);
+      expect(result.status).toBe(repeat ? "saved" : "unknown");
+      if (repeat) expect(sent[1]).toEqual(sent[0]);
+    });
+  }
+
+  it("#3558: never sends a taskId with an edit or any other routine write, even on an engine that takes one", async () => {
+    const { me, wren } = await setUp();
+    const chat = await wrensChat(me, wren);
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: briefRoutine(wren),
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error(`not saved: ${JSON.stringify(made)}`);
+    const before = routineWrites(me).length;
+    // An edit that somehow carries one sends only the fields an edit has.
+    await me.apply({
+      type: "updateBriefRoutine",
+      id: made.routine.id,
+      edit: { deliver: { chat: true, phone: false }, taskId: chat } as never,
+      stamp: stamp(me.client),
+    });
+    const { routine } = made;
+    const original = {
+      name: routine.name,
+      text: routine.text,
+      schedule: routine.schedule,
+      target: routine.target,
+      delivery: routine.delivery,
+    };
+    await me.apply({
+      type: "updateRoutine",
+      id: routine.id,
+      original,
+      edit: { ...original, name: "Weekday brief" },
+      expected: { ...original, updatedAt: routine.updatedAt },
+      stamp: stamp(me.client),
+    });
+    await me.apply({
+      type: "createRoutine",
+      input: { ...original, botId: wren, name: "Plain one", taskId: chat } as never,
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    const sent = routineWrites(me).slice(before);
+    expect(sent.map((each) => each.kind)).toEqual([
+      "checkin.update",
+      "checkin.update",
+      "checkin.create",
+    ]);
+    for (const each of sent) expect(each.payload).not.toHaveProperty("taskId");
+  });
+});
+
+it("#3606: a lost Turn on is read by its original command id, only on its own engine", async () => {
+  const { me, wren } = await setUp();
+  const commandId = "repeat-attempt";
+  const here = stamp(me.client);
+  me.hold.when = (frame) => frame.t === "result";
+  const pending = me.apply({
+    type: "createBriefRoutine",
+    input: briefRoutine(wren),
+    commandId,
+    stamp: here,
+  });
+  await expect.poll(() => me.hold.frames.length).toBe(1);
+  expect(commands(me).at(-1)?.id).toBe(commandId);
+  me.sockets[0]!.socket.terminate();
+  await until(me.client, (s) => s.connection.status === "reconnecting");
+  me.hold.when = null;
+  me.clock.advance(RETRY_FIRST_MS);
+  expect(await pending).toMatchObject({ status: "unknown" });
+  await until(me.client, (s) => s.connection.status === "connected");
+  const read = { type: "readRoutineCreate", commandId, stamp: here } as const;
+  const [made] = me.hold.frames[0]!.frame.made as string[];
+  expect(await me.apply(read)).toBe(made);
+  expect(await me.apply({ ...read, commandId: "missing" })).toBeNull();
+  expect(await me.apply({ ...read, stamp: { ...here, gatewayId: "another" } })).toBeNull();
+  expect(routineWrites(me)).toHaveLength(1);
+});
+
+it("#3606: an older engine proves nothing and gets neither guarded edit nor guarded removal", async () => {
+  const { me, wren } = await setUp({
+    reshape(frame) {
+      if (frame.t === "welcome") delete frame.routineGuards;
+    },
+  });
+  const here = stamp(me.client);
+  const commandId = "repeat-old";
+  const made = await me.apply({
+    type: "createBriefRoutine",
+    input: briefRoutine(wren),
+    commandId,
+    stamp: here,
+  });
+  if (made.status !== "saved") throw new Error("Expected the brief to be saved");
+  expect(made.change).toBeUndefined();
+  expect(await me.apply({ type: "readRoutineCreate", commandId, stamp: here })).toBeNull();
+  const guard = { id: made.routine.id, stamp: here, ifChange: made.routine.id };
+  expect(
+    await me.apply({ type: "updateBriefRoutine", ...guard, edit: { name: "Early" } }),
+  ).toMatchObject({ status: "not-sent" });
+  expect(
+    await me.apply({ type: "removeRoutine", ...guard, listedOn: me.client.state.connection.hello }),
+  ).toMatchObject({ status: "not-sent" });
+  expect(routineWrites(me)).toHaveLength(1);
+});
+
+it("#3606: when only the read back fails the original create still proves its routine", async () => {
+  let loseRead = true;
+  const { me, wren } = await setUp({
+    reshape(frame) {
+      if (
+        loseRead &&
+        frame.t === "answer" &&
+        (frame.value as { purpose?: string } | null)?.purpose === "brief"
+      ) {
+        Object.assign(frame, { ok: false, reason: "Read interrupted." });
+      }
+    },
+  });
+  const commandId = "repeat-read-back";
+  const here = stamp(me.client);
+  const result = await me.apply({
+    type: "createBriefRoutine",
+    input: briefRoutine(wren),
+    commandId,
+    stamp: here,
+  });
+  expect(result.status).toBe("unknown");
+  loseRead = false;
+  const id = await me.apply({ type: "readRoutineCreate", commandId, stamp: here });
+  expect(id).toBeTruthy();
+  const listed = await me.apply({ type: "readBotRoutines", botId: wren });
+  expect(listed.routines).toMatchObject([{ id, change: id }]);
+  expect(routineWrites(me)).toHaveLength(1);
+});
+
+for (const type of ["removeRoutine", "updateBriefRoutine"] as const)
+  it(`#3606: a guarded ${type} never retries on an engine that would ignore the guard`, async () => {
+    let older = false;
+    let held = false;
+    const { me, wren } = await setUp({
+      reshape(frame) {
+        if (older && frame.t === "welcome") delete frame.routineGuards;
+      },
+      withhold: (frame) => held && frame.t === "command",
+    });
+    const here = stamp(me.client);
+    const saved = await me.apply({
+      type: "createBriefRoutine",
+      input: briefRoutine(wren),
+      stamp: here,
+    });
+    if (saved.status !== "saved") throw new Error("Expected a saved routine");
+    const guard = { id: saved.routine.id, ifChange: saved.routine.id, stamp: here };
+    held = true;
+    const pending =
+      type === "removeRoutine"
+        ? me.apply({ type, ...guard, listedOn: me.client.state.connection.hello })
+        : me.apply({ type, ...guard, edit: { name: "Early" } });
+    await expect.poll(() => routineWrites(me).length).toBe(2);
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (s) => s.connection.status === "reconnecting");
+    held = false;
+    older = true;
+    me.clock.advance(RETRY_FIRST_MS);
+    expect(await pending).toMatchObject({ status: "unknown" });
+    expect(routineWrites(me)).toHaveLength(2);
+  });

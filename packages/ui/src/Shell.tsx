@@ -73,7 +73,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount } from "./unread.ts";
+import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
@@ -130,6 +130,7 @@ import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
+import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
 import { shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
@@ -147,6 +148,7 @@ import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
+import { openFoldsAround } from "./folds.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -421,6 +423,8 @@ export function Shell({
   // The chosen tab belongs to the pane: kept across tasks and bots, and across opening it.
   const [workTab, setWorkTabState] = useState<WorkTab>(() => {
     const stored = readPreference("workTab");
+    // The Instructions tab is now Settings' first section (#3599).
+    if (stored === "instructions") return "settings";
     return isWorkTab(stored) ? stored : "files";
   });
   const setWorkTab = useCallback((next: WorkTab) => {
@@ -817,15 +821,25 @@ export function Shell({
 
   // The engine doesn't mark replies unread while we follow the task. Keep its row as it
   // was when the window hid, until the window returns or another task takes its place.
+  const [calling, setCalling] = useState<string | null>(null);
   const hiddenTask = windowShown ? null : task;
-  const [atHide, setAtHide] = useState(hiddenTask);
+  const [atHide, setAtHide] = useState<HiddenTask | null>(hiddenTask);
+  // Keep words exchanged on this call quiet even after hang-up.
   if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
+  else if (
+    hiddenTask &&
+    quietOnCall(hiddenTask, calling) &&
+    (!atHide?.onCall || hiddenTask.updatedAt !== atHide.updatedAt)
+  )
+    setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
+  // This window's own call: its replies are heard, so they count for nothing, hidden or not.
   const badge = badgeCount(
     listedTasksOf(state, selection.kept),
     selection.unreadSeen,
     conversationVisible ? (task?.key ?? null) : null,
     atHide,
+    calling,
   );
   useEffect(() => {
     onUnreadCount?.(badge);
@@ -1195,6 +1209,13 @@ export function Shell({
     notifyHost?.showing(showingBot);
   }, [notifyHost, showingBot]);
   useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+  const onCalling = useCallback(
+    (key: string | null) => {
+      setCalling(key);
+      notifyHost?.calling?.(key);
+    },
+    [notifyHost],
+  );
   const [, setNoticesChosen] = useState(0);
   const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
   useLayoutEffect(() => {
@@ -1248,6 +1269,23 @@ export function Shell({
     setRoutines(nav);
     setView("detail");
   };
+  // A brief's routine source opens that routine; one past those the app keeps, by its bot's list.
+  // A quote's hold on a task leaves it open once the chat shows it.
+  const openRoutineFromBrief = (routine: { id: string; botId: string }) => {
+    const kept = state.routines.routines.some((each) => each.id === routine.id);
+    openRoutines({ ...ROUTINES_HOME, bot: kept ? null : routine.botId, routine: routine.id });
+  };
+  const openRoutineNow = useRef(openRoutineFromBrief);
+  useLayoutEffect(() => {
+    openRoutineNow.current = openRoutineFromBrief;
+  });
+  const briefShell = useMemo<BriefShell>(
+    () => ({
+      openRoutine: (routine) => openRoutineNow.current(routine),
+      shownTask: () => shown.current,
+    }),
+    [],
+  );
   useEffect(() => {
     if (!routinesLinkRef) return;
     // openRoutines is redefined each render and reads only refs and setters.
@@ -1419,15 +1457,15 @@ export function Shell({
         return;
       }
       setReveal(null);
-      const updates = unit.closest<HTMLDetailsElement>(".reply-updates");
-      if (updates) updates.open = true;
+      openFoldsAround(unit);
       scrollToMessage(unit, "nearest");
-      const turn = unit.closest<HTMLElement>(".turn") ?? unit;
+      // A message said on a call is its line under the call's row.
+      const turn = unit.closest<HTMLElement>(".turn, .call-line") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
       // The ring on its bubbles marks it; the turn takes focus for the screen reader.
       turn.dataset.searchFocus = "";
       turn.focus({ preventScroll: true });
-      const bubbles = [...unit.querySelectorAll<HTMLElement>(".bubble")];
+      const bubbles = [...unit.querySelectorAll<HTMLElement>(".bubble, .call-line-words")];
       for (const bubble of bubbles) {
         bubble.classList.remove("search-hit");
         void bubble.offsetWidth;
@@ -1574,8 +1612,9 @@ export function Shell({
     (questionId?: string) => {
       const fromDrawer = drawerOpen;
       const reveal = () => {
+        // The conversation's own cards, never one a brief draws to answer from.
         const cards = document.querySelectorAll<HTMLElement>(
-          '.transcript [data-testid="question-card"]',
+          '.transcript [data-testid="question-card"]:not(.rbrief *)',
         );
         const card = questionId
           ? document.querySelector<HTMLElement>(
@@ -1998,77 +2037,80 @@ export function Shell({
               {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
             >
               <OpenTaskContext.Provider value={selection.selectTask}>
-                <ThreadLinksContext.Provider value={threadLinks}>
-                  <WorkLinksContext.Provider value={workLinks}>
-                    <Conversation
-                      aboveComposer={aboveComposer && studioNotice}
-                      confirmations={confirmations}
-                      machine={lastVerified}
-                      revealing={reveal !== null && reveal.key === taskKey}
-                      task={task}
-                      bot={bot}
-                      taskCount={selection.tasks.length}
-                      discovery={state.discovery}
-                      transcript={transcript}
-                      openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
-                      panelOpen={panelOpen}
-                      onTogglePanel={togglePanel}
-                      onOpenPanel={() => setPanel(true)}
-                      onBack={backToList}
-                      onReload={reload}
-                      onDeleteBot={setDeleting}
-                      strip={
-                        strip && (
-                          <StatusStrip
-                            strip={strip}
-                            retryAt={state.connection.retryAt}
-                            figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
-                            onRetry={
-                              strip.action === "tryAgain" || strip.action === "restart"
-                                ? wait.tryNow
-                                : () => void send({ type: "retry" })
-                            }
-                            onReload={reload}
-                          />
-                        )
-                      }
-                      refreshNote={refreshNoteShown(state, phase, transcript)}
-                      interactive={interactive}
-                      connection={state.connection}
-                      info={info}
-                      granted={granted}
-                      online={online}
-                      current={current}
-                      toggleRef={toggleRef}
-                      inert={drawerOpen || inert || wideShown}
-                      {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
-                      updatingWords={updating ? updatingStripWords(updating).text : null}
-                      onFirstBot={
-                        !firstRunOn
-                          ? null
-                          : engineAgents.length > 0
-                            ? () => setAgentsPage({ open: null, first: true })
-                            : openNewBot
-                      }
-                      firstConversation={
-                        firstConversation?.botId === bot?.id &&
-                        firstConversation?.target === firstTarget
-                      }
-                      setupAsk={
-                        setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
-                          ? {
-                              state: setupAsk.state,
-                              ask: () => askSetup(task.key, setupAsk),
-                              refused: setupAsk.refused,
-                              ...(state.connection.engine && setupAsk.job !== undefined
-                                ? { job: setupAsk.job }
-                                : {}),
-                            }
-                          : null
-                      }
-                    />
-                  </WorkLinksContext.Provider>
-                </ThreadLinksContext.Provider>
+                <BriefShellContext.Provider value={briefShell}>
+                  <ThreadLinksContext.Provider value={threadLinks}>
+                    <WorkLinksContext.Provider value={workLinks}>
+                      <Conversation
+                        onCalling={onCalling}
+                        aboveComposer={aboveComposer && studioNotice}
+                        confirmations={confirmations}
+                        machine={lastVerified}
+                        revealing={reveal !== null && reveal.key === taskKey}
+                        task={task}
+                        bot={bot}
+                        taskCount={selection.tasks.length}
+                        discovery={state.discovery}
+                        transcript={transcript}
+                        openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
+                        panelOpen={panelOpen}
+                        onTogglePanel={togglePanel}
+                        onOpenPanel={() => setPanel(true)}
+                        onBack={backToList}
+                        onReload={reload}
+                        onDeleteBot={setDeleting}
+                        strip={
+                          strip && (
+                            <StatusStrip
+                              strip={strip}
+                              retryAt={state.connection.retryAt}
+                              figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
+                              onRetry={
+                                strip.action === "tryAgain" || strip.action === "restart"
+                                  ? wait.tryNow
+                                  : () => void send({ type: "retry" })
+                              }
+                              onReload={reload}
+                            />
+                          )
+                        }
+                        refreshNote={refreshNoteShown(state, phase, transcript)}
+                        interactive={interactive}
+                        connection={state.connection}
+                        info={info}
+                        granted={granted}
+                        online={online}
+                        current={current}
+                        toggleRef={toggleRef}
+                        inert={drawerOpen || inert || wideShown}
+                        {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
+                        updatingWords={updating ? updatingStripWords(updating).text : null}
+                        onFirstBot={
+                          !firstRunOn
+                            ? null
+                            : engineAgents.length > 0
+                              ? () => setAgentsPage({ open: null, first: true })
+                              : openNewBot
+                        }
+                        firstConversation={
+                          firstConversation?.botId === bot?.id &&
+                          firstConversation?.target === firstTarget
+                        }
+                        setupAsk={
+                          setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
+                            ? {
+                                state: setupAsk.state,
+                                ask: () => askSetup(task.key, setupAsk),
+                                refused: setupAsk.refused,
+                                ...(state.connection.engine && setupAsk.job !== undefined
+                                  ? { job: setupAsk.job }
+                                  : {}),
+                              }
+                            : null
+                        }
+                      />
+                    </WorkLinksContext.Provider>
+                  </ThreadLinksContext.Provider>
+                </BriefShellContext.Provider>
               </OpenTaskContext.Provider>
             </PanelBoundary>
           )}
@@ -2128,6 +2170,7 @@ export function Shell({
                   onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
                   onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                   onMessageBot={messageFromPane}
+                  onRoutines={(botId) => openRoutines({ ...ROUTINES_HOME, bot: botId })}
                   drawer={drawerOpen}
                   edge={
                     docked &&

@@ -79,6 +79,7 @@
   "visual/inline-code-whole.visual.spec.ts": 9.3,
   "visual/instruction-guide-crlf.visual.spec.ts": 10.1,
   "visual/interactive-pages.visual.spec.ts": 7.9,
+  "visual/learned-skills-engine.visual.spec.ts": 6,
   "visual/legibility.visual.spec.ts": 699.2,
   "visual/library-pdf-open.visual.spec.ts": 32.8,
   "visual/library-pins.visual.spec.ts": 50.8,

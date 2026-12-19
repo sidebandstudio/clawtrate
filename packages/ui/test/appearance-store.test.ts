@@ -136,14 +136,31 @@ describe("the appearance store", () => {
     expect(store.get().extended).toBe(true);
   });
 
-  it("checks a new Studio theme before selecting it from plain Clawtrate", () => {
+  it("checks a new Studio theme with a picture before selecting it from plain Clawtrate", () => {
+    const here = device();
+    const { host } = here.host();
+    const store = createAppearanceStore(host);
+    host.checkScene = vi.fn(() => "Unreadable");
+    const kept = store.saveTheme(
+      { ...THEMES[0]!, id: "", name: "Hill", scene: "pines" },
+      "dark",
+      "studio",
+    );
+    expect(kept).toEqual({ refused: "Unreadable" });
+    expect(store.get().saved).toEqual([]);
+    expect(here.storage.has("extended")).toBe(false);
+  });
+
+  it("#3557: keeps a colors-only Studio theme from plain Clawtrate with no picture to check", () => {
     const here = device();
     const { host } = here.host();
     const store = createAppearanceStore(host);
     host.checkScene = vi.fn(() => "Unreadable");
     const kept = store.saveTheme({ ...THEMES[0]!, id: "", name: "Hill" }, "dark", "studio");
-    expect(kept).toEqual({ refused: "Unreadable" });
-    expect(store.get().saved).toEqual([]);
+    expect(kept).toMatchObject({ theme: { name: "Hill" } });
+    expect(host.checkScene).not.toHaveBeenCalled();
+    expect(store.shownTheme().name).toBe("Hill");
+    expect(store.get().extended).toBe(false);
     expect(here.storage.has("extended")).toBe(false);
   });
 
@@ -525,7 +542,7 @@ describe("F-774: themes made on this device", () => {
     ["damaged value", { "--text": "damaged" }],
   ] as const) {
     it(`#3438: a stored ${problem} survives a preference, rename and another save without being painted or exported`, () => {
-      // As a record keeps it: a gallery theme's own light and weather is never stored.
+      // Without Iris's own stars: a picture never keeps a gallery theme's light or weather.
       const { alive: _alive, ...iris } = THEMES.find((t) => t.id === "iris")!;
       const theme = {
         ...iris,

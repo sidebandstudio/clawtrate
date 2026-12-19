@@ -23,12 +23,13 @@ const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), 
 const macosJobs = [workflow.jobs.macos!, workflow.jobs["macos-package"]!];
 const macosSteps = macosJobs.flatMap((job) => job.steps);
 
-/** The built app, from the entries electron-vite builds for main and preload. */
+/** The built app, from the entries electron-vite builds for main, preload and renderer. */
 const APP = [
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/index.ts",
   "apps/desktop/src/preload/index.ts",
+  "apps/desktop/src/renderer",
 ];
 
 /** What each step uses besides the test files its command names. A path may be a folder. */
@@ -57,6 +58,14 @@ const STEPS: { step: string; uses: string[] }[] = [
   {
     step: "vitest run apps/desktop/test/mac/pmset-real.test.ts",
     uses: ["vitest.config.ts", "apps/desktop/src/main/low-power.ts"],
+  },
+  {
+    step: "vitest run apps/desktop/test/mac/speech-helper.test.ts",
+    uses: [
+      "vitest.config.ts",
+      "apps/desktop/packaging/mac",
+      "apps/desktop/test/mac/fixtures/speech-session-driver.m",
+    ],
   },
   {
     step: "vitest run apps/mobile/test/brief-open.test.ts",

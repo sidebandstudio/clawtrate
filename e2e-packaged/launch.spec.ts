@@ -631,6 +631,14 @@ test("F-143: the Mac app includes both computer executables and leaves the stage
   }
 });
 
+test("the Mac app includes its speech helper and starts it for nothing yet", () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  const file = lstatSync(join(APP, "Contents", "Helpers", "ClawtrateSpeech"));
+  expect(file.isFile()).toBe(true);
+  expect(file.mode & 0o100).toBeTruthy();
+  expect(helpers().filter(({ command }) => command.includes("ClawtrateSpeech"))).toEqual([]);
+});
+
 test("feels the trackpad on a Mac through its own signed module, and offers no feedback elsewhere", async () => {
   type Host = { clawtrateHost: { haptic?: (kind: string) => void } };
   const offered = await page.evaluate(

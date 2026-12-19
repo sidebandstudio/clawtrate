@@ -1,11 +1,13 @@
 // Touching and holding a task in a bot's task list, or in the list beside a chat (F-022, F-056,
 // F-277, F-278, F-424): the system's context menu (#3417), headed by the task's whole title, with
-// Rename, Regenerate name, Mark as unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
-// VoiceOver's custom actions for the same. A swipe left on a row offers Archive alone (F-696).
+// Rename, Regenerate name, Mark as unread or read, Settle and Delete (packages/ui/src/task-menu.ts), and
+// VoiceOver's custom actions for the same. The circle at a row's left settles it (#3602): checked
+// for a moment, when a second tap takes it back, then settled, with Undo on the line after. A swipe
+// right on a row offers Settle, and a full swipe settles (F-696). Settle is the engine's archive.
 // Rename opens a sheet with the title in a field; the new name shows at once, and goes back with
-// the gateway's words if it is refused. Archiving a task whose run is going asks first, as Delete
-// always does, in the desktop's words; the bot's "Archived" group opens under its tasks, and
-// Restore brings a task back, also from the line after an archive. As a message's menu, a task's
+// the gateway's words if it is refused. Settling a task whose run is going asks first from the
+// menu, as Delete always does, in the desktop's words, and the circle settles nothing then; the
+// bot's "Settled" group opens under its tasks, and Reopen brings a task back. As a message's menu, a task's
 // acts only where it was opened: on the gateway the list was opened on (`useOpenedOn`), once the list shown comes
 // from it (`sendWait`), with the list still there, in front and writing; and only on the session
 // of the task it was opened on, archived or not as it was, and for Delete and Stop and archive
@@ -52,15 +54,19 @@ import { SheetHeader } from "./SheetHeader.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import {
-  ARCHIVED_WORDS,
   deleteQuestion,
   isActive,
   linkOffered,
   NOTICE_MS,
-  stopAndArchiveQuestion,
+  SETTLE_BUSY,
+  SETTLE_FAILED,
+  SETTLE_MENU_WORDS,
+  SETTLE_SAID,
+  SETTLED_WORDS,
+  stopAndSettleQuestion,
   TASK_FAILED,
-  TASK_MENU_WORDS,
   TASK_SAID,
+  UNDO_SETTLE,
   type ArchivedMenuItem,
   type TaskQuestion,
 } from "../../../../packages/ui/src/task-menu.ts";
@@ -81,6 +87,8 @@ import {
   pendingRenames,
   replacedSince,
   sameTask,
+  settleCircle,
+  SETTLE_HOLD_MS,
   shownArchived,
   shownTitle,
   spokenTaskWords,
@@ -91,6 +99,7 @@ import {
   type HeldTask,
   type HeldTaskAction,
   type Renaming,
+  type SettleCircle as CircleState,
   type TaskSheet,
 } from "../presentation/task-actions.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
@@ -99,8 +108,9 @@ import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
-import { ChevronIcon } from "./icons.tsx";
-import type { SwipeAction } from "./SwipeRow.tsx";
+import { ChevronIcon, SettleIcon } from "./icons.tsx";
+import { StateMark } from "./StateMark.tsx";
+import { SwipeRow, type SwipeAction } from "./SwipeRow.tsx";
 import { Button, Name, SHEET_TURNS, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
@@ -108,11 +118,11 @@ export const HOLD_MS = 500;
 /** Give the gateway time for its model calls, even if the connection drops after the press. */
 export const REGENERATE_NAME_WAIT_MS = 120_000;
 
-/** A line under the list: a refusal, or what an action did beyond its name, with Restore. */
+/** A line under the list: a refusal, or what an action did beyond its name, with Undo. */
 type Notice = {
   text: string;
   tone: "danger" | "info";
-  /** The way back from an archive, offered once the list no longer has the task. */
+  /** The way back from a settle, offered once the list no longer has the task. */
   restore?: { task: { key: string; title: string }; held: HeldTask; at: GatewayStamp };
   /** The list no longer has the task: Restore can be offered; listed again, the line goes. */
   left?: boolean;
@@ -185,6 +195,9 @@ function matchesNameRequest(
   return !!request && request.sessionId === sessionId && sameStamp(request.at, at);
 }
 
+/** A task row's circle: how it is drawn, and what a tap on it does. */
+export type Circle = { key: string; title: string; state: CircleState; onPress: () => void };
+
 /** What a row is given to be held: its context menu and VoiceOver's actions, or nothing. */
 export type HeldRow = {
   context?: MenuActions;
@@ -203,6 +216,7 @@ export function useTaskActions({
   openKey,
   onTaskGone,
   onOpenBeside,
+  onOpen,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -211,6 +225,8 @@ export function useTaskActions({
   openKey: string | null;
   onTaskGone: (key: string) => void;
   onOpenBeside?: ((task: Task) => void) | undefined;
+  /** Opens a task's chat: a settled row reopens its task and opens it, as the desktop's does. */
+  onOpen?: ((key: string) => void) | undefined;
 }) {
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
@@ -222,9 +238,9 @@ export function useTaskActions({
   // The list shown came from that gateway, which is the one named now.
   const here = sendWait(opened, state) === null;
   // The state as it is now, for a choice or an answer that comes later.
-  const latest = useRef({ state, opened, openKey, onTaskGone, onOpenBeside });
+  const latest = useRef({ state, opened, openKey, onTaskGone, onOpenBeside, onOpen });
   useEffect(() => {
-    latest.current = { state, opened, openKey, onTaskGone, onOpenBeside };
+    latest.current = { state, opened, openKey, onTaskGone, onOpenBeside, onOpen };
   });
   const mounted = useRef(false);
   // The owner of this list's sheets: putting them away never closes the chat's beside it.
@@ -296,8 +312,42 @@ export function useTaskActions({
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   // Archived tasks this phone deleted or restored: gone from the group at once.
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
+  // Tasks whose circle was tapped, checked until they leave the list; while one waits out its
+  // moment, a second tap takes it back. A list that goes before then settles it at once, as the
+  // desktop's circle does.
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
+  const holds = useRef(
+    new Map<string, { timer: ReturnType<typeof setTimeout>; settle: (leaving: boolean) => void }>(),
+  );
+  useEffect(
+    () => () =>
+      holds.current.forEach((hold) => {
+        clearTimeout(hold.timer);
+        hold.settle(true);
+      }),
+    [],
+  );
 
   const tasks = state.tasksByBot[bot.id] ?? [];
+  const checkedListed = [...checked].filter((key) => tasks.some((task) => task.key === key));
+  if (checkedListed.length !== checked.size) setChecked(new Set(checkedListed));
+  // Its task settled or reopened another way, or gone from the list: the circle's moment ends.
+  const cancelHold = (key: string) => {
+    clearTimeout(holds.current.get(key)?.timer);
+    holds.current.delete(key);
+  };
+  useEffect(() => {
+    for (const key of holds.current.keys())
+      if (!tasks.some((task) => task.key === key)) cancelHold(key);
+  });
+  const uncheck = (key: string) =>
+    mounted.current &&
+    setChecked((all) => {
+      if (!all.has(key)) return all;
+      const next = new Set(all);
+      next.delete(key);
+      return next;
+    });
   const listedNow = () => client.store.get().tasksByBot[bot.id] ?? [];
   // A rename sheet belongs to its task on its gateway: either gone, it closes and sends nothing.
   const renameGone =
@@ -310,7 +360,7 @@ export function useTaskActions({
   });
   const settled = pendingRenames(renames, tasks);
   if (settled !== renames) setRenames(settled);
-  // The Restore line: offered once the list no longer has the task, gone once it has it again.
+  // The Undo line: offered once the list no longer has the task, gone once it has it again.
   const restoring = notice?.restore;
   if (restoring) {
     const listed = tasks.some((task) => task.key === restoring.task.key);
@@ -545,14 +595,24 @@ export function useTaskActions({
     );
   };
 
-  const archive = (task: Task, at: GatewayStamp) => {
+  /**
+   * Settle a task. From the menu or a swipe, one with something running, queued or waiting asks
+   * "Stop and settle" first; from the circle (`fromCircle`) it settles nothing, stops nothing and
+   * says why.
+   */
+  const archive = (task: Task, at: GatewayStamp, fromCircle = false) => {
+    // Settled another way while its circle waited: the circle's own settle has left `holds`.
+    if (holds.current.has(task.key)) {
+      cancelHold(task.key);
+      uncheck(task.key);
+    }
     const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
-      if (stoppedRun) say(TASK_SAID.archived(task.title));
-      // The line offers the way back. The gateway's archive ends anything running in the task: a
+      if (stoppedRun) say(SETTLE_SAID.archived(task.title));
+      // The line offers the way back. The engine's archive ends anything running in the task: a
       // run that had just started is said there.
       const line: Notice = {
-        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
+        text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
         tone: "info",
         restore: {
           task: { key: task.key, title: task.title },
@@ -561,45 +621,93 @@ export function useTaskActions({
         },
       };
       tell(line);
-      handing.current = {
+      const handed = {
         botId: bot.id,
         at,
         notice: { ...line, text: redact(line.text) },
         until: Date.now() + NOTICE_MS,
       };
+      // Settled as the list went: its line waits for the next list of this bot.
+      if (mounted.current) handing.current = handed;
+      else handedByClient.set(client, [...(handedByClient.get(client) ?? []), handed]);
       await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
     const askStop = () => {
       const held = { ...heldListed(task), active: true };
       ask(
-        stopAndArchiveQuestion(task.title, bot.name),
+        stopAndSettleQuestion(task.title, bot.name),
         at,
         held,
         null,
-        () => void run(TASK_FAILED.archive(task.title), () => act(true, held)),
+        () => void run(SETTLE_FAILED.archive(task.title), () => act(true, held)),
       );
     };
-    if (isActive(task)) return askStop();
+    // Nothing failed: the ordinary line says why, and goes by itself.
+    // The circle shows the working ring again, not its check.
+    const busyLine = () => {
+      uncheck(task.key);
+      tell({ text: SETTLE_BUSY, tone: "info" });
+    };
+    if (isActive(task)) return fromCircle ? busyLine() : askStop();
     // The task may have started working since its row was drawn: the engine sends nothing then,
-    // and the person gets the same question as for a task that was already working, unless a
-    // newer sheet or question came meanwhile, or the list went: then the line says it.
+    // and the person gets the same question, or from the circle the same line, as for a task that
+    // was already working, unless a newer sheet or question came meanwhile, or the list went: then
+    // the line says it.
     const ticket = asked.current;
-    void run(TASK_FAILED.archive(task.title), async () => {
+    void run(SETTLE_FAILED.archive(task.title), async () => {
       try {
         await act(false, heldListed(task));
       } catch (failure) {
+        uncheck(task.key);
         const current = mounted.current && ticket === asked.current;
         if (current && failure instanceof Error && failure.message.includes(ACTIVE_RUN_MESSAGE))
-          askStop();
+          if (fromCircle) busyLine();
+          else askStop();
         else throw failure;
       }
     });
   };
 
+  /** The circle: checked for a moment, then settled; a second tap meanwhile takes it back. */
+  const tapCircle = (task: Task) => {
+    const hold = holds.current.get(task.key);
+    if (hold !== undefined) {
+      clearTimeout(hold.timer);
+      holds.current.delete(task.key);
+      return uncheck(task.key);
+    }
+    if (checked.has(task.key)) return;
+    if (isActive(task)) return archive(task, opened, true);
+    const at = opened;
+    const held = heldListed(task);
+    setChecked((all) => new Set(all).add(task.key));
+    // Leaving, the list can no longer say why it settles nothing: it only checks the task and the
+    // gateway are still the ones the circle was tapped on.
+    const settle = (leaving: boolean) => {
+      holds.current.delete(task.key);
+      const connection = client.store.get().connection;
+      const why = leaving
+        ? stillOn(at, connection) && canWrite(connection) && sameTask(held, listedNow(), null)
+          ? null
+          : W.taskChanged
+        : changed(at, held);
+      if (why) {
+        uncheck(task.key);
+        return tell({ text: why, tone: "danger" });
+      }
+      archive(
+        listedNow().find((each) => each.key === task.key)!,
+        at,
+        true,
+      );
+    };
+    holds.current.set(task.key, { timer: setTimeout(() => settle(false), SETTLE_HOLD_MS), settle });
+  };
+
   /**
-   * Restore names no gateway of its own: it goes only while the list is on the one it was read on.
-   * From the line right after an archive, an Archived read that doesn't list the task yet says
+   * Reopen names no gateway of its own: it goes only while the list is on the one it was read on.
+   * From the line right after a settle, a Settled read that doesn't list the task yet says
    * nothing against it; one that lists another session there does.
    */
   const restore = (
@@ -607,18 +715,21 @@ export function useTaskActions({
     held: HeldTask,
     at: GatewayStamp,
     archivedHere = false,
+    open = false,
   ) => {
+    cancelHold(task.key);
     const read = archivedRead.current;
     const unread = archivedHere && !read?.some((each) => each.key === held.key);
     const why =
       notHere(at) ?? (sameTask(held, listedNow(), unread ? null : read) ? null : W.taskChanged);
     if (why) return tell({ text: why, tone: "danger" });
-    void run(TASK_FAILED.restore(task.title), async () => {
+    void run(SETTLE_FAILED.restore(task.title), async () => {
       await send({ type: "restoreTask", key: task.key, stamp: at });
       goneFromArchive(task);
       if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
-      say(TASK_SAID.restored(task.title));
+      say(SETTLE_SAID.restored(task.title));
+      if (open && mounted.current) latest.current.onOpen?.(task.key);
     });
   };
 
@@ -774,15 +885,18 @@ export function useTaskActions({
     };
   };
 
-  /** A listed task's swipe: Archive, which asks first while its run is going, as the sheet's does. */
+  /**
+   * A listed task's swipe, at its leading edge: Settle, which asks first while its run is going, as
+   * the menu's does.
+   */
   const swipe = (task: Task, done: () => void): SwipeAction[] =>
     here &&
     !busy.has(task.key) &&
     heldTaskActions(task, writes, liveWrite, tasks, engine).includes("archive")
       ? [
           {
-            testID: `swipe-archive-${redact(task.key)}`,
-            label: TASK_MENU_WORDS.archive,
+            testID: `swipe-settle-${redact(task.key)}`,
+            label: SETTLE_MENU_WORDS.archive,
             tone: "accent",
             onPress: () => {
               done();
@@ -793,17 +907,36 @@ export function useTaskActions({
       : [];
 
   /** An archived task: Restore, or Delete asked first, from the read it came from. */
-  const archivedChoice = (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => {
+  const archivedChoice = (
+    task: ArchivedTask,
+    action: ArchivedMenuItem,
+    at: GatewayStamp,
+    open = false,
+  ) => {
     const held = heldArchived(task);
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
-    if (action === "restore") restore(task, held, at);
+    if (action === "restore") restore(task, held, at, false, open);
     else remove(task, held, at, false);
+  };
+
+  /** A listed task's circle, or none where it can't be settled from this list. */
+  const circle = (task: Task): Circle | null => {
+    const state =
+      here && !busy.has(task.key)
+        ? settleCircle(
+            task,
+            heldTaskActions(task, writes, liveWrite, tasks, engine),
+            checked.has(task.key),
+          )
+        : null;
+    return state && { key: task.key, title: task.title, state, onPress: () => tapCircle(task) };
   };
 
   return {
     row,
     swipe,
+    circle,
     /** The title a row shows: a rename sent from here at once. */
     title: (task: Task) => shownTitle(task, renames),
     busy: (key: string) => busy.has(key),
@@ -892,7 +1025,7 @@ export function useTaskActions({
   };
 }
 
-/** The line under a list after an action: its words, Restore when it has one, and Dismiss. */
+/** The line under a list after an action: its words, Undo when it has one, and Dismiss. */
 export function TaskNotice({
   notice,
   onRestore,
@@ -938,8 +1071,8 @@ export function TaskNotice({
       {notice.restore && notice.left && (
         <Button
           testID="task-notice-restore"
-          label={ARCHIVED_RESTORE}
-          spoken={`${ARCHIVED_RESTORE} ${redact(notice.restore.task.title)}`}
+          label={UNDO_SETTLE}
+          spoken={redact(SETTLED_WORDS.row(notice.restore.task.title))}
           style={{ minHeight: TOUCH.taskRow }}
           onPress={() => onRestore(notice.restore!)}
         />
@@ -954,7 +1087,45 @@ export function TaskNotice({
     </View>
   );
 }
-const ARCHIVED_RESTORE = archivedTaskWords("restore");
+
+/**
+ * A task row's circle at its left, over the row's own leading space: open, checked in the tint
+ * once tapped, or the working ring while something runs. Its own button, 44 points square,
+ * beside the row's, which still opens the chat.
+ */
+/** `id` tells apart two circles of one task on a screen. */
+export function SettleCircle({ circle, id = "settle" }: { circle: Circle; id?: string }) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  return (
+    <Pressable
+      testID={`${id}-${redact(circle.key)}`}
+      accessibilityRole="button"
+      accessibilityLabel={redact(SETTLED_WORDS.control(circle.title))}
+      accessibilityState={{ checked: circle.state === "checked" }}
+      accessibilityHint={circle.state === "busy" ? SETTLE_BUSY : undefined}
+      onPress={() => circle.onPress()}
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        bottom: 0,
+        width: TOUCH.taskRow,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {circle.state === "busy" ? (
+        <StateMark state="working" />
+      ) : (
+        <SettleIcon
+          checked={circle.state === "checked"}
+          color={circle.state === "checked" ? c.accent : c["text-faint"]}
+        />
+      )}
+    </Pressable>
+  );
+}
 
 /**
  * Rename: a sheet with the task's title in a field, focused and selected, Cancel and Save. An
@@ -1068,9 +1239,10 @@ function RenameSheet({
 }
 
 /**
- * The bot's "Archived" group under its tasks (F-277), where the connection writes: read from the
- * gateway when it opens and again when the bot's tasks change or another gateway connects, and
- * nothing of it kept. A row's sheet, on a tap or a hold, has Restore and Delete.
+ * The bot's "Settled" group under its tasks (F-277), where the connection writes, with the
+ * engine's count: read from the engine when it opens and again when the bot's tasks change or
+ * another connection starts, and nothing of it kept. A tap on a row reopens its task, as does a
+ * swipe right; a hold has Reopen and Delete.
  */
 function ArchivedGroup({
   state,
@@ -1095,13 +1267,21 @@ function ArchivedGroup({
   /** Each read's tasks, or null when none is shown. */
   onRead: (tasks: ArchivedTask[] | null) => void;
   onHold: (task: ArchivedTask, at: GatewayStamp) => void;
-  onAction: (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => void;
+  /** `open` when the row itself was tapped: its task's chat opens too. */
+  onAction: (
+    task: ArchivedTask,
+    action: ArchivedMenuItem,
+    at: GatewayStamp,
+    open?: boolean,
+  ) => void;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<(ArchivedList & { at: GatewayStamp }) | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The row swiped open: one at a time.
+  const [swiped, setSwiped] = useState<string | null>(null);
   const keys = tasks.map((task) => task.key).join("\n");
   const goneKeys = [...gone].map(([key, at]) => `${key} ${at}`).join("\n");
   const kinds = `${state.showChannelChats === true}:${state.showOtherToolSessions === true}`;
@@ -1132,12 +1312,19 @@ function ArchivedGroup({
   const read = list && at && sameStamp(list.at, at) ? list.tasks : null;
   const rows = read && shownArchived(read, gone);
   useEffect(() => onRead(open ? read : null), [open, read, onRead]);
+  if (swiped !== null && !rows?.some((task) => task.key === swiped)) setSwiped(null);
+  // How many the bot has settled: the engine's count, and while the group is open, its rows.
+  const shown = open ? rows : null;
+  const count = shown ? shown.length : (bot.archivedTasks ?? 0);
+  const counted = count > 0 ? `${count}${shown && list?.more ? "+" : ""}` : null;
   return (
     <View testID="archived-group" style={{ marginTop: S["space-2"] }}>
       <Pressable
         testID="archived-toggle"
         accessibilityRole="button"
-        accessibilityLabel={ARCHIVED_WORDS.group}
+        accessibilityLabel={
+          counted ? `${SETTLED_WORDS.group}, ${SETTLED_WORDS.count(count)}` : SETTLED_WORDS.group
+        }
         accessibilityHint={W.archivedOpen(redact(bot.name))}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen((was) => !was)}
@@ -1155,11 +1342,16 @@ function ArchivedGroup({
           <ChevronIcon color={c["text-faint"]} />
         </View>
         <Txt size={S["text-base"]} color="text-muted">
-          {ARCHIVED_WORDS.group}
+          {SETTLED_WORDS.group}
         </Txt>
+        {counted && (
+          <Txt testID="archived-count" size={S["text-sm"]} color="text-faint">
+            {counted}
+          </Txt>
+        )}
       </Pressable>
       {open && (
-        <View testID="archived-list" accessibilityLabel={redact(ARCHIVED_WORDS.list(bot.name))}>
+        <View testID="archived-list" accessibilityLabel={redact(SETTLED_WORDS.list(bot.name))}>
           {error ? (
             <Txt
               testID="archived-note"
@@ -1168,7 +1360,7 @@ function ArchivedGroup({
               accessibilityRole="alert"
               style={{ padding: S["space-3"] }}
             >
-              {ARCHIVED_WORDS.failed(error)}
+              {SETTLED_WORDS.failed(error)}
             </Txt>
           ) : rows === null ? (
             <Txt
@@ -1177,7 +1369,7 @@ function ArchivedGroup({
               color="text-faint"
               style={{ padding: S["space-3"] }}
             >
-              {ARCHIVED_WORDS.loading}
+              {SETTLED_WORDS.loading}
             </Txt>
           ) : rows.length === 0 ? (
             <Txt
@@ -1186,19 +1378,22 @@ function ArchivedGroup({
               color="text-faint"
               style={{ padding: S["space-3"] }}
             >
-              {ARCHIVED_WORDS.none}
+              {SETTLED_WORDS.none}
             </Txt>
           ) : (
             rows.map((task) => {
               const time = task.archivedAt === null ? "" : rowTime(task.archivedAt, now);
               const actions = archivedTaskActions(true);
-              return (
+              const reopen = () => {
+                setSwiped(null);
+                if (list) onAction(task, "restore", list.at, true);
+              };
+              const drawn = (
                 <Pressable
-                  key={task.key}
                   testID={`archived-task-${redact(task.key)}`}
                   accessibilityRole="button"
-                  accessibilityLabel={redact(ARCHIVED_WORDS.row(task.title))}
-                  accessibilityHint={time ? ARCHIVED_WORDS.at(time) : undefined}
+                  accessibilityLabel={redact(SETTLED_WORDS.row(task.title))}
+                  accessibilityHint={time ? SETTLED_WORDS.at(time) : undefined}
                   accessibilityActions={actions.map((action) => ({
                     name: action,
                     label: archivedTaskWords(action),
@@ -1208,7 +1403,7 @@ function ArchivedGroup({
                     if (action && list) onAction(task, action, list.at);
                   }}
                   delayLongPress={HOLD_MS}
-                  onPress={() => list && onHold(task, list.at)}
+                  onPress={() => (swiped === null ? reopen() : setSwiped(null))}
                   onLongPress={() => list && onHold(task, list.at)}
                   style={({ pressed }) => ({
                     minHeight: TOUCH.taskRow,
@@ -1222,6 +1417,7 @@ function ArchivedGroup({
                     backgroundColor: pressed ? c["bg-hover"] : "transparent",
                   })}
                 >
+                  <SettleIcon checked color={c["text-faint"]} />
                   <Name
                     size={S["text-base"]}
                     color="text-muted"
@@ -1240,11 +1436,30 @@ function ArchivedGroup({
                   )}
                 </Pressable>
               );
+              return (
+                <SwipeRow
+                  key={task.key}
+                  edge="leading"
+                  full
+                  actions={[
+                    {
+                      testID: `swipe-reopen-${redact(task.key)}`,
+                      label: SETTLE_MENU_WORDS.restore,
+                      tone: "accent",
+                      onPress: reopen,
+                    },
+                  ]}
+                  open={swiped === task.key}
+                  onOpenChange={(opened) => setSwiped(opened ? task.key : null)}
+                >
+                  {drawn}
+                </SwipeRow>
+              );
             })
           )}
           {rows && list?.more && (
             <Txt size={S["text-sm"]} color="text-faint" style={{ padding: S["space-3"] }}>
-              {ARCHIVED_WORDS.more}
+              {SETTLED_WORDS.more}
             </Txt>
           )}
         </View>

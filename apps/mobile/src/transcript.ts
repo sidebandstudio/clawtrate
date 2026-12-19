@@ -21,6 +21,7 @@
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
+import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
   callFromBlock,
@@ -30,7 +31,6 @@ import {
   foldLineOf,
   groupFeed,
   isSteerRow,
-  lineOf,
   questionPending,
   readingContextOf,
   replyAwaited,
@@ -140,7 +140,10 @@ export type ChatRow =
   | { kind: "note"; id: string; text: string }
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
   | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
-  /** A bot's own line on the engine, one it made or its own rename, with its buttons (`BotLine`). */
+  /**
+   * A bot's own line on the engine, one it made, its own rename or a skill it learned, with its
+   * buttons (`BotLine`).
+   */
   | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string }
   /** A run going on now: the status line (`RunningLine`). */
   | ({ kind: "running"; id: string } & RunningLine)
@@ -534,7 +537,7 @@ function rowsOf(
   const rows: ChatRow[] = [];
   if (item.engineLine) {
     const line = item.engineLine;
-    if (line.kind === "bot-made" || line.kind === "bot-renamed") {
+    if (line.kind === "bot-made" || line.kind === "bot-renamed" || line.kind === "skill-learned") {
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName });
       return rows;
     }
@@ -612,7 +615,7 @@ function rowsOf(
     } else if (group.type === "action") {
       thought(group.thought);
       const call = seen(group.call, link);
-      const line = lineOf(call, ctx);
+      const line = shownLineOf(call, ctx);
       turn.push({
         kind: "action",
         id: group.key,

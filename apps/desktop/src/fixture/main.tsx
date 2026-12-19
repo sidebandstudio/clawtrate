@@ -24,6 +24,8 @@
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 //   &long=400                                      Otto's disk task with 400 messages (long-task.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
+//   &calls=history, &calls=on                      past calls with the task's bot (call-scene.ts)
+//   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
@@ -49,6 +51,8 @@ import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
 import { engineUpdateScene, isEngineUpdateScene } from "./engine-update.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
+import { callScene } from "./call-scene.ts";
+import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
 
 const params = new URLSearchParams(location.search);
@@ -128,6 +132,8 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   phone: params.get("phone"),
   other: params.get("other"),
   engine: params.get("engine") === "on",
+  briefs: params.get("briefs") === "on",
+  briefTurnOn: params.get("briefon"),
   wifi: params.get("wifi"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
@@ -189,6 +195,8 @@ const setLowPower = (on: boolean) => {
 // Dictate's scripted speech source, only where the address asks for it: no microphone otherwise.
 const speech = fixtureSpeech(params);
 if (speech) bridge.speech = speech;
+// A call's scripted listening and voice, only where the address asks for them.
+const callSpeech = fixtureCallSpeech(params, bridge);
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -215,6 +223,11 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 const engineScene = params.get("engineupdate");
 if (isEngineUpdateScene(engineScene))
   bridge.setState((state) => engineUpdateScene(engineScene, state));
+// Past calls with the open task's bot (`calls=`), on an engine that keeps them.
+if (params.has("calls"))
+  bridge.setState((state) =>
+    callScene(params.get("calls"), state, params.get("task") ?? OPEN_TASK, Date.now()),
+  );
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
@@ -228,6 +241,8 @@ Object.assign(window, {
   clawtrateThermal: setThermal,
   clawtrateLowPower: setLowPower,
   clawtrateSpeech: speech,
+  clawtrateCallSpeech: callSpeech?.speech ?? null,
+  clawtrateVoice: callSpeech?.voice ?? null,
 });
 
 // The sheet has no app around it to apply the theme from the address.

@@ -103,6 +103,10 @@ vi.mock("../src/components/VerticalBar.tsx", async (load) => ({
   ...(await load<Record<string, unknown>>()),
   useVerticalBar: () => false,
 }));
+vi.mock("../src/components/NavBar.tsx", async (load) => ({
+  ...(await load<Record<string, unknown>>()),
+  useNavBar: () => false,
+}));
 vi.mock("react-native", async () => ({
   ...(await import("./animated-native.ts")).animatedNative(),
   AccessibilityInfo: {

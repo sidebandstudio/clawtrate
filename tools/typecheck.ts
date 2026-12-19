@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
 const TSGO = join(ROOT, "node_modules/@typescript/native-preview/bin/tsgo");
+const CACHE = join(ROOT, "node_modules/.cache/tsgo");
 
 // Packages whose `tsconfig.test.json` uses identical compilerOptions and already includes every
 // file from `tsconfig.json`. Checking both runs the same program twice with no extra boundary.
@@ -66,7 +67,10 @@ function discoverConfigs(filters: string[]): string[] {
 
 function runConfig(config: string): Promise<{ config: string; code: number; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [TSGO, "-p", config, "--noEmit"], {
+    // One build-info file per config keeps unchanged files from being checked again on the next run.
+    const buildInfo = join(CACHE, `${config.replaceAll("/", "__")}.tsbuildinfo`);
+    const args = ["-p", config, "--noEmit", "--incremental", "--tsBuildInfoFile", buildInfo];
+    const child = spawn(process.execPath, [TSGO, ...args], {
       cwd: ROOT,
       stdio: ["ignore", "pipe", "pipe"],
     });
