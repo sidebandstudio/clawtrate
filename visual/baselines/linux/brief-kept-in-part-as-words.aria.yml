@@ -1,0 +1,16 @@
+- group "Marlow":
+  - heading "Friday brief" [level=2]
+  - heading "Needs you" [level=3]
+  - list:
+    - listitem: The DNS blocklist update failed twice and still shows failed. [1]
+  - heading "Overnight" [level=3]
+  - list:
+    - listitem: "Otto finished last night's backup check: 410 GB, in line with last week. [2]"
+  - paragraph: "Read 1 bot's work since the last brief: 3 tasks and 1 failed task."
+  - list:
+    - listitem: DNS blocklist review
+    - listitem: Weekly backup check
+- toolbar "Actions for Marlow's message":
+  - button "Add a reaction to Marlow's message"
+  - button "Reply in a thread to Marlow's message"
+  - button "More for Marlow's message"

@@ -41,6 +41,7 @@ import {
   type TranscriptItem,
   type ChatFile,
   type ChatPicture,
+  type RoutineBrief,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -91,6 +92,8 @@ import {
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
 import { callsClawtrateTool, failedCallKept } from "../live.ts";
+import { BriefReply } from "../brief/BriefReply.tsx";
+import { drawnBrief } from "../brief/words.ts";
 
 /** What a non-action entry of a record is. */
 export type FeedRef =
@@ -106,6 +109,8 @@ export type FeedRef =
       files?: ChatFile[];
       /** The bubble's timestamp, also used by the pane for files it carried. */
       sentAt?: number | null;
+      /** A brief a brief routine published, drawn as the brief in place of its words. */
+      brief?: RoutineBrief | undefined;
     }
   | { t: "preamble"; preamble: Preamble }
   | { t: "reply"; run: Run }
@@ -373,6 +378,9 @@ function itemEntries(
   let r = 0;
   // A bubble is keyed by its text, not its place, so a block history adds before it keeps it.
   const seen = new Map<string, number>();
+  // A brief its reply carries, drawn once, in place of the reply's words, when the state kept it
+  // whole.
+  let brief = drawnBrief(item);
   // The calls the engine's record places before this message come first (`followsCall`).
   if (record && item.followsCall) record.through(item.followsCall, entries);
   item.blocks.forEach((block, i) => {
@@ -385,7 +393,7 @@ function itemEntries(
       const head = block.text.slice(0, 64);
       const n = (seen.get(head) ?? 0) + 1;
       seen.set(head, n);
-      if (block.text.trim())
+      if (block.text.trim()) {
         entries.push({
           type: "bubble",
           id: `${item.id}:t:${n}:${head}`,
@@ -395,8 +403,11 @@ function itemEntries(
             sentAt: item.timestamp,
             messageId: block.messageId,
             cut: cutOf(item, i),
+            ...(brief && { brief }),
           },
         });
+        brief = null;
+      }
     } else if (block.kind === "reasoning") {
       if (fromEngine) return;
       const step = engineIds ? reasoningSteps[r] : undefined;
@@ -1119,7 +1130,9 @@ const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "te
           : null
       }
     >
-      {drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
+      {ref.brief ? (
+        <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} />
+      ) : drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
         // Its drafts are cards between bubbles of the bot's own words.
         <WithDrafts
           text={ref.text}
