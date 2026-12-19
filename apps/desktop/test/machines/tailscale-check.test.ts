@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MachinesRuntime } from "../../src/host/machines.ts";
-import { answerMachineCommand } from "../../src/main/machine-commands.ts";
+import { answerMachineCommand, isMachineCommand } from "../../src/main/machine-commands.ts";
 import { isTailscaleCheckLink, tailscaleCheck } from "../../src/main/machines/tailscale-check.ts";
 
 const PAGE = "https://login.tailscale.com/a/0example1";
@@ -72,6 +72,22 @@ describe("F-716: Tailscale SSH's check banner", () => {
 describe("F-716: Verify with Tailscale", () => {
   const holding = (page: string | null) =>
     ({ closed: false, checkLink: () => page }) as unknown as MachinesRuntime;
+
+  it("F-716: only the app's own page can retry a check on a live machine host", async () => {
+    const command = { type: "machineRetryCheck", name: "studio", key: 123 } as const;
+    const calls: unknown[] = [];
+    const retryCheck = (name: string, key: number) => void calls.push({ name, key });
+    const machines = { ...holding(null), retryCheck };
+    const open = async () => void calls.push("opened");
+    expect(isMachineCommand(command)).toBe(true);
+    expect(isMachineCommand({ type: "retry" })).toBe(false);
+    await answerMachineCommand(command, machines, () => false, open);
+    await answerMachineCommand(command, null, () => true, open);
+    await answerMachineCommand(command, { ...machines, closed: true }, () => true, open);
+    expect(calls).toEqual([]);
+    await answerMachineCommand(command, machines, () => true, open);
+    expect(calls).toEqual([{ name: "studio", key: 123 }]);
+  });
 
   it("opens the check's page only once the main process checks it again, for the app's own page", async () => {
     const opened: string[] = [];

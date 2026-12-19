@@ -110,10 +110,16 @@ describe("the plan", () => {
     }
   });
 
-  it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
+  it("runs the Windows job for the desktop app's engine process and the suites that job runs", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);
     expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(unitAndWindows);
+    expect(pr(["apps/desktop/test/machines/windows-forward.test.ts"])).toEqual(unitAndWindows);
+    expect(pr(["packages/engine-client/src/client.ts"])).toEqual({
+      ...unitAndWindows,
+      "e2e-engine": true,
+      visual: true,
+    });
     // The macos job packages the app and e2e-engine runs the web host's engine helpers, so src/engine brings both in.
     expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({
       ...unitAndWindows,

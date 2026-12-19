@@ -76,7 +76,7 @@ export async function serviceInstall(
 }
 
 export async function keepRunning(
-  transport: Transport,
+  transport: Transport<unknown>,
   name: string,
   looked: Looked,
   options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},

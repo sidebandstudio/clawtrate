@@ -81,7 +81,7 @@ const MACHINES: Readonly<Record<string, "arm64" | "x64">> = {
 };
 
 export async function look(
-  transport: Transport,
+  transport: Transport<unknown>,
   name: string,
   options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
 ): Promise<LookResult> {

@@ -46,6 +46,68 @@ const onBox = (change: Change = {}): Change => ({
   ...change,
 });
 
+// The local Windows engine reports "this PC". The remote keeps its SSH name.
+const windowsBox = onBox({
+  ...ENDED,
+  otherComputer: { name: "homelab", host: "homelab", current: true, here: "this PC" },
+  machine: { kept: { name: "homelab", current: true, revoked: true, removal: null }, run: null },
+});
+
+/** Replay host states from the stream tests. Only a successful Add replaces homelab. */
+async function machineRun(
+  page: Page,
+  name: string,
+  phase: "waiting" | "ended" | "pending" | "next" | "done",
+) {
+  await page.evaluate(
+    ({ name, phase, key }) => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        }
+      ).clawtrateFixture;
+      const done = phase === "done";
+      const ended = phase === "ended";
+      const current = done ? name : "homelab";
+      fixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          ...(done ? { status: "connected" as const, error: null } : {}),
+          computer: current,
+          otherComputer: { name: current, host: current, current: true, here: "this PC" },
+          machine: {
+            kept: { name: current, current: true, revoked: !done, removal: null },
+            run: {
+              name,
+              step: name === "studio" && phase === "pending" ? "connected" : "connect",
+              status: done ? "done" : ended ? "stopped" : "running",
+              results: ended ? { connect: { state: "connect-failed", at: "pair" } } : {},
+            },
+            ...(done || phase === "pending"
+              ? {}
+              : {
+                  check: { name, key, state: ended ? ("ended" as const) : ("waiting" as const) },
+                }),
+          },
+        },
+      }));
+    },
+    { name, phase, key: phase === "next" ? 2 : 1 },
+  );
+}
+
+async function expectRetry(page: Page, name: string) {
+  const commands = await page.evaluate(() =>
+    (
+      window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+    ).clawtrateFixture.sent.filter((command) =>
+      ["machineRetryCheck", "retry", "machineVerify"].includes(command.type),
+    ),
+  );
+  expect(commands).toEqual([{ type: "machineRetryCheck", name, key: 1 }]);
+}
+
 /** The app on a computer added with a setup code. */
 const onCode: Change = {
   computer: "studio",
@@ -146,6 +208,10 @@ async function open(
     },
     { change, removal, phone, joins, joined: JOINED, agents: AGENTS },
   );
+  return openMachines(page);
+}
+
+async function openMachines(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
@@ -341,6 +407,89 @@ for (const theme of ["dark", "light"] as const) {
         ).toBeVisible();
         await expect(settings.getByRole("button", { name: "Connect again" })).toBeVisible();
         await picture(page, name("ssh-ended"));
+      });
+
+      test("F-716: the SSH machine's page, not connected, once Connect again's check ended: Try again asks again", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, windowsBox);
+        await machinePage(page, settings, "ssh");
+        const card = settings.getByTestId("other-ended");
+        // Connect again's try waits on Tailscale's check: the prompt opens by itself, once.
+        await machineRun(page, "homelab", "waiting");
+        const prompt = page.getByTestId("tailscale-check");
+        await expect(prompt.getByRole("heading")).toHaveText("Verify access to homelab");
+        await prompt.getByRole("button", { name: "Later" }).click();
+        await expect(card).toContainText("Tailscale needs you to verify access to homelab.");
+        await expect(card.getByRole("button")).toHaveText(["Verify"]);
+
+        // Its code ran out with the check unanswered: the page offers a new try, no stale page.
+        await machineRun(page, "homelab", "ended");
+        await expect(prompt).toHaveCount(0);
+        await expect(card).toContainText("Tailscale's check for homelab ended");
+        await expect(card.getByRole("button")).toHaveText(["Try again"]);
+        // The host answers the retry with Connect again, which makes a new code.
+        await expect(card).toContainText("This PC is no longer connected to homelab");
+        await card.getByRole("button", { name: "Try again" }).click();
+        await expectRetry(page, "homelab");
+        await machineRun(page, "homelab", "pending");
+        await expect(card).toContainText("Connecting to homelab");
+        await expect(card).not.toContainText("removed");
+        const pending = card.getByRole("button");
+        await expect(pending).toBeDisabled();
+        await expect(pending).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expectRetry(page, "homelab");
+        await machineRun(page, "homelab", "next");
+        await expect(prompt.getByRole("heading")).toHaveText("Verify access to homelab");
+        await page.keyboard.press("Escape");
+        await expect(prompt).toHaveCount(0);
+        await expect(card.getByRole("button", { name: "Verify" })).toBeFocused();
+        await machineRun(page, "homelab", "done");
+        await expect(card).toHaveCount(0);
+        await openMachines(page);
+        await expect(settings.locator('[data-machine="ssh"]')).toContainText("homelabYour bots");
+        await expect(settings.getByTestId("machine-state")).toContainText("Connected");
+      });
+
+      test("F-716: Add retries studio's own check while homelab is current", async ({ page }) => {
+        const settings = await open(page, theme, windowsBox);
+        const current = settings.locator('[data-machine="ssh"]');
+        await expect(current).toContainText("homelabYour bots");
+        await settings.getByRole("button", { name: /^Add a machine/ }).click();
+        const add = page.getByTestId("add-machine");
+        await add.getByRole("textbox").fill("studio");
+        await add.getByRole("button", { name: "Add", exact: true }).click();
+        const run = page.getByTestId("machine-run");
+        await expect(run).toBeVisible();
+        await machineRun(page, "studio", "waiting");
+        const prompt = page.getByTestId("tailscale-check");
+        await expect(prompt.getByRole("heading")).toHaveText("Verify access to studio");
+        await prompt.getByRole("button", { name: "Later" }).click();
+        await run.getByRole("button", { name: "Verify" }).click();
+        await expect(prompt).toBeVisible();
+        await machineRun(page, "studio", "ended");
+        await expect(prompt.getByRole("heading")).toHaveText("Tailscale's check for studio ended");
+        await page.keyboard.press("Escape");
+        await expect(run.getByRole("heading")).toHaveText("Tailscale's check for studio ended");
+        await expect(run.getByRole("heading")).toBeFocused();
+        await run.getByRole("button", { name: "Try again" }).click();
+        await expectRetry(page, "studio");
+        await machineRun(page, "studio", "pending");
+        await expect(run.getByRole("heading")).toBeFocused();
+        await expect(run).toContainText("Connecting over SSH");
+        await expect(run).toContainText("studio");
+        await expect(run).not.toContainText("removed");
+        await expect(current).toContainText("homelabYour bots");
+        await machineRun(page, "studio", "next");
+        await expect(prompt.getByRole("heading")).toHaveText("Verify access to studio");
+        await machineRun(page, "studio", "done");
+        await expect(prompt).toHaveCount(0);
+        await expect(run).toHaveCount(0);
+        await openMachines(page);
+        await expect(current).toContainText("studioYour bots");
+        await expect(current).toContainText("Connected");
+        await expect(current).not.toContainText("homelab");
       });
 
       test("Remove: what it does, then Remove", async ({ page }) => {

@@ -21,7 +21,7 @@ const REMOVE_STEPS: readonly RemoveStep[] = ["root", "home", "link", "program"];
 export const lingerOffCommandFor = (user: string): string => `loginctl disable-linger ${user}`;
 
 export async function remove(
-  transport: Transport,
+  transport: Transport<unknown>,
   name: string,
   options: { signal?: StopSignal } = {},
 ): Promise<RemoveResult> {

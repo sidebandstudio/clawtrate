@@ -39,6 +39,7 @@ import {
   type StartRecovery,
 } from "@clawtrate/engine-client";
 import {
+  CHECK_WAIT_MS,
   connect,
   foundMachines,
   install,
@@ -54,8 +55,9 @@ import {
   type Transport,
 } from "@clawtrate/machines";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import type { Duplex } from "node:stream";
 import { windowSession } from "./engine-runtime.ts";
-import { throughSocket } from "./machine-socket.ts";
+import { throughSocket, throughStream } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import { JOIN_WAIT_MS, REVOKE_WAIT_MS, type OtherComputerRuntime } from "./other-computer.ts";
 import { pairingId, type Pairing, type SavedView, type SavedViews } from "./saved-view.ts";
@@ -92,6 +94,12 @@ const SESSION_ENDED: ConnectionError = {
  */
 const UNREACHED: MachineResult & { at: string } = { state: "remove-failed", at: "reach" };
 const NO_ANSWER: MachineResult & { at: string } = { state: "remove-failed", at: "no-answer" };
+
+/**
+ * A pairing code is sent only while at least this much of it is left, by its `expiresAt` on this
+ * computer's clock, so that it reaches the engine before its end.
+ */
+export const PAIR_SEND_MARGIN_MS = 15_000;
 
 /** A phone's link to the engine at `phone`, its host written as the engine's tunnel writes it. */
 const phoneLink = ({ host, port }: PhoneAddress, code: string) =>
@@ -174,7 +182,7 @@ export function sealedMachineStore(path: string, box: SecretBox | null): Machine
 export type MachinesOptions = {
   /** The other computer's runtime, over this computer's engine. */
   computers: OtherComputerRuntime;
-  transport: Transport;
+  transport: Transport<Duplex>;
   store: MachineStore;
   /** The release's engine package that `install` takes, or null when this build has none. */
   pkg: unknown;
@@ -201,6 +209,8 @@ export type MachinesRuntime = OtherComputerRuntime & {
   add(name: string): void;
   /** Connects the machine in use again over SSH, pairing again when that engine ended this device. */
   connectAgain(): void;
+  /** Retries only the ended check the window displayed. */
+  retryCheck(name: string, key: number): void;
   /**
    * This device let go there, then Clawtrate removed from the machine, then the machine forgotten
    * here. One that fails keeps the machine here, with its result.
@@ -296,13 +306,18 @@ export function withSaved(
   return { ...state, connection: { ...state.connection, saved } };
 }
 
+type Operation = "add" | "again" | "auto" | "remove";
 /** The forward a client dials through. */
-type Held = { close(): Promise<void> };
+type Held = { close(): Promise<void>; streamDropped?: () => void };
+type Route = string | { dial: () => Duplex; onOpen: () => void };
 
 export async function withMachines(options: MachinesOptions): Promise<MachinesRuntime> {
   const { computers, transport, store: kept$, pkg, deviceName } = options;
   const views = options.views ?? null;
-  const open = options.open ?? throughSocket;
+  const open = (route: Route, url: string) =>
+    typeof route === "string"
+      ? (options.open ?? throughSocket)(route, url)
+      : throughStream(route.dial, url, route.onOpen);
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
@@ -348,10 +363,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let retryStops = 0;
   /**
    * Tailscale holds the try under way, on the machine `name`, for a check in the browser: its page,
-   * held here only for that try; or null once the try ended with it unanswered. `key` is when the
-   * windows' prompt opens by itself again. The next try, a switch or a quit retires it.
+   * held here only for that try, or null once it ended unanswered. Keep the operation here.
+   * Two attempts can start in the same millisecond.
    */
-  let check: { name: string; key: number; link: string | null } | null = null;
+  let checkKey = 0;
+  let check: { name: string; key: number; why: Operation; link: string | null } | null = null;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
   const phoneCodes = new Set<string>();
   const phonesJoined = new Set<string>();
@@ -517,13 +533,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const follow = () => {
     unfollow();
     const followed = client;
-    const unsubscribe =
-      followed?.store.subscribe(() => {
-        if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
-        // Only the client in use: the one it replaced may still say something after the swap.
-        if (followed === client && followed.state.discovery.botsRead) carried = null;
-        refresh();
-      }) ?? (() => {});
+    const changed = () => {
+      if (followed !== client) return;
+      if (followed?.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
+      // A WebSocket close handshake can finish ssh cleanly even when the engine went away.
+      if (followed?.state.connection.status === "reconnecting") forward?.streamDropped?.();
+      if (followed?.state.discovery.botsRead) carried = null;
+      refresh();
+    };
+    const unsubscribe = followed?.store.subscribe(changed) ?? (() => {});
     // A phone that joined with a code made here, as that engine says it, by the code's id.
     const unpaired =
       followed?.onDevicePaired(({ codeId, deviceId, name }) => {
@@ -536,7 +554,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       unsubscribe();
       unpaired();
     };
-    refresh();
+    // A close between the welcome and saving this machine can predate the subscription.
+    changed();
   };
 
   /** Each window's session, moved on a switch. On the machine, Try now reconnects at once. */
@@ -619,23 +638,37 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const endRun = async () => {
     stopRetry();
     stopRun.abort();
+    if (check !== null) {
+      check = null;
+      refresh();
+    }
     await running;
     stopRun = new AbortController();
   };
 
-  const deviceClient = (device: PairedDevice, socketPath: string) =>
+  const deviceClient = (device: PairedDevice, route: Route) =>
     createEngineClient({
       device,
-      open: (url) => open(socketPath, url),
+      open: (url) => open(route, url),
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
     });
 
-  /** Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. */
-  const joined = (next: EngineClient, url: string, engineId: string, signal: AbortSignal) =>
+  /**
+   * Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else.
+   * A dial still short of its upgrade at `sendBy` is let go.
+   */
+  const joined = (
+    next: EngineClient,
+    url: string,
+    engineId: string,
+    signal: AbortSignal,
+    watching: ReturnType<typeof watch>,
+    sendBy?: number,
+  ) =>
     new Promise<"in" | "ended" | "mismatch" | "failed">((resolve) => {
       const end = (outcome: "in" | "ended" | "mismatch" | "failed") => {
-        clearTimeout(timer);
+        stopWaiting();
         signal.removeEventListener("abort", aborted);
         stop();
         resolve(outcome);
@@ -654,7 +687,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           );
         else if (status === "reconnecting") end("failed");
       });
-      const timer = setTimeout(aborted, joinWaitMs);
+      const stopWaiting = watching.joining(aborted, sendBy);
       signal.addEventListener("abort", aborted, { once: true });
       if (signal.aborted) return aborted();
       void next.connect({ url }).catch(aborted);
@@ -687,23 +720,46 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * null, a call that asked came back whole, clears it. `end` closes the try: a page still
    * unanswered is said as ended, until the next try.
    */
-  const watch = (name: string, key: number, signal: AbortSignal) => {
+  const watch = (name: string, key: number, why: Operation, signal: AbortSignal) => {
     if (check !== null) {
       check = null;
       refresh();
     }
     // A link `ssh` prints after this try settled is never this try's.
     let trying = true;
+    let changeWait: ((waiting: boolean) => void) | undefined;
+    const onCheck = (page: string | null) => {
+      if (!trying || signal.aborted || (page === null && check === null)) return;
+      // Only the first page extends this dial.
+      if (page !== null && check === null) changeWait?.(true);
+      check = page === null ? null : { name, key, why, link: page };
+      refresh();
+    };
     return {
-      onCheck: (page: string | null) => {
-        if (!trying || signal.aborted || (page === null && check === null)) return;
-        check = page === null ? null : { name, key, link: page };
-        refresh();
+      /** Until the upgrade, the wait never runs past `sendBy`, when a code would go too late. */
+      joining: (expired: () => void, sendBy = Infinity) => {
+        const until = (ms: number) => setTimeout(expired, Math.min(ms, sendBy - Date.now()));
+        let timer = until(joinWaitMs);
+        changeWait = (waiting) => {
+          clearTimeout(timer);
+          timer = waiting ? until(CHECK_WAIT_MS) : setTimeout(expired, joinWaitMs);
+        };
+        return () => {
+          changeWait = undefined;
+          clearTimeout(timer);
+        };
+      },
+      onCheck,
+      /** A stream's upgrade went through: its check was answered, and the welcome wait starts. */
+      opened: () => {
+        if (trying && !signal.aborted) changeWait?.(false);
+        onCheck(null);
       },
       end: () => {
+        if (!trying) return;
         trying = false;
         if (check === null) return;
-        check = signal.aborted ? null : { name, key, link: null };
+        check = signal.aborted || why === "remove" ? null : { ...check, link: null };
         refresh();
       },
     };
@@ -719,31 +775,37 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const link = async (
     name: string,
     signal: AbortSignal,
-    why: "add" | "again" | "auto" | "remove",
-    // The prompt opens by itself once a key: tries by themselves share their wait's, a press (Add,
-    // Connect again) has its own.
-    key = why === "auto" ? waitSince : Date.now(),
+    why: Operation,
+    key = ++checkKey,
   ): Promise<MachineResult | null> => {
     if (closed) throw new Error("Closed.");
-    const watching = watch(name, key, signal);
-    let made: ConnectResult;
-    try {
-      made = await connect(transport, name, { signal, onCheck: watching.onCheck });
-    } finally {
-      watching.end();
-    }
+    const watching = watch(name, key, why, signal);
+    const pairsOnPress = why === "add" || why === "again";
+    return establish(name, signal, pairsOnPress, watching).finally(watching.end);
+  };
+
+  const establish = async (
+    name: string,
+    signal: AbortSignal,
+    pairsOnPress: boolean,
+    watching: ReturnType<typeof watch>,
+  ): Promise<MachineResult | null> => {
+    const made = await connect(transport, name, { signal, onCheck: watching.onCheck });
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
-    const { socketPath, engineId, ended } = made;
+    const { engineId, ended } = made;
+    const route =
+      made.socketPath === null ? { dial: made.dial, onOpen: watching.opened } : made.socketPath;
     const held: Held = { close: made.close };
     const url = engineUrl(`127.0.0.1:${made.enginePort}`);
-    const pairsOnPress = why === "add" || why === "again";
     let device = kept?.name === name ? kept.device : null;
     let next: EngineClient | null = null;
     let pairs = device === null && pairsOnPress;
+    // The package's own words for a connection that didn't let this device in.
+    let failed: ConnectResult = { state: "connect-failed", at: "pair" };
     if (device !== null) {
-      next = deviceClient(device, socketPath);
-      const outcome = await joined(next, url, engineId, signal);
+      next = deviceClient(device, route);
+      const outcome = await joined(next, url, engineId, signal, watching);
       if (outcome !== "in") {
         if (outcome === "mismatch") mismatch = next.state.connection.error;
         next.stop();
@@ -752,16 +814,31 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         pairs = outcome === "ended" && pairsOnPress;
       }
     }
-    if (pairs) {
+    // Over Windows streams the code is made only now: a check the saved session's dial waited on
+    // spent none of its time.
+    const coded = !pairs
+      ? null
+      : made.socketPath !== null
+        ? ({ state: "made", code: made.code, expiresAt: made.expiresAt } as const)
+        : await made.pair().catch(async (error: unknown) => {
+            await held.close();
+            throw error;
+          });
+    if (coded !== null && coded.state !== "made") failed = coded;
+    // The code goes while `PAIR_SEND_MARGIN_MS` of it is left; a dial a check still holds then is
+    // let go unsent.
+    const sendBy = coded?.state === "made" ? Date.parse(coded.expiresAt) - PAIR_SEND_MARGIN_MS : 0;
+    if (coded?.state === "made" && Date.now() < sendBy) {
       let paired: PairedDevice | null = null;
       const pairing = createEngineClient({
-        pair: { code: made.code, name: deviceName },
+        pair: { code: coded.code, name: deviceName },
+        pairBy: sendBy,
         onPaired: (given) => (paired = given),
-        open: (address) => open(socketPath, address),
+        open: (address) => open(route, address),
         reconnect: false,
         fileLimits: ENGINE_SEND_LIMITS,
       });
-      const outcome = await joined(pairing, url, engineId, signal);
+      const outcome = await joined(pairing, url, engineId, signal, watching, sendBy);
       if (outcome === "in" && paired !== null) {
         next = pairing;
         device = paired;
@@ -772,11 +849,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     if (next === null || device === null || signal.aborted || closed) {
       next?.stop();
+      // Nothing `ssh` says from here on is this try's.
+      watching.end();
       await held.close();
       // A session that engine ended is said at once.
       refresh();
-      // The package's own words for a connection that didn't let this device in.
-      const failed: ConnectResult = { state: "connect-failed", at: "pair" };
       return failed;
     }
     // A forward that drops by itself is closed, and the machine in use reconnects by itself, in a
@@ -789,6 +866,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       gaveUp = null;
       reconnect();
     };
+    if (made.socketPath === null) held.streamDropped = dropped;
     void ended.then(dropped, dropped);
     const before = { client, forward, kept };
     // The same machine again: what its last client read stays shown until this one reads it.
@@ -912,6 +990,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   ) => {
     if (closed || removing !== null || run?.status === "running") return;
     stopRetry();
+    check = null;
     run = { name, step, status: "running", results: {} };
     refresh();
     const { signal } = stopRun;
@@ -928,8 +1007,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     void start(name, "connected", async (signal) => {
       // Reaching a new machine is its first SSH call, the one Tailscale SSH holds for its check:
       // the steps before connecting watch for it too, under the attempt's one key.
-      const key = Date.now();
-      const watching = watch(name, key, signal);
+      const key = ++checkKey;
+      const watching = watch(name, key, "add", signal);
       const { onCheck } = watching;
       try {
         const reached = await reach(transport, name, { signal, onCheck });
@@ -1192,11 +1271,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     read: (text) => computers.read(text),
     async connect(text) {
       const answer = await computers.connect(text);
-      if (answer.kind === "connected" && kept?.current) await leave();
+      if (answer.kind === "connected" && (kept?.current || check || run?.status === "running"))
+        await leave();
       return answer;
     },
     async use(computer) {
-      if (kept?.current) await leave();
+      if (kept?.current || check || run?.status === "running") await leave();
       await computers.use(computer);
     },
     async forget() {
@@ -1232,6 +1312,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     connectAgain() {
       refuseClosed();
       connectAgain();
+    },
+    retryCheck(name, key) {
+      if (!free() || run?.status === "running" || check?.link !== null) return;
+      if (check.key !== key || check.name !== name) return;
+      const { why } = check;
+      if (why === "remove") return;
+      if (why !== "add" && (!kept?.current || kept.name !== name)) return;
+      if (why === "auto" && revoked) return;
+      // Retire it before the first state change can reach another window.
+      check = null;
+      if (why === "add") add(name);
+      else if (why === "again") connectAgain();
+      else reconnect(true);
     },
     remove() {
       refuseClosed();

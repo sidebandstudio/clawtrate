@@ -5,7 +5,7 @@ import { connect } from "../src/connect.ts";
 import { install } from "../src/install.ts";
 import { keepRunning } from "../src/keep.ts";
 import { remove } from "../src/remove.ts";
-import type { Answer, Looked } from "../src/transport.ts";
+import type { Answer, Looked, Transport } from "../src/transport.ts";
 import { update } from "../src/update.ts";
 import { answer, fakeTransport, lines, LOCAL_SOCKET, stopped, type Table } from "./fake.ts";
 import {
@@ -308,6 +308,148 @@ describe("connect", () => {
   ): Table => ({
     run: { [STATUS]: status, [PAIR]: pair },
     forward,
+  });
+
+  /** `transport` with its forwards held as Windows streams: each dial counted. */
+  const streams = (transport: ReturnType<typeof fakeTransport>) => {
+    const dialed = { count: 0 };
+    const over: Transport<number> = {
+      ...transport,
+      async forward(...args) {
+        const held = await transport.forward(...args);
+        if (held.state !== "forwarded") return held;
+        return { ...held, socketPath: null, dial: () => ++dialed.count };
+      },
+    };
+    return { over, dialed };
+  };
+  /** A connected result over Windows streams. */
+  const overStreams = async (
+    transport: ReturnType<typeof fakeTransport>,
+    options?: Parameters<typeof connect>[2],
+  ) => {
+    const { over, dialed } = streams(transport);
+    const result = await connect(over, "box", options);
+    if (result.state !== "connected" || result.socketPath !== null) throw new Error("No stream");
+    return { result, dialed };
+  };
+
+  it("F-698: hands on a fresh dial per connection and makes no code until one is asked for", async () => {
+    const transport = fakeTransport(connectTable({ stdout: RUNNING }));
+    const { result, dialed } = await overStreams(transport);
+    expect(runs(transport)).toEqual([STATUS, "forward"]);
+    expect(result).not.toHaveProperty("code");
+    expect(result).not.toHaveProperty("expiresAt");
+    expect(dialed.count).toBe(0);
+    const first: number = result.dial();
+    expect([first, result.dial()]).toEqual([1, 2]);
+    expect(runs(transport)).toEqual([STATUS, "forward"]);
+    // Asked for, the code is made once, over a command of its own, and checked as on Unix.
+    expect(await result.pair()).toEqual({ state: "made", code: CODE, expiresAt: EXPIRES });
+    expect(await result.pair()).toEqual({ state: "connect-failed", at: "pair" });
+    expect(runs(transport)).toEqual([STATUS, "forward", PAIR]);
+    expect(dialed.count).toBe(2);
+    expect(transport.closed.count).toBe(0);
+    await result.close();
+    expect(transport.closed.count).toBe(1);
+  });
+
+  it("F-698: a code asked for over streams is refused as on Unix, and the forward is the caller's", async () => {
+    for (const pair of [
+      json({ refused: "no-engine" }, { code: 1 }),
+      json({ code: "abc", expiresAt: EXPIRES }),
+      json({ code: CODE, expiresAt: "soon" }),
+      { stdout: `${JSON.stringify({ ...JSON.parse(PAIRED), port: 4791 })}\n` },
+      {
+        stdout: `${JSON.stringify({ ...JSON.parse(PAIRED), engineId: ENGINE_ID.replace("0", "1") })}\n`,
+      },
+      { code: null, timedOut: true },
+    ]) {
+      const transport = fakeTransport(connectTable({ stdout: RUNNING }, pair));
+      const { result } = await overStreams(transport);
+      expect(await result.pair(), JSON.stringify(pair)).toEqual({
+        state: "connect-failed",
+        at: "pair",
+      });
+      expect(transport.closed.count).toBe(0);
+    }
+  });
+
+  it("F-698: makes no code over streams once the forward ended, and drops one made as it ends", async () => {
+    // Ended before it is asked: no command runs.
+    const before = fakeTransport(connectTable({ stdout: RUNNING }));
+    const { result: ended } = await overStreams(before);
+    before.ending.end({ code: 255 });
+    expect(await ended.pair()).toEqual({ state: "connect-failed", at: "forward" });
+    expect(runs(before)).toEqual([STATUS, "forward"]);
+
+    // Ends while the command runs: the command is stopped and its code never handed on.
+    const during = fakeTransport(connectTable({ stdout: RUNNING }));
+    const run = during.run.bind(during);
+    let stopped = false;
+    during.run = (name, command, options) => {
+      if (command !== PAIR) return run(name, command, options);
+      during.ending.end({ code: 255 });
+      return new Promise((_, reject) =>
+        options.signal?.addEventListener("abort", () => {
+          stopped = true;
+          reject(options.signal?.reason);
+        }),
+      );
+    };
+    const { result } = await overStreams(during);
+    const answer = await result.pair();
+    expect(answer).toEqual({ state: "connect-failed", at: "forward" });
+    expect(stopped).toBe(true);
+    expect(JSON.stringify(answer)).not.toContain(CODE);
+  });
+
+  it("F-716: a code asked for over streams hears the check its command waits on, with connect's signal", async () => {
+    const PAGE = "https://login.tailscale.com/a/0example1";
+    const transport = fakeTransport(connectTable({ stdout: RUNNING }));
+    const run = transport.run.bind(transport);
+    let stop = new AbortController();
+    transport.run = (name, command, options) => {
+      if (command === PAIR) options.onCheck?.(PAGE);
+      return run(name, command, options);
+    };
+    const said: (string | null)[] = [];
+    const { result } = await overStreams(transport, {
+      signal: stop.signal,
+      onCheck: (page) => said.push(page),
+    });
+    said.length = 0;
+    expect(await result.pair()).toMatchObject({ state: "made" });
+    expect(said).toEqual([PAGE, null]);
+
+    // An abort while the code is made rejects with its reason, and leaves the forward to the caller.
+    const held = fakeTransport(connectTable({ stdout: RUNNING }));
+    const runHeld = held.run.bind(held);
+    held.run = (name, command, options) =>
+      command === PAIR
+        ? new Promise((_, reject) => {
+            options.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+              once: true,
+            });
+            stop.abort(new Error("aborted"));
+          })
+        : runHeld(name, command, options);
+    const aborting = await overStreams(held, { signal: (stop = new AbortController()).signal });
+    await expect(aborting.result.pair()).rejects.toThrow("aborted");
+    expect(held.closed.count).toBe(0);
+  });
+
+  it("F-698: makes no code for a missing dial or a Windows path", async () => {
+    for (const socketPath of [null, "C:/temp/app.sock", "//./pipe/engine"]) {
+      const transport = fakeTransport(
+        connectTable({ stdout: RUNNING }, undefined, {
+          socketPath: socketPath as string,
+        }),
+      );
+      expect(await connect(transport, "box")).toEqual({ state: "connect-failed", at: "forward" });
+      expect(runs(transport)).toEqual([STATUS, "forward"]);
+      expect(transport.closed.count).toBe(1);
+    }
   });
 
   it("checks the engine runs, holds a forward to its port, then makes a code", async () => {

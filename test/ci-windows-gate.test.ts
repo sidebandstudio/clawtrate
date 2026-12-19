@@ -46,6 +46,10 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "apps/desktop/package.json"],
   },
   {
+    step: "vitest run ./apps/desktop/test/machines/windows-forward.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts", "packages/engine-client"],
+  },
+  {
     step: "vitest run ./test/windows.test.ts",
     uses: ["vitest.config.ts"],
   },
@@ -133,7 +137,8 @@ describe("the windows job's gate", () => {
         expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
         return found;
       });
-      for (const file of reached([...tests, ...files]))
+      // The import walk stops at packages/. Check the packages named by each step directly too.
+      for (const file of [...files, ...reached([...tests, ...files])])
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
     expect([...missing], "files the windows job uses that WINDOWS_PATHS leaves out").toEqual([]);

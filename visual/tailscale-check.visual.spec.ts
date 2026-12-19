@@ -30,7 +30,7 @@ type Fixture = {
  * Studio's engine as a fresh start shows it from its kept view, not yet connected, in one wait,
  * with Tailscale's check as the host says it: waiting, ended, or none.
  */
-async function machine(page: Page, check: "waiting" | "ended" | null) {
+async function machine(page: Page, check: "waiting" | "ended" | null, attempt = 0) {
   await page.evaluate(
     ({ key, check, wait, at, since }) => {
       const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
@@ -62,7 +62,7 @@ async function machine(page: Page, check: "waiting" | "ended" | null) {
       key: KEY,
       check,
       wait: { since: NOW.getTime() - 20_000, failed: 0 },
-      since: NOW.getTime() - 20_000,
+      since: NOW.getTime() - 20_000 + attempt,
       at: NOW.getTime() - 5 * 60_000,
     },
   );
@@ -189,7 +189,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // A new try in the same wait, with a check of its own: said in the line, no prompt.
       await machine(page, null);
       await expect(statusLine(page)).toHaveCount(0);
-      await machine(page, "waiting");
+      await machine(page, "waiting", 1);
       await expect(statusLine(page)).toContainText(LINE);
       await expect(prompt(page)).toHaveCount(0);
 
@@ -216,7 +216,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `tailscale-check-ended-dark-${size.name}.png`);
       const retries = await sent(page, "retry");
       await dialog.getByRole("button", { name: "Try again" }).click();
-      expect(await sent(page, "retry")).toBe(retries + 1);
+      expect(await sent(page, "retry")).toBe(retries);
+      const checks = await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+          (command) => command.type === "machineRetryCheck",
+        ),
+      );
+      expect(checks).toEqual([
+        { type: "machineRetryCheck", name: "studio", key: NOW.getTime() - 20_000 },
+      ]);
       expect(await sent(page, "machineVerify")).toBe(0);
 
       // The host retires the check when the machine changes: the prompt goes with it.

@@ -77,6 +77,15 @@ describe("parseBridgeCommand", () => {
     expect(parseBridgeCommand({ type: "retry", extra: 1 })).toEqual({ type: "retry" });
   });
 
+  it("F-716: takes only the displayed name and a safe numeric key for an ended check", () => {
+    const retry = { type: "machineRetryCheck", name: "user@studio", key: 123 };
+    expect(parseBridgeCommand({ ...retry, why: "again", link: "ignored" })).toEqual(retry);
+    for (const name of [null, undefined, 7, "", "two names", "x".repeat(287)])
+      expect(() => parseBridgeCommand({ ...retry, name })).toThrow();
+    for (const key of [null, undefined, "123", NaN, Infinity, -1, 1.5, 2 ** 53])
+      expect(() => parseBridgeCommand({ ...retry, key })).toThrow();
+  });
+
   it("rejects malformed input from a renderer", () => {
     expect(() => parseBridgeCommand(null)).toThrow();
     expect(() => parseBridgeCommand({ type: "eval", code: "1" })).toThrow("unknown command");
@@ -301,6 +310,14 @@ describe("bridge session policy", () => {
     await expect(
       createBridgeSession(client, {}).apply({ type: "connectDevGateway" }),
     ).rejects.toThrow();
+  });
+
+  it("F-716: a session without the desktop machine host refuses check retries", async () => {
+    const session = createBridgeSession(client);
+    await expect(
+      session.apply({ type: "machineRetryCheck", name: "studio", key: 1 }),
+    ).rejects.toThrow();
+    session.dispose();
   });
 
   it("refuses commands after the viewer is gone", async () => {

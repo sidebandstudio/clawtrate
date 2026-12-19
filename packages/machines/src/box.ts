@@ -12,7 +12,7 @@ import type {
 } from "./transport.ts";
 
 /** The transport's calls for one checked name. */
-export interface Box {
+export interface Box<S = unknown> {
   readonly name: string;
   run(command: string, options: RunOptions): Promise<Answer>;
   resolve(options: CallOptions): Promise<Answer>;
@@ -22,11 +22,11 @@ export interface Box {
     files: readonly string[],
     options: CallOptions,
   ): Promise<Answer>;
-  forward(remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
+  forward(remotePort: number, options: CallOptions): Promise<Forward<S> | ForwardFailed>;
 }
 
 /** The box for `name`, or null when `name` is not a name (`isName`): then nothing is called. */
-export function boxNamed(transport: Transport, name: string): Box | null {
+export function boxNamed<S>(transport: Transport<S>, name: string): Box<S> | null {
   if (!isName(name)) return null;
   return {
     name,

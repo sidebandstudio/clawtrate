@@ -60,7 +60,7 @@ export function installArgs(looked: Looked, pkg: unknown): readonly string[] | I
 }
 
 export async function install(
-  transport: Transport,
+  transport: Transport<unknown>,
   name: string,
   looked: Looked,
   pkg: unknown,

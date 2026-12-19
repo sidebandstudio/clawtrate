@@ -285,6 +285,7 @@ describe("forward", () => {
     const held = await transport.forward("box", 18789, call);
     if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
 
+    if (held.socketPath === null) throw new Error("Expected a Unix socket");
     const folder = dirname(held.socketPath);
     expect(dirname(folder)).toBe(tmpdir());
     expect(Buffer.byteLength(held.socketPath)).toBeLessThanOrEqual(SOCKET_PATH_LIMIT);
@@ -359,6 +360,7 @@ describe("forward", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     expect(ended).toBe(false);
     expect(fake.ended()).toEqual([]);
+    if (held.socketPath === null) throw new Error("Expected a Unix socket");
     await expect(connects(held.socketPath)).resolves.toBe(true);
     await held.close();
   });
@@ -367,6 +369,7 @@ describe("forward", () => {
     const { transport } = setUp({ ssh: { listen: true, exitAfterMs: 500 } });
     const held = await transport.forward("box", 18789, call);
     if (held.state !== "forwarded") throw new Error("not forwarded");
+    if (held.socketPath === null) throw new Error("Expected a Unix socket");
     // A drop: ssh's own code, though `close` comes after.
     await expect(held.ended).resolves.toMatchObject({ code: 0, timedOut: false, cut: false });
     expect(existsSync(dirname(held.socketPath))).toBe(true);
