@@ -2,16 +2,66 @@
 // as the brief in its bot's chat: its head, the line saying what it read, what needs the person,
 // today and overnight. Everything shown comes from the brief and the record; nothing is taken
 // from the reply's words. A brief the state did not keep whole is drawn as its words instead
-// (`drawnBrief`), where the reply is drawn.
-import { useContext, useId, useMemo, type ReactNode } from "react";
-import type { Bot, BriefRow, ClawtrateState, RoutineBrief } from "@clawtrate/core";
+// (`drawnBrief`), where the reply is drawn. Each row's sources open in place, one quote at a time
+// across the brief, read from the record the app already holds or from its task held open to look
+// at, as Search's preview holds one. A row's words can be quoted at their place in the reply's
+// stored words (`quote.ts`).
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type {
+  Bot,
+  BriefRow,
+  BriefSource,
+  ClawtrateState,
+  QuestionCard,
+  RoutineBrief,
+  Task,
+  Transcript,
+} from "@clawtrate/core";
 import { Avatar } from "../Avatar.tsx";
-import { useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext } from "../cards/context.tsx";
-import { clockTime, longDay } from "../format.ts";
+import { clockTime, longDay, rowTime } from "../format.ts";
+import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, ReplyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { itemText } from "../message-words.ts";
+import { useWholeReadsContext } from "../whole-text.tsx";
+import { AT_ATTRIBUTE, keepStoredWords, rowPlaces, storedWords, type RowPlace } from "./quote.ts";
 import { readLine } from "./words.ts";
 import "./brief.css";
+
+/**
+ * What the shell gives a brief: opening a routine in Routines, and the task it shows now, which a
+ * quote's hold on that task leaves open.
+ */
+export type BriefShell = {
+  openRoutine: (routine: { id: string; botId: string }) => void;
+  shownTask: () => string | null;
+};
+export const BriefShellContext = createContext<BriefShell | null>(null);
+
+/** How long a closing quote stays drawn while it fades: the `--dur-quick` it fades over. */
+const LEAVE_MS = 120;
+
+/** A source's place in the brief, for the one quote open at a time. */
+type Place = { row: string; index: number };
+const placeKey = (place: Place) => `${place.row}:${place.index}`;
+
+function reducedMotion(): boolean {
+  return (
+    document.documentElement.dataset.motion === "reduce" ||
+    (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false)
+  );
+}
 
 const botOf = (state: ClawtrateState, botId: string) => state.bots.find((bot) => bot.id === botId);
 
@@ -22,8 +72,10 @@ function dueAt(row: BriefRow): number | null {
 }
 
 /** Today's rows in time order: a routine's at its time, then the rest as the brief gave them. */
-function inTimeOrder(rows: readonly BriefRow[]): { row: BriefRow; at: number | null }[] {
-  const timed = rows.map((row) => ({ row, at: dueAt(row) }));
+function inTimeOrder(
+  rows: readonly BriefRow[],
+): { row: BriefRow; at: number | null; index: number }[] {
+  const timed = rows.map((row, index) => ({ row, at: dueAt(row), index }));
   return [
     ...timed.filter((each) => each.at !== null).sort((a, b) => a.at! - b.at!),
     ...timed.filter((each) => each.at === null),
@@ -38,6 +90,356 @@ function rowBot(state: ClawtrateState, row: BriefRow): Bot | undefined {
     if (bot) return bot;
   }
   return undefined;
+}
+
+/** A listed task by its key, from the list the rail shows. */
+function listedTask(state: ClawtrateState, botId: string, key: string): Task | undefined {
+  return state.tasksByBot[botId]?.find((task) => task.key === key);
+}
+
+/** What a source's chip says, from the record. */
+function sourceLabel(state: ClawtrateState, source: BriefSource): string {
+  if (source.kind === "unknown") return "Can't be shown here";
+  if (source.kind === "routine") {
+    const routine = state.routines.routines.find((each) => each.id === source.routineId);
+    return routine?.name ?? "A routine";
+  }
+  const bot = botOf(state, source.botId)?.name ?? "A bot";
+  const task = listedTask(state, source.botId, source.taskId);
+  switch (source.kind) {
+    case "task":
+      return task?.title ?? `${bot}'s task`;
+    case "message":
+      return task ? `${bot} in ${task.title}` : `${bot}'s message`;
+    case "request":
+      return `${bot}'s question`;
+    case "file":
+      return task ? `File in ${task.title}` : `${bot}'s file`;
+  }
+}
+
+function SourceIcon({ source }: { source: BriefSource }) {
+  switch (source.kind) {
+    case "routine":
+      return <ClockIcon className="rbrief-source-icon" />;
+    case "file":
+      return <FileIcon className="rbrief-source-icon" />;
+    case "message":
+    case "request":
+      return <ReplyIcon className="rbrief-source-icon" />;
+    default:
+      return <DocumentIcon className="rbrief-source-icon" />;
+  }
+}
+
+/**
+ * The task a quote reads, held open to look at while its quote is open, as Search's preview holds
+ * one; never a task this view already holds, which stays as it is. The hold ends once the commit
+ * that ends it has run, and leaves the task open if the shell shows it by then: the person opened
+ * it meanwhile, and it is theirs.
+ */
+function useHeldTask(taskId: string | null): Transcript | undefined {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const shell = useContext(BriefShellContext);
+  const held = taskId === null ? undefined : state.transcripts[taskId];
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (taskId === null || state.transcripts[taskId] !== undefined) return;
+    opened.current = taskId;
+    void bridge.send({ type: "openSession", key: taskId, preview: true }).catch(() => undefined);
+    return () => {
+      if (opened.current !== taskId) return;
+      opened.current = null;
+      queueMicrotask(() => {
+        if (shell?.shownTask() === taskId) return;
+        void bridge.send({ type: "closeSession", key: taskId }).catch(() => undefined);
+      });
+    };
+    // Opened once a quote asks for it; what the state holds after doesn't open it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, taskId]);
+  return held;
+}
+
+/** A quote's head and words, from the record; `note` says why there are no words. */
+type Quoted = { head: string; when: string; words: string | null; note: string | null };
+
+const LOADING: Quoted = { head: "", when: "", words: null, note: "Loading…" };
+
+function quoteOf(
+  state: ClawtrateState,
+  source: Extract<BriefSource, { kind: "message" | "request" | "file" }>,
+  transcript: Transcript | undefined,
+): Quoted {
+  const bot = botOf(state, source.botId)?.name ?? "A bot";
+  if (!transcript || transcript.status === "loading") return LOADING;
+  if (transcript.status === "error" && transcript.items.length === 0)
+    return { head: bot, when: "", words: null, note: "This task is no longer there." };
+  if (source.kind === "request") {
+    const card: QuestionCard | undefined = transcript.questions.find(
+      (each) => each.id === `${source.turnId}:${source.requestId}`,
+    );
+    const prompt = card?.questions[0]?.question ?? null;
+    return {
+      head: `${bot} asked`,
+      when: card?.createdAt ? rowTime(card.createdAt) : "",
+      words: prompt,
+      note: prompt === null ? "This question is no longer open." : null,
+    };
+  }
+  if (source.kind === "message") {
+    const item = transcript.items.find(
+      (each) => each.messageId === source.messageId || each.id === source.messageId,
+    );
+    if (!item)
+      return {
+        head: bot,
+        when: "",
+        words: null,
+        note: "This message is further back in its task.",
+      };
+    return {
+      head: item.role === "user" ? "You" : bot,
+      when: rowTime(item.timestamp),
+      words: itemText(item),
+      note: null,
+    };
+  }
+  for (const item of transcript.items) {
+    const file =
+      item.files?.find((each) => each.artifactId === source.fileId) ??
+      item.pictures?.find((each) => each.artifactId === source.fileId);
+    if (file)
+      return {
+        head: "name" in file ? file.name : (file.alt ?? "A picture"),
+        when: rowTime(item.timestamp),
+        words: itemText(item) || null,
+        note: null,
+      };
+  }
+  return { head: bot, when: "", words: null, note: "This file is further back in its task." };
+}
+
+/** One source's quote, read from the record. */
+function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
+  const state = useClawtrateState();
+  const reads = source.kind === "message" || source.kind === "request" || source.kind === "file";
+  const transcript = useHeldTask(reads && !leaving ? source.taskId : null);
+  let quoted: Quoted;
+  if (source.kind === "task") {
+    const task = listedTask(state, source.botId, source.taskId);
+    quoted = task
+      ? {
+          head: task.title,
+          when: rowTime(task.updatedAt ?? null),
+          words: task.preview,
+          note: task.preview ? null : "Nothing in it yet.",
+        }
+      : { head: "", when: "", words: null, note: "This task is no longer there." };
+  } else if (reads) {
+    quoted = quoteOf(state, source, transcript ?? state.transcripts[source.taskId]);
+  } else return null;
+  return (
+    <div
+      className="rbrief-quote"
+      data-leaving={leaving || undefined}
+      aria-hidden={leaving || undefined}
+      data-testid="brief-quote"
+    >
+      {quoted.head && (
+        <div className="rbrief-quote-head">
+          <b>{quoted.head}</b>
+          {quoted.when && <span> · {quoted.when}</span>}
+        </div>
+      )}
+      {quoted.words && <p className="rbrief-quote-words">{quoted.words}</p>}
+      {quoted.note && <p className="rbrief-quote-note">{quoted.note}</p>}
+    </div>
+  );
+}
+
+type Opened = {
+  open: Place | null;
+  leaving: Place | null;
+  toggle: (place: Place) => void;
+  /** Something in the brief is about to open below where the reader is: their place stays. */
+  holdPlace: () => void;
+};
+
+/** One quote open at a time across the brief; the one before it fades as the next opens. */
+function useOneQuote(): Opened {
+  const [open, setOpen] = useState<Place | null>(null);
+  const [leaving, setLeaving] = useState<Place | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reads = useWholeReadsContext();
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  // A chat followed at its end would follow the brief's growth and push the brief up under the
+  // pointer: opening something in it stops following, as Show all does.
+  const holdPlace = useCallback(() => reads?.holdPlace(), [reads]);
+  const toggle = (place: Place) => {
+    const same = open !== null && placeKey(open) === placeKey(place);
+    if (!same) holdPlace();
+    if (timer.current) clearTimeout(timer.current);
+    if (open && !reducedMotion()) {
+      setLeaving(open);
+      timer.current = setTimeout(() => setLeaving(null), LEAVE_MS);
+    } else setLeaving(null);
+    setOpen(same ? null : place);
+  };
+  return { open, leaving, toggle, holdPlace };
+}
+
+/** A row's sources: each a chip; the open one's quote under them. */
+function Sources({ rowKey, row, quotes }: { rowKey: string; row: BriefRow; quotes: Opened }) {
+  const state = useClawtrateState();
+  const shell = useContext(BriefShellContext);
+  const here = (place: Place | null) => (place?.row === rowKey ? place.index : null);
+  const open = here(quotes.open);
+  const leaving = here(quotes.leaving);
+  return (
+    <div
+      className="rbrief-sources"
+      data-testid="brief-sources"
+      onKeyDown={(event) => {
+        // Esc closes the open quote and leaves focus on its source.
+        if (event.key !== "Escape" || open === null) return;
+        event.stopPropagation();
+        const chip = event.currentTarget.querySelector<HTMLElement>(`[data-source="${open}"]`);
+        quotes.toggle({ row: rowKey, index: open });
+        chip?.focus();
+      }}
+    >
+      <div className="rbrief-source-list">
+        <span className="rbrief-sources-label">Sources</span>
+        {row.sources.map((source, index) => {
+          const label = sourceLabel(state, source);
+          if (source.kind === "unknown")
+            return (
+              <span key={index} className="rbrief-source" data-kind="unknown">
+                <SourceIcon source={source} />
+                {label}
+              </span>
+            );
+          if (source.kind === "routine")
+            return (
+              <button
+                key={index}
+                type="button"
+                className="rbrief-source"
+                data-kind="routine"
+                onClick={() => shell?.openRoutine({ id: source.routineId, botId: source.botId })}
+              >
+                <SourceIcon source={source} />
+                {label}
+                <span className="rbrief-source-time"> · {clockTime(source.at)}</span>
+              </button>
+            );
+          return (
+            <button
+              key={index}
+              type="button"
+              className="rbrief-source"
+              data-kind={source.kind}
+              data-source={index}
+              aria-expanded={open === index}
+              onClick={() => quotes.toggle({ row: rowKey, index })}
+            >
+              <SourceIcon source={source} />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      {leaving !== null && leaving !== open && row.sources[leaving] && (
+        <Quote key={`leaving-${leaving}`} source={row.sources[leaving]!} leaving />
+      )}
+      {open !== null && row.sources[open] && (
+        <Quote key={`open-${open}`} source={row.sources[open]!} leaving={false} />
+      )}
+    </div>
+  );
+}
+
+/** Words selected in a row are being chosen to quote, not a press of the row. */
+function selecting(row: HTMLElement): boolean {
+  const selection = window.getSelection();
+  return !!selection && !selection.isCollapsed && selection.containsNode(row, true);
+}
+
+function NeedsYouCard({
+  row,
+  rowKey,
+  quotes,
+  at,
+}: {
+  row: BriefRow;
+  rowKey: string;
+  quotes: Opened;
+  at: number | undefined;
+}) {
+  const [sources, setSources] = useState(false);
+  return (
+    <div className="rbrief-card" data-testid="brief-card">
+      <p className="rbrief-card-text" {...{ [AT_ATTRIBUTE]: at }}>
+        {row.text}
+      </p>
+      <div className="rbrief-acts">
+        <button
+          type="button"
+          className="unfold rbrief-more"
+          aria-expanded={sources}
+          onClick={() => {
+            if (!sources) quotes.holdPlace();
+            setSources(!sources);
+          }}
+        >
+          {row.sources.length === 1 ? "1 source" : `${row.sources.length} sources`}
+          <ChevronIcon className="unfold-chevron" />
+        </button>
+      </div>
+      {sources && <Sources rowKey={rowKey} row={row} quotes={quotes} />}
+    </div>
+  );
+}
+
+/** A row of Today or Overnight: its lead, its words and its sources unfolding under it. */
+function BriefRowView({
+  row,
+  rowKey,
+  lead,
+  quotes,
+  at,
+}: {
+  row: BriefRow;
+  rowKey: string;
+  lead: ReactNode;
+  quotes: Opened;
+  at: number | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="rbrief-row-item">
+      <button
+        type="button"
+        className="rbrief-row"
+        aria-expanded={open}
+        onClick={(event) => {
+          if (selecting(event.currentTarget)) return;
+          if (!open) quotes.holdPlace();
+          setOpen(!open);
+        }}
+        data-testid="brief-row"
+      >
+        <span className="rbrief-lead">{lead}</span>
+        <span className="rbrief-row-text" {...{ [AT_ATTRIBUTE]: at }}>
+          {row.text}
+        </span>
+        <ChevronIcon className="rbrief-row-chevron" />
+      </button>
+      {open && <Sources rowKey={rowKey} row={row} quotes={quotes} />}
+    </li>
+  );
 }
 
 function Section({
@@ -60,41 +462,42 @@ function Section({
   );
 }
 
-function Rows({ rows }: { rows: readonly { row: BriefRow; lead: ReactNode }[] }) {
-  return (
-    <ul className="rbrief-rows">
-      {rows.map(({ row, lead }, index) => (
-        <li key={index} className="rbrief-row" data-testid="brief-row">
-          <span className="rbrief-lead">{lead}</span>
-          <span className="rbrief-row-text">{row.text}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-export function BriefReply({ brief, sentAt }: { brief: RoutineBrief; sentAt: number | null }) {
+export function BriefReply({
+  brief,
+  sentAt,
+  words = null,
+}: {
+  brief: RoutineBrief;
+  sentAt: number | null;
+  /** The reply's stored Markdown, whose words a quote of the brief is measured in. */
+  words?: string | null;
+}) {
   const state = useClawtrateState();
   const env = useContext(CardEnvContext);
+  const quotes = useOneQuote();
   const infoId = useId();
   // The chat's own bot; else the bot whose routine published it.
   const bot: Bot | undefined =
     env?.bot ??
     botOf(state, state.routines.routines.find((each) => each.id === brief.routineId)?.botId ?? "");
-  const today = useMemo(
-    () =>
-      inTimeOrder(brief.today).map(({ row, at }) => ({
-        row,
-        lead: at === null ? null : clockTime(at),
-      })),
-    [brief.today],
+  const today = useMemo(() => inTimeOrder(brief.today), [brief.today]);
+  const stored = useMemo(() => (words === null ? null : storedWords(words)), [words]);
+  const places = useMemo(
+    () => (stored === null ? new Map<RowPlace, number>() : rowPlaces(brief, stored)),
+    [brief, stored],
+  );
+  const keep = useCallback(
+    (element: HTMLElement | null) => {
+      if (element && stored !== null) keepStoredWords(element, stored);
+    },
+    [stored],
   );
   const since =
     brief.read.since > 0
       ? `Since ${longDay(brief.read.since)}, ${clockTime(brief.read.since)}.`
       : null;
   return (
-    <article className="rbrief" data-testid="brief" aria-label={brief.title}>
+    <article className="rbrief" data-testid="brief" aria-label={brief.title} ref={keep}>
       <header className="rbrief-head">
         <div className="rbrief-from">
           {bot && <Avatar bot={bot} className="rbrief-avatar" />}
@@ -123,26 +526,50 @@ export function BriefReply({ brief, sentAt }: { brief: RoutineBrief; sentAt: num
         ) : (
           <div className="rbrief-cards">
             {brief.needsYou.map((row, index) => (
-              <div key={index} className="rbrief-card" data-testid="brief-card">
-                <p className="rbrief-card-text">{row.text}</p>
-              </div>
+              <NeedsYouCard
+                key={index}
+                row={row}
+                rowKey={`needs-${index}`}
+                quotes={quotes}
+                at={places.get(`needsYou:${index}`)}
+              />
             ))}
           </div>
         )}
       </Section>
       {today.length > 0 && (
         <Section name="Today">
-          <Rows rows={today} />
+          <ul className="rbrief-rows">
+            {today.map(({ row, at, index }) => (
+              <BriefRowView
+                key={index}
+                row={row}
+                rowKey={`today-${index}`}
+                lead={at === null ? null : clockTime(at)}
+                quotes={quotes}
+                at={places.get(`today:${index}`)}
+              />
+            ))}
+          </ul>
         </Section>
       )}
       {brief.overnight.length > 0 && (
         <Section name="Overnight">
-          <Rows
-            rows={brief.overnight.map((row) => {
+          <ul className="rbrief-rows">
+            {brief.overnight.map((row, index) => {
               const by = rowBot(state, row);
-              return { row, lead: by ? <Avatar bot={by} className="rbrief-avatar" /> : null };
+              return (
+                <BriefRowView
+                  key={index}
+                  row={row}
+                  rowKey={`overnight-${index}`}
+                  lead={by ? <Avatar bot={by} className="rbrief-avatar" /> : null}
+                  quotes={quotes}
+                  at={places.get(`overnight:${index}`)}
+                />
+              );
             })}
-          />
+          </ul>
         </Section>
       )}
     </article>

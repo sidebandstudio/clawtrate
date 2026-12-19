@@ -1,5 +1,7 @@
 /* A brief in its bot's chat (BriefReply.tsx): a head, what it read, cards for what needs the
-   person, and rows for today and overnight. The app's own surfaces and type; nothing moves. */
+   person, and rows for today and overnight, each row's sources unfolding in place. The app's own
+   surfaces, type and buttons; transform and opacity are all that move, and nothing moves under
+   reduced motion (app.css). A row's words can be selected to quote, though the row is a button. */
 
 .rbrief {
   display: flex;
@@ -107,6 +109,9 @@
 }
 
 .rbrief-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
   padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--bg-bubble);
@@ -121,6 +126,16 @@
   text-wrap: pretty;
 }
 
+.rbrief-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rbrief-acts .rbrief-more {
+  margin-left: auto;
+}
+
 .rbrief-rows {
   display: flex;
   flex-direction: column;
@@ -129,18 +144,25 @@
   list-style: none;
 }
 
-.rbrief-row {
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-3);
-  padding: var(--space-3) 0;
-  font-size: var(--text-base);
-  line-height: 1.45;
+.rbrief-row-item + .rbrief-row-item {
+  border-top: 1px solid var(--border);
 }
 
-.rbrief-row + .rbrief-row {
-  border-top: 1px solid var(--border);
+.rbrief-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 14px;
+  align-items: start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
 }
 
 .rbrief-lead {
@@ -154,4 +176,143 @@
 
 .rbrief-row-text {
   text-wrap: pretty;
+  user-select: text;
+}
+
+.rbrief-row-chevron {
+  width: 12px;
+  height: 12px;
+  margin-top: 5px;
+  color: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.rbrief-row[aria-expanded="true"] .rbrief-row-chevron {
+  transform: rotate(90deg);
+}
+
+.rbrief-row:hover .rbrief-row-text {
+  color: var(--text);
+}
+
+.rbrief-rows .rbrief-sources {
+  padding: 0 0 var(--space-3) calc(76px + var(--space-3));
+}
+
+.rbrief-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rbrief-source-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.rbrief-sources-label {
+  color: var(--text-faint);
+}
+
+.rbrief-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.rbrief-source:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rbrief-source[aria-expanded="true"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rbrief-source[data-kind="unknown"] {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.rbrief-source-time {
+  color: var(--text-faint);
+}
+
+.rbrief-source-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--text-faint);
+}
+
+/* One quote open at a time: the next rises in as the one before it fades. */
+.rbrief-quote {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  animation: rbrief-quote-in var(--dur-base) var(--ease-out) both;
+}
+
+.rbrief-quote[data-leaving] {
+  position: absolute;
+  visibility: visible;
+  pointer-events: none;
+  animation: rbrief-quote-out var(--dur-quick) var(--ease-out) both;
+}
+
+.rbrief-sources {
+  position: relative;
+}
+
+.rbrief-quote-head {
+  color: var(--text-faint);
+}
+
+.rbrief-quote-head b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.rbrief-quote-words {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-line;
+}
+
+.rbrief-quote-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+@keyframes rbrief-quote-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes rbrief-quote-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
