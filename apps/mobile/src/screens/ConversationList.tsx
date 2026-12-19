@@ -20,7 +20,7 @@ import {
   type ListRenderItemInfo,
 } from "react-native";
 import { BackButton } from "../components/Top.tsx";
-import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
@@ -427,6 +427,7 @@ export function ConversationList({
   const [showHidden, setShowHidden] = useState(false);
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(() => new Set());
   const list = useRef<FlatList<ListRow>>(null);
+  const indicators = useSidePaneIndicators(true);
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
   const model = homeArrangement(state, kept, actions.arrangement);
   // Folded by hand, kept on this phone for the gateway's bots.
@@ -555,6 +556,7 @@ export function ConversationList({
         hosts={hosts}
         testID="conversation-list"
         keyboardShouldPersistTaps="handled"
+        {...indicators}
         accessibilityLabel="Conversations"
         data={rows}
         keyExtractor={(row) => row.key}
