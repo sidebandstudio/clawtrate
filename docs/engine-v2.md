@@ -9,7 +9,7 @@ The engine is a local program. It keeps a record of bots, tasks, messages and tu
 What it never does:
 
 - It never takes an agent program's sign-in, key or token. The program runs on the person's own settings and sign-in. The engine never opens anything inside an agent program's home. When it imports from another product, files that hold only sign-ins are never opened, and from a settings file that may also hold keys only the named fields are kept.
-- It calls no model itself. Even a task's name is asked of the bot's own agent program.
+- Clawtrate never calls a model itself. The app and the engine leave even a task's name to the bot's own agent program.
 - It never hears speech. In a call, speech becomes text, and text becomes speech, on the person's device only. The engine receives the words as the task's messages, never a sound, and keeps no speech key. A speech key, if the person adds one, stays in that device's keychain and is never sent to a bot. See [Calls](#calls).
 - The `clawtrate-engine` program takes the owner's secret from a descriptor its parent passes (`--secret-fd`), never from an argument or an environment variable. A terminal is refused (see [Run the engine](#run-the-engine)).
 - It listens on `127.0.0.1` unless told otherwise.
@@ -30,7 +30,7 @@ Start with reading mail, listing calendar events and saving drafts. Ask for each
 - For [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), use `gmail.readonly` to search and read mail and `gmail.compose` to save a draft. Google also permits sending under `gmail.compose`. The engine must check Send separately. Draft never sends.
 - For [Calendar](https://developers.google.com/workspace/calendar/api/auth), use `calendar.events.readonly` to list events. Changing events would need a separate grant and explicit approval for the wider scope.
 
-Send is Off or Ask, never Allow. Before each send, show the exact recipients, subject and message and ask once. Approval covers only that message to those recipients from that account. If any of it changes, ask again.
+Send is Off or Ask, never Allow. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval. Before each send, show that person the exact recipients, subject and message and ask once. Approval covers only that message to those recipients from that account. If any of it changes, ask again.
 
 ### Vault threat model
 
@@ -45,6 +45,8 @@ A Vault grant names one bot, one site, one account and one use. The engine must 
 ### Teams
 
 A team is several people sharing one engine. Each person joins as Owner, Manager or Member. A team invite binds a [device pairing code](#devices) to one person and one role. The person making the invitation hands over the code. It works once and expires after five minutes. Clawtrate sends no invitation email. Pairing gives the device no sign-in or key for the bot's subscription.
+
+An Owner may invite anyone as Owner, Manager or Member. A Manager may invite Members only. A Member cannot invite anyone. Only an Owner may change a person's role. The `manage` scope alone permits neither invitations nor role changes.
 
 ## The packages
 
