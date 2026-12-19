@@ -10,6 +10,7 @@ import {
   TURN_PROFILE_MAX_BYTES,
 } from "../src/bots/index.ts";
 import {
+  addItem,
   changeItem,
   forget,
   listMemory,
@@ -131,6 +132,27 @@ describe("memory provenance", () => {
     expect(items(place, id)).toEqual([
       { scope: "bot", text: "Prefers mornings.", source: { by: "person" } },
     ]);
+  });
+});
+
+describe("an item the person adds", () => {
+  it("#3546: goes to the profile, the bot's memory or one of its conversations, as the person's", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "personal", "Started an internship.", undefined, 1000);
+    addItem(place, id, "bot", "Plans on Mondays.", undefined, 2000);
+    addItem(place, id, "task", "Keep it short.", TASK, 3000);
+    // The same again is not added twice.
+    addItem(place, id, "bot", "Plans on Mondays.", undefined, 4000);
+    expect(listMemory(place, id)).toMatchObject([
+      { scope: "personal", text: "Started an internship.", source: { by: "person" } },
+      { scope: "bot", file: "MEMORY.md", text: "Plans on Mondays.", updatedAt: 2000 },
+      { scope: "task", taskId: TASK, text: "Keep it short.", source: { by: "person" } },
+    ]);
+    expect(listMemory(place, id)).toHaveLength(3);
+    // Only into a conversation of this bot the record still has.
+    expect(() => addItem(place, id, "task", "Lost.", "elsewhere", 5000)).toThrow(/gone/);
+    expect(() => addItem(place, id, "task", "Lost.", undefined, 5000)).toThrow(/gone/);
+    expect(() => addItem(place, id, "bot", "  ", undefined, 5000)).toThrow(/needs some text/);
   });
 });
 

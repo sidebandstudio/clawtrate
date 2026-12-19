@@ -21,6 +21,7 @@ import {
   type MemoryDocument,
   type MemoryEntry,
   type MemoryList,
+  type MemoryScope,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
@@ -588,6 +589,15 @@ export type BridgeCommand =
       botId: string;
       id: string;
       text: string | null;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: one memory item added to a scope, a task's notes by `taskId`, saved as the person's. */
+  | {
+      type: "addMemoryItem";
+      botId: string;
+      scope: MemoryScope;
+      taskId?: string;
+      text: string;
       stamp: GatewayStamp;
     }
   | { type: "readMemory"; botId: string; path: string }
@@ -1504,6 +1514,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listMemory: MemoryList;
   listMemoryItems: MemoryEntry[];
   changeMemoryItem: void;
+  addMemoryItem: void;
   readMemory: MemoryDocument;
   writeMemory: void;
   listWorkspace: WorkspacePage;
@@ -4147,6 +4158,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
+    case "addMemoryItem": {
+      const { scope, text, taskId } = command;
+      if (scope !== "personal" && scope !== "bot" && scope !== "task")
+        throw new Error("invalid memory scope");
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return {
+        type: "addMemoryItem",
+        botId: botId(command.botId),
+        scope,
+        ...(taskId === undefined ? {} : { taskId: id(taskId, "task id") }),
+        text,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
     case "readMemory":
     case "writeMemory": {
       const path = filePath(command.path);
@@ -5206,6 +5232,7 @@ class ViewerSession implements BridgeSession {
       case "setBotUsesProfile":
       case "listMemoryItems":
       case "changeMemoryItem":
+      case "addMemoryItem":
         // Only the engine keeps these.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":
