@@ -10623,7 +10623,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: memory on iPhone: About you shows what another bot saved and who saved it; add, edit and forget by swipe change the items; Uses your profile off hides About you; Forget on a Remembered row removes it",
+    "on the engine: memory on iPhone: About you shows what another bot saved and who saved it; add, edit, and forget by swipe with Undo change the items; Uses your profile off hides About you; Forget on a Remembered row removes it",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
