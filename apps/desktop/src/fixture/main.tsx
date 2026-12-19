@@ -24,6 +24,7 @@
 //   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 //   &long=400                                      Otto's disk task with 400 messages (long-task.ts)
 //   &engineupdate=ready, &engineupdate=restarting …  the engine's own update (engine-update.ts)
+//   &calls=history, &calls=on                      past calls with the task's bot (call-scene.ts)
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
@@ -49,6 +50,7 @@ import { searchParams } from "./search.ts";
 import { fixtureNotifications } from "./notifications.ts";
 import { engineUpdateScene, isEngineUpdateScene } from "./engine-update.ts";
 import { withThemeDesigner } from "./theme-designer.ts";
+import { callScene } from "./call-scene.ts";
 import { fixtureSpeech } from "./speech.ts";
 
 const params = new URLSearchParams(location.search);
@@ -216,6 +218,11 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 const engineScene = params.get("engineupdate");
 if (isEngineUpdateScene(engineScene))
   bridge.setState((state) => engineUpdateScene(engineScene, state));
+// Past calls with the open task's bot (`calls=`), on an engine that keeps them.
+if (params.has("calls"))
+  bridge.setState((state) =>
+    callScene(params.get("calls"), state, params.get("task") ?? OPEN_TASK, Date.now()),
+  );
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");

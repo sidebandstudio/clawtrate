@@ -1,9 +1,9 @@
 // Turns from a call (#3340), end to end on an engine, through the app as it is today: no screen
 // starts a call yet, so the check sends the call's commands as the owner's own app would, and the
 // page shows what came of them. The words said on the call run a real turn of a scripted agent,
-// which is told they were spoken and its reply will be read aloud; the page draws the exchange as
-// plain messages; what the person heard of the cut reply and the call's subject, asked of the
-// agent at hang-up, are kept. A scripted agent and scripted words only: no speech is heard or made.
+// which is told they were spoken and its reply will be read aloud; the page folds the exchange
+// under one row for the call, which opens in place; what the person heard of the cut reply and the
+// call's subject, asked of the agent at hang-up, are kept and shown. A scripted agent and scripted words only: no speech is heard or made.
 //
 // The engine is this file's own, in its process, as e2e-engine/accounts-engine.ts starts one: the
 // shared engine's host speaks only the app's bridge, which has no command for calls yet.
@@ -116,7 +116,7 @@ async function callEngine() {
   };
 }
 
-test("#3340: words said on a call run a turn told they were spoken, show as plain messages, and the call keeps what was heard and its subject", async ({
+test("#3340: words said on a call run a turn told they were spoken, fold under the call's row, and the call keeps what was heard and its subject", async ({
   page,
 }) => {
   const engine = await callEngine();
@@ -138,7 +138,8 @@ test("#3340: words said on a call run a turn told they were spoken, show as plai
     expect(engine.given[0]).toMatchObject({ text: ASKED });
     expect(engine.given[0]!.context).toContain(SPOKEN_NOTE);
 
-    // The app shows the exchange as it shows any: the person's words and the bot's reply.
+    // The app folds the exchange under the call's row: the call is on, and its words are not in
+    // the chat as messages.
     await engine.openAsOwner(page);
     await page
       .getByTestId("bot-list")
@@ -150,8 +151,14 @@ test("#3340: words said on a call run a turn told they were spoken, show as plai
       .filter({ hasText: "Today" })
       .click();
     const transcript = page.getByTestId("transcript");
-    await expect(transcript.getByText(ASKED, { exact: true })).toHaveCount(1, { timeout: 20_000 });
-    await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(1, { timeout: 20_000 });
+    const row = transcript.getByTestId("call-row");
+    await expect(row).toHaveCount(1, { timeout: 20_000 });
+    await expect(row).toContainText(`On a call with ${BOT}`);
+    await expect(transcript.locator(".call-line").filter({ hasText: REPLY })).toHaveCount(1, {
+      timeout: 20_000,
+    });
+    await expect(transcript.locator(".turn").filter({ hasText: ASKED })).toHaveCount(0);
+    await expect(transcript.locator(".turn").filter({ hasText: REPLY })).toHaveCount(0);
 
     // The person hung up partway through the reply: what they heard is kept, the reply stays
     // whole, the call is incomplete, and its subject is asked of the bot's agent.
@@ -187,8 +194,32 @@ test("#3340: words said on a call run a turn told they were spoken, show as plai
       .toMatchObject({ subject: SUBJECT, incomplete: true });
     const kept = (await read()).messages.find((message) => message.id === reply.id);
     expect(kept).toMatchObject({ text: REPLY, heardUpTo: 18 });
-    // The page still shows the reply once, whole: nothing of the call changes what it draws.
-    await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(1);
+    // The page shows the ended call as one row with its subject and length; opened, who said what,
+    // the reply up to where it was heard, and the call's facts. What was typed after it stays a
+    // message in the chat.
+    await expect(row).toContainText(`Call with ${BOT}`, { timeout: 20_000 });
+    await expect(row.getByTestId("call-row-subject")).toHaveText(` · ${SUBJECT}`, {
+      timeout: 20_000,
+    });
+    await expect(row.getByTestId("call-row-time")).toHaveText(/^\d+:\d\d$/);
+    await expect(transcript.locator(".turn").filter({ hasText: "Thanks, in writing" })).toHaveCount(
+      1,
+    );
+    await row.locator(".call-row-toggle").click();
+    const body = row.getByTestId("call-row-body");
+    await expect(body).toBeVisible();
+    const lines = body.locator(".call-line");
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toContainText("You");
+    await expect(lines.nth(0)).toContainText(ASKED);
+    await expect(lines.nth(1)).toContainText(BOT);
+    await expect(lines.nth(1)).toContainText(REPLY.slice(0, 18).trimEnd());
+    await expect(lines.nth(1)).not.toContainText(REPLY);
+    await expect(lines.nth(1).getByTestId("call-line-cut")).toHaveText(" · cut off");
+    await expect(body).toContainText("System voice");
+    await expect(body).toContainText("Audio not saved");
+    await expect(body).toContainText("Transcript kept in this task");
+    await expect(body).toContainText("Incomplete: the call ended mid-sentence");
   } finally {
     await engine.remove();
   }

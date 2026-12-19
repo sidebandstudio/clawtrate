@@ -1,3 +1,4 @@
+import { JUMP_OPENED } from "./folds.ts";
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { blockAtLine, rowAtEdge } from "./reading-line.ts";
 
@@ -150,7 +151,7 @@ export function useHoldPlace(
       if (element.scrollTop !== held.scrollTop) {
         // Find and explicit jumps measure the destination after revealing it.
         // Applying the previous position's layout change would overshoot it.
-        if (element.querySelector(".history-section[data-jump]")) return null;
+        if (element.querySelector(`.history-section[data-jump], [${JUMP_OPENED}]`)) return null;
         let shift: number | null = null;
         for (const turn of element.querySelectorAll<HTMLElement>("[data-item]")) {
           const was = held.items.get(itemIdentity(turn.dataset.item));
@@ -182,8 +183,12 @@ export function useHoldPlace(
     // Watching the content too covers late reflows, such as fonts arriving, and every
     // change of content: a step becoming a card, a card arriving or resolving above.
     const observer = new ResizeObserver(() => {
-      if (following.current) toEnd();
-      else restore(0);
+      // A fold a jump just opened grows the content: the jump puts the view, not the end or the
+      // place read before it.
+      if (!element.querySelector(`[${JUMP_OPENED}]`)) {
+        if (following.current) toEnd();
+        else restore(0);
+      }
       record();
     });
     // The view still at the end it follows is the end's to keep; any other scroll is checked
