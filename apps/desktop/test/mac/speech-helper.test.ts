@@ -2,8 +2,8 @@
 // carries it. The helper's listening mode is never run: it asks the system for the microphone. Its
 // probe reads the system's current answers and asks for nothing. The helper's own session (its
 // output, commands, ways out and words) runs here in a driver built from the same source files,
-// with stand-ins for the microphone and the recognizer (fixtures/speech-session-driver.m). The
-// macos job runs this file.
+// with stand-ins for the microphone and the recognizer (fixtures/speech-session-driver.m).
+// Playback uses a stand-in voice. The macos job runs this file.
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
@@ -31,6 +31,7 @@ import {
   USAGE_STRINGS,
 } from "../../packaging/speech.ts";
 import { HAPTICS_FILE } from "../../src/main/haptics.ts";
+import { macVoice } from "../../src/main/call-voice.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 
 /** A small app with the helper and a stand-in for each other piece of nested code. */
@@ -128,6 +129,9 @@ describe.runIf(process.platform === "darwin")(
       const probe = spawnSync(file, ["--probe"], { encoding: "utf8", timeout: 30_000 });
       expect(probe.status, probe.stderr).toBe(0);
       expect(probeLine(probe.stdout), probe.stdout).toBe(true);
+      const voice = spawnSync(file, ["--voice"], { encoding: "utf8", timeout: 30_000 });
+      expect(voice.status, voice.stderr).toBe(0);
+      expect(JSON.parse(voice.stdout)).toEqual({ available: expect.any(Boolean) });
       for (const args of [[], ["--listen", "--probe"], ["listen"], ["--help"]]) {
         const run = spawnSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
         expect(run.status, args.join(" ")).toBe(2);
@@ -233,10 +237,11 @@ describe.runIf(process.platform === "darwin")("an app signed ad hoc with the spe
 
 /** The session driver, built once for this file from the helper's own session and words files. */
 const driverFolder = process.platform === "darwin" ? tempDir("speech-driver-") : "";
-let built: string | undefined;
-function sessionDriver(): string {
-  if (built) return built;
-  const output = join(driverFolder, "driver");
+const built = new Map<string, string>();
+function sessionDriver(kind: "session" | "voice" = "session"): string {
+  const ready = built.get(kind);
+  if (ready) return ready;
+  const output = join(driverFolder, kind);
   const mac = join(import.meta.dirname, "../../packaging/mac");
   execFileSync("/usr/bin/xcrun", [
     "clang",
@@ -248,11 +253,13 @@ function sessionDriver(): string {
     "Foundation",
     join(mac, "speech-words.m"),
     join(mac, "speech-session.m"),
-    join(import.meta.dirname, "fixtures", "speech-session-driver.m"),
+    ...(kind === "voice" ? ["-framework", "AVFoundation", join(mac, "speech-voice.m")] : []),
+    join(import.meta.dirname, "fixtures", `speech-${kind}-driver.m`),
     "-o",
     output,
   ]);
-  return (built = output);
+  built.set(kind, output);
+  return output;
 }
 
 type Session = {
@@ -550,3 +557,118 @@ describe.runIf(process.platform === "darwin")(
     });
   },
 );
+
+/** Keep the input open, as the app does until the reply finishes or the person hangs up. */
+async function reading(request: string, close?: "now" | "playing") {
+  const child = spawn(sessionDriver("voice"), [], { timeout: 5_000 });
+  let notes = "";
+  let text = "";
+  child.stderr.setEncoding("utf8").on("data", (part: string) => {
+    notes += part;
+    if (close === "playing" && notes === "reading\n") child.stdin.end();
+  });
+  child.stdout.setEncoding("utf8").on("data", (part: string) => (text += part));
+  const done = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
+  child.stdin.write(request);
+  if (close === "now") child.stdin.end();
+  expect(await done, notes).toBe(0);
+  return {
+    notes: notes.trim().split("\n"),
+    lines: text
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as unknown),
+  };
+}
+
+describe.runIf(process.platform === "darwin")("a reply read on this Mac", () => {
+  const request = { text: "  go 😀 go. ", voice: null, pace: 1.25 };
+  const line = (value: unknown) => JSON.stringify(value) + "\n";
+
+  it("#3655: the app and helper agree on the reply, its pace and the position heard", async () => {
+    const controller = new AbortController();
+    const voice = await macVoice(
+      (mode) => spawn(sessionDriver("voice"), [mode], { timeout: 5_000 }),
+      controller.signal,
+    );
+    expect(voice).not.toBeNull();
+    const updates: unknown[] = [];
+    const ended = Promise.withResolvers<void>();
+    const playback = voice!.speak(request.text, request, (event) => {
+      updates.push(event);
+      if (event.kind === "done" || event.kind === "failed") ended.resolve();
+    });
+    try {
+      await ended.promise;
+      expect(updates).toEqual([
+        { kind: "spoken", upTo: 4 },
+        { kind: "spoken", upTo: 7 },
+        { kind: "done" },
+      ]);
+      expect(playback.stop()).toBe(request.text.length);
+    } finally {
+      controller.abort();
+    }
+  });
+
+  it("#3655: playback reports only completed words in the original text and ends once", async () => {
+    const result = await reading(line(request));
+    expect(result.notes).toEqual(["reading", "stopped"]);
+    expect(result.lines).toEqual([{ spoken: 4 }, { spoken: 7 }, { done: true }]);
+  });
+
+  it("#3655: a missing or interrupted voice never reports the whole reply as heard", async () => {
+    for (const voice of ["missing", "invalid", "split", "interrupted"]) {
+      const result = await reading(line({ ...request, voice }));
+      expect(result.notes).toEqual(["reading", "stopped"]);
+      const heard = voice === "interrupted" ? [{ spoken: 4 }, { spoken: 7 }] : [];
+      expect(result.lines).toEqual([...heard, { failed: true }]);
+    }
+  });
+
+  it("#3655: closing the pipe cancels a partial request or an active voice without a late reply", async () => {
+    expect(await reading('{"text":"unfin', "now")).toEqual({ notes: ["stopped"], lines: [] });
+    expect(await reading(line({ ...request, voice: "wait" }), "playing")).toEqual({
+      notes: ["reading", "stopped"],
+      lines: [],
+    });
+  });
+
+  it("#3655: malformed requests, oversized text and invalid settings cannot start playback", async () => {
+    for (const bad of [
+      "unexpected\n",
+      line(null),
+      line({ ...request, extra: true }),
+      line({ ...request, text: "a\0b" }),
+      line({ ...request, text: "a".repeat(64_001) }),
+      line({ ...request, text: false }),
+      line({ ...request, pace: 0.49 }),
+      line({ ...request, pace: 2.01 }),
+      line({ ...request, pace: true }),
+      line({ ...request, voice: "one\ntwo" }),
+      line({ ...request, voice: "" }),
+      line({ ...request, voice: 1 }),
+    ])
+      expect(await reading(bad)).toEqual({ notes: ["stopped"], lines: [{ failed: true }] });
+  });
+
+  it("#3655: whitespace finishes without a voice and a long reply keeps progress in order", async () => {
+    expect(await reading(line({ ...request, text: " \t\n" }))).toEqual({
+      notes: ["stopped"],
+      lines: [{ done: true }],
+    });
+    const result = await reading(
+      line({ text: "word ".repeat(800), pace: 2, voice: "slow-reader" }),
+    );
+    expect(result.lines.pop()).toEqual({ done: true });
+    const positions = result.lines.map((entry) => (entry as { spoken: number }).spoken);
+    expect(positions.length).toBeGreaterThan(0);
+    expect(positions.every((n, i) => n > (positions[i - 1] ?? 0) && n < 4000)).toBe(true);
+  });
+});
