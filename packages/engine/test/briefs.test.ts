@@ -31,6 +31,7 @@ import {
 import type { Brief, BriefSummary, Message } from "../src/wire/frames.ts";
 import { readLine } from "../src/briefs/commands.ts";
 import { handBrief } from "../src/briefs/state.ts";
+import { pushKindOf } from "../src/devices/push.ts";
 import {
   BEFORE_PUBLISHED_BRIEFS,
   createTask,
@@ -1728,6 +1729,186 @@ describe("a brief's hand-off and its turn", () => {
     expect(e.briefs(first.taskId)).toEqual([]);
     expect((await first.call({ title: "Now", ...EMPTY })).error).toBe(false);
   });
+});
+
+describe("#3537: a brief scheduled in a chat with a pending retry", () => {
+  const waiting = (queued: boolean) => {
+    const e = desk();
+    const taskId = e.work();
+    const { turnId, botId } = e.begin(e.ok("message.send", { taskId, text: "Continue." }));
+    const slot = e.now() + 60_000;
+    const resetsAt = slot + (queued ? -1000 : 1000);
+    e.ok("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "Later.",
+      resetsAt,
+    });
+    e.ok("turn.retry.schedule", { turnId });
+    const checkInId = e.ok("checkin.create", {
+      botId,
+      taskId,
+      target: "one-task",
+      name: "Morning",
+      text: "Today",
+      purpose: "brief",
+      reads: ALL_READS,
+      deliver: { chat: true, phone: false },
+      schedule: { kind: "cron", expression: "1 0 * * *", timeZone: "UTC" },
+    }).receipt.made[0]!;
+    e.advance(slot - e.now());
+    if (queued) e.ok("turn.retry", { turnId });
+    return { e, taskId, turnId, checkInId, slot };
+  };
+
+  it.each(["scheduled", "queued"])(
+    "#3537: the brief skips as busy and the person's %s retry still runs",
+    (state) => {
+      const { e, taskId, turnId, checkInId, slot } = waiting(state === "queued");
+      const retry = () => e.record().view((view) => view.retryOf(turnId));
+      expect(retry()?.state).toBe(state);
+      const fired = e.ok("checkin.fire", { checkInId, slot });
+      expect(fired.events.map((event) => event.kind)).toEqual(["checkin.ran"]);
+      expect(fired.events[0]?.payload.run).toMatchObject({
+        taskId,
+        turnId: null,
+        status: "skipped-busy",
+        reason: "A retry is waiting in this chat.",
+      });
+      expect(e.record().view((view) => view.checkIn(checkInId)?.nextRunAt)).toBe(slot + DAY);
+      expect(retry()?.state).toBe(state);
+      if (state === "scheduled") {
+        e.advance(1000);
+        e.ok("turn.retry", { turnId });
+      }
+      const retryTurnId = retry()!.retryTurnId!;
+      e.ok("turn.begin", { turnId: retryTurnId, subscriptionId: "codex", folder: "/work" });
+      expect(e.record().view((view) => view.runningTurn(taskId)?.id)).toBe(retryTurnId);
+    },
+  );
+
+  it.each(["manual brief", "scheduled plain routine"])(
+    "#3537: a %s still sends its message in place of the retry",
+    (kind) => {
+      const { e, turnId, checkInId, slot } = waiting(false);
+      if (kind === "scheduled plain routine") e.ok("checkin.update", { checkInId, purpose: null });
+      const sent =
+        kind === "manual brief"
+          ? e.ok("checkin.run", { checkInId })
+          : e.ok("checkin.fire", { checkInId, slot });
+      expect(sent.events.find((event) => event.kind === "message.sent")?.payload.checkInId).toBe(
+        checkInId,
+      );
+      expect(e.record().view((view) => view.retryOf(turnId)?.state)).toBe("cancelled");
+    },
+  );
+});
+
+describe("#3537: a brief's run and the phone", () => {
+  type Change =
+    | "unchanged"
+    | "deleted"
+    | "purged"
+    | "plain"
+    | "failed"
+    | "phone on"
+    | "phone on, then deleted"
+    | "phone on, then off";
+  /**
+   * The notification the end of a brief routine's run in its own chat is, after `change` made while
+   * the run was going: the routine made with the phone off, the run handed its brief, then it
+   * published one, or only replied in words.
+   */
+  const ending = (change: Change, published: boolean) => {
+    const e = desk();
+    const checkInId = e.routine("one-task");
+    if (change.startsWith("phone on")) {
+      e.ok("checkin.update", { checkInId, deliver: { chat: true, phone: true } });
+    }
+    const run = e.run(checkInId);
+    if (published) expect(e.publish(run).brief).toBeDefined();
+    else e.ok("turn.message", { turnId: run.turnId, messageId: randomUUID(), text: "Done." });
+    if (change === "deleted" || change === "purged" || change === "phone on, then deleted") {
+      e.ok("checkin.remove", { checkInId });
+    }
+    if (change === "purged") {
+      e.advance(60 * 60 * 1000 + 1000);
+      e.ok("checkin.purge", { checkInId });
+      e.reopen();
+    }
+    if (change === "plain") e.ok("checkin.update", { checkInId, purpose: null });
+    if (change === "phone on, then off") {
+      e.ok("checkin.update", { checkInId, deliver: { chat: true, phone: false } });
+    }
+    const ended = e
+      .end(run, change === "failed" ? "failed" : "finished")
+      .events.find((event) => event.kind === "turn.ended")!;
+    expect(e.record().view((state) => state.briefHandoff(run.turnId))).toBeDefined();
+    return e.record().view((state) => pushKindOf(ended, state)) ?? "nothing";
+  };
+  const CASES: [Change, "nothing" | "routine" | "failed"][] = [
+    ["unchanged", "nothing"],
+    ["deleted", "nothing"],
+    ["purged", "nothing"],
+    ["plain", "nothing"],
+    ["failed", "failed"],
+    ["phone on", "routine"],
+    ["phone on, then deleted", "nothing"],
+    ["phone on, then off", "nothing"],
+  ];
+
+  it.each(CASES)(
+    "#3537: one that published its brief, its routine %s while it ran, sends %s",
+    (change, kind) => expect(ending(change, true)).toBe(kind),
+  );
+
+  it.each(CASES)(
+    "#3537: one that ended without publishing, only replying, its routine %s while it ran, sends %s",
+    (change, kind) => expect(ending(change, false)).toBe(kind),
+  );
+
+  it.each(["kept", "deleted", "made a brief with phone off"])(
+    "#3537: an ordinary routine's run, its routine %s while it ran, is handed no brief and notifies as before",
+    (change) => {
+      const e = desk();
+      const checkInId = e.plain("Review", "30 7 * * *");
+      const run = e.run(checkInId);
+      e.ok("turn.message", { turnId: run.turnId, messageId: randomUUID(), text: "Done." });
+      if (change === "deleted") e.ok("checkin.remove", { checkInId });
+      if (change === "made a brief with phone off") {
+        e.ok("checkin.update", {
+          checkInId,
+          purpose: "brief",
+          reads: ALL_READS,
+          deliver: { chat: true, phone: false },
+        });
+      }
+      const ended = e.end(run).events.find((event) => event.kind === "turn.ended")!;
+      expect(e.record().view((state) => state.briefHandoff(run.turnId))).toBeUndefined();
+      expect(e.record().view((state) => pushKindOf(ended, state))).toBe("routine");
+    },
+  );
+
+  it.each(["question", "approval"] as const)(
+    "#3537: a %s a brief's run asks still notifies, the phone off and its routine deleted",
+    (kind) => {
+      const e = desk();
+      const checkInId = e.routine("one-task");
+      const run = e.run(checkInId);
+      e.ok("checkin.remove", { checkInId });
+      const asked = e.ok("turn.request", {
+        turnId: run.turnId,
+        requestId: "r1",
+        kind,
+        prompt: "Go on?",
+        options: [],
+        status: "open",
+      });
+      const changed = asked.events.find((event) => event.kind === "request.changed")!;
+      expect(e.record().view((state) => pushKindOf(changed, state))).toBe(kind);
+    },
+  );
 });
 
 describe("routines due today, as a brief's source", () => {

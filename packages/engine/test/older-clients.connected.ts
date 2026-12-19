@@ -1281,6 +1281,74 @@ describe.each(ROWS)(
   },
 );
 
+// A brief routine may name the chat its runs go to, and a skipped run keeps its kind. An app from
+// before reads it as an ordinary routine kept in that task, its last run skipped; its edit of the
+// time and its pause keep the chat and the brief's fields.
+describe.each(ROWS)(
+  "$tag, a brief routine that names its chat",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3537: reads, re-times and pauses it, and the chat, reads and delivery stay", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const chat = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const brief = {
+        purpose: "brief",
+        reads: [{ kind: "overnight" }],
+        deliver: { chat: true, phone: false },
+      };
+      const made = e.ok("checkin.create", {
+        botId: "ada",
+        name: "Morning brief",
+        text: "Write my brief.",
+        schedule: { kind: "cron", expression: "30 7 * * 1-5", timeZone: "America/New_York" },
+        target: "one-task",
+        taskId: chat,
+        ...brief,
+      }).events[0]?.payload.checkIn as { id: string };
+      const checkInId = made.id;
+      // Its last run was missed while the engine was away.
+      const db = new DatabaseSync(e.path);
+      db.prepare(
+        "UPDATE check_ins SET last_status = 'skipped-missed', last_run_at = 900 WHERE id = ?",
+      ).run(checkInId);
+      db.close();
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, chat);
+      await holding(older);
+      const got = (await older.ask(
+        `retime ${JSON.stringify({ id: checkInId, expr: "0 8 * * 1-5" })}`,
+      )) as {
+        retimed: { status: string };
+        read: Record<string, unknown>;
+        thrown: string[];
+      };
+      expect(got.thrown).toEqual([]);
+      expect(got.read).toMatchObject({ id: checkInId, lastStatus: "skipped", target: "other" });
+      if ("sharedSessionKey" in got.read) expect(got.read.sharedSessionKey).toBe(chat);
+      expect(got.retimed.status).toBe("saved");
+      const paused = (await older.ask(`pause ${checkInId}`)) as {
+        paused: { status: string };
+        thrown: string[];
+      };
+      expect(paused.thrown).toEqual([]);
+      expect(paused.paused.status).toBe("saved");
+
+      const read = e.record().readers()["checkin.get"]?.({ checkInId });
+      const kept = read !== undefined && "value" in read ? read.value : undefined;
+      expect(kept).toMatchObject({
+        taskId: chat,
+        target: "one-task",
+        enabled: false,
+        schedule: { kind: "cron", expression: "0 8 * * 1-5", timeZone: "America/New_York" },
+        ...brief,
+      });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A brief routine's run publishes its brief as the bot's reply: its text a whole markdown brief,
 // its structure in `brief`. An app from before briefs drops `brief` and shows the text as any
 // bot reply, with nothing it can't read: a routine due today it cites is a numbered note there.
