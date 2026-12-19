@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { JOB_CHANGED, type InstructionRead } from "../packages/core/src/index.ts";
 import { botFile, botNamed } from "./bot-folder.ts";
+import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { command, seedBot } from "./seed.ts";
 import { openBotSettings, openInstructions } from "./bot-settings-page.ts";
 
@@ -243,20 +244,33 @@ test("#3631: a ready-made job can be edited and is saved only when I create the 
 });
 
 test("#3631: a bot without a typed name takes the selected job’s name", async ({ page }) => {
-  await seedBot(URL, "Oak");
-  await page.goto(URL);
-  await expect(page.getByTestId("plus")).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+n");
-  const dialog = page.getByTestId("new-bot");
-  const picker = dialog.getByRole("combobox", { name: "Choose a job" });
-  await picker.selectOption("Meeting prep");
-  await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveAttribute(
-    "placeholder",
-    "Meeting prep",
-  );
-  await dialog.getByRole("button", { name: "Next" }).click();
-  await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
-  await dialog.getByRole("button", { name: "Create and set up" }).click();
-  await expect(botRow(page, "Meeting prep")).toHaveAttribute("aria-current", "true");
-  expect(botFile(botNamed("Meeting prep")!, "SOUL.md")).toContain("agenda");
+  // The shared engine may already have a bot imported with this name.
+  const record = engineRecord();
+  try {
+    const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
+    await seedBot(host.url, "Oak");
+    await page.goto(host.url);
+    await expect(page.getByTestId("plus")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+n");
+    const dialog = page.getByTestId("new-bot");
+    const picker = dialog.getByRole("combobox", { name: "Choose a job" });
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await picker.selectOption("Meeting prep");
+    await expect(name).toHaveAttribute("placeholder", "Meeting prep");
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+    await dialog.getByRole("button", { name: "Create and set up" }).click();
+    await expect(botRow(page, "Meeting prep")).toHaveAttribute("aria-current", "true");
+    const id = botNamed("Meeting prep", record.run)!;
+    expect(botFile(id, "SOUL.md", record.run)).toContain("agenda");
+
+    // The same job stays available, but its name is now taken.
+    await page.keyboard.press("ControlOrMeta+n");
+    await picker.selectOption("Meeting prep");
+    await expect(name).toHaveAttribute("placeholder", "Name");
+    await expect(name).toHaveValue("");
+    await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(/agenda/);
+  } finally {
+    cleanUpEngine(record);
+  }
 });
