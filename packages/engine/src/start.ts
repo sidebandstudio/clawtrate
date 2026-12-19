@@ -6,6 +6,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { linkBotSkills } from "./bots/index.ts";
+import { readSkills } from "./bots/learned.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
@@ -691,7 +692,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         options.computerHost?.preview &&
         tools.computer && { macComputer: true as const }),
       readers: {
-        ...botReaders({ record, botsRoot, profile }),
+        ...botReaders({
+          record,
+          botsRoot,
+          profile,
+          preview: async (taskId) => runner?.preview(taskId),
+        }),
         ...taskFileReaders({ record, botsRoot }),
         ...tools.readers(),
         ...(importFrom === undefined
@@ -781,7 +787,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           files,
           sweep: () => sweepUnused(held, files),
         }),
-        skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
+        skills: {
+          link: (botId) => linkBotSkills(botsRoot, botId),
+          read: (botId) => readSkills(botsRoot, botId),
+        },
       });
       const turns = runner;
       worker = record.startWorker({

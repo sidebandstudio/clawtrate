@@ -107,9 +107,9 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
   const message = turn === undefined ? undefined : state.message(turn.messageId);
   if (turn === undefined || message?.checkInId == null) return "finished";
-  // The hand-off identifies a brief run even if the routine changed while it ran.
-  // A plain run keeps its ordinary notification. A brief needs phone delivery at its end.
-  if (state.briefHandoff(turn.id) !== undefined) {
+  // Only a list handed to the turn by its routine uses that routine's phone setting.
+  // A plain run can call start_brief itself and still gets its ordinary notification.
+  if (state.briefHandoff(turn.id)?.checkInId === message.checkInId) {
     const checkIn = state.checkIn(message.checkInId);
     if (checkIn?.purpose !== "brief" || checkIn.deliver?.phone !== true) return undefined;
   }

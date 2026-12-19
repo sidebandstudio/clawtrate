@@ -4,7 +4,7 @@
 // any message, under no row. Messages typed during a call carry no call and stay where they are.
 // What the row says comes from the call's record only, never from the words of a message, except
 // a call with no subject yet, which shows its first words as the engine would name it meanwhile.
-import type { TaskCall, TranscriptItem } from "@clawtrate/core";
+import type { ConnectionState, TaskCall, TranscriptItem } from "@clawtrate/core";
 
 /** Where each held call's row goes, and which messages fold under one. */
 export type CallFold = {
@@ -165,4 +165,65 @@ export const CALL_WORDS = {
   incomplete: "Incomplete: the call ended mid-sentence",
   dropped: "Call ended: the connection dropped.",
   transcriptOf: (bot: string) => `Transcript of the call with ${bot}`,
+  again: "Call again",
+  liveTranscript: "Live transcript",
 } as const;
+
+/** Every word a call shows while it is on: the composer's Call, the strip, the sheet, the line. */
+export const CALL_SCREEN_WORDS = {
+  call: "Call",
+  callTitle: (bot: string) => `Call ${bot}`,
+  onCall: "On call",
+  olderEngine: (machine: string) => `Update the engine on ${machine} to call.`,
+  otherWindow: "This task is on a call in another window.",
+  dictateBusy: "The call is using your microphone",
+  calling: "Calling…",
+  listening: "Listening",
+  speaking: "Speaking",
+  working: (bot: string) => `${bot} is working`,
+  muted: "Muted",
+  mutedLine: (bot: string) => `You're muted · ${bot} waits for you`,
+  hears: (bot: string) => `Mic on · only ${bot} hears you`,
+  strip: (bot: string) => `Call with ${bot}`,
+  transcript: "Transcript",
+  mute: "Mute",
+  unmute: "Unmute",
+  hangUp: "Hang up",
+  liveTranscript: "Live transcript",
+  close: "Close · the call continues",
+  sheetFoot: "Live captions can miss words. Audio isn't saved.",
+  ended: "Call ended. The microphone is off.",
+  failed: (reason: string) => `Call ended. ${reason}`,
+} as const;
+
+/** What Call is here: not shown, or shown and pressable, or shown disabled with why (or no words). */
+export type CallOffer =
+  | { shown: false }
+  | { shown: true; disabled: false }
+  | { shown: true; disabled: true; reason: string | null };
+
+/**
+ * Whether Call is offered, and why it can't be pressed when it can't. Only on the engine, to a
+ * connection that may operate the task: the engine takes every call command on the `operate`
+ * scope (`canWrite`). On an engine from before calls it shows disabled with the update it needs;
+ * offline, disabled with no words; while the task is on a call this window didn't make (another
+ * window's), disabled with that.
+ */
+export function callOffer(
+  connection: Pick<ConnectionState, "engine" | "calls" | "canWrite" | "status"> & {
+    computer?: string | null;
+  },
+  { interactive, elsewhere }: { interactive: boolean; elsewhere: boolean },
+): CallOffer {
+  if (connection.engine !== true || !interactive) return { shown: false };
+  if (connection.status !== "connected") return { shown: true, disabled: true, reason: null };
+  if (!connection.canWrite) return { shown: false };
+  if (connection.calls !== true)
+    return {
+      shown: true,
+      disabled: true,
+      reason: CALL_SCREEN_WORDS.olderEngine(connection.computer || "this computer"),
+    };
+  if (elsewhere) return { shown: true, disabled: true, reason: CALL_SCREEN_WORDS.otherWindow };
+  return { shown: true, disabled: false };
+}

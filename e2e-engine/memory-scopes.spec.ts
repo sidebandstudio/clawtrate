@@ -32,7 +32,8 @@ test.afterAll(async () => {
   await own?.stop();
 });
 
-const memoryOf = (botId: string) => viewer.call<MemoryEntry[]>({ type: "listMemoryItems", botId });
+const memoryOf = async (botId: string) =>
+  (await viewer.call<{ items: MemoryEntry[] }>({ type: "listMemoryItems", botId })).items;
 
 /** What each session opened after `text` is sent in the task `key` was given, together. */
 async function openedWith(key: string, text: string): Promise<string> {

@@ -159,6 +159,10 @@ export {
   type MemoryList,
   type MemoryScope,
   type MemorySource,
+  type ContextPart,
+  type TurnContext,
+  type MemoryItems,
+  type MemoryUnread,
 } from "./memory.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";

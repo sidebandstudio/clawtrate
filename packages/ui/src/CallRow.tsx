@@ -5,7 +5,7 @@
 // result, a quote's jump and a kept reading place each open the row at the line. Good call and
 // Bad call are one write each. A call still on says so, and folds what has been said so far.
 import type { TaskCall, TranscriptItem } from "@clawtrate/core";
-import { useId, useState } from "react";
+import { createContext, useContext, useId, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { CALL_WORDS, callLength, callSubject, callTime, heardSplit, saidWords } from "./calls.ts";
 import { ChevronIcon, HangUpIcon, ThumbDownIcon, ThumbUpIcon, WaveIcon } from "./icons.tsx";
@@ -15,6 +15,19 @@ import { ChevronIcon, HangUpIcon, ThumbDownIcon, ThumbUpIcon, WaveIcon } from ".
  * into another history section) opens as it was. Kept by the transcript, which is the task's.
  */
 export type OpenedCalls = Set<string>;
+
+/**
+ * What a row needs of this window's call, where the host can call: Call again (null while a call
+ * is on here, or where none can start), and the call this window has on, whose row opens the
+ * live transcript.
+ */
+export type CallRowScope = {
+  again: { disabled: boolean; reason: string | null; start(): void } | null;
+  liveId: string | null;
+  openSheet(): void;
+};
+
+export const CallRowContext = createContext<CallRowScope | null>(null);
 
 /** One call's row, and under it the exchange, shown once the row is opened. */
 export function CallRow({
@@ -60,12 +73,31 @@ function LiveRow({
   said: readonly TranscriptItem[];
   bot: string;
 }) {
+  const scope = useContext(CallRowContext);
+  const words = (
+    <>
+      <span className="call-row-dot" aria-hidden="true" />
+      <span className="call-row-name">{CALL_WORDS.onCall(bot)}</span>
+    </>
+  );
   return (
     <div className="call-row" data-testid="call-row" data-call={call.id} data-live="true">
-      <div className="call-row-pill" role="status">
-        <span className="call-row-dot" aria-hidden="true" />
-        <span className="call-row-name">{CALL_WORDS.onCall(bot)}</span>
-      </div>
+      {/* This window's own call: the row opens its live transcript. */}
+      {scope?.liveId === call.id ? (
+        <button
+          type="button"
+          className="call-row-pill"
+          aria-label={`${CALL_WORDS.onCall(bot)}. ${CALL_WORDS.liveTranscript}`}
+          onClick={() => scope.openSheet()}
+        >
+          {words}
+          <ChevronIcon className="call-row-chevron" />
+        </button>
+      ) : (
+        <div className="call-row-pill" role="status">
+          {words}
+        </div>
+      )}
       {said.length > 0 && (
         <details className="call-row-fold">
           <summary hidden />
@@ -204,6 +236,7 @@ function EndedRow({
             </p>
             {call.ended === "disconnected" && <p className="call-row-note">{CALL_WORDS.dropped}</p>}
             {call.incomplete && <p className="call-row-note">{CALL_WORDS.incomplete}</p>}
+            <CallAgain />
           </div>
         </div>
       </details>
@@ -244,5 +277,26 @@ export function CallLines({ said, bot }: { said: readonly TranscriptItem[]; bot:
         );
       })}
     </ol>
+  );
+}
+
+/** Call again: a new call on this task, where one can start here. */
+function CallAgain() {
+  const again = useContext(CallRowContext)?.again;
+  if (!again) return null;
+  return (
+    <button
+      type="button"
+      className="button call-row-again"
+      data-size="sm"
+      aria-disabled={again.disabled || undefined}
+      aria-description={again.reason ?? undefined}
+      title={again.reason ?? undefined}
+      onClick={() => {
+        if (!again.disabled) again.start();
+      }}
+    >
+      {CALL_WORDS.again}
+    </button>
   );
 }

@@ -11,6 +11,7 @@ import {
   TURN_PROFILE_MAX_BYTES,
 } from "../src/bots/index.ts";
 import {
+  addItem,
   changeItem,
   forget,
   listMemory,
@@ -61,7 +62,7 @@ function setUp() {
 }
 
 const items = (place: ReturnType<typeof setUp>["place"], id: string) =>
-  listMemory(place, id).map(({ scope, text, source }) => ({ scope, text, source }));
+  listMemory(place, id).items.map(({ scope, text, source }) => ({ scope, text, source }));
 
 describe("memory provenance", () => {
   it("#3546: keeps who saved each item while it stays, and finds what was there before as earlier", () => {
@@ -120,7 +121,7 @@ describe("memory provenance", () => {
       { scope: "bot", text: "Wakes at six.", source: PLANNER },
       { scope: "task", text: "Draft the cover letter.", source: PLANNER },
     ]);
-    const updated = listMemory(place, id).find((item) => item.text === "Wakes at six.");
+    const updated = listMemory(place, id).items.find((item) => item.text === "Wakes at six.");
     expect(updated).toMatchObject({ file: "MEMORY.md", updatedAt: 9000 });
     expect(forget(place, id, TASK, "bot", "Wakes at six.", PLANNER, 9500)).toBe("Wakes at six.");
     expect(forget(place, id, TASK, "bot", "Never said.", PLANNER, 9500)).toBeUndefined();
@@ -129,16 +130,16 @@ describe("memory provenance", () => {
   it("#3546: an edit or a removal from the app is the person's, and refused once the item changed", () => {
     const { place, botsRoot, id } = setUp();
     remember(place, id, TASK, "personal", "Lives in Lisbon.", PLANNER, 1000);
-    const [item] = listMemory(place, id);
+    const [item] = listMemory(place, id).items;
     changeItem(place, id, item!.id, "Lives in Porto.", 2000);
-    expect(listMemory(place, id)).toMatchObject([
+    expect(listMemory(place, id).items).toMatchObject([
       { scope: "personal", text: "Lives in Porto.", source: { by: "person" }, updatedAt: 2000 },
     ]);
     expect(() => changeItem(place, id, item!.id, null, 3000)).toThrow(
       /changed since it was listed/,
     );
-    changeItem(place, id, listMemory(place, id)[0]!.id, null, 3000);
-    expect(listMemory(place, id)).toEqual([]);
+    changeItem(place, id, listMemory(place, id).items[0]!.id, null, 3000);
+    expect(listMemory(place, id).items).toEqual([]);
     // A whole file written from the app: its new items are the person's.
     writtenByPerson(place, id, "USER.md", "- Prefers mornings.\n", 4000, () =>
       writeFileSync(join(botsRoot, id, "USER.md"), "- Prefers mornings.\n"),
@@ -146,6 +147,27 @@ describe("memory provenance", () => {
     expect(items(place, id)).toEqual([
       { scope: "bot", text: "Prefers mornings.", source: { by: "person" } },
     ]);
+  });
+});
+
+describe("an item the person adds", () => {
+  it("#3546: goes to the profile, the bot's memory or one of its conversations, as the person's", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "personal", "Started an internship.", undefined, 1000);
+    addItem(place, id, "bot", "Plans on Mondays.", undefined, 2000);
+    addItem(place, id, "task", "Keep it short.", TASK, 3000);
+    // The same again is not added twice.
+    addItem(place, id, "bot", "Plans on Mondays.", undefined, 4000);
+    expect(listMemory(place, id).items).toMatchObject([
+      { scope: "personal", text: "Started an internship.", source: { by: "person" } },
+      { scope: "bot", file: "MEMORY.md", text: "Plans on Mondays.", updatedAt: 2000 },
+      { scope: "task", taskId: TASK, text: "Keep it short.", source: { by: "person" } },
+    ]);
+    expect(listMemory(place, id).items).toHaveLength(3);
+    // Only into a conversation of this bot the record still has.
+    expect(() => addItem(place, id, "task", "Lost.", "elsewhere", 5000)).toThrow(/gone/);
+    expect(() => addItem(place, id, "task", "Lost.", undefined, 5000)).toThrow(/gone/);
+    expect(() => addItem(place, id, "bot", "  ", undefined, 5000)).toThrow(/needs some text/);
   });
 });
 
@@ -164,7 +186,7 @@ describe("memory edge cases", () => {
     stop();
     expect(existsSync(join(tasks, `${TASK}.md`))).toBe(false);
     expect(record.memoryRows().kept(`bot/${id}/memory/tasks/${TASK}.md`).size).toBe(0);
-    expect(listMemory(place, id)).toEqual([]);
+    expect(listMemory(place, id).items).toEqual([]);
   });
 
   it("#3546: notes of a task deleted while the engine was stopped go when it starts again", () => {
@@ -185,6 +207,18 @@ describe("memory edge cases", () => {
     expect(save()).toEqual({ text: "Likes tea.", existed: false });
     expect(save()).toEqual({ text: "Likes tea.", existed: true });
     expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe("- **Likes tea.**\n");
+  });
+
+  it("#3546: a file it can't read is listed apart with why, and the other files' items stay", () => {
+    const { place, botsRoot, id } = setUp();
+    remember(place, id, TASK, "personal", "Lives in Lisbon.", PLANNER, 1000);
+    remember(place, id, TASK, "task", "Keep it short.", PLANNER, 1000);
+    writeFileSync(join(botsRoot, id, "MEMORY.md"), "x".repeat(1024 * 1024 + 1));
+    const listed = listMemory(place, id);
+    expect(listed.items.map((item) => item.text)).toEqual(["Lives in Lisbon.", "Keep it short."]);
+    expect(listed.unread).toEqual([
+      { scope: "bot", file: "MEMORY.md", reason: "The file is too large." },
+    ]);
   });
 
   it("#3546: a list while the bot's turn runs leaves its edit to the turn's end", () => {
@@ -208,9 +242,9 @@ describe("memory edge cases", () => {
       /would hide a new item/,
     );
     expect(readFileSync(memory, "utf8")).not.toContain("Fridays");
-    const [item] = listMemory(place, id);
+    const [item] = listMemory(place, id).items;
     expect(forget(place, id, TASK, "bot", item!.text, PLANNER, 2000)).toBe(item!.text);
-    expect(listMemory(place, id)).toEqual([]);
+    expect(listMemory(place, id).items).toEqual([]);
   });
 });
 
@@ -226,7 +260,7 @@ describe("the archive of what a bot forgot", () => {
     remember(place, id, TASK, "personal", "Lives in Lisbon.", saver, 1000);
     remember(place, id, TASK, "bot", "Keeps a weekly plan.", saver, 1000);
     remember(place, id, TASK, "task", "Draft the cover letter.", saver, 1000);
-    const before = listMemory(place, id);
+    const before = listMemory(place, id).items;
     for (const [scope, text] of [
       ["personal", "Lives in Lisbon."],
       ["bot", "Keeps a weekly plan."],
@@ -235,7 +269,7 @@ describe("the archive of what a bot forgot", () => {
     ] as const) {
       expect(forget(place, id, TASK, scope, text, forgetter, 2000)).toBe(text);
     }
-    expect(listMemory(place, id)).toEqual([]);
+    expect(listMemory(place, id).items).toEqual([]);
     const archive = readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8");
     expect(archive).toMatch(/^# Archive\n/);
     expect(archive).toContain("- Keeps a weekly plan. <!-- archived ");
@@ -259,8 +293,8 @@ describe("the archive of what a bot forgot", () => {
     // A row's title can be the start of a long text alone.
     expect(restore(place, id, "turn-2", "Draft the cover")).toBe("Draft the cover letter.");
     // Back where it was, as whoever saved it then, and gone from the archive.
-    expect(listMemory(place, id)).toEqual(expect.arrayContaining(before));
-    expect(listMemory(place, id)).toHaveLength(before.length);
+    expect(listMemory(place, id).items).toEqual(expect.arrayContaining(before));
+    expect(listMemory(place, id).items).toHaveLength(before.length);
     expect(readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8")).not.toContain(
       "<!-- archived",
     );

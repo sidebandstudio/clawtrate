@@ -135,8 +135,9 @@ export interface Message {
    */
   heardUpTo?: number;
   /**
-   * On a brief routine's reply that `publish_brief` wrote: its sections, rows, checked sources and
-   * read summary. Absent on every other message. An app from before briefs reads only `text`.
+   * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
+   * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other
+   * message. An app from before briefs reads only `text`.
    */
   brief?: Brief;
 }
@@ -198,11 +199,15 @@ export interface BriefSummary {
 }
 
 /**
- * What a brief routine's run published with `publish_brief`, kept on its reply beside the text (a
+ * What a brief's run published with `publish_brief`, kept on its reply beside the text (a
  * complete markdown brief, which an app that reads no `brief` shows).
  */
 export interface Brief {
-  checkInId: string;
+  /**
+   * The brief routine whose run published it; null for a brief its bot was asked for in an
+   * ordinary turn (`start_brief`), which no routine is behind.
+   */
+  checkInId: string | null;
   title: string;
   sections: Record<BriefSection, BriefItem[]>;
   read: BriefSummary;
@@ -307,6 +312,14 @@ export const settleIdOf = (startId: string): string =>
 const SETTLE_ID = /^import-settle:[0-9a-f]{32}$/;
 export const isSettleId = (id: unknown): id is string =>
   typeof id === "string" && SETTLE_ID.test(id);
+
+/** Only a call start with its own random id can be settled, under its one matching id. */
+export const isCallStartId = (id: unknown): id is string =>
+  typeof id === "string" && /^call-start:[0-9a-f]{32}$/.test(id);
+export const callSettleIdOf = (startId: string): string =>
+  `call-settle:${startId.slice("call-start:".length)}`;
+export const isCallSettleId = (id: unknown): id is string =>
+  typeof id === "string" && /^call-settle:[0-9a-f]{32}$/.test(id);
 
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
@@ -535,6 +548,20 @@ export type TaskLine =
       renameId: string;
       from: string;
       to: string;
+      undone: boolean;
+    }
+  /**
+   * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name`, a
+   * plain folder name, in the turn `turnId`. `bot.skill.undo` naming `changeId` archives it while
+   * the skill is as that turn left it; `undone` once it has.
+   */
+  | {
+      kind: "skill-learned";
+      botId: string;
+      turnId: string;
+      changeId: string;
+      name: string;
+      change: "made" | "changed";
       undone: boolean;
     }
   /**
@@ -1243,6 +1270,47 @@ export interface MemoryEntry {
   updatedAt: number;
 }
 
+/**
+ * One labelled piece of the text a bot's session opens with: the pieces, in order, are that text.
+ * `instructions` is its `AGENTS.md`, for a program that doesn't load it itself; `job` its
+ * `SOUL.md`; `memory` one memory file, `cut` when the size limit left its rest out; `left-out` the
+ * line that says what was; `frame` Clawtrate's words around the memory; `situation` where the bot
+ * is, with the engine's rules.
+ */
+export interface ContextPart {
+  kind: "instructions" | "job" | "frame" | "memory" | "left-out" | "situation";
+  text: string;
+  scope?: MemoryScope;
+  /** A memory part's file: `USER.md` of the profile, or a path in the bot's folder. */
+  file?: string;
+  cut?: boolean;
+  /** Its size in bytes when `text` was shortened to fit the answer; the bot gets all of it. */
+  fullSize?: number;
+}
+
+/** What `task.context` answers: what a bot gets when its next turn starts in the task. */
+export interface TurnContext {
+  taskId: string;
+  /** The text its session opens with, in parts. */
+  parts: ContextPart[];
+  /** The note ahead of the turn's message, with the date and time as it was read. */
+  note: string;
+  /** The files in its folder its agent program loads itself, not in `parts`, with their bytes. */
+  loads: { name: string; size: number }[];
+  /** The skills the program said it loads at the bot's last turn; null before it said. */
+  skills: { name: string; source: "bot" | "agent" }[] | null;
+}
+
+/** A memory file `bot.memory` could not read, beside the items of those it could. */
+export interface MemoryUnread {
+  scope: MemoryScope;
+  /** The task whose notes it holds, for scope `task`. */
+  taskId?: string;
+  file: string;
+  /** Why, as a sentence: "The file is too large." */
+  reason: string;
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
@@ -1882,6 +1950,8 @@ export type ServerFrame =
        * offers a brief only after this.
        */
       briefs?: true;
+      /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
+      briefRoutines?: true;
       /** A paired manager can watch this Mac and manage its computer use. */
       macComputer?: true;
       protocol: number;

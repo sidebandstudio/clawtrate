@@ -583,7 +583,7 @@ describe("bot.make.undo", () => {
     await used("Remembered", (id) => {
       writeFileSync(join(e.root, id, "MEMORY.md"), "- Likes tea.\n");
       const place = { record: e.record, botsRoot: e.root };
-      const [item] = listMemory(place, id);
+      const [item] = listMemory(place, id).items;
       const change = botCallers(place)["bot.memory.item"];
       expect(change?.({ botId: id, id: item!.id, text: "Likes green tea." })).toMatchObject({
         value: {},

@@ -136,14 +136,31 @@ describe("the appearance store", () => {
     expect(store.get().extended).toBe(true);
   });
 
-  it("checks a new Studio theme before selecting it from plain Clawtrate", () => {
+  it("checks a new Studio theme with a picture before selecting it from plain Clawtrate", () => {
+    const here = device();
+    const { host } = here.host();
+    const store = createAppearanceStore(host);
+    host.checkScene = vi.fn(() => "Unreadable");
+    const kept = store.saveTheme(
+      { ...THEMES[0]!, id: "", name: "Hill", scene: "pines" },
+      "dark",
+      "studio",
+    );
+    expect(kept).toEqual({ refused: "Unreadable" });
+    expect(store.get().saved).toEqual([]);
+    expect(here.storage.has("extended")).toBe(false);
+  });
+
+  it("#3557: keeps a colors-only Studio theme from plain Clawtrate with no picture to check", () => {
     const here = device();
     const { host } = here.host();
     const store = createAppearanceStore(host);
     host.checkScene = vi.fn(() => "Unreadable");
     const kept = store.saveTheme({ ...THEMES[0]!, id: "", name: "Hill" }, "dark", "studio");
-    expect(kept).toEqual({ refused: "Unreadable" });
-    expect(store.get().saved).toEqual([]);
+    expect(kept).toMatchObject({ theme: { name: "Hill" } });
+    expect(host.checkScene).not.toHaveBeenCalled();
+    expect(store.shownTheme().name).toBe("Hill");
+    expect(store.get().extended).toBe(false);
     expect(here.storage.has("extended")).toBe(false);
   });
 
