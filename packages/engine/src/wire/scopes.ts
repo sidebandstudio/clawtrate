@@ -70,6 +70,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
 export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.files": "read",
   "bot.file": "read",
+  // A bot's memory items in every scope, the person's profile among them, with who saved each.
+  "bot.memory": "read",
   "bot.picture": "read",
   "tasks.archived": "read",
   "messages.search": "read",
@@ -125,6 +127,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.understands": "read",
   ...MAC_CALLS,
   "bot.file.write": "manage",
+  // One memory item changed or removed, saved as the person's.
+  "bot.memory.item": "manage",
   "task.name.again": "operate",
   // One question asked of a subscription's agent outside any bot or task, its stop, and which
   // subscriptions can answer one: what lets a person send a message.

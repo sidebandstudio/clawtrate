@@ -1,5 +1,6 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
@@ -15,6 +16,7 @@ import {
   recheckFolder,
   taskFileReaders,
 } from "./bots/work.ts";
+import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
@@ -587,7 +589,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
-    const resolveBot = createBotResolver({ record, botsRoot, rules });
+    const profile = join(folder, PROFILE_FOLDER);
+    const resolveBot = createBotResolver({ record, botsRoot, rules, profile });
+    // Ends with the record: what a turn changed in its bot's memory files is that turn's.
+    watchMemory({ record, botsRoot, profile }, clock.now);
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     const questionLog = log ?? logTo(process.stderr);
     await recoverQuestionFolders(folder, questionLog);
@@ -686,7 +691,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         options.computerHost?.preview &&
         tools.computer && { macComputer: true as const }),
       readers: {
-        ...botReaders({ record, botsRoot }),
+        ...botReaders({ record, botsRoot, profile }),
         ...taskFileReaders({ record, botsRoot }),
         ...tools.readers(),
         ...(importFrom === undefined
@@ -694,7 +699,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
       },
       callers: {
-        ...botCallers({ record, botsRoot }),
+        ...botCallers({ record, botsRoot, profile }),
         ...tools.computer,
         ...uploads.callers,
         ...heldUntilWorking(namer.callers),
