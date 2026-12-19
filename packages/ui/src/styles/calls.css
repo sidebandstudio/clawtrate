@@ -426,8 +426,11 @@ button.call-row-pill:hover {
   box-shadow: inset 0 0 0 1.5px var(--border-strong);
 }
 
+/* The bot's name never loses a letter (the standard, rule 7): on a narrow strip it and the state
+   under it wrap, and the meter gives way first. */
 .call-who {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
   line-height: 1.25;
@@ -436,13 +439,14 @@ button.call-row-pill:hover {
 .call-name {
   font-size: var(--text-md);
   font-weight: var(--weight-strong);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .call-state {
   font-size: var(--text-sm);
   color: var(--text-muted);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .call-time {

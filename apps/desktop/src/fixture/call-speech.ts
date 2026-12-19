@@ -63,6 +63,8 @@ export function fixtureCallSpeech(
   bridge.invoke = ((command: BridgeCommand) => {
     if (command.type === "startCall" && bot === "refuse")
       return Promise.reject(new Error("The engine couldn't start the call."));
+    // The bot's turn starts with what was said, as the engine starts it from the message.
+    if (command.type === "sendSpoken") startTurn(command.key);
     const answer = invoke(command);
     if (command.type === "sendSpoken")
       void answer.then(
@@ -71,11 +73,10 @@ export function fixtureCallSpeech(
       );
     return answer;
   }) as ClawtrateBridge["invoke"];
-  /** The bot's turn for what was said: running, then its reply tagged with the call. */
-  function answerOnCall(key: string, callId: string, said: string) {
-    const id = `fixture-call-reply-${++made}`;
-    const runId = `fixture-call-turn-${made}`;
-    const edit = (change: (state: ClawtrateState) => ClawtrateState) => bridge.setState(change);
+  const edit = (change: (state: ClawtrateState) => ClawtrateState) => bridge.setState(change);
+  /** The bot's turn for what is said next: running from now. */
+  function startTurn(key: string) {
+    const runId = `fixture-call-turn-${made + 1}`;
     edit((state) => {
       const held = state.transcripts[key];
       if (!held) return state;
@@ -85,6 +86,11 @@ export function fixtureCallSpeech(
         transcripts: { ...state.transcripts, [key]: { ...held, runs: [...held.runs, run] } },
       };
     });
+  }
+  /** The end of the bot's turn for what was said: its reply tagged with the call, or none. */
+  function answerOnCall(key: string, callId: string, said: string) {
+    const id = `fixture-call-reply-${++made}`;
+    const runId = `fixture-call-turn-${made}`;
     setTimeout(() => {
       edit((state) => {
         const held = state.transcripts[key];
@@ -109,8 +115,19 @@ export function fixtureCallSpeech(
             : bot === "two"
               ? [reply(1, words), reply(2, "Anything else on the media box?")]
               : [reply(1, words)];
+        // The task's row says it moved and has something unread, as the engine's list does.
+        const at = Date.now();
+        const tasksByBot = Object.fromEntries(
+          Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+            botId,
+            tasks.map((task) =>
+              task.key === key && replies.length ? { ...task, updatedAt: at, unread: true } : task,
+            ),
+          ]),
+        );
         return {
           ...state,
+          tasksByBot,
           transcripts: {
             ...state.transcripts,
             [key]: { ...held, runs, items: [...held.items, ...replies] },
