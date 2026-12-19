@@ -60,6 +60,15 @@ const STEPS: { step: string; uses: string[] }[] = [
     // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
   },
+  {
+    step: "vitest run ./packages/engine/test/tunnel-windows.test.ts",
+    // As above: the walk stops at packages/, so the files it imports from test/ are named here.
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
+    step: "vitest run ./apps/desktop/test/tailscale-pairing.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts"],
+  },
   { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {

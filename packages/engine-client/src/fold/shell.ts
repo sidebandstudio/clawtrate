@@ -10,6 +10,8 @@ import type {
   Task,
   TaskFast,
   TaskStatus,
+  TunnelLookReason,
+  TunnelState,
 } from "@clawtrate/core";
 import { plainPreview } from "@clawtrate/core";
 import {
@@ -18,6 +20,7 @@ import {
   type ShellAgent,
   type ShellBot,
   type ShellTask,
+  type ShellTunnel,
 } from "@clawtrate/engine/wire";
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
@@ -237,6 +240,9 @@ export function foldShell(
   const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
+  // Tailscale, to the engine's owner alone, and only what it is: never its name or its command.
+  const tunnel = owner ? tunnelOf(shell.tunnel) : undefined;
+  const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   if (
     bots === state.bots &&
     sameTasks &&
@@ -244,12 +250,19 @@ export function foldShell(
     sameLimit &&
     sameAgents &&
     sameImport &&
-    sameLan
+    sameLan &&
+    sameTunnel
   )
     return state;
   // An import that ended leaves the state.
   const { engineImport: _ended, ...rest } = state;
-  const { lan: _gone, ...connection } = state.connection;
+  const { lan: _gone, tunnel: _off, ...kept } = state.connection;
+  const connection = {
+    ...kept,
+    ...(lan && { lan }),
+    ...(tunnel && { tunnel }),
+  };
+  const sameConnection = sameLan && sameTunnel;
   return {
     ...(sameImport ? state : rest),
     bots,
@@ -258,6 +271,26 @@ export function foldShell(
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(sameImport || running === undefined ? {} : { engineImport: running }),
-    ...(sameLan ? {} : { connection: lan ? { ...connection, lan } : connection }),
+    ...(sameConnection ? {} : { connection }),
   };
+}
+
+const LOOK_REASONS: readonly TunnelLookReason[] = [
+  "not-found",
+  "not-signed-in",
+  "not-running",
+  "no-https",
+  "version",
+  "not-supported",
+  "failed",
+];
+
+/** The shell's tunnel as the owner's state keeps it; a reason this app doesn't know is `failed`. */
+function tunnelOf(tunnel: ShellTunnel | undefined): TunnelState | undefined {
+  if (tunnel === undefined) return undefined;
+  const { looking, working, available, on } = tunnel;
+  const known = LOOK_REASONS.find((each) => each === tunnel.reason);
+  const reason = tunnel.reason === undefined ? {} : { reason: known ?? "failed" };
+  const ours = on && tunnel.ours !== undefined ? { ours: tunnel.ours } : {};
+  return { looking, working, available, ...reason, on, ...ours };
 }

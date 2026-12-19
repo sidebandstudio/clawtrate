@@ -17,12 +17,12 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
 import { useMachineChange } from "../machine-change.ts";
 import {
+  phoneOffered,
   phoneRowKey,
   phoneSheetKey,
   ThisMacPhoneCards,
   ThisMacSharing,
   useJoinedPhone,
-  wifiOffered,
 } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringParts.tsx";
@@ -543,15 +543,20 @@ export function MachinePage({
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
           {machine.kind === "code" && other ? (
             <OtherPhone other={other} />
-          ) : machine.kind === "here" && wifiOffered(bridge.info, connection) ? (
-            // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
+          ) : machine.kind === "here" && phoneOffered(bridge.info, connection) ? (
+            // This computer's own engine: a code for the same Wi-Fi or With Tailscale, then
+            // Sharing under it.
             <>
               <ThisMacPhoneCards
                 key={phoneRowKey(connection, machine.name)}
                 connection={connection}
                 owner={phoneSheetKey(connection, machine.name)}
               />
-              <ThisMacSharing connection={connection} />
+              {/* A pending confirmation belongs to the connection that opened it. */}
+              <ThisMacSharing
+                key={phoneSheetKey(connection, machine.name)}
+                connection={connection}
+              />
             </>
           ) : machine.kind === "ssh" ? (
             <MachinePhone

@@ -3,7 +3,7 @@
 // everything in memory, and never opens a socket or makes a request.
 
 import { otherComputerAnswer } from "./other-computer.ts";
-import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
+import { onThisMac, phoneWifiAnswer, tailscaleAnswer, withTailscale } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { claudeCodeFixture } from "./claude-code.ts";
@@ -982,6 +982,8 @@ export function createFixtureBridge(
     briefs?: boolean;
     /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
     wifi?: string | null;
+    /** With Tailscale (`?tailscale=`, `phone-wifi.ts`): This PC's engine, or This Mac's with `wifi`. */
+    tailscale?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
     /**
@@ -1306,7 +1308,8 @@ export function createFixtureBridge(
     return transcripts ? { ...source, transcripts } : source;
   };
   // Last, over what the scene and its access set: this Mac's engine, as its owner.
-  if (options.wifi) state = onThisMac(state, options.wifi);
+  if (options.tailscale) state = withTailscale(state, options.tailscale, options.wifi);
+  else if (options.wifi) state = onThisMac(state, options.wifi);
   let snapshot = pageState(state);
   let holdSnapshots = false;
   let snapshotPending = false;
@@ -2368,9 +2371,21 @@ export function createFixtureBridge(
           (ms, run) => deferred(run, ms),
         )
       : undefined;
-    if (wifi) {
+    const tailscale =
+      !wifi && options.tailscale
+        ? tailscaleAnswer(
+            command,
+            options.tailscale,
+            options.wifi,
+            () => state,
+            set,
+            (ms, run) => deferred(run, ms),
+          )
+        : undefined;
+    const answered = wifi ?? tailscale;
+    if (answered) {
       sent.push({ ...command });
-      return (await wifi.value) as BridgeResultFor<C>;
+      return (await answered.value) as BridgeResultFor<C>;
     }
     const other = options.other
       ? otherComputerAnswer(command, options.other, () => state, set)
@@ -2547,7 +2562,7 @@ export function createFixtureBridge(
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
     info: options.engine
       ? { ...FIXTURE_INFO, kind: "desktop", engine: true }
-      : options.other || options.wifi
+      : options.other || options.wifi || options.tailscale
         ? { ...FIXTURE_INFO, kind: "desktop" }
         : options.phone
           ? {

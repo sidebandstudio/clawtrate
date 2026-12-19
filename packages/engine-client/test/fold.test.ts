@@ -875,6 +875,63 @@ describe("the shell and the connection", () => {
     expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
   });
 
+  it("#2112: carries Tailscale to the engine's owner alone, without its address or its command", () => {
+    const asOwner = {
+      ...initialState,
+      connection: { ...initialState.connection, scopes: ["read", "operate", "manage", "owner"] },
+    };
+    const name = "desk-pc.pictures-only.ts.net";
+    const command = "tailscale serve --bg --https=443 http://127.0.0.1:4790";
+    const tunnel = {
+      looking: false,
+      working: false,
+      available: true,
+      on: true,
+      host: name,
+      ours: true,
+      command,
+      leftover: { httpsPort: 8443, command },
+    };
+    const on = foldShell(asOwner, { ...shell("Garden"), tunnel }, read);
+    expect(on.connection.tunnel).toEqual({
+      looking: false,
+      working: false,
+      available: true,
+      on: true,
+      ours: true,
+    });
+    expect(JSON.stringify(on)).not.toContain(name);
+    expect(JSON.stringify(on)).not.toContain("tailscale serve");
+    // The same again keeps the state.
+    expect(foldShell(on, { ...shell("Garden"), tunnel }, read)).toBe(on);
+    // A paired device never holds it, nor any connection without the owner's grant.
+    expect(
+      foldShell(initialState, { ...shell("Garden"), tunnel }, read).connection,
+    ).not.toHaveProperty("tunnel");
+    // Off: whose entry it was goes with it. A reason this app doesn't know is only `failed`.
+    const off = { looking: false, working: false, available: true, on: false, ours: true, command };
+    expect(foldShell(on, { ...shell("Garden"), tunnel: off }, read).connection.tunnel).toEqual({
+      looking: false,
+      working: false,
+      available: true,
+      on: false,
+    });
+    const unknown = { ...off, available: false, reason: "permission" as never };
+    expect(foldShell(on, { ...shell("Garden"), tunnel: unknown }, read).connection.tunnel).toEqual({
+      looking: false,
+      working: false,
+      available: false,
+      reason: "failed",
+      on: false,
+    });
+    // An engine without a tunnel gives none, and the connection shows none, the local network's kept.
+    const lan = { on: true, listening: true };
+    const both = foldShell(on, { ...shell("Garden"), tunnel, lan }, read);
+    const gone = foldShell(both, { ...shell("Garden"), lan }, read);
+    expect(gone.connection).not.toHaveProperty("tunnel");
+    expect(gone.connection.lan).toEqual(lan);
+  });
+
   it("says what the engine let this device do, or why it refused", () => {
     const welcome = {
       t: "welcome",

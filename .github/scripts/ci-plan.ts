@@ -184,6 +184,7 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
+  "apps/desktop/test/tailscale-pairing.test.ts",
   "tools/dev-gateway/src/**",
   "tools/brand/src/make-icons.ts",
   "tools/brand/src/png.ts",

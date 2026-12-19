@@ -25,7 +25,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
-import type { LanState, PhoneJoined } from "./phone-wifi.ts";
+import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -229,6 +229,8 @@ export type ConnectionState = {
   saved?: SavedMark;
   /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
   lan?: LanState;
+  /** On the engine, to its owner: Tailscale on its computer; absent where it has no tunnel. */
+  tunnel?: TunnelState;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
 };
