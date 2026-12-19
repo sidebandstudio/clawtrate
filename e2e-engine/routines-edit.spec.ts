@@ -753,23 +753,23 @@ test("F-759 F-760: a routine made from a template, its schedule changed, run now
 }) => {
   const botId = await seedBot(url(), "Lupin");
   await openRoutines(page);
-  await view(page).getByRole("button", { name: "Use the Weekly review template" }).click();
+  await view(page).getByRole("button", { name: "Use the Reading roundup template" }).click();
   // The template fills the form; nothing is made until Create.
-  await expect(editor(page).getByLabel("Name")).toHaveValue("Weekly review");
+  await expect(editor(page).getByLabel("Name")).toHaveValue("Reading roundup");
   await expect(editor(page).getByLabel("Repeats")).toHaveValue("weekly");
-  expect(await named(botId, "Weekly review")).toEqual([]);
+  expect(await named(botId, "Reading roundup")).toEqual([]);
   await editor(page).getByLabel("Bot").selectOption({ label: "Lupin" });
-  const name = "Lupin weekly review";
+  const name = "Lupin reading roundup";
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Repeats").selectOption({ label: "Choose days" });
   await editor(page).getByRole("button", { name: "Monday" }).click();
   await expect(editor(page).getByTestId("preview")).toHaveText(
-    /^Next run · (Mon|Fri) \w{3} \d{1,2} at 4:30 PM/u,
+    /^Next run · (Mon|Wed) \w{3} \d{1,2} at 5:00 PM/u,
   );
   await save(page).click();
   await expect(view(page).getByRole("heading", { name })).toBeVisible();
   const [made] = await named(botId, name);
-  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "30 16 * * 1,5" });
+  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 17 * * 1,3" });
   // Run now from its row's menu runs it for real.
   await view(page).getByRole("button", { name: "Back to routines" }).click();
   await row(page, name)
