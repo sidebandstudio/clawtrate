@@ -13,6 +13,7 @@ import {
   layoutValue,
   pictureUrl,
   SCENE_CHOICES,
+  sceneDraft,
   styleLayout,
   type Framing,
 } from "../src/appearance/layout.ts";
@@ -517,4 +518,73 @@ describe("the gallery's own light and weather, with no layout", () => {
         );
       }
     });
+});
+
+describe("#3501: Adjust's Scene tab, Atmosphere and Light both turned to None alone", () => {
+  /** Where the tab starts on a gallery theme with no layout: its own light or weather in dark. */
+  const start = (id: string): Layout => ({
+    ...DEFAULT_LAYOUT,
+    ...THEMES.find((each) => each.id === id)!.alive?.dark,
+  });
+  const none = { effect: "none", aura: "none" } as const;
+  /** Every other Scene choice and crop, each changed alone from where the tab started. */
+  const others = (from: Layout): Partial<Layout>[] => [
+    ...Object.entries(LAYOUT).flatMap(([field, values]) =>
+      field === "effect" || field === "aura"
+        ? []
+        : values
+            .filter((value) => value !== from[field as keyof Layout])
+            .map((value) => ({ [field]: value })),
+    ),
+    { leftFocus: 50 },
+    { rightFocus: 50 },
+    { heightFocus: 50 },
+  ];
+
+  for (const [id, own] of [
+    ["ocean", { effect: "snow", aura: "none" }],
+    ["clawtrate", { effect: "none", aura: "glints" }],
+  ] as const)
+    it(`gives ${id} no layout to preview or save, and stops its own ${own.effect === "none" ? own.aura : own.effect}`, () => {
+      const from = start(id);
+      expect(from).toMatchObject(own);
+      const stopped = { ...from, ...none };
+      expect(sceneDraft(from, stopped, false)).toEqual({ stilled: true });
+      // Nothing changed, or its own chosen again: no layout, and nothing stopped.
+      expect(sceneDraft(from, { ...from }, false)).toEqual({ stilled: false });
+      expect(sceneDraft(from, { ...stopped, ...own }, false)).toEqual({ stilled: false });
+      // Atmosphere or Light set to anything but None makes a layout, as before.
+      for (const change of [
+        ...LAYOUT.effect.filter((effect) => effect !== "none").map((effect) => ({ effect })),
+        ...LAYOUT.aura.filter((aura) => aura !== "none").map((aura) => ({ aura })),
+      ]) {
+        const chosen = { ...stopped, ...change };
+        if (!changedLayout(from, chosen)) continue;
+        expect(sceneDraft(from, chosen, false), JSON.stringify(change)).toEqual({
+          layout: chosen,
+          stilled: false,
+        });
+      }
+      // Any other change, alone or beside None, makes a layout from what was chosen.
+      for (const change of others(from))
+        for (const chosen of [
+          { ...from, ...change },
+          { ...stopped, ...change },
+        ])
+          expect(sceneDraft(from, chosen, false), JSON.stringify(change)).toEqual({
+            layout: chosen,
+            stilled: false,
+          });
+      // A theme with a layout keeps one, None included.
+      expect(sceneDraft(from, stopped, true)).toEqual({ layout: stopped, stilled: false });
+      expect(sceneDraft(from, { ...from }, true)).toEqual({ layout: from, stilled: false });
+    });
+
+  it("leaves a side with nothing of its own as it was: None there is no change", () => {
+    const light = {
+      ...DEFAULT_LAYOUT,
+      ...THEMES.find((each) => each.id === "ocean")!.alive?.light,
+    };
+    expect(sceneDraft(light, { ...light, ...none }, false)).toEqual({ stilled: false });
+  });
 });
