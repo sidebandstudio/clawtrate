@@ -3,7 +3,8 @@
 // it can't hand stays as written. Every name and text is invented.
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeFileSync, ftruncateSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -120,6 +121,23 @@ describe("files a bot's reply links in its own folder", () => {
     expect(messages[2]?.status).toBe("whole");
   });
 
+  it("#2111: hands the exact file named by a file URL and follows a local path with native separators", async () => {
+    const name = "résumé final#2.pdf";
+    const e = await engine((folder) => {
+      const file = join(folder, "drafts", name);
+      writeFileSync(file, PDF);
+      writeFileSync(join(folder, "drafts", "résumé final"), "a different file");
+      return `[PDF](${pathToFileURL(file).href}?download=1#page=2) [Word](.${sep}drafts/essay.docx)`;
+    });
+    const { messages } = await e.run();
+    const files = messages.flatMap((message) => message.file ?? []);
+    expect(files.map((file) => file.name)).toEqual([name, "essay.docx"]);
+    expect(messages[1]?.text).toBe(
+      `[PDF](${link(e.record.engineId, e.taskId, files[0]?.id)}) ` +
+        `[Word](${link(e.record.engineId, e.taskId, files[1]?.id)})`,
+    );
+  });
+
   it("marks a changed file as an update of the same path and leaves the original intact", async () => {
     const e = await engine((folder) => {
       writeFileSync(join(folder, "drafts", "essay.pdf"), "%PDF-1.7 revised");
@@ -188,14 +206,44 @@ describe("a bot's instructions", () => {
 });
 
 describe("a link's path inside the bot's folder", () => {
-  const folder = "/bots/ada";
+  const folder = resolve("/bots/ada");
+  it.runIf(process.platform === "win32")(
+    "#2111: Windows reply links accept mixed separators and drive case only within the bot's folder",
+    () => {
+      const root = "C:\\Bot Files\\Équipe\\ada";
+      const local = (href: string) => insideBot(href, root, root);
+      expect(local(".\\drafts/essay.pdf")).toBe("drafts/essay.pdf");
+      expect(local("c:/Bot Files\\équipe/ADA\\drafts/Résumé final.pdf")).toBe(
+        "drafts/Résumé final.pdf",
+      );
+      expect(local("file:///C:/Bot%20Files/%C3%89quipe/ada/drafts/essay.pdf")).toBe(
+        "drafts/essay.pdf",
+      );
+      for (const href of [
+        "C:\\Bot Files\\Équipe\\adam\\drafts\\essay.pdf",
+        "D:/Bot Files/Équipe/ada/drafts/essay.pdf",
+        "C:drafts\\essay.pdf",
+        ".\\D:\\outside\\essay.pdf",
+        ".\\D:drafts\\essay.pdf",
+        ".\\//elsewhere/share/essay.pdf",
+        ".\\..\\bo/drafts/essay.pdf",
+        "file:///C:/Bot%20Files/%C3%89quipe/ada/%2e%2e/bo/drafts/essay.pdf",
+        "file:///C:/Bot%20Files/%C3%89quipe/ada/drafts%5Cessay.pdf",
+        "file://elsewhere/share/ada/drafts/essay.pdf",
+        "file:///bots/ada/drafts/essay.pdf",
+      ])
+        expect(local(href), href).toBeUndefined();
+    },
+  );
+
   it("takes the folder's own paths, plain, absolute or as a file address, and nothing else", () => {
     expect(insideBot("drafts/essay.pdf", folder, folder)).toBe("drafts/essay.pdf");
     expect(insideBot("./drafts/essay.pdf", folder, folder)).toBe("drafts/essay.pdf");
     expect(insideBot("/bots/ada/drafts/the%20essay.pdf", folder, folder)).toBe(
       "drafts/the essay.pdf",
     );
-    expect(insideBot("file:///bots/ada/drafts/essay.pdf", folder, folder)).toBe("drafts/essay.pdf");
+    const address = pathToFileURL(join(folder, "drafts", "essay.pdf"));
+    expect(insideBot(address.href, folder, folder)).toBe("drafts/essay.pdf");
     expect(insideBot("/private/bots/ada/a.pdf", folder, "/private/bots/ada")).toBe("a.pdf");
     expect(insideBot("sandbox:/out/report.docx", folder, folder)).toBe("out/report.docx");
     for (const href of [

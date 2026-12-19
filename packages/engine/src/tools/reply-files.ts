@@ -39,9 +39,10 @@ export interface ReplyFiles {
 
 /** The path inside the bot's folder a link's destination names, with `/` between parts; or none. */
 export function insideBot(href: string, folder: string, real: string): string | undefined {
+  const fileAddress = /^file:/i.test(href);
   let path = href;
   try {
-    if (/^file:/i.test(path)) path = fileURLToPath(path);
+    if (fileAddress) path = fileURLToPath(path);
     // An agent's sandbox is the bot's folder: a path there is the folder's own.
     else if (/^sandbox:/i.test(path)) path = decodeURI(path.replace(/^sandbox:\/*/i, ""));
     else if (/^[a-z][\w+.-]*:/i.test(path) && !/^[a-z]:[/\\]/i.test(path)) return undefined;
@@ -49,19 +50,20 @@ export function insideBot(href: string, folder: string, real: string): string | 
   } catch {
     return undefined;
   }
-  path = path.split(/[?#]/, 1)[0]!;
+  // fileURLToPath already removed the query and fragment. A decoded %23 belongs to the name.
+  if (!fileAddress) path = path.split(/[?#]/, 1)[0]!;
   if (path === "" || path.startsWith("~")) return undefined;
-  if (!isAbsolute(path)) path = path.replace(/^\.\//, "");
-  else {
+  if (isAbsolute(path)) {
     const within = [folder, real]
       .map((root) => relative(root, path))
       .find((rel) => rel !== "" && !rel.startsWith("..") && !isAbsolute(rel));
     if (within === undefined) return undefined;
     path = within;
   }
-  const parts = path.split(sep).join("/").split("/");
+  const local = path.split(sep).join("/").replace(/^\.\//, "");
   // Never past the folder: `readBotBytes` refuses such a path too.
-  return parts.some((part) => part === "..") ? undefined : parts.join("/");
+  if (isAbsolute(local) || local.includes(":") || local.split("/").includes("..")) return undefined;
+  return local;
 }
 
 export function createReplyFiles(options: {
