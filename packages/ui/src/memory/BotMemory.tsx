@@ -118,6 +118,42 @@ export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?:
   );
 }
 
+/** The page's head: Back, its name and the "i" that says when a change takes effect. */
+export function MemoryHead({
+  name,
+  title,
+  busy,
+  onBack,
+}: {
+  name: string;
+  title?: Ref<HTMLHeadingElement> | undefined;
+  busy: boolean;
+  onBack: () => void;
+}) {
+  return (
+    <>
+      <div className="b-subhead">
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Back to settings"
+          onClick={onBack}
+          disabled={busy}
+        >
+          <BackIcon />
+        </button>
+        <PartArt part="memory" size={33} />
+        <h3 ref={title} tabIndex={-1}>
+          {name}'s memory
+        </h3>
+        <InfoTip id="memory-info" about={`${name}'s memory`} />
+      </div>
+      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
+    </>
+  );
+}
+
 /** What the memory page draws from what it holds; `BotMemory` holds it. */
 export function MemoryView({
   name,
@@ -310,24 +346,7 @@ export function MemoryView({
           {missingFolder.title} {missingFolder.reason}
         </p>
       )}
-      <div className="b-subhead">
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label="Back to settings"
-          onClick={on.back}
-          disabled={busy}
-        >
-          <BackIcon />
-        </button>
-        <PartArt part="memory" size={33} />
-        <h3 ref={title} tabIndex={-1}>
-          {name}'s memory
-        </h3>
-        <InfoTip id="memory-info" about={`${name}'s memory`} />
-      </div>
-      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
+      <MemoryHead name={name} title={title} busy={busy} onBack={on.back} />
       {!online && <p className="b-hint">Connect to {where} to read memory.</p>}
       {online && !missingFolder && !data && <p role="status">Loading memory…</p>}
       {data && (

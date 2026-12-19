@@ -53,8 +53,8 @@ export function settlement(
     if (field) return { focus: field, press: false };
     const row = control("[data-bs-job]");
     if (row === null) return null;
-    // A full personality's row has only "View personality", which opens it in another tab: the
-    // request lands on it and never presses it, so the pane stays where the request put it.
+    // A full personality's row has only "View personality", which leaves the first page for the
+    // Personality page: the request lands on it and never presses it, so the page stays put.
     if (control(PERSONALITY_BUTTON) !== null) return { focus: PERSONALITY_BUTTON, press: false };
     return row === "usable"
       ? { focus: "[data-bs-job]", press: true }

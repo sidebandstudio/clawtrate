@@ -141,7 +141,7 @@ import {
 import { callCommands } from "./calls.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
-import { memoryCommands } from "./memory.ts";
+import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -980,6 +980,13 @@ export function createFixtureBridge(
      * briefs its runs published in Marlow's main chat, and the question one of them answers.
      */
     briefs?: boolean;
+    /**
+     * How a brief routine's Turn on is answered (`?briefon=`): `refuse`, its bot isn't ready;
+     * `unknown`, no answer, and it lands a second later; `unlisted`, the same, listed only on the
+     * next refresh; `taken`, another device made one for that
+     * chat just before; `archived`, the chat was archived just before. Saved otherwise.
+     */
+    briefTurnOn?: string | null;
     /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
     wifi?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
@@ -1402,8 +1409,9 @@ export function createFixtureBridge(
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
+  const memoryItems = memoryItemCommands(now);
   const routineCommand = routineCommands(now, routineParams);
-  const briefCommand = briefCommands();
+  const briefCommand = briefCommands(options.briefTurnOn ?? null);
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
     const searched = searchCommand(command, () => state);
@@ -1561,15 +1569,31 @@ export function createFixtureBridge(
         throw new Error("Changing memory requires admin access.");
       return memory(command);
     }
-    const routine = routineCommand(command, () => state, set);
-    if (routine) {
+    if (command.type === "readTurnContext") {
       sent.push(command);
-      return routine;
+      const bot = state.bots.find((each) => each.id === command.botId);
+      return turnContext(bot?.name ?? command.botId);
     }
+    if (
+      command.type === "listMemoryItems" ||
+      command.type === "changeMemoryItem" ||
+      command.type === "addMemoryItem"
+    ) {
+      sent.push(command);
+      if (command.type !== "listMemoryItems" && !state.connection.canAdmin)
+        throw new Error("Changing memory requires admin access.");
+      return memoryItems(command);
+    }
+    // On an engine that keeps briefs, its brief routines are read where they are kept: the state.
     const brief = briefCommand(command, () => state, set);
     if (brief) {
       sent.push(command);
       return brief;
+    }
+    const routine = routineCommand(command, () => state, set);
+    if (routine) {
+      sent.push(command);
+      return routine;
     }
     const usage = usageCommand(command, () => state, set, usageParams);
     if (usage) {

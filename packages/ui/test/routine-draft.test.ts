@@ -535,4 +535,15 @@ describe("the form's Repeats, to and from the engine's schedules", () => {
     expect(fieldsOfDraft(filled).schedule.expr).toBe("0 17 * * 3");
     expect(problems(filled, NOW)).toEqual({});
   });
+
+  it("#3563: the Weekly tidy-up template asks the bot to merge, forget into its archive and tighten its skills, weekly on Sunday evening", () => {
+    const tidy = ROUTINE_TEMPLATES.find((template) => template.title === "Weekly tidy-up")!;
+    const filled = templateDraft(tidy, "otto", [routine({ botId: "otto" })], NOW);
+    expect(filled).toMatchObject({ botId: "otto", name: "Weekly tidy-up", when: "weekly" });
+    expect(filled.text).toMatch(/Merge memories/);
+    expect(filled.text).toMatch(/Forget .* archive/);
+    expect(filled.text).toMatch(/tighten your skills/);
+    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 18 * * 0");
+    expect(problems(filled, NOW)).toEqual({});
+  });
 });

@@ -21,6 +21,7 @@
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
+import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
   callFromBlock,
@@ -30,7 +31,6 @@ import {
   foldLineOf,
   groupFeed,
   isSteerRow,
-  lineOf,
   questionPending,
   readingContextOf,
   replyAwaited,
@@ -615,7 +615,7 @@ function rowsOf(
     } else if (group.type === "action") {
       thought(group.thought);
       const call = seen(group.call, link);
-      const line = lineOf(call, ctx);
+      const line = shownLineOf(call, ctx);
       turn.push({
         kind: "action",
         id: group.key,

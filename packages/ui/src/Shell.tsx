@@ -423,6 +423,8 @@ export function Shell({
   // The chosen tab belongs to the pane: kept across tasks and bots, and across opening it.
   const [workTab, setWorkTabState] = useState<WorkTab>(() => {
     const stored = readPreference("workTab");
+    // The Instructions tab is now Settings' first section (#3599).
+    if (stored === "instructions") return "settings";
     return isWorkTab(stored) ? stored : "files";
   });
   const setWorkTab = useCallback((next: WorkTab) => {
@@ -1610,8 +1612,9 @@ export function Shell({
     (questionId?: string) => {
       const fromDrawer = drawerOpen;
       const reveal = () => {
+        // The conversation's own cards, never one a brief draws to answer from.
         const cards = document.querySelectorAll<HTMLElement>(
-          '.transcript [data-testid="question-card"]',
+          '.transcript [data-testid="question-card"]:not(.rbrief *)',
         );
         const card = questionId
           ? document.querySelector<HTMLElement>(
@@ -2167,6 +2170,7 @@ export function Shell({
                   onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
                   onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                   onMessageBot={messageFromPane}
+                  onRoutines={(botId) => openRoutines({ ...ROUTINES_HOME, bot: botId })}
                   drawer={drawerOpen}
                   edge={
                     docked &&

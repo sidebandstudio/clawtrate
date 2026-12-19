@@ -37,7 +37,6 @@ import { MacComputer } from "./work/MacComputer.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/artifact-request.ts";
 import { FilesTab } from "./work/FilesTab.tsx";
-import { InstructionsTab } from "./work/InstructionsTab.tsx";
 import { useHasUnsaved } from "./bots/Instructions.tsx";
 import type { FileRequest } from "./work/links.tsx";
 import { TabBar } from "./work/TabBar.tsx";
@@ -58,7 +57,6 @@ type PictureSession = {
  */
 export const WORK_TABS = [
   { id: "files", label: "Library" },
-  { id: "instructions", label: "Instructions" },
   { id: "details", label: "Details" },
   { id: "computer", label: "Computer" },
 ] as const;
@@ -117,6 +115,7 @@ export const WorkPanel = memo(function WorkPanel({
   onDuplicateBot,
   onExportBot,
   onMessageBot,
+  onRoutines,
   accounts,
   bots,
   tasks,
@@ -171,6 +170,8 @@ export const WorkPanel = memo(function WorkPanel({
   onExportBot?: ((bot: Bot) => void) | undefined;
   /** Puts the cursor in the conversation's message field, from the bot's settings. */
   onMessageBot?: (() => void) | undefined;
+  /** The Routines view on a bot's routines, from the bot's settings. */
+  onRoutines?: ((botId: string) => void) | undefined;
   accounts: AccountsState;
   bots: readonly Bot[];
   /** The bot's tasks, for a run in progress when its account changes. */
@@ -302,16 +303,9 @@ export const WorkPanel = memo(function WorkPanel({
   const engine = connection.engine === true;
   const mac = engine && bot?.canUseMac !== undefined ? availableMac(connection) : undefined;
   const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
-  // The instructions editor, widened: only while its tab shows.
+  // The instructions' editor, widened: only while Settings shows it.
   const [editorWide, setEditorWide] = useState(false);
-  const widened = editorWide && tab === "instructions";
-  // "View personality" in the bot's Settings: the Instructions tab, on Personality's preview. Each
-  // press is one more; Back from there is the tab's own, to its list.
-  const [personality, setPersonality] = useState(0);
-  const viewPersonality = () => {
-    setPersonality((presses) => presses + 1);
-    onTab("instructions");
-  };
+  const widened = editorWide && tab === "settings";
   // The bot's settings: a page with Back, which returns to the tab its gear was pressed on
   // (`settingsBack`). Focus goes to its title on the way in and to the gear on the way back, when
   // the gear or Back was the way.
@@ -388,7 +382,9 @@ export const WorkPanel = memo(function WorkPanel({
                 type="button"
                 className="icon-button work-gear"
                 data-variant="quiet"
-                aria-label="Bot settings"
+                aria-label={
+                  unsavedInstructions ? "Bot settings, unsaved instructions" : "Bot settings"
+                }
                 aria-controls="work-tabpanel-settings"
                 title="Bot settings"
                 onClick={() => {
@@ -455,11 +451,7 @@ export const WorkPanel = memo(function WorkPanel({
         {!onSettings && (
           <TabBar
             tabs={WORK_TABS.filter((each) => !engine || mac || each.id !== "computer").map((each) =>
-              each.id === "computer" && active
-                ? { ...each, mark: "Computer, in use" }
-                : each.id === "instructions" && unsavedInstructions
-                  ? { ...each, mark: "Instructions, unsaved changes" }
-                  : each,
+              each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
             )}
             selected={tab}
             onSelect={onTab}
@@ -546,31 +538,6 @@ export const WorkPanel = memo(function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        <div
-          role="tabpanel"
-          id="work-tabpanel-instructions"
-          aria-labelledby="work-tab-instructions"
-          tabIndex={-1}
-          hidden={tab !== "instructions"}
-        >
-          {bot ? (
-            <InstructionsTab
-              // Another bot or connection: another editor, and no answer of this one's lands on it.
-              key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}`}
-              botId={bot.id}
-              name={name}
-              connection={connection}
-              info={info}
-              visible={tab === "instructions"}
-              announce={announce}
-              wide={widened}
-              onWide={setEditorWide}
-              personality={personality}
-            />
-          ) : (
-            <p className="work-note">Pick a bot to see its instructions.</p>
-          )}
-        </div>
         {(!engine || mac) && (
           <div
             role="tabpanel"
@@ -648,7 +615,9 @@ export const WorkPanel = memo(function WorkPanel({
               onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
               onExportBot={onExportBot ? () => onExportBot(bot) : null}
               onMessage={onMessageBot ?? null}
-              onPersonality={viewPersonality}
+              onRoutines={onRoutines ? () => onRoutines(bot.id) : null}
+              wide={widened}
+              onWide={setEditorWide}
             />
           ) : (
             <p className="work-note">Pick a bot to see its settings.</p>

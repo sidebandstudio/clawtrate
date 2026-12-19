@@ -57,6 +57,13 @@ const PATTERN = new RegExp(
   "u",
 );
 
+/** Whether `name` is something `deny` takes: what a tool report is kept to. */
+export const isRulePattern = (name: string): boolean =>
+  name.length <= RULE_MAX_CHARS && PATTERN.test(name);
+
+/** The most tool names an agent's report keeps for a bot. */
+export const TOOLS_MAX = 256;
+
 /** What `pattern` is about. */
 export function ruleKind(pattern: string): RuleKind {
   if (pattern === "shell") return "shell";
@@ -82,7 +89,7 @@ export function checkRules(value: unknown): BotRules | null | { refused: string 
   const { deny = [], writeOnly, ...rest } = value as Record<string, unknown>;
   if (Object.keys(rest).length > 0 || !isList(deny)) return { refused: RULES_SHAPE };
   if (writeOnly !== undefined && !isList(writeOnly)) return { refused: RULES_SHAPE };
-  const bad = deny.find((pattern) => !PATTERN.test(pattern));
+  const bad = deny.find((pattern) => !isRulePattern(pattern));
   if (bad !== undefined) return { refused: `"${bad}" is not a tool a bot can be denied.` };
   const outside = writeOnly?.find((path) => !isInFolder(path));
   if (outside !== undefined) return { refused: `"${outside}" is not a path in the bot's folder.` };
