@@ -35,7 +35,13 @@ function innerDisplayUI() {
 type DuoTab = { tab: string };
 
 /** Maestro's coordinates can be clipped to the cover display while the Duo is open. */
-export function tapDuo(selector: { id: string } | { label: string } | DuoTab) {
+export function tapDuo(
+  selector: { id: string } | { label: string } | DuoTab | { point: { x: number; y: number } },
+) {
+  if ("point" in selector) {
+    duoTouch("tap", "--point", `${selector.point.x},${selector.point.y}`, "--post-delay", "0.35");
+    return;
+  }
   if ("tab" in selector) {
     const tab = innerDisplayUI().entries.find((entry) => isTarget(selector, entry));
     if (!tab) throw new Error(`The ${selector.tab} tab is not on the Duo's inner display.`);
