@@ -631,6 +631,11 @@ export type NewRoutine = RoutineFields & { botId: string };
 export type NewBriefRoutine = Omit<NewRoutine, "delivery"> & {
   reads: BriefRead[];
   deliver: BriefDelivery;
+  /**
+   * The bot's own task its briefs go to ("This chat"), for a routine whose runs stay in one task;
+   * absent, its first run makes one. Sent only to an engine that takes it (`briefRoutines`).
+   */
+  taskId?: string;
 };
 
 /**

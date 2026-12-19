@@ -438,6 +438,79 @@ describe("#3365: whether the engine keeps briefs", () => {
   });
 });
 
+describe("#3558: whether the engine's brief routines can name their chat", () => {
+  const welcome = (more: Record<string, unknown> = {}) =>
+    ({
+      t: "welcome",
+      protocol: 1,
+      engineId: "e1",
+      startId: "s1",
+      version: "1",
+      scopes: ["operate", "manage"],
+      briefs: true,
+      ...more,
+    }) as Extract<ServerFrame, { t: "welcome" }>;
+  const said = (more: Record<string, unknown>) =>
+    welcomed(initialState.connection, welcome(more), 0).briefRoutines;
+
+  it("#3558: is its welcome's `briefRoutines`, and false for an engine from before or any other value", () => {
+    expect(said({ briefRoutines: true })).toBe(true);
+    expect(said({})).toBe(false);
+    for (const odd of ["true", 1, {}, null]) expect(said({ briefRoutines: odd })).toBe(false);
+    // Each welcome says it again: a later engine without it reads as false.
+    const first = welcomed(initialState.connection, welcome({ briefRoutines: true }), 0);
+    expect(welcomed(first, welcome(), 1).briefRoutines).toBe(false);
+  });
+});
+
+describe("#3558: a brief with no routine behind it", () => {
+  it("#3558: is kept and drawn as a brief, its routine null", () => {
+    const record = fromSnapshot(
+      snapshot({
+        messages: [
+          message("m1", "person", "Write me a brief."),
+          message("m2", "bot", WORDS, {
+            // An engine with no routine behind a brief sends its routine as null.
+            brief: { ...BRIEF, checkInId: null } as unknown as Brief,
+            ordinal: 2,
+          }),
+        ],
+      }),
+    );
+    const brief = item(record, "m2")!;
+    expect(brief.routineBrief).toEqual({ ...KEPT, routineId: null });
+    expect(brief.blocks).toEqual([{ kind: "text", text: WORDS, messageId: "m2" }]);
+    expect(brief).not.toHaveProperty("cut");
+  });
+
+  it("#3558: reads a routine id that is not a plain string as null, and keeps the brief", () => {
+    for (const odd of [7, {}, { toString: "routine-1" }, [], true, "", undefined]) {
+      const record = fromSnapshot(
+        snapshot({
+          messages: [
+            message("m2", "bot", WORDS, {
+              brief: { ...BRIEF, checkInId: odd } as unknown as Brief,
+              ordinal: 2,
+            }),
+          ],
+        }),
+      );
+      expect(item(record, "m2")!.routineBrief).toEqual({ ...KEPT, routineId: null });
+    }
+    // A string is only ever an id compared with a routine's, never a key looked up.
+    for (const id of ["constructor", "__proto__"]) {
+      const record = fromSnapshot(
+        snapshot({
+          messages: [
+            message("m2", "bot", WORDS, { brief: { ...BRIEF, checkInId: id }, ordinal: 2 }),
+          ],
+        }),
+      );
+      expect(item(record, "m2")!.routineBrief).toEqual({ ...KEPT, routineId: id });
+    }
+  });
+});
+
 describe("#3365: a brief routine's fields in the routines the app lists", () => {
   const checkIn = {
     id: "routine-1",
