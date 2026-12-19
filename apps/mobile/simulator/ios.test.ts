@@ -4638,7 +4638,8 @@ describe("the iOS app", () => {
               left = Math.min(left, x);
               right = Math.max(right, x);
             }
-        expect(right - left).toBeGreaterThan(TOUCH.avatarRow * 1.25);
+        // Drawn and centred; how wide its colour spreads depends on the bot's creature.
+        expect(right - left).toBeGreaterThan(TOUCH.avatarRow);
         expect(Math.abs(left + right - box.x1 - box.x2)).toBeLessThanOrEqual(8);
       };
       launch({ fresh: true, engine: true });
@@ -4659,6 +4660,8 @@ describe("the iOS app", () => {
       expect(chat.get("chat-header-overlay")).toHaveLength(1);
       expect(face!.y1).toBeGreaterThanOrEqual(pill.y2);
       expectFace(chat.get("chat-header")![0]!.x2, face!);
+      const large = chat.get("chat-face")!.find((each) => each.y1 >= pill.y2)!;
+      expect(large.x2 - large.x1).toBeGreaterThan(TOUCH.avatarRow * 1.25);
       // The folded Duo draws Back in its vertical bar.
       if (!isDuo) expect(chat.get("BackButton")![0]!.x2).toBeLessThan(pill.x1);
       await shoot("engine-chat-face");
