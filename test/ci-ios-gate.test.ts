@@ -28,7 +28,13 @@ type Step = {
   env?: Record<string, string>;
   with?: Record<string, unknown>;
 };
-type Job = { env?: Record<string, string>; steps: Step[]; "timeout-minutes"?: number | string };
+type Job = {
+  if?: string;
+  "runs-on"?: string;
+  env?: Record<string, string>;
+  steps: Step[];
+  "timeout-minutes"?: number | string;
+};
 type Input = { description: string; type: string; default: unknown };
 const TEXT = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
 const workflow = yaml.load(TEXT) as {
@@ -170,12 +176,12 @@ describe("the iOS workflow's gate", () => {
   });
 });
 
-const REUSED_NOT = "steps.reuse.outputs.cache-hit != 'true'";
-
 describe("a pull request's Simulator job, which reuses a pass on the same files (#3207)", () => {
-  const steps = workflow.jobs.simulator.steps;
-  const files = steps.find((step) => step.id === "files")!;
-  const reuse = steps.find((step) => step.id === "reuse")!;
+  const { simulator, report } = workflow.jobs;
+  const lookup = workflow.jobs.resolve;
+  const steps = simulator.steps;
+  const files = lookup.steps.find((step) => step.id === "files")!;
+  const reuse = lookup.steps.find((step) => step.id === "reuse")!;
   const listed = new Set(readByJob());
   const ALL = new Set(tracked());
 
@@ -315,41 +321,51 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
     expect(key((_, index) => writeFileSync(index, "not an index"))).toBe(undefined);
   });
 
-  it("ends a reused run passed, after saying whose pass it reused", () => {
-    expect(files.if).toBe("matrix.job == 'pr'");
+  it("looks the pass up on Linux and then skips the macOS job, after saying whose pass it reused", () => {
+    expect(lookup["runs-on"]).toBe("ubuntu-latest");
+    expect(files.if).toBe("github.event_name == 'pull_request'");
     expect(files.env!.PR).toBe("${{ github.event.pull_request.number }}");
-    expect(reuse).toMatchObject({
+    expect(reuse).toEqual({
+      id: "reuse",
       if: "steps.files.outputs.key",
       uses: "actions/cache/restore@v6",
-      with: { key: "${{ steps.files.outputs.key }}" },
+      with: {
+        path: "apps/mobile/build/pr-pass.txt",
+        key: "${{ steps.files.outputs.key }}",
+        enableCrossOsArchive: true,
+      },
     });
-    expect(reuse.with).not.toHaveProperty("restore-keys");
-    const after = steps.slice(steps.indexOf(reuse) + 1);
-    const notice = after[0]!;
+    const notice = lookup.steps[lookup.steps.indexOf(reuse) + 1]!;
     expect(notice.if).toBe("steps.reuse.outputs.cache-hit == 'true'");
-    expect(notice.run).toContain(`Reused the pass of $(cat ${reuse.with!.path})`);
+    expect(notice.run).toContain(`run=$(head -n 1 ${reuse.with!.path})`);
+    expect(notice.run).toContain("Reused the pass of $run");
     expect(notice.run).toContain('echo "::notice::$line"');
-    // Every later step is skipped on a reused run: by the reuse's guard, or because a pull
-    // request has no inputs, never the Duo's job, and no failure when nothing ran.
-    for (const step of after.slice(1))
-      expect(
-        step.if?.includes(REUSED_NOT) ||
-          /^(?:failure\(\)|\$\{\{ !cancelled\(\) && inputs\.shots \}\}|needs\.resolve\.outputs\.check|matrix\.job == 'duo' \|\| .*)$/.test(
-            step.if ?? "",
-          ),
-        JSON.stringify(step),
-      ).toBe(true);
+    expect(lookup.outputs).toMatchObject({
+      key: "${{ steps.files.outputs.key }}",
+      reused: "${{ steps.reuse.outputs.cache-hit }}",
+      "reused-run": "${{ steps.reused.outputs.run }}",
+    });
+    // The whole Simulator job is skipped, so it never waits for the macOS runner. Every other
+    // run has no key, so it never reuses a pass.
+    expect(simulator.if).toBe("needs.resolve.outputs.reused != 'true'");
+    expect(JSON.stringify(steps)).not.toMatch(/steps\.(?:files|reuse)\./);
+    // The nightly report, the one job that reads the Simulator's result, never sees a reuse.
+    expect(report!.if).toContain("github.event_name == 'schedule'");
+    expect(report!.steps[0]!.run).toContain('[ "$RESULT" = skipped ] && exit 0');
   });
 
   it("saves a pass only after every step of a pull request's job passed", () => {
     const [record, save] = steps.slice(-2);
-    const when = `steps.files.outputs.key && ${REUSED_NOT}`;
-    expect(record!.if).toBe(when);
+    expect(record!.if).toBe("needs.resolve.outputs.key");
     expect(record!.run).toBe(`echo "run $RUN_URL" > ${reuse.with!.path}`);
     expect(save).toEqual({
-      if: when,
+      if: "needs.resolve.outputs.key",
       uses: "actions/cache/save@v6",
-      with: { path: reuse.with!.path, key: "${{ steps.files.outputs.key }}" },
+      with: {
+        path: reuse.with!.path,
+        key: "${{ needs.resolve.outputs.key }}",
+        enableCrossOsArchive: true,
+      },
     });
   });
 });
@@ -420,7 +436,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     const run = at((step) => step === checks);
     // The Duo's device type is chosen before the boot, which boots that kind.
     expect([duo < build, build < boot, boot < run]).toEqual([true, true, true]);
-    expect(steps[boot]!.if).toBe(REUSED_NOT);
+    expect(steps[boot]!.if).toBeUndefined();
     // A failed boot doesn't end the job: the checks boot once more.
     expect(steps[boot]!.run).toBe(
       'node apps/mobile/scripts/check.ts --boot || echo "::warning::The boot failed; the checks boot once more."',
