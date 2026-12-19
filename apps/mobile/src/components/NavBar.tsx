@@ -15,6 +15,8 @@ export type NavBarScreenValue = {
   setOptions: (options: NativeStackNavigationOptions) => void;
   /** A page inside the screen takes the bar's Back while it is open; null gives it back. */
   holdBack: (onBack: (() => void) | null) => void;
+  /** Runs `run` each time the screen's push or pop has ended; returns how to stop. */
+  onShown?: (run: () => void) => () => void;
 };
 
 export const NavBarScreen = createContext<NavBarScreenValue | null>(null);

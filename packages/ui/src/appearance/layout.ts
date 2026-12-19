@@ -88,21 +88,21 @@ export const changedLayout = (before: Layout, after: Layout) =>
 /**
  * What Adjust's Scene tab gives a theme, from where the tab `start`ed and the rows `chosen`: the
  * layout to preview and save, if any. A theme with a layout (`framed`) keeps one. One with none
- * gets one for any Scene change, except Atmosphere and Light both turned to None with nothing else
- * changed: that only stops the theme's own light or weather (`stilled`) over its whole picture.
+ * gets one for any Scene change, except on a side where its own light or weather already moves:
+ * there Atmosphere and Light changed alone, with nothing else, change only that side's own
+ * (`own`) over its whole picture, and both None (`null`) stops it.
  */
 export function sceneDraft(
   start: Layout,
   chosen: Layout,
   framed: boolean,
-): { layout?: Layout; stilled: boolean } {
-  if (framed) return { layout: chosen, stilled: false };
-  if (!changedLayout(start, chosen)) return { stilled: false };
-  const stopped =
-    chosen.effect === "none" &&
-    chosen.aura === "none" &&
-    !changedLayout({ ...start, effect: "none", aura: "none" }, chosen);
-  return stopped ? { stilled: true } : { layout: chosen, stilled: false };
+): { layout?: Layout; own?: Alive | null } {
+  if (framed) return { layout: chosen };
+  if (!changedLayout(start, chosen)) return {};
+  const moving = start.effect !== "none" || start.aura !== "none";
+  const { effect, aura } = chosen;
+  if (!moving || changedLayout({ ...start, effect, aura }, chosen)) return { layout: chosen };
+  return { own: effect === "none" && aura === "none" ? null : { effect, aura } };
 }
 
 // Motif shapes are drawn by the app. A theme names one; it never carries a path.

@@ -263,6 +263,18 @@ export const homeBar = {
   search: { text: "Search" },
   newTask: { text: "New task" },
 } as const;
+/** The system search field's Cancel, which iOS draws as a cross and names Close. */
+export const searchCancel: Selector = { text: "Close" };
+/**
+ * Search's system search field in the navigation bar, found by its words beside its Cancel, which
+ * shows while the field is active: a system view carries no test id. With `text`, the words typed.
+ */
+export const searchField = (text = "Search"): Selector => ({ text, leftOf: searchCancel });
+/** One of Search's scopes, a segment of the system segmented control. */
+export const searchScope = (label: string): Selector => ({
+  text: label,
+  childOf: { id: "search-scopes" },
+});
 
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [
