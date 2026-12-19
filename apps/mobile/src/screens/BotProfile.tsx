@@ -45,6 +45,7 @@ import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts"
 import { Markdown } from "../components/Markdown.tsx";
 import { MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
+import { USES_PROFILE, usesProfileLine } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
@@ -846,8 +847,8 @@ export function BotProfile({
                       <BotSwitch
                         key={bot.id}
                         id="bot-uses-profile"
-                        label={MEMORY_WORDS.usesProfile}
-                        line={MEMORY_WORDS.usesProfileLine(name)}
+                        label={USES_PROFILE}
+                        line={usesProfileLine(name)}
                         on={usesProfile}
                         shown={identityStamp}
                         save={(on, stamp) =>
@@ -1025,25 +1026,15 @@ export function BotProfile({
                         }),
                       )
                     }
-                    add={(text) =>
+                    add={(scope, text) =>
                       changed(
-                        (async () => {
-                          const stamp = memoryStamp();
-                          const file = await send({
-                            type: "readMemory",
-                            botId: bot.id,
-                            path: "MEMORY.md",
-                          });
-                          const kept = file.content.trimEnd();
-                          await send({
-                            type: "writeMemory",
-                            botId: bot.id,
-                            path: "MEMORY.md",
-                            stamp,
-                            expectedHash: file.hash,
-                            content: `${kept}${kept ? "\n" : ""}- ${text}\n`,
-                          });
-                        })(),
+                        send({
+                          type: "addMemoryItem",
+                          botId: bot.id,
+                          scope,
+                          text,
+                          stamp: memoryStamp(),
+                        }),
                       )
                     }
                   />

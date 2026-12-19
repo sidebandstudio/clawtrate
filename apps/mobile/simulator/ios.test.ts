@@ -10489,7 +10489,7 @@ describe("the iOS app", () => {
       const saved = { text: `${lit(ENGINE_REMEMBERED)}, Fern in Career news · .+` };
       const added = "Prefers short replies";
       const edited = "Prefers short, plain replies";
-      const hidden = lit("About you is hidden: Moss doesn't use your profile.");
+      const hidden = lit("Moss doesn't use your profile, so About you isn't shown here.");
       const usesProfile = { id: "bot-uses-profile" };
       const openMemory: Step[] = [
         scrollTo({ id: "profile-memories" }, "DOWN", SETTINGS_SCROLL_MS),
@@ -10525,16 +10525,16 @@ describe("the iOS app", () => {
         see(saved),
         see("Moss remembers"),
         see("Only Moss sees these."),
-        see("Nothing remembered yet."),
+        see("Nothing saved yet."),
       ]);
       await pictures("memory-groups", /^About you$/);
       await steps("memory-add", [
-        tap({ id: "memory-add" }),
-        waitFor("Add to Moss remembers"),
+        tap({ id: "memory-add-bot" }),
+        waitFor("Add something Moss remembers"),
         { inputText: added },
         tap("Save"),
         waitFor({ text: `${lit(added)}, You · .+` }, 30_000),
-        notSee("Nothing remembered yet."),
+        notSee("Nothing saved yet."),
       ]);
       await steps("memory-edit", [
         tap({ text: `${lit(added)}, You · .+` }),
@@ -10549,7 +10549,7 @@ describe("the iOS app", () => {
         { swipe: { from: { text: `${lit(edited)}, You · .+` }, direction: "LEFT" } },
         tap("Forget"),
         waitGone({ text: `${lit(edited)}, .+` }, 30_000),
-        see("Nothing remembered yet."),
+        see("Nothing saved yet."),
         see(saved),
       ]);
       // Off, Moss no longer gets the profile: About you leaves its page, with a line saying why.

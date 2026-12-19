@@ -81,7 +81,7 @@ import {
   type ShownReadable,
 } from "../presentation/action-details.ts";
 import { elsewhere, refusalWords } from "../presentation/composer.ts";
-import { forgotKey, MEMORY_WORDS, rememberedItem } from "../presentation/memory.ts";
+import { forgetTarget, forgotKey, MEMORY_WORDS } from "../presentation/memory.ts";
 import { createKept, createLast, useCurrent } from "../presentation/kept.ts";
 import { generationOf } from "../host/secrets.ts";
 import { useMachine } from "../machine.ts";
@@ -763,7 +763,7 @@ function ForgetMemory({
     let live = true;
     send({ type: "listMemoryItems", botId }).then(
       (items) => {
-        if (live) setItem(rememberedItem(latest.current, items, taskKey));
+        if (live) setItem(forgetTarget(latest.current, items, taskKey));
       },
       // An engine before memory items, or a read that failed: no Forget, as for an item gone.
       () => {},

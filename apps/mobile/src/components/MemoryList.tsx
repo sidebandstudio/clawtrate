@@ -1,9 +1,9 @@
 // Everything a bot remembers, on a page of the bot's profile (docs/engine-v2.md, Memory): a system
-// grouped list of the engine's items in their groups (`memoryGroups`), each with its source line.
-// Tap or swipe to edit an item, swipe to forget it, with no confirmation, and add one to the
-// bot's own group. Edits and additions are the person's, in a system prompt.
+// grouped list of the engine's items in the Mac's groups (`memoryGroups`), each with its source
+// line. Tap or swipe to edit an item, swipe to forget it, with no confirmation, and add one to
+// About you or the bot's own group. Edits and additions are the person's, in a system prompt.
 
-import type { MemoryEntry } from "@clawtrate/core";
+import type { MemoryEntry, MemoryScope } from "@clawtrate/core";
 import {
   Button as UIButton,
   Host,
@@ -29,9 +29,20 @@ import {
   shapes,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Alert } from "react-native";
-import { MEMORY_WORDS as W, memoryGroups, sourceLine } from "../presentation/memory.ts";
+import {
+  ABOUT_YOU,
+  ABOUT_YOU_LINE,
+  botGroupLine,
+  conversationLine,
+  memoryGroups,
+  memorySourceLine,
+  profileOffLine,
+  remembersGroup,
+  THIS_CONVERSATION,
+} from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { MEMORY_WORDS as W } from "../presentation/memory.ts";
 import { useTheme } from "../theme/index.ts";
 
 type Tone = "text" | "text-muted" | "danger";
@@ -105,8 +116,8 @@ export function MemoryList({
   taskName: (taskId: string) => string | null;
   /** Saves an item's new text, or removes it for null. */
   change: (id: string, text: string | null) => Promise<void>;
-  /** Adds an item to the bot's own memory. */
-  add: (text: string) => Promise<void>;
+  /** Adds an item to the person's profile or the bot's own memory. */
+  add: (scope: Extract<MemoryScope, "personal" | "bot">, text: string) => Promise<void>;
 }) {
   const { c, scheme } = useTheme();
   const [busy, setBusy] = useState(false);
@@ -123,9 +134,98 @@ export function MemoryList({
   };
   const rows = [listRowBackground(c["bg-bubble"])];
   const off = disabled(busy || !canEdit);
-  const groups = memoryGroups(items, bot, usesProfile, taskName);
+  const groups = memoryGroups(items, usesProfile);
+  const names = { bot: botName, task: taskName };
   const edit = (item: MemoryEntry) =>
     ask(W.edit, clean(item.text), (text) => run(change(item.id, text)));
+  const row = (item: MemoryEntry) => {
+    const text = clean(item.text);
+    const source = clean(memorySourceLine(item, names));
+    return (
+      <SwipeActions key={item.id}>
+        <UIButton
+          onPress={() => edit(item)}
+          modifiers={[buttonStyle("plain"), off, accessibilityLabel(`${text}, ${source}`)]}
+        >
+          <VStack
+            alignment="leading"
+            spacing={2}
+            modifiers={[
+              frame({ maxWidth: Infinity, alignment: "leading" }),
+              contentShape(shapes.rectangle()),
+            ]}
+          >
+            <Words>{text}</Words>
+            <Words style="subheadline" color="text-muted">
+              {source}
+            </Words>
+          </VStack>
+        </UIButton>
+        {canEdit && (
+          <SwipeActions.Actions edge="leading">
+            <UIButton
+              label={W.edit}
+              systemImage="pencil"
+              onPress={() => edit(item)}
+              modifiers={[off, tint(c.accent)]}
+            />
+          </SwipeActions.Actions>
+        )}
+        {canEdit && (
+          <SwipeActions.Actions edge="trailing">
+            <UIButton
+              label={W.forget}
+              systemImage="trash"
+              role="destructive"
+              onPress={() => run(change(item.id, null))}
+              modifiers={[off]}
+            />
+          </SwipeActions.Actions>
+        )}
+      </SwipeActions>
+    );
+  };
+  const header = (lines: { text: string; strong?: boolean }[]) => (
+    <VStack alignment="leading" spacing={2}>
+      {lines.map(({ text, strong }) =>
+        strong ? (
+          <Words key={text} weight="semibold">
+            {clean(text)}
+          </Words>
+        ) : (
+          <Words key={text} style="footnote" color="text-muted">
+            {clean(text)}
+          </Words>
+        ),
+      )}
+    </VStack>
+  );
+  /** About you or the bot's group: its items, or that there are none, and its Add. */
+  const group = (
+    scope: "personal" | "bot",
+    title: string,
+    line: string,
+    list: MemoryEntry[],
+    addTitle: string,
+  ): ReactNode => (
+    <Section
+      key={scope}
+      modifiers={rows}
+      header={header([{ text: title, strong: true }, { text: line }])}
+    >
+      {list.length === 0 && <Words color="text-muted">{W.nothing}</Words>}
+      {list.map(row)}
+      {canEdit && (
+        <UIButton
+          testID={`memory-add-${scope}`}
+          label={W.add}
+          systemImage="plus"
+          onPress={() => ask(addTitle, "", (text) => run(add(scope, text)))}
+          modifiers={[off, accessibilityLabel(addTitle)]}
+        />
+      )}
+    </Section>
+  );
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <List
@@ -143,85 +243,27 @@ export function MemoryList({
             <Words color="danger">{failure}</Words>
           </Section>
         )}
-        {!usesProfile && (
+        {groups.personal ? (
+          group("personal", ABOUT_YOU, ABOUT_YOU_LINE, groups.personal, W.addAboutYou)
+        ) : (
           <Section modifiers={rows}>
-            <Words color="text-muted">{W.profileOff(bot)}</Words>
+            <Words color="text-muted">{clean(profileOffLine(bot))}</Words>
           </Section>
         )}
-        {groups.map((group) => (
+        {group("bot", remembersGroup(bot), botGroupLine(bot), groups.bot, W.addRemembers(bot))}
+        {/* SwiftUI sections don't nest: the first conversation's header says who sees them all. */}
+        {groups.tasks.map(({ taskId, items: notes }, index) => (
           <Section
-            key={group.key}
+            key={taskId}
             modifiers={rows}
-            header={
-              <VStack alignment="leading" spacing={2}>
-                <Words weight="semibold">{clean(group.title)}</Words>
-                <Words style="footnote" color="text-muted">
-                  {clean(group.line)}
-                </Words>
-              </VStack>
-            }
+            header={header([
+              ...(index === 0
+                ? [{ text: THIS_CONVERSATION, strong: true }, { text: conversationLine(bot) }]
+                : []),
+              { text: taskName(taskId) ?? W.aConversation, strong: index > 0 },
+            ])}
           >
-            {group.items.length === 0 && <Words color="text-muted">{W.nothing}</Words>}
-            {group.items.map((item) => {
-              const text = clean(item.text);
-              const source = sourceLine(item, botName, taskName);
-              return (
-                <SwipeActions key={item.id}>
-                  <UIButton
-                    onPress={() => edit(item)}
-                    modifiers={[
-                      buttonStyle("plain"),
-                      off,
-                      accessibilityLabel(`${text}, ${clean(source)}`),
-                    ]}
-                  >
-                    <VStack
-                      alignment="leading"
-                      spacing={2}
-                      modifiers={[
-                        frame({ maxWidth: Infinity, alignment: "leading" }),
-                        contentShape(shapes.rectangle()),
-                      ]}
-                    >
-                      <Words>{text}</Words>
-                      <Words style="subheadline" color="text-muted">
-                        {clean(source)}
-                      </Words>
-                    </VStack>
-                  </UIButton>
-                  {canEdit && (
-                    <SwipeActions.Actions edge="leading">
-                      <UIButton
-                        label={W.edit}
-                        systemImage="pencil"
-                        onPress={() => edit(item)}
-                        modifiers={[off, tint(c.accent)]}
-                      />
-                    </SwipeActions.Actions>
-                  )}
-                  {canEdit && (
-                    <SwipeActions.Actions edge="trailing">
-                      <UIButton
-                        label={W.forget}
-                        systemImage="trash"
-                        role="destructive"
-                        onPress={() => run(change(item.id, null))}
-                        modifiers={[off]}
-                      />
-                    </SwipeActions.Actions>
-                  )}
-                </SwipeActions>
-              );
-            })}
-            {group.scope === "bot" && canEdit && (
-              <UIButton
-                testID="memory-add"
-                label={W.add}
-                systemImage="plus"
-                onPress={() => ask(W.addTitle(clean(group.title)), "", (text) => run(add(text)))}
-                modifiers={[off]}
-              />
-            )}
+            {notes.map(row)}
           </Section>
         ))}
       </List>
