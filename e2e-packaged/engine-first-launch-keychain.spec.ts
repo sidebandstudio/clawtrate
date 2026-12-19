@@ -743,9 +743,8 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}(,|$)`) }),
         `${label}: nothing of This Mac in the paired computer's view`,
       ).toHaveCount(0);
-      // At once, long before a long wait's line: beside the chat's title in one pane it says the
-      // paired computer's view syncs; on that computer's own button in the rail's foot, that it is
-      // connecting to it, with when it last synced.
+      // In one pane the chat title says it is syncing. In the wide rail the computer's button
+      // says it is connecting and gives the time of the last sync.
       const { connection } = (await shownState(view)).state;
       const computer = connection.computer ?? "";
       expect(computer, `${label}: named by the paired computer`).toBe(
@@ -835,11 +834,12 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
       const body = await view.locator("body").innerText();
       for (const plain of [question, reply, remoteBot])
         expect(body.includes(plain), "B: nothing of the paired computer is shown").toBe(false);
-      // Nothing kept to sync: no Syncing…, on a machine's button or beside a chat's title.
+      // With no saved view, the rail never gives a last sync time, whatever the connection stage.
+      // In one pane the chat title has no syncing label either.
       expect(body.includes("Syncing…"), "B: nothing says it syncs").toBe(false);
       await expect(
-        view.getByRole("button", { name: /, syncing\. Last synced / }),
-        "B: no machine's button says it syncs",
+        view.getByRole("button", { name: /\. Last synced / }),
+        "B: no computer's button gives a last sync time",
       ).toHaveCount(0);
       await expect(
         view.locator(".title-pill-sync"),
