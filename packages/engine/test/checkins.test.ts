@@ -1776,7 +1776,7 @@ describe("#3537: a brief routine that names its chat", () => {
       [{ taskId: null }, "That chat no longer exists."],
       [{ taskId: theirs }, "That chat is another bot's."],
       [{ taskId: archived }, "That chat is archived."],
-      [{ taskId: started }, "A bot started that chat. A brief goes to a chat of yours."],
+      [{ taskId: started }, "A bot started that chat. Briefs go to chats you started."],
     ];
     for (const [fields, error] of cases) {
       const shown = Object.fromEntries(

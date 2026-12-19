@@ -334,7 +334,7 @@ const CHAT_ONE_TASK = "A routine that names its chat runs in that chat every tim
 const CHAT_GONE = "That chat no longer exists.";
 const CHAT_OTHER_BOT = "That chat is another bot's.";
 const CHAT_ARCHIVED = "That chat is archived.";
-const CHAT_STARTED_BY_BOT = "A bot started that chat. A brief goes to a chat of yours.";
+const CHAT_STARTED_BY_BOT = "A bot started that chat. Briefs go to chats you started.";
 const CHAT_HAS_BRIEF = "That chat already has a brief routine.";
 const CHAT_FIXED = "A routine's chat is chosen when it is made.";
 
