@@ -73,7 +73,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount, heardOnCall } from "./unread.ts";
+import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
@@ -821,13 +821,15 @@ export function Shell({
   // was when the window hid, until the window returns or another task takes its place.
   const [calling, setCalling] = useState<string | null>(null);
   const hiddenTask = windowShown ? null : task;
-  const [atHide, setAtHide] = useState(hiddenTask);
-  // A reply heard while hidden is still heard after the call ends.
-  if (
-    hiddenTask?.key !== atHide?.key ||
-    (hiddenTask && heardOnCall(hiddenTask, calling) && hiddenTask.updatedAt !== atHide?.updatedAt)
+  const [atHide, setAtHide] = useState<HiddenTask | null>(hiddenTask);
+  // Keep words exchanged on this call quiet even after hang-up.
+  if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
+  else if (
+    hiddenTask &&
+    quietOnCall(hiddenTask, calling) &&
+    (!atHide?.onCall || hiddenTask.updatedAt !== atHide.updatedAt)
   )
-    setAtHide(hiddenTask);
+    setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
   // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
   // This window's own call: its replies are heard, so they count for nothing, hidden or not.
   const badge = badgeCount(

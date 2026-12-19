@@ -30,7 +30,7 @@ const REPLY = "You have two meetings today, at ten and at three.";
 const SUBJECT = "Today's meetings";
 
 /** An engine of this check's own with a scripted agent of every kind, its owner connected. */
-async function callEngine() {
+async function callEngine(holdFailure?: Promise<void>) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "call-turns-engine-")));
   const path = join(dir, "path");
   mkdirSync(path);
@@ -49,7 +49,15 @@ async function callEngine() {
       const turns: ScriptStep[][] = [REPLY, "Noted.", "Noted.", "Noted."].map((words) => [
         { type: "say" as const, pieces: [words] },
       ]);
-      const session = await new ScriptedAgent({ turns }).openSession(input);
+      if (holdFailure)
+        turns[0] = [
+          { type: "pause", ms: 1 },
+          { type: "end", outcome: "failed", failure: { kind: "other" } },
+        ];
+      const session = await new ScriptedAgent({
+        turns,
+        ...(holdFailure && { clock: { sleep: () => holdFailure } }),
+      }).openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
@@ -83,7 +91,8 @@ async function callEngine() {
     /** The page, served by a web host on this engine as its owner's own app. */
     async openAsOwner(page: Page, holdStart = false) {
       const runtime = (await startHostRuntime({
-        kind: "web",
+        // Only a desktop window can hide while still following the task for its badge.
+        kind: holdFailure ? "desktop" : "web",
         displayName: "Clawtrate Web",
         version: "0.2.0",
         engine: { port: engine.port, ownerSecret: SECRET, engineId: engine.engineId, dropped() {} },
@@ -399,3 +408,68 @@ for (const exit of ["reconnect", "task switch", "reload", "renderer loss"] as co
     });
   }
 }
+
+test("#3535: a hidden call leaves my words off the badge while the bot works, then counts a failure", async ({
+  page,
+}) => {
+  const reply = Promise.withResolvers<void>();
+  const engine = await callEngine(reply.promise);
+  try {
+    const { owner } = engine;
+    const botId = (
+      await owner.command("bot.create", {
+        name: BOT,
+        job: "Keeps the day's plan.",
+        agent: "codex",
+      })
+    ).made[0]!;
+    await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
+    await owner.command("task.create", { botId, title: "Today" });
+    await page.addInitScript(() => {
+      Object.assign(window, {
+        clawtrateScriptedCall: "on",
+        clawtrateTestBadge: (count: number) => Object.assign(window, { badge: count }),
+      });
+    });
+    await engine.openAsOwner(page);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${BOT}(,|$)`) })
+      .click();
+    const task = page
+      .getByRole("list", { name: `${BOT}'s tasks` })
+      .getByTestId("task")
+      .filter({ hasText: "Today" });
+    await task.click();
+    await page.getByTestId("composer").getByTestId("call").click();
+    await expect(page.getByTestId("call-state")).toContainText("Listening");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const badge = () => page.evaluate(() => (window as unknown as { badge: number }).badge);
+    await expect.poll(badge).toBe(0);
+    expect(
+      await page.evaluate(
+        (words) =>
+          (
+            window as unknown as { clawtrateScriptedCall: { speech: { say(t: string): boolean } } }
+          ).clawtrateScriptedCall.speech.say(words),
+        ASKED,
+      ),
+    ).toBe(true);
+    await expect.poll(() => engine.given.length).toBe(1);
+    await expect(page.getByTestId("call-state")).toContainText("working");
+    await expect(task).toHaveAttribute("data-status", "running");
+    expect.soft(await badge()).toBe(0);
+    reply.resolve();
+    await expect(task).toHaveAttribute("data-status", "failed");
+    await expect.poll(badge).toBe(1);
+    await page.getByTestId("call-strip").getByRole("button", { name: "Hang up" }).click();
+    await expect(page.getByTestId("call-strip")).toHaveCount(0);
+    expect(await badge()).toBe(1);
+  } finally {
+    reply.resolve();
+    await engine.remove();
+  }
+});
