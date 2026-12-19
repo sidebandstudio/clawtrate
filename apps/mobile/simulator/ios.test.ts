@@ -4014,6 +4014,9 @@ describe("the iOS app", () => {
           tap("Reply"),
           waitFor({ id: "reply-bar" }, 10_000),
           typeInto("composer-field", "And the logs"),
+          // The cover's keyboard can move Send after Maestro reads its position.
+          dismissKeyboard,
+          still,
           tap({ id: "send" }),
           waitFor(lit("Noted: And the logs"), 120_000),
           waitFor({ id: "reply-quote" }, 60_000),
@@ -5295,7 +5298,8 @@ describe("the iOS app", () => {
         const [pill] = boxes.get("title-pill")!;
         const [header] = boxes.get("chat-header")!;
         const [transcript] = boxes.get("transcript")!;
-        expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
+        // The row below the bar holds the task name when present and the face in an empty chat.
+        expect(Math.abs(transcript!.y1 - header!.y2)).toBeLessThanOrEqual(1);
         expect(boxes.has("conversation-tasks")).toBe(false);
         expect(back!.x2 < pill!.x1 || back!.x1 > pill!.x2).toBe(true);
         await shoot("engine-duo-chat-controls-folded");
