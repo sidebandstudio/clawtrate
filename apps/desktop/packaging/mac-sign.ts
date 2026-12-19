@@ -74,9 +74,11 @@ export async function signDeveloperId<T extends SignOptions>(
 /** What codesign says of a file that has no signature; any other failure is an error. */
 const NOT_SIGNED = "code object is not signed at all";
 
-/** Whether `file` has no signature at all. Throws on any other failure to read it. */
-export function unsigned(file: string): boolean {
-  const shown = spawnSync("codesign", ["--display", file], { encoding: "utf8" });
+/** Whether `file` (its `arch` slice when given) has no signature at all. Throws on any other failure. */
+export function unsigned(file: string, arch?: string): boolean {
+  const shown = spawnSync("codesign", ["--display", ...(arch ? ["--arch", arch] : []), file], {
+    encoding: "utf8",
+  });
   if (shown.status === 0) return false;
   if (shown.stderr.includes(NOT_SIGNED)) return true;
   throw new Error(`codesign could not read ${file}: ${shown.stderr.trim()}`);
@@ -164,7 +166,8 @@ const same = (a: readonly string[], b: readonly string[]) =>
 
 /**
  * The microphone in a signed app: the app carries its own entitlements, the speech helper only the
- * microphone, on both architectures, and nothing else carries the microphone. Ad hoc, nothing else
+ * microphone, on both architectures, and nothing else carries the microphone. Every slice of every
+ * piece of code is signed. Ad hoc, nothing else
  * carries any entitlement, as before the helper; with a Developer ID, the app and the helper are
  * signed by one team with the hardened runtime. Throws naming what differs.
  */
@@ -181,10 +184,12 @@ export function checkMicrophone(app: string, plan: "developer-id" | "ad-hoc"): v
       throw new Error(`${SPEECH_FILE} (${arch}) carries more or less than the microphone.`);
   // The app's own executable carries the app's signature.
   const itself = [helper, executable];
-  // Every slice of every Mach-O file, and each bundle as codesign shows it.
+  // Every slice of every Mach-O file, signed, and each bundle as codesign shows it.
   for (const code of nestedCode(app)) {
     if (itself.includes(resolve(code))) continue;
     for (const arch of lstatSync(code).isFile() ? slices(code) : [undefined]) {
+      if (unsigned(code, arch))
+        throw new Error(`${code}${arch ? ` (${arch})` : ""} has no signature.`);
       const keys = entitlementKeys(code, arch);
       if (plan === "ad-hoc" ? keys.length > 0 : keys.includes(AUDIO_INPUT))
         throw new Error(

@@ -162,6 +162,11 @@ describe.runIf(process.platform === "darwin")("an app signed ad hoc with the spe
     }
     expect(() => checkMicrophone(bundle, "ad-hoc")).not.toThrow();
     execFileSync("codesign", ["--verify", "--deep", "--strict", bundle]);
+    // A slice with no signature at all is never read as one with no entitlements.
+    execFileSync("codesign", ["--remove-signature", leaves[0]!]);
+    expect(() => checkMicrophone(bundle, "ad-hoc")).toThrow(
+      /libleaf\.dylib \(x86_64\) has no signature/,
+    );
   });
 
   it("reads an entitlement as on only when it is true, and stops on any codesign failure but no signature", () => {
