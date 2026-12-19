@@ -8,12 +8,43 @@ The engine is a local program. It keeps a record of bots, tasks, messages and tu
 
 What it never does:
 
-- It holds no sign-in. An agent program runs on the person's own settings and sign-in. The engine only starts it, and never opens anything inside an agent program's home. When it imports from another product, files that hold only sign-ins are never opened, and from a settings file that may also hold keys only the named fields are kept.
+- It never takes an agent program's sign-in, key or token. The program runs on the person's own settings and sign-in. The engine never opens anything inside an agent program's home. When it imports from another product, files that hold only sign-ins are never opened, and from a settings file that may also hold keys only the named fields are kept.
 - It calls no model itself. Even a task's name is asked of the bot's own agent program.
 - It never hears speech. In a call, speech becomes text, and text becomes speech, on the person's device only. The engine receives the words as the task's messages, never a sound, and keeps no speech key. A speech key, if the person adds one, stays in that device's keychain and is never sent to a bot. See [Calls](#calls).
 - The `clawtrate-engine` program takes the owner's secret from a descriptor its parent passes (`--secret-fd`), never from an argument or an environment variable. A terminal is refused (see [Run the engine](#run-the-engine)).
 - It listens on `127.0.0.1` unless told otherwise.
 - When it imports from another product, it changes nothing that product keeps. Files are opened read-only. A database the other product has open is read the way SQLite lets a second program read it, which only marks the read in that database's shared-memory file.
+
+## Rules for Connections, Vault and Teams
+
+These rules govern what may be built. Apart from the device's speech key, the Google sign-in and the site login described here, every sign-in, key and token stays with the agent program. Use a scripted agent, made-up accounts and local stand-ins for services and sites in every check. Never test against a real account or site.
+
+### Connections
+
+Clawtrate may hold a Google sign-in. A routine can run with the app closed, so the token stays in the system keychain on the machine running the engine. Keep it out of the record, events, logs, frames, bot folders and the agent program's environment. Each request names one account. The bot never gets the token.
+
+Only the owner changes grants. Each new bot starts with everything Off on every account. The engine refuses a request unless Google gave Clawtrate the scope on that account and the owner gave that bot the grant for that action. It never tries another account. For every attempt, even a refusal, the access log records the time, bot, account, action and outcome. It holds no mail or event contents.
+
+Start with reading mail, listing calendar events and saving drafts. Ask for each scope only when needed.
+
+- For [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), use `gmail.readonly` to search and read mail and `gmail.compose` to save a draft. Google also permits sending under `gmail.compose`. The engine must check Send separately. Draft never sends.
+- For [Calendar](https://developers.google.com/workspace/calendar/api/auth), use `calendar.events.readonly` to list events. Changing events would need a separate grant and explicit approval for the wider scope.
+
+Send is Off or Ask, never Allow. Before each send, show the exact recipients, subject and message and ask once. Approval covers only that message to those recipients from that account. If any of it changes, ask again.
+
+### Vault threat model
+
+A Vault grant names one bot, one site, one account and one use. The engine must check all four on each request. The bot must never see the login. A person must review this threat model before the helper ships.
+
+- **Where the login stays.** Keeping it on the person's device would keep it off a shared engine, but a routine would have to wait for that device. A separate signed helper on the machine where the bot lives may keep the site's session in its keychain. When the session expires, the person may need to sign in again. The helper may save a password there only if the person chooses to save it. Neither travels with a bot to another machine.
+- **Who can use it.** The engine keeps the grant and a reference to the keychain item. It never reads the login. The item's access list names only the signed helper. The helper checks the signature of the program that launched it and uses a browser profile of its own, separate from the person's browser, the bot's browser and page previews. It checks the site's exact origin, even after a redirect, and fills only that site's sign-in fields for the account on the grant. The bot never picks the field.
+- **What a session allows.** Anyone with the session cookie may be able to use the whole account. The helper can carry out the named use itself and return just the result. If the bot drives a tab, the helper must check every action and destination against the grant and close the tab when the use ends. An unrestricted signed-in page leaves the limit to the bot, which could follow instructions on the page. Never give the bot an unrestricted signed-in page. Keep sign-in field values, cookies and authentication headers out of results, logs and the record.
+- **What the same macOS user can reach.** A bot with a shell can read files its user can read, including any cookies left in a readable browser profile. It can also ask the keychain for an item. A loose access list or a person choosing [Always Allow](https://support.apple.com/guide/mac-help/kychn002/mac) for another program can give that program the login. Running the helper as a separate macOS user could keep its files out of reach but would require setting up another account.
+- **Screenshots.** A bot can ask for the whole display. Keep the helper's window out of screen capture. On a Mac, use a local test site and check that the window is blank in both This Mac's screenshots and the computer view. If the helper returns a picture of a tab, it must blank sign-in fields before the picture leaves the helper.
+
+### Teams
+
+A team is several people sharing one engine. Each person joins as Owner, Manager or Member. A team invite binds a [device pairing code](#devices) to one person and one role. The person making the invitation hands over the code. It works once and expires after five minutes. Clawtrate sends no invitation email. Pairing gives the device no sign-in or key for the bot's subscription.
 
 ## The packages
 
