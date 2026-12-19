@@ -62,7 +62,9 @@ for (const size of SIZES) {
         const pill = page.locator(".conversation-header .title-pill");
         await expect(pill.locator(".title-pill-name")).toHaveText("Otto");
         await page.evaluate(() => document.fonts.ready);
+        const task = await pill.locator(".title-pill-task").textContent();
         expect((await measure(page)).nameCut).toBe(false);
+        await expect(pill).toHaveAttribute("title", task!);
         for (const name of ["W".repeat(40), "天気".repeat(40)]) {
           await page.evaluate((name) => {
             (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((s) => ({
@@ -78,6 +80,7 @@ for (const size of SIZES) {
           expect(box.right).toBeLessThan(end.left);
           expect(nameRight).toBeLessThanOrEqual(box.right);
           expect(nameCut).toBe(true);
+          await expect(pill).toHaveAttribute("title", `${name} · ${task}`);
           await expect(label).toHaveCSS("text-overflow", "ellipsis");
         }
       });

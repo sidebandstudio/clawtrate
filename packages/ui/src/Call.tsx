@@ -18,6 +18,7 @@ import {
 import { createPortal } from "react-dom";
 import { Avatar } from "./Avatar.tsx";
 import { useBridge } from "./bridge.tsx";
+import { useClippedText } from "./clipped-text.ts";
 import { CallLines, CallRowContext, type CallRowScope } from "./CallRow.tsx";
 import { CALL_OFF, createCallSession, METER_BARS, type CallView } from "./call-session.ts";
 import { CALL_SCREEN_WORDS, CALL_WORDS, callOffer, callTime, type CallOffer } from "./calls.ts";
@@ -348,6 +349,9 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
   const word = stateWord(view, bot.name);
   const micName = useMemo(() => microphoneName(bot.name), [bot.name]);
   const micLine = view.muted ? CALL_SCREEN_WORDS.mutedLine : CALL_SCREEN_WORDS.hears;
+  const [measureName, nameClipped] = useClippedText(bot.name);
+  const visibleLine = micLine(micName);
+  const [measureLine, lineClipped] = useClippedText(visibleLine);
   const fullLine = micName === bot.name ? undefined : micLine(bot.name);
   const rest = view.muted
     ? view.phase !== "speaking"
@@ -385,7 +389,9 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
           <Avatar bot={bot} />
         </span>
         <span className="call-who">
-          <bdi className="call-name">{bot.name}</bdi>
+          <bdi ref={measureName} className="call-name" title={nameClipped ? bot.name : undefined}>
+            {bot.name}
+          </bdi>
           <span className="call-state" data-testid="call-state">
             <span className="call-time" data-testid="call-time">
               <Elapsed since={view.since} />
@@ -435,11 +441,15 @@ function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope })
         data-testid="call-hears"
         data-muted={view.muted || undefined}
         data-unbroken={!/\s/u.test(micName) || undefined}
-        title={fullLine}
+        title={fullLine ?? (lineClipped ? visibleLine : undefined)}
       >
         {!view.muted && <span className="call-hears-dot" aria-hidden="true" />}
-        <span className="call-hears-text" aria-hidden={fullLine ? true : undefined}>
-          {micLine(micName)}
+        <span
+          ref={measureLine}
+          className="call-hears-text"
+          aria-hidden={fullLine ? true : undefined}
+        >
+          {visibleLine}
         </span>
         {fullLine && <span className="visually-hidden">{fullLine}</span>}
       </p>

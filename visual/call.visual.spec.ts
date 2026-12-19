@@ -717,9 +717,10 @@ for (const size of [PHONE, WIDE]) {
             muted ? `You're muted · ${bot} waits for you` : `Mic on · only ${bot} hears you`;
           const visible = hears(page).locator(".call-hears-text");
           await expect(visible).toHaveText(sentence(shown));
-          expect(await hears(page).getAttribute("title")).toBe(
-            name === shown ? null : sentence(name),
-          );
+          const clipped = await visible.evaluate((el) => el.scrollHeight > el.clientHeight);
+          if (clipped || name !== shown)
+            await expect(hears(page)).toHaveAttribute("title", sentence(name));
+          else await expect(hears(page)).not.toHaveAttribute("title");
           expect(await hears(page).ariaSnapshot()).toContain(sentence(name));
           await expect(hears(page)).toHaveCSS("padding-inline", padding);
           if (size.phone && shown.startsWith("W".repeat(40))) {
@@ -841,6 +842,29 @@ test.describe("at phone width", () => {
       await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
     });
   }
+
+  test("#3570: clipped names and microphone words have their full tooltips until the chat widens", async ({
+    page,
+  }) => {
+    await open(page);
+    await callOn(page);
+    const label = strip(page).locator(".call-name");
+    await expect(label).not.toHaveAttribute("title");
+    await expect(hears(page)).not.toHaveAttribute("title");
+    // Stay under the shortening threshold and force both lines to clip even with fallback fonts.
+    await page.setViewportSize({ width: 320, height: PHONE.height });
+    const name = "W".repeat(40);
+    await renameBot(page, name);
+    await expect(label).toHaveText(name);
+    for (const text of [label, hears(page).locator(".call-hears-text")]) {
+      expect(await text.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+    await expect(label).toHaveAttribute("title", name);
+    await expect(hears(page)).toHaveAttribute("title", `Mic on · only ${name} hears you`);
+    await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
+    await expect(label).not.toHaveAttribute("title");
+    await expect(hears(page)).not.toHaveAttribute("title");
+  });
 
   test("#3570: the bot name and mic line fit two lines each and the controls stay usable throughout a call", async ({
     page,
