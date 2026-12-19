@@ -270,17 +270,24 @@ function aliveWith(alive: Theme["alive"], side: Mode, own: Alive | null | undefi
 }
 
 /**
- * What a copy of gallery theme `theme` keeps beside its colours: its subject, its look and its own
- * light or weather. With the same colours, the copy draws the original's own picture.
+ * What a copy of gallery theme `theme` keeps beside its colours: its subject and where its details
+ * fall, its look and its own light or weather. With the same colours, the copy draws the original's
+ * own picture; with others, the same picture in its own colours.
  */
 function galleryCopy(theme: Theme) {
+  // One subject and one seed per theme, the same on both sides.
+  const { scene, seed } = landscape(theme, "dark");
   return {
-    // One subject per theme, the same on both sides.
-    scene: landscape(theme, "dark").scene,
+    scene,
+    seed,
     look: theme.look ?? DEFAULT_LOOK,
     ...(theme.alive && { alive: theme.alive }),
   };
 }
+
+/** The seed a saved theme's drawn scene uses, for a copy to keep; nothing without a drawn scene. */
+const keptSeed = (theme: Theme) =>
+  theme.scene && !theme.art && !theme.wallpaper ? { seed: landscape(theme, "dark").seed } : {};
 
 /** A saved theme as it is kept, to tell whether two are the same. */
 const recordOf = (theme: Theme) => JSON.stringify(savedRecord(theme));
@@ -869,7 +876,7 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   /** What a copy of `theme` keeps beside its colours, for Duplicate and Customize a copy alike. */
   function copySettings(at: Appearance, theme: Theme) {
-    if (theme.saved) return themeSettings(theme, "write");
+    if (theme.saved) return { ...themeSettings(theme, "write"), ...keptSeed(theme) };
     // With the switch unset the app's own theme is plain, and a copy is not: its copy keeps
     // colours only, so a copy brings no picture, look or weather the original didn't show.
     return at.extendedChoice === null && theme.id === DEFAULT_THEME_ID ? {} : galleryCopy(theme);
@@ -931,6 +938,9 @@ export function createAppearanceStore(host: AppearanceHost) {
       source === "adjust"
     )
       delete previous.alive;
+    // A new subject, drawing or picture has details of its own.
+    if (theme.wallpaper || theme.art || (theme.scene && theme.scene !== previous.scene))
+      delete previous.seed;
     const kept: Theme = {
       id: editing >= 0 ? theme.id : newThemeId(),
       name: uniqueName(name, editing >= 0 ? theme.id : undefined),
@@ -1298,12 +1308,7 @@ export function createAppearanceStore(host: AppearanceHost) {
       const theme = themeOf(read(), side);
       const { alive, ...copy } = theme.saved
         ? theme
-        : {
-            ...theme,
-            id: "",
-            name: copyStem(theme.name),
-            scene: galleryCopy(theme).scene,
-          };
+        : { ...theme, id: "", name: copyStem(theme.name), ...galleryCopy(theme) };
       return saveTheme(
         {
           ...copy,
@@ -1345,6 +1350,13 @@ export function createAppearanceStore(host: AppearanceHost) {
       // The switch as another window may have just set it.
       follow(STAMP_KEY);
       return saveTheme({ ...theme, ...copySettings(read(), of) }, show, "copy");
+    },
+    /**
+     * The copy the theme panel saves when saved theme `of` changed or went in another window while
+     * it was being edited: `draft`'s colours as "NAME copy", keeping the details `of` draws with.
+     */
+    conflictCopy(of: Theme, draft: Omit<Theme, "saved">, name: string): Omit<Theme, "saved"> {
+      return { ...of, ...draft, ...keptSeed(of), id: "", name: copyStem(name) };
     },
     deleteTheme,
     /**
@@ -1497,8 +1509,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       const file = readThemeFile(text);
       if (!file.ok) return file;
       // Light or weather moves only over a drawn scene: a file's picture replaces it.
-      const { alive, ...rest } = file;
-      const result = saveTheme({ id: "", ...rest, ...(picture ?? (alive && { alive })) });
+      const { alive, seed, ...rest } = file;
+      const result = saveTheme({
+        id: "",
+        ...rest,
+        ...(picture ?? { ...(alive && { alive }), ...(seed !== undefined && { seed }) }),
+      });
       if ("refused" in result) return { ok: false, line: result.refused, full: true };
       const { theme, kept } = result;
       const colorsOnly =

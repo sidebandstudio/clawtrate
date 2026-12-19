@@ -46,6 +46,8 @@ function inheritedSettings(source: ThemeSettings | undefined, replacement?: Them
   // A new design isn't a copy: it never brings the source's light or weather. A refinement keeps
   // the theme's own through the save, unless it changes or frames the picture.
   delete settings.alive;
+  // Nor where its details fall, which a refinement keeps through the save as well.
+  delete settings.seed;
   // A new picture replaces the drawing, and a moving wallpaper whose still frame it was.
   if (replacement?.wallpaper) {
     delete settings.art;

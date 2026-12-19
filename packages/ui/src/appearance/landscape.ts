@@ -1,5 +1,5 @@
-// Paint the chat at 300 by 200 and previews at the same height, framed to their width. The theme id fixes the positions
-// of individual stars, clouds and reflections across redraws and window resizes.
+// Paint the chat at 300 by 200 and previews at the same height, framed to their width. The theme id (or a copy's
+// kept seed) fixes the positions of individual stars, clouds and reflections across redraws and window resizes.
 import { mix, type Mode } from "./colour.ts";
 import { seeded } from "./designer/light.ts";
 import type { Scene } from "./theme-settings.ts";
@@ -86,8 +86,10 @@ export function landscape(theme: Theme, mode: Mode) {
         )
       : undefined;
   const id = original?.id ?? theme.id;
+  // A copy keeps its original's details in its own colours.
   let seed = 137;
-  for (const letter of id) seed = (Math.imul(seed, 31) + letter.charCodeAt(0)) >>> 0;
+  if (theme.seed !== undefined) seed = theme.seed;
+  else for (const letter of id) seed = (Math.imul(seed, 31) + letter.charCodeAt(0)) >>> 0;
   const { accent, second, canvas } = theme[mode];
   const shade = mix(canvas, "#090c24", 0.42);
   const preset = gallery[id];
