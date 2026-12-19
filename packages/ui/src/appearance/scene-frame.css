@@ -41,6 +41,27 @@
   user-select: none;
   background: var(--scene-ink);
 }
+/* A gallery theme's own light or weather, with no layout: its full picture stays exactly as it is,
+   and only the moving layer is drawn, over the picture and its wash, beside the chat by the same
+   mask as a layout's. */
+:root[data-scene-alive] {
+  --scene-strength: 0.87;
+}
+:root[data-scene-alive] .scene-frame {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  contain: strict;
+  container: scenery / size;
+  pointer-events: none;
+  user-select: none;
+}
+:root[data-scene-alive] .scene-frame > :not(.scene-side),
+:root[data-scene-alive] .scene-side > :not(.scene-motion) {
+  display: none;
+}
 /* With a layout the picture shows only through the frame, never in full behind it first. */
 :root[data-scene-frame] :is(.chat-landscape, .conversation-wallpaper) > :is(canvas, img) {
   display: none;
@@ -315,7 +336,7 @@
 
 /* Light and weather: the only parts that move, and only on transform and opacity. Motion sets a
    pace that every period scales by, rain's own quicker one included. */
-:root[data-scene-frame] {
+:root:is([data-scene-frame], [data-scene-alive]) {
   --scene-glow: var(--accent);
   --scene-pace: 1;
   --scene-speed: calc(8s * var(--scene-pace));
@@ -327,7 +348,8 @@
    strip across its top, so they never sit behind text and its contrast never counts them. The
    column's own width and the frame's (the chat's) place the edge, so it follows the sidebar, the
    work pane and the window. The edge stays 25 px from the column, so a scrollbar that takes up to
-   18 px (and moves the column half that) still leaves 16. With no room beside it, nothing moves. */
+   18 px (and moves the column half that) still leaves 16. It fades in over the feather. With no
+   room beside it for any of it at full strength, it holds (`watchRoom`): nothing runs unseen. */
 @property --scene-clear {
   syntax: "<length>";
   inherits: false;
@@ -335,11 +357,12 @@
 }
 .scene-motion {
   --scene-clear: max(0px, (100cqw - min(var(--transcript-max), 100cqw)) / 2 - 25px);
+  --scene-feather: 24px;
   --scene-top: var(--header-height);
   mask-image:
     linear-gradient(
       var(--flow),
-      #000 calc(var(--scene-clear) - 24px),
+      #000 calc(var(--scene-clear) - var(--scene-feather)),
       transparent var(--scene-clear)
     ),
     linear-gradient(transparent var(--scene-top), #000 calc(var(--scene-top) + 24px));

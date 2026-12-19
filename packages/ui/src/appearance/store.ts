@@ -503,7 +503,11 @@ export function createAppearanceStore(host: AppearanceHost) {
     return tokensFor(at, side)["--bg"] ?? DEFAULT_BACKGROUND[side];
   }
 
-  function paintLook(root: NonNullable<ReturnType<AppearanceHost["root"]>>, theme: Theme) {
+  function paintLook(
+    root: NonNullable<ReturnType<AppearanceHost["root"]>>,
+    theme: Theme,
+    side: Mode,
+  ) {
     const draft = lookDraft?.revision === themeRevision ? lookDraft : null;
     const shown = read().extended && (draft || theme.wallpaper || hasScene(theme));
     const look = shown ? (draft?.look ?? theme.look ?? DEFAULT_LOOK) : null;
@@ -512,7 +516,12 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (!look) delete root.dataset[key];
       else if (root.dataset[key] !== look[field]) root.dataset[key] = look[field];
     }
-    styleLayout(root, shown ? ((draft ? draft.layout : theme.layout) ?? null) : null);
+    // A gallery theme's own light or weather, for the side shown, moves while it has no layout.
+    styleLayout(
+      root,
+      shown ? ((draft ? draft.layout : theme.layout) ?? null) : null,
+      shown ? (theme.alive?.[side] ?? null) : null,
+    );
   }
 
   /**
@@ -558,7 +567,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     root.dataset.theme = preview ? side : at.mode;
     root.dataset.palette = preview ? "preview" : theme.id;
     root.dataset.sidebarPictures = at.sidebarPictures;
-    paintLook(root, theme);
+    paintLook(root, theme, side);
     if (at.bubbles === "neutral") root.dataset.bubbles = "neutral";
     else delete root.dataset.bubbles;
     // A preview is not what the window opens on.
@@ -1214,7 +1223,7 @@ export function createAppearanceStore(host: AppearanceHost) {
     previewLook(look: Look | null, revision = themeRevision, layout?: Layout) {
       lookDraft = look ? { look, layout, revision } : null;
       const root = host.root();
-      if (root) paintLook(root, themeOf(read(), shownMode()));
+      if (root) paintLook(root, themeOf(read(), shownMode()), shownMode());
     },
     adjustTheme(
       look: Look,
