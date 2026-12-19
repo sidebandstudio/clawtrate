@@ -78,6 +78,15 @@ test("#3510: a finished run's brief is drawn from history as the brief, not its 
   // Its stored words are not drawn beside it: one heading of its title, the brief's own.
   await expect(transcript.getByRole("heading", { name: BRIEF_TITLE })).toHaveCount(1);
   await expect(transcript.getByText("Read nothing.")).toHaveCount(1);
+  // #3571: the run called only publish_brief, so it shows only that row's words.
+  const call = transcript.getByTestId("tool-call");
+  await expect(call).toHaveCount(1);
+  await expect(call.locator(":scope > summary")).toHaveAttribute(
+    "aria-label",
+    "Wrote your brief · Clawtrate",
+  );
+  await expect(transcript.locator(".run-single")).toHaveText("Wrote your brief");
+  await expect(transcript.getByText(/Gather|Used a tool/)).toHaveCount(0);
 });
 
 test("#3510: a running run's brief is drawn as the brief where its reply shows while the run goes on", async ({
