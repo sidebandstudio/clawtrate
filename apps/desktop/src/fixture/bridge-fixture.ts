@@ -139,7 +139,7 @@ import {
   type ComputerParams,
 } from "./computer.ts";
 import { callCommands } from "./calls.ts";
-import { briefCommands } from "./briefs.ts";
+import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
@@ -975,6 +975,11 @@ export function createFixtureBridge(
     other?: string | null;
     /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
     engine?: boolean;
+    /**
+     * Briefs (`?briefs=on`, `briefs.ts`): an engine that keeps them, Marlow's brief routine, the
+     * briefs its runs published in Marlow's main chat, and the question one of them answers.
+     */
+    briefs?: boolean;
     /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
     wifi?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
@@ -1270,6 +1275,20 @@ export function createFixtureBridge(
     state = { ...state, transcripts: withLongTask(state.transcripts, now, options.long) };
   const search = options.search ?? NO_SEARCH_PARAMS;
   if (search.ids) state = { ...state, transcripts: withMessageIds(state.transcripts) };
+  if (options.briefs) {
+    const held = (key: string) => state.transcripts[key] ?? emptyTranscript(key, now);
+    state = withBriefs(
+      {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [BRIEF_TASK]: held(BRIEF_TASK),
+          [ASKING_TASK]: held(ASKING_TASK),
+        },
+      },
+      now,
+    );
+  }
   // The histories a dropped or failed transcript is read again from; pairing loads its own.
   let histories = { ...searchHistories(search), ...state.transcripts };
   const listeners = new Set<(state: ClawtrateState) => void>();
