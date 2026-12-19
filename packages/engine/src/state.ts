@@ -152,6 +152,9 @@ const toMessage = (
         })),
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
+  ...(row.missed_run_json == null
+    ? {}
+    : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   commandId: row.command_id == null ? null : String(row.command_id),
   ...(row.quotes_json == null
@@ -335,6 +338,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
+    const { line, missedRun } = event.payload;
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
     const links = Array.isArray(event.payload.links)
@@ -343,8 +347,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before, from_task, answers_json, quotes_json, call_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -360,7 +364,7 @@ export const PROJECTORS: Record<string, Projector> = {
       files.length === 0 ? null : JSON.stringify(files),
       links.length === 0 ? null : JSON.stringify(links),
       event.payload.byClient === true ? 1 : 0,
-      event.payload.line == null ? null : JSON.stringify(event.payload.line),
+      line == null ? null : JSON.stringify(line),
       // Only a message a client sent keeps the command that sent it.
       event.payload.byClient === true ? event.commandId : null,
       event.payload.replyTo == null ? null : JSON.stringify(event.payload.replyTo),
@@ -369,6 +373,7 @@ export const PROJECTORS: Record<string, Projector> = {
       answersOf(event.payload.answers),
       event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
       callOf(event.payload.call),
+      missedRun == null ? null : JSON.stringify(missedRun),
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

@@ -257,6 +257,7 @@ import type {
   EngineImport,
   EngineUpdateState,
   EngineLine,
+  MissedRun,
   MessageReaction,
   PairingRequest,
   ReplyReference,
@@ -1086,6 +1087,14 @@ export function boundHistoryBriefs(items: TranscriptItem[]): TranscriptItem[] {
   return items.map((item, i) => (kept[i] === fields[i] ? item : { ...item, ...kept[i] }));
 }
 
+const missedRun = object<MissedRun>()({
+  kind: ENUM,
+  routineId: ID,
+  name: text(MAX_TASK_LINE_CHARS),
+  dueAt: NUMBER,
+  timeZone: NAME,
+  wallAt: NUMBER,
+});
 const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
@@ -1120,6 +1129,7 @@ const item = flagged<TranscriptItem>()({
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
   engineLine,
+  missedRun,
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
   callId: ID,
@@ -1465,6 +1475,7 @@ const task = flagged<Task>()({
   sessionId: ID,
   title: text(MAX_TASK_LINE_CHARS),
   preview: text(MAX_TASK_LINE_CHARS),
+  missedRun,
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
   runStartedAt: NUMBER,

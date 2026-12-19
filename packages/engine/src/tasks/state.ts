@@ -13,7 +13,7 @@ import type {
 import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 
-/** A list row's preview of its last message is cut to this many characters. */
+/** Length of a message excerpt. A missed run has a complete plain preview. */
 export const PREVIEW_MAX_CHARS = 120;
 /** A search hit's excerpt: this many characters of the message, the match among them. */
 export const EXCERPT_CHARS = 120;
@@ -75,7 +75,9 @@ const shown = (row: string): string =>
 export function shellTasks(db: DatabaseSync): ShellTask[] {
   return db
     .prepare(
-      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text
+      `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
+         CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
+         last.missed_run_json
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -86,8 +88,21 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
-      preview:
-        row.last_text === null ? "" : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+      ...(row.missed_id != null &&
+        row.missed_run_json != null && {
+          missedRun: {
+            ...JSON.parse(String(row.missed_run_json)),
+            routineId: String(row.missed_id),
+          },
+        }),
+      ...(row.missed_id != null
+        ? { preview: String(row.last_text), previewPlain: true as const }
+        : {
+            preview:
+              row.last_text === null
+                ? ""
+                : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+          }),
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
     }));

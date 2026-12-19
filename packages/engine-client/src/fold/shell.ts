@@ -115,7 +115,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     botId: task.botId,
     sessionId: task.id,
     title: titleOf(task.title),
-    preview: plainPreview(task.preview),
+    preview: task.previewPlain ? task.preview : plainPreview(task.preview),
+    ...(task.missedRun && { missedRun: task.missedRun }),
     // The list goes by a task's last message, as the engine orders it.
     updatedAt: task.lastMessageAt ?? task.updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",

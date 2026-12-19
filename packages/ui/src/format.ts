@@ -89,6 +89,10 @@ export function machineName(connection: { computer?: string | undefined }, start
   return start ? atStart(name) : name;
 }
 
+/** The computer as the sidebar names it, including the local fallback. */
+export const computerLabel = (computer: string | undefined): string =>
+  (computer ?? "this computer").replace(/^this /, "This ");
+
 /** A machine's name at the head of a sentence: "This Mac", "Your machine"; a host name as it is. */
 export const atStart = (name: string): string =>
   name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1));
