@@ -158,10 +158,8 @@
       - option "Every bot"
       - option "Every bot except…" [selected]
       - option "No bot"
-    - text: main
-    - switch "main"
     - text: Juniper
-    - switch "Juniper" [checked]
+    - switch "Juniper"
     - text: Marlow
     - switch "Marlow" [checked]
     - text: Pip

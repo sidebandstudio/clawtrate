@@ -4,6 +4,7 @@
 
 import {
   accountWord,
+  listedBots,
   type AccountsState,
   type Bot,
   type ConnectionState,
@@ -91,7 +92,8 @@ export function BotSettings({
   onPersonality?: (() => void) | null;
 }) {
   const bridge = useBridge();
-  const { engineAgents } = useClawtrateState();
+  const state = useClawtrateState();
+  const { engineAgents } = state;
   const [view, setView] = useState<View>("main");
   const [pick, setPick] = useState<string | null>(null);
   const [pickModel, setPickModel] = useState<string | null>(null);
@@ -314,7 +316,8 @@ export function BotSettings({
     <BotMessagesRow
       key={`bot-messages-${bot.id}`}
       bot={bot}
-      others={bots.filter((each) => each.id !== bot.id)}
+      // The bots the sidebar lists (F-562), by the same rule.
+      others={listedBots(state).filter((each) => each.id !== bot.id)}
       admin={admin}
       save={async (closedTo) => {
         await bridge.invoke({

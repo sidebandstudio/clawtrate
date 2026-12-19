@@ -153,7 +153,7 @@ async function asksFirst(page: Page, permissions: "full" | "ask") {
 
 /**
  * Otto's record says which bots may not message it; a `setBotClosedTo` the fixture takes is the
- * record's from then on. The ids of Otto's other bots, in the order the bots are listed.
+ * record's from then on. The ids of the other bots the sidebar lists, in its order.
  */
 async function botMessagesOtto(page: Page): Promise<string[]> {
   return page.evaluate(() => {
@@ -170,7 +170,10 @@ async function botMessagesOtto(page: Page): Promise<string[]> {
     shown.asked = [];
     let others: string[] = [];
     fixture.setState((state) => {
-      others = state.bots.filter((each) => each.id !== "otto").map((each) => each.id);
+      // The gateway's own bot stays out of view while others exist (F-562), as in the sidebar.
+      others = state.bots
+        .filter((each) => each.id !== "otto" && !each.isDefault)
+        .map((each) => each.id);
       return state;
     });
     const invoke = fixture.invoke.bind(fixture);
@@ -737,6 +740,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(choice).toHaveValue("except");
         await expect(line).toHaveText("Bots switched off can't message Otto.");
         await expect(switches).toHaveCount(others.length);
+        await expect(tab.getByRole("switch", { name: "main", exact: true })).toHaveCount(0);
         await expect(switches.first()).toBeChecked();
         await switches.first().click();
         await expect(switches.first()).not.toBeChecked();

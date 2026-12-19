@@ -1,6 +1,7 @@
 import {
   INSTRUCTION_FILES,
   MAX_MARKDOWN_NESTING,
+  listedBots,
   ROOT_MEMORY,
   READ_SCOPE,
   formatModelRef,
@@ -733,7 +734,8 @@ export function BotProfile({
                 <ProfileBotMessages
                   key={`bot-messages-${bot.id}`}
                   bot={bot}
-                  others={state.bots.filter((each) => each.id !== bot.id)}
+                  // The bots the lists show (F-562), by the same rule.
+                  others={listedBots(state).filter((each) => each.id !== bot.id)}
                   shown={identityStamp}
                 />
               )}
