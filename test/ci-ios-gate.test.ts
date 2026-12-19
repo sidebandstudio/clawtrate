@@ -5,12 +5,12 @@
 // loads them all for any check), and every file those import. The walk stops at packages/: the
 // paths name the engine's packages, and the nightlies check the rest of the shared code on main.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { files as readByJob } from "../.github/scripts/ios-pr-files.ts";
+import { key as keyOf, files as readByJob } from "../.github/scripts/ios-pr-files.ts";
 import { ENGINE_JOBS, JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 import { tempDir } from "./temp-dir.ts";
@@ -73,12 +73,17 @@ const APP_ENTRY = `apps/mobile/${JSON.parse(readFileSync(join(ROOT, "apps/mobile
 
 /**
  * Files a reached file starts by path rather than imports: `new URL("./x.ts", import.meta.url)`,
+ * a path from its own folder (as in metro.config.js's `join(__dirname, "scripts/page-host.mts")`),
  * or a string that is a tracked TypeScript file's path from the repository root (as in
  * `join(REPO, "tools/dev-gateway/src/cli.ts")`).
  */
 function startedBy(file: string): string[] {
   const text = readFileSync(join(ROOT, file), "utf8");
-  const found = [...text.matchAll(/new URL\(\s*"(\.{1,2}\/[^"]+\.m?ts)",\s*import\.meta\.url/g)]
+  const own = [
+    ...text.matchAll(/new URL\(\s*"(\.{1,2}\/[^"]+\.m?ts)",\s*import\.meta\.url/g),
+    ...text.matchAll(/join\((?:__dirname|import\.meta\.dirname),\s*"([^"]+\.m?[jt]s)"\)/g),
+  ];
+  const found = own
     .map((match) => relative(ROOT, resolve(dirname(join(ROOT, file)), match[1]!)))
     .map((path) => path.split("\\").join("/"));
   for (const [, path] of text.matchAll(/"((?:apps|tools|e2e|plugins|scripts)\/[^"\s]+\.m?ts)"/g))
@@ -103,7 +108,7 @@ function reachedByChecks(
   let entries = [...new Set(from)];
   for (;;) {
     const files = reached(entries, { packages });
-    const more = [...files].filter((file) => /\.m?ts$/.test(file)).flatMap(startedBy);
+    const more = [...files].filter((file) => /\.[cm]?[jt]s$/.test(file)).flatMap(startedBy);
     const next = [...new Set([...entries, ...more])];
     if (next.length === entries.length) return files;
     entries = next;
@@ -260,7 +265,12 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
 
   it("keys on every file the job reads, followed through its imports", () => {
     const read = reads();
-    for (const file of ["apps/mobile/simulator/harness.ts", "packages/engine/src/index.ts"])
+    for (const file of [
+      "apps/mobile/simulator/harness.ts",
+      "packages/engine/src/index.ts",
+      // Metro's config starts page-host.mts, one of the app's scripts, which imports this.
+      "packages/engine/pages/build.ts",
+    ])
       expect(read.has(file), file).toBe(true);
     expect([...read].filter((file) => !listed.has(file))).toEqual([]);
     // What expo prebuild, pod install and Metro read, which no import names.
@@ -272,6 +282,7 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
       "apps/mobile/scripts/desktop-view.mjs",
       "packages/engine/pages/build.ts",
       "pnpm-lock.yaml",
+      ".gitattributes",
     ])
       expect(listed.has(file), file).toBe(true);
     expect([...listed].filter((file) => file.startsWith("apps/mobile/test/"))).toEqual([]);
@@ -310,6 +321,33 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
       expect(key(swap(path)), path).not.toBe(same);
     expect(key(undefined, "8")).not.toBe(same);
   }, 60_000);
+
+  it("follows an app script that no step runs once something the job reads starts it", () => {
+    const dir = tempDir("ios-key-repo-");
+    const write = (path: string, text: string) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    };
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: dir, env: { ...process.env, GIT_INDEX_FILE: undefined } });
+    write("package.json", '{ "scripts": {} }');
+    write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - packages/*\n");
+    write(".github/workflows/ios.yml", "");
+    write("apps/mobile/metro.config.js", 'join(__dirname, "scripts/page-host.mts");\n');
+    write("apps/mobile/scripts/page-host.mts", 'import "../../../packages/ui/src/only-here.ts";\n');
+    write("packages/ui/src/only-here.ts", "export {};\n");
+    write("packages/ui/src/Shell.tsx", "export {};\n");
+    git("init", "-q");
+    git("add", "-A");
+    expect(readByJob(dir)).toContain("packages/ui/src/only-here.ts");
+    const same = keyOf(dir);
+    write("packages/ui/src/Shell.tsx", "export const changed = true;\n");
+    git("add", "-A");
+    expect(keyOf(dir)).toBe(same);
+    write("packages/ui/src/only-here.ts", "export const changed = true;\n");
+    git("add", "-A");
+    expect(keyOf(dir)).not.toBe(same);
+  });
 
   it("is a new key when a file the job reads is gone", () => {
     const gone = key((git) => void git("update-index", "--force-remove", "tools/brand/src/png.ts"));
@@ -358,6 +396,10 @@ describe("a pull request's Simulator job, which reuses a pass on the same files 
     const [record, save] = steps.slice(-2);
     expect(record!.if).toBe("needs.resolve.outputs.key");
     expect(record!.run).toBe(`echo "run $RUN_URL" > ${reuse.with!.path}`);
+    // The attempt that passed, which a re-run of the whole workflow doesn't overwrite.
+    expect(record!.env!.RUN_URL).toMatch(
+      /\/actions\/runs\/\$\{\{ github\.run_id \}\}\/attempts\/\$\{\{ github\.run_attempt \}\}$/,
+    );
     expect(save).toEqual({
       if: "needs.resolve.outputs.key",
       uses: "actions/cache/save@v6",

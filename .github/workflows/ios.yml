@@ -337,11 +337,11 @@ jobs:
           name: ios-shots-${{ matrix.job }}
           path: ${{ runner.temp }}/ios-shots/*.png
           retention-days: 3
-      # Records the pass for resolve's key, with this run's address for the log of a run that
+      # Records the pass for resolve's key, with this attempt's address for the log of a run that
       # reuses it. Only a pull request's run has a key.
       - if: needs.resolve.outputs.key
         env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: echo "run $RUN_URL" > apps/mobile/build/pr-pass.txt
       - if: needs.resolve.outputs.key
         uses: actions/cache/save@v6

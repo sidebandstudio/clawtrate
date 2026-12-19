@@ -22,8 +22,8 @@ const CODE = /\.(?:[cm]?[jt]sx?)$/;
 const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".js", ".mjs", ".json", "/index.ts", "/index.tsx"];
 
 /** Each file in the git index (GIT_INDEX_FILE's, if set) with its mode and blob. */
-function index(): Map<string, string> {
-  const out = execFileSync("git", ["ls-files", "-s", "-z"], { cwd: ROOT, encoding: "utf8" });
+function index(root: string): Map<string, string> {
+  const out = execFileSync("git", ["ls-files", "-s", "-z"], { cwd: root, encoding: "utf8" });
   const entries = new Map<string, string>();
   for (const line of out.split("\0").filter(Boolean)) {
     const [entry, path] = line.split("\t") as [string, string];
@@ -32,19 +32,24 @@ function index(): Map<string, string> {
   return entries;
 }
 
-export function files(): string[] {
-  const all = index();
+export function files(root = ROOT): string[] {
+  const all = index(root);
   const paths = [...all.keys()];
   const under = (dir: string) => paths.filter((path) => path.startsWith(`${dir}/`));
   const read = (path: string) =>
-    existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path), "utf8") : "";
+    existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : "";
 
   const set = new Set<string>();
+  const followed = new Set<string>();
   const queue: string[] = [];
+  // A file listed without following, as a script no step runs, is still followed once something
+  // the job reads names it, as Metro's config names page-host.mts.
   const add = (path: string, follow = true) => {
-    if (!all.has(path) || set.has(path)) return;
+    if (!all.has(path)) return;
     set.add(path);
-    if (follow) queue.push(path);
+    if (!follow || followed.has(path)) return;
+    followed.add(path);
+    queue.push(path);
   };
 
   /** A path as written, with an extension or index added, or with `folders` every file of one. */
@@ -89,7 +94,8 @@ export function files(): string[] {
   // key but not followed: what they import is read only when someone runs them.
   for (const path of under("apps/mobile"))
     if (!path.startsWith("apps/mobile/test/")) add(path, !path.startsWith("apps/mobile/scripts/"));
-  for (const path of [WORKFLOW, ...INSTALL]) add(path);
+  // .gitattributes decides how git writes every other file into the checkout.
+  for (const path of [WORKFLOW, ".gitattributes", ...INSTALL]) add(path);
   for (const [, glob] of read("pnpm-workspace.yaml").matchAll(/^ {2}- (\S+)\/\*$/gm))
     for (const path of paths)
       if (new RegExp(`^${glob}/[^/]+/package\\.json$`).test(path)) add(path);
@@ -122,9 +128,9 @@ export function files(): string[] {
   return [...set].sort();
 }
 
-export function key(): string {
-  const all = index();
-  const lines = files().map((path) => `${all.get(path)}\t${path}\n`);
+export function key(root = ROOT): string {
+  const all = index(root);
+  const lines = files(root).map((path) => `${all.get(path)}\t${path}\n`);
   return createHash("sha256").update(lines.join("")).digest("hex");
 }
 
