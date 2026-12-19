@@ -618,8 +618,12 @@ test("runs its renderer in the operating system's sandbox", () => {
   expect(kernelSaysSandboxed(APP_PID), "sandbox_check for the main process").toBe(0);
 });
 
-test("F-143: the Mac app includes both executables for computer use", () => {
+test("F-143: the Mac app includes both computer executables and leaves the staged connection idle", () => {
   test.skip(process.platform !== "darwin", "Mac only");
+  const module = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateLink.node"));
+  execFileSync("/usr/bin/lipo", [module, "-verify_arch", "arm64", "x86_64"]);
+  const mapped = execFileSync("lsof", ["-p", String(APP_PID), "-Fn"], { encoding: "utf8" });
+  expect(mapped).not.toContain(module);
   for (const name of ["ClawtrateConsole", "cua-driver"]) {
     const file = lstatSync(join(APP, "Contents", "Helpers", name));
     expect(file.isFile(), name).toBe(true);

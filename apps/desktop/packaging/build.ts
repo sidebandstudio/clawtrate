@@ -13,7 +13,7 @@
 // electron-builder's output passes through and can include those values.
 // Keep signed-build logs private.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -27,6 +27,7 @@ import {
   PRODUCT_NAME,
   winFastCompressionRequested,
 } from "./config.ts";
+import { checkLinkModule, LINK_MODULE } from "./computer-link.ts";
 import { checkHaptics } from "./haptics.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
@@ -123,5 +124,9 @@ if (target === "mac") {
     // The trackpad feedback module, as signed into the app: it loads and answers.
     checkHaptics(app);
     console.log(`The trackpad feedback module of ${output.label}/${folder} loads.`);
+    const module = join(app, "Contents", "Helpers", LINK_MODULE);
+    execFileSync("codesign", ["--verify", "--strict", "--all-architectures", module]);
+    checkLinkModule(app);
+    console.log(`The computer connection module of ${output.label}/${folder} loads.`);
   }
 }
