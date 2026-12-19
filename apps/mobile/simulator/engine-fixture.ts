@@ -281,6 +281,18 @@ export const ENGINE_WEEK_PLANS = [
   "Leave the beds alone this week and only check the water butts after it has rained",
 ];
 
+/**
+ * The job of a bot whose agent says it has `ENGINE_RULER_TOOLS`, then sends mail with a made-up
+ * tool server's tool, which its rules may block, then says `ENGINE_RULER_TRIED`.
+ */
+export const ENGINE_RULER = "Keeps the study week on track, and never sends mail.";
+export const ENGINE_RULER_TRIED = "I tried to send the mail.";
+export const ENGINE_RULER_TOOLS = [
+  "mcp__course__read_page",
+  "mcp__mail__read_inbox",
+  "mcp__mail__send",
+];
+
 /** Each job's turns, for a bot whose own job it is. */
 const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
   [
@@ -294,6 +306,16 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_RULER,
+    [
+      [
+        { type: "tools", tools: ENGINE_RULER_TOOLS },
+        { type: "use", id: "send", tool: "mcp__mail__send", input: { to: "a@example.invalid" } },
+        say(ENGINE_RULER_TRIED),
+      ],
+    ],
+  ],
   [
     ENGINE_CHOOSER,
     [
@@ -1580,6 +1602,24 @@ export function engineBotSettings(url: string, credential: string, botId: string
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("The engine has no such bot.");
     return { model: bot.model, effort: bot.effort, fast: bot.fast };
+  });
+}
+
+/** Sets the bot's rules, as its Rules page does; null clears them. */
+export function engineSetBotRules(
+  url: string,
+  credential: string,
+  botId: string,
+  rules: { deny: string[]; writeOnly?: string[] } | null,
+) {
+  return asOwner(url, credential, (client) => client.command("bot.update", { botId, rules }));
+}
+
+/** The bot's rules as the engine keeps them, with their statuses; undefined for none. */
+export function engineBotRules(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    return client.bot(botId)?.rules;
   });
 }
 

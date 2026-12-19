@@ -1119,6 +1119,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX skill_changes_by_task ON skill_changes (task_id);
     `,
   },
+  {
+    version: 65,
+    // The tools a session of the bot's agent program last said it has, with that agent, as JSON
+    // `{ agent, tools }`; null before any said.
+    sql: "ALTER TABLE bots ADD COLUMN tools_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

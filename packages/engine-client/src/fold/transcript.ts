@@ -130,6 +130,8 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       return { kind: line.kind, count: line.count };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
+    case "blocked":
+      return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
       const { botId, name, makeId, job, jobCut, undone } = line;
       return { kind: line.kind, botId, name, makeId, job, jobCut, undone };

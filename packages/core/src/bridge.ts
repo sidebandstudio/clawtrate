@@ -1088,6 +1088,11 @@ export type BridgeCommand =
   | { type: "setBotUsesProfile"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
+  /**
+   * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
+   * change), as a whole; null clears them.
+   */
+  | { type: "setBotRules"; botId: string; rules: BotRulesChange | null; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
   /** On the engine: which other bots may not message the bot; null opens it to every bot. */
@@ -1661,6 +1666,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotEffort: void;
   setBotComputer: void;
   setBotUsesProfile: void;
+  setBotRules: void;
   setBotFastMode: void;
   setBotPermissions: void;
   setBotClosedTo: void;
@@ -2296,6 +2302,20 @@ function count(value: unknown, max: number, what: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max)
     throw new Error(`invalid ${what}`);
   return value;
+}
+
+/** A bot's rules as `setBotRules` gives them: what the engine takes, which checks each name. */
+export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
+
+/** As many names as the engine keeps (`RULES_MAX`), each as long as it takes (`RULE_MAX_CHARS`). */
+function botRules(value: unknown): BotRulesChange {
+  const { deny, writeOnly, ...rest } = record(value, "rules");
+  const names = (list: unknown) => {
+    if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
+    return list.map((each) => shortText(each, 512, "rule"));
+  };
+  if (Object.keys(rest).length > 0) throw new Error("invalid rules");
+  return { deny: names(deny), ...(writeOnly === undefined ? {} : { writeOnly: names(writeOnly) }) };
 }
 
 function botId(value: unknown): string {
@@ -3382,6 +3402,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         on: command.on,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotRules":
+      return {
+        type: "setBotRules",
+        botId: botId(command.botId),
+        rules: command.rules === null ? null : botRules(command.rules),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPermissions":
@@ -5272,6 +5299,7 @@ class ViewerSession implements BridgeSession {
       case "setBotPermissions":
       case "setBotClosedTo":
       case "setBotUsesProfile":
+      case "setBotRules":
       case "listMemoryItems":
       case "readTurnContext":
       case "changeMemoryItem":

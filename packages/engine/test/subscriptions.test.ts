@@ -1331,6 +1331,7 @@ describe("migration 11", () => {
       can_use_mac: 0,
       uses_profile: 1,
       rules_json: null,
+      tools_json: null,
     };
     expect(rows).toEqual(
       before.map((row) => ({

@@ -2,7 +2,8 @@
 // engine gave its agent: the web host's scripted agents (apps/desktop/src/engine/scripted-agents.ts),
 // each turn playing the script its message picks, with what each session was opened with, each
 // turn was given and each stop it was asked for kept. A turn that waits ("wait") waits until the check lets it end. Given
-// `commands`, every turn first reports them, as an agent's program reports its skills and commands.
+// `commands`, every turn first reports them, as an agent's program reports its skills and commands;
+// given `tools`, the tools its session has.
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -34,7 +35,7 @@ export type RecordingEngine = {
 };
 
 export async function startRecordingEngine(
-  more: { commands?: readonly AgentCommand[] } = {},
+  more: { commands?: readonly AgentCommand[]; tools?: readonly string[] } = {},
 ): Promise<RecordingEngine> {
   const instructions: string[] = [];
   const turns: string[] = [];
@@ -42,8 +43,12 @@ export async function startRecordingEngine(
   let release = () => {};
   let held = new Promise<void>((resolve) => (release = resolve));
   const clock = { sleep: () => held };
-  const reports: ScriptStep[] =
-    more.commands === undefined ? [] : [{ type: "commands", commands: more.commands }];
+  const reports: ScriptStep[] = [
+    ...(more.commands === undefined
+      ? []
+      : [{ type: "commands" as const, commands: more.commands }]),
+    ...(more.tools === undefined ? [] : [{ type: "tools" as const, tools: more.tools }]),
+  ];
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),

@@ -1348,6 +1348,12 @@ export interface ShellBot {
    * bot with a rule `not-enforced` does not run.
    */
   ruleStatus?: RuleStatuses;
+  /**
+   * The tools a session of its agent's program last said it has, by the program's names (`Bash`,
+   * `mcp__mail__send`, `mcp__<server>` for a tool server), sorted; only names `deny` takes. There
+   * only once a session of its agent now said them.
+   */
+  tools?: string[];
   /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
   subscription: string;
   /** When it was made, from its `bot.json`: a bot made again under the same id has another. */

@@ -241,6 +241,10 @@ import {
   heldDone,
   engineBotSettings,
   engineBotClosedTo,
+  engineBotRules,
+  engineSetBotRules,
+  ENGINE_RULER,
+  ENGINE_RULER_TRIED,
   engineTaskPlace,
   engineTaskSettings,
   engineModel,
@@ -8254,6 +8258,105 @@ describe("the iOS app", () => {
         textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
+    },
+  );
+
+  it(
+    "#3548: on the engine: a bot's rules: on iPhone, the profile's Permissions section opens Rules, which says whether each rule holds, adds one, and removes one with a swipe",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Sorrel"]));
+      const [sorrel] = (await engineBots(url, credential, ["Sorrel"], ENGINE_RULER)) as [string];
+      const kept = async () => (await engineBotRules(url, credential, sorrel))?.deny ?? [];
+      await engineSetBotRules(url, credential, sorrel, { deny: ["mcp__mail", "shell"] });
+      // A run, so the engine records the tools Sorrel's agent says it has.
+      await engineTask(url, credential, sorrel, "Send the reading list to the group.", "Mail");
+      const mail = { id: "profile-rule-mcp__mail" };
+      launch({ fresh: true, engine: true });
+      await steps("engine-rules-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${sorrel}` }),
+        ...openBotTasks(sorrel),
+        waitFor({ id: `bot-tasks-${sorrel}` }, 20_000),
+        tap({ id: "bot-name", text: "Sorrel" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo(
+          { id: "profile-rules", text: "Rules, 2 rules, bypassable" },
+          "DOWN",
+          SETTINGS_SCROLL_MS,
+        ),
+        tap({ id: "profile-rules" }),
+        // Codex holds a tool server's rule and the shell's only while the bot may change any file.
+        waitFor({ ...mail, text: "No mail, Can't use any of mail's tools\\., Bypassable" }, 30_000),
+        see({ id: "profile-rule-shell", text: "No shell, Can't run commands\\., Bypassable" }),
+        // Why sits behind the row's "i".
+        tap(mail),
+        waitFor({ ...mail, text: "No mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
+        // What its agent reported, to add.
+        scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      await shoot("engine-rules");
+      await steps("engine-rules-add", [
+        scrollTo({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
+        tap({ id: "profile-rule-add-web" }),
+      ]);
+      await until("the engine keeps No web", async () => (await kept()).includes("web"));
+      await steps("engine-rules-remove", [
+        scrollTo({ id: "profile-rule-web" }, "UP", SETTINGS_SCROLL_MS),
+        scrollTo(mail, "UP", SETTINGS_SCROLL_MS),
+        { swipe: { from: mail, direction: "LEFT" } },
+        tap("Remove"),
+        waitGone(mail, 30_000),
+        still,
+      ]);
+      await until("the engine no longer keeps No mail", async () => {
+        const deny = await kept();
+        return !deny.includes("mcp__mail") && deny.includes("web");
+      });
+      await shoot("engine-rules-changed");
+      if (!canUnfold) return;
+      // Open, the page keeps its rows and their statuses.
+      try {
+        await duoPosture("upright");
+        await waitForDuoLabels({ id: "profile-rule-web" }, { id: "profile-rule-shell" });
+        await shoot("engine-rules-duo-open");
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
+    },
+  );
+
+  it(
+    "#3548: on the engine: a blocked call: on iPhone, a call the bot's rules refused is one row in the chat, in plain words, never a card",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Teasel"]));
+      const [teasel] = (await engineBots(url, credential, ["Teasel"], ENGINE_RULER)) as [string];
+      await engineSetBotRules(url, credential, teasel, { deny: ["mcp__mail"] });
+      const key = await engineTask(url, credential, teasel, "Send the reading list.", "Mail");
+      const row = { id: "engine-line", text: lit("Blocked: using mail. Rule: No mail.") };
+      launch({ fresh: true, engine: true });
+      await steps("engine-blocked-row", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${teasel}` }),
+        ...openBotTasks(teasel),
+        waitFor({ id: `bot-tasks-${teasel}` }, 20_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ text: lit(ENGINE_RULER_TRIED) }, 120_000),
+        ...scrollToChat(row, "DOWN", TRANSCRIPT_SCROLL_MS),
+        still,
+        // Nothing is put to the person.
+        notSee({ id: "approval-card" }),
+      ]);
+      await shoot("engine-blocked-row");
     },
   );
 

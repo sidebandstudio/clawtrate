@@ -836,6 +836,8 @@ Codex has no hook the engine can answer per call, so it holds only settings it r
 
 The scripted agent's `use` step plays a call of an agent's own tool through the same check, for the tests and the web preview.
 
+What a rule can name comes from the bot's agent program. A session reports its tools as a `tools` event (`ToolsEvent`): Claude Code's first frame lists them, by its own names, with each tool server as `mcp__<server>`; Codex names each tool server, as `mcp__<server>`, as it starts one, and none of its own tools. The engine's own tool server is left out. The engine keeps the last report on the bot's row with the agent it came under (`tools_json`, migration 65; `toolsReported` in `bots/record.ts`): sorted, once each, only names `deny` takes, at most `TOOLS_MAX`. The shell's bot carries it as `tools` while the bot still runs on that agent, and has none before a session of it reported. A report of the list as kept writes nothing. The settings offer no shell and no web always, and a tool server or its tools only once `tools` names them. The scripted agent's `tools` step reports a list.
+
 ### Commands and skills
 
 What a bot's agent offers to run by name (`bots/agent-commands.ts`). A session reports the list as a `commands` event; the engine keeps the last one on the bot's row, with the agent and subscription it came under. `bot.commands` (a read, scope `read`) answers `{ commands, at }`, each entry `{ name, kind, description?, hint? }` with `kind` `command` or `skill`: the program's words, shown and never followed. The shell's bot carries `commandsRev`, which goes up each time the list differs; a report of the list as kept writes nothing. A bot whose agent or subscription changes has no list until a session reports again.

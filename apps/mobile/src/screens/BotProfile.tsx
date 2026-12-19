@@ -47,6 +47,12 @@ import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
+import { ProfileRules } from "../components/ProfileRules.tsx";
+import {
+  RULES_LABEL,
+  rulesOffered,
+  rulesSummary,
+} from "../../../../packages/ui/src/bots/rule-words.ts";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
@@ -79,7 +85,8 @@ type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
   | { kind: "instruction"; name: InstructionFile }
   | { kind: "memory"; path: string }
-  | { kind: "skill"; key: string };
+  | { kind: "skill"; key: string }
+  | { kind: "rules" };
 
 const gap = S["space-3"];
 
@@ -489,6 +496,7 @@ export function BotProfile({
     (connection.status === "reconnecting" ||
       connection.status === "connecting" ||
       (connection.status === "connected" && connection.canAdmin));
+  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
   const identityStamp =
     visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
   const configuredModel =
@@ -557,7 +565,9 @@ export function BotProfile({
         ? isRoot
           ? rootName(detail.path)
           : clean(detail.path)
-        : detail && INSTRUCTION_NAMES[detail.name];
+        : detail?.kind === "rules"
+          ? RULES_LABEL
+          : detail && INSTRUCTION_NAMES[detail.name];
   const rootShown =
     roots.status !== "ready" || roots.value.some(({ file, error }) => error || file?.hash);
   const content = { padding: S["space-4"], paddingBottom: S["space-8"], gap: S["space-4"] };
@@ -747,6 +757,16 @@ export function BotProfile({
               <Txt color="text-muted">{notConnected(machine)}</Txt>
             ) : (
               <>
+                {engine && rulesOffered(bot, agent) && (
+                  <Section name="Permissions">
+                    <Row
+                      id="profile-rules"
+                      name={RULES_LABEL}
+                      detail={rulesSummary(bot.rules)}
+                      onPress={() => setDetail({ kind: "rules" })}
+                    />
+                  </Section>
+                )}
                 <Section name="Instructions">
                   {INSTRUCTION_FILES.map((file) => (
                     <Result
@@ -892,100 +912,123 @@ export function BotProfile({
                     </ClockRow>
                   )}
                 </ScreenScrollHeader>
-                <ScrollView
-                  testID="profile-detail-body"
-                  key={detailTitle}
-                  contentContainerStyle={content}
-                >
-                  {!sideIndicators && !foldedBar && !navBar && (
-                    <Title text={detailTitle} active={visible} />
-                  )}
-                  {at === null ? (
-                    <Txt color="text-muted">{notConnected(machine)}</Txt>
-                  ) : (
-                    <>
-                      {(detail.kind === "instruction" || isRoot) && (
-                        <Txt color="text-muted" testID="profile-file-name">
-                          {instructionFileLine(
-                            detail.kind === "instruction" ? detail.name : memoryPath!,
-                          )}
-                        </Txt>
-                      )}
-                      {detail.kind === "instruction" && (
-                        <Result
-                          result={instruction(detail.name)}
-                          subject={detail.name}
-                          retry={retryInstruction(detail.name)}
-                        >
-                          {(value) =>
-                            value ? (
-                              <Document
-                                text={cleanValue(value)}
-                                markdown={
-                                  connection.engine === true &&
-                                  detail.name === "SOUL.md" &&
-                                  !value.cut
-                                }
-                              />
-                            ) : (
-                              <Txt>This file is missing.</Txt>
-                            )
-                          }
-                        </Result>
-                      )}
-                      {detail.kind === "memory" &&
-                        (isRoot ? (
-                          <Result result={roots} subject="this file" retry={retryRoots}>
-                            {() =>
-                              root && root.file ? (
-                                <Document text={clean(root.file.content)} />
+                {detail.kind === "rules" ? (
+                  <>
+                    {!sideIndicators && !foldedBar && !navBar && (
+                      <View style={{ paddingHorizontal: S["space-4"] }}>
+                        <Title text={detailTitle} active={visible} />
+                      </View>
+                    )}
+                    {at === null ? (
+                      <Txt color="text-muted" style={{ padding: S["space-4"] }}>
+                        {notConnected(machine)}
+                      </Txt>
+                    ) : (
+                      <ProfileRules
+                        bot={bot}
+                        agent={agent}
+                        name={name}
+                        // The profile's own rows take no edits while a page covers them; this is that page.
+                        shown={visible && scope !== null && connection.canAdmin ? roster : null}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <ScrollView
+                    testID="profile-detail-body"
+                    key={detailTitle}
+                    contentContainerStyle={content}
+                  >
+                    {!sideIndicators && !foldedBar && !navBar && (
+                      <Title text={detailTitle} active={visible} />
+                    )}
+                    {at === null ? (
+                      <Txt color="text-muted">{notConnected(machine)}</Txt>
+                    ) : (
+                      <>
+                        {(detail.kind === "instruction" || isRoot) && (
+                          <Txt color="text-muted" testID="profile-file-name">
+                            {instructionFileLine(
+                              detail.kind === "instruction" ? detail.name : memoryPath!,
+                            )}
+                          </Txt>
+                        )}
+                        {detail.kind === "instruction" && (
+                          <Result
+                            result={instruction(detail.name)}
+                            subject={detail.name}
+                            retry={retryInstruction(detail.name)}
+                          >
+                            {(value) =>
+                              value ? (
+                                <Document
+                                  text={cleanValue(value)}
+                                  markdown={
+                                    connection.engine === true &&
+                                    detail.name === "SOUL.md" &&
+                                    !value.cut
+                                  }
+                                />
                               ) : (
-                                <Problem text="Couldn't load this file." retry={retryRoots} />
+                                <Txt>This file is missing.</Txt>
                               )
                             }
                           </Result>
-                        ) : (
-                          <Result result={note} subject="this note" retry={retryNote}>
-                            {(value) => <Document text={clean(value.content)} />}
-                          </Result>
-                        ))}
-                      {detail.kind === "skill" && !skill && (
-                        <Txt color="text-muted">This skill is unavailable.</Txt>
-                      )}
-                      {skill && (
-                        <>
-                          {skill.description.text && (
-                            <Section name="Use when…">
-                              <Txt>{cleanValue(skill.description)}</Txt>
-                            </Section>
-                          )}
-                          {/* On the engine an agent's own skill has no text here: one line says so. */}
-                          {engine && skillKey === null ? (
-                            <Txt color="text-muted" testID="profile-skill-agent">
-                              {agentSkillWords(agentNameOf(state.accounts, bot.id))}
-                            </Txt>
+                        )}
+                        {detail.kind === "memory" &&
+                          (isRoot ? (
+                            <Result result={roots} subject="this file" retry={retryRoots}>
+                              {() =>
+                                root && root.file ? (
+                                  <Document text={clean(root.file.content)} />
+                                ) : (
+                                  <Problem text="Couldn't load this file." retry={retryRoots} />
+                                )
+                              }
+                            </Result>
                           ) : (
-                            <Section name="Instructions">
-                              {skillKey !== null ? (
-                                <Result
-                                  result={card}
-                                  subject="these instructions"
-                                  retry={retryCard}
-                                >
-                                  {(value) => <Document text={cleanValue(value)} />}
-                                </Result>
-                              ) : (
-                                <Txt color="text-muted">
-                                  The gateway doesn't include instructions for this skill.
-                                </Txt>
-                              )}
-                            </Section>
-                          )}
-                        </>
-                      )}
-                    </>
-                  )}
-                </ScrollView>
+                            <Result result={note} subject="this note" retry={retryNote}>
+                              {(value) => <Document text={clean(value.content)} />}
+                            </Result>
+                          ))}
+                        {detail.kind === "skill" && !skill && (
+                          <Txt color="text-muted">This skill is unavailable.</Txt>
+                        )}
+                        {skill && (
+                          <>
+                            {skill.description.text && (
+                              <Section name="Use when…">
+                                <Txt>{cleanValue(skill.description)}</Txt>
+                              </Section>
+                            )}
+                            {/* On the engine an agent's own skill has no text here: one line says so. */}
+                            {engine && skillKey === null ? (
+                              <Txt color="text-muted" testID="profile-skill-agent">
+                                {agentSkillWords(agentNameOf(state.accounts, bot.id))}
+                              </Txt>
+                            ) : (
+                              <Section name="Instructions">
+                                {skillKey !== null ? (
+                                  <Result
+                                    result={card}
+                                    subject="these instructions"
+                                    retry={retryCard}
+                                  >
+                                    {(value) => <Document text={cleanValue(value)} />}
+                                  </Result>
+                                ) : (
+                                  <Txt color="text-muted">
+                                    The gateway doesn't include instructions for this skill.
+                                  </Txt>
+                                )}
+                              </Section>
+                            )}
+                          </>
+                        )}
+                      </>
+                    )}
+                  </ScrollView>
+                )}
               </>
             )}
           </ScreenFrame>
