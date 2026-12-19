@@ -144,7 +144,8 @@ describe("the Claude Code adapter, against recordings", () => {
       { type: "turn_started", turnId: "t1" },
       // With its fast mode's state as the tier, from its first frame.
       { type: "session", status: "ready", agentSessionId: id, tier: "off" },
-      // Its first frame lists no commands and no skills.
+      // Its first frame lists no tools, no commands and no skills.
+      { type: "tools", tools: [] },
       { type: "commands", commands: [] },
       // The model its first reply came from.
       {

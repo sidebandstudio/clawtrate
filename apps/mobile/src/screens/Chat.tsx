@@ -1150,6 +1150,7 @@ export function Chat({
     state.connection,
     opened,
     taskOpen && !obscured,
+    task.botId,
   );
   // The Messaged cards: core's selection, each state only moving forward from the last, and each
   // card's view, kept while it says the same, so only a card that changed is drawn again.
@@ -2142,6 +2143,9 @@ export function Chat({
 
   const listed = state.tasksByBot[bot.id] ?? [];
   const taskCount = onTasks && !obscured ? otherTaskCount(bot.id, listed, task.key) : null;
+  // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
+  // either way, and the page keeps clear of it.
+  const rail = useVerticalBar();
   const vertical = useVerticalBar(!covered && !navBar);
   useEffect(() => {
     if (!focusMore) return;
@@ -2211,7 +2215,7 @@ export function Chat({
   const frame = (
     <ScreenFrame
       top={!navBar}
-      rail={vertical}
+      rail={rail}
       pane={sidebar && !sidebar.hidden ? "detail" : undefined}
       pointerEvents={showingInfo ? "none" : "auto"}
       accessibilityElementsHidden={showingInfo}

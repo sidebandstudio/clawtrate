@@ -16,7 +16,9 @@ import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
+import { ContextPreview } from "./ContextPreview.tsx";
 import {
+  forgotLine,
   ABOUT_YOU,
   ABOUT_YOU_LINE,
   botGroupLine,
@@ -34,7 +36,6 @@ type Draft = { item: MemoryEntry; text: string } | { scope: "personal" | "bot"; 
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** An item as a notice names it: its first words. */
-const quoted = (text: string) => `“${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
 
 export function EngineMemory({
   botId,
@@ -68,6 +69,7 @@ export function EngineMemory({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [previewing, setPreviewing] = useState(false);
   const online = connection.status === "connected";
   const canEdit = online && connection.canAdmin && !info.readOnly && !missingFolder;
   const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;
@@ -79,7 +81,8 @@ export function EngineMemory({
         .find((task) => task.key === id)?.title ?? null,
   };
 
-  useEffect(() => title.current?.focus(), []);
+  // Back from Preview context too.
+  useEffect(() => title.current?.focus(), [previewing]);
   const editing = draft !== null;
   useEffect(() => editor.current?.focus(), [editing]);
   useEffect(() => {
@@ -143,7 +146,7 @@ export function EngineMemory({
     if (!(await write(() => change(item.id, null), "Memory forgotten"))) return;
     notices.tell({
       tone: "info",
-      text: `Forgot ${quoted(item.text)}`,
+      text: forgotLine(item.text),
       action: {
         label: "Undo",
         undo: true,
@@ -304,6 +307,16 @@ export function EngineMemory({
     );
   };
 
+  if (previewing)
+    return (
+      <ContextPreview
+        botId={botId}
+        name={name}
+        connection={connection}
+        onBack={() => setPreviewing(false)}
+      />
+    );
+
   const groups = items && memoryGroups(items, usesProfile);
   // A conversation whose last note was changed elsewhere while being edited keeps its edit.
   const editedTask = draft && "item" in draft ? draft.item.taskId : undefined;
@@ -320,6 +333,18 @@ export function EngineMemory({
         </p>
       )}
       <MemoryHead name={name} title={title} busy={busy} onBack={onBack} />
+      {!missingFolder && (
+        <p>
+          <button
+            type="button"
+            className="link-button"
+            disabled={busy}
+            onClick={() => setPreviewing(true)}
+          >
+            Preview context
+          </button>
+        </p>
+      )}
       {notices.notice && (
         <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} onHold={notices.hold} />
       )}

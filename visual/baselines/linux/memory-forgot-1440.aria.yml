@@ -144,6 +144,8 @@
     - button "Back to settings"
     - heading "Otto's memory" [level=3]
     - button "About Otto's memory"
+    - paragraph:
+      - button "Preview context"
     - status:
       - text: Forgot “Accepted a summer internship in Lisbon, starting in June.”
       - button "Undo"

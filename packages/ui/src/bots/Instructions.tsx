@@ -1,10 +1,10 @@
-// A bot's instructions (F-040; bots.md section 25), as the Work pane's Instructions tab edits them:
+// A bot's instructions (F-040; bots.md section 25), as its Settings' Instructions pages edit them:
 // its AGENTS.md (how it works) and SOUL.md (its personality), read from the gateway and edited
 // apart from its memory. Each file is saved on its own, held to the hash it was read with, and
 // says what its own read-back showed. A file changed elsewhere is shown, never overwritten unless
 // the person chooses "Save mine over it". What the person typed stays, by gateway and bot, on this
 // device the way a message draft does (a closed window and a reload included), until it is saved,
-// they choose to drop it, or the bot is deleted: leaving the tab asks nothing.
+// they choose to drop it, or the bot is deleted: leaving the page asks nothing.
 
 import {
   instructionContent,
@@ -24,11 +24,12 @@ import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts
 import { useGranted } from "./parts.tsx";
 import { atStart, engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
+import { HOW_IT_WORKS, PERSONALITY } from "./settings-sections.ts";
 
 /** What each file is called when its save or change is said aloud: what it is, not its file name. */
 export const FILE_TITLE: Record<InstructionFile, string> = {
-  "AGENTS.md": "How it works",
-  "SOUL.md": "Personality",
+  "AGENTS.md": HOW_IT_WORKS,
+  "SOUL.md": PERSONALITY,
 };
 
 /**
@@ -89,13 +90,13 @@ function store(key: string, drafts: Drafts | null): void {
     // Storage may be unavailable; the draft still lives for this page.
   }
 }
-/** Who is told when a bot's kept drafts change (the Instructions tab's "unsaved" mark). */
+/** Who is told when a bot's kept drafts change (the "Draft" on its Settings rows). */
 const watchers = new Set<() => void>();
 const told = () => {
   for (const watcher of watchers) watcher();
 };
 function keep(key: string, name: InstructionFile, draft: Draft | null): void {
-  const had = keptOf(key) !== undefined;
+  const had = keptOf(key)?.[name] !== undefined;
   const drafts = { ...keptOf(key) };
   if (draft && draft.text !== draft.base.text) drafts[name] = draft;
   else delete drafts[name];
@@ -108,7 +109,7 @@ function keep(key: string, name: InstructionFile, draft: Draft | null): void {
     kept.delete(oldest);
     store(oldest, null);
   }
-  if (had !== any) told();
+  if (had !== (drafts[name] !== undefined)) told();
 }
 /** Drops what was typed for a deleted bot, so no later bot of its id opens on it. */
 export function forgetInstructions(gatewayId: string | null, botId: string): void {
@@ -117,16 +118,25 @@ export function forgetInstructions(gatewayId: string | null, botId: string): voi
   store(key, null);
   told();
 }
-/** Whether this bot has text typed and not saved. */
-export const hasUnsaved = (gatewayId: string | null, botId: string) =>
-  keptOf(draftKey(gatewayId, botId)) !== undefined;
+/** Whether this bot has text typed and not saved: in `file`, or in either file. */
+export const hasUnsaved = (gatewayId: string | null, botId: string, file?: InstructionFile) => {
+  const drafts = keptOf(draftKey(gatewayId, botId));
+  return file ? drafts?.[file] !== undefined : drafts !== undefined;
+};
 const watch = (change: () => void) => {
   watchers.add(change);
   return () => void watchers.delete(change);
 };
 /** `hasUnsaved`, drawn again as soon as a draft starts or ends. */
-export function useHasUnsaved(gatewayId: string | null, botId: string | undefined): boolean {
-  return useSyncExternalStore(watch, () => botId !== undefined && hasUnsaved(gatewayId, botId));
+export function useHasUnsaved(
+  gatewayId: string | null,
+  botId: string | undefined,
+  file?: InstructionFile,
+): boolean {
+  return useSyncExternalStore(
+    watch,
+    () => botId !== undefined && hasUnsaved(gatewayId, botId, file),
+  );
 }
 
 /** What a file's last save or check came to, said in its sheet. */
@@ -141,7 +151,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 /**
  * A bot's two instruction files as one editor works on them: the reads, what the person typed
  * (kept by gateway and bot, as `keep` keeps it), and each file's save and what it came to. The
- * Work pane's Instructions tab edits through it.
+ * bot's Settings' Instructions pages edit through it.
  */
 export function useInstructionsEditor({
   botId,

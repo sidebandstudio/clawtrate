@@ -21,6 +21,7 @@ import {
   type MemoryDocument,
   type MemoryItems,
   type MemoryList,
+  type TurnContext,
   type MemoryScope,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
@@ -583,6 +584,8 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  /** On the engine: what the bot gets when its next turn starts in its main task. */
+  | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
   | {
       type: "changeMemoryItem";
@@ -689,12 +692,20 @@ export type BridgeCommand =
    * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
    * that takes one (`ConnectionState.briefRoutines`). Answered as a routine's write.
    */
-  | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
+  | { type: "createBriefRoutine"; input: NewBriefRoutine; commandId?: string; stamp: GatewayStamp }
+  /** The id made by this create on this engine, or null without its receipt. */
+  | { type: "readRoutineCreate"; commandId: string; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs: change a brief routine's name, message, schedule, reads or
    * delivery, the engine's `checkin.update` with only the fields `edit` gives.
    */
-  | { type: "updateBriefRoutine"; id: string; edit: BriefRoutineEdit; stamp: GatewayStamp }
+  | {
+      type: "updateBriefRoutine";
+      id: string;
+      edit: BriefRoutineEdit;
+      ifChange?: string;
+      stamp: GatewayStamp;
+    }
   /**
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
@@ -745,7 +756,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
-  | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
+  | { type: "removeRoutine"; id: string; ifChange?: string; listedOn: number; stamp: GatewayStamp }
   /**
    * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
    * `ifChange`: the delete it undoes (`RoutineRemove.change`); nothing is done once superseded.
@@ -1085,6 +1096,11 @@ export type BridgeCommand =
   | { type: "setBotUsesProfile"; botId: string; on: boolean; stamp: GatewayStamp }
   /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
+  /**
+   * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
+   * change), as a whole; null clears them.
+   */
+  | { type: "setBotRules"; botId: string; rules: BotRulesChange | null; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
   /** On the engine: which other bots may not message the bot; null opens it to every bot. */
@@ -1112,6 +1128,18 @@ export type BridgeCommand =
    */
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
+  /**
+   * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
+   * was and as whoever saved it. `text` is the item's text, or its start, as its row has it.
+   * Refused once the item is back, or its entry is gone from the archive.
+   */
+  | {
+      type: "undoForgottenMemory";
+      botId: string;
+      turnId: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
   /**
    * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
    * rename path with its record and Undo, and a label (empty takes it away). `seen` is what the
@@ -1520,6 +1548,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  readTurnContext: TurnContext;
   changeMemoryItem: void;
   addMemoryItem: void;
   readMemory: MemoryDocument;
@@ -1540,6 +1569,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
   createBriefRoutine: RoutineWrite;
+  readRoutineCreate: string | null;
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   checkRoutineUpdate: RoutineSaveCheck;
@@ -1645,12 +1675,14 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotEffort: void;
   setBotComputer: void;
   setBotUsesProfile: void;
+  setBotRules: void;
   setBotFastMode: void;
   setBotPermissions: void;
   setBotClosedTo: void;
   allowBotModel: void;
   undoModelAllowed: void;
   undoBotName: void;
+  undoForgottenMemory: void;
   undoLearnedSkill: void;
   dismissBotName: void;
   renameBot: void;
@@ -2279,6 +2311,20 @@ function count(value: unknown, max: number, what: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max)
     throw new Error(`invalid ${what}`);
   return value;
+}
+
+/** A bot's rules as `setBotRules` gives them: what the engine takes, which checks each name. */
+export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
+
+/** As many names as the engine keeps (`RULES_MAX`), each as long as it takes (`RULE_MAX_CHARS`). */
+function botRules(value: unknown): BotRulesChange {
+  const { deny, writeOnly, ...rest } = record(value, "rules");
+  const names = (list: unknown) => {
+    if (!Array.isArray(list) || list.length > 64) throw new Error("invalid rules");
+    return list.map((each) => shortText(each, 512, "rule"));
+  };
+  if (Object.keys(rest).length > 0) throw new Error("invalid rules");
+  return { deny: names(deny), ...(writeOnly === undefined ? {} : { writeOnly: names(writeOnly) }) };
 }
 
 function botId(value: unknown): string {
@@ -2938,11 +2984,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
+    case "readRoutineCreate":
+      return {
+        type: command.type,
+        commandId: id(command.commandId, "create command"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "createBriefRoutine": {
       const input = record(command.input, "brief routine");
       const { delivery: _, ...fields } = routineFields({ ...input, delivery: "none" });
       return {
         type: "createBriefRoutine",
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
         input: {
           ...fields,
           botId: botId(input.botId),
@@ -2961,6 +3016,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const { name, text, schedule, reads, deliver } = edit;
       return {
         type: "updateBriefRoutine",
+        ...(command.ifChange === undefined
+          ? {}
+          : { ifChange: id(command.ifChange, "routine change") }),
         id: id(command.id, "routine id"),
         edit: {
           ...(name === undefined ? {} : { name: shortText(name, 256, "name") }),
@@ -3018,6 +3076,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "removeRoutine":
     case "restoreRoutine":
       return {
         type: command.type,
@@ -3029,7 +3088,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "runRoutineNow":
-    case "removeRoutine":
       return {
         type: command.type,
         id: id(command.id, "routine id"),
@@ -3367,6 +3425,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         on: command.on,
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotRules":
+      return {
+        type: "setBotRules",
+        botId: botId(command.botId),
+        rules: command.rules === null ? null : botRules(command.rules),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotPermissions":
       if (command.permissions !== "full" && command.permissions !== "ask")
         throw new Error("invalid permissions");
@@ -3388,6 +3453,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoModelAllowed",
         botId: botId(command.botId),
         id: id(command.id, "addition"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoForgottenMemory":
+      return {
+        type: "undoForgottenMemory",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoLearnedSkill":
@@ -4161,6 +4234,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "listMemory":
     case "listMemoryItems":
+    case "readTurnContext":
       return { type: command.type, botId: botId(command.botId) };
     case "changeMemoryItem": {
       const { text } = command;
@@ -4992,6 +5066,7 @@ class ViewerSession implements BridgeSession {
         );
       case "createRoutine":
         return client.createRoutine(command.input, command.key, owner, command.stamp);
+      case "readRoutineCreate":
       case "createBriefRoutine":
       case "updateBriefRoutine":
         // Only the engine keeps briefs.
@@ -5022,6 +5097,7 @@ class ViewerSession implements BridgeSession {
       case "runRoutineNow":
         return client.runRoutineNow(command.id, owner, command.listedOn, command.stamp);
       case "removeRoutine":
+        if (command.ifChange !== undefined) return { status: "not-sent", reason: "changed" };
         return client.removeRoutine(command.id, owner, command.listedOn, command.stamp);
       // A gateway deletes a routine at once: there is nothing to put back.
       case "restoreRoutine":
@@ -5246,8 +5322,11 @@ class ViewerSession implements BridgeSession {
       case "setBotPermissions":
       case "setBotClosedTo":
       case "setBotUsesProfile":
+      case "setBotRules":
       case "listMemoryItems":
+      case "readTurnContext":
       case "changeMemoryItem":
+      case "undoForgottenMemory":
       case "addMemoryItem":
       case "undoLearnedSkill":
         // Only the engine keeps these.

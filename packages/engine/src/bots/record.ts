@@ -6,7 +6,14 @@
 // written, and a change to `bot.json` is counted in `pending` until it is written.
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { type BotRules, checkRules, RULES_ENFORCED, ruleStatuses } from "@clawtrate/agents";
+import {
+  type BotRules,
+  checkRules,
+  isRulePattern,
+  RULES_ENFORCED,
+  ruleStatuses,
+  TOOLS_MAX,
+} from "@clawtrate/agents";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -91,6 +98,8 @@ export interface BotRow {
   closedTo: BotClosedTo | null;
   /** What the engine stops it from doing; null when it has no rules. */
   rules: BotRules | null;
+  /** The tools a session of its agent last said it has, under that agent; null before any said. */
+  tools: BotTools | null;
   /** The subscription it runs on; its agent's default unless one is named. */
   subscription: string;
   createdAt: number;
@@ -160,6 +169,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   closedTo:
     row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
+  tools: row.tools_json == null ? null : (JSON.parse(String(row.tools_json)) as BotTools),
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
   status: String(row.status) as BotStatus,
@@ -177,8 +187,39 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
 const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
-  uses_profile, closed_to_json, rules_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  uses_profile, closed_to_json, rules_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
+
+/** A tool report, as `tools_json` keeps it. */
+export interface BotTools {
+  agent: string;
+  tools: string[];
+}
+
+/**
+ * What a session's report of its tools changes: the tools to keep, sorted, only names `deny` takes
+ * and at most `TOOLS_MAX`, or nothing when the bot keeps that list under that agent already, or the
+ * report comes from a session of an agent the bot no longer runs on.
+ */
+export function toolsReported(
+  state: { bot(id: string): BotRow | undefined },
+  report: Payload,
+): { botId: string; tools: BotTools } | undefined {
+  const { botId, agent, tools } = report;
+  const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+  if (bot === undefined || bot.agent !== agent || !Array.isArray(tools)) return undefined;
+  const kept = [
+    ...new Set(
+      tools.filter((name): name is string => typeof name === "string" && isRulePattern(name)),
+    ),
+  ]
+    .sort()
+    .slice(0, TOOLS_MAX);
+  const was = bot.tools;
+  if (was !== null && was.agent === bot.agent && JSON.stringify(was.tools) === JSON.stringify(kept))
+    return undefined;
+  return { botId: bot.id, tools: { agent: bot.agent, tools: kept } };
+}
 
 /** Every bot, oldest first. */
 export function listBotRows(db: DatabaseSync, botsRoot?: string): BotRow[] {
@@ -208,6 +249,8 @@ export const toShellBot = (row: BotRow): ShellBot => {
     ...(row.rules === null
       ? {}
       : { rules: row.rules, ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? []) }),
+    // Another agent's report is not this program's.
+    ...(row.tools?.agent === agent ? { tools: row.tools.tools } : {}),
     subscription,
     createdAt,
     status,
@@ -746,6 +789,12 @@ function startingOn(state: StateView, command: Command): Command {
 }
 
 export const BOT_DECIDERS: Record<string, Decider> = {
+  /** What the turn runner reports, when `toolsReported` says it changes the list. */
+  "bot.tools.report"(state, command) {
+    const payload = toolsReported(state, command.payload);
+    if (payload === undefined) return { events: [], effects: [] };
+    return { events: [{ kind: "bot.tools.seen", payload }], effects: [] };
+  },
   "bot.create": (state, command, newId) => createBot(state, startingOn(state, command), newId),
 
   /**
@@ -1206,6 +1255,12 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     keepSubscription(db, id);
     if ("model" in set) keepChoice(db, id);
     forgetCommandsOf(db, id);
+  },
+  "bot.tools.seen"(db, event) {
+    db.prepare("UPDATE bots SET tools_json = ? WHERE id = ?").run(
+      JSON.stringify(event.payload.tools),
+      String(event.payload.botId),
+    );
   },
   /** A person's `bot.update` naming `rules`: with a new bot's, the only writes of them. */
   "bot.ruled"(db, event) {

@@ -143,6 +143,11 @@ export function styleLayout(root: Marked, layout: Layout | null, alive: Alive | 
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${EMBLEMS[layout.emblem]}" fill="none" stroke="black" stroke-linecap="round" stroke-width="1.6"/></svg>`;
     style.setProperty("--scene-emblem", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
   } else style.removeProperty("--scene-emblem");
+  styleFocus(style, layout);
+}
+
+/** The still leaving keeps the same horizontal and vertical crop as the live picture. */
+export function styleFocus(style: Marked["style"], layout: Layout | null) {
   for (const key of FOCUS) {
     const name = "--scene-" + key.replace("Focus", "");
     if (!layout) {

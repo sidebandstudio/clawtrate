@@ -20,6 +20,7 @@ import {
   type MemoryEntry,
   type MemoryUnread,
   type MemoryFile,
+  type TurnContext,
 } from "@clawtrate/core";
 import {
   BOT_NAME_CHANGED,
@@ -226,6 +227,10 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("bot.update", { botId: command.botId, usesProfile: command.on });
   },
+  async setBotRules(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, rules: command.rules });
+  },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, permissions } = command;
@@ -277,10 +282,22 @@ export const BOT_COMMANDS = {
     };
     return { items, unread };
   },
+  async readTurnContext(command, { client }) {
+    return (await client.read("task.context", { botId: command.botId })) as TurnContext;
+  },
   async changeMemoryItem(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, id, text } = command;
     await client.call("bot.memory.item", { botId, id, text });
+  },
+  async undoForgottenMemory(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, turnId, text } = command;
+    await client.call("bot.memory.restore", { botId, turnId, text }).catch((error: unknown) => {
+      throw error instanceof EngineRefusal && error.reason === STALE
+        ? new Error(CHANGED_SINCE_READ)
+        : error;
+    });
   },
   async addMemoryItem(command, { client }) {
     heldTo(client, command.stamp);

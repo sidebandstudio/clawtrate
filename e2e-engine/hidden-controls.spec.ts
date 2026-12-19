@@ -21,7 +21,7 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
   await expect(pane).toBeVisible();
   const tabs = pane.getByRole("tablist", { name: "Work" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Instructions", "Details"]);
+  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Details"]);
   await expect(pane.getByRole("tab", { name: /Computer/ })).toHaveCount(0);
 
   // The computer the engine runs on, and that it runs: no address.

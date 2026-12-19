@@ -1352,7 +1352,7 @@ describe("the list's menus and the chat's", () => {
     await drawn.closeChat();
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
-    await choose(taskSheet, "Archive");
+    await choose(taskSheet, "Settle");
     await settle(() => sent("archiveTask").length === 1);
     expect(sent("archiveTask")).toMatchObject([{ key: BACKUPS }]);
     client.stop();

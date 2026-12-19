@@ -1,5 +1,7 @@
 import { utf8Length } from "./encoding.ts";
 import { asRecord } from "./mapping.ts";
+import type { Step } from "./runs.ts";
+import type { ClawtrateState } from "./types.ts";
 
 export const MAX_MEMORY_BYTES = 256 * 1024;
 export const ROOT_MEMORY = ["MEMORY.md", "USER.md"] as const;
@@ -37,6 +39,54 @@ export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; 
 /** On the engine: the items of the files it read, and those it couldn't. */
 export type MemoryItems = { items: MemoryEntry[]; unread: MemoryUnread[] };
 export type MemoryList = { files: MemoryFile[]; notesError: string | null; truncated: boolean };
+
+/**
+ * On the engine, the item a bot's `forget` moved to its archive, as its row has it: what that
+ * row's Undo names (`undoForgottenMemory`). Null for any other call, or one that failed.
+ */
+export function forgottenItem(
+  step: Pick<Step, "engineTool" | "engineTitle" | "status"> | undefined,
+  turnId: string | undefined,
+  taskKey: string,
+  state: Pick<ClawtrateState, "tasksByBot">,
+): { botId: string; turnId: string; text: string } | null {
+  if (step?.engineTool !== "forget" || step.status !== "done" || !step.engineTitle) return null;
+  const task = Object.values(state.tasksByBot)
+    .flat()
+    .find((each) => each.key === taskKey);
+  if (task === undefined || turnId === undefined) return null;
+  return { botId: task.botId, turnId, text: step.engineTitle };
+}
+
+/** What Undo on a "Forgot" row says once the item is back. */
+export const FORGOTTEN_PUT_BACK = "Put back.";
+
+/**
+ * On the engine: one labelled piece of the text a bot's session opens with; the pieces, in order,
+ * are that text. `frame` is Clawtrate's words around the memory, `left-out` the line that says what
+ * the size limit left out, `cut` a memory file it left the rest of out.
+ */
+export type ContextPart = {
+  kind: "instructions" | "job" | "frame" | "memory" | "left-out" | "situation";
+  text: string;
+  scope?: MemoryScope;
+  file?: string;
+  cut?: boolean;
+  /** Its size in bytes when `text` was shortened to fit the answer; the bot gets all of it. */
+  fullSize?: number;
+};
+
+/** On the engine: what a bot gets when its next turn starts in a task (`task.context`). */
+export type TurnContext = {
+  taskId: string;
+  parts: ContextPart[];
+  /** The note ahead of the turn's message, with the date and time as it was read. */
+  note: string;
+  /** The files in its folder its agent program loads itself, with their bytes. */
+  loads: { name: string; size: number }[];
+  /** The skills the program said it loads at the bot's last turn; null before it said. */
+  skills: { name: string; source: "bot" | "agent" }[] | null;
+};
 
 type Request = (method: string, params: unknown) => Promise<unknown>;
 

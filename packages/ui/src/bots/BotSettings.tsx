@@ -1,6 +1,7 @@
-// A bot's settings, in the Work pane's Settings tab (bots.md sections 8 to
-// 11): what it runs on, model and effort, and the Account page: the account,
-// its kind and state, and changing it.
+// A bot's settings, in the Work pane's Settings page (bots.md sections 8 to 11; #3599): one
+// screen in the sections of `settings-sections.ts`, opening on its instructions, then a short
+// group for what is changed less often. Its sub-pages: the instructions' editor, memory, rules,
+// and the Account page: the account, its kind and state, and changing it.
 
 import {
   accountWord,
@@ -15,13 +16,15 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { BackIcon, ClockIcon } from "../icons.tsx";
+import { BackIcon, ChevronIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { BotMessagesRow } from "./BotMessages.tsx";
+import { BotRules, RulesRow } from "./BotRules.tsx";
+import { rulesOffered } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -33,6 +36,14 @@ import { StartTasksRow } from "./StartTasks.tsx";
 import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
 import { JobRow } from "./JobRow.tsx";
+import { useHasUnsaved } from "./Instructions.tsx";
+import { InstructionsTab } from "../work/InstructionsTab.tsx";
+import {
+  BOT_SETTINGS_SECTIONS,
+  HOW_IT_WORKS,
+  MORE_GROUP,
+  PERSONALITY,
+} from "./settings-sections.ts";
 import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
@@ -47,7 +58,9 @@ import {
 import { availableMac, engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
 
-type View = "main" | "account" | "change" | "memory";
+type View = "main" | "account" | "change" | "memory" | "rules" | "AGENTS.md" | "SOUL.md";
+
+const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
 
 export function BotSettings({
   bot,
@@ -64,7 +77,9 @@ export function BotSettings({
   onDeleteBot = null,
   onDuplicateBot = null,
   onExportBot = null,
-  onPersonality = null,
+  onRoutines = null,
+  wide = false,
+  onWide = () => {},
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -77,7 +92,7 @@ export function BotSettings({
   announce: (text: string) => void;
   /** A page that replaces the tab's content while it is open (the Usage page). */
   usagePage?: ReactNode;
-  /** Groups after the Model group on the tab's first page (Usage). */
+  /** Rows in the group after the sections on the first page (Usage). */
   extraGroups?: ReactNode;
   /** Opens Delete bot… for this bot; absent where the host offers no delete. */
   onDeleteBot?: (() => void) | null;
@@ -87,16 +102,18 @@ export function BotSettings({
   onExportBot?: (() => void) | null;
   /** Unused: the Connect page it opened from was the gateway's. */
   onMessage?: (() => void) | null;
-  /**
-   * "View personality" on the job's row: the host's way to the personality (the Work pane's
-   * Instructions tab). Without it, the row offers none.
-   */
-  onPersonality?: (() => void) | null;
+  /** Opens the Routines view on this bot's routines; absent where the host has no Routines. */
+  onRoutines?: (() => void) | null;
+  /** The pane is widened for the instructions' editor, and the way to widen it or give it back. */
+  wide?: boolean;
+  onWide?: (wide: boolean) => void;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const { engineAgents } = state;
   const [view, setView] = useState<View>("main");
+  // The instructions' page was opened by "View personality": its sheet starts on the preview.
+  const [previewAsked, setPreviewAsked] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
   const [pickModel, setPickModel] = useState<string | null>(null);
   const [pickEffort, setPickEffort] = useState<string | null>(null);
@@ -143,6 +160,13 @@ export function BotSettings({
     engineAgents?.find((each) => each.agent === binding?.provider)?.canAskFirst !== false;
   const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
+  const unsavedHow = useHasUnsaved(connection.gatewayId, bot.id, "AGENTS.md");
+  const unsavedPersonality = useHasUnsaved(connection.gatewayId, bot.id, "SOUL.md");
+  // The editor's width is the pane's only while the editor shows.
+  const editing = usagePage === null && (view === "AGENTS.md" || view === "SOUL.md");
+  useEffect(() => {
+    if (wide && !editing) onWide(false);
+  }, [wide, editing, onWide]);
   const nameChangesKey = JSON.stringify([connection.gatewayId, connection.target, bot.id]);
 
   // The tab reads the accounts when it is first shown, and again, once, for a bot the
@@ -301,6 +325,65 @@ export function BotSettings({
     );
   }
 
+  if (view === "AGENTS.md" || view === "SOUL.md")
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <InstructionsTab
+          // Another bot or connection: another editor, and no answer of this one's lands on it.
+          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}\n${view}`}
+          botId={bot.id}
+          name={name}
+          file={view}
+          connection={connection}
+          info={info}
+          visible={onScreen}
+          announce={announce}
+          onBack={() =>
+            go(
+              "main",
+              view === "AGENTS.md" ? "[data-bs='instructions']" : "[data-bs='personality']",
+            )
+          }
+          wide={wide}
+          onWide={onWide}
+          preview={previewAsked}
+        />
+      </div>
+    );
+  const openFile = (file: "AGENTS.md" | "SOUL.md", preview = false) => {
+    go(file);
+    setPreviewAsked(preview);
+  };
+
+  // The first section: what the bot is for, then its two instruction files.
+  const instructions = (
+    <section className="b-section" aria-label={INSTRUCTIONS}>
+      <h3 className="b-tabgroup">{INSTRUCTIONS}</h3>
+      <JobRow
+        bot={bot}
+        onPersonality={() => openFile("SOUL.md", true)}
+        connection={connection}
+        info={info}
+        visible={onScreen}
+        announce={announce}
+      />
+      <dl className="facts">
+        <OpenRow
+          label={HOW_IT_WORKS}
+          bs="instructions"
+          value={unsavedHow ? "Draft" : null}
+          onOpen={() => openFile("AGENTS.md")}
+        />
+        <OpenRow
+          label={PERSONALITY}
+          bs="personality"
+          value={unsavedPersonality ? "Draft" : null}
+          onOpen={() => openFile("SOUL.md")}
+        />
+      </dl>
+    </section>
+  );
+
   // Beside the Memory row, on an engine that keeps the switch: whether the bot gets the profile.
   const profileSwitch = connection.engine && bot.usesProfile !== undefined && (
     <ProfileSwitch
@@ -318,6 +401,27 @@ export function BotSettings({
         announce(on ? "Profile on" : "Profile off");
       }}
     />
+  );
+
+  // The Memory card and the Notifications and Routines rows carry their section's name: no label
+  // above them (standard.md, rule 14).
+  const memory = (
+    <section className="b-section" aria-label={MEMORY}>
+      <MemoryRow onOpen={() => go("memory")} />
+      {profileSwitch}
+    </section>
+  );
+  const notifications = bridge.notifications && (
+    <section className="b-section" aria-label={NOTIFICATIONS}>
+      <NotificationsRow botId={bot.id} name={name} announce={announce} />
+    </section>
+  );
+  const routines = onRoutines && (
+    <section className="b-section" aria-label={ROUTINES}>
+      <dl className="facts b-solo">
+        <OpenRow label={ROUTINES} bs="routines" value={null} onOpen={onRoutines} />
+      </dl>
+    </section>
   );
 
   const manage = (
@@ -353,24 +457,56 @@ export function BotSettings({
     />
   );
 
+  // What is changed less often, after the sections.
+  const more = (
+    <>
+      <h3 className="b-tabgroup">{MORE_GROUP}</h3>
+      <StartTasksRow botId={bot.id} transcripts={transcripts} />
+      {extraGroups}
+      <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
+      {botMessages}
+      {manage}
+    </>
+  );
+
   // The engine keeps no account binding to wait for: until the bot's is read, its other rows.
   if (!binding) {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
-        <h3 className="b-tabgroup">More</h3>
-        <MemoryRow onOpen={() => go("memory")} />
-        {profileSwitch}
-        <NotificationsRow botId={bot.id} name={name} announce={announce} />
-        <StartTasksRow botId={bot.id} transcripts={transcripts} />
-        {extraGroups}
-        <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        {botMessages}
-        {manage}
+        {instructions}
+        {memory}
+        {notifications}
+        {routines}
+        {more}
       </div>
     );
   }
 
   const provider = binding.provider;
+  // Only the engine keeps a bot's rules.
+  const rulesShown = connection.engine === true && rulesOffered(bot, provider);
+  if (view === "rules") {
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <BotRules
+          bot={bot}
+          name={name}
+          agent={provider}
+          admin={admin}
+          save={async (rules, said) => {
+            await bridge.invoke({
+              type: "setBotRules",
+              botId: bot.id,
+              rules,
+              stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+            });
+            announce(said);
+          }}
+          onBack={() => go("main", "[data-bs='rules']")}
+        />
+      </div>
+    );
+  }
   const sub = (title: string, from: string) => (
     <div className="b-subhead">
       <button
@@ -433,136 +569,132 @@ export function BotSettings({
     const row = rowFor(accounts, provider, model);
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
-        <h3 className="b-tabgroup">About</h3>
-        <JobRow
-          bot={bot}
-          {...(onPersonality && { onPersonality })}
-          connection={connection}
-          info={info}
-          visible={onScreen}
-          announce={announce}
-        />
-        <h3 className="b-tabgroup">Model</h3>
-        {/* What it runs on and what is left there; pressing it moves the bot. A request for the
-            model menu (`settlement`) waits for this group to be drawn. */}
-        <dl className="facts" data-bs="account">
-          <SubscriptionRow
-            account={account}
-            bindings={accounts.bindings}
-            siblings={accounts.accounts}
-            onOpen={() => setMoving(true)}
-          />
-        </dl>
-        {moving && (
-          <RunsOnSheet
-            botId={bot.id}
-            botName={name}
-            binding={binding}
-            accounts={accounts}
-            connection={connection}
-            admin={admin}
-            announce={announce}
-            onClose={() => setMoving(false)}
-          />
-        )}
-        {provider && model && (
-          <>
-            <div style={{ marginTop: 8 }}>
-              <ModelPair
-                accounts={accounts}
-                provider={provider}
-                announce={announce}
-                model={model}
-                list={mainModels}
-                effort={effortFor(row, binding.effort)}
-                disabled={!admin}
-                modelLabelShown={false}
-                onModel={(next, row) => {
-                  const levels = row?.levels ?? [];
-                  const was = binding.effort;
-                  const effort = effortFor(row, was);
-                  if (was && levels.length > 0 && !levels.includes(was) && effort) {
-                    // A model goes by its name (rule 18).
-                    const named = row?.name || next;
-                    setEffortNote(
-                      `Effort is now ${levelWord(effort)}: ${named} doesn't offer ${levelWord(was)}.`,
-                    );
-                    setTimeout(() => setEffortNote(null), 4000);
-                  }
-                  void saveModel(next, effort);
+        {instructions}
+        {memory}
+        {(asksFirst || computerSwitch || rulesShown) && (
+          <section className="b-section" aria-label={PERMISSIONS}>
+            <h3 className="b-tabgroup">{PERMISSIONS}</h3>
+            {asksFirst && (
+              <BotAskFirst
+                name={name}
+                permissions={bot.permissions}
+                admin={admin}
+                save={async (permissions) => {
+                  await bridge.invoke({
+                    type: "setBotPermissions",
+                    botId: bot.id,
+                    permissions,
+                    stamp: await screenStamp(bridge, shownOn),
+                  });
+                  announce(
+                    permissions === "ask" ? "Ask before changes on" : "Ask before changes off",
+                  );
                 }}
-                onEffort={(effort) => void saveEffort({ provider, model }, effort)}
               />
-            </div>
-            {(error ?? effortNote) && (
-              <p className="b-hint" id="b-model-line">
-                {error ?? effortNote}
-              </p>
             )}
-          </>
+            {bot.canUseMac !== undefined && computerSwitch && (
+              <ComputerSwitch
+                name={computerSwitch}
+                key={bot.id}
+                on={bot.canUseMac}
+                save={async (on) => {
+                  await bridge.invoke({
+                    type: "setBotComputer",
+                    botId: bot.id,
+                    on,
+                    stamp: await screenStamp(bridge, shownOn),
+                  });
+                  announce(on ? "Mac access on" : "Mac access off");
+                }}
+              />
+            )}
+            {rulesShown && <RulesRow bot={bot} onOpen={() => go("rules")} />}
+          </section>
         )}
-        {/* Only a model whose list says it can run fast shows the switch. */}
-        {row?.supportsFast === true && (
-          <BotFastMode
-            binding={binding}
-            gatewayDefault={null}
-            admin={admin}
-            model={row.name || model || ""}
-            save={async (on) => {
-              await bridge.invoke({
-                type: "setBotFastMode",
-                botId: bot.id,
-                on,
-                stamp: await screenStamp(bridge, shownOn),
-              });
-              announce(on ? "Fast mode on" : "Fast mode off");
-            }}
-          />
-        )}
-        {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
-        <ModelAllowedLine botId={bot.id} botName={name} />
-        {(asksFirst || computerSwitch) && <h3 className="b-tabgroup">Permissions</h3>}
-        {asksFirst && (
-          <BotAskFirst
-            name={name}
-            permissions={bot.permissions}
-            admin={admin}
-            save={async (permissions) => {
-              await bridge.invoke({
-                type: "setBotPermissions",
-                botId: bot.id,
-                permissions,
-                stamp: await screenStamp(bridge, shownOn),
-              });
-              announce(permissions === "ask" ? "Ask before changes on" : "Ask before changes off");
-            }}
-          />
-        )}
-        {bot.canUseMac !== undefined && computerSwitch && (
-          <ComputerSwitch
-            name={computerSwitch}
-            key={bot.id}
-            on={bot.canUseMac}
-            save={async (on) => {
-              await bridge.invoke({
-                type: "setBotComputer",
-                botId: bot.id,
-                on,
-                stamp: await screenStamp(bridge, shownOn),
-              });
-              announce(on ? "Mac access on" : "Mac access off");
-            }}
-          />
-        )}
-        <h3 className="b-tabgroup">More</h3>
-        <MemoryRow onOpen={() => go("memory")} />
-        {profileSwitch}
-        <NotificationsRow botId={bot.id} name={name} announce={announce} />
-        <StartTasksRow botId={bot.id} transcripts={transcripts} />
-        {extraGroups}
-        <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
-        {botMessages}
-        {manage}
+        <section className="b-section" aria-label={MODEL}>
+          <h3 className="b-tabgroup">{MODEL}</h3>
+          {/* What it runs on and what is left there; pressing it moves the bot. A request for the
+              model menu (`settlement`) waits for this group to be drawn. */}
+          <dl className="facts" data-bs="account">
+            <SubscriptionRow
+              account={account}
+              bindings={accounts.bindings}
+              siblings={accounts.accounts}
+              onOpen={() => setMoving(true)}
+            />
+          </dl>
+          {moving && (
+            <RunsOnSheet
+              botId={bot.id}
+              botName={name}
+              binding={binding}
+              accounts={accounts}
+              connection={connection}
+              admin={admin}
+              announce={announce}
+              onClose={() => setMoving(false)}
+            />
+          )}
+          {provider && model && (
+            <>
+              <div style={{ marginTop: 8 }}>
+                <ModelPair
+                  accounts={accounts}
+                  provider={provider}
+                  announce={announce}
+                  model={model}
+                  list={mainModels}
+                  effort={effortFor(row, binding.effort)}
+                  disabled={!admin}
+                  modelLabelShown={false}
+                  onModel={(next, row) => {
+                    const levels = row?.levels ?? [];
+                    const was = binding.effort;
+                    const effort = effortFor(row, was);
+                    if (was && levels.length > 0 && !levels.includes(was) && effort) {
+                      // A model goes by its name (rule 18).
+                      const named = row?.name || next;
+                      setEffortNote(
+                        `Effort is now ${levelWord(effort)}: ${named} doesn't offer ${levelWord(was)}.`,
+                      );
+                      setTimeout(() => setEffortNote(null), 4000);
+                    }
+                    void saveModel(next, effort);
+                  }}
+                  onEffort={(effort) => void saveEffort({ provider, model }, effort)}
+                />
+              </div>
+              {(error ?? effortNote) && (
+                <p className="b-hint" id="b-model-line">
+                  {error ?? effortNote}
+                </p>
+              )}
+            </>
+          )}
+          {/* Only a model whose list says it can run fast shows the switch. */}
+          {row?.supportsFast === true && (
+            <BotFastMode
+              binding={binding}
+              gatewayDefault={null}
+              admin={admin}
+              model={row.name || model || ""}
+              save={async (on) => {
+                await bridge.invoke({
+                  type: "setBotFastMode",
+                  botId: bot.id,
+                  on,
+                  stamp: await screenStamp(bridge, shownOn),
+                });
+                announce(on ? "Fast mode on" : "Fast mode off");
+              }}
+            />
+          )}
+          {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
+          <ModelAllowedLine botId={bot.id} botName={name} />
+        </section>
+        {notifications}
+        {routines}
+        {more}
       </div>
     );
   }
@@ -847,5 +979,36 @@ function ComputerSwitch({
           .finally(() => setBusy(false));
       }}
     />
+  );
+}
+
+/** A row that opens a page or a view: its name, a value at its right when there is one, a chevron. */
+function OpenRow({
+  label,
+  bs,
+  value,
+  onOpen,
+}: {
+  label: string;
+  bs: string;
+  value: string | null;
+  onOpen: () => void;
+}) {
+  return (
+    <div>
+      <button type="button" className="b-open" data-bs={bs} onClick={onOpen}>
+        <span className="b-open-body">
+          <span className="b-row-main">
+            <span>{label}</span>
+          </span>
+          {value && (
+            <span className="b-open-value">
+              <span>{value}</span>
+            </span>
+          )}
+        </span>
+        <ChevronIcon />
+      </button>
+    </div>
   );
 }

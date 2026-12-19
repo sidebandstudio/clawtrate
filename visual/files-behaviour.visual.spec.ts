@@ -21,11 +21,11 @@ test.describe("the pane's tab bar", () => {
   const bar = (page: Page) => page.getByTestId("work-tabs");
   const tabs = (page: Page) => bar(page).getByRole("tab");
 
-  test("F-152: four tabs that fit the drawer keep their padding, and nothing fades", async ({
+  test("F-152: tabs that fit the drawer keep their padding, and nothing fades", async ({
     page,
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
-    await expect(tabs(page)).toHaveText(["Library", "Instructions", "Details", "Computer"]);
+    await expect(tabs(page)).toHaveText(["Library", "Details", "Computer"]);
     await expect(bar(page)).toHaveAttribute("data-fit", "normal");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     expect(
@@ -55,7 +55,7 @@ test.describe("the pane's tab bar", () => {
       .first()
       .evaluate((tab) => parseFloat(getComputedStyle(tab).fontSize));
     await expect(bar(page)).toHaveAttribute("data-fit", "normal");
-    for (let size = own + 0.25; size < 24; size += 0.25) {
+    for (let size = own + 0.25; size < 40; size += 0.25) {
       await page.addStyleTag({ content: `.work-panel .tab { font-size: ${size}px; }` });
       await drawn();
       if ((await bar(page).getAttribute("data-fit")) !== "normal") break;
@@ -68,7 +68,7 @@ test.describe("the pane's tab bar", () => {
     ).toBe("7px");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     // Larger still: the row scrolls; the chosen tab, at the start, leaves only the end clipped.
-    await page.addStyleTag({ content: ".work-panel .tab { font-size: 24px; }" });
+    await page.addStyleTag({ content: ".work-panel .tab { font-size: 40px; }" });
     await expect(bar(page)).toHaveAttribute("data-fit", "scroll");
     await expect(bar(page)).toHaveAttribute("data-clip", "end");
     // Every word whole and on one line.
@@ -93,8 +93,8 @@ test.describe("the pane's tab bar", () => {
         return box.left >= row.left - 1 && box.right <= row.right + 1;
       });
     expect(await inView("Computer")).toBe(true);
-    // Left moves back across all four, each kept in view; Home goes to the start.
-    for (const name of ["Details", "Instructions", "Library"]) {
+    // Left moves back across all three, each kept in view; Home goes to the start.
+    for (const name of ["Details", "Library"]) {
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByRole("tab", { name })).toBeFocused();
       expect(await inView(name)).toBe(true);

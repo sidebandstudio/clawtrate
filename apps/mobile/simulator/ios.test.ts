@@ -241,6 +241,10 @@ import {
   heldDone,
   engineBotSettings,
   engineBotClosedTo,
+  engineBotRules,
+  engineSetBotRules,
+  ENGINE_RULER,
+  ENGINE_RULER_TRIED,
   engineTaskPlace,
   engineTaskSettings,
   engineModel,
@@ -263,6 +267,13 @@ import {
   ENGINE_LOOKER,
   ENGINE_MAIN_ONLY,
   ENGINE_MAKER,
+  ENGINE_KEPT,
+  ENGINE_REMEMBERED,
+  ENGINE_REMEMBERER,
+  ENGINE_FORGETTER,
+  ENGINE_FORGOTTEN,
+  ENGINE_LET_GO,
+  engineMemory,
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
   ENGINE_WORKER,
@@ -3198,8 +3209,7 @@ describe("the iOS app", () => {
         await open(
           "new-task",
           [
-            // Folding returns to the bot's main chat, with its tasks kept on the inner display.
-            ...(canUnfold ? chatTasks() : []),
+            // Folding back with nothing changed returns to the same Tasks page (#3328).
             tap({ text: "New task" }),
             waitFor({ id: "new-task" }),
           ],
@@ -4622,13 +4632,16 @@ describe("the iOS app", () => {
     },
   );
 
+  // The menu's Settle row, read with the note under it.
+  const SETTLE_ROW = "Settle, .*";
+
   it(
     "on the engine: F-696: on iPhone, a left swipe on a task in a bot's Tasks list shows Archive, which archives it, the line after offers Restore, and the Archived group brings it back",
     { tags: ["engine"] },
     async () => {
       const { otto, backup } = await engineGarden();
       const row = { id: `task-${backup}` };
-      const archive = { id: `swipe-archive-${backup}` };
+      const archive = { id: `swipe-settle-${backup}` };
       launch({ fresh: true, engine: true });
       await steps("engine-task-swipe", [
         waitFor({ id: "home" }, 120_000),
@@ -4636,19 +4649,19 @@ describe("the iOS app", () => {
         ...openBotTasks(otto),
         waitFor({ id: `bot-tasks-${otto}` }, 20_000),
         { longPressOn: row },
-        waitFor("Archive", 10_000),
+        waitFor(SETTLE_ROW, 10_000),
       ]);
       await shoot("engine-task-held");
       await steps("engine-task-swiped", [
         closeMenu,
         waitGone("Rename", 10_000),
-        { swipe: { from: row, direction: "LEFT" } },
-        waitFor({ ...archive, text: "Archive" }, 10_000),
+        { swipe: { from: row, direction: "RIGHT" } },
+        waitFor({ ...archive, text: "Settle" }, 10_000),
       ]);
       await shoot("engine-task-swiped");
       // The line goes after the desktop's eight seconds, sooner than a picture in each appearance
       // or the end of a flow takes: it is drawn in dark from within the flow, and the task comes
-      // back from the Archived group.
+      // back from the Settled group.
       const shots = await shoot();
       if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
@@ -4656,7 +4669,7 @@ describe("the iOS app", () => {
           tap(archive),
           waitGone(row, 20_000),
           waitFor({ id: "task-notice-restore" }, 20_000),
-          see({ id: "task-notice-text", text: "Archived Backup check." }),
+          see({ id: "task-notice-text", text: lit("Settled “Backup check”") }),
           // Maestro writes it only within the flow's own output folder.
           ...(shots ? [{ takeScreenshot: "archived-line" }] : []),
         ]);
@@ -4674,13 +4687,146 @@ describe("the iOS app", () => {
       await steps("engine-task-restored", [
         tap({ id: "archived-toggle" }),
         waitFor({ id: `archived-task-${backup}` }, 20_000),
+        // A tap on a settled row reopens it and opens its chat.
         tap({ id: `archived-task-${backup}` }),
-        waitFor("Restore", 10_000),
-        tap("Restore"),
+        waitFor({ id: "transcript" }, 20_000),
+        navBack(),
         waitFor(row, 20_000),
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: #3602: a task settles with the circle from Recent and from under its unfolded bot and Undo brings it back, a swipe right settles one from its bot's list, Settled reopens it, and on the open Duo the sidebar's circles settle too",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, disk, backup } = await engineGarden();
+      const recent = { id: `recent-${backup}` };
+      const circle = { id: `settle-${backup}` };
+      const undo = { id: "task-notice-restore" };
+      // Tapped, the circle checks; left alone it settles, and the line offers Undo. Drawn in each
+      // appearance from a settle of its own: the line goes after eight seconds.
+      const settleAndUndo = async (name: string) => {
+        const shots = await shoot();
+        for (const appearance of shots ? (["light", "dark"] as const) : (["light"] as const)) {
+          if (shots) simctlOnce(["ui", env.device, "appearance", appearance]);
+          await steps(`${name}-${appearance}`, [
+            waitFor(recent, 60_000),
+            see(circle),
+            ...(shots ? [still] : []),
+          ]);
+          await shoot(`${name}-circles`, appearance);
+          // One flow from the tap to Undo: a flow of its own takes longer to start than the line stays.
+          const flow = `${name}-settled-${appearance}`;
+          await steps(flow, [
+            tap(circle),
+            waitGone(recent, 20_000),
+            waitFor(undo, 20_000),
+            see({ id: "task-notice-text", text: lit("Settled “Backup check”") }),
+            // Shown as Undo, and read as what it does.
+            see({ ...undo, text: lit("Reopen Backup check") }),
+            // Maestro writes it only within the flow's own output folder.
+            ...(shots ? [{ takeScreenshot: "undo-line" }] : []),
+            tap(undo),
+            waitFor(recent, 20_000),
+          ]);
+          if (shots) {
+            const folder = join(import.meta.dirname, "../build/maestro", flow);
+            const taken = readdirSync(folder, { recursive: true, encoding: "utf8" }).find((file) =>
+              file.endsWith("undo-line.png"),
+            );
+            if (!taken) throw new Error(`No picture of the settle's line in ${folder}.`);
+            await shoot(`${name}-undo`, appearance, join(folder, taken));
+          }
+        }
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      };
+      launch({ fresh: true, engine: true });
+      await steps("engine-settle-home", [waitFor({ id: "home" }, 120_000)]);
+      await settleAndUndo("engine-settle-recent");
+
+      const row = { id: `task-${disk}` };
+      await steps("engine-settle-swipe", [
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto),
+        waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+        waitFor(row, 20_000),
+        // How far the swipe goes depends on the screen's width: past most of the row it is a full
+        // swipe, which settles as it lets go; short of that it opens Settle, which is tapped.
+        { swipe: { from: row, direction: "RIGHT" } },
+        { tapOn: { id: `swipe-settle-${disk}`, optional: true } },
+        waitGone(row, 20_000),
+        scrollTo({ id: "archived-toggle" }, "DOWN"),
+        still,
+        tap({ id: "archived-toggle" }),
+        waitFor({ id: `archived-task-${disk}` }, 20_000),
+        see({ id: "archived-count", text: "1" }),
+      ]);
+      await shoot("engine-settled-group");
+      await steps("engine-settle-reopen", [
+        tap({ id: `archived-task-${disk}` }),
+        waitFor({ id: "transcript" }, 20_000),
+        navBack(),
+        scrollTo(row, "UP"),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+
+      // Under its bot's chevron on Home, the task has a circle of its own.
+      const toggle = { id: `chats-toggle-${otto}` };
+      const unfolded = { id: `home-chat-${disk}` };
+      const unfoldedCircle = { id: `home-settle-${disk}` };
+      await steps("engine-settle-unfold", [
+        homeRow(toggle),
+        tap(toggle),
+        homeRow(unfoldedCircle),
+        still,
+      ]);
+      await shoot("engine-settle-unfolded");
+      await steps("engine-settle-unfolded", [
+        tap(unfoldedCircle),
+        waitGone(unfolded, 20_000),
+        waitFor(undo, 20_000),
+        see({ id: "task-notice-text", text: lit("Settled “Disk almost full on the media box”") }),
+        tap(undo),
+        homeRow(unfolded),
+        tap(toggle),
+        waitGone(unfolded, 20_000),
+      ]);
+
+      if (!canUnfold) return;
+      // Open, beside a chat: the sidebar is Home, and its Recent rows and an unfolded bot's have their
+      // circles. The open Duo is read and touched through its posture tool.
+      await openEngineDuoChat(otto);
+      try {
+        await duoPosture("upright");
+        const shots = await shoot();
+        for (const appearance of shots ? (["light", "dark"] as const) : (["light"] as const)) {
+          if (shots) simctlOnce(["ui", env.device, "appearance", appearance]);
+          await waitForDuoLabels(recent, circle);
+          await shoot("engine-settle-duo-sidebar", appearance);
+          tapDuo(circle);
+          await waitForDuoGone(recent);
+          await waitForDuoLabels(undo);
+          await shoot("engine-settle-duo-undo", appearance);
+          tapDuo(undo);
+          await waitForDuoLabels(recent, circle);
+          if (appearance === "light") tapDuo(toggle);
+          await waitForDuoLabels(unfolded, unfoldedCircle);
+          await shoot("engine-settle-duo-unfolded", appearance);
+          tapDuo(unfoldedCircle);
+          await waitForDuoGone(unfolded);
+          await waitForDuoLabels(undo);
+          tapDuo(undo);
+          await waitForDuoLabels(unfolded, unfoldedCircle);
+        }
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
     },
   );
 
@@ -5031,16 +5177,16 @@ describe("the iOS app", () => {
         await steps("engine-duo-list-swiped", [
           tap(fold),
           waitFor(row),
-          { swipe: { from: row, direction: "LEFT" } },
-          waitFor({ id: `swipe-archive-${backup}`, text: "Archive" }, 10_000),
+          { swipe: { from: row, direction: "RIGHT" } },
+          waitFor({ id: `swipe-settle-${backup}`, text: "Settle" }, 10_000),
         ]);
         await shoot("engine-duo-list-swiped");
         await steps("engine-duo-list-held", [
           // A tap on a row closes the one swiped open, and opens nothing.
           tap(row),
-          waitGone({ id: `swipe-archive-${backup}` }),
+          waitGone({ id: `swipe-settle-${backup}` }),
           { longPressOn: row },
-          waitFor("Archive", 10_000),
+          waitFor(SETTLE_ROW, 10_000),
           see("Rename"),
         ]);
         await shoot("engine-duo-list-held");
@@ -8255,6 +8401,105 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#3548: on the engine: a bot's rules: on iPhone, the profile's Permissions section opens Rules, which says whether each rule holds, adds one, and removes one with a swipe",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Sorrel"]));
+      const [sorrel] = (await engineBots(url, credential, ["Sorrel"], ENGINE_RULER)) as [string];
+      const kept = async () => (await engineBotRules(url, credential, sorrel))?.deny ?? [];
+      await engineSetBotRules(url, credential, sorrel, { deny: ["mcp__mail", "shell"] });
+      // A run, so the engine records the tools Sorrel's agent says it has.
+      await engineTask(url, credential, sorrel, "Send the reading list to the group.", "Mail");
+      const mail = { id: "profile-rule-mcp__mail" };
+      launch({ fresh: true, engine: true });
+      await steps("engine-rules-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${sorrel}` }),
+        ...openBotTasks(sorrel),
+        waitFor({ id: `bot-tasks-${sorrel}` }, 20_000),
+        tap({ id: "bot-name", text: "Sorrel" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo(
+          { id: "profile-rules", text: "Rules, 2 rules, bypassable" },
+          "DOWN",
+          SETTINGS_SCROLL_MS,
+        ),
+        tap({ id: "profile-rules" }),
+        // Codex holds a tool server's rule and the shell's only while the bot may change any file.
+        waitFor({ ...mail, text: "No mail, Can't use any of mail's tools\\., Bypassable" }, 30_000),
+        see({ id: "profile-rule-shell", text: "No shell, Can't run commands\\., Bypassable" }),
+        // Why sits behind the row's "i".
+        tap(mail),
+        waitFor({ ...mail, text: "No mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
+        // What its agent reported, to add.
+        scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      await shoot("engine-rules");
+      await steps("engine-rules-add", [
+        scrollTo({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
+        tap({ id: "profile-rule-add-web" }),
+      ]);
+      await until("the engine keeps No web", async () => (await kept()).includes("web"));
+      await steps("engine-rules-remove", [
+        scrollTo({ id: "profile-rule-web" }, "UP", SETTINGS_SCROLL_MS),
+        scrollTo(mail, "UP", SETTINGS_SCROLL_MS),
+        { swipe: { from: mail, direction: "LEFT" } },
+        tap("Remove"),
+        waitGone(mail, 30_000),
+        still,
+      ]);
+      await until("the engine no longer keeps No mail", async () => {
+        const deny = await kept();
+        return !deny.includes("mcp__mail") && deny.includes("web");
+      });
+      await shoot("engine-rules-changed");
+      if (!canUnfold) return;
+      // Open, the page keeps its rows and their statuses.
+      try {
+        await duoPosture("upright");
+        await waitForDuoLabels({ id: "profile-rule-web" }, { id: "profile-rule-shell" });
+        await shoot("engine-rules-duo-open");
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
+    },
+  );
+
+  it(
+    "#3548: on the engine: a blocked call: on iPhone, a call the bot's rules refused is one row in the chat, in plain words, never a card",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Teasel"]));
+      const [teasel] = (await engineBots(url, credential, ["Teasel"], ENGINE_RULER)) as [string];
+      await engineSetBotRules(url, credential, teasel, { deny: ["mcp__mail"] });
+      const key = await engineTask(url, credential, teasel, "Send the reading list.", "Mail");
+      const row = { id: "engine-line", text: lit("Blocked: using mail. Rule: No mail.") };
+      launch({ fresh: true, engine: true });
+      await steps("engine-blocked-row", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${teasel}` }),
+        ...openBotTasks(teasel),
+        waitFor({ id: `bot-tasks-${teasel}` }, 20_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ text: lit(ENGINE_RULER_TRIED) }, 120_000),
+        ...scrollToChat(row, "DOWN", TRANSCRIPT_SCROLL_MS),
+        still,
+        // Nothing is put to the person.
+        notSee({ id: "approval-card" }),
+      ]);
+      await shoot("engine-blocked-row");
+    },
+  );
+
+  it(
     "#3550: on the engine: messages from other bots: on iPhone, the foot of a bot's settings offers every bot, every bot except some, or no bot, and the engine keeps the bots left out",
     { tags: ["engine"] },
     async () => {
@@ -8345,7 +8590,7 @@ describe("the iOS app", () => {
           { longPressOn: row },
           waitFor("Mark as unread", 10_000),
           see("Rename"),
-          see("Archive"),
+          see(SETTLE_ROW),
           see(lit("Delete…")),
         ]);
         await shoot("engine-task-actions-menu", "dark");
@@ -8375,8 +8620,8 @@ describe("the iOS app", () => {
           waitGone("Mark as read", 10_000),
         ]);
 
-        // Archive: the task leaves the list for the bot's Archived group; Restore brings it back.
-        await holdTask("engine-task-actions-archive", "Archive");
+        // Settle: the task leaves the list for the bot's Settled group; Reopen brings it back.
+        await holdTask("engine-task-actions-archive", SETTLE_ROW);
         await steps("engine-task-actions-archived", [
           waitGone(row, 30_000),
           scrollTo({ id: "archived-toggle" }, "DOWN"),
@@ -8391,9 +8636,8 @@ describe("the iOS app", () => {
         await shoot("engine-task-actions-archived", "dark");
         await steps("engine-task-actions-restore", [
           tap({ id: `archived-task-${key}` }),
-          waitFor("Restore", 10_000),
-          tap("Restore"),
-          waitGone({ id: `archived-task-${key}` }, 30_000),
+          waitFor({ id: "transcript" }, 30_000),
+          navBack(),
           scrollTo(row, "UP"),
         ]);
         await until("the task restored on the engine", async () => {
@@ -10510,6 +10754,241 @@ describe("the iOS app", () => {
         notSee(reply),
       ]);
       await shoot("make-bot-main-chat-opened", "dark");
+    },
+  );
+
+  it(
+    "on the engine: memory on iPhone: About you shows what another bot saved and who saved it; add, edit, and forget by swipe with Undo change the items; Uses your profile off hides About you; Forget on a Remembered row removes it",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Fern", "Moss"]));
+      const [fern] = await engineBots(url, credential, ["Fern"], ENGINE_REMEMBERER);
+      const [moss] = await engineBots(url, credential, ["Moss"]);
+      // Fern's turn saves the news to the person's profile, which every bot that uses it gets.
+      const key = await engineTask(
+        url,
+        credential,
+        fern!,
+        "I accepted an internship",
+        "Career news",
+      );
+      await until("Fern's reply", async () => {
+        const tasks = await engineTasks(url, credential, fern!, 2);
+        return tasks.find((task) => task.key === key)?.status === "done" || null;
+      });
+      const saved = { text: `${lit(ENGINE_REMEMBERED)}, Fern in Career news · .+` };
+      const added = "Prefers short replies";
+      const edited = "Prefers short, plain replies";
+      const hidden = lit("Moss doesn't use your profile, so About you isn't shown here.");
+      const usesProfile = { id: "bot-uses-profile" };
+      const openMemory: Step[] = [
+        scrollTo({ id: "profile-memories" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "profile-memories" }),
+        waitFor({ id: "memory-list" }, 30_000),
+      ];
+      // Each posture of the open Duo shows the page too, with its first group.
+      const pictures = async (name: string, label: RegExp) => {
+        await shootPostures(name);
+        if (!canUnfold || !duoTouchTool) return;
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await waitForDuoLabels(label);
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      };
+      launch({ fresh: true, engine: true });
+      await steps("memory-groups", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${moss}` }),
+        ...openBotTasks(moss!),
+        waitFor({ id: `bot-tasks-${moss}` }, 20_000),
+        tap({ id: "bot-name", text: "Moss" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo({ id: "profile-memories", text: "What Moss remembers, 1 memory" }, "DOWN"),
+        see({ ...usesProfile, checked: true }),
+        ...openMemory.slice(1),
+        see("About you"),
+        see("Shared with every bot that uses your profile."),
+        see(saved),
+        see("Moss remembers"),
+        see("Only Moss sees these."),
+        see("Nothing saved yet."),
+      ]);
+      await pictures("memory-groups", /^About you$/);
+      await steps("memory-add", [
+        tap({ id: "memory-add-bot" }),
+        waitFor("Add something Moss remembers"),
+        { inputText: added },
+        // Return saves: the prompt's preferred action, which also holds on the folded Duo.
+        { pressKey: "Enter" },
+        waitFor({ text: `${lit(added)}, You · .+` }, 30_000),
+        notSee("Nothing saved yet."),
+      ]);
+      await steps("memory-edit", [
+        tap({ text: `${lit(added)}, You · .+` }),
+        waitFor("Edit"),
+        { eraseText: 40 },
+        { inputText: edited },
+        { pressKey: "Enter" },
+        waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
+        notSee({ text: `${lit(added)}, .+` }),
+      ]);
+      // Halfway across the row: a swipe to the screen's edge forgets at once on a narrow row, and
+      // the check is that Forget shows.
+      const editedRow = new RegExp(`^${lit(edited)}, You · `);
+      const swipeEdited = async (): Promise<Step> => {
+        const [row] = (await layout(editedRow)).get(String(editedRow)) ?? [];
+        if (!row) throw new Error("The edited item isn't on screen.");
+        const y = Math.round((row.y1 + row.y2) / 2);
+        return {
+          swipe: {
+            start: `${Math.round(row.x2 - 16)},${y}`,
+            end: `${Math.round((row.x1 + row.x2) / 2)},${y}`,
+            duration: 400,
+          },
+        };
+      };
+      // Undo puts a forgotten item back, as the person's.
+      await steps("memory-forget-undo", [
+        await swipeEdited(),
+        tap("Forget"),
+        waitFor({ text: `Forgot “${lit(edited)}”` }, 30_000),
+        notSee({ text: `${lit(edited)}, .+` }),
+        tap({ id: "memory-undo" }),
+        waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
+        notSee({ text: `Forgot “${lit(edited)}”` }),
+      ]);
+      await steps("memory-forget", [
+        await swipeEdited(),
+        tap("Forget"),
+        waitGone({ text: `${lit(edited)}, .+` }, 30_000),
+        see("Nothing saved yet."),
+        see(saved),
+      ]);
+      // Off, Moss no longer gets the profile: About you leaves its page, with a line saying why.
+      // The switch is tapped where it is once scrolled to, so each tap is a step of its own.
+      const toSwitch: Step[] = [
+        navBack(),
+        waitFor({ id: "bot-profile" }, 20_000),
+        // Centred, so the folded Duo's short screen doesn't leave it at the edge, out of reach.
+        {
+          scrollUntilVisible: {
+            element: usesProfile,
+            direction: "DOWN",
+            timeout: SETTINGS_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+      ];
+      await steps("memory-profile-to-switch", toSwitch);
+      await shoot("memory-profile-switch");
+      await steps("memory-profile-off", [
+        await tapFastSwitch(usesProfile.id),
+        waitFor({ ...usesProfile, checked: false }, 30_000),
+        ...openMemory,
+        see(hidden),
+        notSee("About you"),
+        notSee(saved),
+      ]);
+      await pictures("memory-profile-off", new RegExp(`^${hidden}$`));
+      await steps("memory-profile-to-switch-again", toSwitch);
+      await steps("memory-profile-on", [
+        await tapFastSwitch(usesProfile.id),
+        waitFor({ ...usesProfile, checked: true }, 30_000),
+        ...openMemory,
+        see(saved),
+        notSee(hidden),
+      ]);
+      // Fern's card says what it remembered; Forget removes it, and the card says so.
+      const remembered = {
+        id: "action-line",
+        text: `Remembered “${lit(ENGINE_REMEMBERED)}”.*`,
+      };
+      launch({ engine: true });
+      await steps("memory-forget-row", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${fern}` }),
+        ...openBotTasks(fern!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor(lit(ENGINE_KEPT), 120_000),
+        scrollTo({ id: "run-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+        tap({ id: "run-line" }),
+        waitFor(remembered),
+        tap(remembered),
+        waitFor({ id: "forget-memory", text: "Forget" }, 30_000),
+      ]);
+      await pictures("memory-remembered-row", /^Forget$/);
+      await steps("memory-forgot-row", [
+        tap({ id: "forget-memory" }),
+        waitFor({ id: "action-line", text: `Forgot “${lit(ENGINE_REMEMBERED)}”.*` }, 30_000),
+        notSee({ id: "forget-memory" }),
+      ]);
+      await shootPostures("memory-forgot-row");
+      // Moss's page no longer has it.
+      launch({ engine: true });
+      await steps("memory-forgot-gone", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${moss}` }),
+        ...openBotTasks(moss!),
+        tap({ id: "bot-name", text: "Moss" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        ...openMemory,
+        see("About you"),
+        notSee(saved),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: #3563: on iPhone, a bot's Forgot row offers Undo, which puts the item back from its archive",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_FORGETTER);
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      // A new bot starts with an empty MEMORY.md; `forget` looks in USER.md after it.
+      await engineFile(url, credential, otto!, "USER.md", `- ${ENGINE_FORGOTTEN}\n`);
+      const key = await engineTask(url, credential, otto!, "I switched to black coffee.", "Coffee");
+      const reply = { text: lit(ENGINE_LET_GO) };
+      const line = { id: "run-line" };
+      const undo = { id: "undo-forget" };
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("forgot-row", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor(reply, 120_000),
+        scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+        tap(line),
+        waitFor({ id: "action-line" }),
+        tap({ id: "action-line" }),
+        waitFor(undo),
+      ]);
+      expect(await engineMemory(url, credential, otto!)).toEqual([]);
+      await shootPostures("forgot-row-undo");
+      await steps("forgot-row-undone", [
+        tap(undo),
+        waitFor({ id: "undo-forget-said", text: lit("Put back.") }, 30_000),
+      ]);
+      expect(await engineMemory(url, credential, otto!)).toEqual([ENGINE_FORGOTTEN]);
+      await shoot("forgot-row-put-back", "dark");
     },
   );
 

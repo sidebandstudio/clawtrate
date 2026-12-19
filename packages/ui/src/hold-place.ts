@@ -152,6 +152,14 @@ export function useHoldPlace(
         // Find and explicit jumps measure the destination after revealing it.
         // Applying the previous position's layout change would overshoot it.
         if (element.querySelector(`.history-section[data-jump], [${JUMP_OPENED}]`)) return null;
+        // A scroll the browser made by clamping the offset to a shorter end is not the reader's,
+        // as when an open card shrinks to its summary before its replacement's body is drawn:
+        // the place is held as if nothing scrolled. Only scrollTop can have a fractional part.
+        const end = element.scrollHeight - element.clientHeight;
+        if (!following.current && held.scrollTop > end && Math.abs(element.scrollTop - end) < 1) {
+          const now = drawnAt(held);
+          if (now !== null) return now - top - held.top;
+        }
         let shift: number | null = null;
         for (const turn of element.querySelectorAll<HTMLElement>("[data-item]")) {
           const was = held.items.get(itemIdentity(turn.dataset.item));

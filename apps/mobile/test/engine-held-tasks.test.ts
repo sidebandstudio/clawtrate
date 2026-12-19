@@ -3,8 +3,8 @@
 // the time before the engine answers. Save shows the new name at once and the engine gets it; a
 // refusal brings the old name back with why, scrubbed of a credential; a rename sent while an
 // earlier one is on its way keeps its name when the earlier one is refused; an empty name, the same
-// name and Cancel send nothing; and a rename made on another device shows live. Archive and Restore
-// (F-277), and a Delete or Stop and archive answered as the engine changes the task, which acts on
+// name and Cancel send nothing; and a rename made on another device shows live. Settle and Reopen
+// (F-277), and a Delete or Stop and settle answered as the engine changes the task, which acts on
 // the task as the engine lists it then. The rest of the list's touch and hold is in
 // held-tasks.test.ts. Every name and text is invented.
 
@@ -481,31 +481,31 @@ describe("Archive and Restore on the engine (F-277)", () => {
   it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
     const { chat, renderer } = await listed();
     const key = chat.key;
-    await choose(await hold(renderer, key), "Archive");
+    await choose(await hold(renderer, key), "Settle");
     await settle(() => all(renderer, `task-${key}`).length === 0);
     expect(native.alerts).toEqual([]);
     expect(chat.sent("task.archive")).toEqual([{ taskId: key, stop: false }]);
-    expect(native.announced).toContain("Archived Disk space.");
+    expect(native.announced).toContain("Settled “Disk space”");
     // The group, folded, then open: the task with its time.
     const toggle = one(renderer, "archived-toggle");
     expect(toggle.props).toMatchObject({
-      accessibilityLabel: "Archived",
+      accessibilityLabel: "Settled, 1 settled",
       accessibilityState: { expanded: false },
     });
     expect(toggle.props.style({ pressed: false }).minHeight).toBe(44);
     await press(toggle);
     await settle(() => all(renderer, `archived-task-${key}`).length === 1);
     const archived = one(renderer, `archived-task-${key}`);
-    expect(archived.props.accessibilityLabel).toBe("Disk space, archived");
+    expect(archived.props.accessibilityLabel).toBe("Reopen Disk space");
     expect(archived.props.accessibilityActions).toEqual([
-      { name: "restore", label: "Restore" },
+      { name: "restore", label: "Reopen" },
       { name: "delete", label: "Delete…" },
     ]);
-    // Tapped, its sheet: Restore and Delete.
+    // Held, its sheet: Reopen and Delete.
+    await act(async () => archived.props.onLongPress({ nativeEvent: {} }));
+    expect(native.sheets.at(-1)!.options.options).toEqual(["Reopen", "Delete…", "Cancel"]);
+    // Tapped, it reopens.
     await press(archived);
-    const sheet = native.sheets.at(-1)!;
-    expect(sheet.options.options).toEqual(["Restore", "Delete…", "Cancel"]);
-    await choose(sheet, "Restore");
     await settle(() => all(renderer, `task-${key}`).length === 1);
     // Named for the engine the group was read on, as Archive and Delete are.
     expect(chat.commands.filter((command) => command.type === "restoreTask")).toEqual([
@@ -513,7 +513,7 @@ describe("Archive and Restore on the engine (F-277)", () => {
     ]);
     expect(chat.sent("task.restore")).toEqual([{ taskId: key }]);
     expect(all(renderer, `archived-task-${key}`)).toHaveLength(0);
-    expect(native.announced).toContain("Restored Disk space.");
+    expect(native.announced).toContain("Reopened Disk space.");
   });
 
   it("F-277: a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it as it archives", async () => {
@@ -522,18 +522,21 @@ describe("Archive and Restore on the engine (F-277)", () => {
     await working(chat);
     await settle(() => chat.task().status === "running");
     const sheet = await hold(renderer, chat.key);
-    expect(sheet.titles).toContain("Stop and archive…");
-    expect(sheet.menu.rows.find((row) => row.id === "task:archive")?.subtitle).toBeUndefined();
-    await choose(sheet, "Stop and archive…");
+    expect(sheet.titles).toContain("Stop and settle…");
+    // Under it, the desktop's note: settling ends the run.
+    expect(sheet.menu.rows.find((row) => row.id === "task:archive")?.subtitle).toBe(
+      "Ends anything running in this task.",
+    );
+    await choose(sheet, "Stop and settle…");
     // Asked at once, as the desktop asks, before anything is asked of the engine.
     expect(chat.sent("task.archive")).toEqual([]);
     expect(native.alerts).toEqual([
       {
-        title: "Stop and archive “Disk space”?",
-        message: "Otto is still working on this task. Archiving it stops its run first.",
+        title: "Stop and settle “Disk space”?",
+        message: "Otto is still working on this task. Settling it will stop this run.",
         buttons: [
           { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
-          { text: "Stop and archive", style: "default", onPress: expect.any(Function) },
+          { text: "Stop and settle", style: "default", onPress: expect.any(Function) },
         ],
         options: { userInterfaceStyle: "light" },
       },
@@ -543,8 +546,8 @@ describe("Archive and Restore on the engine (F-277)", () => {
     expect(chat.sent("task.archive")).toEqual([]);
     expect(chat.sent("turn.stop")).toEqual([]);
 
-    await choose(await hold(renderer, chat.key), "Stop and archive…");
-    await answer("Stop and archive");
+    await choose(await hold(renderer, chat.key), "Stop and settle…");
+    await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
     // The archive stops the run itself: no stop of its own goes first.
@@ -559,16 +562,16 @@ describe("Archive and Restore on the engine (F-277)", () => {
     // The engine starts a run the list doesn't show yet: what it says waits.
     chat.held.hold();
     await working(chat, other);
-    await choose(await hold(renderer, chat.key), "Archive");
+    await choose(await hold(renderer, chat.key), "Settle");
     await settle(() => chat.sent("task.archive").length === 1);
     expect(chat.task().status).not.toBe("running");
     // The engine refuses: the task works. The phone asks, as for a run it shows.
     await act(() => chat.held.releaseUntil(() => native.alerts.length === 1));
-    expect(native.alerts[0]!.title).toBe("Stop and archive “Disk space”?");
+    expect(native.alerts[0]!.title).toBe("Stop and settle “Disk space”?");
     expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
     await act(() => chat.held.release());
     await settle(() => chat.task().status === "running");
-    await answer("Stop and archive");
+    await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([
       { taskId: chat.key, stop: false },
@@ -693,9 +696,9 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
     await working(chat);
     await settle(() => chat.task().status === "running");
-    await choose(await hold(renderer, chat.key), "Stop and archive…");
+    await choose(await hold(renderer, chat.key), "Stop and settle…");
     await act(async () => {
-      const pressed = answerAsItChanges(chat, "Stop and archive", (task) => !isActive(task));
+      const pressed = answerAsItChanges(chat, "Stop and settle", (task) => !isActive(task));
       await pace.next();
       await pressed;
     });
@@ -721,8 +724,8 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
     const { chat, renderer } = await listed({ turns: [WORKING], pace });
     await working(chat);
     await settle(() => chat.task().status === "running");
-    await choose(await hold(renderer, chat.key), "Stop and archive…");
-    await answer("Stop and archive");
+    await choose(await hold(renderer, chat.key), "Stop and settle…");
+    await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
   });

@@ -262,6 +262,22 @@ export const ENGINE_TO_APPROVE = "rm -rf build";
 export const ENGINE_MAKER = "Makes new bots when asked.";
 export const ENGINE_MAIN_ONLY = "I can make a new bot only from my main chat.";
 
+/**
+ * The job of a bot whose turn saves `ENGINE_REMEMBERED` to the person's profile with the engine's
+ * `remember`, then says `ENGINE_KEPT`.
+ */
+export const ENGINE_REMEMBERER = "Keeps what you tell it about yourself for your other bots.";
+export const ENGINE_REMEMBERED = "Accepted an internship";
+export const ENGINE_KEPT = "I'll remember that you accepted an internship.";
+
+/**
+ * The job of a bot whose turn forgets `ENGINE_FORGOTTEN` from its own memory with the engine's
+ * `forget`, which moves it to the bot's archive, then says `ENGINE_LET_GO`.
+ */
+export const ENGINE_FORGETTER = "Lets go of what is no longer true.";
+export const ENGINE_FORGOTTEN = "Likes oat milk in coffee.";
+export const ENGINE_LET_GO = "I've let that go.";
+
 /** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
 export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
 export const ENGINE_WEEK = "Which plan should the garden follow this week?";
@@ -271,6 +287,18 @@ export const ENGINE_WEEK_PLANS = [
   "Move the tomato seedlings into the greenhouse and tie each one to a cane as it grows",
   "Cut back the roses along the fence and feed them, then clear the fallen petals away",
   "Leave the beds alone this week and only check the water butts after it has rained",
+];
+
+/**
+ * The job of a bot whose agent says it has `ENGINE_RULER_TOOLS`, then sends mail with a made-up
+ * tool server's tool, which its rules may block, then says `ENGINE_RULER_TRIED`.
+ */
+export const ENGINE_RULER = "Keeps the study week on track, and never sends mail.";
+export const ENGINE_RULER_TRIED = "I tried to send the mail.";
+export const ENGINE_RULER_TOOLS = [
+  "mcp__course__read_page",
+  "mcp__mail__read_inbox",
+  "mcp__mail__send",
 ];
 
 /** Each job's turns, for a bot whose own job it is. */
@@ -286,6 +314,16 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_RULER,
+    [
+      [
+        { type: "tools", tools: ENGINE_RULER_TOOLS },
+        { type: "use", id: "send", tool: "mcp__mail__send", input: { to: "a@example.invalid" } },
+        say(ENGINE_RULER_TRIED),
+      ],
+    ],
+  ],
   [
     ENGINE_CHOOSER,
     [
@@ -303,11 +341,39 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
   ],
 
   [
+    ENGINE_FORGETTER,
+    [
+      [
+        {
+          type: "tool",
+          id: "forget",
+          tool: "forget",
+          input: { scope: "bot", item: ENGINE_FORGOTTEN },
+        },
+        say(ENGINE_LET_GO),
+      ],
+    ],
+  ],
+  [
     ENGINE_MAKER,
     [
       [
         { type: "tool", id: "make-here", tool: "make_bot", input: ENGINE_MADE },
         say(ENGINE_MAIN_ONLY),
+      ],
+    ],
+  ],
+  [
+    ENGINE_REMEMBERER,
+    [
+      [
+        {
+          type: "tool",
+          id: "remember-it",
+          tool: "remember",
+          input: { scope: "personal", text: ENGINE_REMEMBERED },
+        },
+        say(ENGINE_KEPT),
       ],
     ],
   ],
@@ -1287,6 +1353,14 @@ export function engineFile(
   );
 }
 
+/** The text of each item of the bot's memory, as the engine lists it. */
+export function engineMemory(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    const { items } = (await client.read("bot.memory", { botId })) as { items: { text: string }[] };
+    return items.map((item) => item.text);
+  });
+}
+
 /** Sends the task a message as its owner, as Enter (`auto`) or Queue after this turn (`queue`) sends it. */
 export function engineSend(
   url: string,
@@ -1550,6 +1624,24 @@ export function engineBotSettings(url: string, credential: string, botId: string
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("The engine has no such bot.");
     return { model: bot.model, effort: bot.effort, fast: bot.fast };
+  });
+}
+
+/** Sets the bot's rules, as its Rules page does; null clears them. */
+export function engineSetBotRules(
+  url: string,
+  credential: string,
+  botId: string,
+  rules: { deny: string[]; writeOnly?: string[] } | null,
+) {
+  return asOwner(url, credential, (client) => client.command("bot.update", { botId, rules }));
+}
+
+/** The bot's rules as the engine keeps them, with their statuses; undefined for none. */
+export function engineBotRules(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    return client.bot(botId)?.rules;
   });
 }
 

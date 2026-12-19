@@ -37,12 +37,13 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, OpenTaskContext, type CardEnv } from "../cards/context.tsx";
 import { readsOnly, QUESTION_WORDS } from "../cards/question-draft.ts";
 import { QuestionCardView } from "../cards/QuestionCard.tsx";
-import { clockTime, longDay, rowTime } from "../format.ts";
+import { clockTime, longDay, rowTime, shortDay } from "../format.ts";
 import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { itemText } from "../message-words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
+import { RepeatBrief } from "./Repeat.tsx";
 import { readLine } from "./words.ts";
 import "./brief.css";
 
@@ -699,6 +700,20 @@ function Section({
   );
 }
 
+/**
+ * When a brief was sent, as its byline says it: "Saturday, Dec 19 · 12:01 AM". At phone width it is
+ * drawn as "Dec 19 · 12:01 AM" (brief.css), while what is read out, found, copied and the tooltip
+ * keep the whole date.
+ */
+function SentAt({ at }: { at: number }) {
+  const whole = `${longDay(at)} · ${clockTime(at)}`;
+  return (
+    <span className="rbrief-sent" title={whole} data-short={`${shortDay(at)} · ${clockTime(at)}`}>
+      <span className="rbrief-sent-whole">{whole}</span>
+    </span>
+  );
+}
+
 export function BriefReply({
   brief,
   sentAt,
@@ -734,16 +749,14 @@ export function BriefReply({
   return (
     <article className="rbrief" data-testid="brief" aria-label={brief.title} ref={keep}>
       <header className="rbrief-head">
-        <div className="rbrief-from">
+        <div className="rbrief-from" data-byline={bot || sentAt !== null ? "" : undefined}>
           {bot && <Avatar bot={bot} className="rbrief-avatar" />}
           <span>
             {bot && <b>{bot.name}</b>}
             {sentAt !== null && (
               <>
                 {bot && " · "}
-                {longDay(sentAt)}
-                {" · "}
-                {clockTime(sentAt)}
+                <SentAt at={sentAt} />
               </>
             )}
           </span>
@@ -818,6 +831,7 @@ export function BriefReply({
           </ul>
         </Section>
       )}
+      <RepeatBrief brief={brief} bot={bot} sentAt={sentAt} />
     </article>
   );
 }
