@@ -1,5 +1,7 @@
 // A row that a sideways swipe slides aside to show its actions (F-244, F-399), on the native
-// gesture handler, with the row moving on the UI thread. The row takes the touch only once it goes
+// gesture handler, with the row moving on the UI thread. Its actions sit at its trailing edge,
+// shown by a swipe left, or at its leading edge, shown by a swipe right (`edge`); with `full`, a
+// swipe most of the way across does the first action as it lets go (#3602). The row takes the touch only once it goes
 // mostly sideways (`isSwipe`), so a tap, a hold and Home's scrolling stay the row's and the list's;
 // once taken, it keeps it. One row is open at a time, which Home decides (`open`). With Reduce
 // Motion on, the row doesn't follow the finger and nothing slides: the actions are there at once
@@ -19,6 +21,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-na
 import { scheduleOnRN } from "react-native-worklets";
 import {
   endsOpen,
+  fullSwipe,
   isSwipe,
   pastHalf,
   SWIPE_ACTION_WIDTH,
@@ -43,29 +46,49 @@ export function SwipeRow({
   actions,
   open,
   onOpenChange,
+  edge = "trailing",
+  full = false,
   children,
 }: {
   actions: SwipeAction[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  edge?: "leading" | "trailing";
+  full?: boolean;
   children: ReactNode;
 }) {
   const { c } = useTheme();
   const reduce = useReduceMotion(true);
   const width = actions.length * SWIPE_ACTION_WIDTH;
-  const rest = open ? -width : 0;
+  // The swipe rules are a trailing edge's: a leading edge's swipe is the same one mirrored.
+  const flip = edge === "leading" ? -1 : 1;
+  const rest = open ? -width * flip : 0;
   const x = useSharedValue(rest);
   const start = useSharedValue({ x: 0, y: 0 });
   // Whether this swipe of a closed row has passed the point where letting go opens it.
   const passed = useSharedValue(false);
+  // Whether it has gone far enough for a full swipe, and how wide the row is to say so.
+  const across = useSharedValue(false);
+  const rowWidth = useSharedValue(0);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
     x.set(reduce ? rest : withSpring(rest, { overshootClamping: true }));
   }, [reduce, rest, x]);
-  const release = (dx: number, velocity: number, canceled: boolean, felt: boolean) => {
+  const release = (
+    dx: number,
+    velocity: number,
+    canceled: boolean,
+    felt: boolean,
+    acrossRow: boolean,
+  ) => {
     setDragging(false);
+    if (!canceled && acrossRow) {
+      if (!reduce) x.set(withSpring(0, { overshootClamping: true }));
+      if (open) onOpenChange(false);
+      return actions[0]?.onPress();
+    }
     // Native velocity is in points per second. The swipe rule uses points per millisecond.
-    const opened = canceled ? open : endsOpen(dx, velocity / 1000, open, width);
+    const opened = canceled ? open : endsOpen(dx * flip, (velocity / 1000) * flip, open, width);
     if (opened !== open) {
       onOpenChange(opened);
       // A flick opens the row without passing the point, so its impact comes as it lets go.
@@ -89,27 +112,53 @@ export function SwipeRow({
     },
     onActivate: () => {
       passed.set(false);
+      across.set(false);
       scheduleOnRN(setDragging, true);
     },
     onUpdate: ({ absoluteX }) => {
-      const dx = absoluteX - start.value.x;
-      if (!reduce) x.set(swipeOffset(dx, open, width));
+      const dx = (absoluteX - start.value.x) * flip;
+      if (!reduce) x.set(swipeOffset(dx, open, width, full ? rowWidth.value : width) * flip);
       const past = !open && pastHalf(dx, open, width);
       if (past !== passed.value) {
         passed.set(past);
         if (past) scheduleOnRN(impact);
       }
+      const far = full && fullSwipe(dx, open, width, rowWidth.value);
+      if (far !== across.value) {
+        across.set(far);
+        scheduleOnRN(impact);
+      }
     },
     onDeactivate: ({ absoluteX, velocityX, canceled }) => {
-      scheduleOnRN(release, absoluteX - start.value.x, velocityX, canceled, passed.value);
+      scheduleOnRN(
+        release,
+        absoluteX - start.value.x,
+        velocityX,
+        canceled,
+        passed.value,
+        across.value,
+      );
     },
   });
   const slide = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   return (
-    <View style={{ overflow: "hidden", borderRadius: S["radius-lg"] }}>
+    <View
+      style={{ overflow: "hidden", borderRadius: S["radius-lg"] }}
+      onLayout={(event) => rowWidth.set(event.nativeEvent.layout.width)}
+    >
       {(open || dragging) && (
-        <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, flexDirection: "row" }}>
-          {actions.map((action) => (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            [edge === "leading" ? "left" : "right"]: 0,
+            // A full swipe's action fills the space the row leaves.
+            ...(full && { [edge === "leading" ? "right" : "left"]: 0 }),
+            flexDirection: "row",
+          }}
+        >
+          {actions.map((action, index) => (
             <Pressable
               key={action.testID}
               testID={action.testID}
@@ -118,7 +167,9 @@ export function SwipeRow({
               onPress={() => action.onPress()}
               style={{
                 width: SWIPE_ACTION_WIDTH,
-                alignItems: "center",
+                ...(full && index === 0 && { flexGrow: 1 }),
+                alignItems: edge === "leading" && full && index === 0 ? "flex-start" : "center",
+                paddingHorizontal: full && index === 0 ? S["space-5"] : 0,
                 justifyContent: "center",
                 backgroundColor: action.tone === "accent" ? c.accent : c["bg-inverse"],
               }}

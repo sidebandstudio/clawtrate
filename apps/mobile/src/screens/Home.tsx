@@ -42,7 +42,7 @@ import {
   type MoreRow,
 } from "../presentation/conversation-list.ts";
 import { SwipeRow } from "../components/SwipeRow.tsx";
-import type { HeldRow } from "../components/TaskActions.tsx";
+import { SettleCircle, type Circle, type HeldRow } from "../components/TaskActions.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { ComposeIcon, PinIcon, PlusIcon, SortIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -483,6 +483,7 @@ function WorkItem({
   group,
   now,
   held,
+  circle,
   onOpen,
   divided,
   selected,
@@ -491,6 +492,8 @@ function WorkItem({
   group: string;
   now: number;
   held: HeldRow;
+  /** The task's settle circle, at its left. */
+  circle: Circle | null;
   onOpen: () => void;
   divided: boolean;
   selected: boolean;
@@ -533,7 +536,7 @@ function WorkItem({
     </View>
   );
   const { context, ...press } = held;
-  return (
+  const menu = (
     <HeldMenu context={context}>
       <Pressable
         testID={`${group}-${redact(row.key)}`}
@@ -557,6 +560,7 @@ function WorkItem({
           minHeight: TOUCH.taskRow,
           justifyContent: "center",
           paddingHorizontal: S["space-3"],
+          ...(circle && { paddingLeft: TOUCH.taskRow }),
           borderRadius: S["radius-sm"],
           backgroundColor: pressed ? c["bg-hover"] : selected ? c["bg-selected"] : "transparent",
         })}
@@ -630,6 +634,14 @@ function WorkItem({
         </View>
       </Pressable>
     </HeldMenu>
+  );
+  return circle ? (
+    <View>
+      {menu}
+      <SettleCircle circle={circle} />
+    </View>
+  ) : (
+    menu
   );
 }
 
@@ -746,6 +758,8 @@ export function Home({
     ...model.sections.flatMap((section) => section.rows),
   ];
   if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
+  // The task row swiped open, apart from the bots': its entry's id.
+  const [swipedTask, setSwipedTask] = useState<string | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   // The section goes with its last bot, and comes back folded.
   if (hiddenOpen && model.hidden.length === 0) setHiddenOpen(false);
@@ -760,6 +774,7 @@ export function Home({
     ? actions.sort
     : null;
   const open = (botId: string) => {
+    if (swipedTask !== null) return setSwipedTask(null);
     if (swiped !== null) return setSwiped(null);
     onOpenBot(botId);
   };
@@ -875,7 +890,6 @@ export function Home({
         ).preset
       : undefined;
   const start = work && preset ? () => work.start(preset.id) : null;
-  const hostsFor = new Set<string>();
   if (work) {
     const add = (group: string, rows: WorkRow[]) =>
       rows.forEach((row, i) => {
@@ -886,7 +900,6 @@ export function Home({
           group,
           divided: i !== 0 && row.key !== selectedKey && rows[i - 1]?.key !== selectedKey,
         });
-        if (row.task) hostsFor.add(row.bot.id);
       });
     if (all) {
       entries.push({ kind: "heading", id: "all-heading", name: "All tasks" });
@@ -962,6 +975,7 @@ export function Home({
         addChats(row.bot);
       }
   }
+  if (swipedTask !== null && !entries.some((entry) => entry.id === swipedTask)) setSwipedTask(null);
   const hiddenToggle = (
     <View testID="hidden-section" style={{ marginTop: S["space-2"] }}>
       <Pressable
@@ -1208,21 +1222,20 @@ export function Home({
       ) : (
         roster()
       )}
+      {/* Every bot's, not only those with rows: settling a bot's last row keeps its line with Undo. */}
       {work &&
-        state.bots
-          .filter((bot) => hostsFor.has(bot.id))
-          .map((bot) => (
-            <BotTaskHost
-              key={bot.id}
-              hosts={hosts}
-              state={state}
-              bot={bot}
-              now={now}
-              openKey={selectedKey}
-              onTaskGone={onTaskGone}
-              onOpenBeside={onOpenBeside}
-            />
-          ))}
+        state.bots.map((bot) => (
+          <BotTaskHost
+            key={bot.id}
+            hosts={hosts}
+            state={state}
+            bot={bot}
+            now={now}
+            openKey={selectedKey}
+            onTaskGone={onTaskGone}
+            onOpenBeside={onOpenBeside}
+          />
+        ))}
       {actions.sectionSheet}
     </ScreenFrame>
   );
@@ -1242,7 +1255,10 @@ export function Home({
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           list.current?.scrollToOffset({ offset: index * averageItemLength })
         }
-        onScrollBeginDrag={() => setSwiped(null)}
+        onScrollBeginDrag={() => {
+          setSwiped(null);
+          setSwipedTask(null);
+        }}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
         {...refresh}
         ref={listRef}
@@ -1291,16 +1307,32 @@ export function Home({
             case "work": {
               const row = item.row;
               const host = taskActions.get(row.bot.id);
-              return (
+              const task = host && row.task;
+              const swipe = task ? host.swipe(task, () => setSwipedTask(null)) : [];
+              const drawn = (
                 <WorkItem
                   row={row}
                   now={now}
                   divided={item.divided}
                   selected={row.key === selectedKey}
                   group={item.group}
-                  held={row.task && host ? host.row(row.task, row.unread) : {}}
-                  onOpen={() => work?.open(row)}
+                  held={task ? host.row(task, row.unread) : {}}
+                  circle={task ? host.circle(task) : null}
+                  onOpen={() => (swipedTask !== null ? setSwipedTask(null) : work?.open(row))}
                 />
+              );
+              return swipe.length === 0 ? (
+                drawn
+              ) : (
+                <SwipeRow
+                  edge="leading"
+                  full
+                  actions={swipe}
+                  open={swipedTask === item.id}
+                  onOpenChange={(opened) => setSwipedTask(opened ? item.id : null)}
+                >
+                  {drawn}
+                </SwipeRow>
               );
             }
             case "main":

@@ -5,7 +5,7 @@
 // hold is the press-in and the long press iOS reports for it, and a swipe is a horizontal
 // pan. Beside the list, the chat's real read of the open task (`useGatewayRead`), as on
 // iPhone Duo unfolded; or, in its place, the list of every bot the open Duo shows beside a chat.
-// Rename, Archive and Restore are in engine-held-tasks.test.ts. One check of Mark as unread stays
+// Rename, Settle and Reopen are in engine-held-tasks.test.ts. One check of Mark as unread stays
 // on core's in-memory gateway. Every name and text is invented.
 
 import { swipeRow } from "./row-gestures.ts";
@@ -478,9 +478,9 @@ describe("touching and holding a task on iPhone", () => {
         { id: "task:copy", title: "Copy link", symbol: "link" },
         {
           id: "task:archive",
-          title: "Archive",
-          symbol: "archivebox",
-          subtitle: "Ends anything running in this task.",
+          title: "Settle",
+          symbol: "checkmark.circle",
+          subtitle: "Find it again under Settled.",
         },
         { id: "task:delete", title: "Delete…", symbol: "trash", destructive: true },
       ],
@@ -491,7 +491,7 @@ describe("touching and holding a task on iPhone", () => {
       { name: "pin", label: "Pin" },
       { name: "mark", label: "Mark as unread" },
       { name: "copy", label: "Copy link" },
-      { name: "archive", label: "Archive: ends anything running in this task." },
+      { name: "archive", label: "Settle: find it again under Settled." },
       { name: "delete", label: "Delete…" },
     ]);
     // A row's target is the 44-point task row, as before.
@@ -548,14 +548,14 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     const made = await phone();
     const drawn = await draw(made);
     const { disk } = made;
-    expect(all(drawn, `swipe-archive-${disk}`)).toHaveLength(0);
-    await swipeRow(drawn.renderer, `${drawn.prefix}${disk}`);
-    expect(textOf(one(drawn, `swipe-archive-${disk}`))).toBe("Archive");
-    await press(one(drawn, `swipe-archive-${disk}`));
+    expect(all(drawn, `swipe-settle-${disk}`)).toHaveLength(0);
+    await swipeRow(drawn.renderer, `${drawn.prefix}${disk}`, 120);
+    expect(textOf(one(drawn, `swipe-settle-${disk}`))).toBe("Settle");
+    await press(one(drawn, `swipe-settle-${disk}`));
     await settle(() => all(drawn, `task-${disk}`).length === 0);
     expect(made.chat.sent("task.archive")).toEqual([{ taskId: disk, stop: false }]);
-    expect(notice(drawn)).toBe("Archived Disk space.");
-    expect(native.announced.filter((words) => words === "Archived Disk space.")).toHaveLength(1);
+    expect(notice(drawn)).toBe("Settled “Disk space”");
+    expect(native.announced.filter((words) => words === "Settled “Disk space”")).toHaveLength(1);
     await settle(() => all(drawn, "task-notice-restore").length === 1);
     await press(one(drawn, "task-notice-restore"));
     await settle(() => all(drawn, `task-${disk}`).length === 1);
@@ -565,9 +565,9 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
   it("F-696: a swipe's Archive on a task with a run going asks Stop and archive first, and Cancel sends nothing", async () => {
     const made = await phone({ running: ["disk"] });
     const drawn = await draw(made);
-    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
-    await press(one(drawn, `swipe-archive-${made.disk}`));
-    expect(native.alerts.map((asked) => asked.title)).toEqual(["Stop and archive “Disk space”?"]);
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
+    await press(one(drawn, `swipe-settle-${made.disk}`));
+    expect(native.alerts.map((asked) => asked.title)).toEqual(["Stop and settle “Disk space”?"]);
     await answer("Cancel");
     await act(() => sleep(50));
     expect(writes(made)).toEqual([]);
@@ -581,35 +581,33 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     const beside = (await hold(drawn, made.backups))!;
     expect(beside.menu.rows).toEqual(own.menu.rows);
     expect(row(drawn, made.backups).props.accessibilityActions).toEqual(
-      expect.arrayContaining([
-        { name: "archive", label: "Archive: ends anything running in this task." },
-      ]),
+      expect.arrayContaining([{ name: "archive", label: "Settle: find it again under Settled." }]),
     );
-    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
-    await press(one(drawn, `swipe-archive-${made.disk}`));
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
+    await press(one(drawn, `swipe-settle-${made.disk}`));
     await settle(() => all(drawn, `pane-task-${made.disk}`).length === 0);
     expect(made.chat.sent("task.archive")).toEqual([{ taskId: made.disk, stop: false }]);
     expect(drawn.gone).toEqual([made.disk]);
     await settle(() => all(drawn, "task-notice-restore").length === 1);
-    expect(notice(drawn)).toBe("Archived Disk space.");
+    expect(notice(drawn)).toBe("Settled “Disk space”");
   });
 
   it("F-696: beside a chat, a tap on the open task's swiped row closes the swipe and opens nothing", async () => {
     const made = await phone();
     const drawn = await draw(made, { list: true, openKey: made.disk });
-    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
-    expect(all(drawn, `swipe-archive-${made.disk}`)).toHaveLength(1);
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
+    expect(all(drawn, `swipe-settle-${made.disk}`)).toHaveLength(1);
     await press(row(drawn, made.disk));
-    expect(all(drawn, `swipe-archive-${made.disk}`)).toHaveLength(0);
+    expect(all(drawn, `swipe-settle-${made.disk}`)).toHaveLength(0);
     expect(drawn.opened).toEqual([]);
   });
 
   it("F-696: on the open Duo, Stop and archive on the open task closes its chat, and the bot's list shown in its place keeps the line, whose Restore brings the task back", async () => {
     const made = await phone({ running: ["disk"] });
     const drawn = await draw(made, { list: true, openKey: made.disk, closesToTasks: true });
-    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`);
-    await press(one(drawn, `swipe-archive-${made.disk}`));
-    await answer("Stop and archive");
+    await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
+    await press(one(drawn, `swipe-settle-${made.disk}`));
+    await answer("Stop and settle");
     // The list beside the chat went with the chat: Otto's own list is drawn now.
     await settle(() => all(drawn, `task-${made.backups}`).length === 1);
     expect(all(drawn, "conversation-list")).toHaveLength(0);
@@ -618,6 +616,55 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     await press(one(drawn, "task-notice-restore"));
     await settle(() => all(drawn, `task-${made.disk}`).length === 1);
     expect(made.chat.sent("task.restore")).toEqual([{ taskId: made.disk }]);
+  });
+});
+
+describe("the circle at a task's left (#3602)", () => {
+  it("#3602: a tap checks it, a second tap takes it back; left alone it settles, and Undo reopens it", async () => {
+    const made = await phone();
+    const drawn = await draw(made);
+    const { disk } = made;
+    const circle = () => one(drawn, `settle-${disk}`);
+    expect(circle().props).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityLabel: "Settle Disk space",
+      accessibilityState: { checked: false },
+    });
+    expect(circle().props.style.width).toBe(44);
+    // The bot's Main has none.
+    expect(all(drawn, `settle-${made.main}`)).toHaveLength(0);
+    await press(circle());
+    expect(circle().props.accessibilityState).toEqual({ checked: true });
+    await press(circle());
+    expect(circle().props.accessibilityState).toEqual({ checked: false });
+    await act(() => sleep(1700));
+    expect(writes(made)).toEqual([]);
+    await press(circle());
+    await act(() => sleep(1000));
+    expect(made.chat.sent("task.archive")).toEqual([]);
+    await settle(() => all(drawn, `task-${disk}`).length === 0);
+    expect(made.chat.sent("task.archive")).toEqual([{ taskId: disk, stop: false }]);
+    expect(notice(drawn)).toBe("Settled “Disk space”");
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    expect(textOf(one(drawn, "task-notice-restore"))).toBe("Undo");
+    await press(one(drawn, "task-notice-restore"));
+    await settle(() => all(drawn, `task-${disk}`).length === 1);
+    expect(made.chat.sent("task.restore")).toEqual([{ taskId: disk }]);
+  });
+
+  it("#3602: on a task with a run going it is the working ring, and a tap settles and stops nothing", async () => {
+    const made = await phone({ running: ["disk"] });
+    const drawn = await draw(made);
+    const circle = one(drawn, `settle-${made.disk}`);
+    expect(circle.findAll((node) => node.props.testID === "state-working").length).toBeGreaterThan(
+      0,
+    );
+    expect(circle.props.accessibilityHint).toBe("This task is still working. Stop it first.");
+    await press(circle);
+    expect(notice(drawn)).toBe("This task is still working. Stop it first.");
+    await act(() => sleep(1700));
+    expect(native.alerts).toEqual([]);
+    expect(writes(made)).toEqual([]);
   });
 });
 
@@ -751,7 +798,7 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     });
     await press(one(drawn, "archived-toggle"));
     await settle(() => all(drawn, `archived-task-${made.backups}`).length === 1);
-    await choose((await hold(drawn, made.disk))!, "Archive");
+    await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => all(drawn, "task-notice-restore").length === 1);
     await press(one(drawn, "task-notice-restore"));
     await settle(() => all(drawn, `task-${made.disk}`).length === 1);
@@ -765,14 +812,14 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     // Another device starts a run the list doesn't show yet: what the engine says waits.
     made.chat.held.hold();
     await working(made, made.disk, other);
-    await choose((await hold(drawn, made.disk))!, "Archive");
+    await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => made.chat.sent("task.archive").length === 1);
     await choose((await hold(drawn, made.backups))!, "Delete…");
     expect(native.alerts).toHaveLength(1);
     await act(() => made.chat.held.release());
     await settle(() => native.announced.some((said) => said.includes(ACTIVE_RUN_MESSAGE)));
     expect(native.alerts).toHaveLength(1);
-    expect(notice(drawn)).toBe(`Couldn't archive Disk space. ${ACTIVE_RUN_MESSAGE}`);
+    expect(notice(drawn)).toBe(`Couldn't settle Disk space. ${ACTIVE_RUN_MESSAGE}`);
     // The newer question still acts.
     await answer("Delete");
     await settle(() => made.chat.sent("task.delete").length === 1);
@@ -900,7 +947,7 @@ describe("what a removal leaves, and what it says (#1282)", () => {
       const wrote = deferred<void>();
       store.write = () => wrote.promise;
       await press(one(drawn, "task-notice-retry"));
-      await choose((await hold(drawn, made.backups))!, "Archive");
+      await choose((await hold(drawn, made.backups))!, "Settle");
       await settle(() => all(drawn, "task-notice-restore").length === 1);
       if (cleared) wrote.resolve();
       else wrote.reject(new Error("Keychain unavailable"));
@@ -921,7 +968,7 @@ describe("bound to the screen and task it was opened for", () => {
     const drawn = await draw(made);
     const sheet = (await hold(drawn, made.disk))!;
     native.appState = "background";
-    await choose(sheet, "Archive");
+    await choose(sheet, "Settle");
     await act(() => sleep(50));
     expect(writes(made)).toEqual([]);
     expect(notice(drawn)).toBe(CONNECTION);
@@ -932,7 +979,7 @@ describe("bound to the screen and task it was opened for", () => {
     const drawn = await draw(made);
     const sheet = (await hold(drawn, made.disk))!;
     await act(async () => drawn.renderer.unmount());
-    await choose(sheet, "Archive");
+    await choose(sheet, "Settle");
     await act(() => sleep(50));
     expect(writes(made)).toEqual([]);
   });
@@ -942,11 +989,11 @@ describe("bound to the screen and task it was opened for", () => {
     const drawn = await draw(made);
     await press(one(drawn, "archived-toggle"));
     await settle(() => all(drawn, `archived-task-${made.backups}`).length === 1);
+    // A tap on a settled row reopens it.
     await press(one(drawn, `archived-task-${made.backups}`));
-    await choose(native.sheets.at(-1)!, "Restore");
     await settle(() => all(drawn, `task-${made.backups}`).length === 1);
     expect(all(drawn, `archived-task-${made.backups}`)).toHaveLength(0);
-    await choose((await hold(drawn, made.backups))!, "Archive");
+    await choose((await hold(drawn, made.backups))!, "Settle");
     await settle(() => all(drawn, `archived-task-${made.backups}`).length === 1);
   });
 });
@@ -1063,7 +1110,9 @@ describe("acting only on the task as a choice saw it", () => {
     const drawn = await draw(made);
     await press(one(drawn, "archived-toggle"));
     await settle(() => all(drawn, `archived-task-${made.backups}`).length === 1);
-    await press(one(drawn, `archived-task-${made.backups}`));
+    await act(async () =>
+      one(drawn, `archived-task-${made.backups}`).props.onLongPress({ nativeEvent: {} }),
+    );
     const sheet = native.sheets.at(-1)!;
     // Restored on another device, and a run started there.
     await other.apply({ type: "restoreTask", key: made.backups, stamp: stamp(other.client) });
@@ -1089,10 +1138,10 @@ describe("every word handed to the system is scrubbed", () => {
     expect(sheet.menu.title).toBe(`Disk ${REDACTED}`);
     expect(JSON.stringify(row(drawn, made.disk).props.accessibilityActions)).not.toContain(SECRET);
     await choose(sheet, "Delete…");
-    await choose((await hold(drawn, made.backups))!, "Stop and archive…");
+    await choose((await hold(drawn, made.backups))!, "Stop and settle…");
     expect(native.alerts.map((each) => each.title)).toEqual([
       `Delete “Disk ${REDACTED}”?`,
-      `Stop and archive “Backups ${REDACTED}”?`,
+      `Stop and settle “Backups ${REDACTED}”?`,
     ]);
     expect(JSON.stringify(native.alerts)).not.toContain(SECRET);
     await choose((await hold(drawn, made.disk))!, "Rename");
@@ -1103,9 +1152,9 @@ describe("every word handed to the system is scrubbed", () => {
     // Unchanged as shown, it sends nothing: the scrubbed title is never sent as a name.
     await press(one(drawn, "rename-save"));
     expect(all(drawn, "rename-sheet")).toHaveLength(0);
-    await choose((await hold(drawn, made.disk))!, "Archive");
+    await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => native.announced.length > 0);
-    expect(native.announced).toEqual([`Archived Disk ${REDACTED}.`]);
+    expect(native.announced).toEqual([`Settled “Disk ${REDACTED}”`]);
   });
 
   it("an Archived group that can't be read says so in the composer's bounded, scrubbed words", async () => {
@@ -1124,7 +1173,7 @@ describe("every word handed to the system is scrubbed", () => {
     );
     const words = textOf(one(drawn, "archived-note"));
     expect(words).toMatch(
-      new RegExp(`^Couldn't read the archived tasks\\. no list for ${REDACTED} x+$`),
+      new RegExp(`^Couldn't read the settled tasks\\. no list for ${REDACTED} x+$`),
     );
     expect(words).not.toContain(SECRET);
     expect(words.length).toBeLessThan(9000);
@@ -1138,15 +1187,15 @@ describe("nothing a person presses does nothing without saying so", () => {
     const drawn = await draw(made, {
       answer: (command, result) => (command.type === "archiveTask" ? { stoppedRun: true } : result),
     });
-    await choose((await hold(drawn, made.disk))!, "Archive");
+    await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => all(drawn, "task-notice-restore").length === 1);
-    expect(notice(drawn)).toBe("Archived. A run that had just started was stopped.");
+    expect(notice(drawn)).toBe("Settled. A run that had just started was stopped.");
     // Restored on another device: the line goes, and its Restore with it.
     await other.apply({ type: "restoreTask", key: made.disk, stamp: stamp(other.client) });
     await settle(() => all(drawn, "task-notice").length === 0);
 
     // Archived again: the line goes by itself after the desktop's time.
-    await choose((await hold(drawn, made.disk))!, "Archive");
+    await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => all(drawn, "task-notice-restore").length === 1);
     await act(() => sleep(1700));
     expect(all(drawn, "task-notice")).toHaveLength(0);
@@ -1157,9 +1206,9 @@ describe("nothing a person presses does nothing without saying so", () => {
     const drawn = await draw(made, {
       answer: (command, result) => (command.type === "archiveTask" ? { stoppedRun: true } : result),
     });
-    await choose((await hold(drawn, made.disk))!, "Archive");
+    await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => all(drawn, "task-notice-restore").length === 1);
-    expect(one(drawn, "task-notice-restore").props.accessibilityLabel).toBe("Restore Disk space");
+    expect(one(drawn, "task-notice-restore").props.accessibilityLabel).toBe("Reopen Disk space");
     await press(one(drawn, "task-notice-restore"));
     await settle(() => all(drawn, `task-${made.disk}`).length === 1);
     expect(made.chat.sent("task.restore")).toEqual([{ taskId: made.disk }]);

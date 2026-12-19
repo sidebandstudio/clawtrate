@@ -2,9 +2,10 @@
 // then its task rows at touch size with the title, the time and at most one
 // mark. Back returns to the bot’s conversation. "New task", shown only where the connection
 // writes, opens the bot's empty chat. Beside the chat (iPhone Duo unfolded),
-// the open task's row is marked as the selected one. Touching and holding a
-// task offers its actions, a swipe left offers Archive, and the bot's archived
-// tasks are under the list, where the connection writes (components/TaskActions.tsx).
+// the open task's row is marked as the selected one. The circle at a task's left
+// settles it, touching and holding a task offers its actions, a swipe right offers
+// Settle, and the bot's settled tasks are under the list, where the connection
+// writes (components/TaskActions.tsx).
 
 import { actionWords, type Bot, type ClawtrateState, type Task } from "@clawtrate/core";
 import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
@@ -18,7 +19,7 @@ import { NameValueRow } from "../components/NameValueRow.tsx";
 import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
-import { useTaskActions } from "../components/TaskActions.tsx";
+import { SettleCircle, useTaskActions } from "../components/TaskActions.tsx";
 import { HeldMenu } from "../components/ChatMenuButton.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -263,8 +264,9 @@ export function BotTasks({
             />
           ) : null;
           const swipe = actions.swipe(row.task, () => setSwiped(null));
+          const circle = actions.circle(row.task);
           const { context, ...held } = actions.row(row.task, row.unread);
-          const drawn = (
+          const pressable = (
             <HeldMenu key={row.task.key} context={context}>
               <Pressable
                 testID={`task-${key}`}
@@ -286,6 +288,7 @@ export function BotTasks({
                   alignItems: "center",
                   gap: S["space-3"],
                   paddingHorizontal: S["space-3"],
+                  ...(circle && { paddingLeft: TOUCH.taskRow }),
                   paddingVertical: stack || waiting ? S["space-2"] : 0,
                   borderRadius: S["radius-sm"],
                   backgroundColor: pressed
@@ -361,11 +364,21 @@ export function BotTasks({
               </Pressable>
             </HeldMenu>
           );
+          const drawn = circle ? (
+            <View key={row.task.key}>
+              {pressable}
+              <SettleCircle circle={circle} />
+            </View>
+          ) : (
+            pressable
+          );
           return swipe.length === 0 ? (
             drawn
           ) : (
             <SwipeRow
               key={row.task.key}
+              edge="leading"
+              full
               actions={swipe}
               open={swiped === row.task.key}
               onOpenChange={(opened) => setSwiped(opened ? row.task.key : null)}
