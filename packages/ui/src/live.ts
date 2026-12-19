@@ -258,6 +258,8 @@ const TOOL_NOUNS: Record<string, string> = {
   make_bot: "A new bot",
   remember: "A memory",
   forget: "A memory",
+  start_brief: "Your brief",
+  publish_brief: "Your brief",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */

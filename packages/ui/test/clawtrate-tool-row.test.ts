@@ -18,7 +18,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { StatusLine } from "../src/StatusLine.tsx";
-import { clawtrateToolRow, engineToolOf, statusLineFor, type StatusLineView } from "../src/live.ts";
+import {
+  clawtrateToolName,
+  clawtrateToolRow,
+  engineToolOf,
+  statusLineFor,
+  type StatusLineView,
+} from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -208,6 +214,22 @@ describe("#3571: a brief's two calls", () => {
     expect(view).toMatchObject({ tool: "clawtrate", phrase: running });
     expect(drawn(view, 1)).toContain('class="clawtrate-mark"');
   });
+
+  it.each(["start_brief", "publish_brief"])(
+    "%s's opened row names what it acts on: Your brief, running and done",
+    (tool) => {
+      for (const status of ["running", "completed"] as const) {
+        const call = {
+          name: `mcp__clawtrate__${tool}`,
+          args: {},
+          status,
+          engineTool: tool,
+        } as unknown as ActionCall;
+        const row = clawtrateToolRow(call, {}, true)!;
+        expect(clawtrateToolName(row, call), status).toBe("Your brief");
+      }
+    },
+  );
 
   it("names no title, whatever the record kept", () => {
     const call = {
