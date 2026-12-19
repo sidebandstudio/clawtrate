@@ -262,7 +262,9 @@ vi.mock("electron", () => {
     autoUpdater: app,
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
-      on() {},
+      on(channel: string, handler: Listener) {
+        if (channel === "clawtrate:computer-keys") recorded.handlers.set(channel, handler);
+      },
     },
     nativeImage: {
       createFromBitmap: () => ({}),
@@ -657,6 +659,72 @@ it("F-523: a late menu button measurement cannot reopen the menu or follow a rel
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("#312: keys meant for the opening Windows menu never send a draft or close a dialog", async () => {
+  const { webContents } = await startWith("win32", []);
+  const late = Promise.withResolvers<unknown>();
+  const measure = vi.spyOn(webContents, "executeJavaScript").mockReturnValueOnce(late.promise);
+  const down = (key: string) => {
+    const event = { preventDefault: vi.fn() };
+    webContents.emit("before-input-event", event, { type: "keyDown", key });
+    return event.preventDefault.mock.calls.length;
+  };
+  vi.useFakeTimers();
+  try {
+    expect(down("F10")).toBe(1);
+    expect(down("Enter")).toBe(1);
+    expect(down("ArrowDown")).toBe(1);
+    expect(down("Escape")).toBe(1);
+    expect(down("Enter")).toBe(0);
+    late.resolve({ x: 4, y: 36, keyboard: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(recorded.popup).not.toHaveBeenCalled();
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(down("F10")).toBe(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(recorded.popup).toHaveBeenCalledTimes(1);
+    expect(down("Enter")).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#312: Windows never carries a held Alt across a document commit", async () => {
+  const win = await startWith("win32", []);
+  const event = { preventDefault: vi.fn() };
+  win.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  win.webContents.emit("before-input-event", event, { type: "keyDown", key: "Alt" });
+  commit(win, PAGE);
+  win.webContents.emit("before-input-event", event, { type: "keyUp", key: "Alt" });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+});
+
+it("#312: only the active app page can keep F10 for the controlled computer until reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const focus = recorded.handlers.get("clawtrate:computer-keys")!;
+  const own = { sender: webContents, senderFrame: webContents.mainFrame };
+  const down = (key: string, type = "keyDown") => {
+    const event = { preventDefault: vi.fn() };
+    webContents.emit("before-input-event", event, { type, key });
+    return event.preventDefault.mock.calls.length;
+  };
+  vi.spyOn(webContents, "isLoadingMainFrame").mockReturnValue(true);
+  focus({ ...own, senderFrame: { ...own.senderFrame } }, true);
+  focus(own, "true");
+  expect(down("F10")).toBe(1);
+  focus(own, true);
+  expect(down("F10")).toBe(0);
+  expect(down("Alt")).toBe(0);
+  expect(down("Alt", "keyUp")).toBe(1);
+  focus(own, false);
+  expect(down("F10")).toBe(1);
+  focus(own, true);
+  commit(win, PAGE);
+  expect(down("F10")).toBe(1);
+  expect(recorded.popup).toHaveBeenCalledTimes(4);
 });
 
 it("F-523: a missing button or a different document leaves only the native menu", async () => {

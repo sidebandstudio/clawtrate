@@ -36,6 +36,8 @@ export type DesktopHostApi = {
   setBadge(count: number): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
+  /** On Windows, leave F10 with the focused computer view while it handles keys. */
+  computerKeys(focused: boolean): void;
   /** Open the window's menu at a point in the page's CSS px; on Windows only, where no menu bar shows. */
   windowMenu(at: { x: number; y: number; keyboard: boolean }): void;
   /**
@@ -244,6 +246,7 @@ const api: DesktopHostApi = {
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
+  computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),
   onWindowMenuKey(listener) {
     const handler = () => listener();

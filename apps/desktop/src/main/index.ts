@@ -238,6 +238,8 @@ const APP_DOCUMENT = documentUrl(APP_PAGE);
 let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
+// The focused picture already handles function keys while the person controls another computer.
+const computerKeys = new WeakSet<WebContents>();
 /** A patch is relative to the snapshot this document received at startup or its last patch. */
 const lastSentState = new WeakMap<WebContents, ClawtrateState>();
 
@@ -438,10 +440,23 @@ function followMenuKeys(win: BrowserWindow): void {
   contents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) cancel();
   });
+  contents.on("did-navigate", () => {
+    cancel();
+    computerKeys.delete(contents);
+  });
   win.on("blur", cancel);
   win.on("closed", cancel);
   contents.on("before-input-event", (event, input) => {
+    // Measuring the button takes a round trip. Keep keys intended for the menu from acting
+    // on the field underneath it. Escape dismisses the request even before the menu appears.
+    if (pending !== undefined && input.type === "keyDown") {
+      if (input.isComposing) return cancel();
+      event.preventDefault();
+      if (input.key === "Escape") cancel();
+      return;
+    }
     if (!keys.press(input)) return;
+    if (input.key === "F10" && computerKeys.has(contents)) return;
     event.preventDefault();
     cancel();
     const menu = Menu.getApplicationMenu();
@@ -1053,6 +1068,12 @@ async function main(): Promise<void> {
       },
       count,
     );
+  });
+  // This only leaves a real key with the focused page. It cannot send input by itself.
+  ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
+    if (process.platform !== "win32" || !fromAppPage(event)) return;
+    if (focused === true) computerKeys.add(event.sender);
+    else computerKeys.delete(event.sender);
   });
   // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
   ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {

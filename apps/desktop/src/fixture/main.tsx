@@ -55,6 +55,7 @@ import { callScene } from "./call-scene.ts";
 import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
+import { followComputerKeys } from "../renderer/computer-keys.ts";
 import { menuKeys } from "../window-keys.ts";
 
 const params = new URLSearchParams(location.search);
@@ -146,6 +147,10 @@ if (onWindows) {
     root.style.setProperty("--titlebar-area-height", `${40 / zoom}px`);
   }
   windowFullScreen(params.get("fullScreen") === "true");
+  let computerKeys = false;
+  followComputerKeys((focused) => {
+    computerKeys = focused;
+  });
   const keys = menuKeys();
   const watch = (type: "keyDown" | "keyUp") => (event: KeyboardEvent) => {
     const key = {
@@ -159,6 +164,7 @@ if (onWindows) {
       meta: event.metaKey,
     };
     if (!keys.press(key)) return;
+    if (key.key === "F10" && computerKeys) return;
     // The window keeps the key from the page.
     event.preventDefault();
     event.stopImmediatePropagation();

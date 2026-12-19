@@ -75,6 +75,15 @@ describe("the window's menu keys", () => {
     ).toEqual([]);
   });
 
+  it("#312: composing text keeps F10 and an Alt release out of the Windows menu", () => {
+    expect(opening(down("F10", { isComposing: true }))).toEqual([]);
+    expect(opening(down("Alt"), up("Alt", { isComposing: true }))).toEqual([]);
+    expect(
+      opening(down("Alt"), down("Alt", { isAutoRepeat: true, isComposing: true }), up("Alt")),
+    ).toEqual([]);
+    expect(opening(down("Alt"), up("Alt", { control: true }))).toEqual([]);
+  });
+
   it("F-523: an Alt held while composing text, or forgotten by a press or lost focus, opens nothing", () => {
     expect(opening(down("Alt", { isComposing: true }), up("Alt"))).toEqual([]);
     const watch = menuKeys();

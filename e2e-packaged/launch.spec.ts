@@ -218,12 +218,14 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
-  // On Windows, `windowMenu` asks for the menu at a point, `onWindowMenuKey` hears F10 or Alt
+  // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
+  // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
   // Only on a Mac, `haptic` asks for a tap on the trackpad. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chooseFolder",
+    "computerKeys",
     "desktopUpdates",
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),

@@ -11,6 +11,7 @@ import { StartupTitleBar } from "../../../../packages/ui/src/TitleBar.tsx";
 import { createDesktopBridge } from "./bridge-desktop.ts";
 import { createWebBridge } from "./bridge-web.ts";
 import { keepCaptionColor } from "./caption-color.ts";
+import { followComputerKeys } from "./computer-keys.ts";
 
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
@@ -33,6 +34,7 @@ async function boot() {
     });
     if (api.platform === "win32") {
       keepCaptionColor();
+      followComputerKeys(api.computerKeys);
       // In full screen Windows draws no caption buttons, though it still says where they would be.
       api.onFullScreen((full) =>
         document.documentElement.toggleAttribute("data-full-screen", full),

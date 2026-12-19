@@ -20,13 +20,17 @@ export function menuKeys(): { press(key: WindowKey): boolean; forget(): void } {
   let alone = false;
   return {
     press({ type, key, isAutoRepeat, isComposing, shift, control, alt, meta }) {
+      if (isComposing) {
+        alone = false;
+        return false;
+      }
       const plain = !shift && !control && !meta;
       if (key === "Alt") {
         if (type === "keyDown") {
-          if (!isAutoRepeat) alone = plain && !isComposing;
+          if (!isAutoRepeat) alone = plain;
           return false;
         }
-        const opens = type === "keyUp" && alone;
+        const opens = type === "keyUp" && alone && plain;
         alone = false;
         return opens;
       }
