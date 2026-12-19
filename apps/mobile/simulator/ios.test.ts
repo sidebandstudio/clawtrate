@@ -130,6 +130,7 @@ import {
   tap,
   backToBots,
   navBack,
+  homeBar,
   chatAction,
   chatTasks,
   openBotTasks,
@@ -366,7 +367,7 @@ const SETTINGS_SCROLL_MS = 120_000;
 /** The welcome's line for someone with only the phone, as VoiceOver reads it, its link inside. */
 const getMacLine = `${SETUP_CODE_WORDS.getMac}${SETUP_CODE_WORDS.macSite}.`;
 
-const openSettings = [tap({ id: "settings-button" }), waitFor({ id: "settings" }, 20_000)];
+const openSettings = [tap(homeBar.settings), waitFor({ id: "settings" }, 20_000)];
 
 /** The system's dialog for notifications. */
 const ASKING = { text: ".*Would Like to Send You Notifications.*" };
@@ -779,7 +780,7 @@ describe("the iOS app", () => {
     // goes into it. A fresh device's first keyboard shows its tip about sliding to type, closed
     // once it has come.
     const openSearch: Step[] = [
-      tap({ id: "search-button", text: "Search" }),
+      tap(homeBar.search),
       waitFor({ id: "search-field" }, 20_000),
       still,
       {
@@ -884,7 +885,7 @@ describe("the iOS app", () => {
       see({ id: "search-field", text: "transcode" }),
       tap({ id: "search-cancel" }),
       waitFor({ id: "home" }, 20_000),
-      tap({ id: "search-button" }),
+      tap(homeBar.search),
       waitFor({ id: "search-field" }, 20_000),
       still,
       notSee({ id: "search-field", text: "transcode" }),
@@ -924,7 +925,7 @@ describe("the iOS app", () => {
       await steps("search-long-title-sender", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${hyssop}` }, 60_000),
-        tap({ id: "search-button", text: "Search" }),
+        tap(homeBar.search),
         waitFor({ id: "search-field" }, 20_000),
         still,
         {
@@ -1111,7 +1112,7 @@ describe("the iOS app", () => {
       await steps("before-drop", [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${sorrel}` }),
-        see({ id: "connection-dot-connected" }),
+        see({ text: "Settings, Connected to .+" }),
       ]);
       await link.cut();
       await steps("dropped", [
@@ -1123,8 +1124,9 @@ describe("the iOS app", () => {
         see({ id: "status-strip-action", text: "Retry now" }),
         see({ id: `bot-${sorrel}` }),
         see({ id: `bot-${tansy}` }),
-        // On the engine the button is "Settings"; its value names the machine (a unit test reads it).
-        see({ id: "settings-button", text: "Settings" }),
+        // Settings' words name the machine it can't reach.
+        see({ text: "Settings, .*" }),
+        notSee({ text: "Settings, Connected to .+" }),
       ]);
       await shoot("reconnecting");
       // Retry now starts the waits again from the first even though the engine stays out of reach.
@@ -1161,7 +1163,7 @@ describe("the iOS app", () => {
       await link.restore();
       // The app reconnects on its own schedule; nothing is tapped that reconnecting takes away.
       await steps("returns", [
-        waitFor({ id: "connection-dot-connected" }, 120_000),
+        waitFor({ text: "Settings, Connected to .+" }, 120_000),
         waitGone({ id: "status-strip" }, 60_000),
         see({ id: `bot-${sorrel}` }),
       ]);
@@ -3059,7 +3061,7 @@ describe("the iOS app", () => {
           },
         );
         await open("search", [
-          tap({ id: "search-button" }),
+          tap(homeBar.search),
           waitFor({ id: "search-field" }),
           see(lit("Search bots, tasks, links and messages.")),
         ]);
@@ -3724,7 +3726,7 @@ describe("the iOS app", () => {
         await steps("frame-search", [
           waitFor({ id: "home" }, 120_000),
           homeRow({ id: `bot-${agrimony}` }),
-          tap({ id: "search-button" }),
+          tap(homeBar.search),
           waitFor({ id: "search-field" }),
           { pressKey: "Enter" },
         ]);
@@ -5035,19 +5037,20 @@ describe("the iOS app", () => {
         ]);
         const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
         expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
-        const inBar = async (...ids: string[]) => {
-          const boxes = await layout();
+        // By test id, or by the words of a system bar item, which has none.
+        const inBar = async (...ids: Array<string | RegExp>) => {
           for (const id of ids) {
-            expect(boxes.get(id), id).toHaveLength(1);
-            const box = boxes.get(id)![0]!;
+            const boxes = (await layout(id)).get(String(id));
+            expect(boxes, String(id)).toHaveLength(1);
+            const box = boxes![0]!;
             const center = (box.x1 + box.x2) / 2;
-            if (seen!.bar === "left") expect(center, id).toBeLessThan(seen!.safe.left);
-            else expect(center, id).toBeGreaterThan(seen!.width - seen!.safe.right);
+            if (seen!.bar === "left") expect(center, String(id)).toBeLessThan(seen!.safe.left);
+            else expect(center, String(id)).toBeGreaterThan(seen!.width - seen!.safe.right);
           }
         };
-        await inBar("settings-button", "search-button", "home-new-task");
+        await inBar(/^Settings, Connected to .+$/, "Search", "New task");
         await steps("engine-duo-bar-new-task", [
-          tap({ id: "home-new-task" }),
+          tap(homeBar.newTask),
           waitFor({ id: "new-task" }),
           waitFor({ id: "composer-field" }),
         ]);
@@ -5057,7 +5060,7 @@ describe("the iOS app", () => {
         await steps("engine-duo-bar-new-task-back", [navBack("Home"), waitFor({ id: "home" })]);
         await shoot("engine-duo-bar-home");
         await steps("engine-duo-bar-settings", [
-          tap({ id: "settings-button" }),
+          tap(homeBar.settings),
           waitFor({ id: "settings" }, 20_000),
         ]);
         await inBar("settings-close");
@@ -5175,7 +5178,7 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }),
       ];
       const openChooser = [
-        tap({ id: "settings-button" }),
+        tap(homeBar.settings),
         waitFor({ id: "settings" }),
         scrollTo({ id: "bubbles-open" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "bubbles-open" }),
@@ -5263,7 +5266,7 @@ describe("the iOS app", () => {
       const juno = (await engineBots(engine.url, engine.credential, ["Juno"]))[0]!;
       const task = await engineTask(engine.url, engine.credential, juno, "Water the ferns");
       const flip = [
-        tap({ id: "settings-button" }),
+        tap(homeBar.settings),
         waitFor({ id: "settings" }),
         scrollTo({ id: "recent-on-home" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "recent-on-home" }),
@@ -7003,7 +7006,7 @@ describe("the iOS app", () => {
           waitGone({ id: `bot-${pip}` }, 30_000),
           notSee({ id: `recent-preview-${roses}` }),
           see({ id: `bot-name-${otto}`, text: "Otto" }),
-          tap({ id: "search-button", text: "Search" }),
+          tap(homeBar.search),
           waitFor({ id: "search-field" }, 20_000),
           { inputText: "Roses" },
           // The words are in the status row's text, not on the row itself.
@@ -9443,7 +9446,7 @@ describe("the iOS app", () => {
       const back = { id: "back" };
       const home = { id: "home" };
       const field = { id: "composer-field" };
-      const start = { id: "home-new-task" };
+      const start = homeBar.newTask;
       const words = "Plan a Saturday walk";
       const shots = await shoot();
       if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
@@ -9463,8 +9466,8 @@ describe("the iOS app", () => {
         still,
         see({ id: `need-${question}` }),
         see(start),
-        see({ id: "settings-button" }),
-        see({ id: "search-button" }),
+        see(homeBar.settings),
+        see(homeBar.search),
         see({ id: "home-needs", text: "Needs you" }),
         see({ id: "home-recent", text: "Recent" }),
         see({ id: "home-bots", text: "Bots" }),
@@ -9490,19 +9493,26 @@ describe("the iOS app", () => {
       besideBots("new-bot-open");
       // F-624 also checks that Sort is absent when the engine offers no arrangement.
       if (boxes.has("home-sort")) besideBots("home-sort");
-      const controls = ["settings-button", "search-button", start.id];
+      // System bar items carry no test id: each is found by its words.
+      const controls = [/^Settings, Connected to .+$/, "Search", "New task"];
+      const barBox = (label: string | RegExp) =>
+        waitForLayout(String(label), (at) => at.get(String(label))?.[0], {
+          accessibleText: label,
+          ms: 10_000,
+        });
       if (isDuo) {
         const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
         expect(["left", "right"]).toContain(shape.bar);
-        for (const id of controls) {
-          const item = box(id);
+        for (const label of controls) {
+          const item = await barBox(label);
           const x = (item.x1 + item.x2) / 2;
-          if (shape.bar === "left") expect(x, id).toBeLessThan(shape.safe.left);
-          else expect(x, id).toBeGreaterThan(shape.width - shape.safe.right);
+          if (shape.bar === "left") expect(x, String(label)).toBeLessThan(shape.safe.left);
+          else expect(x, String(label)).toBeGreaterThan(shape.width - shape.safe.right);
         }
       } else {
-        for (const id of controls) expect(box(id).y2, id).toBeLessThanOrEqual(list.y1 + 1);
-        expect(box(start.id).x1).toBeGreaterThanOrEqual(box("search-button").x2);
+        for (const label of controls)
+          expect((await barBox(label)).y2, String(label)).toBeLessThanOrEqual(list.y1 + 1);
+        expect((await barBox("New task")).x1).toBeGreaterThanOrEqual((await barBox("Search")).x2);
       }
       const keyboard = () =>
         until("the composer above the keyboard", async () => {
@@ -9546,7 +9556,7 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field", text: ".*Add another packet.*" }),
         tap(back),
         waitFor({ id: "all-tasks" }),
-        tap(back),
+        navBack("Home"),
         waitFor(start),
         tap(start),
         waitFor({ id: "new-task" }),
