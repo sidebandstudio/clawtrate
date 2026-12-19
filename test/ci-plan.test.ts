@@ -110,11 +110,13 @@ describe("the plan", () => {
     }
   });
 
-  it("runs the Mac checks when the connection test or either native fixture changes alone", () => {
+  it("runs the Mac checks when the connection test or a native fixture changes alone", () => {
     for (const file of [
       "apps/desktop/test/computer-link.test.ts",
       "apps/desktop/test/mac/link-channel.c",
       "apps/desktop/test/mac/link-policy.m",
+      "apps/desktop/test/mac/retire-host.m",
+      "apps/desktop/test/mac/retire-host.ts",
     ])
       expect(pr([file]).macos, file).toBe(true);
   });

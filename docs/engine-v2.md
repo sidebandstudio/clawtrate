@@ -190,6 +190,8 @@ The standalone Mac engine ships without an app bundle. Only the desktop app carr
 
 The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Neither the engine nor the app starts it. Its tests use a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
 
+The [upgrade check](../apps/desktop/packaging/mac/retire-host.h) stays out of ordinary builds. Engine releases 0.2.95 through 0.2.112 carried a dormant background app. For an installed engine, the check includes the release kept for rollback. It verifies the old package, signatures and exact bundle contents before renaming the app folder and its identity file. It preserves the engine, the files and both update links. If interrupted, it checks the signed copy again before the second rename. A mismatch stops the connection.
+
 The following behavior applies to tests with a Mac host attached.
 
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
