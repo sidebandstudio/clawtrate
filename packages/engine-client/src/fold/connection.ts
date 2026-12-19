@@ -58,6 +58,7 @@ export function welcomed(
     routineRestore: frame.routineRestore === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
     calls: frame.calls === true,
+    briefs: frame.briefs === true,
     canAnswer: operate,
     canApprove: operate,
     canAdmin: frame.scopes.includes("manage"),

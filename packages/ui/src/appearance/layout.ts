@@ -1,4 +1,5 @@
 import { LAYOUT, type Layout } from "./theme-settings.ts";
+import type { Alive } from "./themes.ts";
 
 /** Where a scene starts before anyone frames it: both sides, close up, nothing moving. */
 export const DEFAULT_LAYOUT: Layout = {
@@ -102,14 +103,23 @@ type Marked = {
   style: { setProperty(name: string, value: string): void; removeProperty(name: string): void };
 };
 
-/** Mark the page with a layout's choices, or clear them all. */
-export function styleLayout(root: Marked, layout: Layout | null) {
+/**
+ * Mark the page with a layout's choices, or clear them all. With no layout, a gallery theme's own
+ * light or weather (`alive`) is marked alone, at Gentle: it moves beside the chat over the full
+ * picture, and nothing else of a layout applies.
+ */
+export function styleLayout(root: Marked, layout: Layout | null, alive: Alive | null = null) {
   const { dataset, style } = root;
+  const marks: Partial<Record<Choice, string>> | null =
+    layout ?? (alive && { ...alive, motion: DEFAULT_LAYOUT.motion });
   for (const key of Object.keys(LAYOUT) as Choice[]) {
     const name = "scene" + key[0]!.toUpperCase() + key.slice(1);
-    if (!layout) delete dataset[name];
-    else if (dataset[name] !== layout[key]) dataset[name] = layout[key];
+    const value = marks?.[key];
+    if (!value) delete dataset[name];
+    else if (dataset[name] !== value) dataset[name] = value;
   }
+  if (layout || !alive) delete dataset.sceneAlive;
+  else if (dataset.sceneAlive !== "") dataset.sceneAlive = "";
   if (layout && layout.emblem !== "none") {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${EMBLEMS[layout.emblem]}" fill="none" stroke="black" stroke-linecap="round" stroke-width="1.6"/></svg>`;
     style.setProperty("--scene-emblem", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);

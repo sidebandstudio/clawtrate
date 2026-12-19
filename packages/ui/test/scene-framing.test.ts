@@ -419,3 +419,102 @@ describe("light and weather, beside the chat and never behind its text", () => {
       }
     });
 });
+
+describe("the gallery's own light and weather, with no layout", () => {
+  const pixel = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    return Uint8ClampedArray.of(n >> 16, (n >> 8) & 255, n & 255, 255);
+  };
+  // Each gallery theme by its drawn scene: what moves in dark and in light (null: nothing), and the
+  // scene's bound at 1440 with the step the chat takes today, which this never changes.
+  type Side = readonly [alive: string | null, bound: string, step: ArtContrast];
+  const GALLERY: readonly [id: string, dark: Side, light: Side][] = [
+    ["clawtrate", ["glints", "#fff6d5", "original"], ["glints", "#113746", "original"]],
+    ["sundown", [null, "#fff3c8", "original"], [null, "#32243e", "original"]],
+    ["iris", ["stars", "#fff0fd", "quiet"], [null, "#3a275e", "original"]],
+    ["ocean", ["snow", "#fff7fb", "quiet"], [null, "#203c62", "original"]],
+    ["grove", ["pollen", "#fff7cc", "original"], ["pollen", "#20463f", "original"]],
+    ["ember", ["embers", "#ffe59c", "original"], ["embers", "#572327", "original"]],
+    ["downtown", ["rain", "#fff38b", "original"], [null, "#141234", "original"]],
+    ["blossom", ["petals", "#fff4d1", "original"], ["petals", "#502246", "original"]],
+    ["moonrise", ["stars", "#fff1de", "original"], [null, "#26224f", "original"]],
+    ["lagoon", ["glints", "#fff8de", "quiet"], ["glints", "#0d4255", "original"]],
+    ["solstice", ["snow", "#ffffde", "original"], [null, "#513436", "original"]],
+    ["graphite", [null, "#ffffff", "quiet"], [null, "#2d3039", "original"]],
+    ["orchid", ["petals", "#ffedd5", "quiet"], ["petals", "#421d49", "original"]],
+    ["afterglow", ["glints", "#fff8ca", "quiet"], ["glints", "#3a1c40", "original"]],
+  ];
+  const named = (alive: { effect: string; aura: string } | undefined) =>
+    alive ? (alive.effect === "none" ? alive.aura : alive.effect) : null;
+
+  it("#3494: gives every gallery theme its scene's light or weather, in each appearance", () => {
+    expect(THEMES.map((theme) => theme.id)).toEqual(GALLERY.map(([id]) => id));
+    for (const [id, [dark], [light]] of GALLERY) {
+      const theme = THEMES.find((each) => each.id === id)!;
+      expect([named(theme.alive?.dark), named(theme.alive?.light)], id).toEqual([dark, light]);
+      // One or the other, never both, and nothing else of a layout: no framing change.
+      for (const side of Object.values(theme.alive ?? {}))
+        expect(side.effect === "none" || side.aura === "none", id).toBe(true);
+      expect(theme.layout, id).toBeUndefined();
+    }
+  });
+
+  it("#3494: leaves Sundown and Graphite still, and rain, stars and snow still in light", () => {
+    const of = (id: string) => THEMES.find((each) => each.id === id)!;
+    expect(of("sundown").alive).toBeUndefined();
+    expect(of("graphite").alive).toBeUndefined();
+    // Pale weather on a light sky can't be seen, so it never runs there.
+    for (const [id, effect] of [
+      ["downtown", "rain"],
+      ["iris", "stars"],
+      ["moonrise", "stars"],
+      ["ocean", "snow"],
+      ["solstice", "snow"],
+    ] as const)
+      expect(of(id).alive, id).toEqual({ dark: { effect, aura: "none" } });
+  });
+
+  it("#3494: marks the light or weather alone, at Gentle, gives way to a layout, and clears", () => {
+    const { root, dataset, style } = page();
+    styleLayout(root, null, { effect: "snow", aura: "none" });
+    expect(dataset).toEqual({
+      sceneAlive: "",
+      sceneEffect: "snow",
+      sceneAura: "none",
+      sceneMotion: "slow",
+    });
+    expect(style.size).toBe(0);
+    // A layout is the person's own: its choices, none included, and no gallery mark.
+    styleLayout(root, { ...DEFAULT_LAYOUT, motion: "still" }, { effect: "snow", aura: "none" });
+    expect(dataset).toMatchObject({ sceneEffect: "none", sceneMotion: "still" });
+    expect(dataset.sceneAlive).toBeUndefined();
+    styleLayout(root, null, { effect: "none", aura: "glints" });
+    expect(dataset).toEqual({
+      sceneAlive: "",
+      sceneEffect: "none",
+      sceneAura: "glints",
+      sceneMotion: "slow",
+    });
+    styleLayout(root, null);
+    expect(dataset).toEqual({});
+    expect(style.size).toBe(0);
+  });
+
+  for (const [id, dark, light] of GALLERY)
+    it(`#3494: keeps ${id}'s contrast step in dark and light`, () => {
+      const theme = THEMES.find((each) => each.id === id)!;
+      const still = { ...theme, alive: undefined };
+      for (const [mode, [, bound, step]] of [
+        ["dark", dark],
+        ["light", light],
+      ] as const) {
+        const colours = wallpaperColours(theme, mode);
+        expect(
+          wallpaperContrast(pixel(bound), mode, colours, theme.look, framingOf(theme.layout)),
+        ).toMatchObject({ step });
+        expect(checkPixelsOverTheme(theme, pixel(bound))).toBe(
+          checkPixelsOverTheme(still, pixel(bound)),
+        );
+      }
+    });
+});
