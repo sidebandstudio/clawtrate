@@ -714,20 +714,22 @@ async function main(): Promise<void> {
     if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
   });
 
-  // One bridge session per window, so a closed window releases its transcripts.
+  // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
     const contents = event.sender;
     let session = sessions.get(contents.id);
     if (!session) {
-      // The window's starts of bringing bots over whose answer never came are its document's.
-      const created = engine!.session(policy, windowRecovery(contents));
-      sessions.set(contents.id, created);
-      contents.once("destroyed", () => {
-        created.dispose();
-        sessions.delete(contents.id);
+      const id = contents.id;
+      const recovery = windowRecovery(contents, () => {
+        const old = sessions.get(id);
+        sessions.delete(id);
+        if (window && !window.isDestroyed() && window.webContents === contents)
+          notifications.calling(null);
+        old?.dispose();
       });
-      session = created;
+      session = engine!.session(policy, recovery);
+      sessions.set(id, session);
     }
     const command = parseBridgeCommand(raw);
     // Another computer's setup link is a credential: only the app's own page uses one, only while

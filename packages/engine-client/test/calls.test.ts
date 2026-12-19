@@ -179,3 +179,87 @@ describe("#3340: an engine whose welcome doesn't say it keeps calls", () => {
     expect(shown.outbox).toEqual([]);
   });
 });
+
+it("#3535: losing a start answer and its viewer ends only the accepted call on reconnect", async () => {
+  const { me, key, address } = await setUp({ reconnect: false });
+  const watch = await peer(address);
+  await watch.apply({ type: "openSession", key });
+  me.hold.when = (frame) => frame.t === "result";
+  const starting = me.apply({ type: "startCall", key });
+  const live = await until(watch.client, (state) => state.transcripts[key]?.calls?.[0]);
+  expect(live.ended).toBeNull();
+  me.client.suspend();
+  await expect(starting).rejects.toThrow();
+  me.session.dispose();
+  expect(commands(me).filter((c) => c.kind === "call.end")).toHaveLength(0);
+  me.hold.when = null;
+  await me.client.connect({ url: address });
+  await until(
+    me.client,
+    (state) => state.connection.status === "connected" && !state.transcripts[key],
+  );
+  await expect.poll(() => callOf(watch.client.state, key, live.id)?.ended).toBe("hung-up");
+  expect(commands(me).filter((c) => c.kind === "call.end")).toEqual([
+    { kind: "call.end", payload: { callId: live.id } },
+  ]);
+});
+
+it("#3535: disposing a viewer with a refused start cannot end the other viewer's call", async () => {
+  const { me, key, address } = await setUp();
+  const { callId } = await me.apply({ type: "startCall", key });
+  const other = await peer(address);
+  await other.apply({ type: "openSession", key });
+  await until(other.client, (state) => callOf(state, key, callId));
+  await expect(other.apply({ type: "startCall", key })).rejects.toThrow();
+  other.session.dispose();
+  expect(commands(other).some((c) => c.kind === "call.end")).toBe(false);
+  expect(callOf(me.client.state, key, callId)?.ended).toBeNull();
+});
+
+it("#3535: reattaching to another engine sends it nothing about the old call", async () => {
+  const { me, key } = await setUp({ reconnect: false });
+  const other = await engine([]);
+  await me.apply({ type: "startCall", key });
+  me.client.suspend();
+  await me.client.connect({ url: other.address });
+  await until(me.client, (state) => state.connection.status === "connected");
+  me.session.dispose();
+  expect(me.sockets.at(-1)!.sent.filter((frame) => frame.t === "command")).toEqual([]);
+});
+
+it("#3535: a closed task releases its delayed start without granting the page access again", async () => {
+  const { me, key, address } = await setUp();
+  const other = await peer(address);
+  await other.apply({ type: "openSession", key });
+  const answer = Promise.withResolvers<void>();
+  me.hold.when = (frame) => frame.t === "result";
+  me.hold.onHeld = answer.resolve;
+  const start = me.apply({ type: "startCall", key });
+  await answer.promise;
+  await me.apply({ type: "closeSession", key });
+  me.hold.when = null;
+  for (const held of me.hold.frames.splice(0)) held.deliver();
+  const { callId } = await start;
+  await expect(me.apply({ type: "endCall", key, callId })).rejects.toThrow(
+    "That task isn't open in this view.",
+  );
+  await until(other.client, (state) => callOf(state, key, callId)?.ended === "hung-up");
+  expect(commands(me).filter((c) => c.kind === "call.end")).toHaveLength(1);
+});
+
+it("#3535: a start lost before reaching the engine is never made on reconnect", async () => {
+  const { me, key, address } = await setUp({
+    reconnect: false,
+    withhold: (frame) => frame.kind === "call.start",
+  });
+  const start = me.apply({ type: "startCall", key });
+  await expect.poll(() => commands(me).at(-1)?.kind).toBe("call.start");
+  me.client.suspend();
+  await expect(start).rejects.toThrow();
+  await me.client.connect({ url: address });
+  await until(
+    me.client,
+    (state) => state.connection.status === "connected" && !state.transcripts[key]?.behind,
+  );
+  expect(me.sockets.at(-1)!.sent.filter((frame) => frame.t === "command")).toEqual([]);
+});

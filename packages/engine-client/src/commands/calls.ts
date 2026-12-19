@@ -1,9 +1,12 @@
 // Calls with a task's bot, each as the engine's own command. Only an engine whose welcome says it
 // keeps calls (`ConnectionState.calls`) is sent one: on any other, each is refused with
 // `NotAvailable` before anything goes, as the engine would refuse a kind it doesn't know.
+import { randomId } from "@clawtrate/core";
+import type { Payload } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { NotAvailable } from "../errors.ts";
-import type { Handlers } from "../session.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
+import { ALREADY_WAITING } from "../requests.ts";
+import type { Handlers, Viewer } from "../session.ts";
 
 /** The client, once its engine has said it keeps calls. */
 function calling(client: EngineClient): EngineClient {
@@ -11,23 +14,115 @@ function calling(client: EngineClient): EngineClient {
   return client;
 }
 
+/**
+ * The viewer that asked for this start may be gone before its answer reaches the screen.
+ * Keep its task followed until the answer, or the event naming that exact command, identifies
+ * the call. A call found just by task or device might belong to another window.
+ */
+async function start(viewer: Viewer, key: string, payload: Payload) {
+  const { client } = viewer;
+  const engine = client.state.connection.gatewayId;
+  const commandId = randomId();
+  let id: string | undefined;
+  let lost = false;
+  let leaving = false;
+  let ending = false;
+  let following = true;
+  let cut = false;
+
+  const unfollow = () => {
+    if (!following) return;
+    following = false;
+    client.unfollow(key);
+  };
+  const forget = () => {
+    stop();
+    if (viewer.call === owned) delete viewer.call;
+    unfollow();
+  };
+  const finish = async (callId: string, incomplete = false) => {
+    if (ending) return;
+    ending = true;
+    cut ||= incomplete;
+    try {
+      await client.command("call.end", { callId, ...(cut && { incomplete: true }) });
+      forget();
+    } catch (error) {
+      ending = false;
+      if (error instanceof OutcomeUnknownError || !client.sendsNow()) {
+        leaving = true;
+        check();
+      } else forget();
+      throw error;
+    }
+  };
+  const check = () => {
+    if (viewer.call !== owned) return;
+    const { status, gatewayId, calls } = client.state.connection;
+    if (status !== "connected") {
+      leaving = true;
+      return;
+    }
+    if (gatewayId !== engine || !calls) return forget();
+    const record = client.record(key);
+    if (!id) {
+      if (!lost || client.state.transcripts[key]?.behind) return;
+      if (record?.lastCallStart?.commandId !== commandId) return forget();
+      id = record.lastCallStart.callId;
+    }
+    if (record?.calls?.some((call) => call.id === id && call.ended !== null)) return forget();
+    if (leaving && !ending && client.sendsNow()) void finish(id).catch(() => {});
+  };
+  const owned = {
+    key,
+    leave() {
+      leaving = true;
+      check();
+    },
+    end(callId: string, incomplete?: boolean) {
+      return callId === id ? finish(callId, incomplete) : undefined;
+    },
+  };
+  const stop = client.store.subscribe(check);
+  viewer.call = owned;
+  client.follow(key);
+  try {
+    const { made } = await client.commandOnce("call.start", payload, commandId);
+    id = made[0]!;
+    check();
+    unfollow();
+    return { callId: id };
+  } catch (error) {
+    if (error instanceof OutcomeUnknownError) {
+      lost = leaving = true;
+      id = error.made?.[0];
+      check();
+    } else forget();
+    throw error;
+  }
+}
+
 export const CALL_COMMANDS = {
   /** A call with the task's bot, its speech on this device; the engine names who started it. */
-  async startCall(command, { client, mine }) {
-    const taskId = mine(command.key);
+  async startCall(command, viewer) {
+    const taskId = viewer.mine(command.key);
+    calling(viewer.client);
+    if (viewer.call) throw new Error(ALREADY_WAITING);
     const { voice, pace } = command;
-    const { made } = await calling(client).command("call.start", {
+    return start(viewer, taskId, {
       taskId,
       speech: "local",
       ...(voice === undefined ? {} : { voice }),
       ...(pace === undefined ? {} : { pace }),
     });
-    return { callId: made[0]! };
   },
-  async endCall(command, { client, mine }) {
-    mine(command.key);
+  async endCall(command, viewer) {
+    viewer.mine(command.key);
+    const client = calling(viewer.client);
     const { callId, incomplete } = command;
-    await calling(client).command("call.end", { callId, ...(incomplete && { incomplete }) });
+    const ending = viewer.call?.end(callId, incomplete);
+    if (ending) return ending;
+    await client.command("call.end", { callId, ...(incomplete && { incomplete }) });
   },
   /**
    * What the person said, as the task's message said in the call: shown in the task at once while

@@ -81,7 +81,7 @@ async function callEngine() {
     given,
     named,
     /** The page, served by a web host on this engine as its owner's own app. */
-    async openAsOwner(page: Page) {
+    async openAsOwner(page: Page, holdStart = false) {
       const runtime = (await startHostRuntime({
         kind: "web",
         displayName: "Clawtrate Web",
@@ -89,6 +89,27 @@ async function callEngine() {
         engine: { port: engine.port, ownerSecret: SECRET, engineId: engine.engineId, dropped() {} },
       })) as EngineHostRuntime;
       stops.unshift(() => runtime.stop());
+      // Hold only delivery to the page. The engine and host have already accepted the start.
+      const answer = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      let started = false;
+      if (holdStart) {
+        const session = runtime.session.bind(runtime);
+        runtime.session = (...args) => {
+          const view = session(...args);
+          const apply = view.apply.bind(view);
+          view.apply = async (command) => {
+            const result = await apply(command);
+            if (command.type === "startCall") {
+              started = true;
+              await answer.promise;
+            }
+            if (started && command.type === "closeSession") closed.resolve();
+            return result;
+          };
+          return view;
+        };
+      }
       const token = createAccessToken();
       const host = startWebHost({
         runtime,
@@ -101,6 +122,14 @@ async function callEngine() {
       await new Promise((listening) => host.server.once("listening", listening));
       const { port } = host.server.address() as AddressInfo;
       await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+      return {
+        release: answer.resolve,
+        closed: closed.promise,
+        started: () => started,
+        detach: () => runtime.detach(),
+        reconnect: () =>
+          runtime.reattach({ port: engine.port, ownerSecret: SECRET, engineId: engine.engineId }),
+      };
     },
     async remove() {
       for (const stop of stops) await stop().catch(() => {});
@@ -303,3 +332,70 @@ test("#3535: a call made from the screen on scripted listening and voice: Call, 
     await engine.remove();
   }
 });
+
+for (const exit of ["reconnect", "task switch", "reload", "renderer loss"] as const) {
+  for (const pending of [false, true]) {
+    test(`#3535: ${exit} releases the device's call ${pending ? "with the start answer delayed" : "while listening"}`, async ({
+      page,
+    }) => {
+      const engine = await callEngine();
+      try {
+        const { owner } = engine;
+        const botId = (
+          await owner.command("bot.create", {
+            name: BOT,
+            job: "Keeps the day's plan.",
+            agent: "codex",
+          })
+        ).made[0]!;
+        await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
+        const task = async (title: string) =>
+          (await owner.command("task.create", { botId, title })).made[0]!;
+        const today = await task("Today");
+        const tomorrow = await task("Tomorrow");
+        owner.follow(today);
+        const record = () => owner.record(today)?.calls?.[0];
+        await page.addInitScript((abrupt) => {
+          Object.assign(window, { clawtrateScriptedCall: "on" });
+          if (abrupt)
+            window.addEventListener("pagehide", (event) => event.stopImmediatePropagation(), true);
+        }, exit === "renderer loss");
+        const host = await engine.openAsOwner(page, pending);
+        await page
+          .getByTestId("bot-list")
+          .getByRole("button", { name: new RegExp(`^${BOT}(,|$)`) })
+          .click();
+        const choose = (title: string) =>
+          page
+            .getByRole("list", { name: `${BOT}'s tasks` })
+            .getByTestId("task")
+            .filter({ hasText: title })
+            .click();
+        await choose("Today");
+        await page.getByTestId("composer").getByTestId("call").click();
+        if (pending) await expect.poll(host.started).toBe(true);
+        else await expect(page.getByTestId("call-state")).toContainText("Listening");
+        await expect.poll(() => record()?.ended).toBe(null);
+        const id = record()!.id;
+        if (exit === "reconnect") {
+          // This observer keeps the device connected so the engine's drop timer cannot end it.
+          host.detach();
+          await expect(page.getByTestId(pending ? "call-calling" : "call-strip")).toHaveCount(0);
+          expect(record()?.ended).toBeNull();
+          await host.reconnect();
+        } else if (exit === "task switch") {
+          await choose("Tomorrow");
+          if (pending) await host.closed;
+        } else if (exit === "reload") await page.reload();
+        else await page.close();
+        host.release();
+        await expect.poll(() => record()?.ended).toBe("hung-up");
+        expect(record()?.id).toBe(id);
+        const next = await owner.command("call.start", { taskId: tomorrow, speech: "local" });
+        expect(next.made).toHaveLength(1);
+      } finally {
+        await engine.remove();
+      }
+    });
+  }
+}
