@@ -6658,74 +6658,74 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Ada"]));
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
-      try {
-        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
-          const tag = size === "large" ? "default" : "ax5";
-          textSize(size);
-          launch({ fresh: true, engine: true });
-          const composer = await beforePicture(
-            `engine-hidden-composer-${tag}`,
-            [
-              waitFor({ id: "home" }, 120_000),
-              homeRow({ id: `bot-${ada}` }),
-              tap({ id: `bot-${ada}` }),
-              waitFor({ id: "composer-field" }, 60_000),
-              typeInto("composer-field", "/"),
-              notSee({ text: ".*Your skill.*" }),
-              notSee({ id: "skill-line" }),
-              typeInto("composer-field", "Water the beds"),
-              notSee({ id: "token-chip" }),
-            ],
-            "dark",
-          );
-          // Held, the bot's sent reply offers Reply, React and Copy: the engine keeps a reply's
-          // reference. Sent once: Ada's second turn holds until it is stopped.
-          if (tag === "default")
-            composer.push(
-              tap({ id: "send" }),
-              waitFor(lit(ENGINE_REPLY), 120_000),
-              waitGone({ id: "stop" }, 60_000),
-              { longPressOn: { text: lit(ENGINE_REPLY) } },
-              waitFor("Select Text", 10_000),
-              see("Reply"),
-              see("React"),
-              see("Copy"),
-              closeMenu,
-              waitGone("Select Text", 10_000),
-            );
-          await steps(`engine-hidden-task-${tag}`, [
-            ...composer,
-            ...chatAction("Task details"),
-            waitFor({ id: "task-info" }, 20_000),
-            notSee({ id: "phone-computer-row" }),
-          ]);
-          await shoot(`engine-hidden-task-${tag}`, "dark");
-          launch({ engine: true });
-          const settings = await beforePicture(
-            `engine-hidden-settings-${tag}`,
-            [
-              waitFor({ id: "home" }, 120_000),
-              ...openSettings,
-              waitFor({ id: "usage-open" }),
-              notSee({ id: "conversation-open" }),
-              notSee({ text: "Chats" }),
-            ],
-            "dark",
-          );
-          await steps(`engine-hidden-usage-${tag}`, [
-            ...settings,
-            tap({ id: "usage-open" }),
-            waitFor({ id: "usage-screen" }, 20_000),
-            waitFor({ text: "Limits" }, 20_000),
-            notSee({ id: "usage-period-week" }),
-            notSee({ id: "usage-all-total" }),
-          ]);
-          await shoot(`engine-hidden-usage-${tag}`, "dark");
-        }
-      } finally {
-        textSize("large");
+      // A stalled Simulator can fail cleanup too. Keep the original flow failure in the report.
+      onTestFinished(() => {
         simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+        const tag = size === "large" ? "default" : "ax5";
+        if (size !== "large") onTestFinished(() => textSize("large"));
+        textSize(size);
+        launch({ fresh: true, engine: true });
+        const composer = await beforePicture(
+          `engine-hidden-composer-${tag}`,
+          [
+            waitFor({ id: "home" }, 120_000),
+            homeRow({ id: `bot-${ada}` }),
+            tap({ id: `bot-${ada}` }),
+            waitFor({ id: "composer-field" }, 60_000),
+            typeInto("composer-field", "/"),
+            notSee({ text: ".*Your skill.*" }),
+            notSee({ id: "skill-line" }),
+            typeInto("composer-field", "Water the beds"),
+            notSee({ id: "token-chip" }),
+          ],
+          "dark",
+        );
+        // Held, the bot's sent reply offers Reply, React and Copy: the engine keeps a reply's
+        // reference. Sent once: Ada's second turn holds until it is stopped.
+        if (tag === "default")
+          composer.push(
+            tap({ id: "send" }),
+            waitFor(lit(ENGINE_REPLY), 120_000),
+            waitGone({ id: "stop" }, 60_000),
+            { longPressOn: { text: lit(ENGINE_REPLY) } },
+            waitFor("Select Text", 10_000),
+            see("Reply"),
+            see("React"),
+            see("Copy"),
+            closeMenu,
+            waitGone("Select Text", 10_000),
+          );
+        await steps(`engine-hidden-task-${tag}`, [
+          ...composer,
+          ...chatAction("Task details"),
+          waitFor({ id: "task-info" }, 20_000),
+          notSee({ id: "phone-computer-row" }),
+        ]);
+        await shoot(`engine-hidden-task-${tag}`, "dark");
+        launch({ engine: true });
+        const settings = await beforePicture(
+          `engine-hidden-settings-${tag}`,
+          [
+            waitFor({ id: "home" }, 120_000),
+            ...openSettings,
+            waitFor({ id: "usage-open" }),
+            notSee({ id: "conversation-open" }),
+            notSee({ text: "Chats" }),
+          ],
+          "dark",
+        );
+        await steps(`engine-hidden-usage-${tag}`, [
+          ...settings,
+          tap({ id: "usage-open" }),
+          waitFor({ id: "usage-screen" }, 20_000),
+          waitFor({ text: "Limits" }, 20_000),
+          notSee({ id: "usage-period-week" }),
+          notSee({ id: "usage-all-total" }),
+        ]);
+        await shoot(`engine-hidden-usage-${tag}`, "dark");
       }
     },
   );
