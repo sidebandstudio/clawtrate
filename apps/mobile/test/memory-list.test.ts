@@ -58,7 +58,7 @@ it("F-762: memory on iPhone says the folder is missing and offers no change, Und
   });
   const root = renderer.root;
   const forget = buttons(root).find((node) => node.props.label === "Forget")!;
-  await act(async () => forget.props.onPress());
+  await act(async () => forget.props.onPress({ nativeEvent: {} }));
   expect(buttons(root).some(off)).toBe(false);
   expect(root.findAll((node) => node.props.testID === "memory-undo")).toHaveLength(1);
 
