@@ -28,6 +28,26 @@ export function pruneAccess(db: DatabaseSync, now: number): void {
   db.prepare("DELETE FROM connection_log WHERE occurred_at < ?").run(now - RETENTION_MS);
 }
 
+function trimAccess(db: DatabaseSync, now: number) {
+  pruneAccess(db, now);
+  db.prepare(`DELETE FROM connection_log WHERE id <=
+    (SELECT id FROM connection_log ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(MAX_ENTRIES);
+}
+
+/** One row per affected account, in the same transaction as the successful move. */
+export function logRemoval(db: DatabaseSync, botId: string, removedBy: string) {
+  const now = Date.now();
+  db.prepare(`INSERT INTO connection_log
+    (connection_id, bot_id, bot_sequence, agent, capability, outcome, occurred_at, item_count, item_ids_json, removed_by)
+    SELECT g.connection_id, b.id, b.bot_sequence, b.agent, 'bot.remove', 'ok', ?, count(*), '[]', ?
+    FROM connection_grants g JOIN bots b ON b.id = g.bot_id WHERE b.id = ? GROUP BY g.connection_id`).run(
+    now,
+    removedBy,
+    botId,
+  );
+  trimAccess(db, now);
+}
+
 /** Record the attempt before checking access or waiting for any result. */
 export function beginAccess(db: DatabaseSync, { connectionId, botId, capability }: AccessTarget) {
   if (typeof botId !== "string" || typeof connectionId !== "string" || !isCapability(capability))
@@ -40,9 +60,7 @@ export function beginAccess(db: DatabaseSync, { connectionId, botId, capability 
     RETURNING id`)
     .get(connectionId, capability, now, botId);
   if (!row) throw new Error("Unknown bot.");
-  pruneAccess(db, now);
-  db.prepare(`DELETE FROM connection_log WHERE id <=
-    (SELECT id FROM connection_log ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(MAX_ENTRIES);
+  trimAccess(db, now);
 
   // A repeated result cannot overwrite the first or recreate an expired entry.
   return ({ outcome, count, itemIds }: AccessReport) => {
@@ -110,6 +128,7 @@ export const readAccess: Reader = (db, { connectionId, before }) => {
     botSequence: Number(row.bot_sequence),
     agent: row.agent as ConnectionAccess["agent"],
     capability: row.capability as ConnectionAccess["capability"],
+    ...(row.removed_by !== null && { removedBy: String(row.removed_by) }),
     outcome: row.outcome as ConnectionAccess["outcome"],
     count: Number(row.item_count),
     itemIds: JSON.parse(String(row.item_ids_json)) as string[],

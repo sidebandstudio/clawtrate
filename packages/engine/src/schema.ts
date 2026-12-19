@@ -1151,13 +1151,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         CHECK (mode = 'ask' OR capability NOT IN ('send', 'calendar-change')),
         PRIMARY KEY (connection_id, bot_id, capability)
       );
+      CREATE INDEX grants_by_bot ON connection_grants (bot_id, connection_id);
       CREATE TABLE connection_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
         bot_id TEXT NOT NULL,
         bot_sequence INTEGER NOT NULL,
         agent TEXT NOT NULL,
-        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        removed_by TEXT,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change', 'bot.remove')),
         outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'ok', 'blocked', 'asked', 'denied', 'failed')),
         occurred_at INTEGER NOT NULL,
         item_count INTEGER NOT NULL CHECK (item_count >= 0),

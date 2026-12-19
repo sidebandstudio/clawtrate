@@ -48,6 +48,8 @@ export type {
 
 /** Something someone asked for. The caller gives the id and the time; the same id is decided once. */
 export interface Command {
+  /** Authenticated device, supplied by the server outside the client payload. */
+  deviceId?: string;
   id: string;
   kind: string;
   payload: Payload;

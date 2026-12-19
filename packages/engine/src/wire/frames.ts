@@ -1749,7 +1749,9 @@ export interface ConnectionAccess {
   agent: BotAgent;
   connectionId: string;
   botId: string;
-  capability: ConnectionCapability;
+  capability: ConnectionCapability | "bot.remove";
+  /** Only for a removal. The owner's own app or the id of the paired device. */
+  removedBy?: string;
   outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
   count: number;
   itemIds: readonly string[];

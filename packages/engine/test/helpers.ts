@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /** No account metadata, grants or access history before migration 66. */
@@ -256,6 +257,32 @@ export function testRecord(path = recordPath(), options: RecordOptions = {}): En
     db.close();
   }
   return record;
+}
+
+export function testConnection(record: EngineRecord, botId?: string) {
+  const account = {
+    provider: "google",
+    address: "notes@example.invalid",
+    state: "connected",
+    scopes: ["gmail.readonly"],
+    connectedAt: 500,
+  };
+  const payload = { ...account, connectedBy: new ConnectionPerson() };
+  const [connectionId] = record.commit({ id: "add", kind: "connection.record", payload, at: 500 })
+    .receipt.made;
+  if (!connectionId) throw new Error("Missing account");
+  if (botId) {
+    const grant = {
+      botId,
+      connectionId,
+      capability: "read",
+      mode: "allow",
+      reviewed: record.shell().sequence,
+    };
+    const { receipt } = record.commit({ id: "enable", kind: "grant.set", payload: grant, at: 501 });
+    if (receipt.status !== "accepted") throw new Error("Missing grant");
+  }
+  return { account, connectionId };
 }
 
 export const createTask = (record: EngineRecord, id = "create-1", at = 1000) =>

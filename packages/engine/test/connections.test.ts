@@ -13,7 +13,14 @@ import {
 import { ConnectionItem, type AccessReport } from "../src/connections/log.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import { answerForKinds, shellForKinds } from "../src/kinds-view.ts";
-import { BEFORE_CONNECTIONS, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  BEFORE_CONNECTIONS,
+  createTask,
+  recordPath,
+  taskIdOf,
+  testConnection,
+  testRecord,
+} from "./helpers.ts";
 
 const account = {
   provider: "google",
@@ -40,7 +47,7 @@ const accessFor = (record: EngineRecord) =>
     itemIds: [],
   }) as const;
 
-function setup() {
+function setup(connected = true) {
   const path = recordPath();
   const record = testRecord(path);
   const db = new DatabaseSync(path);
@@ -57,6 +64,7 @@ function setup() {
     };
   };
   const save = (value: Payload) => commit("connection.record", report(value));
+  if (connected) save(account);
   const grant = (fields: Payload = {}) =>
     commit("grant.set", {
       connectionId: idOf(record),
@@ -82,22 +90,15 @@ it("#3616: migrates an existing record with its tasks intact and every account g
   const after = testRecord(path, { newId: randomUUID });
   expect(after.shell().tasks.map((t) => t.id)).toContain(task);
   expect(after.shell().connections).toEqual([]);
-  after.commit({
-    kind: "connection.record",
-    payload: { ...account, connectedBy: new ConnectionPerson() },
-    at: 500,
-    id: "add",
-  });
-  expect(after.shell().connections).toEqual([{ ...account, id: idOf(after), grants: [] }]);
+  const { account: added, connectionId } = testConnection(after);
+  expect(after.shell().connections).toEqual([{ ...added, id: connectionId, grants: [] }]);
 });
 
 it("#3616: keeps only the named bot's grants on the named account, including after reopening", () => {
   const { path, record, db, save, grant, grants } = setup();
-  save(account);
   save(other);
   expect(grants()).toEqual([]);
-  const first = grant();
-  expect(first.receipt.status).toBe("accepted");
+  expect(grant().receipt.status).toBe("accepted");
   expect(grant().receipt.status).toBe("accepted");
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
      VALUES ('maple', 'Maple', 'null', 'claude', 'full', 0, 'ready')`);
@@ -144,8 +145,7 @@ it("#3616: refuses unknown or mismatched accounts, missing bots, malformed grant
 });
 
 it("#3616: sending and calendar changes require review, and turning off drafts turns off sending", () => {
-  const { save, grant, grants } = setup();
-  save(account);
+  const { grant, grants } = setup();
   for (const capability of ["send", "calendar-change"]) {
     expect(grant({ capability }).receipt.status).toBe("refused");
     expect(grant({ capability, mode: "ask" }).receipt.status).toBe("accepted");
@@ -169,7 +169,6 @@ it("#3616: losing a scope drops its grants for all bots in the same commit and a
   const { db, record, save, grant, grants } = setup();
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
      VALUES ('reed', 'Reed', 'null', 'codex', 'full', 0, 'ready')`);
-  save(account);
   save(other);
   grant();
   grant({ capability: "send", mode: "ask" });
@@ -195,40 +194,29 @@ it("#3616: losing a scope drops its grants for all bots in the same commit and a
   expect(grants()).toEqual([]);
 });
 
-it("#3616: a disconnected account or a removed bot cannot regain access on return", async () => {
-  const { save, grant, grants, run, botId } = lifecycle();
-  await run("bot.create");
+it("#3616: a disconnected account cannot regain access on return", () => {
+  const { save, grant, grants } = setup();
   for (const state of ["needs-reconnect", "disconnected"]) {
-    save(account);
-    expect(grant({ botId }).receipt.status).toBe("accepted");
-    expect(grants()).toEqual([{ ...read, botId }]);
+    expect(grant().receipt.status).toBe("accepted");
+    expect(grants()).toEqual([read]);
     expect(save({ ...account, state }).receipt.status).toBe("accepted");
     expect(grants()).toEqual([]);
-    expect(grant({ botId }).receipt.status).toBe("refused");
+    expect(grant().receipt.status).toBe("refused");
     save(account);
     expect(grants()).toEqual([]);
   }
-  expect(grant({ botId }).receipt.status).toBe("accepted");
-  expect(grants()).toEqual([{ ...read, botId }]);
-  await run("bot.remove");
-  expect(grants()).toEqual([]);
-  expect(grant({ botId }).receipt.status).toBe("refused");
-  await run("bot.restore");
-  expect(grants()).toEqual([]);
-  expect(grant({ botId }).receipt.status).toBe("accepted");
-  await run("bot.remove");
-  await run("bot.purge");
-  expect(grants()).toEqual([]);
 });
 
 it("#3616: only the owner can set grants or read the log and no client records accounts", () => {
   expect(COMMAND_SCOPES["grant.set"]).toBe("owner");
+  expect(COMMAND_SCOPES["bot.make.undo"]).toBe("manage");
+  expect(COMMAND_SCOPES["bot.remove"]).toBe("manage");
   expect(READ_SCOPES["connection.log"]).toBe("owner");
   expect(COMMAND_SCOPES["connection.record"]).toBeUndefined();
 });
 
 it("#3616: keeps only account metadata, grants and access counts and ids in storage, events and frames", () => {
-  const { record, db, save, grant, log } = setup();
+  const { record, db, save, grant, log } = setup(false);
   const unexpected = Object.fromEntries(
     ["token", "password", "cookie", "session", "body"].map((key) => [key, null]),
   );
@@ -250,29 +238,19 @@ it("#3616: keeps only account metadata, grants and access counts and ids in stor
     { ...read, connectionId: idOf(record) },
   ]);
   expect(record.shell().connections).toEqual([{ ...account, id: idOf(record), grants: [read] }]);
-  expect(log()).toEqual({
-    value: {
-      entries: [
-        {
-          ...accessFor(record),
-          id: 1,
-          at: expect.any(Number),
-          agent: "codex",
-          botSequence: 0,
-          outcome: "ok",
-          count: 1,
-          itemIds: [ConnectionItem.idOf(item)],
-        },
-      ],
-    },
-  });
-  for (const table of [
-    "connections",
-    "connection_grants",
-    "connection_log",
-    "events",
-    "receipts",
-  ]) {
+  const logged = {
+    ...accessFor(record),
+    id: 1,
+    at: expect.any(Number),
+    agent: "codex",
+    botSequence: 0,
+    outcome: "ok",
+    count: 1,
+    itemIds: [ConnectionItem.idOf(item)],
+  };
+  expect(log()).toEqual({ value: { entries: [logged] } });
+  const tables = ["connections", "connection_grants", "connection_log", "events", "receipts"];
+  for (const table of tables) {
     const rows = db.prepare(`SELECT * FROM ${table}`).all();
     expect(rows.length).toBeGreaterThan(0);
     expect(JSON.stringify(rows)).not.toMatch(/token|password|cookie|session|body/i);
@@ -281,7 +259,6 @@ it("#3616: keeps only account metadata, grants and access counts and ids in stor
 
 it("#3616: bounds the log across accounts, pages ties by id, and removes expired entries even on a quiet account", () => {
   const { record, db, save, log } = setup();
-  save(account);
   save(other);
   const access = accessFor(record);
   const now = vi.spyOn(Date, "now").mockReturnValue(1000);
@@ -313,19 +290,21 @@ it("#3616: bounds the log across accounts, pages ties by id, and removes expired
 });
 
 it("#3616: does not log invalid counts, content in place of item ids or unbounded item lists", () => {
-  const { record, save, log } = setup();
-  save(account);
+  const { record, log } = setup();
   const finish = record.beginConnectionAccess(accessFor(record));
   for (const fields of [
     { count: -1 },
     { count: 1.5 },
     { count: 1, itemIds: ["mail text"] },
+    { count: 1, itemIds: ["Confidential"] },
+    { count: 1, itemIds: ["12345678-1234-1234-1234-123456789abc"] },
     { count: 1, itemIds: ["x".repeat(257)] },
     { count: 51, itemIds: Array(51).fill(new ConnectionItem()) },
   ])
     expect(() => finish({ ...accessFor(record), ...fields } as AccessReport)).toThrow();
   for (const fields of [{ botId: "missing" }, { connectionId: "missing" }])
     expect(() => record.beginConnectionAccess({ ...accessFor(record), ...fields })).toThrow();
+  expect(log()).toMatchObject({ value: { entries: [{ outcome: "pending", itemIds: [] }] } });
   finish(accessFor(record));
   expect(log()).toMatchObject({ value: { entries: [{ count: 0, itemIds: [] }] } });
 });
@@ -345,8 +324,7 @@ it("#3616: the in-memory keychain keeps opaque values apart by connection and fo
 const day = 86_400_000;
 
 it("#3616: a reused command id can only repeat the same grant decision after event pruning", () => {
-  const { path, record, save, grants } = setup();
-  save(account);
+  const { path, record, grants } = setup();
   const first = {
     id: "same",
     kind: "grant.set",
@@ -373,7 +351,6 @@ it("#3616: a reused command id can only repeat the same grant decision after eve
 
 it("#3616: a case change in an address cannot suppress a scope loss or disconnect", () => {
   const { save, grant, grants } = setup();
-  save(account);
   for (const fields of [{ scopes: [] }, { state: "disconnected" }]) {
     expect(grant().receipt.status).toBe("accepted");
     expect(grants()).toEqual([read]);
@@ -387,7 +364,6 @@ it("#3616: a case change in an address cannot suppress a scope loss or disconnec
 
 it("#3616: a delayed first grant fails after the scope is lost and regained", () => {
   const { save, grant, grants, record } = setup();
-  save(account);
   const reviewed = record.shell().sequence;
   expect(save({ ...account, scopes: [] }).receipt.status).toBe("accepted");
   expect(save(account).receipt.status).toBe("accepted");
@@ -418,11 +394,13 @@ function lifecycle() {
 
 for (const change of ["restore", "replace"]) {
   it(`#3616: a delayed first grant fails after ${change} of a removed bot`, async () => {
-    const { run, save, grant, grants, botId, record } = lifecycle();
-    save(account);
+    const { run, grant, grants, botId, record } = lifecycle();
     await run("bot.create");
+    expect(grant({ botId }).receipt.status).toBe("accepted");
     const reviewed = record.shell().sequence;
     await run("bot.remove");
+    expect(grants()).toEqual([]);
+    expect(grant({ botId }).receipt.status).toBe("refused");
     if (change === "replace") {
       await run("bot.purge");
       await run("bot.create");
@@ -433,60 +411,20 @@ for (const change of ["restore", "replace"]) {
   });
 }
 
-it("#3616: the access log retains and filters the original bot after its id is reused", async () => {
-  const { run, record, save, botId, log } = lifecycle();
-  save(account);
-  await run("bot.create");
-  record.beginConnectionAccess({ ...accessFor(record), botId })(accessFor(record));
-  await run("bot.remove");
-  await run("bot.purge");
-  await run("bot.create", "claude");
-  record.beginConnectionAccess({ ...accessFor(record), botId })(accessFor(record));
-  const { value } = log() as { value: { entries: { botSequence: number }[] } };
-  expect(value.entries).toHaveLength(2);
-  const filtered = answerForKinds(
-    "connection.log",
-    value,
-    new Set(["codex"]),
-    () => new Set([botId]),
-  );
-  expect(filtered).toEqual({ entries: [value.entries[1]] });
-  expect(value.entries[0]?.botSequence).not.toEqual(value.entries[1]?.botSequence);
-  expect(value.entries).toMatchObject([{ agent: "claude" }, { agent: "codex" }]);
-});
-
-it("#3616: a raw string cannot choose an account id", () => {
-  const { commit, record } = setup();
-  expect(
-    commit("connection.record", { ...account, id: "UnrelatedText", ifChange: 0 }).receipt.status,
-  ).toBe("refused");
-  expect(record.shell().connections).toEqual([]);
-  expect(record.eventsAfter(0)).toEqual([]);
-});
-
-it("#3616: a URL cannot be recorded as a mailbox", () => {
-  const { save, record } = setup();
-  expect(save({ ...account, address: "https://desk@example.invalid" }).receipt.status).toBe(
-    "refused",
-  );
-  expect(record.eventsAfter(0)).toEqual([]);
-});
-
-it("#3616: plain words and untrusted identifiers cannot become log item ids", () => {
-  const { save, record, log } = setup();
-  save(account);
-  const finish = record.beginConnectionAccess(accessFor(record));
-  for (const text of ["Confidential", "12345678-1234-1234-1234-123456789abc"]) {
-    expect(() =>
-      finish({
-        ...accessFor(record),
-        count: 1,
-        itemIds: [text],
-      } as unknown as AccessReport),
-    ).toThrow();
-  }
-  expect(log()).toMatchObject({ value: { entries: [{ outcome: "pending", itemIds: [] }] } });
-});
+for (const [field, value] of [
+  ["id", { id: "UnrelatedText", ifChange: 0 }],
+  ["mailbox URL", { connectedBy: new ConnectionPerson(), address: "https://desk@example.invalid" }],
+  ["missing person", {}],
+  ["role as person", { connectedBy: "owner" }],
+  ["object as person", { connectedBy: {} }],
+] as const) {
+  it(`#3616: account creation rejects an untrusted ${field}`, () => {
+    const { commit, record } = setup(false);
+    expect(commit("connection.record", { ...account, ...value }).receipt.status).toBe("refused");
+    expect(record.shell().connections).toEqual([]);
+    expect(record.eventsAfter(0)).toEqual([]);
+  });
+}
 
 for (const action of ["idle", "reopen"]) {
   it(`#3616: expired history leaves the database on ${action} without further access`, () => {
@@ -494,8 +432,7 @@ for (const action of ["idle", "reopen"]) {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const { path, record, save, db } = setup();
-    save(account);
+    const { path, record, db } = setup();
     record.beginConnectionAccess(accessFor(record))(accessFor(record));
     const count = () => db.prepare("SELECT count(*) AS n FROM connection_log").get()?.n;
     expect(count()).toBe(1);
@@ -507,17 +444,13 @@ for (const action of ["idle", "reopen"]) {
 }
 
 it("#3616: a grant without the shell reviewed by its owner is refused", () => {
-  const { record, save } = setup();
-  save(account);
+  const { record, commit } = setup();
   const payload = { connectionId: idOf(record), ...read };
-  expect(record.commit({ id: "blind", kind: "grant.set", payload, at: 1000 }).receipt.status).toBe(
-    "refused",
-  );
+  expect(commit("grant.set", payload).receipt.status).toBe("refused");
 });
 
 it("#3616: a delayed grant cannot undo a newer revocation", () => {
-  const { record, save, grant, grants } = setup();
-  save(account);
+  const { record, grant, grants } = setup();
   expect(grant().receipt.status).toBe("accepted");
   const reviewed = record.shell().sequence;
   expect(grant({ mode: "off" }).receipt.status).toBe("accepted");
@@ -525,26 +458,17 @@ it("#3616: a delayed grant cannot undo a newer revocation", () => {
   expect(grants()).toEqual([]);
 });
 
-it("#3616: refuses to create an account without a person or with a caller-supplied identity", () => {
-  const { commit } = setup();
-  for (const fields of [{}, { connectedBy: "owner" }, { connectedBy: {} }])
-    expect(commit("connection.record", { ...account, ...fields }).receipt.status).toBe("refused");
-});
-
 it("#3616: keeps the connecting person through scope changes and reopening and never treats Ask as approval", () => {
-  const { db, path, record, save, grant, connector } = setup();
-  const person = () =>
-    db.prepare("SELECT * FROM connections WHERE address = ?").get(account.address)?.connected_by;
+  const { db, path, record, save, grant, connector } = setup(false);
+  const person = (address = account.address) =>
+    db.prepare("SELECT connected_by FROM connections WHERE address = ?").get(address)?.connected_by;
   const created = save(account);
   const original = person();
   expect(original).toEqual(expect.any(String));
   expect(original).toBe(ConnectionPerson.idOf(connector));
   expect(save({ ...account, connectedBy: new ConnectionPerson() }).receipt.status).toBe("refused");
   expect(save({ ...other, connectedBy: new ConnectionPerson() }).receipt.status).toBe("accepted");
-  expect(
-    db.prepare("SELECT connected_by FROM connections WHERE address = ?").get(other.address)
-      ?.connected_by,
-  ).not.toBe(original);
+  expect(person(other.address)).not.toBe(original);
   expect(created.events[0]?.payload.connectedBy).toBe(original);
   expect(save({ ...account, state: "needs-reconnect" }).receipt.status).toBe("accepted");
   expect(save(account).receipt.status).toBe("accepted");
@@ -562,8 +486,7 @@ for (const [off, late] of [
   ["draft", "send"],
 ]) {
   it(`#3616: confirming ${off} Off cancels an outstanding ${late} choice even without a grant row`, () => {
-    const { save, grant, grants, record } = setup();
-    save(account);
+    const { grant, grants, record } = setup();
     const reviewed = record.shell().sequence;
     expect(grant({ capability: off, mode: "off" }).receipt.status).toBe("accepted");
     const mode = late === "read" ? "allow" : "ask";
@@ -573,8 +496,7 @@ for (const [off, late] of [
 }
 
 it("#3616: a disconnect cannot borrow another receipt or be replaced under its own id", () => {
-  const { record, save, grant, grants, commit, report: prepare } = setup();
-  save(account);
+  const { record, grant, grants, commit, report: prepare } = setup();
   grant();
   const taken = commit("settings.set", { turnLimitMinutes: 50 }).receipt.commandId;
   const payload = prepare({ ...account, state: "disconnected" });
@@ -593,7 +515,6 @@ it("#3616: a disconnect cannot borrow another receipt or be replaced under its o
 
 it("#3616: a late account report cannot restore lost scopes or undo a disconnect from the same sign-in", () => {
   const { save, grant, commit, report: prepare } = setup();
-  save(account);
   const report = prepare(account);
   const loss = prepare({ ...account, scopes: [] });
   expect(grant().receipt.status).toBe("accepted");
@@ -606,13 +527,13 @@ it("#3616: a late account report cannot restore lost scopes or undo a disconnect
 });
 
 for (const replace of [false, true]) {
-  it(`#3616: a delayed refusal belongs to the original bot after ${replace ? "replacement" : "purge"}`, async () => {
-    const { run, record, save, botId, log } = lifecycle();
-    save(account);
+  it(`#3616: history and delayed refusals stay with the original bot after ${replace ? "replacement" : "purge"}`, async () => {
+    const { run, record, botId, log } = lifecycle();
     await run("bot.create");
     const now = vi.spyOn(Date, "now").mockReturnValue(1000);
     onTestFinished(() => now.mockRestore());
     const attempt = { ...accessFor(record), botId };
+    if (replace) record.beginConnectionAccess(attempt)(attempt);
     const finish = record.beginConnectionAccess(attempt);
     const sequence = () => record.shell().bots.find((b) => b.id === botId)?.botSequence;
     const botSequence = sequence();
@@ -624,14 +545,23 @@ for (const replace of [false, true]) {
     finish(attempt);
     finish({ ...attempt, outcome: "ok" });
     const entry = { at: 1000, outcome: "blocked", agent: "codex", botSequence };
-    expect(log()).toMatchObject({ value: { entries: [entry] } });
     expect(sequence()).not.toBe(botSequence);
+    if (replace) record.beginConnectionAccess(attempt)(attempt);
+    const { value } = log() as { value: { entries: unknown[] } };
+    const current = { agent: "claude", botSequence: sequence() };
+    expect(value.entries).toMatchObject(replace ? [current, entry, entry] : [entry]);
+    const visible = answerForKinds(
+      "connection.log",
+      value,
+      new Set(["codex"]),
+      () => new Set([botId]),
+    );
+    expect(visible).toMatchObject({ entries: replace ? [entry, entry] : [entry] });
   });
 }
 
 it("#3616: an agent change settled from old file work invalidates a pending grant", () => {
-  const { save, grant, record, commit } = setup();
-  save(account);
+  const { grant, record, commit } = setup();
   const reviewed = record.shell().sequence;
   expect(
     commit("bot.settle", { botId: read.botId, work: "change", ok: true, set: { agent: "claude" } })

@@ -6,7 +6,7 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
-import { beginAccess, expireAccess, pruneAccess, type AccessTarget } from "./connections/log.ts";
+import * as access from "./connections/log.ts";
 import { connectionHash, shellConnections } from "./connections/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
@@ -81,7 +81,7 @@ export class EngineRecord {
   readonly #botsRoot: string | undefined;
   readonly #deciders: Record<string, Decider>;
   readonly #projectors: Record<string, Projector>;
-  readonly #accessExpiry: ReturnType<typeof expireAccess>;
+  readonly #accessExpiry: ReturnType<typeof access.expireAccess>;
   readonly #newId: () => string;
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
@@ -91,7 +91,7 @@ export class EngineRecord {
 
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
-    this.#accessExpiry = expireAccess(db);
+    this.#accessExpiry = access.expireAccess(db);
     this.#botsRoot = options.botsRoot;
     this.#deciders = { ...DECIDERS, ...options.deciders };
     this.#projectors = { ...PROJECTORS, ...options.projectors };
@@ -210,8 +210,8 @@ export class EngineRecord {
   }
 
   /** Capture the actor now. Only the returned function can finish this attempt. */
-  beginConnectionAccess(target: AccessTarget) {
-    const finish = transaction(this.#db, () => beginAccess(this.#db, target));
+  beginConnectionAccess(target: access.AccessTarget) {
+    const finish = transaction(this.#db, () => access.beginAccess(this.#db, target));
     this.#accessExpiry.schedule();
     return finish;
   }
@@ -303,7 +303,7 @@ export class EngineRecord {
   /** Prunes expired account access and returns the number of events deleted. Receipts stay. */
   prune(now: number): number {
     return transaction(this.#db, () => {
-      pruneAccess(this.#db, now);
+      access.pruneAccess(this.#db, now);
       return log.prune(this.#db, now);
     });
   }
@@ -338,6 +338,8 @@ export class EngineRecord {
       alsoInside(written.result);
       return written;
     });
+    if (command.kind === "bot.settle" && command.payload.work === "remove")
+      this.#accessExpiry.schedule();
     if (result.committed) this.#announce(result.events);
     if (queued) for (const wake of [...this.#wakers]) wake();
     return result;
@@ -415,6 +417,7 @@ export class EngineRecord {
     const events = decision.events.map((event) => this.#append(command, event));
     markClientUse(db, command, events);
     for (const effect of decision.effects) {
+      if (effect.kind === "bot.remove") effect.payload.removedBy = command.deviceId ?? "owner";
       enqueueEffect(db, this.#newId(), command.id, effect, command.at);
     }
     settle.run(
@@ -450,6 +453,13 @@ export class EngineRecord {
       );
     if (row === undefined) throw new Error("The event was not stored.");
     const stored = log.toEvent(row);
+    // Capture the affected accounts before the projector clears their grants.
+    if (event.kind === "bot.settled" && event.payload.status === "removed")
+      access.logRemoval(
+        this.#db,
+        String(event.payload.botId),
+        String(command.payload.removedBy ?? "owner"),
+      );
     project(this.#db, stored);
     return stored;
   }

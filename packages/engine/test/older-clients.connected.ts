@@ -28,9 +28,8 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ConnectionPerson } from "../src/connections/record.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createAsker, type EngineRecord } from "../src/index.ts";
+import { botEffectHandlers, createAsker, type EngineRecord } from "../src/index.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
@@ -38,7 +37,7 @@ import { askControl } from "../src/control.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
-import { BEFORE_LAST_MIGRATION, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { manualClock, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -433,7 +432,7 @@ describe.each(BEFORE_RETRIES)(
   "the app released as $tag, on an engine offering every agent it knows",
   { timeout: 120_000 },
   ({ tag, commit }) => {
-    it("#3616: lists, opens and sends on its own bots, ignores account grants and sees only kinds it reads", async () => {
+    it("#3616: lists, opens and sends on known bots and removes a granted bot from a paired device", async () => {
       offerUnreleased(true);
       onTestFinished(() => offerUnreleased(false));
       const dir = release(tag, commit);
@@ -449,16 +448,13 @@ describe.each(BEFORE_RETRIES)(
            VALUES (?, ?, 'null', ?, 'full', 0, 'ready', ?)`,
         ).run(id, id, agent, agent);
       db.close();
-      const [connectionId] = e.ok("connection.record", {
-        connectedBy: new ConnectionPerson(),
-        provider: "google",
-        address: "notes@example.invalid",
-        state: "connected",
-        scopes: ["gmail.readonly"],
-        connectedAt: 1000,
-      }).receipt.made;
-      const grant = { botId: "ada", capability: "read", mode: "allow" };
-      e.ok("grant.set", { connectionId, ...grant, reviewed: e.record().shell().sequence });
+      const worker = e.record().startWorker({
+        handlers: botEffectHandlers(e.record(), tempDir("released-bots-")),
+      });
+      e.ok("bot.create", { name: "Maple", agent: "codex", job: "Files notes" });
+      await worker.drain();
+      const grant = { botId: "maple", capability: "read", mode: "allow" };
+      testConnection(e.record(), grant.botId);
       const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
       for (const botId of ["otto", "kira", "cody"]) e.ok("task.create", { botId });
       const { port } = await serve(e.record());
@@ -480,6 +476,12 @@ describe.each(BEFORE_RETRIES)(
       for (const left of ["otto", "kira", "cody"]) expect(state.tasks).not.toHaveProperty(left);
       expect(state.tasks.ada).toContain(own);
       expect(state.agents.every((agent) => agent === "codex" || agent === "claude")).toBe(true);
+
+      expect(await older.ask("remove maple")).toEqual({ removed: "maple" });
+      await worker.drain();
+      expect(e.record().view((s) => s.bot("maple")?.status)).toBe("removed");
+      expect(e.record().shell().connections?.[0]?.grants).toEqual([]);
+      await worker.stop();
 
       // It opens its own bot's task and sends in it, as ever.
       await older.look(() => true);

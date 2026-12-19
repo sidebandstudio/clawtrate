@@ -92,6 +92,7 @@ function report(
     const { requestId, makeId } = effect.payload;
     const before = settingsBefore(effect.payload);
     const asked = {
+      ...(work === "remove" && { removedBy: effect.payload.removedBy }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),

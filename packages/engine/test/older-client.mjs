@@ -17,6 +17,7 @@
 //                whether it is drawn as a Messaged card, each message's linked threads, each
 //                message from another bot with the sender it names, and whether the app lists the
 //                task it follows, and under which bot; and the name of each file its messages hand
+//   remove <id> remove a bot from a paired copy of this release
 //   connections  the account flag and grants seen on the wire
 //   connection   the client's connection status, when it next tries, and any error its code threw
 //   tick <ms>    moves the client's own clock on, with `manual` as the fourth argument: then it
@@ -119,7 +120,23 @@ out({ ready: true });
 for await (const line of createInterface({ input: process.stdin })) {
   const [what, arg] = line.split(" ");
   try {
-    if (what === "connection") {
+    if (what === "remove") {
+      const { code } = await client.call("device.code.create", {});
+      const phone = createEngineClient({
+        pair: { code, name: "Phone" },
+        onPaired() {},
+        open: (at) => new WebSocket(at),
+      });
+      try {
+        const ready = new Promise((resolve) => phone.onShell(resolve));
+        await phone.connect({ url });
+        await ready;
+        await phone.command("bot.remove", { botId: arg });
+        out({ removed: arg });
+      } finally {
+        phone.stop();
+      }
+    } else if (what === "connection") {
       const { status, retryAt } = client.state.connection;
       out({ connection: { status, retryAt: retryAt ?? null, now: time }, thrown });
     } else if (what === "tick") {
