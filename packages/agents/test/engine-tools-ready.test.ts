@@ -16,12 +16,15 @@ const notices = (events: AgentEvent[]) =>
   events.flatMap((event) => (event.type === "notice" ? [event.notice] : []));
 
 /** The tool-server recording with each first frame naming these servers, as Claude Code gives them. */
-function withServers(servers: { name: string; status: string }[]): Recording {
+function withServers(
+  servers: { name: string; status: string }[],
+  tools: string[] = [],
+): Recording {
   const recording = loadRecording("tool_server/claude_transcript.ndjson");
   const entries = recording.entries.map((entry) => {
     const frame = entry.type === "emit_inbound" ? (entry.frame as Record<string, unknown>) : null;
     if (frame?.subtype !== "init") return entry;
-    return { ...entry, frame: { ...frame, mcp_servers: servers } };
+    return { ...entry, frame: { ...frame, mcp_servers: servers, tools } };
   });
   return { ...recording, entries } as Recording;
 }
@@ -55,6 +58,25 @@ describe("Claude Code's word that the server under the engine's name is up", () 
     ).toEqual([]);
     expect(await claudeSays([{ name: "clawtrate", status: "failed" }])).toEqual([
       { kind: "tool_server_failed", name: "clawtrate" },
+    ]);
+  });
+});
+
+describe("Claude Code's tools, as its first frame lists them", () => {
+  it("#3548: are reported once, with each tool server and without the engine's own", async () => {
+    const tools = ["Bash", "Write", "mcp__clawtrate__send_file", "mcp__mail__send"];
+    const servers = [
+      { name: "clawtrate", status: "connected" },
+      { name: "mail", status: "connected" },
+      { name: "course", status: "failed" },
+    ];
+    const played = play(withServers(servers, tools));
+    const watched = await open(played, { toolServer: TOOL_SERVER });
+    await watched.session.startTurn({ turnId: "t1", text: prompts(played.recording)[0]!, files: [] });
+    await watched.ended("t1");
+    played.player.finish();
+    expect(watched.events.filter((event) => event.type === "tools")).toEqual([
+      { type: "tools", tools: ["Bash", "Write", "mcp__mail__send", "mcp__mail", "mcp__course"] },
     ]);
   });
 });

@@ -23,6 +23,24 @@ export const BRIEF_TITLE = "Garden brief";
 export const BRIEF_ROW = "The beds were watered overnight, and the shed door was left open.";
 /** What a bot says once it has saved something about the person. */
 export const REMEMBERED = "I'll remember that.";
+/** What a bot says once a call it was asked to make has ended, blocked or not. */
+export const USED = "I tried.";
+/**
+ * The tools each scripted session says it has, as an agent's program names them: its own, and two
+ * made-up tool servers', for a bot's rules to name.
+ */
+export const SCRIPTED_TOOLS = [
+  "Bash",
+  "Edit",
+  "Read",
+  "WebFetch",
+  "Write",
+  "mcp__course__read_page",
+  "mcp__course__submit_assignment",
+  "mcp__mail__read_inbox",
+  "mcp__mail__send",
+];
+
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
@@ -31,6 +49,19 @@ export const NARRATED = { middle: "Those are the notes.", last: "The oldest is f
  * brief routine's run, the list of what it may read.
  */
 export function scriptFor(text: string, context = ""): ScriptStep[] {
+  // "use mcp__mail__send", or "use Write plan.md": one call of that tool, which the bot's rules may
+  // block, with the path as the file it writes; then a line.
+  const used = /^use (\S+)(?: (\S+))?$/i.exec(text);
+  if (used)
+    return [
+      {
+        type: "use",
+        id: "use-1",
+        tool: used[1]!,
+        input: used[2] === undefined ? {} : { file_path: used[2], content: "" },
+      },
+      { type: "say", pieces: [USED] },
+    ];
   // "remember about me: <words>": the words saved to the person's profile with the engine's
   // `remember`, then a line.
   const aboutMe = /^remember about me: (.+)$/i.exec(text)?.[1];
@@ -228,7 +259,7 @@ export function scriptedAgents({ canSteer = false } = {}): Map<string, AgentAdap
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
-          turns.push(scriptFor(turn.text, turn.context));
+          turns.push([{ type: "tools", tools: SCRIPTED_TOOLS }, ...scriptFor(turn.text, turn.context)]);
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),

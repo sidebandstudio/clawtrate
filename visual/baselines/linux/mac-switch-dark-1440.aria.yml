@@ -153,6 +153,7 @@
     - switch "Ask before changes"
     - text: Can use this Mac
     - switch "Can use this Mac" [checked]
+    - button "Rules None"
     - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]

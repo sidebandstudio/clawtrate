@@ -372,6 +372,11 @@ export type Bot = {
     writeOnly?: string[];
     status: { deny: Record<string, string>; writeOnly?: string };
   };
+  /**
+   * On the engine, the tools its agent's program last said a session has, by the program's names
+   * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.
+   */
+  tools?: string[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
@@ -1194,6 +1199,11 @@ export type EngineLine =
    * tool server's name, so the bot can't use the engine's tools. Once an agent session.
    */
   | { kind: "tools-shadowed"; agent: "claude" | "codex" }
+  /**
+   * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
+   * and the `rule` that refused it as the engine names it (`no mcp__mail__send`, `only habits.md`).
+   */
+  | { kind: "blocked"; what: string; rule: string }
   | {
       kind: "bot-made";
       botId: string;

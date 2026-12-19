@@ -20,6 +20,7 @@ import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./s
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
+import { BotRules, RulesRow } from "./BotRules.tsx";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -43,7 +44,7 @@ import {
 import { availableMac, engineMachine } from "../format.ts";
 import { folderWords } from "../live.ts";
 
-type View = "main" | "account" | "change" | "memory";
+type View = "main" | "account" | "change" | "memory" | "rules";
 
 export function BotSettings({
   bot,
@@ -324,6 +325,30 @@ export function BotSettings({
   }
 
   const provider = binding.provider;
+  // Only the engine keeps a bot's rules.
+  const rulesShown = connection.engine === true;
+  if (view === "rules") {
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <BotRules
+          bot={bot}
+          name={name}
+          agent={provider}
+          admin={admin}
+          save={async (rules, said) => {
+            await bridge.invoke({
+              type: "setBotRules",
+              botId: bot.id,
+              rules,
+              stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+            });
+            announce(said);
+          }}
+          onBack={() => go("main", "[data-bs='rules']")}
+        />
+      </div>
+    );
+  }
   const sub = (title: string, from: string) => (
     <div className="b-subhead">
       <button
@@ -474,7 +499,9 @@ export function BotSettings({
         )}
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
-        {(asksFirst || computerSwitch) && <h3 className="b-tabgroup">Permissions</h3>}
+        {(asksFirst || computerSwitch || rulesShown) && (
+          <h3 className="b-tabgroup">Permissions</h3>
+        )}
         {asksFirst && (
           <BotAskFirst
             name={name}
@@ -507,6 +534,7 @@ export function BotSettings({
             }}
           />
         )}
+        {rulesShown && <RulesRow bot={bot} onOpen={() => go("rules")} />}
         <h3 className="b-tabgroup">More</h3>
         <MemoryRow onOpen={() => go("memory")} />
         <NotificationsRow botId={bot.id} name={name} announce={announce} />

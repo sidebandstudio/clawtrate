@@ -182,4 +182,36 @@ describe("#3548: a bot's rules on the engine", () => {
     );
     expect(opened).toEqual([]);
   });
+
+  it("#3548: keeps the tools the bot's agent last said a session has, for its settings to offer", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          {
+            type: "tools",
+            tools: ["mcp__mail__send", "Bash", "mcp__mail", "rm -rf", "Bash", "mcp__mail__read"],
+          },
+          { type: "say", pieces: ["Hi."] },
+        ],
+        [
+          { type: "tools", tools: ["Bash", "mcp__course"] },
+          { type: "say", pieces: ["Hi again."] },
+        ],
+      ],
+    });
+    const { peer, botId } = await engineWith("claude", agent);
+    expect((await shownBot(peer, botId, () => true)).tools).toBeUndefined();
+    const taskId = made(await command(peer, "task.create", { botId, title: "Mail" }));
+    await command(peer, "message.send", { taskId, text: "Hello" });
+    // Sorted, once each, and only what a rule can name.
+    const first = await shownBot(peer, botId, (each) => each.tools !== undefined);
+    expect(first.tools).toEqual(["Bash", "mcp__mail", "mcp__mail__read", "mcp__mail__send"]);
+    await ended(peer, taskId);
+    await command(peer, "message.send", { taskId, text: "Again" });
+    // The next report replaces it.
+    const next = await shownBot(peer, botId, (each) =>
+      ((each.tools as string[] | undefined) ?? []).includes("mcp__course"),
+    );
+    expect(next.tools).toEqual(["Bash", "mcp__course"]);
+  });
 });

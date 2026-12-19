@@ -3270,3 +3270,51 @@ pre.instructions-text {
   justify-items: start;
   gap: var(--space-2);
 }
+
+/* A bot's rules: each one's status and Remove at the row's right end, its lines under its name. */
+.b-rules,
+.b-rule-files {
+  list-style: none;
+}
+
+.b-rules > li,
+.b-rule-files > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 42px;
+  font-size: var(--text-md);
+}
+
+.b-rules > li + li,
+.b-rule-files > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.b-rules small[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.b-rules small[data-tone="bad"] {
+  color: var(--danger);
+}
+
+.b-rule-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.b-rule-pick {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-rule-files label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}

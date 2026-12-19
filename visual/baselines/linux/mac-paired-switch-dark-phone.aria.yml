@@ -99,6 +99,7 @@
     - switch "Ask before changes"
     - text: Can use Studio Mac
     - switch "Can use Studio Mac" [checked]
+    - button "Rules None"
     - heading "More" [level=3]
     - button "Memory"
     - heading "Manage" [level=3]

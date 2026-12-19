@@ -1,0 +1,213 @@
+// The words of a bot's rules (`Bot.rules`), for any screen: the Mac's and the iPhone's Permissions
+// section, and the chat's row for a call they blocked. Plain text, no React and no DOM, so the phone
+// takes them too. What a rule is about is read from its pattern as the engine reads it
+// (`packages/agents/src/rules.ts`), which an app does not import.
+import type { Bot, BotRulesChange } from "@clawtrate/core";
+import { ENGINE_AGENT_NAMES } from "./words.ts";
+
+type Rules = NonNullable<Bot["rules"]>;
+type Kind = "shell" | "web" | "server" | "tool" | "builtin";
+
+export const RULES_LABEL = "Rules";
+export const ONLY_FILES_LABEL = "Only these files";
+export const NO_RULES = "None";
+
+/** What rules are, apart from the bot's instructions, which only ask. */
+export const rulesLead = (name: string) =>
+  `Clawtrate stops ${name} from doing these, whatever its instructions say. A blocked call shows in the chat.`;
+export const RULES_APART = "Instructions only ask. Rules are enforced.";
+/** Under the choices while the engine has no tools of the bot's to offer. */
+export const toolsLater = (name: string) =>
+  `${name}'s tool servers show here after its next run.`;
+/** Under "Only these files". */
+export const ONLY_FILES_LINE = "A folder covers what's in it. Nothing chosen: no file changes.";
+
+const kindOf = (pattern: string): Kind => {
+  if (pattern === "shell" || pattern === "web") return pattern;
+  if (!pattern.startsWith("mcp__")) return "builtin";
+  return pattern.slice("mcp__".length).includes("__") ? "tool" : "server";
+};
+
+/** A tool server's name and, for one tool, the tool's, with its underscores as spaces. */
+function partsOf(pattern: string): { server: string; tool: string | null } {
+  const rest = pattern.slice("mcp__".length);
+  const at = rest.indexOf("__");
+  const server = at === -1 ? rest : rest.slice(0, at);
+  return { server, tool: at === -1 ? null : rest.slice(at + 2).replaceAll("_", " ") };
+}
+
+/** A rule as a person reads it: "No shell", "No mail", "No mail: send". */
+export function ruleTitle(pattern: string): string {
+  const kind = kindOf(pattern);
+  if (kind === "shell") return "No shell";
+  if (kind === "web") return "No web";
+  if (kind === "builtin") return `No ${pattern}`;
+  const { server, tool } = partsOf(pattern);
+  return tool === null ? `No ${server}` : `No ${server}: ${tool}`;
+}
+
+/** What a rule's pattern stops, as a line under its title. */
+export function ruleDetail(pattern: string): string {
+  const kind = kindOf(pattern);
+  if (kind === "shell") return "Can't run commands.";
+  if (kind === "web") return "Can't search or open web pages.";
+  if (kind === "builtin") return `Can't use ${pattern}.`;
+  const { server, tool } = partsOf(pattern);
+  return tool === null ? `Can't use any of ${server}'s tools.` : `Can't use ${server}'s ${tool}.`;
+}
+
+/** What a denied call would have done: "running commands", "using mail's send". */
+function usedWords(pattern: string): string {
+  const kind = kindOf(pattern);
+  if (kind === "shell") return "running commands";
+  if (kind === "web") return "using the web";
+  if (kind === "builtin") return `using ${pattern}`;
+  const { server, tool } = partsOf(pattern);
+  return tool === null ? `using ${server}` : `using ${server}'s ${tool}`;
+}
+
+/** "habits.md, notes" for the files a bot may change; none chosen is no file changes. */
+export const onlyFilesValue = (paths: readonly string[]): string =>
+  paths.length === 0 ? "No file changes" : paths.join(", ");
+
+/**
+ * The chat's row for a blocked call, from the engine's line: what it would have done and the rule,
+ * each in plain words. A rule the engine names by pattern ("no mcp__mail__send") is read back into
+ * the words the settings show; another (a `writeOnly` one) is the engine's, as it gave it.
+ */
+export function blockedWords(what: string, rule: string): string {
+  const pattern = rule.startsWith("no ") ? rule.slice(3) : null;
+  if (pattern !== null && /^[A-Za-z][\w.-]*$/u.test(pattern))
+    return `Blocked: ${usedWords(pattern)}. Rule: ${ruleTitle(pattern)}.`;
+  const named = rule.startsWith("only ") ? `${ONLY_FILES_LABEL}: ${rule.slice(5)}` : rule;
+  return `Blocked: ${what}. Rule: ${named.charAt(0).toUpperCase()}${named.slice(1)}.`;
+}
+
+/** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */
+const FILE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+export type RuleTone = "ok" | "warn" | "bad";
+
+/** One rule as a screen lists it, with what the rules would be without it. */
+export type RuleRow = {
+  key: string;
+  title: string;
+  detail: string;
+  statusWord: string;
+  tone: RuleTone;
+  /** How to make it hold, or what holding it costs; null when it is enforced. */
+  hint: string | null;
+  /** The rules once it is removed: null for none left. */
+  without: BotRulesChange | null;
+};
+
+const programOf = (agent: string | null) =>
+  (agent === null ? undefined : ENGINE_AGENT_NAMES[agent]) ?? "this agent";
+
+/**
+ * A rule's status in a word: "Enforced", "Bypassable", or "Not enforced on Codex" for `agent`,
+ * the bot's agent program (`claude`, `codex`).
+ */
+export function statusWord(status: string, agent: string | null): string {
+  if (status === "enforced") return "Enforced";
+  if (status === "bypassable") return "Bypassable";
+  return `Not enforced on ${programOf(agent)}`;
+}
+
+const toneOf = (status: string): RuleTone =>
+  status === "enforced" ? "ok" : status === "bypassable" ? "warn" : "bad";
+
+/**
+ * One line on how to make a bypassable rule hold, steering to "Only these files" and no shell,
+ * which is what makes rules hold; for one its program can't hold, that the bot doesn't run.
+ */
+function hintOf(rules: Rules, status: string, kind: Kind | "files", agent: string | null, name: string) {
+  if (status === "enforced") return null;
+  if (status !== "bypassable") return `${name} won't run while this rule is set.`;
+  if (agent === "codex") return `${programOf(agent)} can't limit which files ${name} changes, so this can be got around.`;
+  const writesHeld =
+    rules.writeOnly !== undefined || FILE_TOOLS.every((tool) => rules.deny.includes(tool));
+  const shellHeld = rules.deny.includes("shell");
+  if (!writesHeld)
+    return kind === "shell" || shellHeld
+      ? `Holds once ${name} has ${ONLY_FILES_LABEL}.`
+      : `Holds once ${name} has ${ONLY_FILES_LABEL} and No shell.`;
+  return shellHeld ? null : `Holds once ${name} has No shell too.`;
+}
+
+/** The bot's rules as rows, in the order they were set, its files last. */
+export function ruleRows(rules: Rules | undefined, agent: string | null, name: string): RuleRow[] {
+  if (rules === undefined) return [];
+  const rest = (change: BotRulesChange): BotRulesChange | null =>
+    change.deny.length === 0 && change.writeOnly === undefined ? null : change;
+  const files = rules.writeOnly === undefined ? {} : { writeOnly: [...rules.writeOnly] };
+  const rows: RuleRow[] = rules.deny.map((pattern) => {
+    const status = rules.status.deny[pattern] ?? "not-enforced";
+    return {
+      key: pattern,
+      title: ruleTitle(pattern),
+      detail: ruleDetail(pattern),
+      statusWord: statusWord(status, agent),
+      tone: toneOf(status),
+      hint: hintOf(rules, status, kindOf(pattern), agent, name),
+      without: rest({ deny: rules.deny.filter((each) => each !== pattern), ...files }),
+    };
+  });
+  if (rules.writeOnly === undefined) return rows;
+  const status = rules.status.writeOnly ?? "not-enforced";
+  return [
+    ...rows,
+    {
+      key: "write-only",
+      title: ONLY_FILES_LABEL,
+      detail: onlyFilesValue(rules.writeOnly),
+      statusWord: statusWord(status, agent),
+      tone: toneOf(status),
+      hint: hintOf(rules, status, "files", agent, name),
+      without: rest({ deny: [...rules.deny] }),
+    },
+  ];
+}
+
+export type RuleChoice = { pattern: string; title: string; detail: string };
+
+/**
+ * What a person can add: no shell and no web always, then each tool server the bot's agent said
+ * it has and each of their tools, servers first; none already set.
+ */
+export function ruleChoices(bot: Pick<Bot, "rules" | "tools">): RuleChoice[] {
+  const set = new Set(bot.rules?.deny ?? []);
+  const named = (bot.tools ?? []).filter((each) => {
+    const kind = kindOf(each);
+    return kind === "server" || kind === "tool";
+  });
+  const servers = [...new Set(named.map((each) => `mcp__${partsOf(each).server}`))].sort();
+  const tools = named.filter((each) => kindOf(each) === "tool").sort();
+  return ["shell", "web", ...servers, ...tools]
+    .filter((pattern) => !set.has(pattern))
+    .map((pattern) => ({ pattern, title: ruleTitle(pattern), detail: ruleDetail(pattern) }));
+}
+
+/** The rules with `pattern` denied too. */
+export const withRule = (rules: Rules | undefined, pattern: string): BotRulesChange => ({
+  deny: [...(rules?.deny ?? []), pattern],
+  ...(rules?.writeOnly === undefined ? {} : { writeOnly: [...rules.writeOnly] }),
+});
+
+/** The rules with only `paths` changeable. */
+export const withOnlyFiles = (rules: Rules | undefined, paths: readonly string[]): BotRulesChange => ({
+  deny: [...(rules?.deny ?? [])],
+  writeOnly: [...paths],
+});
+
+/** The Permissions row's value: "None", or how many rules and whether any can be got around. */
+export function rulesSummary(rules: Rules | undefined): string {
+  if (rules === undefined) return NO_RULES;
+  const statuses = [
+    ...Object.values(rules.status.deny),
+    ...(rules.status.writeOnly === undefined ? [] : [rules.status.writeOnly]),
+  ];
+  const count = statuses.length === 1 ? "1 rule" : `${statuses.length} rules`;
+  if (statuses.every((each) => each === "enforced")) return `${count}, enforced`;
+  return statuses.includes("not-enforced") ? `${count}, not all enforced` : `${count}, bypassable`;
+}
