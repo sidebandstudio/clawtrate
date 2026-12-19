@@ -1,5 +1,7 @@
 import { utf8Length } from "./encoding.ts";
 import { asRecord } from "./mapping.ts";
+import type { Step } from "./runs.ts";
+import type { ClawtrateState } from "./types.ts";
 
 export const MAX_MEMORY_BYTES = 256 * 1024;
 export const ROOT_MEMORY = ["MEMORY.md", "USER.md"] as const;
@@ -33,6 +35,27 @@ export type MemoryEntry = {
   updatedAt: number;
 };
 export type MemoryList = { files: MemoryFile[]; notesError: string | null; truncated: boolean };
+
+/**
+ * On the engine, the item a bot's `forget` moved to its archive, as its row has it: what that
+ * row's Undo names (`undoForgottenMemory`). Null for any other call, or one that failed.
+ */
+export function forgottenItem(
+  step: Pick<Step, "engineTool" | "engineTitle" | "status"> | undefined,
+  turnId: string | undefined,
+  taskKey: string,
+  state: Pick<ClawtrateState, "tasksByBot">,
+): { botId: string; turnId: string; text: string } | null {
+  if (step?.engineTool !== "forget" || step.status !== "done" || !step.engineTitle) return null;
+  const task = Object.values(state.tasksByBot)
+    .flat()
+    .find((each) => each.key === taskKey);
+  if (task === undefined || turnId === undefined) return null;
+  return { botId: task.botId, turnId, text: step.engineTitle };
+}
+
+/** What Undo on a "Forgot" row says once the item is back. */
+export const FORGOTTEN_PUT_BACK = "Put back.";
 
 type Request = (method: string, params: unknown) => Promise<unknown>;
 

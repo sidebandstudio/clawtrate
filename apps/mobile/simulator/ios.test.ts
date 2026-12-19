@@ -261,6 +261,10 @@ import {
   ENGINE_LOOKER,
   ENGINE_MAIN_ONLY,
   ENGINE_MAKER,
+  ENGINE_FORGETTER,
+  ENGINE_FORGOTTEN,
+  ENGINE_LET_GO,
+  engineMemory,
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
   ENGINE_WORKER,
@@ -10458,6 +10462,50 @@ describe("the iOS app", () => {
         notSee(reply),
       ]);
       await shoot("make-bot-main-chat-opened", "dark");
+    },
+  );
+
+  it(
+    "on the engine: #3563: on iPhone, a bot's Forgot row offers Undo, which puts the item back from its archive",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_FORGETTER);
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      await engineFile(url, credential, otto!, "MEMORY.md", `- ${ENGINE_FORGOTTEN}\n`);
+      const key = await engineTask(url, credential, otto!, "I switched to black coffee.", "Coffee");
+      const reply = { text: lit(ENGINE_LET_GO) };
+      const line = { id: "run-line" };
+      const undo = { id: "undo-forget" };
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("forgot-row", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor(reply, 120_000),
+        scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+        tap(line),
+        waitFor({ id: "action-line" }),
+        tap({ id: "action-line" }),
+        waitFor(undo),
+      ]);
+      expect(await engineMemory(url, credential, otto!)).toEqual([]);
+      await shoot("forgot-row-undo", "dark");
+      await steps("forgot-row-undone", [
+        tap(undo),
+        waitFor({ id: "undo-forget-said", text: lit("Put back.") }, 30_000),
+      ]);
+      expect(await engineMemory(url, credential, otto!)).toEqual([ENGINE_FORGOTTEN]);
+      await shoot("forgot-row-put-back", "dark");
     },
   );
 

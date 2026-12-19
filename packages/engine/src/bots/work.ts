@@ -51,7 +51,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
-import { changeItem, listMemory, seeMemory, writtenByPerson } from "../memory/index.ts";
+import { changeItem, listMemory, restore, seeMemory, writtenByPerson } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
 
@@ -625,6 +625,13 @@ export function botCallers(options: {
       // As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it.
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return {};
+    }),
+    "bot.memory.restore": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      restore(options, botId, payloadText(payload, "turnId"), payloadText(payload, "text"));
       return {};
     }),
   };

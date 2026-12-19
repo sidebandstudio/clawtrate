@@ -128,6 +128,8 @@ export const TURN_MEMORY_MAX_BYTES = 16 * 1024;
 export const TURN_PROFILE_MAX_BYTES = TURN_MEMORY_MAX_BYTES / 4;
 /** The person's profile: this file in the profile's folder, beside the bots' folders. */
 export const PROFILE_FILE = "USER.md";
+/** What the bot forgot, in its folder: never part of a turn, nor listed as memory. */
+export const MEMORY_ARCHIVE_FILE = "archive/memory.md";
 /** A task's notes, in its bot's folder. */
 export const taskNotesFile = (taskId: string): string => `memory/tasks/${taskId}.md`;
 /** A file in a bot's folder past this many bytes is described, never read. */
@@ -799,6 +801,7 @@ function ownFile(name: string, read = false): string[] {
         parts[0] === "memory" &&
         name.endsWith(".md") &&
         parts.slice(1).every((part) => SEGMENT.test(part))) ||
+      name === MEMORY_ARCHIVE_FILE ||
       (parts.length === 3 &&
         parts[0] === "skills" &&
         SEGMENT.test(parts[1] ?? "") &&
