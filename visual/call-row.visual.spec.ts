@@ -57,6 +57,69 @@ async function reopen(page: Page) {
   await expect(page.locator(".title-pill")).toContainText("Disk almost full");
 }
 
+test("#3502: the only call in an otherwise empty task shows before and after hang-up", async ({
+  page,
+}) => {
+  await open(page);
+  const id = await page.evaluate(async (key) => {
+    const { clawtrateFixture } = window as unknown as Host;
+    clawtrateFixture.setState((state) => {
+      const t = state.transcripts[key]!;
+      return {
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: { ...t, calls: [], items: [], runs: [], outbox: [], hasMore: false },
+        },
+      };
+    });
+    await clawtrateFixture.send({ type: "startCall", key });
+    return clawtrateFixture.getState().transcripts[key]!.calls![0]!.id;
+  }, TASK);
+  await expect(rows(page)).toContainText("On a call with Otto");
+  await page.clock.fastForward(5_000);
+  await page.evaluate(
+    ({ key, callId }) =>
+      (window as unknown as Host).clawtrateFixture.send({ type: "endCall", key, callId }),
+    { key: TASK, callId: id },
+  );
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText("0:05");
+  await toggle(page, id).click();
+  await expect(body(page, id)).toContainText("Audio not saved");
+});
+
+test.describe("At phone width", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "phone")!,
+      "dark",
+    ),
+  );
+
+  test("#3502: long bot names leave the call time, controls and words in the column", async ({
+    page,
+  }) => {
+    await open(page);
+    const name = "ProjectPlanningAndDocumentation";
+    await page.evaluate((name) => {
+      const { clawtrateFixture } = window as unknown as Host;
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, name } : bot)),
+      }));
+    }, name);
+    const call = row(page, "call-subject");
+    await expect(call).toContainText(name);
+    await toggle(page, "call-subject").click();
+    await expect(body(page, "call-subject")).toBeVisible();
+    for (const part of [".call-row-toggle", ".call-row-pill", ".call-lines"]) {
+      const overflow = await call.locator(part).evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect.soft(overflow, part).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
 test("#3502: each past call is one row at its start; what was said folds under it, and a message whose call is gone stays a message", async ({
   page,
 }) => {

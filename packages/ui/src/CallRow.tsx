@@ -134,13 +134,15 @@ function EndedRow({
           <span className="call-row-glyph" aria-hidden="true">
             <HangUpIcon />
           </span>
-          <span className="call-row-name">{CALL_WORDS.row(bot)}</span>
-          {subject && (
-            <span className="call-row-subject" data-testid="call-row-subject">
-              <span aria-hidden="true"> · </span>
-              {subject}
-            </span>
-          )}
+          <span className="call-row-name">
+            {CALL_WORDS.row(bot)}
+            {subject && (
+              <span className="call-row-subject" data-testid="call-row-subject">
+                <span aria-hidden="true"> · </span>
+                {subject}
+              </span>
+            )}
+          </span>
           <WaveIcon className="call-row-wave" />
           {time && (
             <span className="call-row-time" data-testid="call-row-time">

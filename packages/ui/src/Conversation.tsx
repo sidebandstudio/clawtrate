@@ -2056,7 +2056,8 @@ export function Conversation({
     () => given && withOpenQuestions(given, connection.engine === true),
     [given, connection.engine],
   );
-  const itemCount = transcript?.items.length ?? 0;
+  // Even before anyone speaks, the call has a row of its own.
+  const itemCount = (transcript?.items.length ?? 0) + (transcript?.calls?.length ?? 0);
   // Reopening a task on this machine can reuse its Markdown.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- A machine change must discard every cached reply.
   const replyCache = useMemo(() => createReplyCache(), [connection.target, connection.gatewayId]);
