@@ -6180,6 +6180,8 @@ describe("the iOS app", () => {
       onTestFinished(() => proxy.stop());
       const through = new URL(url);
       through.port = String(proxy.port);
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(url, credential)));
       launch({ fresh: true, engine: "joined" });
       const link = await engineLink(url, credential, through.host);
       await withSetupCode("engine-reading-join", link, () =>
