@@ -3,6 +3,7 @@ import type { ComputerHost, ComputerResult, ComputerSession } from "../computer.
 import type { DirectCall } from "../server.ts";
 import type { Payload } from "../types.ts";
 import type { ToolContext } from "./tool.ts";
+import type { computerActivity } from "./computer-activity.ts";
 import { viewerAction } from "./computer-actions.ts";
 
 // An input must reach the driver while the picture is current. A stalled viewer hands back
@@ -10,6 +11,8 @@ import { viewerAction } from "./computer-actions.ts";
 const FRESH_MS = 1200;
 const IDLE_MS = 4000;
 const refused = { refused: "This view has ended." };
+// A transport failure preserves the last control selection in the app. Explicitly clear it on Stop.
+const ended = { value: { status: "failed", control: false, working: false } };
 type View = { taskId: string; view: string };
 type Frame = { id: string; until: number };
 type Remote = View & {
@@ -29,11 +32,16 @@ const matches = (which: View, payload: Payload) =>
 export function computerView(
   host: ComputerHost | null,
   pause: () => Promise<ComputerResult> | undefined,
+  activity?: ReturnType<typeof computerActivity>,
 ) {
   let held: Hold | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const live = new WeakMap<AbortSignal, View & { until: number }>();
-  const displaced = new WeakMap<AbortSignal, View>();
+  const views = () => ({
+    live: new WeakMap<AbortSignal, View & { until: number }>(),
+    displaced: new WeakMap<AbortSignal, View>(),
+  });
+  let session: ReturnType<typeof views> | undefined = views();
+  const stoppedTurns = new Map<string, string>();
 
   function retire(remote: Remote) {
     remote.socket.removeEventListener("abort", release);
@@ -47,6 +55,7 @@ export function computerView(
     clearTimeout(timer);
     if (!last) return;
     if (last.remote) retire(last.remote);
+    activity?.control(undefined);
     last.stop.abort();
   }
   function renew() {
@@ -66,6 +75,8 @@ export function computerView(
     const control: DirectCall = async (payload, socket, caller) => {
       const { take, taskId, view } = payload;
       if (typeof take !== "boolean" || socket.aborted) return refused;
+      if (!session) return refused;
+      const { live, displaced } = session;
       const paired = caller?.deviceId !== undefined;
       if (held) {
         const remote = held.remote;
@@ -135,6 +146,8 @@ export function computerView(
           renew();
         }
         hold.ready = true;
+        activity?.control(hold.remote?.socket);
+        if (held !== hold) return refused;
         return { value: true };
       } finally {
         if (held === hold && !hold.ready) release();
@@ -151,12 +164,22 @@ export function computerView(
       )
         return { refused: "This view is unavailable." };
       if (!local(taskId)) return { refused: "This task isn't on this Mac." };
+      const current = session;
+      if (!current || stoppedTurns.has(taskId)) return ended;
+      const { live, displaced } = current;
+      activity?.watch(socket, caller?.deviceName, IDLE_MS, () => {
+        // Watching can precede the bot's first computer call. Stop covers the turn on view too.
+        const turn = record.view((state) => state.runningTurn(taskId));
+        if (turn) stoppedTurns.set(taskId, turn.id);
+      });
+      if (session !== current) return ended;
       const before = held;
       const capturedAfter =
         before?.ready && !before.remote?.busy ? before.remote?.inputs : undefined;
       const until = performance.now() + FRESH_MS;
       const frame = await host.preview(full);
       if (socket.aborted || !local(taskId)) return refused;
+      if (session !== current) return ended;
       if (before?.remote && before === held && frame.status !== "frame") release();
       const remote = held?.remote;
       const mine = remote?.socket === socket && matches(remote, payload);
@@ -244,9 +267,20 @@ export function computerView(
   return {
     callers,
     release,
+    stopped: (taskId: string, turnId: string) => stoppedTurns.get(taskId) === turnId,
+    // A local Stop invalidates every frame and pending read, including on other sockets.
+    stop() {
+      session = undefined;
+      release();
+    },
+    start() {
+      session ??= views();
+    },
     held: () => held?.stop.signal,
-    deleted(taskId: string | null) {
-      if (held?.remote?.taskId === taskId) release();
+    end(taskId: string | null, turnId: unknown) {
+      if (!taskId) return;
+      if (turnId === undefined && held?.remote?.taskId === taskId) release();
+      if (turnId === undefined || stoppedTurns.get(taskId) === turnId) stoppedTurns.delete(taskId);
     },
   };
 }
