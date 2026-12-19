@@ -124,9 +124,12 @@ function engineSchedule(schedule: RoutineSchedule, now: number): Schedule {
   throw new EngineRefusal(NO_SUCH_SCHEDULE);
 }
 
+/** `map`'s own value for `key`, never one an object inherits ("constructor", "__proto__"). */
+const own = <T>(map: Record<string, T>, key: string | null): T | undefined =>
+  key !== null && Object.hasOwn(map, key) ? map[key] : undefined;
 const LAST: Record<string, Routine["lastStatus"]> = { sent: "ok", failed: "error" };
 const lastOf = (status: string | null): Routine["lastStatus"] =>
-  status === null ? null : (LAST[status] ?? "skipped");
+  status === null ? null : (own(LAST, status) ?? "skipped");
 /** A skipped run's reason, by the engine's run status; none for a status it names no reason for. */
 const SKIPS: Record<string, RoutineSkip> = {
   "skipped-missed": "missed",
@@ -135,7 +138,7 @@ const SKIPS: Record<string, RoutineSkip> = {
   "skipped-no-subscription": "no-subscription",
 };
 const skipOf = (status: string | null): { lastSkip: RoutineSkip } | Record<string, never> => {
-  const skip = status === null ? undefined : SKIPS[status];
+  const skip = own(SKIPS, status);
   return skip === undefined ? {} : { lastSkip: skip };
 };
 
@@ -191,13 +194,14 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
 export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
+  const skip = failedTurn ? undefined : own(SKIPS, run.status);
   return {
     jobId: run.checkInId,
     runId: run.id,
     runAt: run.firedAt,
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
-    ...(failedTurn || SKIPS[run.status] === undefined ? {} : { skip: SKIPS[run.status] }),
+    ...(skip === undefined ? {} : { skip }),
     completion: null,
     error: failedTurn ? (run.turn?.failureMessage ?? null) : run.reason,
     summary: run.turn?.reply ?? null,

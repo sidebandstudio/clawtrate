@@ -59,4 +59,17 @@ describe("#3537: why a run was skipped", () => {
       "skipped",
     );
   });
+
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "skipped-later-kind"])(
+    "#3537: a status %s this app doesn't know reads as skipped with no reason, and puts no function or object in a routine or a run",
+    (status) => {
+      const routine = routineOf({ ...checkIn, lastStatus: status } as never);
+      const one = runOf({ ...run, status } as never);
+      expect(routine).not.toHaveProperty("lastSkip");
+      expect(one).not.toHaveProperty("skip");
+      expect(routine.lastStatus).toBe("skipped");
+      expect(one.status).toBe("skipped");
+      expect(() => structuredClone([routine, one])).not.toThrow();
+    },
+  );
 });
