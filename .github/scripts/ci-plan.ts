@@ -108,6 +108,7 @@ export const MACOS_PATHS = [
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
   "apps/desktop/src/preload/**",
+  "apps/desktop/src/renderer/**",
   "apps/desktop/src/setup/**",
   "apps/desktop/src/host/runtime.ts",
   "apps/desktop/src/host/engine-runtime.ts",
@@ -149,7 +150,7 @@ export const MACOS_PATHS = [
 ];
 
 // The windows job runs on a pull request only when it changes one of WINDOWS_PATHS: the files its
-// steps use, the desktop app's main/preload/setup/engine/packaging layers, the engine packages
+// steps use, the desktop app's main/preload/renderer/setup/engine/packaging layers, the engine packages
 // bundled into the Windows installer, and shared files with Windows-specific branches.
 // test/ci-windows-gate.test.ts checks this list against the job's steps.
 export const WINDOWS_PATHS = [
@@ -164,6 +165,7 @@ export const WINDOWS_PATHS = [
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
   "apps/desktop/src/preload/**",
+  "apps/desktop/src/renderer/**",
   "apps/desktop/src/setup/**",
   "apps/desktop/src/host/runtime.ts",
   "apps/desktop/src/host/engine-runtime.ts",
