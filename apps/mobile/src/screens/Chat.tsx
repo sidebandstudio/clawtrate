@@ -1034,6 +1034,7 @@ export function Chat({
   // Jump to latest's height once it has shown: the transcript keeps that room above the composer.
   const [jumpHeight, setJumpHeight] = useState(0);
   const [headerHeight, setHeaderHeight] = useState(0);
+  const navBar = useNavBar();
   const [chatHeight, setChatHeight] = useState(0);
   const [noticeHeight, setNoticeHeight] = useState(0);
   const { height: windowHeight, fontScale } = useWindowDimensions();
@@ -1414,7 +1415,10 @@ export function Chat({
     tightChat ||
     (chatHeight > 0 &&
       compactChatHeader(Math.max(1, chatHeight - keyboardInset - noticeHeight), headerHeight));
-  const readingTop = chatReadingTop(compactHeader, headerHeight);
+  // Under the system's navigation bar the transcript passes under the bar, not a band of the
+  // header's own: the empty chat's face stands in the page above it.
+  const floating = !compactHeader && !navBar;
+  const readingTop = chatReadingTop(!floating, headerHeight);
   const runningRow = rows.find(
     (row) => row.kind === "running" || (row.kind === "activity" && row.running),
   );
@@ -1425,7 +1429,7 @@ export function Chat({
   // The list draws each row in a cell of its own under its header, from the top of the content: a
   // row's place there is its cell's and its own in the cell. A row the list hasn't placed is where
   // it says it is.
-  const contentTop = compactHeader ? 0 : readingTop + S["space-2"];
+  const contentTop = floating ? readingTop + S["space-2"] : 0;
   const headerSize = useRef(0);
   // The list's header has been laid out with the conversation, not the loading view. Until then
   // its height and the content's top padding are still to change, and the list moves the reader
@@ -2138,7 +2142,6 @@ export function Chat({
 
   const listed = state.tasksByBot[bot.id] ?? [];
   const taskCount = onTasks && !obscured ? otherTaskCount(bot.id, listed, task.key) : null;
-  const navBar = useNavBar();
   const vertical = useVerticalBar(!covered && !navBar);
   useEffect(() => {
     if (!focusMore) return;
@@ -2254,7 +2257,7 @@ export function Chat({
                 : ({ nativeEvent }) => setHeaderHeight(nativeEvent.layout.height)
             }
             style={
-              compactHeader
+              !floating
                 ? undefined
                 : {
                     position: "absolute",
@@ -2265,7 +2268,7 @@ export function Chat({
                   }
             }
           >
-            {!compactHeader && <ChatBackdrop />}
+            {floating && <ChatBackdrop />}
             <ChatHeader
               bot={bot}
               pose={faceState}
