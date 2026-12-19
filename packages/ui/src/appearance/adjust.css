@@ -292,7 +292,7 @@
     0 1px 3px #0001,
     inset 0 0 0 1px var(--border);
 }
-.ap-adjust .ap-sample[data-stage] {
+.ap-adjust .ap-sample:is([data-stage], [data-alive]) {
   background: var(--scene-ink, var(--bg-pane));
   position: sticky;
   top: 0;
@@ -308,7 +308,7 @@
   font-size: 16px;
   line-height: 1.2;
 }
-.ap-sample[data-stage] .scene-side {
+.ap-sample:is([data-stage], [data-alive]) .scene-side {
   --wing: 23cqw;
 }
 /* Light and weather move only beside the sample's column, by the chat's rule: never under its
@@ -316,7 +316,7 @@
    dialog (the sample's margins and border), so the column starts 19% of (100cqw + 30px) - 1px into
    the frame. The edge keeps 16 px from it, and fades over 12 px, half the chat's: the sample's
    margins are a fraction of the chat's. There is no header above the sample's text. */
-.ap-sample[data-stage] .scene-motion {
+.ap-sample:is([data-stage], [data-alive]) .scene-motion {
   --sample-side: 0.19;
   --scene-clear: max(0px, var(--sample-side) * (100cqw + 30px) - 17px);
   --scene-feather: 12px;
@@ -409,16 +409,16 @@
   font-variant-numeric: tabular-nums;
 }
 @media (max-height: 650px) {
-  .ap-adjust .ap-sample[data-stage] {
+  .ap-adjust .ap-sample:is([data-stage], [data-alive]) {
     position: relative;
     top: auto;
   }
 }
 @media (max-width: 510px) {
-  .ap-adjust .ap-sample[data-stage] {
+  .ap-adjust .ap-sample:is([data-stage], [data-alive]) {
     padding: 12px 14%;
   }
-  .ap-sample[data-stage] .scene-motion {
+  .ap-sample:is([data-stage], [data-alive]) .scene-motion {
     --sample-side: 0.14;
   }
   .ap-adjust-row button {
