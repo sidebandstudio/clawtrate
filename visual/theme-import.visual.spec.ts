@@ -211,7 +211,7 @@ for (const [size, mode] of [
       // The chooser takes one file; two dropped are refused in one sentence.
       await expect(dialog.locator('input[type="file"]')).not.toHaveAttribute("multiple");
       await drop(dialog.getByTestId("theme-drop"), [FILES.dark, FILES.light]);
-      await expect(dialog.getByRole("alert")).toHaveText("Choose one theme file.");
+      await expect(dialog.getByRole("alert")).toHaveText("Import one theme file at a time.");
       await expect(panel(page)).toHaveCount(0);
       // Its background is dark: the dark side is chosen, said, and Preview is ready.
       await choose(dialog, [FILES.unsided]);
@@ -222,6 +222,10 @@ for (const [size, mode] of [
       await expect(file.getByRole("radio", { name: "Dark" })).toBeChecked();
       await expect(dialog.getByRole("button", { name: "Preview" })).toBeEnabled();
       await file.getByRole("radio", { name: "Light" }).click();
+      await file.getByRole("radio", { name: "Light" }).press("ArrowLeft");
+      await expect(file.getByRole("radio", { name: "Dark" })).toBeChecked();
+      await file.getByRole("radio", { name: "Dark" }).press("ArrowRight");
+      await expect(file.getByRole("radio", { name: "Light" })).toBeChecked();
       await dialog.getByRole("button", { name: "Preview" }).click();
       await importing(page, "Harbour · Light");
       await expect(panel(page).locator(".tp-made")).toHaveCount(0);
@@ -281,6 +285,17 @@ for (const [size, mode] of [
     });
 
     if (size !== WIDE || mode !== "dark") return;
+
+    test("#3497: pasted themes give the same refusal as chosen files", async ({ page }) => {
+      await start(page, mode);
+      const dialog = await importDialog(page);
+      for (const [line, file] of REFUSED) {
+        await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(file.text);
+        await dialog.getByRole("button", { name: /^(Preview|Import and apply)$/ }).click();
+        await expect(dialog.getByRole("alert")).toHaveText(line);
+        await expect(panel(page)).toHaveCount(0);
+      }
+    });
 
     test("#3497: each refusal says the reader's sentence, and the file is not read any other way", async ({
       page,

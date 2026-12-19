@@ -4,7 +4,7 @@
 // decided before it is read, and a file the VS Code reader refuses is never read another way.
 // Adding and editing a theme's colors happen in the theme panel (ThemePanel.tsx).
 
-import { useEffect, useId, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
 import { useThemeEditor } from "./theme-choice.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { haptic } from "../haptics.ts";
@@ -12,15 +12,7 @@ import { CloseIcon, UploadIcon } from "../icons.tsx";
 import type { Mode } from "./colour.ts";
 import { Segments } from "./Segments.tsx";
 import { appearanceStore, SESSION_LINE } from "./store.ts";
-import {
-  fileKind,
-  importDraft,
-  NEITHER_LINE,
-  pair,
-  readFile,
-  sideOf,
-  type ReadFile,
-} from "./theme-import.ts";
+import { fileKind, importDraft, pair, readFile, sideOf, type ReadFile } from "./theme-import.ts";
 import { themePanel } from "./theme-panel.ts";
 import { BUNDLE_LIMIT, unpackTheme, RENDER_ERROR } from "./wallpaper.ts";
 
@@ -31,7 +23,7 @@ const SESSION_NOTICE: DialogNotice = { text: SESSION_LINE, session: true };
 
 export const IMPORT_LINES = {
   tooLarge: "Choose a readable JSON file under 1.2 MB.",
-  one: "Choose one theme file.",
+  one: "Import one theme file at a time.",
   noSide: (file: string) =>
     `${file} doesn't say whether it's light or dark, so it's set by its background.`,
 };
@@ -65,16 +57,7 @@ export function ThemeDialog({
   );
   const [busy, setBusy] = useState(false);
   useEffect(() => () => pending.current?.abort(), []);
-  // Each choice of files counts; a read that finishes after a later choice, or after the dialog
-  // has closed, is stale and is dropped.
-  const choice = useRef(0);
-  const live = useRef(true);
-  useEffect(
-    () => () => {
-      live.current = false;
-    },
-    [],
-  );
+  const kind = useMemo(() => (json ? fileKind(json) : "neither"), [json]);
 
   /** The panel opens on the files at their sides; a changed edit there is finished first. */
   const preview = (files: ReadFile[], sides: (Mode | null)[]) => {
@@ -103,10 +86,9 @@ export function ThemeDialog({
 
   const save = async (job: AbortController) => {
     if (pairing) return preview(pairing.files, pairing.sides);
-    // Pasted text goes the same way as a file: its reader decided first.
-    const kind = fileKind(json);
-    if (kind === "neither") return setError(NEITHER_LINE);
-    if (kind === "vscode") return take([{ name: "The pasted theme", text: json }]);
+    // For pasted text as for a file, the reader can recognize a repeated key or a limit
+    // even before it knows the file's kind.
+    if (kind !== "clawtrate") return take([{ name: "The pasted theme", text: json }]);
     const bundle = await unpackTheme(json);
     if (job.signal.aborted) return;
     const done = store.importTheme(bundle.text, bundle.picture);
@@ -116,8 +98,7 @@ export function ThemeDialog({
     haptic("confirm");
   };
 
-  const readFiles = async (list: File[]) => {
-    const mine = ++choice.current;
+  const readFiles = async (list: File[], job: AbortController) => {
     setPairing(null);
     setError("");
     if (list.length === 0) return;
@@ -132,7 +113,7 @@ export function ThemeDialog({
     } catch {
       throw new Error(IMPORT_LINES.tooLarge);
     }
-    if (mine !== choice.current || !live.current) return;
+    if (job.signal.aborted) return;
     if (fileKind(files[0]!.text) === "clawtrate") {
       setJson(files[0]!.text);
       return;
@@ -149,11 +130,10 @@ export function ThemeDialog({
     try {
       await action(job);
     } catch (error) {
-      if (!job.signal.aborted && live.current)
-        setError(error instanceof Error ? error.message : RENDER_ERROR);
+      if (!job.signal.aborted) setError(error instanceof Error ? error.message : RENDER_ERROR);
     } finally {
       pending.current = null;
-      if (!job.signal.aborted && live.current) setBusy(false);
+      if (!job.signal.aborted) setBusy(false);
     }
   };
 
@@ -172,7 +152,7 @@ export function ThemeDialog({
     .map((each) => IMPORT_LINES.noSide(each.file));
   // The button says what it will do, by the rule that chooses the reader: "Preview" only for a
   // VS Code theme; "Import and apply" for a Clawtrate file, for neither, and for an empty field.
-  const previewing = !!pairing || (json.trim() !== "" && fileKind(json) === "vscode");
+  const previewing = !!pairing || kind === "vscode";
 
   return (
     <Dialog
@@ -220,7 +200,7 @@ export function ThemeDialog({
               if (!carriesFiles(event)) return;
               event.preventDefault();
               setOver(false);
-              if (!busy) void run(() => readFiles(Array.from(event.dataTransfer.files)));
+              if (!busy) void run((job) => readFiles(Array.from(event.dataTransfer.files), job));
             }}
           >
             <UploadIcon />
@@ -232,7 +212,7 @@ export function ThemeDialog({
               onChange={(event) => {
                 const files = Array.from(event.currentTarget.files ?? []);
                 event.currentTarget.value = "";
-                void run(() => readFiles(files));
+                void run((job) => readFiles(files, job));
               }}
             />
           </label>

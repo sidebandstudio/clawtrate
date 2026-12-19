@@ -15,8 +15,12 @@ export function Segments<T extends string>({
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // With no choice yet, Tab enters on the first button and the arrows start there too.
+  const at = Math.max(
+    0,
+    choices.findIndex((choice) => choice.id === value),
+  );
   const onKey = (event: KeyboardEvent) => {
-    const at = choices.findIndex((choice) => choice.id === value);
     const last = choices.length - 1;
     const to = {
       ArrowRight: at === last ? 0 : at + 1,
@@ -46,12 +50,7 @@ export function Segments<T extends string>({
           role="radio"
           aria-checked={choice.id === value}
           aria-label={choice.name}
-          // With none chosen yet, the first is where the keyboard enters.
-          tabIndex={
-            choice.id === value || (index === 0 && !choices.some((each) => each.id === value))
-              ? 0
-              : -1
-          }
+          tabIndex={index === at ? 0 : -1}
           onClick={() => onChoose(choice.id)}
         >
           {choice.mark}
