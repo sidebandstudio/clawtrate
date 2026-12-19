@@ -30,6 +30,7 @@ type FakeWindow = {
   bounds: Partial<Rectangle>;
   webContents: FakeContents;
   minimized: boolean;
+  visible: boolean;
   closed: boolean;
   listeners: Map<string, Listener>;
 };
@@ -44,6 +45,11 @@ const recorded = vi.hoisted(() => ({
   handlers: new Map<string, Listener>(),
   windows: [] as FakeWindow[],
   menu: [] as MenuItemConstructorOptions[],
+  tray: null as MenuItemConstructorOptions[] | null,
+  trayCount: "",
+  trayCreated: 0,
+  trayUpdates: 0,
+  failTray: false,
   ready: Promise.resolve(),
   engineReady: Promise.resolve(),
   /** Each read and write of the host runtime, its client and its policy. */
@@ -87,6 +93,7 @@ vi.mock("electron", () => {
     static getAllWindows = () => recorded.windows.filter((each) => !each.closed);
     static fromWebContents = () => null;
     minimized = false;
+    visible = false;
     bounds: Partial<Rectangle>;
     closed = false;
     listeners = new Map<string, Listener>();
@@ -136,11 +143,16 @@ vi.mock("electron", () => {
     isMinimized() {
       return this.minimized;
     }
+    isVisible() {
+      return this.visible;
+    }
     restore() {
       calls.push("restore");
     }
     show() {
       calls.push("show");
+      this.visible = true;
+      this.listeners.get("show")?.();
     }
     focus() {
       calls.push("focus");
@@ -223,9 +235,20 @@ vi.mock("electron", () => {
       },
     },
     Tray: class {
-      setTitle() {}
-      setContextMenu() {}
-      destroy() {}
+      constructor() {
+        recorded.trayCreated++;
+      }
+      setTitle(count: string) {
+        recorded.trayCount = count;
+      }
+      setContextMenu(items: MenuItemConstructorOptions[]) {
+        if (recorded.failTray) throw new Error("Tray unavailable");
+        recorded.tray = items;
+        recorded.trayUpdates++;
+      }
+      destroy() {
+        recorded.tray = null;
+      }
     },
     nativeTheme: { shouldUseDarkColors: false },
     session: {
@@ -314,6 +337,11 @@ beforeEach(() => {
   recorded.handlers.clear();
   recorded.windows.length = 0;
   recorded.menu = [];
+  recorded.tray = null;
+  recorded.trayCount = "";
+  recorded.trayCreated = 0;
+  recorded.trayUpdates = 0;
+  recorded.failTray = false;
   recorded.ready = Promise.resolve();
   recorded.engineReady = Promise.resolve();
   recorded.runtimeUse.length = 0;
@@ -805,6 +833,180 @@ function close(window: FakeWindow): void {
   window.closed = true;
   window.listeners.get("closed")!();
 }
+
+describe("a Mac session in the menu bar", () => {
+  // Attach the staged host to the very item the main process owns. No driver or desktop.
+  async function session() {
+    const { windowlessComputer } = await import("@clawtrate/engine/mac");
+    const make = vi.spyOn(await import("../src/main/menu-bar-item.ts"), "createMenuBarItem");
+    const window = await startWith("darwin", []);
+    const item = make.mock.results[0]!.value;
+    make.mockRestore();
+    const perform = vi.fn(async () => ({ status: "confirmed" as const }));
+    const end = vi.fn();
+    const host = windowlessComputer(() => ({ perform, close: end }), item.activity);
+    await window.listeners.get("ready-to-show")!();
+    return { window, host, perform, end };
+  }
+
+  const labels = () => recorded.tray?.map((line) => line.label ?? "—");
+  const click = (label: string) =>
+    recorded.tray!.find((line) => line.label === label)!.click as () => void;
+  async function switchAway() {
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        otherComputer: { current: true, name: "Office", host: "office.test", here: "this Mac" },
+      },
+    }));
+    await vi.waitFor(() => expect(recorded.tray).toBeNull());
+  }
+
+  it("#3348: before any window exists a session alone owns the item until the Mac stops it", async () => {
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    const { createMenuBarItem } = await import("../src/main/menu-bar-item.ts");
+    const { windowlessComputer } = await import("@clawtrate/engine/mac");
+    const ended = vi.fn();
+    const item = createMenuBarItem(() => false, ended);
+    let systemStop!: () => void;
+    const perform = vi.fn(async () => ({ status: "ready" as const }));
+    const host = windowlessComputer((stop) => {
+      systemStop = stop;
+      return { perform, close: vi.fn() };
+    }, item.activity);
+    expect(recorded.trayCreated).toBe(0);
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    expect(labels()).toEqual(["Otto is using this Mac", "Stop computer use"]);
+    expect(recorded.windows).toHaveLength(0);
+    expect(perform).not.toHaveBeenCalled();
+    systemStop();
+    expect(recorded.tray).toBeNull();
+    expect(stop).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it("#3348: closing and reopening the window adds and removes Stop on the same menu", async () => {
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
+    const { window, host, perform, end } = await session();
+    const usual = labels()!;
+    expect(usual[0]).toBe("1 bot working on this Mac");
+    const stop = vi.fn();
+    const actor = { kind: "bot", name: "Otto", stop } as const;
+    host.activity!(actor);
+    expect(labels()).toEqual(usual);
+    window.minimized = true;
+    window.listeners.get("minimize")!();
+    expect(labels()).toEqual(["Otto is using this Mac", "Stop computer use", "—", ...usual]);
+    expect(recorded.trayCount).toBe("1");
+    const updates = recorded.trayUpdates;
+    host.activity!(actor);
+    expect(recorded.trayUpdates).toBe(updates);
+    window.minimized = false;
+    window.listeners.get("restore")!();
+    expect(labels()).toEqual(usual);
+    close(window);
+    emit("window-all-closed");
+    expect(labels()![0]).toBe("Otto is using this Mac");
+    click("Open Clawtrate")();
+    const next = recorded.windows[1]!;
+    // The replacement window starts hidden. Stop stays available until it actually appears.
+    expect(labels()![1]).toBe("Stop computer use");
+    await next.listeners.get("ready-to-show")!();
+    expect(labels()).toEqual(usual);
+    next.visible = false;
+    next.listeners.get("hide")!();
+    host.activity!({ kind: "watching", name: undefined, stop });
+    expect(labels()![0]).toBe("A paired device is watching this Mac");
+    host.activity!({ kind: "controlling", name: "Desk", stop });
+    expect(labels()![0]).toBe("Desk is controlling this Mac");
+    click("Stop computer use")();
+    expect(end).toHaveBeenCalledBefore(stop);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(labels()).toEqual(usual);
+    expect(recorded.trayCreated).toBe(1);
+    expect(recorded.quits).toBe(0);
+    expect(perform).not.toHaveBeenCalled();
+  });
+
+  it("#3348: a temporary item keeps a session alive and drops a previous session's click", async () => {
+    const { window, host } = await session();
+    await switchAway();
+    const actor = { kind: "watching", name: "Desk", stop: vi.fn() } as const;
+    host.activity!(actor);
+    close(window);
+    emit("window-all-closed");
+    expect(labels()).toEqual(["Desk is watching this Mac", "Stop computer use"]);
+    expect(recorded.trayCount).toBe("");
+    const previous = click("Stop computer use");
+    const stop = vi.fn();
+    host.activity!({ ...actor, stop });
+    previous();
+    await Promise.resolve();
+    expect(recorded.quits).toBe(0);
+    expect(stop).not.toHaveBeenCalled();
+    expect(actor.stop).not.toHaveBeenCalled();
+    click("Stop computer use")();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(recorded.tray).toBeNull();
+    await Promise.resolve();
+    expect(recorded.quits).toBe(1);
+  });
+
+  it("#3348: a session ending normally restores the latest work count without stopping the bot", async () => {
+    const { window, host } = await session();
+    close(window);
+    const stop = vi.fn();
+    host.activity!({ kind: "watching", name: "Desk", stop });
+    recorded.store!.update((state) => ({
+      ...state,
+      tasksByBot: { a: [{ key: "now", botId: "a", status: "running" } as Task] },
+    }));
+    await vi.waitFor(() => expect(recorded.trayCount).toBe("1"));
+    expect(labels()!.slice(0, 2)).toEqual(["Desk is watching this Mac", "Stop computer use"]);
+    host.activity!(null);
+    expect(labels()![0]).toBe("1 bot working on this Mac");
+    expect(labels()).not.toContain("Stop computer use");
+    expect(stop).not.toHaveBeenCalled();
+    expect(recorded.trayCreated).toBe(1);
+  });
+
+  it("#3348: if the Mac cannot show Stop, the session ends before the first action", async () => {
+    const { window, host, perform } = await session();
+    close(window);
+    recorded.failTray = true;
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(await host.perform({ action: "screenshot" }, new AbortController().signal)).toEqual({
+      status: "failed",
+    });
+    expect(perform).not.toHaveBeenCalled();
+    recorded.failTray = false;
+    emit("window-all-closed");
+    expect(labels()![0]).toBe("No bots working right now");
+  });
+
+  it.each(["before-quit", "before-quit-for-update"])(
+    "#3348: %s stops the session and a late update cannot bring back the item",
+    async (event) => {
+      const { window, host } = await session();
+      close(window);
+      const stop = vi.fn();
+      const actor = { kind: "controlling", name: "Desk", stop } as const;
+      host.activity!(actor);
+      emit(event, { preventDefault() {} });
+      expect(stop).toHaveBeenCalledOnce();
+      const late = vi.fn();
+      host.activity!({ ...actor, stop: late });
+      expect(late).toHaveBeenCalledOnce();
+      emit("browser-window-created");
+      expect(recorded.tray).toBeNull();
+    },
+  );
+});
 
 describe("quitting with bots on this Mac", () => {
   const open = { botId: "a", key: "open", status: "running" } as Task;
