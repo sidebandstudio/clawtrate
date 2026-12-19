@@ -1696,10 +1696,11 @@ describe("the iOS app", () => {
           // While search is open, its close takes the place of Back.
           tap({ text: "close|Cancel" }),
           navBack(),
-          waitFor({ id: "routine-tz-picker" }),
+          // On the folded Duo the new stack opens the form at its top.
+          scrollTo({ id: "routine-tz-picker" }, "DOWN"),
         ]);
         await steps("engine-routine-edit-name", [
-          scrollTo({ id: "routine-name" }, "UP"),
+          ...scrollToChat({ id: "routine-name" }, "UP"),
           typeInto("routine-name", editedName),
           ...dismissKeyboard,
         ]);
