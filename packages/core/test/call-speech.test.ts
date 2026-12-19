@@ -145,6 +145,57 @@ it("#3524: ready and settled words can arrive inside listen and each pause ends 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it.each([120, SAY_PAUSE_MS - 1])(
+  "#3524: speaking again after %i ms of quiet continues the same utterance",
+  (quiet) => {
+    const speech = scriptedCallSpeech({ readyAfterMs: 0 });
+    const events: SpeechEvent[] = [];
+    const listening = speech.listen((event) => {
+      if (event.kind === "words") events.push(event);
+    });
+    speech.say("What");
+    vi.advanceTimersByTime(SAY_WORD_MS + quiet);
+    speech.say("time");
+    vi.advanceTimersByTime(SAY_WORD_MS - 1);
+    expect(events).toEqual([{ kind: "words", text: "What", final: false }]);
+    vi.advanceTimersByTime(1);
+    expect(events.at(-1)).toEqual({ kind: "words", text: "What time", final: false });
+    vi.advanceTimersByTime(SAY_PAUSE_MS - 1);
+    expect(events).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(events.slice(2)).toEqual([{ kind: "words", text: "What time", final: true }]);
+    speech.say("Thanks");
+    vi.advanceTimersByTime(SAY_WORD_MS + SAY_PAUSE_MS);
+    expect(events.slice(3)).toEqual([
+      { kind: "words", text: "Thanks", final: false },
+      { kind: "words", text: "Thanks", final: true },
+    ]);
+    listening.finish();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("#3524: more speech during a partial keeps every pending word in order", () => {
+  const speech = scriptedCallSpeech({ readyAfterMs: 0 });
+  const events: SpeechEvent[] = [];
+  const listening = speech.listen((event) => {
+    if (event.kind !== "words") return;
+    events.push(event);
+    if (event.text === "What" && !event.final) speech.say("is it");
+  });
+  speech.say("What time");
+  vi.advanceTimersByTime(4 * SAY_WORD_MS + SAY_PAUSE_MS);
+  expect(events).toEqual([
+    { kind: "words", text: "What", final: false },
+    { kind: "words", text: "What time", final: false },
+    { kind: "words", text: "What time is", final: false },
+    { kind: "words", text: "What time is it", final: false },
+    { kind: "words", text: "What time is it", final: true },
+  ]);
+  listening.cancel();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("#3524: cancel can report before it returns and drops every pending word and failure", () => {
   const onCancel: SpeechEvent[] = [
     { kind: "words", text: "Late", final: true },

@@ -144,7 +144,8 @@ const voiceLevel = (ms: number) =>
 export type ScriptedCallSpeech = SpeechSource & {
   /**
    * The person says `text` now, into the open listening: its words arrive a few at a time, with a
-   * voice's level, then settle after a pause. False when nothing listens.
+   * voice's level, then settle after a pause. Speaking again before the pause ends continues
+   * the same utterance. False when nothing listens.
    */
   say(text: string): boolean;
   /** How many times `listen` was called. */
@@ -183,7 +184,13 @@ export function scriptedCallSpeech({
   let cancels = 0;
   let finishes = 0;
   let microphoneOn = false;
-  type Open = { report: (event: SpeechEvent) => void; timers: Set<ReturnType<typeof setTimeout>> };
+  type Timer = ReturnType<typeof setTimeout>;
+  type Open = {
+    report: (event: SpeechEvent) => void;
+    timers: Set<Timer>;
+    utterance: string | null;
+    pause: Timer | undefined;
+  };
   let open: Open | null = null;
   const after = (mine: Open, ms: number, run: () => void) => {
     if (open !== mine) return;
@@ -192,6 +199,7 @@ export function scriptedCallSpeech({
       if (open === mine) run();
     }, ms);
     mine.timers.add(timer);
+    return timer;
   };
   const close = () => {
     if (open) for (const timer of open.timers) clearTimeout(timer);
@@ -201,11 +209,31 @@ export function scriptedCallSpeech({
   const emit = (mine: Open, event: SpeechEvent) => {
     if (open === mine) mine.report(event);
   };
+  // Read one word at a time. Another say can extend the text even inside a partial report.
+  const nextWord = (mine: Open, start: number, beat = 1) => {
+    after(mine, SAY_WORD_MS, () => {
+      if (mine.utterance === null) return;
+      const text = mine.utterance;
+      const space = text.indexOf(" ", start);
+      const end = space < 0 ? text.length : space;
+      emit(mine, { kind: "level", level: voiceLevel(beat * SAY_WORD_MS) });
+      emit(mine, { kind: "words", text: text.slice(0, end), final: false });
+      if (end < mine.utterance.length) {
+        nextWord(mine, end + 1, beat + 1);
+        return;
+      }
+      mine.pause = after(mine, SAY_PAUSE_MS, () => {
+        mine.utterance = null;
+        mine.pause = undefined;
+        emit(mine, { kind: "words", text, final: true });
+      });
+    });
+  };
   return {
     listen(report): SpeechListening {
       listens += 1;
       close();
-      const mine: Open = { report, timers: new Set() };
+      const mine: Open = { report, timers: new Set(), utterance: null, pause: undefined };
       open = mine;
       const start = () => {
         if (refuse) {
@@ -243,16 +271,19 @@ export function scriptedCallSpeech({
     say(text) {
       const mine = open;
       if (!mine || !microphoneOn) return false;
-      const words = text.split(" ");
-      words.forEach((_, index) => {
-        after(mine, (index + 1) * SAY_WORD_MS, () => {
-          emit(mine, { kind: "level", level: voiceLevel((index + 1) * SAY_WORD_MS) });
-          emit(mine, { kind: "words", text: words.slice(0, index + 1).join(" "), final: false });
-        });
-      });
-      after(mine, words.length * SAY_WORD_MS + SAY_PAUSE_MS, () =>
-        emit(mine, { kind: "words", text, final: true }),
-      );
+      if (mine.utterance === null) {
+        mine.utterance = text;
+        nextWord(mine, 0);
+      } else {
+        const start = mine.utterance.length + 1;
+        mine.utterance += " " + text;
+        if (mine.pause !== undefined) {
+          clearTimeout(mine.pause);
+          mine.timers.delete(mine.pause);
+          mine.pause = undefined;
+          nextWord(mine, start);
+        }
+      }
       return true;
     },
     get listens() {
