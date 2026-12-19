@@ -431,6 +431,19 @@ for (const [size, mode] of [
         line,
         "Both files are dark. Choose one for each side.",
       ]);
+      // Their side choices are named by place, and each changes only its own file's side.
+      const first = files.getByRole("radiogroup", { name: "First file, harbour.json, is" });
+      const second = files.getByRole("radiogroup", { name: "Second file, harbour.json, is" });
+      await expect(first.getByRole("radio", { name: "Dark" })).toBeChecked();
+      await expect(second.getByRole("radio", { name: "Dark" })).toBeChecked();
+      await first.getByRole("radio", { name: "Light" }).click();
+      await expect(first.getByRole("radio", { name: "Light" })).toBeChecked();
+      await expect(second.getByRole("radio", { name: "Dark" })).toBeChecked();
+      await expect(dialog.getByRole("button", { name: "Preview" })).toBeEnabled();
+      await second.getByRole("radio", { name: "Light" }).click();
+      await expect(second.getByRole("radio", { name: "Light" })).toBeChecked();
+      await expect(first.getByRole("radio", { name: "Light" })).toBeChecked();
+      await expect(dialog.getByRole("button", { name: "Preview" })).toBeDisabled();
       expect(errors).toEqual([]);
     });
 

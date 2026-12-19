@@ -261,7 +261,13 @@ export function ThemeDialog({
                     <span className="ap-dim">{each.file}</span>
                   </span>
                   <Segments<Mode | "">
-                    label={`${each.file} is`}
+                    label={
+                      // Two files of one name are told apart by their place in the list.
+                      pairing.files.length === 2 &&
+                      pairing.files[0]!.file === pairing.files[1]!.file
+                        ? `${at === 0 ? "First" : "Second"} file, ${each.file}, is`
+                        : `${each.file} is`
+                    }
                     value={pairing.sides[at] ?? ""}
                     choices={SIDES}
                     onChoose={(side) => {
