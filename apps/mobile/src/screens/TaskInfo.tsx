@@ -1069,7 +1069,11 @@ export function TaskInfo({
             start && !pickingModel && ownScreen
               ? undefined
               : {
-                  back: redact((start ? task?.title : parent?.name) ?? rootTitle),
+                  back: pickingModel
+                    ? redact(task?.title ?? rootTitle)
+                    : start
+                      ? "Chat"
+                      : redact(parent?.name ?? rootTitle),
                   onBack: goBack,
                 }
           }

@@ -1180,7 +1180,7 @@ describe("a chat under the system's navigation bar", () => {
     // Task info takes the bar: its title, and a Back that closes it to the chat.
     await act(async () => rows[1]!.onPress());
     expect(one(drawn, "task-info")).toBeDefined();
-    expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "Disk space" });
+    expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "Chat" });
     expect(bar().unstable_headerRightItems()).toEqual([]);
     expect(typeof bar().headerTitle).toBe("string");
     await act(async () => held!());
