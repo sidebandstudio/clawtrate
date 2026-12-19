@@ -198,7 +198,35 @@ describe("the app on an engine", () => {
       ),
       runtime.send({ type: "readComposerMenu", key: null, trigger: "/" }),
       runtime.client.readProfileSkillFile(botId, at, "skills/prune/SKILL.md"),
+      // Brief routines aren't on the phone yet, though this engine keeps them.
+      runtime.send({
+        type: "createBriefRoutine",
+        input: {
+          botId,
+          name: "Morning brief",
+          text: "Write my brief.",
+          schedule: {
+            kind: "cron",
+            expr: "30 7 * * 1-5",
+            tz: "UTC",
+            everyMs: null,
+            at: null,
+            name: null,
+          },
+          target: "other",
+          reads: [{ kind: "overnight" }],
+          deliver: { chat: true, phone: false },
+        },
+        stamp: at,
+      }),
+      runtime.send({
+        type: "updateBriefRoutine",
+        id: "routine-1",
+        edit: { reads: [{ kind: "questions" }] },
+        stamp: at,
+      }),
     ];
+    expect(runtime.client.state.connection.briefs).toBe(true);
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
     // "@" lists the engine's bots.
     expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([

@@ -53,6 +53,12 @@ const PHONE_NO_CALLS: ReadonlySet<BridgeCommand["type"]> = new Set([
   "callFeedback",
 ]);
 
+/** Brief routines aren't on the phone yet: it sends the engine neither of their commands. */
+const PHONE_NO_BRIEFS: ReadonlySet<BridgeCommand["type"]> = new Set([
+  "createBriefRoutine",
+  "updateBriefRoutine",
+]);
+
 const refuse = (): never => {
   throw new NotAvailable();
 };
@@ -147,7 +153,9 @@ export function engineClient(
   const engine = createEngineClient({ open: gated, ...as, fileLimits: ENGINE_SEND_LIMITS });
   const engineSession = createEngineSession(engine, { attachments });
   const elsewhere = (command: BridgeCommand) =>
-    (command.type === "connect" && command.url !== url) || PHONE_NO_CALLS.has(command.type);
+    (command.type === "connect" && command.url !== url) ||
+    PHONE_NO_CALLS.has(command.type) ||
+    PHONE_NO_BRIEFS.has(command.type);
   const session: BridgeSession = {
     ...engineSession,
     apply: async (command) => {
