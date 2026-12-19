@@ -43,6 +43,7 @@ vi.mock("electron", () => {
   const app = {
     setName() {},
     enableSandbox() {},
+    setAppUserModelId() {},
     getVersion: () => "1.0.0",
     getAppPath: () => electron.appDir,
     getPath: () => electron.appDir,
@@ -87,7 +88,7 @@ vi.mock("electron", () => {
       setContextMenu() {}
       destroy() {}
     },
-    nativeTheme: { shouldUseDarkColors: false },
+    nativeTheme: { shouldUseDarkColors: false, on() {}, off() {} },
     powerMonitor: { on() {}, removeListener() {} },
     // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
     systemPreferences: {

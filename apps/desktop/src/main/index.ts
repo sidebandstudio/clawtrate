@@ -22,6 +22,7 @@ import {
   type IpcMainInvokeEvent,
   Menu,
   MessageChannelMain,
+  nativeTheme,
   Notification,
   type WebFrameMain,
   nativeImage,
@@ -72,6 +73,15 @@ import {
   windowBackgroundOf,
   writeWindowBackground,
 } from "./window-background.ts";
+import {
+  CAPTION_HEIGHT,
+  captionColors,
+  contrastColors,
+  menuAt,
+  windowFrame,
+  type CaptionColors,
+} from "./window-frame.ts";
+import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
@@ -331,6 +341,8 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     // x 13 starts them 14 px in, as far as they sit from the top, 14.5 px clear of the mark at
     // 80. hiddenInset's own placement put the centre line at 18.75.
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 13, y: 12 } } : {}),
+    // Windows: no system title bar or menu bar; its caption buttons over the title row's right end.
+    ...windowFrame(process.platform),
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
@@ -350,6 +362,10 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
+  } else if (process.platform === "win32") {
+    followCaptionColors(win);
+    followMenuKeys(win);
+    followFullScreen(win);
   }
   win.on("closed", () => {
     if (window !== win) return;
@@ -365,6 +381,103 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
 
   void win.loadURL(APP_PAGE);
   return win;
+}
+
+/**
+ * Windows' caption buttons in the title row's colours, which the page names as its theme colour
+ * (renderer/caption-color.ts), or in the system's own while Windows uses a high-contrast theme.
+ */
+function followCaptionColors(win: BrowserWindow): void {
+  let row: CaptionColors | null = null;
+  const apply = () => {
+    if (win.isDestroyed()) return;
+    const colors = nativeTheme.inForcedColorsMode
+      ? contrastColors(
+          systemPreferences.getColor("window"),
+          systemPreferences.getColor("window-text"),
+        )
+      : row;
+    if (colors) win.setTitleBarOverlay(colors);
+  };
+  win.webContents.on("did-change-theme-color", (_event, color) => {
+    row = captionColors(color);
+    apply();
+  });
+  nativeTheme.on("updated", apply);
+  win.on("closed", () => nativeTheme.off("updated", apply));
+}
+
+/** Read only the anchor. This may run after the window has already opened the menu. */
+const MENU_BUTTON_POINT = `(() => {
+  const box = document.querySelector(".titlebar .window-menu")?.getBoundingClientRect();
+  return box?.width ? { x: box.left, y: box.bottom, keyboard: true } : null;
+})()`;
+
+/** The window opens the menu itself, even if its page hasn't started. */
+function followMenuKeys(win: BrowserWindow): void {
+  const keys = menuKeys();
+  const contents = win.webContents;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    keys.forget();
+    clearTimeout(pending);
+    pending = undefined;
+  };
+  contents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) cancel();
+  });
+  win.on("blur", cancel);
+  win.on("closed", cancel);
+  contents.on("before-input-event", (event, input) => {
+    if (!keys.press(input)) return;
+    event.preventDefault();
+    cancel();
+    const menu = Menu.getApplicationMenu();
+    if (!menu) return;
+    const fallback = () =>
+      menu.popup({ window: win, x: 0, y: CAPTION_HEIGHT, sourceType: "keyboard" });
+    if (contents.isLoadingMainFrame()) return fallback();
+    const page = { sender: contents, senderFrame: contents.mainFrame };
+    if (!fromAppPage(page)) return fallback();
+
+    const commits = pageCommits;
+    const open = (point?: unknown) => {
+      if (pending !== timer) return;
+      clearTimeout(timer);
+      pending = undefined;
+      if (commits !== pageCommits || win.isDestroyed() || !fromAppPage(page)) return;
+      const at = menuAt(point, contents.getZoomFactor(), win.getContentBounds());
+      if (at) menu.popup({ window: win, ...at });
+      else fallback();
+    };
+    // A stalled renderer must not take the native menu with it.
+    const timer = setTimeout(open, 100);
+    pending = timer;
+    // The bridge still reports the key. Only this measurement can position its menu.
+    contents.send("clawtrate:window-menu-key");
+    void contents.executeJavaScript(MENU_BUTTON_POINT).then(open, () => open());
+  });
+  // Only before-mouse-event sees a click in a frame that runs in its own process.
+  contents.on("before-mouse-event", (_event, mouse) => {
+    if (mouse.type === "mouseDown") cancel();
+  });
+  contents.on("input-event", (_event, input) => {
+    if (input.type === "touchStart") cancel();
+  });
+}
+
+/**
+ * Whether the window is in full screen, for the page's title row: Windows draws no caption buttons
+ * there but still says where they would be (titlebar.css). Told on each change, and to a page that
+ * has just loaded.
+ */
+function followFullScreen(win: BrowserWindow): void {
+  const tell = () => {
+    if (!win.isDestroyed()) win.webContents.send("clawtrate:full-screen", win.isFullScreen());
+  };
+  win.on("enter-full-screen", tell);
+  win.on("leave-full-screen", tell);
+  win.webContents.on("did-finish-load", tell);
 }
 
 /**
@@ -928,6 +1041,13 @@ async function main(): Promise<void> {
       },
       count,
     );
+  });
+  // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
+  ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {
+    if (process.platform !== "win32" || !fromAppPage(event)) return;
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const at = owner && menuAt(raw, event.sender.getZoomFactor(), owner.getContentBounds());
+    if (owner && at) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
   });
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.

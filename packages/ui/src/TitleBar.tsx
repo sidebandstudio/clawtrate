@@ -5,7 +5,7 @@
 import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
-import { ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
+import { ClockIcon, DownloadIcon, MoreIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { keepWorkingLine, restartCapability } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
@@ -248,27 +248,111 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   );
 }
 
-/** The two-pane layout's title row. It drags the window everywhere but its button. */
+/** The host's window menu, where it shows no menu bar of its own (Windows). */
+export type WindowMenu = {
+  /** Opens it at a point in the page, under the menu button; `keyboard` when a key asked. */
+  open(at: { x: number; y: number; keyboard: boolean }): void;
+  /** For hosts that rely on the button to handle a menu key. Electron opens it in main. */
+  onKey?(listener: () => void): () => void;
+};
+
+/**
+ * The window's menu on Windows, which shows no menu bar: this button at the start of the title
+ * row opens it under itself, and so do F10 and Alt pressed and let go on its own, from anywhere.
+ */
+function WindowMenuButton({ menu }: { menu: WindowMenu }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const altSpace = useRef<"down" | "up" | null>(null);
+  useEffect(
+    () =>
+      menu.onKey?.(() => {
+        const box = button.current?.getBoundingClientRect();
+        if (box)
+          menu.open({ x: Math.max(0, box.left), y: Math.max(0, box.bottom), keyboard: true });
+      }),
+    [menu],
+  );
+  return (
+    <button
+      ref={button}
+      type="button"
+      className="icon-button window-menu"
+      data-variant="quiet"
+      aria-label="Menu"
+      aria-haspopup="menu"
+      title="Menu (Alt)"
+      onKeyDown={(event) => {
+        // Windows owns Alt+Space. Chromium can still click the focused button on Space up,
+        // by which time Alt may already be up. Leave the keys alone and skip that click.
+        if (event.key === " " && !event.repeat)
+          altSpace.current =
+            event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey ? "down" : null;
+      }}
+      onKeyUp={(event) => {
+        if (event.key === " " && altSpace.current === "down")
+          altSpace.current = event.defaultPrevented ? null : "up";
+      }}
+      onBlur={() => {
+        altSpace.current = null;
+      }}
+      onClick={(event) => {
+        const skip = altSpace.current === "up" && event.detail === 0;
+        altSpace.current = null;
+        if (skip) return;
+        const box = event.currentTarget.getBoundingClientRect();
+        // A press by Enter or Space is a click with no pointer: the menu opens with its first item.
+        menu.open({ x: box.left, y: box.bottom, keyboard: event.detail === 0 });
+      }}
+    >
+      <MoreIcon />
+    </button>
+  );
+}
+
+/** Before the bridge starts there is no update state or brand to show. */
+export function StartupTitleBar({ menu }: { menu: WindowMenu }) {
+  return (
+    <header className="titlebar" data-testid="titlebar">
+      <WindowMenuButton menu={menu} />
+    </header>
+  );
+}
+
+/**
+ * The two-pane layout's title row. It drags the window everywhere but its buttons. On Windows it
+ * starts with the menu button, and stands over the connection screens too, `bare`, with that alone.
+ */
 export const TitleBar = memo(function TitleBar({
   reading,
   waitingMessages,
   onOpenUpdates,
   inert = false,
+  windowMenu,
+  bare = false,
 }: {
   reading: Reading;
   waitingMessages: string;
   onOpenUpdates: () => void;
   /** Set while Settings covers the window. */
   inert?: boolean;
+  /** The host's window menu, where it shows no menu bar of its own (Windows). */
+  windowMenu?: WindowMenu | undefined;
+  /** Without the brand and the update button: over a screen that isn't the app's frame. */
+  bare?: boolean;
 }) {
   return (
     <header className="titlebar" data-testid="titlebar" inert={inert}>
-      <Brand reading={reading} />
-      <UpdateButton
-        reading={reading}
-        waitingMessages={waitingMessages}
-        onOpenUpdates={onOpenUpdates}
-      />
+      {windowMenu && <WindowMenuButton menu={windowMenu} />}
+      {!bare && (
+        <>
+          <Brand reading={reading} />
+          <UpdateButton
+            reading={reading}
+            waitingMessages={waitingMessages}
+            onOpenUpdates={onOpenUpdates}
+          />
+        </>
+      )}
     </header>
   );
 });
