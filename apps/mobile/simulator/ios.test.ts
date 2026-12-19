@@ -1589,8 +1589,9 @@ describe("the iOS app", () => {
         ]);
 
         // The 5-minute floor refuses a 2-minute interval, and Save waits for a fix.
+        await steps("engine-routine-typing", [typeInto("routine-count", "2")]); // PROBE
+        await shoot(`engine-routine-typing-${form}`, "dark"); // PROBE
         await steps("engine-routine-floor", [
-          typeInto("routine-count", "2"),
           ...dismissKeyboard,
           scrollTo({ text: floor }, "DOWN"),
           see({ text: "Save", enabled: false }),
