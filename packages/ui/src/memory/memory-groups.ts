@@ -14,6 +14,9 @@ export const conversationLine = (bot: string) =>
 export const profileOffLine = (bot: string) =>
   `${bot} doesn't use your profile, so About you isn't shown here.`;
 export const USES_PROFILE = "Uses your profile";
+/** What a forgotten item's Undo stands beside: "Forgot “…”", cut at 60 characters. */
+export const forgotLine = (text: string) =>
+  `Forgot “${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
 export const usesProfileLine = (bot: string) => `${bot} gets what you've shared in About you.`;
 
 export type MemoryGroups = {

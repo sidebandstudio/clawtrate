@@ -1033,12 +1033,13 @@ export function BotProfile({
                         }),
                       )
                     }
-                    add={(scope, text) =>
+                    add={(scope, text, taskId) =>
                       changed(
                         send({
                           type: "addMemoryItem",
                           botId: bot.id,
                           scope,
+                          ...(taskId === undefined ? {} : { taskId }),
                           text,
                           stamp: memoryStamp(),
                         }),

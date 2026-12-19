@@ -1,14 +1,16 @@
 // Everything a bot remembers, on a page of the bot's profile (docs/engine-v2.md, Memory): a system
 // grouped list of the engine's items in the Mac's groups (`memoryGroups`), each with its source
-// line. Tap or swipe to edit an item, swipe to forget it, with no confirmation, and add one to
-// About you or the bot's own group. Edits and additions are the person's, in a system prompt.
+// line. Tap or swipe to edit an item, swipe to forget it, with no confirmation but with Undo where it
+// was, and add one to About you or the bot's own group. Edits and additions are the person's, in a system prompt.
 
 import type { MemoryEntry, MemoryScope } from "@clawtrate/core";
 import {
   Button as UIButton,
+  HStack,
   Host,
   List,
   Section,
+  Spacer,
   SwipeActions,
   Text as UIText,
   VStack,
@@ -36,6 +38,7 @@ import {
   ABOUT_YOU_LINE,
   botGroupLine,
   conversationLine,
+  forgotLine,
   memoryGroups,
   memorySourceLine,
   profileOffLine,
@@ -116,12 +119,14 @@ export function MemoryList({
   taskName: (taskId: string) => string | null;
   /** Saves an item's new text, or removes it for null. */
   change: (id: string, text: string | null) => Promise<void>;
-  /** Adds an item to the person's profile or the bot's own memory. */
-  add: (scope: Extract<MemoryScope, "personal" | "bot">, text: string) => Promise<void>;
+  /** Adds an item to a scope, as the person's: a conversation's needs its `taskId`. */
+  add: (scope: MemoryScope, text: string, taskId?: string) => Promise<void>;
 }) {
   const { c, scheme } = useTheme();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // The engine deletes a forgotten item outright: Undo adds it back, as the person's, as on the Mac.
+  const [forgotten, setForgotten] = useState<MemoryEntry | null>(null);
   useEffect(() => {
     if (failure) AccessibilityInfo.announceForAccessibilityWithOptions(failure, { queue: true });
   }, [failure]);
@@ -135,6 +140,38 @@ export function MemoryList({
   const rows = [listRowBackground(c["bg-bubble"])];
   const off = disabled(busy || !canEdit);
   const groups = memoryGroups(items, usesProfile);
+  // A conversation whose last note was forgotten keeps its section, for the Undo.
+  const tasks =
+    forgotten?.taskId !== undefined && !groups.tasks.some((t) => t.taskId === forgotten.taskId)
+      ? [...groups.tasks, { taskId: forgotten.taskId, items: [] }]
+      : groups.tasks;
+  const forget = (item: MemoryEntry) => {
+    setForgotten(null);
+    run(
+      change(item.id, null).then(() => {
+        setForgotten(item);
+        AccessibilityInfo.announceForAccessibility(forgotLine(clean(item.text)));
+      }),
+    );
+  };
+  const undoRow = (scope: MemoryScope, taskId?: string) =>
+    forgotten?.scope === scope &&
+    forgotten.taskId === taskId && (
+      <HStack key="forgotten">
+        <Words color="text-muted">{forgotLine(clean(forgotten.text))}</Words>
+        <Spacer />
+        <UIButton
+          testID="memory-undo"
+          label={W.undo}
+          onPress={() =>
+            run(
+              add(forgotten.scope, forgotten.text, forgotten.taskId).then(() => setForgotten(null)),
+            )
+          }
+          modifiers={[buttonStyle("borderless"), off]}
+        />
+      </HStack>
+    );
   const names = { bot: botName, task: taskName };
   const edit = (item: MemoryEntry) =>
     ask(W.edit, clean(item.text), (text) => run(change(item.id, text)));
@@ -177,7 +214,7 @@ export function MemoryList({
               label={W.forget}
               systemImage="trash"
               role="destructive"
-              onPress={() => run(change(item.id, null))}
+              onPress={() => forget(item)}
               modifiers={[off]}
             />
           </SwipeActions.Actions>
@@ -215,6 +252,7 @@ export function MemoryList({
     >
       {list.length === 0 && <Words color="text-muted">{W.nothing}</Words>}
       {list.map(row)}
+      {undoRow(scope)}
       {canEdit && (
         <UIButton
           testID={`memory-add-${scope}`}
@@ -252,7 +290,7 @@ export function MemoryList({
         )}
         {group("bot", remembersGroup(bot), botGroupLine(bot), groups.bot, W.addRemembers(bot))}
         {/* SwiftUI sections don't nest: the first conversation's header says who sees them all. */}
-        {groups.tasks.map(({ taskId, items: notes }, index) => (
+        {tasks.map(({ taskId, items: notes }, index) => (
           <Section
             key={taskId}
             modifiers={rows}
@@ -264,6 +302,7 @@ export function MemoryList({
             ])}
           >
             {notes.map(row)}
+            {undoRow("task", taskId)}
           </Section>
         ))}
       </List>

@@ -26,6 +26,7 @@ export const MEMORY_WORDS = {
   save: "Save",
   cancel: "Cancel",
   forgot: "Forgot",
+  undo: "Undo",
 };
 
 /**
