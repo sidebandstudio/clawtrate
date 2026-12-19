@@ -1,5 +1,14 @@
 // A read of the connected home. No snapshot survives the request. Rechecking the bounded
 // inventory on a continuation catches external file changes even without a new shell sequence.
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  opendirSync,
+  openSync,
+  type BigIntStats,
+} from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { COMMANDS_MAX, type AgentCommand } from "@clawtrate/agents";
@@ -7,19 +16,20 @@ import { headSequence } from "../log.ts";
 import {
   BOT_FILE_MAX_BYTES,
   isOffered,
+  KNOWN_AGENTS,
   type InventoryBot,
   type InventorySkill,
   type Payload,
   type SkillInventory,
 } from "../wire/frames.ts";
-import { BotError, confirmFolders, entryAt, fileVersionHash, hashText, walk } from "./files.ts";
+import { entryAt, hashText, isDeviceName, readFile, seeFolder } from "./files.ts";
+import { BOT_FOLDER, parseBot } from "./bot.ts";
 import { underOf } from "./agent-commands.ts";
-import { readBot } from "./index.ts";
+import { BOT_JSON_MAX_BYTES } from "./index.ts";
 import {
   folded,
   isEngineSkillEntry,
   isSkillName,
-  listUpTo,
   PLACE_ENTRIES_MAX,
   SKILL_PLACES,
 } from "./skills.ts";
@@ -36,7 +46,7 @@ export interface InventoryAccess {
   connected(id: string): boolean;
 }
 
-type Local = Pick<InventorySkill, "name" | "fileHash"> & {
+type Local = Pick<InventorySkill, "name" | "fileVersion"> & {
   place: NonNullable<InventorySkill["place"]>;
 };
 interface Scan {
@@ -46,66 +56,154 @@ interface Scan {
   occupied: Map<string, number>;
 }
 
-function scanFolder(
-  root: string,
-  botId: string,
-  createdAt: number,
-  budget: { left: number },
-): Scan {
-  const scan: Scan = { status: "complete", files: [], occupied: new Map() };
+type Budget = { left: number };
+
+const sameDirectory = (a: BigIntStats, b: BigIntStats) =>
+  b.isDirectory() && a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * Each path after the trusted bots root is exactly one name under a held directory.
+ * Linux exposes the descriptor itself. macOS exposes the volume and file id, kept live
+ * by the descriptor. Verify that reference before using it, with no path-based fallback.
+ * Publish the result only while the same directory still occupies its original name.
+ */
+function inDirectory<T>(path: string, use: (held: string) => T): T | undefined {
+  if (process.platform !== "linux" && process.platform !== "darwin")
+    throw new Error("No directory reference");
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!entry) return undefined;
+  if (!entry.isDirectory()) throw new Error("Not a directory");
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
   try {
-    if (readBot(root, botId).createdAt !== createdAt) return { ...scan, status: "unavailable" };
-  } catch (error) {
-    return {
-      ...scan,
-      status: error instanceof BotError && error.code === "not-found" ? "missing" : "unavailable",
-    };
+    const opened = fstatSync(fd, { bigint: true });
+    const held =
+      process.platform === "linux"
+        ? `/proc/self/fd/${fd}/.`
+        : `/.vol/${opened.dev}/${opened.ino}/.`;
+    if (!sameDirectory(entry, opened) || !sameDirectory(opened, lstatSync(held, { bigint: true })))
+      throw new Error("Directory reference changed");
+    const result = use(held);
+    if (!sameDirectory(opened, lstatSync(path, { bigint: true })))
+      throw new Error("Directory changed");
+    return result;
+  } finally {
+    closeSync(fd);
   }
-  const folder = join(root, botId);
+}
+
+/** Charge each name immediately, including lookahead, even if a later check discards the root. */
+function listRoot(held: string, budget: Budget): { names: string[]; partial: boolean } {
+  const names: string[] = [];
+  const dir = opendirSync(held, { bufferSize: 1 });
+  try {
+    while (budget.left > 0) {
+      const entry = dir.readSync();
+      if (!entry) return { names, partial: false };
+      budget.left--;
+      if (names.length === PLACE_ENTRIES_MAX) break;
+      names.push(entry.name);
+    }
+    return { names, partial: true };
+  } finally {
+    dir.closeSync();
+  }
+}
+
+const metadataVersion = (stat: BigIntStats) =>
+  "stat-" + hashText([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":"));
+
+/** Never open the skill, even to check a hard link. */
+function skillVersion(held: string): string | null | undefined {
+  try {
+    const stat = lstatSync(join(held, "SKILL.md"), { bigint: true, throwIfNoEntry: false });
+    if (!stat) return undefined;
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1n ||
+      stat.size > BOT_FILE_MAX_BYTES ||
+      !(stat.mode & 0o444n)
+    )
+      return null;
+    return metadataVersion(stat);
+  } catch {
+    return null;
+  }
+}
+
+function scanRoot(held: string, parts: readonly string[], budget: Budget): Scan {
+  const { names, partial } = listRoot(held, budget);
+  const result: Scan = { status: partial ? "partial" : "complete", files: [], occupied: new Map() };
+  const place = parts.join("/") as Local["place"];
+  for (const name of names.sort()) {
+    if (place !== "skills" && isSkillName(name) && isEngineSkillEntry(held, parts, name)) continue;
+    const key = folded(name);
+    result.occupied.set(key, (result.occupied.get(key) ?? 0) + 1);
+    if (!isSkillName(name)) continue;
+    const path = join(held, name);
+    const entry = entryAt(path);
+    if (!entry || entry.isSymbolicLink()) {
+      result.status = "partial";
+      continue;
+    }
+    if (!entry.isDirectory()) continue;
+    const fileVersion = inDirectory(path, skillVersion);
+    if (fileVersion === null) result.status = "partial";
+    if (fileVersion !== undefined) result.files.push({ name, place, fileVersion });
+  }
+  return result;
+}
+
+function scanBot(held: string, botId: string, createdAt: number, budget: Budget): Scan {
+  const identityVersion = () =>
+    metadataVersion(lstatSync(join(held, "bot.json"), { bigint: true }));
+  const before = identityVersion();
+  const folder = seeFolder(held);
+  const identity = folder && readFile([folder], "bot.json", BOT_JSON_MAX_BYTES);
+  if (!identity || parseBot(identity.text, botId, KNOWN_AGENTS)?.createdAt !== createdAt)
+    throw new Error("Bot identity changed");
+  const scan: Scan = { status: "complete", files: [], occupied: new Map() };
   for (const parts of [["skills"], ...SKILL_PLACES] as const) {
-    const place = parts.join("/") as Local["place"];
+    if (!budget.left) {
+      scan.status = "partial";
+      break;
+    }
     try {
-      const folders = walk(folder, parts, false);
-      if (!folders) continue;
-      const at = folders.at(-1)!.path;
-      const max = Math.min(PLACE_ENTRIES_MAX, budget.left);
-      const names = listUpTo(at, max + 1);
-      confirmFolders(folders);
-      if (names.length > max) {
-        names.pop();
-        scan.status = "partial";
-      }
-      budget.left -= names.length;
-      for (const name of names.sort()) {
-        if (place !== "skills" && isSkillName(name) && isEngineSkillEntry(at, parts, name))
-          continue;
-        const key = folded(name);
-        scan.occupied.set(key, (scan.occupied.get(key) ?? 0) + 1);
-        if (!isSkillName(name)) continue;
-        try {
-          const entry = entryAt(join(at, name));
-          if (!entry?.isDirectory()) {
-            if (entry?.isSymbolicLink()) scan.status = "partial";
-            continue;
-          }
-          const path = walk(folder, [...parts, name], false);
-          if (!path) {
-            scan.status = "partial";
-            continue;
-          }
-          const fileHash = fileVersionHash(path, "SKILL.md", BOT_FILE_MAX_BYTES);
-          if (fileHash !== undefined) scan.files.push({ name, place, fileHash });
-        } catch {
-          scan.files.push({ name, place, fileHash: null });
-          scan.status = "partial";
-        }
-      }
-      confirmFolders(folders);
+      const inspect = (dir: string) => scanRoot(dir, parts, budget);
+      const found =
+        parts.length === 1
+          ? inDirectory(join(held, parts[0]), inspect)
+          : inDirectory(join(held, parts[0]), (parent) =>
+              inDirectory(join(parent, parts[1]), inspect),
+            );
+      if (!found) continue;
+      if (found.status !== "complete") scan.status = "partial";
+      scan.files.push(...found.files);
+      for (const [key, count] of found.occupied)
+        scan.occupied.set(key, (scan.occupied.get(key) ?? 0) + count);
     } catch {
       scan.status = "partial";
     }
   }
+  if (identityVersion() !== before) throw new Error("Bot identity changed");
   return scan;
+}
+
+function scanFolder(root: string, botId: string, createdAt: number, budget: Budget): Scan {
+  const empty: Scan = { status: "unavailable", files: [], occupied: new Map() };
+  if (!BOT_FOLDER.test(botId) || isDeviceName(botId)) return empty;
+  if (!budget.left) return { ...empty, status: "partial" };
+  try {
+    return (
+      inDirectory(root, (base) =>
+        inDirectory(join(base, botId), (held) => scanBot(held, botId, createdAt, budget)),
+      ) ?? { ...empty, status: "missing" }
+    );
+  } catch {
+    return empty;
+  }
 }
 
 const digest = (parts: unknown[]) => hashText(JSON.stringify(parts));
@@ -127,39 +225,52 @@ function associations(
     if (command.kind === "skill") reports.set(command.name, command);
   }
   const rows: InventorySkill[] = [];
-  for (const { name, place, fileHash } of scan.files) {
+  const localNames = new Set(scan.files.map((file) => file.name));
+  for (const { name, place, fileVersion } of scan.files) {
     const report = reports.get(name);
     const key = folded(name);
     const conflict =
       (scan.occupied.get(key) ?? 0) > 1 || (spellings.get(key) ?? 0) > (report ? 1 : 0);
-    const matched = conflict ? undefined : report;
+    const matched = !conflict && scan.status === "complete" ? report : undefined;
     if (matched) reports.delete(name);
     rows.push({
       id: digest([engineId, botId, createdAt, place, name]),
       botId,
       name,
       place,
-      fileHash,
-      source: conflict ? "conflict" : fileHash === null ? "unreadable" : matched ? "both" : "local",
-      reported: matched ? true : conflict || !completeReport ? null : false,
+      fileVersion,
+      source: conflict
+        ? "conflict"
+        : fileVersion === null
+          ? "unreadable"
+          : matched
+            ? "both"
+            : "local",
+      reported: matched
+        ? true
+        : conflict || scan.status !== "complete" || !completeReport
+          ? null
+          : false,
       description: matched?.description ?? null,
       editable:
         canEdit &&
         place === "skills" &&
-        fileHash !== null &&
+        fileVersion !== null &&
         !conflict &&
         scan.status === "complete",
     });
   }
   for (const { name, description } of reports.values()) {
     const key = folded(name);
-    const conflict = scan.occupied.has(key) || (spellings.get(key) ?? 0) > 1;
+    const occupied = scan.occupied.get(key) ?? 0;
+    const conflict =
+      occupied > 1 || (occupied === 1 && !localNames.has(name)) || (spellings.get(key) ?? 0) > 1;
     rows.push({
       id: digest([engineId, botId, createdAt, null, under, name]),
       botId,
       name,
       place: null,
-      fileHash: null,
+      fileVersion: null,
       source: conflict ? "conflict" : "reported",
       reported: true,
       description: description ?? null,
@@ -231,16 +342,19 @@ export function skillInventory(
             };
     const room = SKILLS - skills.length;
     if (commands.length === COMMANDS_MAX && scan.status === "complete") scan.status = "partial";
-    const found = associations(
-      { engineId, botId, createdAt, under },
-      scan,
-      commands,
-      access.manage && isOffered(row.agent),
-      reportedAt !== null && commands.length < COMMANDS_MAX,
-    );
-    if (found.length > room) {
-      if (scan.status === "complete") scan.status = "partial";
-      for (const skill of found) skill.editable = false;
+    const collect = () =>
+      associations(
+        { engineId, botId, createdAt, under },
+        scan,
+        commands,
+        access.manage && isOffered(row.agent),
+        reportedAt !== null && commands.length < COMMANDS_MAX,
+      );
+    let found = collect();
+    // A cut bot must carry the same uncertainty as a cut directory, including on earlier rows.
+    if (found.length > room && scan.status === "complete") {
+      scan.status = "partial";
+      found = collect();
     }
     if (scan.status !== "complete") partial = true;
     bots.push({ botId, reportedAt, scan: scan.status, machine });

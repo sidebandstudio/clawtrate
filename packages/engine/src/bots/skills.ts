@@ -63,7 +63,7 @@ export interface SkillCalls {
 }
 
 /** At most `max` names of the folder at `path`, read one at a time and no more. */
-export function listUpTo(path: string, max: number): string[] {
+function listUpTo(path: string, max: number): string[] {
   const names: string[] = [];
   const folder = opendirSync(path);
   try {

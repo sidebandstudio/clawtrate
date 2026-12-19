@@ -213,19 +213,6 @@ function withPlainFile<T>(
   }
 }
 
-/** Checks that the caller can open the file, without reading any bytes of its contents. */
-export function fileVersionHash(
-  folders: readonly Folder[],
-  name: string,
-  max: number,
-): string | undefined {
-  return withPlainFile(folders, name, (fd) => {
-    const stat = fstatSync(fd, { bigint: true });
-    if (stat.size > max) throw new BotError("too-large", "the file is too large");
-    return hashText([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":"));
-  });
-}
-
 /** Up to `length` bytes of the open file from `offset`. */
 function readAt(fd: number, offset: number, length: number): Uint8Array {
   const bytes = new Uint8Array(length);

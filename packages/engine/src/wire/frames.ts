@@ -1412,10 +1412,10 @@ export interface InventorySkill {
   description: string | null;
   place: "skills" | ".claude/skills" | ".agents/skills" | null;
   source: "reported" | "local" | "both" | "unreadable" | "conflict";
-  /** In the last report, absent from it, or unknown before a report or at its limit. */
+  /** In the last report, absent from it, or unknown without enough evidence to match. */
   reported: boolean | null;
-  /** Hash of the file's version metadata. An edit still needs the text hash from `bot.file`. */
-  fileHash: string | null;
+  /** Metadata token only. An edit still needs the text hash from `bot.file`. */
+  fileVersion: string | null;
   editable: boolean;
 }
 
