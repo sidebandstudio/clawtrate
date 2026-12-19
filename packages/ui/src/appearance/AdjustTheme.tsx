@@ -323,7 +323,7 @@ export function AdjustTheme({ close }: { close: (line?: string) => void }) {
             style={style as CSSProperties}
           >
             <canvas width="900" height="600" ref={sample} />
-            {(presentation || alive) && <SceneFrame picture={pictureUrl} />}
+            {(presentation || alive) && <SceneFrame picture={pictureUrl} layout={presentation} />}
           </div>
           {presentation ? (
             <strong>Morning notes</strong>

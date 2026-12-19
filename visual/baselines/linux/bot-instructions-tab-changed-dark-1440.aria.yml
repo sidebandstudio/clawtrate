@@ -133,19 +133,15 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings"
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Otto's picture"
   - heading "Otto" [level=2]:
     - button "Otto. Rename": Otto
   - button "Change Otto's label, home server operations": home server operations
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions, unsaved changes" [selected]: Instructions
-    - tab "Details"
-    - tab "Computer"
-  - tabpanel "Instructions, unsaved changes":
-    - button "Back to instructions"
+  - region "Bot settings":
+    - button "Back to settings"
     - heading "Personality" [level=3]
     - strong: SOUL.md
     - text: Tone and style

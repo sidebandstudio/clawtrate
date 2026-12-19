@@ -2060,14 +2060,30 @@ button.status-line[data-tool]:hover > .status-meter {
   margin-top: var(--space-4);
 }
 
+/* A message's actions: their sizes, which a byline also keeps room for at its row's end (brief.css),
+   at its widest, with react, reply and more. */
+:root {
+  --msg-action-size: 28px;
+  --msg-actions-gap: 2px;
+  --msg-actions-pad: 2px;
+  --msg-actions-width: calc(
+    3 * var(--msg-action-size) + 2 * var(--msg-actions-gap) + 2 * var(--msg-actions-pad)
+  );
+}
+
+/* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
+:root[data-input="touch"] {
+  --msg-actions-gap: 18px;
+}
+
 .msg-actions {
   position: absolute;
   top: 0;
   left: 0;
   z-index: 3;
   display: flex;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--msg-actions-gap);
+  padding: var(--msg-actions-pad);
   border-radius: var(--radius-pill);
   background: var(--bg-raised);
   box-shadow: var(--shadow-raised);
@@ -2092,8 +2108,8 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 .msg-actions .icon-button {
-  width: 28px;
-  height: 28px;
+  width: var(--msg-action-size);
+  height: var(--msg-action-size);
   color: var(--text-muted);
 }
 
@@ -2333,11 +2349,6 @@ button.reaction {
 [data-input="touch"] .msg-actions .icon-button,
 [data-input="touch"] .reaction {
   position: relative;
-}
-
-/* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
-[data-input="touch"] .msg-actions {
-  gap: 18px;
 }
 
 /* A pill's 44 px area reaches 10 px past its top and bottom: a wrapped row starts 2 px past it,

@@ -84,7 +84,6 @@
         - button "Copy result"
         - text: "Forgot from your memory: Likes oat milk in coffee."
       - paragraph:
-        - text: turn-1
         - button "Copy run id"
     - status
   - button "Attach files"

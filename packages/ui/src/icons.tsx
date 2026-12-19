@@ -191,6 +191,13 @@ export const RefreshIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Two arrows that turn back on each other: something that repeats. */
+export const RepeatIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 7.25v-.5a2.5 2.5 0 0 1 2.5-2.5h7.5M10.75 2.25l2 2-2 2M13.25 8.75v.5a2.5 2.5 0 0 1-2.5 2.5h-7.5M5.25 13.75l-2-2 2-2" />
+  </Icon>
+);
+
 export const FolderIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M2.25 4.25c0-.55.45-1 1-1h3l1.5 1.5h5c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1h-9.5c-.55 0-1-.45-1-1v-7.5Z" />

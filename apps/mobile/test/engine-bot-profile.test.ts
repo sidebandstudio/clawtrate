@@ -23,6 +23,7 @@ import type { PushChoices } from "../src/push.ts";
 import { createProfileReader } from "../src/profile-read.ts";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("react-native", async () => ({
@@ -354,7 +355,7 @@ describe("a bot's profile on the engine", () => {
     const value = view.root.find(
       (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
     );
-    expect(value.props.children).toBe("Garden Small");
+    expect(value.findByType("Text" as never).children).toEqual(["Garden Small"]);
     expect(tree(view)).not.toContain('"Effort"');
     expect(tree(view)).not.toContain("bot-fast-mode");
     const press = (match: (node: ReactTestInstance) => boolean) =>
@@ -362,8 +363,8 @@ describe("a bot's profile on the engine", () => {
     const openSkill = (label: string) =>
       press(
         (node) =>
-          node.type === ("Pressable" as ReactTestInstance["type"]) &&
-          node.props.accessibilityLabel === label,
+          node.type === ("Button" as ReactTestInstance["type"]) &&
+          modifierOf(node.props, "accessibilityLabel") === label,
       );
     const back = () =>
       press(
@@ -405,7 +406,10 @@ describe("a bot's profile on the engine", () => {
     const press = (testID: string) =>
       act(async () =>
         view.root
-          .find((node) => node.type === "Pressable" && node.props.testID === testID)
+          .find(
+            (node) =>
+              (node.type === "Pressable" || node.type === "Button") && node.props.testID === testID,
+          )
           .props.onPress({ nativeEvent: {} }),
       );
     await press("profile-delete");
@@ -435,7 +439,10 @@ describe("a bot's profile on the engine", () => {
     const press = (testID: string) =>
       act(async () =>
         view.root
-          .find((node) => node.type === "Pressable" && node.props.testID === testID)
+          .find(
+            (node) =>
+              (node.type === "Pressable" || node.type === "Button") && node.props.testID === testID,
+          )
           .props.onPress({ nativeEvent: {} }),
       );
     await press("profile-delete");

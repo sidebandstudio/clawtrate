@@ -8,12 +8,49 @@ The engine is a local program. It keeps a record of bots, tasks, messages and tu
 
 What it never does:
 
-- It holds no sign-in. An agent program runs on the person's own settings and sign-in. The engine only starts it, and never opens anything inside an agent program's home. When it imports from another product, files that hold only sign-ins are never opened, and from a settings file that may also hold keys only the named fields are kept.
-- It calls no model itself. Even a task's name is asked of the bot's own agent program.
+- It never takes an agent program's sign-in, key or token. The program runs on the person's own settings and sign-in. The engine never opens anything inside an agent program's home. When it imports from another product, files that hold only sign-ins are never opened, and from a settings file that may also hold keys only the named fields are kept.
+- Clawtrate never calls a model itself. The app and the engine leave even a task's name to the bot's own agent program.
 - It never hears speech. In a call, speech becomes text, and text becomes speech, on the person's device only. The engine receives the words as the task's messages, never a sound, and keeps no speech key. A speech key, if the person adds one, stays in that device's keychain and is never sent to a bot. See [Calls](#calls).
 - The `clawtrate-engine` program takes the owner's secret from a descriptor its parent passes (`--secret-fd`), never from an argument or an environment variable. A terminal is refused (see [Run the engine](#run-the-engine)).
 - It listens on `127.0.0.1` unless told otherwise.
 - When it imports from another product, it changes nothing that product keeps. Files are opened read-only. A database the other product has open is read the way SQLite lets a second program read it, which only marks the read in that database's shared-memory file.
+
+## Rules for Connections, Vault and Teams
+
+These rules govern what may be built. Apart from the device's speech key, the Google sign-in and the site login described here, every sign-in, key and token stays with the agent program. Use a scripted agent, made-up accounts and local stand-ins for services and sites in every check. Never test against a real account or site.
+
+### Connections
+
+Clawtrate may hold a Google sign-in. A routine can run with the app closed, so the token stays in the system keychain on the machine running the engine. Keep it out of the record, events, logs, frames, bot folders and the agent program's environment. Each request names one account. The bot never gets the token.
+
+Only the owner changes grants. Each new bot starts with everything Off on every account. The engine refuses a request unless Google gave Clawtrate the scope on that account and the owner gave that bot the grant for that action. It never tries another account. For every attempt, even a refusal, the access log records the time, bot, account, action and outcome. It holds no mail or event contents.
+
+For [Google sign-in](https://developers.google.com/identity/openid-connect/openid-connect), request `openid` and `email`. Match the account by Google’s stable subject (`sub`). Show the verified email address to the person. Do not request `profile` or read mail or events to establish identity. These identity scopes give a bot no access to Gmail or Calendar.
+
+On reconnect or a change to permissions, verify the same subject before replacing credentials or carrying over grants. The same account can change its address. A different account with the old address cannot inherit its grants. If the subject is missing or different, or Google has not verified the address, leave the existing connection and grants alone.
+
+Start with reading mail, listing calendar events and saving drafts. Ask for each scope only when needed.
+
+- For [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), use `gmail.readonly` to search and read mail and `gmail.compose` to save a draft. Google also permits sending under `gmail.compose`. The engine must check Send separately. Draft never sends.
+- For [Calendar](https://developers.google.com/workspace/calendar/api/auth), use `calendar.events.readonly` to list events. Changing events would need a separate grant and explicit approval for the wider scope.
+
+Send is Off or Ask, never Allow. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval. Before each send, show that person the exact recipients, subject and message and ask once. Approval covers only that message to those recipients from that account. If any of it changes, ask again.
+
+### Vault threat model
+
+A Vault grant names one bot, one site, one account and one use. The engine must check all four on each request. The bot must never see the login. A person must review this threat model before the helper ships.
+
+- **Where the login stays.** Keeping it on the person's device would keep it off a shared engine, but a routine would have to wait for that device. A separate signed helper on the machine where the bot lives may keep the site's session in its keychain. When the session expires, the person may need to sign in again. The helper may save a password there only if the person chooses to save it. Neither travels with a bot to another machine.
+- **Who can use it.** The engine keeps the grant and a reference to the keychain item. It never reads the login. The item's access list names only the signed helper. The helper checks the signature of the program that launched it and uses a browser profile of its own, separate from the person's browser, the bot's browser and page previews. It checks the site's exact origin, even after a redirect, and fills only that site's sign-in fields for the account on the grant. The bot never picks the field.
+- **What a session allows.** Anyone with the session cookie may be able to use the whole account. The helper can carry out the named use itself and return just the result. If the bot drives a tab, the helper must check every action and destination against the grant and close the tab when the use ends. An unrestricted signed-in page leaves the limit to the bot, which could follow instructions on the page. Never give the bot an unrestricted signed-in page. Keep sign-in field values, cookies and authentication headers out of results, logs and the record.
+- **What the same macOS user can reach.** A bot with a shell can read files its user can read, including any cookies left in a readable browser profile. It can also ask the keychain for an item. A loose access list or a person choosing [Always Allow](https://support.apple.com/guide/mac-help/kychn002/mac) for another program can give that program the login. Running the helper as a separate macOS user could keep its files out of reach but would require setting up another account.
+- **Screenshots.** A bot can ask for the whole display. Keep the helper's window out of screen capture. On a Mac, use a local test site and check that the window is blank in both This Mac's screenshots and the computer view. If the helper returns a picture of a tab, it must blank sign-in fields before the picture leaves the helper.
+
+### Teams
+
+A team is several people sharing one engine. Each person joins as Owner, Manager or Member. A team invite binds a [device pairing code](#devices) to one person and one role. The person making the invitation hands over the code. It works once and expires after five minutes. Clawtrate sends no invitation email. Pairing gives the device no sign-in or key for the bot's subscription.
+
+An Owner may invite anyone as Owner, Manager or Member. A Manager may invite Members only. A Member cannot invite anyone. Only an Owner may change a person's role. The `manage` scope alone permits neither invitations nor role changes.
 
 ## The packages
 
@@ -151,6 +188,8 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. A standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices.
 
+The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Neither the engine nor the app starts it. Its tests use a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
+
 The following behavior applies to tests with a Mac host attached.
 
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
@@ -162,6 +201,8 @@ When the standalone engine has an active Mac host, it sends `macComputer` in the
 Take control pauses bot input across the Mac. When a second device takes control, the first returns to Watching and the bot stays paused. Each click, drag, scroll or keystroke must refer to a recent full picture sent to the controlling view on its connection. The engine checks the task and the Mac again and drops stale or overlapping input. It never replays a gesture. Watching, closing or hiding the controlling view, losing its connection or locking the Mac hands it back. A viewer that stops refreshing also loses control. The bot needs a new screenshot before it can act again.
 
 A host with a local Stop action tracks the controlling device, the working bot or the watcher, in that order. Device names come from the pairing. A local Stop closes the driver and preview on that Mac first. The engine drops pending pictures and input, ends control and refuses further computer use for that turn. Refreshing a view or reconnecting cannot restart it. The bot’s access setting stays the same.
+
+Only tests connect a Mac session to the menu bar so far. With no visible window, the menu shows who is using the Mac and offers “Stop computer use” between screenshots. It keeps the usual actions and work count. When the window appears or the session ends, the extra lines go away. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
 
 ### In the desktop app
 
@@ -270,6 +311,7 @@ node packages/engine/src/bin.ts service status [--home <folder>]
   ```text
   <root>/<version>/bin/clawtrate-engine   a launcher that runs ../lib/node ../lib/engine.mjs
   <root>/<version>/lib/node               the Node program
+  <root>/<version>/lib/ClawtrateLink      the inactive connector in Mac-built Mac packages
   <root>/<version>/lib/engine.mjs         the built file
   <root>/current                          a link to the version in use
   ```
@@ -968,6 +1010,8 @@ An app from before briefs drops `brief` and shows `text` as any bot reply (`olde
 `checkin.remove` keeps the routine, with its runs, for an hour (`REMOVED_KEEP_MS`), so an Undo can put it back (migration 54, `check_ins.removed_at`). Meanwhile it is in no list: `checkins.list`, `checkin.get` and `checkins.runs` leave it out, `checkin.runs` reads no runs for it (and refuses a page cursor into them, as for a routine that does not exist), it never runs, and every other command on it answers "That routine does not exist." An hour after the delete the scheduler purges it with its runs (`checkin.purge`, under the engine's own id). The welcome says `routineRestore: true` when the engine keeps deleted routines. An app deletes at once, with Undo, only after that welcome; with any other engine it asks first, and says plainly that the routine was deleted.
 
 `checkin.restore` `{ checkInId, ifChange? }` (`manage`) puts it back as the person had it, with its runs. It is refused with "That routine can't be put back." once the routine is purged, and from an hour after the delete whether or not the scheduler has purged it yet, by the command's own time, so after a restart too. Whether it runs depends on its bot now. One the person had on runs next from now; what fell due while it was deleted is not run. One the person paused stays their pause. One whose bot is removed comes back paused as `bot-removed`, with nothing due and no run logged, and starts again when its bot is put back, as that bot's other routines do; one its bot's removal had paused, whose bot came back while it was deleted, comes back on. One its bot scheduled is refused, leaving the others as they are, while the bot already holds as many as it may (`MAX_BOT_CHECKINS`, 10): "<bot> has already set up 10 routines, the most it can.", which the app shows as "Couldn't put back “<name>”: <bot> has already set up 10 routines, the most it can." An imported one's source is no longer one the person removed. `checkin.removed` `{ checkInId }` (read scope) says while a deleted routine is kept: `{ removedAt, purgedAt }`, refused once it is gone or put back.
+
+With `routineGuards` in the welcome, `checkin.created` (`manage`) reads the receipt for one `commandId`. It gives the routine id from an accepted `checkin.create`, or null without one. The routine id marks the first change. Each edit makes a fresh change id, even if it restores the same values. The receipt carries it in `made`, and `checkins.list` and `checkin.get` give the latest as `changeId`. A guarded `checkin.update` or `checkin.remove` checks `ifChange` in the write transaction and refuses a later change. Apps send neither guarded write to an engine without this flag.
 
 An Undo undoes only its own change. Each `checkin.enable`, `checkin.disable`, `checkin.remove` and `checkin.restore` that changes the routine makes a change id, the receipt's `made`, and keeps it as the routine's last change (migration 54, `check_ins.change_id`). `checkin.enable`, `checkin.disable` and `checkin.restore` take `ifChange`, the change the Undo is for: when the routine's last change is any other (another window's pause after a resume, the same state come back included, or a delete after a put-back), the command does nothing, accepted with no events and nothing `made`, and an app says the routine changed meanwhile. A command without `ifChange`, as an older app's, is not held to one. An Undo of a resume sends `checkin.disable` with `pausedReason: "imported"` to put back a routine brought over with its bot as it was; any other `pausedReason` is the person's pause. No new scope: `checkin.restore` is `manage` as `checkin.remove` is, and `checkin.removed` is a read.
 

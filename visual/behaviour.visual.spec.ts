@@ -456,7 +456,7 @@ test.describe("the Work pane", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
     const work = page.getByTestId("work-panel");
-    await work.getByRole("tab", { name: "Instructions" }).click();
+    await work.getByRole("tab", { name: "Details" }).click();
     await work.getByRole("button", { name: "Bot settings" }).click();
     await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
     await work.getByRole("button", { name: "Close work panel" }).click();
@@ -464,7 +464,7 @@ test.describe("the Work pane", () => {
     await page.getByRole("button", { name: "Show work panel" }).click();
     await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
     await work.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(work.getByRole("tab", { name: "Instructions" })).toHaveAttribute(
+    await expect(work.getByRole("tab", { name: "Details" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -480,7 +480,7 @@ test.describe("the Work pane", () => {
       "light",
     );
     const work = page.getByTestId("work-panel");
-    await work.getByRole("tab", { name: "Instructions" }).click();
+    await work.getByRole("tab", { name: "Details" }).click();
     // "Raise budget" above the composer opens the bot's settings.
     await page.getByTestId("raise-from-composer").click();
     await expect(work.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
@@ -505,14 +505,13 @@ test.describe("the Work pane", () => {
   test("tabs move with the arrow keys", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`, "light");
-    await page.getByRole("tab", { name: "Instructions" }).click();
+    await page.getByRole("tab", { name: "Details" }).click();
     await page.keyboard.press("ArrowLeft");
     await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     await expect(page.getByRole("tabpanel")).toContainText("No files yet");
-    await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
     await page.keyboard.press("End");

@@ -2028,3 +2028,512 @@ if (OUT)
         await video?.saveAs(join(OUT!, `${name}.webm`));
       });
   });
+
+// A brief's message actions (#3587) -----------------------------------------------------------
+
+/** Names of 40 and 80 letters, and the 50-letter one of the pictures. */
+const NAME_40 = "Quartermaster of the Family Calendar Run";
+const NAME_50 = "Quartermaster of the Family Calendar and Errands I";
+const NAME_80 = "Quartermaster of the Family Calendar, Errands, School Pickups and the Grocery Run";
+/** An ordinary day, the longest a byline draws, and a day of last year. */
+const ORDINARY = new Date("2026-11-14T00:01:00-05:00").getTime();
+const LONGEST = new Date("2026-09-30T22:58:00-04:00").getTime();
+const LAST_YEAR = new Date("2025-09-24T22:58:00-04:00").getTime();
+
+type Area = { left: number; top: number; right: number; bottom: number };
+
+const mondayUnit = (page: Page) => page.locator('[data-message="brief-monday"]');
+const fridayUnit = (page: Page) => page.locator('[data-message="brief-friday"]');
+const barOf = (unit: Locator) => unit.getByTestId("message-actions");
+
+/** The Monday brief sent at `at`, from Marlow under `name`. */
+async function bylineOf(page: Page, at: number, name: string) {
+  await page.evaluate(
+    ({ at, name, key }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const chat = state.transcripts[key]!;
+        const items = chat.items.map((item) =>
+          item.messageId === "brief-monday" ? { ...item, timestamp: at } : item,
+        );
+        const bots = state.bots.map((bot) => (bot.id === "marlow" ? { ...bot, name } : bot));
+        return { ...state, bots, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+      });
+    },
+    { at, name, key: CHAT },
+  );
+  await expect(mondayUnit(page).locator("header b")).toHaveText(name);
+}
+
+/** The chat starting at the Saturday brief, so a drawn brief is its first message. */
+async function briefFirst(page: Page) {
+  await page.evaluate((key) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const chat = state.transcripts[key]!;
+      const at = chat.items.findIndex((item) => item.messageId === "brief-saturday");
+      const items = chat.items.slice(at);
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+    });
+  }, CHAT);
+  await expect(page.getByTestId("message").first()).toHaveAttribute(
+    "data-message",
+    "brief-saturday",
+  );
+}
+
+/** A call on, with the Sunday brief's byline just under its strip. */
+async function underCallStrip(page: Page) {
+  await holdClock(page);
+  await page.goto(`/?${SCENE}&calls=history&callspeech=on&theme=dark`);
+  await page.locator(".app").waitFor();
+  await run(page, 400);
+  await expect(briefs(page)).toHaveCount(3);
+  await page.getByTestId("composer").getByTestId("call").click();
+  await run(page, 200);
+  await expect(page.getByTestId("call-strip")).toBeVisible();
+  // Under all the call draws over the chat: its strip, and the line under it.
+  const under = (await page.locator(".call-top").boundingBox())!;
+  const unit = page.locator('[data-message="brief-sunday"]');
+  await page.getByTestId("transcript").evaluate(
+    (element, at) => {
+      const row = element.querySelector('[data-message="brief-sunday"] .rbrief-from')!;
+      element.scrollTop += row.getBoundingClientRect().top - at;
+    },
+    under.y + under.height + 12,
+  );
+  await run(page, 100);
+  const row = (await unit.locator(".rbrief-from").boundingBox())!;
+  expect(row.y).toBeGreaterThanOrEqual(under.y + under.height);
+  expect(row.y).toBeLessThan(under.y + under.height + 24);
+  return {
+    unit,
+    strip: {
+      left: under.x,
+      top: under.y,
+      right: under.x + under.width,
+      bottom: under.y + under.height,
+    },
+  };
+}
+
+/**
+ * Where a message's parts are: its actions' box, the boxes of a byline's face, name and time, line
+ * by line, and the box of every other element layout puts in place. The shapes drawn inside a
+ * picture are left out: a face's eyes blink on their own, by the wall clock, inside its box.
+ */
+const layoutOf = (unit: Locator) =>
+  unit.evaluate((node) => {
+    const area = ({ left, top, right, bottom }: DOMRect) => ({ left, top, right, bottom });
+    const row = node.querySelector("[data-byline]");
+    const taken = row
+      ? [...row.querySelectorAll(".rbrief-avatar, b, .rbrief-sent")].flatMap((each) =>
+          [...each.getClientRects()].map(area),
+        )
+      : [];
+    const rest = [...node.querySelectorAll("*")]
+      .filter(
+        (each) =>
+          !each.closest(".msg-actions") && !(each instanceof SVGElement && each.ownerSVGElement),
+      )
+      .map((each) => area(each.getBoundingClientRect()));
+    return {
+      bar: area(node.querySelector(".msg-actions")!.getBoundingClientRect()),
+      row: row ? area(row.getBoundingClientRect()) : null,
+      taken,
+      rest,
+    };
+  });
+
+/** Every animation of the page that ends, run to its end: the state they end in, held. */
+const finishAnimations = (page: Page) =>
+  page.evaluate(() => {
+    for (const each of document.getAnimations())
+      if (each.effect?.getComputedTiming().endTime !== Infinity) each.finish();
+  });
+
+const overlaps = (a: Area, b: Area) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** The actions shown, as the given way shows them, once the stylesheet lets them take the pointer. */
+async function showActions(unit: Locator, how: "hover" | "focus" | "hold") {
+  const page = unit.page();
+  const title = unit.locator(".rbrief-title, .bubble").first();
+  // The pointer moved to it where it is drawn, without scrolling it anywhere first.
+  if (how === "hover") {
+    const box = (await title.boundingBox())!;
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  } else if (how === "focus") await barOf(unit).getByRole("button").first().focus();
+  else {
+    const box = (await title.boundingBox())!;
+    const at = { clientX: box.x + 10, clientY: box.y + box.height / 2 };
+    await title.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, ...at });
+    await run(page, 600);
+    await title.dispatchEvent("pointerup", { pointerType: "touch", ...at });
+    await expect(barOf(unit)).toHaveAttribute("data-open", "true");
+  }
+  await expect(barOf(unit)).toHaveCSS("pointer-events", "auto");
+}
+
+/** The actions hidden again: the pointer away, focus elsewhere, a touch outside. */
+async function hideActions(unit: Locator) {
+  const page = unit.page();
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.locator(".conversation-header").dispatchEvent("pointerdown", {
+    pointerType: "touch",
+    isPrimary: true,
+  });
+  await expect(barOf(unit)).toHaveCSS("pointer-events", "none");
+}
+
+/**
+ * The Monday brief's actions shown each way: clear of its face, name and time, at the right end of
+ * its byline's row, with nothing in the message moved from where it was with them hidden.
+ */
+async function clearOfByline(page: Page, ways: ("hover" | "focus" | "hold")[]) {
+  const unit = mondayUnit(page);
+  await unit
+    .locator("[data-byline]")
+    .evaluate((element) => element.scrollIntoView({ block: "center" }));
+  for (const how of ways) {
+    const hidden = await layoutOf(unit);
+    await showActions(unit, how);
+    const shown = await layoutOf(unit);
+    expect(shown.taken.length).toBeGreaterThanOrEqual(3);
+    for (const part of shown.taken) expect(overlaps(shown.bar, part), how).toBe(false);
+    expect(shown.bar.right).toBeCloseTo(shown.row!.right, 1);
+    expect(shown.bar.top).toBeLessThan(shown.row!.bottom);
+    expect(shown.bar.bottom).toBeGreaterThan(shown.row!.top);
+    expect(shown.rest, how).toEqual(hidden.rest);
+    await hideActions(unit);
+    expect((await layoutOf(unit)).rest).toEqual(hidden.rest);
+  }
+}
+
+const BYLINE_SIZES = [
+  { name: "390 with touch", width: 390, height: 844, touch: true },
+  { name: "390 with a mouse", width: 390, height: 844, touch: false },
+  { name: "800", width: 800, height: 900, touch: false },
+  { name: "1440", width: 1440, height: 1000, touch: false },
+] as const;
+
+test.describe("#3587: a brief's message actions", () => {
+  for (const size of BYLINE_SIZES)
+    test.describe(`at ${size.name}`, () => {
+      test.use({
+        viewport: { width: size.width, height: size.height },
+        hasTouch: size.touch,
+        isMobile: size.touch,
+      });
+
+      test(`#3587: at ${size.name}, they sit at the byline's right end, clear of the name and time, and nothing moves`, async ({
+        page,
+      }) => {
+        await open(page, "dark");
+        const ways = size.touch ? (["hold", "focus"] as const) : (["hover", "focus"] as const);
+        const days = size.touch ? [NOW.getTime(), ORDINARY, LONGEST, LAST_YEAR] : [LONGEST];
+        for (const name of ["Marlow", NAME_40, NAME_80])
+          for (const at of days) {
+            await bylineOf(page, at, name);
+            await clearOfByline(page, [...ways]);
+          }
+      });
+    });
+
+  test("#3587: at phone width the byline's day has no weekday; what is read out and the tooltip keep it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "dark");
+    await bylineOf(page, ORDINARY, "Marlow");
+    const head = mondayUnit(page).locator("header");
+    const sent = head.locator(".rbrief-sent");
+    const drawn = () =>
+      sent.evaluate((node) =>
+        getComputedStyle(node, "::before").content.replace(/^"|" \/ ""$/g, ""),
+      );
+    await expect.poll(drawn).toBe("Nov 14 · 12:01 AM");
+    expect(await sent.locator(".rbrief-sent-whole").boundingBox()).toMatchObject({ width: 1 });
+    await expect(sent).toHaveAttribute("title", "Saturday, Nov 14 · 12:01 AM");
+    await expect(page.getByRole("article", { name: "Monday brief" })).toMatchAriaSnapshot(
+      "- text: Marlow · Saturday, Nov 14 · 12:01 AM",
+    );
+    // A day of last year is drawn as the rule draws any other: no weekday, and no year added.
+    await bylineOf(page, LAST_YEAR, "Marlow");
+    await expect.poll(drawn).toBe("Sep 24 · 10:58 PM");
+    await expect(sent).toHaveAttribute("title", "Wednesday, Sep 24 · 10:58 PM");
+    // Wider, the whole day is drawn and nothing is drawn in its place.
+    await page.setViewportSize({ width: 800, height: 900 });
+    await expect.poll(drawn).toBe("none");
+    await expect(head).toContainText("Marlow · Wednesday, Sep 24 · 10:58 PM");
+  });
+
+  test("#3587: the room kept for them follows the input kind", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "dark");
+    const row = mondayUnit(page).locator("[data-byline]");
+    const room = () =>
+      row.evaluate((node) => Number.parseFloat(getComputedStyle(node).paddingRight));
+    const bar = barOf(mondayUnit(page));
+    const mouse = await room();
+    expect(mouse).toBeGreaterThan(await bar.evaluate((node) => (node as HTMLElement).offsetWidth));
+    await page.evaluate(() => (document.documentElement.dataset.input = "touch"));
+    await expect.poll(room).toBeGreaterThan(mouse);
+    expect(await room()).toBeGreaterThan(
+      await bar.evaluate((node) => (node as HTMLElement).offsetWidth),
+    );
+    await page.evaluate(() => delete document.documentElement.dataset.input);
+    await expect.poll(room).toBe(mouse);
+  });
+
+  test("#3587: a reply without a byline keeps its actions beside or under its words", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await open(page, "dark");
+    const unit = fridayUnit(page);
+    await unit.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await expect(unit.locator("[data-byline]")).toHaveCount(0);
+    await showActions(unit, "hover");
+    const bar = (await barOf(unit).boundingBox())!;
+    const bubble = (await unit.locator(".msg > .bubble").last().boundingBox())!;
+    // Beside the bubble's top, or under it: never on its first line's start, where a brief's was.
+    expect(bar.x > bubble.x + 1 || bar.y >= bubble.y + bubble.height).toBe(true);
+  });
+
+  test("#3587: with a question open under a card or a source's quote open, they stay clear of the byline", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await open(page, "dark");
+    await answerButton(card(page, 0)).click();
+    await expect(questionCard(card(page, 0))).toBeVisible();
+    await run(page, 1000);
+    await finishAnimations(page);
+    await clearOfByline(page, ["hover", "focus"]);
+    const sources = await openHeatRow(page);
+    await sources.getByRole("button", { name: /^Juniper in / }).click();
+    await expect(quotes(page)).toContainText("rating at your coldest week");
+    await run(page, 1000);
+    await finishAnimations(page);
+    await clearOfByline(page, ["hover", "focus"]);
+  });
+
+  test("#3587: a brief first under the title pill has its actions on its byline, off the pill", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "dark");
+    await briefFirst(page);
+    const unit = page.locator('[data-message="brief-saturday"]');
+    await page.getByTestId("transcript").evaluate((element) => element.scrollTo({ top: 0 }));
+    await run(page, 100);
+    await showActions(unit, "hover");
+    const shown = await layoutOf(unit);
+    for (const part of shown.taken) expect(overlaps(shown.bar, part)).toBe(false);
+    expect(shown.bar.right).toBeCloseTo(shown.row!.right, 1);
+    const pill = (await page.locator(".title-pill").boundingBox())!;
+    const area = {
+      left: pill.x,
+      top: pill.y,
+      right: pill.x + pill.width,
+      bottom: pill.y + pill.height,
+    };
+    expect(overlaps(shown.bar, area)).toBe(false);
+  });
+
+  test("#3587: a brief under a call strip has its actions on its byline, off the strip", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const { unit, strip } = await underCallStrip(page);
+    await showActions(unit, "hover");
+    const shown = await layoutOf(unit);
+    for (const part of shown.taken) expect(overlaps(shown.bar, part)).toBe(false);
+    expect(shown.bar.right).toBeCloseTo(shown.row!.right, 1);
+    expect(overlaps(shown.bar, strip)).toBe(false);
+  });
+
+  for (const rate of [6, 30])
+    test(`#3587: clear of the byline with the CPU slowed, at ${rate}x`, async ({ page }) => {
+      if (rate === 30) test.slow();
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await slowed(page, rate, async () => {
+        await open(page, "dark");
+        await bylineOf(page, LONGEST, NAME_80);
+        await clearOfByline(page, ["hover", "focus"]);
+      });
+    });
+});
+
+// Pictures and recordings of a brief's actions, only when asked for: no check rests on them.
+if (OUT)
+  test.describe("#3587: pictures", () => {
+    /** A still around a message's head, with its actions as they are. */
+    async function headStill(page: Page, unit: Locator, name: string) {
+      await settle(page);
+      const box = (await unit.boundingBox())!;
+      const view = page.viewportSize()!;
+      const wide = view.width > 800;
+      const x = wide ? Math.max(0, box.x - 40) : 0;
+      await page.screenshot({
+        path: join(OUT!, `${name}.png`),
+        animations: "disabled",
+        clip: {
+          x,
+          y: Math.max(0, box.y - 70),
+          width: wide ? Math.min(view.width - x, box.width + 80) : view.width,
+          height: 300,
+        },
+      });
+      const bar = await barOf(unit).boundingBox();
+      console.log(name, JSON.stringify(bar));
+    }
+
+    for (const size of [
+      { name: "phone-touch", width: 390, height: 844, touch: true },
+      { name: "phone-mouse", width: 390, height: 844, touch: false },
+      { name: "1440", width: 1440, height: 1000, touch: false },
+    ])
+      test.describe(size.name, () => {
+        test.use({
+          viewport: { width: size.width, height: size.height },
+          hasTouch: size.touch,
+          isMobile: size.touch,
+        });
+        const how = size.touch ? "hold" : "hover";
+        const days =
+          size.name === "1440"
+            ? [["name50", NOW.getTime(), NAME_50] as const]
+            : [["ordinary", ORDINARY, "Marlow"] as const, ["longest", LONGEST, "Marlow"] as const];
+        for (const [label, at, name] of days)
+          test(`#3587: brief ${label}, dark at ${size.name}`, async ({ page }) => {
+            await open(page, "dark");
+            await bylineOf(page, at, name);
+            const unit = mondayUnit(page);
+            await unit
+              .locator(".rbrief-from")
+              .evaluate((node) => node.scrollIntoView({ block: "center" }));
+            await headStill(page, unit, `brief-${label}-at-rest-dark-${size.name}`);
+            await showActions(unit, how);
+            await headStill(page, unit, `brief-${label}-dark-${size.name}`);
+          });
+
+        test(`#3587: a plain reply, dark at ${size.name}`, async ({ page }) => {
+          await open(page, "dark");
+          const unit = fridayUnit(page);
+          await unit.evaluate((node) => node.scrollIntoView({ block: "center" }));
+          await showActions(unit, how);
+          await headStill(page, unit, `reply-dark-${size.name}`);
+        });
+      });
+
+    test("#3587: keyboard focus, light at 1440, and the other cases", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await open(page, "dark");
+      const unit = mondayUnit(page);
+      await unit
+        .locator(".rbrief-from")
+        .evaluate((node) => node.scrollIntoView({ block: "center" }));
+      await showActions(unit, "focus");
+      await headStill(page, unit, "brief-focus-dark-1440");
+      await hideActions(unit);
+      await answerButton(card(page, 0)).click();
+      await run(page, 1000);
+      await finishAnimations(page);
+      await unit
+        .locator(".rbrief-from")
+        .evaluate((node) => node.scrollIntoView({ block: "center" }));
+      await showActions(unit, "hover");
+      await headStill(page, unit, "brief-question-open-dark-1440");
+      await page.keyboard.press("Escape");
+      const sources = await openHeatRow(page);
+      await sources.getByRole("button", { name: /^Juniper in / }).click();
+      await run(page, 1000);
+      await finishAnimations(page);
+      await unit
+        .locator(".rbrief-from")
+        .evaluate((node) => node.scrollIntoView({ block: "center" }));
+      await page.mouse.move(0, 0);
+      await showActions(unit, "hover");
+      await headStill(page, unit, "brief-quote-open-dark-1440");
+    });
+
+    test("#3587: light at 1440", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await open(page, "light");
+      const unit = mondayUnit(page);
+      await unit
+        .locator(".rbrief-from")
+        .evaluate((node) => node.scrollIntoView({ block: "center" }));
+      await showActions(unit, "hover");
+      await headStill(page, unit, "brief-light-1440");
+    });
+
+    test("#3587: first under the title pill, dark at phone", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open(page, "dark");
+      await briefFirst(page);
+      await page.getByTestId("transcript").evaluate((element) => element.scrollTo({ top: 0 }));
+      await run(page, 100);
+      await showActions(page.locator('[data-message="brief-saturday"]'), "hover");
+      await settle(page);
+      await page.screenshot({
+        path: join(OUT!, "brief-first-under-title-dark-phone.png"),
+        animations: "disabled",
+        clip: { x: 0, y: 0, width: 390, height: 360 },
+      });
+    });
+
+    test("#3587: under a call strip, dark at 1440", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      const { unit } = await underCallStrip(page);
+      await showActions(unit, "hover");
+      await settle(page);
+      await page.screenshot({
+        path: join(OUT!, "brief-under-call-strip-dark-1440.png"),
+        animations: "disabled",
+        clip: { x: 300, y: 0, width: 1140, height: 400 },
+      });
+    });
+
+    for (const [name, motion] of [
+      ["recording-pointer-on-and-off", "no-preference"],
+      ["recording-pointer-on-and-off-reduced-motion", "reduce"],
+    ] as const)
+      test(`#3587: ${name}`, async ({ browser }) => {
+        const { baseURL, locale, timezoneId } = test.info().project.use;
+        const context = await browser.newContext({
+          ...(baseURL === undefined ? {} : { baseURL }),
+          ...(locale === undefined ? {} : { locale }),
+          ...(timezoneId === undefined ? {} : { timezoneId }),
+          colorScheme: "dark",
+          reducedMotion: motion,
+          viewport: { width: 1440, height: 1000 },
+          recordVideo: {
+            dir: test.info().outputPath("video"),
+            size: { width: 1440, height: 1000 },
+          },
+        });
+        const page = await context.newPage();
+        await page.goto(`/?${SCENE}&theme=dark`);
+        await expect(briefs(page)).toHaveCount(3);
+        const unit = mondayUnit(page);
+        await unit
+          .locator(".rbrief-from")
+          .evaluate((node) => node.scrollIntoView({ block: "center" }));
+        await page.mouse.move(1400, 300);
+        await page.waitForTimeout(700);
+        const title = (await unit.locator(".rbrief-title").boundingBox())!;
+        for (let round = 0; round < 2; round++) {
+          await page.mouse.move(title.x + 60, title.y + 10, { steps: 12 });
+          await page.waitForTimeout(900);
+          await page.mouse.move(1400, 300, { steps: 12 });
+          await page.waitForTimeout(900);
+        }
+        const video = page.video();
+        await context.close();
+        await video?.saveAs(join(OUT!, `${name}.webm`));
+      });
+  });
