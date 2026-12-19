@@ -753,6 +753,67 @@ describe("the desktop host's notifications", () => {
     return { ...run, windows };
   }
 
+  it("#312: Windows drops a queued approval once it has been answered", async () => {
+    const { engineNow, windows } = await queued(asking(TARGET_A.taskKey));
+    engineNow(state([task(TARGET_A.taskKey)]));
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+  });
+
+  it("#312: Windows shows only the question that replaced a queued approval", async () => {
+    const key = TARGET_A.taskKey;
+    const { notifications, windows } = await queued(asking(key));
+    notifications.update(state([task(key, { status: "waiting", waitingFor: "question" })]), true);
+    windows.fail(windows.toasts[0]!);
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + 1);
+    windows.click(windows.toasts[MAX_NOTICES_SHOWN]!);
+    expect(notifications.take()).toMatchObject({ taskKey: key, card: "question" });
+  });
+
+  it("#312: Windows drops a queued completion when the task starts another run", async () => {
+    const key = TARGET_A.taskKey;
+    const { engineNow, windows } = await queued(task(key, { status: "done" }));
+    engineNow(state([task(key)]));
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+  });
+
+  it("#312: Windows checks the request and run behind a queued alert even when the status is unchanged", async () => {
+    const key = TARGET_A.taskKey;
+    const approval = { ...asking(key), waitingSince: 1, runStartedAt: 0 };
+    const question = task(key, { status: "waiting", waitingFor: "question", waitingSince: 1 });
+    const done = task(key, { status: "done", runStartedAt: 1 });
+    const failed = task(key, { status: "failed", runStartedAt: 1 });
+    for (const [original, replacement] of [
+      [approval, { ...approval, waitingSince: 2 }],
+      [approval, { ...approval, runStartedAt: 1 }],
+      [question, { ...question, waitingSince: 2 }],
+      [done, { ...done, runStartedAt: 2 }],
+      [failed, { ...failed, runStartedAt: 2 }],
+    ] as const) {
+      const { engineNow, windows } = await queued(original);
+      engineNow(state([replacement]));
+      windows.make();
+      expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+    }
+    const { engineNow, windows } = await queued(approval);
+    engineNow(state([{ ...approval, updatedAt: 2, unread: true }]));
+    windows.make();
+    expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + 1);
+  });
+
+  it("#312: Windows cannot revive an answered approval when the task asks again without timestamps", async () => {
+    const key = TARGET_A.taskKey;
+    for (const live of [true, false]) {
+      const { notifications, windows } = await queued(asking(key));
+      notifications.update(state([task(key)]), true);
+      notifications.update(state([asking(key)]), live);
+      windows.make();
+      expect(windows.toasts).toHaveLength(MAX_NOTICES_SHOWN + (live ? 1 : 0));
+    }
+  });
+
   it("#312: Windows drops a queued alert when its task is muted before delivery", async () => {
     const { notifications, windows } = await queued(asking(TARGET_A.taskKey));
     await notifications.setTask(TARGET_A, "off");

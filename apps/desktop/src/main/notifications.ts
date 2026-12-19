@@ -222,6 +222,34 @@ type Choice = {
   wake?: () => void;
 };
 
+function taskForAlert(state: NoticeState, target: NoticeTarget, event: TaskNotice["event"]) {
+  const row = state.tasksByBot[target.botId]?.find((each) => each.key === target.taskKey);
+  if (!row || row.botId !== target.botId || row.sessionId !== target.sessionId) return null;
+  const matches =
+    event === "finished"
+      ? row.status === "done"
+      : event === "failed"
+        ? row.status === "failed"
+        : row.status === "waiting" && row.waitingFor === event;
+  return matches ? row : null;
+}
+
+type QueuedNotice = {
+  notice: TaskNotice;
+  runStartedAt: number | undefined;
+  waitingSince: number | undefined;
+};
+
+/** An unsent notice belongs to one run and, for a question or approval, one request. */
+function stillApplies({ notice, runStartedAt, waitingSince }: QueuedNotice, state: NoticeState) {
+  const row = taskForAlert(state, notice, notice.event);
+  return (
+    row !== null &&
+    row.runStartedAt === runStartedAt &&
+    (notice.card === null || row.waitingSince === waitingSince)
+  );
+}
+
 /** Only a Windows toast from a known engine can wait for the first list after a drop. */
 function opening(choice: Choice, state: NoticeState, now: number): "open" | "wait" | "drop" {
   const { target, alert, wait } = choice;
@@ -253,16 +281,7 @@ function opening(choice: Choice, state: NoticeState, now: number): "open" | "wai
   )
     return "drop";
 
-  const row = state.tasksByBot[target.botId]?.find((each) => each.key === target.taskKey);
-  if (!row || row.botId !== target.botId || row.sessionId !== target.sessionId) return "drop";
-  const { event } = alert;
-  const matches =
-    event === "finished"
-      ? row.status === "done"
-      : event === "failed"
-        ? row.status === "failed"
-        : row.status === "waiting" && row.waitingFor === event;
-  if (!matches) return "drop";
+  if (!taskForAlert(state, target, alert.event)) return "drop";
 
   // Only the desktop host dialing its own bundled engine again may advance the target.
   const previous = wait?.read ?? read;
@@ -324,7 +343,7 @@ export function startNotifications(options: {
   const shown: Kept[] = [];
   // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
   // that many notices and that many handles, no more.
-  const waiting: TaskNotice[] = [];
+  const waiting: QueuedNotice[] = [];
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
@@ -358,14 +377,17 @@ export function startNotifications(options: {
   // machines, muted the task or brought it on screen. A skipped notice leaves the slot free.
   const next = () => {
     while (waiting.length > 0 && room()) {
-      const notice = waiting.shift()!;
+      const queued = waiting.shift()!;
+      const { notice } = queued;
+      const state = options.current();
       const { gatewayId, botId, taskKey, sessionId, event } = notice;
       if (
         clockSaysQuiet() ||
         (showing === botId && options.focused()) ||
         (event === "finished" && calling === taskKey) ||
         !taskNotifies({ off, tasks }, gatewayId, botId, { key: taskKey, sessionId }) ||
-        !noticeStillOpens(notice, options.current())
+        !noticeStillOpens(notice, state) ||
+        !stillApplies(queued, state)
       )
         continue;
       show(notice);
@@ -416,7 +438,9 @@ export function startNotifications(options: {
   const show = (notice: TaskNotice) => {
     if (stopped || !enabled) return;
     if (!room()) {
-      waiting.push(notice);
+      const row = taskForAlert(options.current(), notice, notice.event);
+      if (!row) return;
+      waiting.push({ notice, runStartedAt: row.runStartedAt, waitingSince: row.waitingSince });
       if (waiting.length > MAX_NOTICES_SHOWN) waiting.shift();
       return;
     }
@@ -564,6 +588,10 @@ export function startNotifications(options: {
     /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
     update(state: NoticeState, live: boolean): void {
       if (pending?.alert) checkChoice(state);
+      // Without timestamps, a task can leave and return to the same status before a slot opens.
+      for (let i = waiting.length - 1; i >= 0; i--) {
+        if (!stillApplies(waiting[i]!, state)) waiting.splice(i, 1);
+      }
       if (loaded) notifier.update(state, live);
       else early = state;
     },
