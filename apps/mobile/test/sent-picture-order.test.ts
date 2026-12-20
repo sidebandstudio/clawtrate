@@ -103,8 +103,9 @@ it("#3822: your pictures come first in their order, your words beneath them and 
     "notes.md",
     "fake.png",
   ]);
-  // Each picture is read by its place among all the files, not among the pictures.
-  expect(new Set(load.mock.calls.map((call) => call[3].index))).toEqual(new Set([0, 2, 3]));
+  // Each picture is read once, by its place among all the files, not among the pictures. The
+  // one that moved under the words isn't read again.
+  expect(load.mock.calls.map((call) => call[3].index).sort()).toEqual([0, 2, 3]);
   // A picture above the words still opens larger.
   const second = tree!.root.find((n) => n.props.accessibilityLabel === "Your picture: second.png");
   await act(async () => second.props.onPress({ nativeEvent: {} }));

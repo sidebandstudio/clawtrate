@@ -204,13 +204,15 @@ function SentPicture({
   useEffect(() => {
     if (shown.status === "failed") console.error(pictureLogLine(shown));
   }, [shown]);
-  const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [open, setOpen] = useState(false);
   // Where this chat was drawn: a picture read back goes only to that gateway.
   const drawnOn = useRef<ShownStamp | null>(null);
+  // Only a picture still loading is read: one moved beside the words after its read keeps
+  // that result, and Try again sets it loading again.
+  const loading = shown.status === "loading";
   useEffect(() => {
-    if (!messageKey || !onScreen) return;
+    if (!messageKey || !onScreen || !loading) return;
     let current = true;
     drawnOn.current ??= shownStamp(client.store.get().connection);
     const source = { getState: client.store.get, subscribe: client.store.subscribe };
@@ -222,7 +224,7 @@ function SentPicture({
     return () => {
       current = false;
     };
-  }, [send, client, taskKey, messageKey, index, onScreen, attempt, setShown]);
+  }, [send, client, taskKey, messageKey, index, onScreen, loading, setShown]);
 
   const alt = sentPictureAlt(file);
   // In a message that can be held: its actions for VoiceOver, and the hold over its own press.
@@ -275,14 +277,7 @@ function SentPicture({
       file={file}
       line={sentPictureLine(shown.status, machine)}
       testID="sent-picture"
-      onRetry={
-        shown.status === "failed"
-          ? () => {
-              setShown({ status: "loading" });
-              setAttempt((n) => n + 1);
-            }
-          : undefined
-      }
+      onRetry={shown.status === "failed" ? () => setShown({ status: "loading" }) : undefined}
     />
   );
 }
