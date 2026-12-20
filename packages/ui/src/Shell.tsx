@@ -2100,6 +2100,7 @@ export function Shell({
                                   ? { job: setupAsk.job }
                                   : {}),
                                 ...(setupAsk.request ? { request: setupAsk.text } : {}),
+                                ...(setupAsk.unsent ? { unsent: setupAsk.unsent } : {}),
                               }
                             : null
                         }

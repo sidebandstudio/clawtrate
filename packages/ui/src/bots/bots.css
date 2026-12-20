@@ -797,6 +797,12 @@ button.b-choice:hover {
   white-space: normal;
 }
 
+/* Held as sent while a Create may have made the bot (#3734): no hover to suggest a change. */
+.ap-segments.b-ask-first button:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
 /* new: model and effort, side by side. Two pill buttons that open menus. */
 /* The engine's one model for an account, as words: nothing opens. */
 .b-model-plain {

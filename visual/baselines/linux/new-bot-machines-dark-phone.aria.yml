@@ -23,6 +23,10 @@
   - heading "Model" [level=4]
   - 'button "Model: Codex''s default"': Model Codex's default
   - 'button "Effort: Medium"': Effort Medium
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first" [checked]
+    - radio "Let it work without asking"
   - text: First request
   - button "Fill in an example"
   - textbox "First request":

@@ -38,6 +38,11 @@ export type SetupAsk = {
    * to set up: a line that it wasn't sent says so in its own words, and shows it.
    */
   request?: true;
+  /**
+   * With that request, an edit to it made after the press that sent it (#3734): put in the
+   * conversation's message field as the request goes, and never sent by itself.
+   */
+  unsent?: string;
 };
 
 export const JOB_PROMPT = "What is it for?";

@@ -3,7 +3,7 @@
 // subscription it runs on. Create makes the bot and sends nothing; Create and ask makes it and
 // sends the request, exactly as written, once, in its main conversation. A Create whose answer was
 // lost is tried again under the same id, so the engine answers it with the bot it made, never a
-// second one.
+// second one; a try that goes by itself sends what its press sent, never an edit made since.
 
 import {
   CHANGED_WHILE_CHOOSING,
@@ -83,34 +83,41 @@ export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "ref
 /**
  * One Create, from its first press until the engine's answer is known: its id, which every try
  * sends, and whether an answer was lost (`unconfirmed`). Kept until the app quits, as the draft
- * is, so a dialog closed while it waits tries the same Create when it opens again.
+ * is, so a dialog closed while it waits tries the same Create when it opens again. New bot's and
+ * first setup's (`first`) are kept apart.
  */
 export type CreateAttempt = {
   id: string;
   unconfirmed: boolean;
-  /** Its last try was Create and ask: the request goes once the bot is made. */
-  ask: boolean;
+  /**
+   * The request its last press sent, to go once the bot is made: the field's, for Create and ask;
+   * none for Create. A try that goes by itself sends exactly this, never an edit made since.
+   */
+  request: string;
   /** The bots listed when its last try went. */
   listed: readonly string[];
 };
 
 const KEPT = "new-bot-create";
+const FIRST_KEPT = "first-bot-create";
+const keptAt = (first: boolean) => (first ? FIRST_KEPT : KEPT);
 
-export const keptAttempt = () => recall<CreateAttempt>(KEPT);
+export const keptAttempt = (first = false) => recall<CreateAttempt>(keptAt(first));
 
-/** The attempt a try sends under: the one standing, or a new one; Create and ask or not. */
+/** The attempt a try sends under, the one standing or a new one, with the request it sends. */
 export function attemptFor(
   standing: CreateAttempt | null,
-  ask: boolean,
+  request: string,
   listed: readonly string[],
+  first = false,
 ): CreateAttempt {
   const attempt = {
     id: standing?.id ?? randomId(),
     unconfirmed: standing?.unconfirmed ?? false,
-    ask,
+    request,
     listed,
   };
-  remember(KEPT, attempt);
+  remember(keptAt(first), attempt);
   return attempt;
 }
 
@@ -128,7 +135,11 @@ export const listedSince = (attempt: CreateAttempt | null, bots: readonly { id: 
  * new Create; the same attempt when this try never went; marked unconfirmed when the answer was
  * lost, until a later try is answered.
  */
-export function attemptAfter(attempt: CreateAttempt, error: unknown): CreateAttempt | null {
+export function attemptAfter(
+  attempt: CreateAttempt,
+  error: unknown,
+  first = false,
+): CreateAttempt | null {
   const outcome = createOutcome(error);
   const next =
     outcome === "refused"
@@ -136,27 +147,40 @@ export function attemptAfter(attempt: CreateAttempt, error: unknown): CreateAtte
       : outcome === "unconfirmed"
         ? { ...attempt, unconfirmed: true }
         : attempt;
-  remember(KEPT, next);
+  remember(keptAt(first), next);
   return next;
 }
 
-/** The bot was made: the next New bot is a new Create. */
-export const attemptDone = () => remember(KEPT, null);
+/** The bot was made: the next New bot, or first setup, is a new Create. */
+export const attemptDone = (first = false) => remember(keptAt(first), null);
+
+/**
+ * An edit made to the request since the Create and ask press that sent `sent`, for a Create that
+ * went by itself: never sent by itself, it waits in the new bot's message field for a press of its
+ * own. None when the field holds what was sent, or nothing; none after Create, which sends no
+ * request and leaves the field as a press of it always does.
+ */
+export const unsentEdit = (sent: string, field: string) =>
+  requestGiven(sent) && requestGiven(field) && requestText(field) !== requestText(sent)
+    ? requestText(field)
+    : undefined;
 
 /**
  * The first request of a bot made with Create and ask, sent once in its main conversation as soon
  * as it opens, on the connection New bot was read on (`setup-ask.ts`). On the engine its message
  * id comes from the Create's (`attempt`), so the same Create never sends it twice. None for a
- * blank request.
+ * blank request. `unsent`: an edit made since the press (`unsentEdit`), put in the message field
+ * as the request goes.
  */
 export function firstRequestAsk(
   botId: string,
   request: string,
   stamp: GatewayStamp,
   attempt: Pick<CreateAttempt, "id"> | null,
+  unsent?: string,
 ): SetupAsk | undefined {
   const text = requestText(request);
   if (text === "") return undefined;
   const id = attempt ? `${attempt.id}:ask` : randomId();
-  return { botId, text, stamp, state: "send", id, request: true };
+  return { botId, text, stamp, state: "send", id, request: true, ...(unsent ? { unsent } : {}) };
 }

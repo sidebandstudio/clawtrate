@@ -2083,6 +2083,8 @@ export function Conversation({
     job?: string;
     /** New bot's first request (#3734), as it is sent: its line says so and shows it. */
     request?: string;
+    /** An edit to that request made after its press: put in the message field, unsent. */
+    unsent?: string;
   } | null;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
@@ -2132,7 +2134,11 @@ export function Conversation({
   // New bot's first message goes once the conversation it belongs to has loaded.
   const setupReady = setupAsk?.state === "send" && transcript?.status === "ready";
   useEffect(() => {
-    if (setupReady) setupAsk?.ask();
+    if (!setupReady) return;
+    // An edit to New bot's first request, made after the press that sent it, waits in the message
+    // field for a press of its own (#3734).
+    if (setupAsk?.unsent) addDraft.current?.(setupAsk.unsent, []);
+    setupAsk?.ask();
     // Once per readiness: the ask itself moves the state on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setupReady]);

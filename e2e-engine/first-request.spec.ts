@@ -6,9 +6,12 @@
 // stay as they were, with the line under the request in view, and the try after them makes one bot
 // and sends one message. A Create whose answer was lost after the engine made the bot finishes by
 // itself once the bot is listed: the same Create goes again under its id, and the engine answers
-// with that bot. First setup sends nothing but its first request. Each case reads what happened
-// from the engine's shell while it runs, and from its record once it has stopped. The cases where
-// the request is written run at 1440 wide and at phone width, each from the Runs on step on. With
+// with that bot. That try sends what the press sent: a request edited since is never sent by
+// itself, and waits in the bot's message field, while one pressed again is what that press sends.
+// First setup sends nothing but its first request, and finishes a lost Create the same way, its
+// starters made once and none of them asked. Each case reads what happened from the engine's shell
+// while it runs, and from its record once it has stopped. The cases where the request is written
+// run at 1440 wide and at phone width, each from the Runs on step on. With
 // CLAWTRATE_FIRST_REQUEST_PICTURES set to a folder, each state is saved there too, dark and light.
 
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
@@ -210,26 +213,38 @@ function recordHolds(engine: AccountsEngine, name: string, botId: string, asked:
   });
 }
 
-type Answer = { as: "go" | "lost" | "held" } | { as: "never"; words: string };
+type Answer = { as: "go" | "lost" | "held" | "late" } | { as: "never"; words: string };
 
 /**
- * The page's Creates, as it sends them to its host, each handled as `answer` says for its turn:
- * `go` sends it on; `never` answers it with `words` and sends nothing on; `lost` sends it on and
- * answers it with "didn't confirm" in place of the engine's answer; `held` sends it on only once
- * `release()` is called. `ids`: the id each Create went under.
+ * The page's Creates, as it sends them to its host, each handled as `answer` says for its turn,
+ * counted per bot name: `go` sends it on; `never` answers it with `words` and sends nothing on;
+ * `lost` sends it on and answers it with "didn't confirm" in place of the engine's answer; `held`
+ * sends it on only once `release()` is called; `late` answers it with "didn't confirm" at once,
+ * and sends it on only once `release()` is called, its own answer dropped. `ids`: the id each
+ * Create went under; `names`: the bot each was for.
  */
-async function routeCreates(page: Page, answer: (turn: number) => Answer) {
+async function routeCreates(page: Page, answer: (turn: number, name: string) => Answer) {
   const ids: (string | undefined)[] = [];
+  const names: string[] = [];
   const lost = new Set<string>();
+  const dropped = new Set<string>();
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
+  const unknown = (id: string): BridgeServerMessage => ({
+    type: "result",
+    id,
+    ok: false,
+    error: NOT_CONFIRMED,
+  });
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const sent = JSON.parse(String(message)) as BridgeClientMessage;
       if (sent.command.type !== "createBot") return server.send(message);
+      const { name } = sent.command;
       ids.push(sent.command.commandId);
-      const how = answer(ids.length);
+      names.push(name);
+      const how = answer(names.filter((each) => each === name).length, name);
       if (how.as === "never") {
         const refused: BridgeServerMessage = {
           type: "result",
@@ -239,25 +254,24 @@ async function routeCreates(page: Page, answer: (turn: number) => Answer) {
         };
         return ws.send(JSON.stringify(refused));
       }
+      if (how.as === "late") {
+        dropped.add(sent.id);
+        ws.send(JSON.stringify(unknown(sent.id)));
+        return void released.then(() => server.send(message));
+      }
       if (how.as === "lost") lost.add(sent.id);
       if (how.as === "held") return void released.then(() => server.send(message));
       server.send(message);
     });
     server.onMessage((message) => {
       const answered = JSON.parse(String(message)) as BridgeServerMessage;
-      if (answered.type === "result" && lost.has(answered.id)) {
-        const unknown: BridgeServerMessage = {
-          type: "result",
-          id: answered.id,
-          ok: false,
-          error: NOT_CONFIRMED,
-        };
-        return ws.send(JSON.stringify(unknown));
-      }
+      if (answered.type === "result" && dropped.has(answered.id)) return;
+      if (answered.type === "result" && lost.has(answered.id))
+        return ws.send(JSON.stringify(unknown(answered.id)));
       ws.send(message);
     });
   });
-  return { ids, release: () => release() };
+  return { ids, names, release: () => release() };
 }
 
 for (const size of SIZES)
@@ -452,6 +466,168 @@ for (const [press, asks] of [
     }
   });
 }
+
+/** First setup, from the first run's Start: named, given its job, on Claude Code's subscription. */
+async function toFirstSetup(page: Page, name: string) {
+  const firstRun = page.getByTestId("first-run");
+  await expect(firstRun.locator('[data-agent="claude"]')).toHaveAttribute("data-state", "ready");
+  await firstRun.getByRole("button", { name: "Start" }).click();
+  const dialog = page.getByTestId("new-bot");
+  await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+  await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
+  const claude = subscription(page, "Subscription");
+  await claude.click();
+  await expect(claude).toHaveAttribute("aria-checked", "true");
+  return dialog;
+}
+
+/** The person's messages to a bot, in the record. */
+const messagesTo = (engine: AccountsEngine, botId: string) =>
+  engine.record(
+    `SELECT messages.text FROM messages JOIN tasks ON tasks.id = messages.task_id
+       WHERE tasks.bot_id = ? AND messages.role = 'person'`,
+    botId,
+  );
+
+const ASKED = "Sort my notes by topic.";
+const EDITED = "Sort my notes by date instead.";
+
+for (const [how, listing] of [
+  ["late", "the bot it made"],
+  ["never", "another bot"],
+] as const)
+  test(`#3734: a request edited after a Create whose answer was lost is never sent by itself: once ${listing} is listed, what that Create's press sent goes once, and the edit stays unsent`, async ({
+    page,
+  }) => {
+    const engine = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      // The first Create's answer is lost at once, and the Create reaches the engine only once
+      // released (`late`), or never; the next goes as it is.
+      const creates = await routeCreates(page, (turn) =>
+        turn > 1
+          ? { as: "go" }
+          : how === "late"
+            ? { as: "late" }
+            : { as: "never", words: NOT_CONFIRMED },
+      );
+      const url = await engine.openAsOwner(page);
+      await makeBot(url, "Ostrel");
+      const dialog = await toRunsOn(page, "Wrenna");
+      await request(page).fill(ASKED);
+      await dialog.getByRole("button", { name: "Create and ask" }).click();
+      await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+      // An edit, with no press after it.
+      await request(page).fill(EDITED);
+      // A bot is listed that wasn't when the Create went: the one it made, or another.
+      if (how === "late") creates.release();
+      else await makeBot(url, "Pell");
+      await expect(dialog).toHaveCount(0);
+      expect(creates.ids).toHaveLength(2);
+      expect(creates.ids[0]).toEqual(expect.any(String));
+      expect(creates.ids[1]).toBe(creates.ids[0]);
+      const botId = await madeOnClaude(engine, "Wrenna");
+      await inItsChat(page, "Wrenna");
+      await chatHolds(page, engine, botId, ASKED);
+      // The edit waits in the bot's message field, unsent, for a press of its own.
+      await expect(page.getByTestId("composer-input")).toHaveValue(EDITED);
+      if (how === "late") await picture(page, "new-bot-request-edit-unsent", { widths: true });
+
+      await engine.close();
+      recordHolds(engine, "Wrenna", botId, ASKED);
+    } finally {
+      await engine.remove();
+    }
+  });
+
+test("#3734: after a Create whose answer was lost, a request edited and pressed again is what that press sends, once", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const creates = await routeCreates(page, (turn) =>
+      turn === 1 ? { as: "never", words: NOT_CONFIRMED } : { as: "go" },
+    );
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Wrenna");
+    await request(page).fill(ASKED);
+    await dialog.getByRole("button", { name: "Create and ask" }).click();
+    await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+    await request(page).fill(EDITED);
+    await dialog.getByRole("button", { name: "Create and ask" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(creates.ids).toHaveLength(2);
+    expect(creates.ids[1]).toBe(creates.ids[0]);
+    const botId = await madeOnClaude(engine, "Wrenna");
+    await inItsChat(page, "Wrenna");
+    await chatHolds(page, engine, botId, EDITED);
+    await expect(page.getByTestId("composer-input")).toHaveValue("");
+
+    await engine.close();
+    recordHolds(engine, "Wrenna", botId, EDITED);
+  } finally {
+    await engine.remove();
+  }
+});
+
+for (const starters of [false, true])
+  test(`#3734: first setup${starters ? " with starters ticked" : ""} whose answer was lost finishes by itself once the bot is listed: one bot, one create id, and the request sent once to it${starters ? ", the starters made once and none asked" : ""}`, async ({
+    page,
+  }) => {
+    const engine = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      // The first bot's first Create loses its answer: with starters, after the engine made the
+      // bot; without, before the Create reaches the engine, which it does once released, so the
+      // dialog is seen waiting. Every other Create goes as it is.
+      const creates = await routeCreates(page, (turn, name) =>
+        name === "Wrenna" && turn === 1 ? { as: starters ? "lost" : "late" } : { as: "go" },
+      );
+      await engine.openAsOwner(page);
+      const dialog = await toFirstSetup(page, "Wrenna");
+      if (starters) {
+        const group = dialog.getByRole("group", { name: "Add starter bots too" });
+        await group.getByRole("checkbox", { name: /^Sol\b/ }).check();
+        await group.getByRole("checkbox", { name: /^Keeper\b/ }).check();
+      }
+      await request(page).fill(ASKED);
+      await dialog.getByTestId("create").click();
+      if (!starters) {
+        // Waiting: it says the bot may have been made, and what the Create sent is held as shown;
+        // the request, which a press of its own may change, is not.
+        await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(
+          unconfirmedWords("Wrenna"),
+        );
+        await expect(dialog.getByRole("textbox", { name: "Name" })).toBeDisabled();
+        await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toBeDisabled();
+        await expect(subscription(page, "Subscription")).toHaveAttribute("aria-disabled", "true");
+        await expect(request(page)).toBeEditable();
+        await expect(line(page)).toBeInViewport({ ratio: 1 });
+        await picture(page, "first-setup-request-unconfirmed", { widths: true });
+        creates.release();
+      }
+      await expect(dialog).toHaveCount(0);
+
+      const ids = creates.ids.filter((_, at) => creates.names[at] === "Wrenna");
+      expect(ids).toHaveLength(2);
+      expect(ids[0]).toEqual(expect.any(String));
+      expect(ids[1]).toBe(ids[0]);
+      const botId = await madeOnClaude(engine, "Wrenna");
+      await inItsChat(page, "Wrenna");
+      await chatHolds(page, engine, botId, ASKED, "Send a message to start");
+      // Each starter made once, and asked nothing.
+      const others = creates.names.filter((each) => each !== "Wrenna");
+      expect(others.toSorted()).toEqual(starters ? ["Keeper", "Sol"] : []);
+      const made = engine.owner.state.bots.filter((each) => each.name !== "Wrenna");
+      expect(made.map((each) => each.name).toSorted()).toEqual(others.toSorted());
+
+      await engine.close();
+      recordHolds(engine, "Wrenna", botId, ASKED);
+      for (const each of made) expect(messagesTo(engine, each.id)).toEqual([]);
+    } finally {
+      await engine.remove();
+    }
+  });
 
 for (const size of SIZES)
   for (const asks of [false, true]) {
