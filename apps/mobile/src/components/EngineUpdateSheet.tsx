@@ -1,10 +1,10 @@
-// Update engine, opened from Settings (F-791): what the engine's update says in its phase
+// Update Clawtrate on a computer, opened from Settings (F-791): what the engine's update says in its phase
 // (`presentation/engine-update.ts`) and its buttons, in the app's page sheet.
 import { repairFor, type EngineUpdateState } from "@clawtrate/core";
 import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
 import {
   UPDATE_COMMAND,
-  UPDATE_ENGINE,
+  updateOn,
   type UpdatePress,
   type UpdateView,
 } from "../presentation/engine-update.ts";
@@ -44,12 +44,14 @@ function Line({ text, centered }: { text: string; centered: boolean }) {
 export function EngineUpdateSheet({
   view,
   update,
+  computer,
   version,
   onPress,
   onClose,
 }: {
   view: UpdateView;
   update: EngineUpdateState;
+  computer: string;
   version: string | null;
   onPress: (press: UpdatePress) => void;
   onClose: () => void;
@@ -77,7 +79,7 @@ export function EngineUpdateSheet({
         testID="engine-update-heading"
         style={{ flex: 1 }}
       >
-        {UPDATE_ENGINE}
+        {updateOn(computer)}
       </Txt>
       <RoundButton label="Close" onPress={onClose} testID="engine-update-close">
         <CloseIcon color={c.text} />

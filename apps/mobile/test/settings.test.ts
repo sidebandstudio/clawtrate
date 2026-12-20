@@ -701,12 +701,12 @@ it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machine
     "licenses-open",
     "settings-close",
   ]);
-  expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
+  expect(byRole(renderer, "button", "Computers, Garden Mac · Connected")).toHaveLength(1);
   expect(visible("settings-gateway-actions")).toEqual([]);
   expect(visible("settings-version").map(textOf)).toEqual(["0.1.0"]);
   for (const id of Object.keys(facts)) expect(visible(id)).toEqual([]);
   press(renderer, "gateway-details-open");
-  expect(titles(renderer)).toEqual(["Machines"]);
+  expect(titles(renderer)).toEqual(["Computers"]);
   press(renderer, "machine-open");
   expect(titles(renderer)).toEqual(["Garden Mac"]);
   for (const [id, value] of Object.entries(facts)) expect(visible(id).map(textOf)).toEqual([value]);
@@ -722,7 +722,7 @@ it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machine
     expect.objectContaining({ computer: "Garden Mac", destructive: true }),
   );
   back(renderer);
-  expect(titles(renderer)).toEqual(["Machines"]);
+  expect(titles(renderer)).toEqual(["Computers"]);
   back(renderer);
   expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
   expect(visible("gateway-details")).toEqual([]);
@@ -741,7 +741,7 @@ it("F-664: on the engine, a machine's page binds Reconnect to the displayed disc
     scopes: ["read"],
   };
   const { renderer } = settings(send, connection, null, () => {}, undefined, true);
-  expect(byRole(renderer, "button", "Machines, Garden Mac · Can't reach right now")).toHaveLength(
+  expect(byRole(renderer, "button", "Computers, Garden Mac · Can't reach right now")).toHaveLength(
     1,
   );
   press(renderer, "gateway-details-open");
@@ -1076,14 +1076,14 @@ it("F-664: Machines under full-screen Usage leaves VoiceOver until it is visible
     await screen.render({ layout: wide });
     await screen.button("usage-open");
     await screen.button("gateway-details-open");
-    expect(titles(screen.renderer)).toEqual(["Machines", PLAN_SECTION]);
+    expect(titles(screen.renderer)).toEqual(["Computers", PLAN_SECTION]);
     expect(hidden(screen.byId("machine-open"))).toBe(false);
     await screen.render({ layout: { kind: "stack" } });
     expect(titles(screen.renderer)).toEqual([PLAN_SECTION]);
     expect(() => screen.byId("machine-open")).toThrow();
     expect(hidden(screen.byId("usage-screen"))).toBe(false);
     await screen.back();
-    expect(titles(screen.renderer)).toEqual(["Machines"]);
+    expect(titles(screen.renderer)).toEqual(["Computers"]);
     expect(hidden(screen.byId("machine-open"))).toBe(false);
   } finally {
     screen.dispose();
@@ -1693,9 +1693,9 @@ describe("iPhone Settings on the engine", () => {
       textOf(renderer.root.findByProps({ testID: id }));
     const renderer = open({ gatewayUrl: `wss://${tailnet}/ws`, computer: "Garden Mac" });
     expect(rows(renderer)).not.toContain("disconnect");
-    expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
+    expect(byRole(renderer, "button", "Computers, Garden Mac · Connected")).toHaveLength(1);
     press(renderer, "gateway-details-open");
-    expect(titles(renderer)).toEqual(["Machines"]);
+    expect(titles(renderer)).toEqual(["Computers"]);
     expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
     expect(shownText(renderer.root)).not.toMatch(/gateway|Add a machine/i);
     press(renderer, "machine-open");
@@ -1706,7 +1706,7 @@ describe("iPhone Settings on the engine", () => {
       expect.objectContaining({ computer: "Garden Mac", destructive: true }),
     );
     back(renderer);
-    expect(titles(renderer)).toEqual(["Machines"]);
+    expect(titles(renderer)).toEqual(["Computers"]);
     back(renderer);
     expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
     // Before the engine says its name, its code's; on the same Wi-Fi, and not reached.
@@ -1715,7 +1715,7 @@ describe("iPhone Settings on the engine", () => {
       error: { code: "UNREACHABLE", message: "No answer.", hint: null },
     });
     const name = tailnet;
-    expect(byRole(away, "button", `Machines, ${name} · Can't reach right now`)).toHaveLength(1);
+    expect(byRole(away, "button", `Computers, ${name} · Can't reach right now`)).toHaveLength(1);
     press(away, "gateway-details-open");
     press(away, "machine-open");
     expect(named(away, "machine-reach")).toBe("On your Wi-Fi");
@@ -2568,7 +2568,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
 
   it("shows Update engine with the newer version under the machine, and nothing while checking, on the newest or after a failed check", () => {
     const view = open(available);
-    expect(byRole(view.renderer, "button", "Update engine, 1.2.0")).toHaveLength(1);
+    expect(byRole(view.renderer, "button", "Update Clawtrate on Garden Mac, 1.2.0")).toHaveLength(
+      1,
+    );
     const rows = view.renderer.root
       .findAll(
         (node) => typeof node.type === "string" && roleOf(node) === "button" && !hidden(node),
@@ -2612,15 +2614,15 @@ describe("F-791: Update engine in iPhone Settings", () => {
     {
       name: "ready",
       update: available,
-      title: "Engine 1.2.0 is available",
-      line: "Updating restarts the engine on Garden Mac for about a minute.",
-      buttons: [["Update engine", { type: "updateEngine" }]],
+      title: "Clawtrate 1.2.0 is available for Garden Mac",
+      line: "Updating restarts Clawtrate on Garden Mac for about a minute.",
+      buttons: [["Update Clawtrate on Garden Mac", { type: "updateEngine" }]],
     },
     {
       name: "a bot working",
       update: available,
       state: working("Pip"),
-      title: "Engine 1.2.0 is available",
+      title: "Clawtrate 1.2.0 is available for Garden Mac",
       line: "Pip is working, so updating now stops it.",
       buttons: [now, ["Update when it finishes", { type: "updateEngine" }]],
     },
@@ -2628,7 +2630,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "two bots working",
       update: available,
       state: working("Pip", "Otto"),
-      title: "Engine 1.2.0 is available",
+      title: "Clawtrate 1.2.0 is available for Garden Mac",
       line: "Pip and Otto are working, so updating now stops them.",
       buttons: [now, ["Update when they finish", { type: "updateEngine" }]],
     },
@@ -2636,7 +2638,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "four bots working",
       update: available,
       state: working("Pip", "Otto", "Ada", "Bram"),
-      title: "Engine 1.2.0 is available",
+      title: "Clawtrate 1.2.0 is available for Garden Mac",
       line: "Pip, Otto and 2 more are working, so updating now stops them.",
       buttons: [now, ["Update when they finish", { type: "updateEngine" }]],
     },
@@ -2644,26 +2646,26 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "waiting for a bot",
       update: { phase: "waiting" },
       state: working("Pip"),
-      title: "The engine updates once Pip finishes.",
+      title: "Clawtrate on Garden Mac updates once Pip finishes.",
       buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
     },
     {
       name: "waiting for two bots",
       update: { phase: "waiting" },
       state: working("Pip", "Otto"),
-      title: "The engine updates once Pip and Otto finish.",
+      title: "Clawtrate on Garden Mac updates once Pip and Otto finish.",
       buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
     },
     {
       name: "waiting for bots it doesn't see",
       update: { phase: "waiting" },
-      title: "The engine updates once the bots finish.",
+      title: "Clawtrate on Garden Mac updates once the bots finish.",
       buttons: [now, ["Cancel", { type: "dismissEngineUpdate" }]],
     },
     {
       name: "updating",
       update: { phase: "updating" },
-      title: "Updating the engine on Garden Mac…",
+      title: "Updating Clawtrate on Garden Mac…",
       line: "Downloading and checking the new version.",
       buttons: [],
     },
@@ -2671,76 +2673,76 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "restarting",
       update: { phase: "restarting" },
       state: { connection: { ...managing, status: "reconnecting" } },
-      title: "Restarting the engine…",
+      title: "Garden Mac is restarting Clawtrate…",
       buttons: [],
     },
     {
       name: "updated",
       update: { phase: "updated", from: "1.0.0", to: "1.2.0" },
       state: { connection: { ...managing, serverVersion: "1.2.0" } },
-      title: "Engine updated to 1.2.0.",
+      title: "Clawtrate on Garden Mac updated to 1.2.0.",
       buttons: [],
     },
     {
       name: "installed for the next start",
       update: { phase: "updated", from: "1.0.0", to: "1.2.0", atNextStart: true },
-      title: "1.2.0 is installed. The engine starts on it the next time it restarts.",
+      title: "1.2.0 is installed. Clawtrate on Garden Mac starts on it the next time it restarts.",
       buttons: [],
     },
     {
       name: "already on the newest, as another device updated it first",
       update: { phase: "current", current: "1.2.0", asked: true },
-      title: "The engine is on 1.2.0, the newest release.",
-      line: "A newer engine isn't out yet.",
+      title: "Clawtrate on Garden Mac is on 1.2.0, the newest release.",
+      line: "A newer one isn't out yet.",
       buttons: [],
     },
     {
       name: "rolled back",
       update: { phase: "rolled-back", version: "1.0.0" },
-      title: "The new engine didn't start, so Garden Mac went back to 1.0.0.",
+      title: "The new version didn't start, so Garden Mac went back to 1.0.0.",
       buttons: [again],
     },
     {
       name: "failed: not packaged",
       update: { phase: "failed", reason: "not-packaged", asked: true },
-      title: "Couldn't update the engine.",
-      line: "This engine wasn't installed from a release, so update it the way it was installed.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Clawtrate on Garden Mac wasn't installed from a release, so update it the way it was installed.",
       buttons: [],
     },
     {
       name: "failed: an engine from before updates from the app",
       update: { phase: "failed", reason: "not-available", asked: true },
-      title: "Couldn't update the engine.",
-      line: "This engine is too old to update from the app, so run clawtrate-engine update on Garden Mac once.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Clawtrate on Garden Mac is too old to update from the app, so run clawtrate-engine update there once.",
       buttons: [],
     },
     {
       name: "failed: a computer that can't run the update outside the engine",
       update: { phase: "failed", reason: "not-supported", asked: true },
-      title: "Couldn't update the engine.",
-      line: "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Garden Mac can't update Clawtrate from the app, so run clawtrate-engine update there.",
       buttons: [],
     },
     {
       name: "failed: no update server",
       update: { phase: "failed", reason: "no-feed", asked: true },
-      title: "Couldn't update the engine.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
       line: "Couldn't reach the update server.",
       buttons: [again],
     },
     {
       name: "failed: run as an administrator",
       update: { phase: "failed", reason: "root", asked: true },
-      title: "Couldn't update the engine.",
-      line: "The engine runs as an administrator account, so it can't update itself.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Clawtrate runs as an administrator account on Garden Mac, so it can't update itself.",
       buttons: [],
     },
     {
       name: "failed: not back",
       update: { phase: "failed", reason: "not-running", asked: true },
       state: { connection: { ...managing, status: "reconnecting" } },
-      title: "Couldn't update the engine.",
-      line: "The engine hasn't come back after 5 minutes.",
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Clawtrate on Garden Mac hasn't come back after 5 minutes.",
       buttons: [again],
     },
   ];
@@ -2749,7 +2751,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
       // Opened from the offer, then followed to the case's state, as an update the person asked.
       const view = open(available);
       press(view.renderer, "engine-update-open");
-      expect(said(view.renderer, "engine-update-heading")).toEqual(["Update engine"]);
+      expect(said(view.renderer, "engine-update-heading")).toEqual([
+        "Update Clawtrate on Garden Mac",
+      ]);
       if (each.update !== available) press(view.renderer, "engine-update-start");
       view.set({ ...each.state, engineUpdate: each.update });
       expect(said(view.renderer, "engine-update-title")).toEqual([each.title]);
@@ -2805,10 +2809,10 @@ describe("F-791: Update engine in iPhone Settings", () => {
     view.set({ engineUpdate: { phase: "failed", reason: "not-supported", asked: true } });
     const line = visible(view.renderer, "engine-update-line")[0]!;
     expect(textOf(line)).toBe(
-      "Garden Mac can't update its engine from the app, so run clawtrate\u2011engine update there.",
+      "Garden Mac can't update Clawtrate from the app, so run clawtrate\u2011engine update there.",
     );
     expect(line.props.accessibilityLabel).toBe(
-      "Garden Mac can't update its engine from the app, so run clawtrate-engine update there.",
+      "Garden Mac can't update Clawtrate from the app, so run clawtrate-engine update there.",
     );
     act(() => view.renderer.unmount());
   });
@@ -2816,7 +2820,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
   it("an update's failure shows when Settings mounts again and asks nothing over it; a check's does not", () => {
     const asked = open({ phase: "failed", reason: "no-feed", asked: true });
     expect(asked.checks()).toBe(0);
-    expect(said(asked.renderer, "engine-update-row-line")).toEqual(["Couldn't update the engine."]);
+    expect(said(asked.renderer, "engine-update-row-line")).toEqual([
+      "Couldn't update Clawtrate on Garden Mac.",
+    ]);
     act(() => asked.renderer.unmount());
     const checked = open({ phase: "failed", reason: "no-feed" });
     expect(checked.checks()).toBe(1);
@@ -2835,7 +2841,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
     press(view.renderer, "engine-update-close");
     expect(view.sent()).not.toContainEqual({ type: "dismissEngineUpdate" });
     view.set({ engineUpdate: { phase: "updated", from: "1.0.0", to: "1.2.0" } });
-    expect(said(view.renderer, "engine-update-row-line")).toEqual(["Engine updated to 1.2.0."]);
+    expect(said(view.renderer, "engine-update-row-line")).toEqual([
+      "Clawtrate on Garden Mac updated to 1.2.0.",
+    ]);
     press(view.renderer, "engine-update-open");
     press(view.renderer, "engine-update-close");
     expect(view.sent().filter((command) => command.type === "dismissEngineUpdate")).toHaveLength(1);
@@ -2844,7 +2852,9 @@ describe("F-791: Update engine in iPhone Settings", () => {
     // An end shown on the row goes when Settings closes, and the next opening asks again.
     const closed = open({ phase: "updated", from: "1.0.0", to: "1.2.0" });
     expect(closed.checks()).toBe(0);
-    expect(said(closed.renderer, "engine-update-row-line")).toEqual(["Engine updated to 1.2.0."]);
+    expect(said(closed.renderer, "engine-update-row-line")).toEqual([
+      "Clawtrate on Garden Mac updated to 1.2.0.",
+    ]);
     press(closed.renderer, "settings-close");
     expect(closed.sent()).toContainEqual({ type: "dismissEngineUpdate" });
     act(() => closed.renderer.unmount());
@@ -3070,11 +3080,11 @@ describe("#3453: Settings as a system grouped list", () => {
     act(() => gateway.unmount());
     const engine = pages(true);
     opens(engine, [
-      ["gateway-details-open", "Machines"],
+      ["gateway-details-open", "Computers"],
       ["providers-open", "Subscriptions"],
     ]);
     press(engine, "gateway-details-open");
-    opens(engine, [["machine-open", "Garden Mac"]], ["Machines"]);
+    opens(engine, [["machine-open", "Garden Mac"]], ["Computers"]);
     act(() => engine.unmount());
   });
 

@@ -136,7 +136,7 @@ function sheet(read: OtherComputerRead | null, where = false, text = "") {
 const connectButton = (html: string) =>
   /<button[^>]*data-variant="primary"[^>]*>Connect<\/button>/.exec(html)?.[0] ?? "";
 
-describe("Connect to another machine", () => {
+describe("Connect to another computer", () => {
   it("says where a link leads before anything connects, and Connect waits for a link it can read", () => {
     const empty = sheet(null);
     expect(empty).toContain(OTHER_WORDS.lede);
@@ -155,11 +155,11 @@ describe("Connect to another machine", () => {
     expect(connectButton(invalid)).toContain('aria-disabled="true"');
   });
 
-  it("calls where the bots live a machine", () => {
+  it("calls where the bots live a computer", () => {
     const empty = sheet(null);
-    expect(empty).toContain(">Connect to another machine</h2>");
-    expect(empty).toContain("<p>Paste the setup code from the machine your bots run on.</p>");
-    expect(empty).not.toMatch(/computer/i);
+    expect(empty).toContain(">Connect to another computer</h2>");
+    expect(empty).toContain("<p>Paste the setup code from the computer your bots run on.</p>");
+    expect(empty).not.toMatch(/machine/i);
     const wayIn = unescape(
       renderToStaticMarkup(
         createElement(BridgeProvider, {
@@ -168,17 +168,17 @@ describe("Connect to another machine", () => {
         }),
       ),
     );
-    expect(wayIn).toContain("Bots on another machine?");
+    expect(wayIn).toContain("Bots on another computer?");
     expect(wayIn).toContain("Use this Mac to work with them.");
-    expect(wayIn).not.toMatch(/computer/i);
+    expect(wayIn).not.toMatch(/machine/i);
   });
 
   it("unfolds Where do I get one? to the two places, in the design's words", () => {
     expect(sheet(null)).toContain("Where do I get one?");
     const open = sheet(null, true);
     expect(open).not.toContain("Where do I get one?");
-    expect(open).toContain("Clawtrate is open on that machine");
-    expect(open).toContain("There: Settings, Machines, Connect a phone, then Copy code.");
+    expect(open).toContain("Clawtrate is open on that computer");
+    expect(open).toContain("There: Settings, Computers, Connect a phone, then Copy code.");
     expect(open).toContain("It runs there with no window");
     expect(open).toContain(
       "In a terminal there, run <code>clawtrate-engine pair</code> and copy the link it prints.",
@@ -187,10 +187,10 @@ describe("Connect to another machine", () => {
 
   it("says an expired code, a used code and an address that doesn't answer in the design's words", () => {
     expect(connectProblem({ kind: "expired" }, "this Mac").line).toBe(
-      "This code has expired. Make a new one on that machine.",
+      "This code has expired. Make a new one on that computer.",
     );
     expect(connectProblem({ kind: "used" }, "this Mac").line).toBe(
-      "This code couldn't be used. It may have been used already. Make a new one on that machine.",
+      "This code couldn't be used. It may have been used already. Make a new one on that computer.",
     );
     expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
       "Could not reach studio from this PC.",
@@ -263,7 +263,7 @@ describe("Settings › Machines", () => {
     const gaveUp = { ...long, gaveUp: { why: "unreachable" as const } };
     const unreached = cover(studio({ status: "reconnecting", wait: gaveUp }));
     expect(unreached).toContain(">Can't reach studio.<");
-    expect(unreached).toContain("Check that the machine is online.");
+    expect(unreached).toContain("Check that the computer is online.");
     expect(unreached).toContain(">Try again<");
     expect(unreached).not.toContain("Use this Mac instead");
     const tailnet = cover(
@@ -404,7 +404,7 @@ describe("Settings › Machines", () => {
         unreachedWords(studio({ status: "reconnecting", wait: { since: at, failed: 1, gaveUp } }));
       expect(words({ why: "unreachable" })).toEqual({
         title: "Can't reach studio.",
-        line: ["Check that the machine is online."],
+        line: ["Check that the computer is online."],
       });
       expect(words({ why: "host-unknown", runOnce: "ssh studio" })).toEqual({
         title: "studio isn't one of your known SSH hosts yet.",
@@ -520,7 +520,7 @@ describe("Settings › Machines", () => {
       );
       expect(cover).toContain(">Couldn't connect to studio.<");
       expect(cover).toContain("Remove it and add it again with a new setup code.");
-      expect(cover).toContain(">Open machine settings<");
+      expect(cover).toContain(">Open computer settings<");
       expect(cover).not.toContain(">Try now<");
 
       const machinePage = computerSection(connection, "desktop", "code");
@@ -557,7 +557,7 @@ describe("Settings › Machines", () => {
       expect(OTHER_WORDS.check("studio", true)).toBe(
         "Check that studio is connected to Tailscale.",
       );
-      expect(OTHER_WORDS.check("studio", false)).toBe("Check that the machine is online.");
+      expect(OTHER_WORDS.check("studio", false)).toBe("Check that the computer is online.");
     });
   });
 
@@ -588,7 +588,7 @@ describe("Settings › Machines", () => {
   it("leaves a gateway's Computer as it was", () => {
     const html = computerSection(base);
     for (const words of [
-      "Bots on another machine?",
+      "Bots on another computer?",
       "Bots on another computer?",
       "Your bots",
       "Loading your bots",

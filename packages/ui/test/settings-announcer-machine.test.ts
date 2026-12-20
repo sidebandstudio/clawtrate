@@ -186,7 +186,7 @@ const frame = async () => {
   }
   note();
 };
-const said = (minutes: number) => `Turn time limit set to ${minutes} minutes`;
+const said = (minutes: number) => `Replies stop after ${minutes} minutes`;
 
 beforeEach(() => {
   frames = [];

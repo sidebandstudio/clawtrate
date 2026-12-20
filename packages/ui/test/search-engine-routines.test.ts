@@ -252,7 +252,7 @@ describe("F-033: search on a gateway still searches routines", () => {
     // Still connecting: the engine hasn't said it is one, but the host runs on it.
     const before = { ...initialState.connection, status: "connecting" as const };
     expect(before.engine).toBeUndefined();
-    expect(searchPlace(before, true)).toBe("your machine");
+    expect(searchPlace(before, true)).toBe("your computer");
     expect(searchPlace({ ...before, computer: "studio-mini" }, true)).toBe("studio-mini");
     // A gateway's host keeps the gateway's line.
     expect(searchPlace(before, false)).toBeUndefined();
@@ -268,7 +268,7 @@ describe("F-033: search on a gateway still searches routines", () => {
       where: searchPlace(before, true),
     });
     expect(status).toContain(
-      "Messages and files weren't searched. Clawtrate isn't connected to your machine.",
+      "Messages and files weren't searched. Clawtrate isn't connected to your computer.",
     );
     expect(status.join(" ")).not.toContain(GATEWAY);
   });
