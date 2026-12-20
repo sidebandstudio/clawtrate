@@ -17,7 +17,7 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
-        "NSLocalNetworkUsageDescription": "Clawtrate connects to the OpenClaw gateway you choose, which is often a computer on your own network."
+        "NSLocalNetworkUsageDescription": "Clawtrate uses your local network to connect to the computer running your bots when you pair this iPhone."
       },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
@@ -31,7 +31,7 @@
     "plugins": [
       "./config/with-switcher-privacy.mjs",
       "./config/with-briefs.mjs",
-      "expo-secure-store",
+      ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",
       [
         "expo-image-picker",

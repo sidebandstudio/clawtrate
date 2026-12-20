@@ -147,6 +147,8 @@ export type Hold = {
   frames: { frame: Record<string, unknown>; deliver(): void }[];
   /** Told each time a frame is held, so a test waits on the frame itself and never on a clock. */
   onHeld?: () => void;
+  /** A test that delays a batch can keep its close event (null) behind the messages it holds. */
+  defer?: (frame: Record<string, unknown> | null, deliver: () => void) => boolean;
 };
 
 /**
@@ -173,11 +175,14 @@ function apart(
         reshape(frame);
         event = { data: JSON.stringify(frame) };
       }
+      const deliver = () => handlers[name]?.(event);
       if (frame && hold?.when?.(frame)) {
-        hold.frames.push({ frame, deliver: () => handlers[name]?.(event) });
+        hold.frames.push({ frame, deliver });
         return void hold.onHeld?.();
       }
-      setImmediate(() => handlers[name]?.(event));
+      if ((name === "onmessage" || name === "onclose") && hold?.defer?.(frame || null, deliver))
+        return;
+      setImmediate(deliver);
     }) as never;
   }
   const shown = {

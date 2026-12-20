@@ -85,6 +85,6 @@
     - status
   - button "Attach files"
   - textbox "Offline. Messages send when you reconnect."
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status
 - status

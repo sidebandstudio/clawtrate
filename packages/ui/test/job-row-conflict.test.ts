@@ -19,8 +19,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
 const { JobRow } = await import("../src/bots/JobRow.tsx");

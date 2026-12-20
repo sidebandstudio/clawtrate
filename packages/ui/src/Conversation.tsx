@@ -154,7 +154,7 @@ import { contextWords, daysAgo, fullDate, machineName, stampTime } from "./forma
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
-import { EngineLine } from "./EngineLine.tsx";
+import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -301,7 +301,7 @@ const Turn = memo(function Turn({
           it says so until the engine records that it was given. */}
       {item.steerWaiting && (
         <div className="msg-caption" data-testid="steer-waiting">
-          <span>Steer requested</span>
+          <span>Telling it now…</span>
         </div>
       )}
       {incomplete && <IncompleteCaption />}
@@ -1252,7 +1252,9 @@ const TranscriptView = memo(function TranscriptView({
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
       rows.push(
         <CardSlot key={item.id} item={item}>
-          {item.engineLine ? (
+          {item.missedRun ? (
+            <MissedRunLine line={item.missedRun} />
+          ) : item.engineLine ? (
             <EngineLine line={item.engineLine} bot={bot.name} />
           ) : updateLine ? (
             <UpdateLine

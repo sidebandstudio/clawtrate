@@ -88,6 +88,8 @@ export function buildEngineLink(
     "AppKit",
     "-framework",
     "IOKit",
+    "-framework",
+    "CoreGraphics",
     join(native, "engine-link.m"),
   ]);
 }

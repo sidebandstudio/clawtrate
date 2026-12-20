@@ -147,6 +147,6 @@
   - button "Attach files"
   - textbox "Answer above, or message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status
 - status

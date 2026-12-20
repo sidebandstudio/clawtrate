@@ -250,7 +250,7 @@ describe("run states: the §5.6 table (F-468)", () => {
     });
   });
 
-  it("(none) to queued with Queue after this turn, then queued to running once the active run ends (F-421)", () => {
+  it("(none) to queued with Send when it's done, then queued to running once the active run ends (F-421)", () => {
     let activity = startLocalRun(emptyActivity, message("m1"), 1_000);
     activity = bindRun(activity, "m1", "run-1");
     activity = queueLocalRun(activity, message("m2", { mode: "queue", status: "queued" }), 1_100);

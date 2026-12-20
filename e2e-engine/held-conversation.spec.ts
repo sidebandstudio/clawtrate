@@ -453,7 +453,7 @@ test("F-106: under Steer, each quick message is sent once the composer takes it,
       );
     for (const text of quick) {
       await field(page).fill(text);
-      await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
       await field(page).press("Enter");
       // Taken by the composer, and the next typed at once: none before it has reached the agent.
       await expect(field(page)).toHaveValue("");

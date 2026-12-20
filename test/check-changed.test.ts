@@ -34,6 +34,17 @@ function repository() {
     });
   git("init", "-q");
   put(".gitignore", "node_modules/\n");
+  put(
+    "packages/sample/package.json",
+    JSON.stringify({
+      scripts: { typecheck: "tsgo -p tsconfig.json && tsgo -p tsconfig.test.json" },
+    }),
+  );
+  put("packages/sample/tsconfig.json", '{"include":["src/**/*.ts"]}');
+  put(
+    "packages/sample/tsconfig.test.json",
+    '{"include":["src/**/*.ts","test/**/*.ts"],"exclude":["test/missing.test.ts"]}',
+  );
   put("packages/sample/src/index.ts");
   put("packages/sample/src/sample-data.ts", "export const marker = 1;");
   put("test/data.test.ts", 'import "../packages/sample/src/sample-data.ts";');
@@ -115,12 +126,19 @@ test("#2761: a package test stays in its workspace and a shared source checks de
   const { put, run } = repository();
   put("packages/sample/test/edit.test.ts");
   const scoped = await run();
-  expect(scoped.typecheck).toEqual(["packages/sample/"]);
+  expect(scoped.typecheck).toEqual(["packages/sample/tsconfig.test.json"]);
   expect(scoped.vitest?.[0]).toBe("run");
   put("packages/sample/src/index.ts", "export const value = 1;");
   const shared = await run();
   expect(shared.typecheck).toEqual([]);
   expect(shared.vitest?.[0]).toBe("related");
+});
+
+test("#2761: an excluded test cannot pass by typechecking only the app", async () => {
+  const { put, run } = repository();
+  put("packages/sample/test/edit.test.ts");
+  put("packages/sample/test/missing.test.ts");
+  await expect(run()).rejects.toThrow("missing.test.ts");
 });
 
 test("#2761: editing a checked test reruns it without rechecking unchanged sources", async () => {
@@ -212,6 +230,7 @@ test("#2761: editing a workflow checks its readers even when no TypeScript chang
   const calls = await run();
   expect(calls.vitest).toContain("./test/ci-plan.test.ts");
   expect(calls.vitest).toContain("./packages/engine/test/older-releases.test.ts");
+  expect(calls.vitest).toContain("./test/ci-keychain.test.ts");
   expect(calls.vitest).toContain("./test/ci-windows-gate.test.ts");
   expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
   expect(calls.vitest).not.toContain("./test/ci-ios-gate.test.ts");
@@ -353,6 +372,37 @@ test("#2761: previewing local checks neither runs tools nor saves or revokes a p
   } finally {
     log.mockRestore();
   }
+});
+
+test("#2761: a misplaced check fails before the test runner can report a pass", async () => {
+  const { put, run } = repository();
+  const missed = [
+    "packages/sample/src/stray.test.ts",
+    "apps/mobile/test/stray.test.tsx",
+    "test/stray.test.mts",
+    "test/stray.test.jsx",
+    "test/stray.test.cjs",
+    "test/stray.spec.ts",
+    "visual/stray.test.ts",
+    "e2e-engine/linux/stray.spec.ts",
+    "apps/mobile/simulator/nested/launch.test.ts",
+    "apps/mobile/simulator/device.spec.ts",
+  ];
+  for (const file of missed) put(file);
+  const started = vi.fn();
+  const checks = run([], started);
+  for (const file of missed) await expect(checks).rejects.toThrow(file);
+  expect(started).not.toHaveBeenCalled();
+});
+
+test("#2761: the Simulator, nested unit tests and browser specs keep their own names", async () => {
+  const { put, run } = repository();
+  put("apps/mobile/simulator/ios.test.ts");
+  put("e2e-updates/nested/launch.test.ts");
+  put("packages/sample/test/nested/tasks.test.ts");
+  put("e2e-engine/tasks.spec.ts");
+  put("visual/message.visual.spec.ts");
+  expect((await run()).oxlint).toHaveLength(5);
 });
 
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {

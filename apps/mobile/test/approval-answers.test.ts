@@ -9,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { APPROVAL_CATEGORY as SENT_CATEGORY } from "../../../packages/push-sender/src/handler.ts";
+import type { RequestAction } from "../../../packages/engine/src/wire/frames.ts";
 import { answerApproval, NOT_ANSWERED, type Answering } from "../src/approval-answers.ts";
 import {
   APPROVAL_ACTIONS,
@@ -20,10 +21,15 @@ import {
 const IDS = { engineId: "engine-1", botId: "bot-1", taskId: "task-1" };
 const NOTICE: NoticeAnswer = { ...IDS, turnId: "turn-1", requestId: "call-1", decision: "deny" };
 
-/** A machine on `engineId` whose task record holds the request with `status`, and what it was sent. */
+/**
+ * A machine on `engineId` whose task record holds the request with `status` and `action`, or no
+ * record at all with `unread`, and what it was sent.
+ */
 function machine(
   options: {
     status?: string;
+    action?: RequestAction;
+    unread?: true;
     canApprove?: boolean;
     engineId?: string;
     connected?: boolean;
@@ -41,10 +47,14 @@ function machine(
     },
   });
   const sent: BridgeCommand[] = [];
-  const record = { requests: [{ turnId: "turn-1", id: "call-1", status }] };
+  const { action = { kind: "command", command: "npm test" } } = options;
+  const record = { requests: [{ turnId: "turn-1", id: "call-1", status, action }] };
   const answering: Answering = {
     client: { store },
-    work: { record: (taskId) => (taskId === IDS.taskId ? (record as never) : undefined) },
+    work: {
+      record: (taskId) =>
+        taskId === IDS.taskId && !options.unread ? (record as never) : undefined,
+    },
     send: async (command) => {
       sent.push(command);
       if (command.type === "resolveApproval" && options.refuse)
@@ -119,5 +129,50 @@ describe("#3754: an approval's notification", () => {
     expect(await answerApproval(away.answering, NOTICE, 20)).toBe(NOT_ANSWERED.unreachable);
     expect(away.sent()).toEqual(["openSession", "closeSession"]);
     expect(NOT_ANSWERED.unreachable).toMatch(/Open the task/);
+  });
+
+  it("never answers a connector call's approval its notification names, and says to review it in the app", async () => {
+    // An engine before #3798 still names it with both ids, and a delivered notification keeps them.
+    const connectors: RequestAction[] = [
+      { kind: "tool", tool: "mcp__mail__send" },
+      // Codex names a connector's tool without `mcp__`.
+      { kind: "tool", tool: "send_email" },
+    ];
+    for (const action of connectors) {
+      const { answering, sent } = machine({ action });
+      expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" })).toBe(
+        NOT_ANSWERED.card,
+      );
+      expect(sent()).toEqual(["openSession", "closeSession"]);
+    }
+    expect(NOT_ANSWERED.card).toMatch(/Open the task to review/);
+  });
+
+  it("doesn't answer an approval answered elsewhere since its notification came", async () => {
+    const { answering, sent } = machine({ status: "answered" });
+    expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" })).toBe(
+      NOT_ANSWERED.gone,
+    );
+    expect(sent()).toEqual(["openSession", "closeSession"]);
+  });
+
+  it("doesn't answer an approval whose request it can't read", async () => {
+    const { answering, sent } = machine({ unread: true });
+    expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" }, 20)).toBe(
+      NOT_ANSWERED.unreachable,
+    );
+    expect(sent()).toEqual(["openSession", "closeSession"]);
+  });
+
+  it("still answers a command's or a file change's approval from its notification", async () => {
+    const actions: RequestAction[] = [
+      { kind: "command", command: "npm test" },
+      { kind: "file_change", paths: ["notes.md"] },
+    ];
+    for (const action of actions) {
+      const { answering, sent } = machine({ action });
+      expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" })).toBeNull();
+      expect(sent()).toEqual(["openSession", "resolveApproval", "closeSession"]);
+    }
   });
 });

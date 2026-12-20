@@ -26,8 +26,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // No page here: the composer's portal is drawn in place, and the device switches take defaults.
 vi.mock("react-dom", async (actual) => ({
   ...(await actual<object>()),

@@ -4,13 +4,32 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { createSampler, installerName, type Installer, type Window } from "./sampler.ts";
-import type { Element, Step } from "./verdict.ts";
+import { createSampler, installerName, type Installer, type Seen, type Window } from "./sampler.ts";
+import type { Step } from "./verdict.ts";
 
 type Observation = { windows: Window[]; installerProcesses: Installer[] };
 type Sample = Observation & { step: Step; seconds: number };
 
 const run = promisify(execFile);
+
+/** A walk can wait for a whole new sample. A picture needs the windows at that instant. */
+export function windowReads(
+  sampler: ReturnType<typeof createSampler>,
+  record: (seen: Seen, step?: Step) => void,
+) {
+  return {
+    async sample(appPid: number | undefined, step?: Step) {
+      const seen = await sampler.sample(appPid);
+      record(seen, step);
+      return seen.elements;
+    },
+    async forPicture(appPid: number | undefined) {
+      const seen = await sampler.sample(appPid, { retry: false });
+      record(seen);
+      return seen.elements;
+    },
+  };
+}
 
 /**
  * Capture process identity and windows independently of the application's AX tree. `until` is
@@ -82,19 +101,9 @@ export function observeMac(out: string, until: () => number) {
     auditReadyBeforeLaunch = await probeAudit();
   }
 
-  /**
-   * One whole sample of the system's windows: tried again on a walk's sample, once for the reads
-   * around a picture (`retry: false`). Throws when the sample could not be taken whole.
-   */
-  async function sample(
-    step: Step,
-    appPid: number | undefined,
-    atStep = false,
-    { retry = true } = {},
-  ): Promise<Element[]> {
-    const seen = await sampler.sample(appPid, { retry });
+  const reads = windowReads(sampler, (seen, step) => {
     samplesTaken += 1;
-    if (atStep) {
+    if (step) {
       samples.push({
         step,
         seconds: (Date.now() - began.getTime()) / 1000,
@@ -103,8 +112,7 @@ export function observeMac(out: string, until: () => number) {
       });
     }
     for (const window of seen.alerts) alerts.set(window.id, window);
-    return seen.elements;
-  }
+  });
 
   function notePrompt(text: string) {
     if (installerName.test(text)) installerDialogFromAccessibility = true;
@@ -194,5 +202,5 @@ export function observeMac(out: string, until: () => number) {
     };
   }
 
-  return { confirmAudit, sample, notePrompt, finish, lists: sampler.lists };
+  return { confirmAudit, ...reads, notePrompt, finish, lists: sampler.lists };
 }
