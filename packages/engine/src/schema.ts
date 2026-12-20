@@ -1125,6 +1125,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // `{ agent, tools }`; null before any said.
     sql: "ALTER TABLE bots ADD COLUMN tools_json TEXT;",
   },
+  {
+    version: 66,
+    // 1 on a bot's whole message that is a progress note on the way to its turn's answer
+    // (`TaskAnswer`); null on every other message, and on every message before.
+    sql: "ALTER TABLE messages ADD COLUMN progress INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

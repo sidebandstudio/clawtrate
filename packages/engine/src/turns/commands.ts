@@ -1279,6 +1279,28 @@ const RUNNER: Record<string, Decider> = {
     };
   },
 
+  /** Whole bot messages of a running turn marked as progress on the way to its answer, or not. */
+  "turn.progress"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const { messageIds, progress } = command.payload;
+    if (turn?.status !== "running" || !Array.isArray(messageIds)) return NOTHING;
+    const ids = messageIds.filter((id) => {
+      const message = typeof id === "string" ? state.message(id) : undefined;
+      return message?.turnId === turn.id && message.role === "bot" && message.status === "whole";
+    });
+    if (ids.length === 0) return NOTHING;
+    return {
+      events: [
+        {
+          kind: "message.progress",
+          taskId: turn.taskId,
+          payload: { turnId: turn.id, messageIds: ids, progress: progress === true },
+        },
+      ],
+      effects: [],
+    };
+  },
+
   "turn.item"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;

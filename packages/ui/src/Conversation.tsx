@@ -1044,6 +1044,15 @@ const TranscriptView = memo(function TranscriptView({
     setSeenActivity(activity);
   }, [activity, toEnd]);
 
+  // A message the person sends from here shows, even while they were reading older ones.
+  const sending = transcript.outbox.findLast((message) => message.onItsWay)?.id;
+  const lastSending = useRef(sending);
+  useEffect(() => {
+    if (sending === lastSending.current) return;
+    lastSending.current = sending;
+    if (sending !== undefined) jumpToLatest();
+  }, [sending, jumpToLatest]);
+
   // A question asked from the reading view lands here: the latest message, the question in view.
   useEffect(
     () =>
@@ -1176,6 +1185,8 @@ const TranscriptView = memo(function TranscriptView({
         earlier = [];
         continue;
       }
+      // A progress note is drawn in its run's list, beside its actions, unless thinking is shown.
+      if (item.progress && !commandsShown && !thinkingShown) continue;
       if (item.role === "user") {
         // What ended the turn before this message sits under that turn: above the time
         // that introduces this message, which is not when that turn's work happened.

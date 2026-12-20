@@ -4,12 +4,14 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** No message was marked a progress note before migration 66. */
+export const BEFORE_PROGRESS = "ALTER TABLE messages DROP COLUMN progress;";
 /** Bots kept no tools their agent reported before migration 65. */
-export const BEFORE_BOT_TOOLS = "ALTER TABLE bots DROP COLUMN tools_json;";
+export const BEFORE_BOT_TOOLS = `${BEFORE_PROGRESS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_BOT_TOOLS;
+export const BEFORE_LAST_MIGRATION = BEFORE_PROGRESS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

@@ -603,8 +603,10 @@ interface Running {
   delegated?: { taskId: string; cancel: () => void };
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
-  /** Only for a task whose answer goes back to its original conversation. */
-  answer?: TaskAnswer;
+  /** What of its words is the answer, and what progress on the way. */
+  readonly answer: TaskAnswer;
+  /** Its answer goes back to its original conversation. */
+  replyBack?: true;
   /** The model it asked its agent for, once known: a refusal of it names it. */
   model?: string | undefined;
   /** When it first began, by the runner's clock: its time limit counts from then. */
@@ -649,6 +651,7 @@ function newRunning(id: string, taskId: string): Running {
     inputs: new Set(),
     engine: new Map(),
     reported: new Map(),
+    answer: new TaskAnswer(),
   };
 }
 
@@ -897,12 +900,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         agent: turn.warnings.agent,
       });
     }
+    markProgress(turn, turn.answer.end(), false);
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", {
       status,
       ...failed,
       ...(turn.delegated && { delegated: true }),
-      ...(turn.answer && { answerIds: turn.answer.ids }),
+      ...(turn.replyBack && { answerIds: turn.answer.ids }),
     });
     // A skill the agent wrote in one program's place gets its link in the other's.
     if (turn.session !== undefined) linkFor(turn, turn.session.botId);
@@ -1069,9 +1073,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.written.set(messageId, clock.now());
     if (!event.streaming) {
       turn.whole.add(messageId);
-      turn.answer?.add(messageId, event);
     }
     report(turn, "turn.message", { messageId, text, whole: !event.streaming });
+    if (!event.streaming && turn.answer.add(messageId, event))
+      markProgress(turn, [messageId], true);
+  };
+
+  const markProgress = (turn: Running, messageIds: string[], progress: boolean): void => {
+    if (messageIds.length > 0) report(turn, "turn.progress", { messageIds, progress });
   };
 
   const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
@@ -1250,6 +1259,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       case "work_item": {
         markAnswered(turn);
         const { id: itemId, kind, status } = event;
+        if (kind !== "thinking") markProgress(turn, turn.answer.act(), true);
         // Named in the bot's folder, so no full path is written. A file-change item is titled by
         // those names only, never by what the agent called it.
         const changes = event.changes?.flatMap((change) => {
@@ -1737,7 +1747,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         task.startedBy?.botId === task.botId
           ? record.view((state) => state.handoffTo(turn.id))
           : undefined;
-      if (started?.tool === "start_task" && started.replyBack) turn.answer = new TaskAnswer();
+      if (started?.tool === "start_task" && started.replyBack) turn.replyBack = true;
       const assignment =
         started?.tool === "start_task"
           ? "You own the work in this brief. Do it here once. Do not pass the same job on again. " +
