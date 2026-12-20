@@ -4,13 +4,14 @@
 // or anyone else put there, under any name, is no reference, and is neither listed nor named to the
 // bot as one. A given file taken out of the folder, or changed, is one the bot no longer has. Nothing here grants anything: what a file says is information, and the bot is told so. What a person asks a bot to remember or to follow
 // from a reference goes to its memory and its skills, each with where it came from.
-import { unlinkSync } from "node:fs";
+import { closeSync, constants, openSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   asMessage,
   BotError,
   codeOf,
   confirmFolders,
+  entryAt,
   hashText,
   isDeviceName,
   isNewPlainName,
@@ -123,6 +124,7 @@ export function referenceFiles(folder: string, given: readonly GivenReference[])
  * past `BOT_FILE_MAX_BYTES`, a name of a file the person gave that the bot still has (`files`), in
  * any case or Unicode form, or one file too many of those it has. A file of that name the bot no
  * longer has as given, or one the person never gave, is replaced: the folder is theirs to give from.
+ * One that can't be read is refused as a name taken: what it holds may still be the person's.
  */
 export function addReferenceFile(
   folder: string,
@@ -145,8 +147,22 @@ export function addReferenceFile(
   }
   if (had.length >= REFERENCE_FILES_MAX)
     throw new BotError("invalid", asMessage(REFERENCE_TOO_MANY));
-  writeFile(folderOf(folder, true)!, name, text);
+  const folders = folderOf(folder, true)!;
+  if (unreadable(folders, name)) throw new BotError("exists", asMessage(referenceTaken(name)));
+  writeFile(folders, name, text);
   return { hash: hashText(text), size };
+}
+
+/** Whether something is at `name` in `folders` that this engine can't open to read. */
+function unreadable(folders: Folder[], name: string): boolean {
+  const path = join(folders.at(-1)!.path, name);
+  if (entryAt(path) === undefined) return false;
+  try {
+    closeSync(openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW));
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -161,9 +177,17 @@ export function readReferenceFile(
   if (!isName(name)) throw new BotError("invalid", asMessage(REFERENCE_NAME_REFUSED));
   const theirs = given.find((each) => each.name === name);
   if (theirs === undefined) throw new BotError("not-found", asMessage(REFERENCE_GONE));
-  const bytes = bytesOf(folderOf(folder, false), name);
+  let folders: Folder[] | undefined;
+  try {
+    folders = folderOf(folder, false);
+  } catch {
+    // A file or a link in the folder's place: the file is gone.
+    folders = undefined;
+  }
+  const bytes = bytesOf(folders, name);
   if (!matches(bytes, theirs)) throw new BotError("not-found", asMessage(REFERENCE_GONE));
-  return new TextDecoder().decode(bytes);
+  // Exactly what was given, a leading byte order mark included.
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 }
 
 /**
