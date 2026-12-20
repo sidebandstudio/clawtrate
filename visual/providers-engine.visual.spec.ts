@@ -1271,7 +1271,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".turn-error-reason")).toHaveText(
         "The agent wouldn't run Quill 9 for this turn.",
       );
-      await expect(card.locator(".turn-error-actions .button")).toHaveText([
+      await expect(card.locator(".turn-error-actions button")).toHaveText([
         "Change model",
         "Try again",
         "Details",
