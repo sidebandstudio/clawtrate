@@ -13,6 +13,11 @@ for (const width of [390, 1440]) {
       await page.goto(home.href + "?held=18#demo");
       const demo = page.locator("#demo");
       await expect(demo.locator('[data-count="18"]')).toHaveAttribute("aria-pressed", "true");
+      await demo.getByRole("button", { name: "6 prepaid rolls", exact: true }).click();
+      await page.locator('[data-see="otto"]').click();
+      await page.getByRole("link", { name: "What if they all sell?" }).click();
+      await expect(demo).toBeInViewport();
+      await expect(demo.locator('[data-count="18"]')).toHaveAttribute("aria-pressed", "true");
       for (const channel of ["mac", "slack", "discord", "iphone"]) {
         await demo.locator("#task-" + channel + "-tab").click();
         const panel = demo.getByRole("tabpanel");

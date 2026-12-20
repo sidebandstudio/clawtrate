@@ -215,6 +215,8 @@
     all("[data-count]", bakery).forEach((b) =>
       b.addEventListener("click", () => setCount(Number(b.dataset.count))),
     );
+    // Following the same URL again leaves the current document and its selection in place.
+    one('a[href="?held=18#demo"]')?.addEventListener("click", () => setCount(18));
     const requested = new URLSearchParams(location.search).get("held");
     if (requested !== null && Object.hasOwn(counts, requested)) setCount(Number(requested));
   }
