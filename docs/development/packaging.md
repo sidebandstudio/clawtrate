@@ -59,6 +59,14 @@ A certificate and its password go together. A build given one without the other 
 
 Before electron-builder starts, Clawtrate prints the signing plan. On macOS it checks both app bundles after packaging. The build fails if it cannot read a bundle's signature or if the signature differs from the plan. Keep the entire output of a signed build private. Clawtrate's plan, preflight and signature-kind lines omit input values. The build passes through electron-builder's output, which can include identity names, hashes, paths and signing input values in errors.
 
+### Checking a Mac voice
+
+`ClawtrateSpeech --voice` checks whether the default voice is available without playing sound or asking for access. The helper uses the Mac’s installed Apple voices. It never requests a personal voice.
+
+For one reply, the app starts `ClawtrateSpeech --speak` and writes one line of JSON containing `text`, `voice` (a name or null for the system voice) and `pace` (0.5 to 2). Keep the pipe open until the helper reports `done` or `failed`. Close it to interrupt the reply. Each `spoken` position counts UTF-16 units in the original text through the last word known to have finished. The text stays off the command line.
+
+Run `pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts` on a Mac to check both architectures and the conversation with a stand-in voice. The check records and plays no audio.
+
 ## The update feed
 
 The build fixes the update sources in the Electron main process. Check fetches the selected feed. Download fetches the file named by that check. Leave both addresses unset to package without an update source.

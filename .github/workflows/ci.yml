@@ -45,6 +45,7 @@ jobs:
       lint: ${{ steps.plan.outputs.lint }}
       typecheck: ${{ steps.plan.outputs.typecheck }}
       test: ${{ steps.plan.outputs.test }}
+      older: ${{ steps.plan.outputs.older }}
       e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
       macos: ${{ steps.plan.outputs.macos }}
       visual: ${{ steps.plan.outputs.visual }}
@@ -109,7 +110,7 @@ jobs:
       - run: pnpm typecheck
 
   # Every unit test on every code change, split evenly across eight runners with no OpenClaw or
-  # browser install; shard 7 also runs the older-clients check.
+  # browser install.
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -133,11 +134,25 @@ jobs:
       # from a cold disk, which on a shard busy with tests can take longer, so it starts once here.
       - run: timeout 60 /usr/bin/google-chrome --headless --dump-dom about:blank > /dev/null || true
       - run: pnpm test --shard=${{ matrix.shard }}/8
-      # Released apps' own engine clients against this engine (older-clients.connected.ts), once,
-      # here alone: each pinned commit's four packages read on their own (older-releases.json),
-      # then every connected case must run and pass. A pin missing or of another commit fails.
-      - if: matrix.shard == 7
-        run: |
+
+  # Run released clients alongside the unit tests. Check each pinned commit
+  # and require every connected case to pass.
+  older-clients:
+    needs: changes
+    if: needs.changes.outputs.older == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
           bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"
           CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
@@ -643,6 +658,7 @@ jobs:
         lint,
         typecheck,
         test,
+        older-clients,
         e2e-engine,
         macos,
         macos-package,

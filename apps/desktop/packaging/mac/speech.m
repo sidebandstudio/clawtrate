@@ -10,6 +10,9 @@
 //                             ends the audio at once and sends the settled words; standard input
 //                             closing ends it at once with nothing more said, even while the system
 //                             is still asking.
+//   ClawtrateSpeech --voice   whether this Mac has a local system voice. No audio starts.
+//   ClawtrateSpeech --speak   one line with text, voice and pace on standard input. Reports
+//                             spoken positions, then done or failed. Closing the pipe stops it.
 //
 // Lines while listening:
 //   {"ready":true}            the system said yes and the microphone is on
@@ -28,6 +31,7 @@
 #import <string.h>
 #import <unistd.h>
 #import "speech-session.h"
+#import "speech-voice.h"
 
 /** The level of silence, in decibels: anything quieter reads as 0. */
 static const float LEVEL_FLOOR_DB = -50;
@@ -224,7 +228,12 @@ int main(int argc, char *argv[]) {
     @autoreleasepool {
         if (argc == 2 && !strcmp(argv[1], "--probe")) return probe();
         if (argc == 2 && !strcmp(argv[1], "--listen")) return listening();
-        fputs("usage: ClawtrateSpeech --probe | --listen\n", stderr);
+        if (argc == 2 && !strcmp(argv[1], "--voice")) {
+            say(@{@"available": @(hasLocalVoice())});
+            return 0;
+        }
+        if (argc == 2 && !strcmp(argv[1], "--speak")) return readReply(localVoice());
+        fputs("usage: ClawtrateSpeech --probe | --listen | --voice | --speak\n", stderr);
         return 2;
     }
 }
