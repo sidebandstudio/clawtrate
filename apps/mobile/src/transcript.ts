@@ -297,17 +297,11 @@ export function runningWords(
           transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
-    // Text that streams with no tool running is the bot writing, not thinking.
-    const writing =
-      link.connected &&
-      view.callId === null &&
-      run.text.trim() !== "" &&
-      view.phrase === actionWords.PHRASES.thinking;
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
       : view.phrase;
     return {
-      text: writing ? actionWords.PHRASES.writing : phrase,
+      text: phrase,
       name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),

@@ -1000,6 +1000,27 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
+  test("#3080: while the reply is written the line says Writing and the dots pulse; under reduced motion they hold still", async ({
+    page,
+  }) => {
+    await open(page, "run-streaming");
+    const phrase = page.getByTestId("status-phrase");
+    await expect(phrase).toHaveText("Writing");
+    await expect(page.locator(".status-line")).toHaveAccessibleName("Otto, thinking: Writing.");
+    const motion = () =>
+      page
+        .getByTestId("reply-writing")
+        .locator("i")
+        .evaluateAll((dots) => dots.map((dot) => getComputedStyle(dot).animationName));
+    expect(await motion()).toEqual(["breathe", "breathe", "breathe"]);
+    await setRun(page, { textComplete: true });
+    await expect(phrase).toHaveText("Thinking");
+
+    await open(page, "run-streaming", "&motion=reduce");
+    await expect(phrase).toHaveText("Writing");
+    expect(await motion()).toEqual(["none", "none", "none"]);
+  });
+
   test("F-433: a reply the gateway reported complete is never captioned Couldn't finish when the run then fails", async ({
     page,
   }) => {
