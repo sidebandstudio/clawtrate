@@ -70,6 +70,7 @@ import {
   firstBotModel,
   firstModel,
   modelsOf,
+  startingPlan,
 } from "./words.ts";
 
 type Draft = {
@@ -433,11 +434,18 @@ export function NewBot({
     first && ready
       ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
       : [];
-  // With several usable accounts and none chosen, the person chooses: Create never sends through
-  // an account picked for them unseen. One goes straight on.
+  // First setup starts on the plan that is signed in, shown chosen for the person to change. With
+  // several usable accounts and none of them a signed-in plan, the person chooses: Create never
+  // sends through an account picked for them unseen. One goes straight on.
+  // Derived on each read, so a plan that stops answering is no longer chosen.
+  const starting =
+    connection.engine && first && ready && signedIn === null
+      ? startingPlan(accounts, computer)
+      : null;
+  const firstPick = signedIn ?? (candidates.some((each) => each.id === starting) ? starting : null);
   const firstChoice =
-    first && ready && (signedIn !== null || candidates.length <= 1)
-      ? firstBotModel(accounts, signedIn)
+    first && ready && (firstPick !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, firstPick)
       : null;
   // A first setup that lost the connection: after a while, Try again.
   const waitingForEngine =
@@ -509,6 +517,14 @@ export function NewBot({
           }
         : was,
     );
+
+  // On the engine a new bot starts on the plan the last bot used, else the one signed in, shown
+  // chosen. A gateway still has the person choose.
+  const preset =
+    connection.engine && !first && admin && draft.account === null && accounts.status === "ready"
+      ? startingPlan(accounts, computer)
+      : null;
+  if (preset !== null) choose(preset);
 
   // A choice counts only while the list as it stands shows it and its account can answer: one
   // the last read lost cannot be created on.
@@ -906,7 +922,7 @@ export function NewBot({
               list={accounts.accounts}
               accounts={accounts}
               bots={bots}
-              chosen={firstChoice?.account.id ?? signedIn}
+              chosen={firstChoice?.account.id ?? firstPick}
               onChoose={chooseFirstAccount}
               disabled={preparing}
               gatewayLine=""
@@ -944,7 +960,7 @@ export function NewBot({
     const offered = ready && canSubmitHere && admin;
     const line = offered
       ? engineCreateLine(
-          firstChoice?.account ?? accounts.accounts.find((each) => each.id === signedIn) ?? null,
+          firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null,
           candidates.length > 0,
           computer,
         )

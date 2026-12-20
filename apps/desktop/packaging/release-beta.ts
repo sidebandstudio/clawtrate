@@ -34,6 +34,7 @@
 // leaves behind and how to remove it.
 
 import { extractFile, uncache } from "@electron/asar";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -2123,6 +2124,7 @@ export async function main(
 ): Promise<number> {
   const [flag, version, record, extra] = argv;
   try {
+    requireOrdinaryBuild(process.env);
     if (flag === undefined) {
       if (platform !== "darwin") stop("A Mac beta is built on macOS.");
       // The real build only with the real tools: stand-ins run their own.

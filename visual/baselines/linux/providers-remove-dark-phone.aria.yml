@@ -1,7 +1,7 @@
 - status
-- region "Claude Code · Work":
-  - button "Back to Providers"
-  - heading "Claude Code · Work" [level=3]
+- region "Your Claude plan · Work":
+  - button "Back to Subscriptions"
+  - heading "Your Claude plan · Work" [level=3]
   - button "Name Work"
   - term: Plan
   - definition: Team
@@ -10,7 +10,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
-  - text: Marlow moves to Claude Code · Max.
+  - text: Marlow moves to Your Claude plan · Max.
   - button "Remove…"
   - status
 - status

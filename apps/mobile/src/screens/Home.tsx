@@ -7,7 +7,7 @@ import {
 } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
   LayoutAnimation,
   Pressable,
@@ -55,7 +55,7 @@ import {
   settingsButtonValue,
   Top,
 } from "../components/Top.tsx";
-import { Button, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
@@ -64,6 +64,7 @@ import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.ts
 import { homeModel, newTaskBots, type homeWork, type WorkRow, type BotRow } from "../lists.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 
@@ -82,7 +83,9 @@ function Row({
   selected = false,
 }: BotItem & { compact?: boolean; pinned?: boolean; selected?: boolean; divided?: boolean }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
+  const machine = sharedMachineLabel(runtime);
   const { fontScale } = useWindowDimensions();
   const stack = stacked(fontScale);
   const nameText = redact(row.name);
@@ -122,7 +125,7 @@ function Row({
       {working ? "Working" : row.time}
     </Txt>
   ) : null;
-  const preview = row.preview !== "" && (
+  const preview = (machine || row.preview !== "") && (
     <Txt
       testID={`bot-preview-${redact(row.bot.id)}`}
       size={S["text-md"]}
@@ -130,7 +133,7 @@ function Row({
       numberOfLines={stack ? 2 : 1}
       style={{ flex: 1 }}
     >
-      {redact(row.preview)}
+      {[machine, redact(row.preview)].filter(Boolean).join(" · ")}
     </Txt>
   );
   return (
@@ -138,7 +141,7 @@ function Row({
       <Pressable
         testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
         accessibilityRole="button"
-        accessibilityLabel={redact(row.spoken)}
+        accessibilityLabel={redact(machine ? `${row.spoken}, ${machine}` : row.spoken)}
         accessibilityState={{ selected }}
         {...held}
         onPress={() => onOpen()}
@@ -309,7 +312,8 @@ const CHATS_MS = 200;
 /** The chevron at a bot row's leading edge that shows its chats under it (F-793). */
 function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggle: () => void }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
   const reduce = useReduceMotion(true);
   const turn = useSharedValue(open ? 1 : 0);
   // Turns only when the person folds or unfolds, not when Reduce Motion is first read.
@@ -327,7 +331,9 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
     <Pressable
       testID={`chats-toggle-${redact(bot.id)}`}
       accessibilityRole="button"
-      accessibilityLabel={redact(`${bot.name}'s chats`)}
+      accessibilityLabel={redact(
+        [`${bot.name}'s chats`, sharedMachineLabel(runtime)].filter(Boolean).join(", "),
+      )}
       accessibilityState={{ expanded: open }}
       onPress={() => onToggle()}
       style={({ pressed }) => ({
@@ -377,7 +383,8 @@ function InlineChat({
   swipe: Swipe | null;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
   const stack = stacked(useWindowDimensions().fontScale);
   const main = !chat.nested;
   // The Main chat's title is the bot's name, which the row above already says.
@@ -394,7 +401,9 @@ function InlineChat({
     <Pressable
       testID={`home-chat-${redact(chat.key)}`}
       accessibilityRole="button"
-      accessibilityLabel={redact(`${spoken}, ${chat.bot.name}`)}
+      accessibilityLabel={redact(
+        [spoken, chat.bot.name, sharedMachineLabel(runtime)].filter(Boolean).join(", "),
+      )}
       accessibilityState={{ selected: chat.selected }}
       onPress={() => onOpen()}
       style={({ pressed }) => ({
@@ -521,7 +530,8 @@ function WorkItem({
   divided: boolean;
   selected: boolean;
 }) {
-  const { redact, redactExcerpt } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, redactExcerpt } = runtime;
   const { c } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const title = redactExcerpt(row.title);
@@ -569,6 +579,7 @@ function WorkItem({
           title,
           pinned ? "pinned" : null,
           name,
+          sharedMachineLabel(runtime),
           when,
           row.unread ? "Unread" : null,
           row.draft !== undefined ? "Draft" : null,
@@ -688,6 +699,8 @@ type Entry =
 
 export function Home({
   state,
+  embedded = false,
+  otherMachines,
   firstBot,
   work,
   showStatus = true,
@@ -710,6 +723,8 @@ export function Home({
   onRoutines,
 }: {
   state: ClawtrateState;
+  embedded?: boolean;
+  otherMachines?: ReactNode;
   firstBot?: FirstBotFlow | undefined;
   work?: Work | undefined;
   showStatus?: boolean;
@@ -736,11 +751,14 @@ export function Home({
   onSearch: () => void;
   onRoutines?: (() => void) | undefined;
 }) {
-  const { redact, sample, drafts } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, sample, drafts, send } = runtime;
+  const machine = sharedMachineLabel(runtime);
+  const multiple = !!machine;
   const reduceMotion = useReduceMotion(true);
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
-  const refresh = useHomeRefresh<Entry>(active);
+  const refresh = useHomeRefresh<Entry>(active && !embedded);
   const actions = useBotActions({ state, kept, onNewTask, onProfile, onDuplicate, active });
   const navBar = useNavBar();
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
@@ -826,7 +844,7 @@ export function Home({
     if (gatewayId === null) return;
     animateNext();
     // Written with only the bots that still exist, so a deleted bot's id goes with this change.
-    const kept = { ...unfoldedKept, [gatewayId]: [...unfolded] };
+    const kept = { ...loadFolded(settings, UNFOLDED_KEY), [gatewayId]: [...unfolded] };
     setUnfoldedKept(toggleFolded(settings, kept, gatewayId, botId, UNFOLDED_KEY));
   };
   const toggleChatsAll = (botId: string) => {
@@ -905,7 +923,10 @@ export function Home({
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
-  const newBot = !!onNewBot && canWrite(state.connection);
+  const newBot =
+    !!onNewBot &&
+    canWrite(state.connection) &&
+    (!multiple || state.connection.status === "connected");
   const entries: Entry[] = [];
   const all = work?.allTasks;
   const preset =
@@ -1047,8 +1068,64 @@ export function Home({
       )}
     </>
   );
-  const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const heading = machine && (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: S["space-2"],
+        paddingHorizontal: S["space-3"],
+        paddingVertical: S["space-2"],
+      }}
+    >
+      <Txt
+        accessibilityRole="header"
+        size={S["text-lg"]}
+        weight="strong"
+        style={{ flexGrow: 1, flexShrink: 1 }}
+      >
+        {machine}
+      </Txt>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+        <Dot tone={dot === "disconnected" ? "off" : dot} />
+        <Txt size={S["text-sm"]} color="text-muted">
+          {status}
+        </Txt>
+      </View>
+      {(dot === "error" || dot === "disconnected") && (
+        <Button
+          small
+          label="Reconnect"
+          spoken={`Reconnect to ${machine}`}
+          onPress={() => void send({ type: "retry" }).catch(() => {})}
+        />
+      )}
+    </View>
+  );
+  const taskHosts = state.bots.map((bot) => (
+    <BotTaskHost
+      key={bot.id}
+      hosts={hosts}
+      state={state}
+      bot={bot}
+      now={now}
+      openKey={selectedKey}
+      onTaskGone={onTaskGone}
+      onOpenBeside={onOpenBeside}
+    />
+  ));
   if (actions.orderEditor) return actions.orderEditor;
+  if (embedded)
+    return (
+      <>
+        {actions.notice}
+        {roster()}
+        {taskHosts}
+        {actions.sectionSheet}
+      </>
+    );
   return (
     <ScreenFrame
       top={!navBar}
@@ -1250,18 +1327,7 @@ export function Home({
         roster()
       )}
       {/* Every bot's, not only those with rows: settling a bot's last row keeps its line with Undo. */}
-      {state.bots.map((bot) => (
-        <BotTaskHost
-          key={bot.id}
-          hosts={hosts}
-          state={state}
-          bot={bot}
-          now={now}
-          openKey={selectedKey}
-          onTaskGone={onTaskGone}
-          onOpenBeside={onOpenBeside}
-        />
-      ))}
+      {taskHosts}
       {actions.sectionSheet}
     </ScreenFrame>
   );
@@ -1285,8 +1351,17 @@ export function Home({
           setSwiped(null);
           setSwipedTask(null);
         }}
-        contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
-        {...refresh}
+        contentContainerStyle={{
+          paddingHorizontal: embedded ? 0 : S["space-2"],
+          paddingBottom: multiple ? S["space-4"] : S["space-8"],
+        }}
+        {...(!embedded && refresh)}
+        ListHeaderComponent={
+          <>
+            {!embedded && refresh.ListHeaderComponent}
+            {heading}
+          </>
+        }
         ref={listRef}
         renderRow={({ item, index }, taskActions) => {
           const animate = active && visible.has(item.id);
@@ -1502,6 +1577,7 @@ export function Home({
                 <ChevronIcon color={c["text-faint"]} />
               </Pressable>
             )}
+            {otherMachines}
           </>
         }
       />

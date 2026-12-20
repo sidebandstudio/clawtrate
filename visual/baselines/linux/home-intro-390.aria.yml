@@ -1,8 +1,15 @@
 - heading "Your agents, orchestrated." [level=1]
-- paragraph: Draft replies, prepare for meetings and get a daily brief. Give each job to a bot on your Mac using your Claude Code or Codex subscription.
+- paragraph:
+  - text: Run AI bots on your Mac with the
+  - link "providers you already use":
+    - /url: "#engine"
+  - text: . Give them work in Slack or Discord.
 - link "Download for Mac":
   - /url: download/mac/
-- link "Try a job":
-  - /url: "#jobs"
-- text: Free and open source · Mac beta ·
-- group: Terminal
+- link "iPhone on TestFlight":
+  - /url: https://testflight.apple.com/join/eHGeScRV
+- link "See it work":
+  - /url: "#demo"
+- link "Free and open source":
+  - /url: https://github.com/sidebandstudio/clawtrate
+- img "A mint Claw conducts two friends at a laptop with the baton from the Clawtrate logo."
