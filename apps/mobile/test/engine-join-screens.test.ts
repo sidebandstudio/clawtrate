@@ -217,7 +217,7 @@ describe("joining an engine, on screen", () => {
       );
       expect(link.props).toMatchObject({ accessibilityRole: "link", children: "Privacy policy" });
       opened.length = 0;
-      await act(async () => link.props.onPress());
+      await act(async () => link.props.onPress({ nativeEvent: {} }));
       expect(opened).toEqual(["https://clawtrate.dev/privacy/#iphone"]);
     }
     for (const screen of [pasted, scanned]) {
