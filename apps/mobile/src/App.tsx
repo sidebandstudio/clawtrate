@@ -407,21 +407,24 @@ function Screens({
     const root = forPosture((nav.getRootState()?.routes ?? []) as StackRoute[], true)[0]!;
     nav.resetRoot({ index: 1, routes: [root, { name: route.name, params: route }] });
   };
-  const navigateLeft = (action: LeftPage | "back" | "home") => {
-    const now = leftNav.isReady() ? leftNav.getRootState() : undefined;
-    if (!now) return;
-    if (action === "back" || action === "home") {
-      if (now.index > 0)
-        leftNav.dispatch(action === "home" ? StackActions.popToTop() : StackActions.pop());
-      return;
-    }
-    // More stays available on the right. Choosing the same page again returns to it.
-    leftNav.dispatch(
-      now.routes.some((route) => route.name === action.name)
-        ? StackActions.popTo(action.name, action)
-        : StackActions.push(action.name, action),
-    );
-  };
+  const navigateLeft = useCallback(
+    (action: LeftPage | "back" | "home") => {
+      const now = leftNav.isReady() ? leftNav.getRootState() : undefined;
+      if (!now) return;
+      if (action === "back" || action === "home") {
+        if (now.index > 0)
+          leftNav.dispatch(action === "home" ? StackActions.popToTop() : StackActions.pop());
+        return;
+      }
+      // More stays available on the right. Choosing the same page again returns to it.
+      leftNav.dispatch(
+        now.routes.some((route) => route.name === action.name)
+          ? StackActions.popTo(action.name, action)
+          : StackActions.push(action.name, action),
+      );
+    },
+    [leftNav],
+  );
   const pushLeft = (page: LeftPage) => {
     setListHidden(false);
     setPaneSearching(false);
@@ -488,7 +491,7 @@ function Screens({
     const next = { index: routes.length - 1, routes };
     if (nav.isReady()) nav.resetRoot(next);
     else kept.current = next as PartialState<NavigationState>;
-  }, [split, duo, nav, client, visits]);
+  }, [split, duo, nav, client, visits, navigateLeft]);
 
   // A made line's Open hands its ask here, as the desktop's shell takes it: the new bot's main
   // conversation opens on it, as `openBot` opens one.

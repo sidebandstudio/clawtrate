@@ -150,6 +150,7 @@ import {
   waitGone,
   whereAre,
   withSetupCode,
+  type LayoutMap,
   type ReportLine,
   type Selector,
   type Step,
@@ -10929,6 +10930,194 @@ describe("the iOS app", () => {
           answer,
         })),
       ).toEqual([{ status: "answered", answer: { optionId: "plan-5" } }]);
+    },
+  );
+
+  it(
+    "#3824: on the engine: on iPhone and the folded Duo, a five-choice question draws each choice the engine sent, read whole by dragging with the keyboard closed and open and at the largest text size, and a typed answer stays through unfolding",
+    // Each read is a few drags, a Maestro flow each, at up to a minute and a half a flow.
+    { tags: ["engine"], timeout: 90 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_CHOOSER);
+      const key = await engineTask(url, credential, wren!, "Plan the garden's week", "Choices");
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      launch({ fresh: true, engine: true });
+      await steps("choices-3824-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "composer-field" }),
+        waitFor({ id: "question-card" }, 180_000),
+      ]);
+      // What the phone was sent: the engine's record of the open question.
+      const [asked] = await engineRequests(url, credential, key);
+      const sent = asked!.options.map(({ label }, index) => `${"ABCDE"[index]}, ${label}`);
+      expect(sent).toHaveLength(5);
+      /** What shows of the chat: below the header's fade and above the answer bar or composer. */
+      const shown = (at: LayoutMap) => {
+        const transcript = at.get("transcript")?.[0];
+        const header = at.get("chat-header-overlay")?.[0];
+        const below = at.get("answer-bar")?.[0] ?? at.get("composer")?.[0];
+        if (!transcript || !below) throw new Error("No chat to drag");
+        const top = header ? header.y2 + CHAT_HEADER_FADE : transcript.y1;
+        return {
+          x: Math.round((transcript.x1 + transcript.x2) / 2),
+          top,
+          bottom: below.y1,
+        };
+      };
+      /**
+       * A drag of half of what shows, started in what shows: with the keyboard up on the
+       * folded Duo that is a strip above the composer, not the middle of the screen.
+       */
+      const drag = (name: string, at: LayoutMap, toward: "above" | "below") => {
+        const { x, top, bottom } = shown(at);
+        const middle = (top + bottom) / 2;
+        const half = ((bottom - top) / 4) * (toward === "below" ? 1 : -1);
+        return steps(name, [
+          {
+            swipe: {
+              start: `${x}, ${Math.round(middle + half)}`,
+              end: `${x}, ${Math.round(middle - half)}`,
+              duration: 600,
+            },
+          },
+          still,
+        ]);
+      };
+      /**
+       * Drags from the card's title and Dismiss down to its Own answer, as a person reads it,
+       * and gives each choice's words once every part of its row has shown; a row taller than
+       * what shows is read in parts.
+       */
+      const read = async (name: string) => {
+        for (let up = 0; ; up++) {
+          const at = await layout();
+          const title = at.get("question-title")?.[0];
+          const dismiss = at.get("question-dismiss")?.[0];
+          if (title && dismiss && title.y1 >= shown(at).top - 1) break;
+          if (up === 16) throw new Error(`${name}: the question's title out of reach`);
+          await drag(`${name}-up-${up}`, at, "above");
+        }
+        const seen = new Map<string, { text: string; height: number; from: number; to: number }>();
+        for (let down = 0; ; down++) {
+          const at = await layout();
+          const { top, bottom } = shown(at);
+          for (const letter of "ABCDE") {
+            const row = at.get(`question-option-${letter}`)?.[0];
+            const from = Math.max(row?.y1 ?? 0, top);
+            const to = Math.min(row?.y2 ?? 0, bottom);
+            if (!row || to <= from) continue;
+            const was = seen.get(letter);
+            seen.set(letter, {
+              text: row.text,
+              height: row.y2 - row.y1,
+              from: Math.min(was?.from ?? Infinity, from - row.y1),
+              to: Math.max(was?.to ?? -Infinity, to - row.y1),
+            });
+          }
+          const own = at.get("question-own")?.[0];
+          if (own && own.y1 >= top - 1 && own.y2 <= bottom + 1) break;
+          if (down === 30) throw new Error(`${name}: Own answer out of reach`);
+          await drag(`${name}-down-${down}`, at, "below");
+        }
+        return [..."ABCDE"].map((letter) => {
+          const row = seen.get(letter);
+          return row && row.from <= 1 && row.to >= row.height - 1 ? row.text : null;
+        });
+      };
+
+      await steps("choices-3824-closed", [dismissKeyboard, still]);
+      await shoot("choices-3824-closed");
+      expect(await read("choices-3824-closed")).toEqual(sent);
+
+      // Back at the chat's end, where it opens, before the keyboard comes.
+      for (let down = 0; ; down++) {
+        const at = await layout();
+        const line = at.get("running")?.[0];
+        if (line && line.y2 <= shown(at).bottom + 1 && !at.has("jump-to-latest")) break;
+        if (down === 8) throw new Error("The chat's end out of reach");
+        await drag(`choices-3824-end-${down}`, at, "below");
+      }
+
+      // Answering in your own words keeps the card, and its choices a drag away.
+      const draft = { id: "composer-field", text: "Only the roses" };
+      const bar = { id: "answer-bar", text: lit("Answering Wren") };
+      await steps("choices-3824-type", [typeInto("composer-field", "Only the roses"), see(bar)]);
+      // The keyboard risen at the chat's end shows the question and its first choice, not only
+      // the card's foot.
+      await waitForLayout("the question and choice A above the answer bar", (at) => {
+        const { top, bottom } = shown(at);
+        const title = at.get("question-title")?.[0];
+        const first = at.get("question-option-A")?.[0];
+        return title && first && title.y1 >= top - 1 && first.y1 < bottom ? true : null;
+      });
+      await shoot("choices-3824-keyboard");
+      expect(await read("choices-3824-keyboard")).toEqual(sent);
+      await steps("choices-3824-draft", [see(draft)]);
+
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await steps("choices-3824-largest", [still]);
+        await shoot("choices-3824-largest");
+        // The answer bar, composer and keyboard leave a strip of the chat, and a drag from it down
+        // into the keyboard puts the keyboard away, as for a person.
+        const strip = await waitForLayout("a strip of the chat above the answer bar", (at) => {
+          const { x, top, bottom } = shown(at);
+          const composer = at.get("composer")?.[0];
+          return composer && bottom - top >= TOUCH.taskRow ? { x, top, bottom, composer } : null;
+        });
+        await steps("choices-3824-largest-keyboard-away", [
+          {
+            swipe: {
+              start: `${strip.x}, ${Math.round((strip.top + strip.bottom) / 2)}`,
+              end: `${strip.x}, ${strip.composer.y2 + 120}`,
+              duration: 800,
+            },
+          },
+          waitGone({ id: "answer-bar" }),
+          still,
+        ]);
+        expect(await read("choices-3824-largest")).toEqual(sent);
+        await steps("choices-3824-largest-draft", [see(draft)]);
+      } finally {
+        textSize("large");
+      }
+
+      // Unfolded and folded again while answering, the draft and every choice stay.
+      if (canUnfold) {
+        await steps("choices-3824-refocus", [tap({ id: "composer-field" }), see(bar), still]);
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await waitForDuoLabels({ id: "composer-field" }, { id: "question-dismiss" });
+            await shoot(`choices-3824-${posture}`);
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+        await steps("choices-3824-folded", [see(draft), still]);
+        expect(await read("choices-3824-folded")).toEqual(sent);
+      }
+
+      await steps("choices-3824-send", [
+        tap({ id: "composer-field" }),
+        waitFor(bar),
+        still,
+        tap({ id: "send" }),
+        waitFor({ id: "turn-user", text: said("Only the roses") }, 60_000),
+        notSee({ id: "question-card" }),
+      ]);
+      expect(
+        (await engineRequests(url, credential, key)).map(({ status, answer }) => ({
+          status,
+          answer,
+        })),
+      ).toEqual([{ status: "answered", answer: { text: "Only the roses" } }]);
     },
   );
 
