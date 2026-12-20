@@ -168,7 +168,9 @@ async function engine(
     ["codex", watched],
     ["claude", watched],
   ]);
-  const resolveBot = createBotResolver({ record, botsRoot, rules: "" });
+  // The person's profile, which each bot uses unless the person turns it off.
+  const profile = join(home, "profile");
+  const resolveBot = createBotResolver({ record, botsRoot, rules: "", profile });
   const clock = {
     now: Date.now,
     after(ms: number, fn: () => void) {
@@ -190,7 +192,7 @@ async function engine(
   const handlers = {
     ...runner.handlers,
     ...Object.fromEntries(held),
-    ...importEffectHandlers({ record, botsRoot, importFrom: from, engineHome: home }),
+    ...importEffectHandlers({ record, botsRoot, importFrom: from, engineHome: home, profile }),
   };
   const worker = record.startWorker({ handlers });
   // A person's files go up with the `file.put` calls, as the engine's own socket takes them.
@@ -207,7 +209,8 @@ async function engine(
     readers: importReaders({ record, importFrom: from, engineHome: home, botsRoot }),
     callers: uploads.callers,
   });
-  return { home, record, botsRoot, worker, opened, agent, peer: await owner(server.port) };
+  const peer = await owner(server.port);
+  return { home, profile, record, botsRoot, worker, opened, agent, peer };
 }
 
 type Engine = Awaited<ReturnType<typeof engine>>;
@@ -674,6 +677,148 @@ describe("bringing bots over", () => {
     expect(() => remember(place, atlas, taskId, "bot", "Likes tea.", source, T0 + 1)).toThrow(
       "that was corrected, and “Likes green tea.” is what stands now",
     );
+  });
+
+  describe("#3736: an import into a file of the bot's own, after a correction elsewhere", () => {
+    const PERSON = { by: "person" as const };
+    const NOTED: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
+
+    /** Atlas brought over, with its memory place and the task of one of its chats. */
+    async function broughtOver() {
+      const made = makeHermesHome();
+      const e = await engine({ home: made.root, env: {} }, undefined, { turns: [NOTED] });
+      await importAll(e);
+      const atlas = e.record.shell().bots[0]?.id as string;
+      const place = { record: e.record, botsRoot: e.botsRoot, profile: e.profile };
+      const taskId = e.record.shell().tasks.find((task) => task.botId === atlas)?.id as string;
+      const memory = (name: string) => readFileSync(join(e.botsRoot, atlas, name), "utf8");
+      /** What the bot's next turn opens with, in a new task. */
+      const nextTurn = async () => {
+        const [task] = (await ask(e.peer, "command", "task.create", {
+          botId: atlas,
+          title: "Plans",
+        })) as string[];
+        await ask(e.peer, "command", "message.send", { taskId: task, text: "Hello" });
+        await e.worker.drain();
+        expect(e.agent.opened).toHaveLength(1);
+        return JSON.stringify(e.agent.opened[0]);
+      };
+      return { made, e, atlas, place, taskId, memory, nextTurn };
+    }
+
+    it("leaves out an older line a correction of the profile replaced, and nothing else", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "Takes the bus to work.", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Takes the bus to work.",
+        "Cycles to work.",
+        PERSON,
+        T0 + 1,
+      );
+
+      write(
+        join(made.dir, "memories/MEMORY.md"),
+        "Likes tea.\n\nTakes the bus to work.\n\nWalks at dawn.\n",
+      );
+      const again = await importAll(e);
+      expect(again.bots[0]?.came).toMatchObject({ filesUpdated: 1 });
+      expect(again.bots[0]?.left).toMatchObject({ memoryCorrected: 1 });
+      expect(again.bots[0]?.items).toContainEqual({
+        code: "memoryCorrected",
+        where: "memories/MEMORY.md",
+      });
+      const kept = memory("MEMORY.md");
+      expect(kept).toContain("Likes tea.");
+      expect(kept).toContain("Walks at dawn.");
+      expect(kept).not.toContain("Takes the bus");
+
+      // Run again as it is, nothing is written, and the line is left out again.
+      const third = await importAll(e);
+      expect(third.bots[0]?.came.filesUpdated).toBeUndefined();
+      expect(third.bots[0]?.left).toMatchObject({ memoryCorrected: 1 });
+      expect(memory("MEMORY.md")).toBe(kept);
+
+      const given = await nextTurn();
+      expect(given).toContain("Cycles to work.");
+      expect(given).toContain("Walks at dawn.");
+      expect(given).not.toContain("Takes the bus");
+    });
+
+    it("keeps the older line for a bot that doesn't use the profile", async () => {
+      const { made, e, atlas, place, taskId, memory } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "Takes the bus to work.", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Takes the bus to work.",
+        "Cycles to work.",
+        PERSON,
+        T0 + 1,
+      );
+      await ask(e.peer, "command", "bot.update", { botId: atlas, usesProfile: false });
+
+      write(join(made.dir, "memories/MEMORY.md"), "Likes tea.\n\nTakes the bus to work.\n");
+      const again = await importAll(e);
+      expect(again.bots[0]?.left.memoryCorrected).toBeUndefined();
+      expect(memory("MEMORY.md")).toBe("Likes tea.\n\nTakes the bus to work.\n");
+    });
+
+    it("leaves out of USER.md an older line a correction in MEMORY.md replaced", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      const source = { by: "bot" as const, botId: atlas, taskId, turnId: null };
+      replace(place, atlas, taskId, "bot", "Likes tea.", "Likes green tea.", source, T0);
+
+      write(
+        join(made.dir, "memories/USER.md"),
+        "Lives by the sea.\n\nLikes tea.\n\nReads at night.\n",
+      );
+      const again = await importAll(e);
+      expect(again.bots[0]?.left).toMatchObject({ filesKept: 1, memoryCorrected: 1 });
+      expect(again.bots[0]?.items).toContainEqual({
+        code: "memoryCorrected",
+        where: "memories/USER.md",
+      });
+      const user = memory("USER.md");
+      expect(user).toContain("Lives by the sea.");
+      expect(user).toContain("Reads at night.");
+      expect(user).not.toContain("Likes tea.");
+      expect(memory("MEMORY.md")).toBe("Likes green tea.\n");
+
+      const given = await nextTurn();
+      expect(given).toContain("Likes green tea.");
+      expect(given).toContain("Reads at night.");
+      expect(given).not.toContain("Likes tea.");
+    });
+
+    it("brings an unrelated line in as before", async () => {
+      const { made, e, atlas, place, taskId, memory } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "Takes the bus to work.", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Takes the bus to work.",
+        "Cycles to work.",
+        PERSON,
+        T0 + 1,
+      );
+
+      write(
+        join(made.dir, "memories/USER.md"),
+        "Lives by the sea.\n\nTakes the train on Sundays.\n",
+      );
+      const again = await importAll(e);
+      expect(again.bots[0]?.came).toMatchObject({ filesUpdated: 1 });
+      expect(again.bots[0]?.left.memoryCorrected).toBeUndefined();
+      expect(memory("USER.md")).toBe("Lives by the sea.\n\nTakes the train on Sundays.\n");
+    });
   });
 
   it("keeps what came over before a stop or a restart, and a second run finishes it once", async () => {

@@ -422,6 +422,50 @@ function replacedLine(
   });
 }
 
+/**
+ * `bytes`, as an import brings them into the bot's file `path`, without each item a correction
+ * replaced while what replaced it stands in a file the bot is given: its own files, its tasks'
+ * notes, and the profile while it uses it. Matched as a bot's `remember` is refused, so an older
+ * line never stands beside the correction. With how many items were left out; any other file, and
+ * one with none to leave out, as it came.
+ */
+export function withoutCorrected(
+  place: MemoryPlace,
+  botId: string,
+  path: string,
+  bytes: Uint8Array,
+): { bytes: Uint8Array; left: number } {
+  if (memoryFileAt(path)?.scope !== "bot") return { bytes, left: 0 };
+  const usesProfile = place.record.view((state) => state.bot(botId)?.usesProfile === true);
+  const given = filesOf(place, botId).flatMap((file) => {
+    if (file.scope === "personal" && !usesProfile) return [];
+    const replaced = replacements(place, botId, file);
+    if (replaced.length === 0) return [];
+    try {
+      return [{ content: read(place, botId, file).text, replaced }];
+    } catch {
+      // A file that cannot be read holds no correction that stands.
+      return [];
+    }
+  });
+  if (given.length === 0) return { bytes, left: 0 };
+  const content = Buffer.from(bytes).toString("utf8");
+  let text = content;
+  let left = 0;
+  // From the last, so each earlier item's range is still where it was.
+  for (const item of memoryItems(content).reverse()) {
+    const line = oneLine(item.text);
+    const corrected = given.some((file) => {
+      const now = currentIn(file.content, file.replaced, line);
+      return now !== undefined && oneLine(now) !== line;
+    });
+    if (!corrected) continue;
+    text = changeMemoryItem(text, item, null);
+    left += 1;
+  }
+  return left === 0 ? { bytes, left } : { bytes: Buffer.from(text), left };
+}
+
 /** Records in `file`'s archive that `was` was replaced by `text`, as `by`: written first. */
 function recordReplaced(
   place: MemoryPlace,

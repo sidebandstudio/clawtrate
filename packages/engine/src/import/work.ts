@@ -38,6 +38,7 @@ import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
+import { withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
@@ -596,10 +597,13 @@ export function importEffectHandlers(options: {
   importFrom: ImportFrom;
   /** The engine's own home, as `importReaders` takes it. */
   engineHome: string;
+  /** The person's profile, whose corrections an import into a bot that uses it keeps too. */
+  profile?: string;
   now?: () => number;
 }): Record<string, EffectHandler> {
-  const { record, botsRoot, importFrom, engineHome, now = Date.now } = options;
+  const { record, botsRoot, importFrom, engineHome, profile, now = Date.now } = options;
   const keepOut = [engineHome, botsRoot];
+  const place: MemoryPlace = { record, botsRoot, ...(profile === undefined ? {} : { profile }) };
 
   return {
     async "import.run"(effect): Promise<EffectReport | undefined> {
@@ -729,7 +733,16 @@ export function importEffectHandlers(options: {
             left(notRead("files", read));
             continue;
           }
-          const kept = withoutGatewayGuides(file.name, read);
+          // An older line a correction here replaced stays out, so the correction stands alone.
+          const { bytes: kept, left: corrected } = withoutCorrected(
+            place,
+            botId,
+            file.name,
+            withoutGatewayGuides(file.name, read),
+          );
+          leave(result, "memoryCorrected", inHome(file.path), corrected);
+          // The same as copied last time, once those lines are out: nothing to write.
+          if (before !== undefined && hashText(kept) === before) continue;
           try {
             writeBotFile(botsRoot, botId, file.name, kept, here.hash);
           } catch (error) {
