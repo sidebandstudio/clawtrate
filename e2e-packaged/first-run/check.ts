@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 import { INSTALL_OPENCLAW_VERSION } from "../../packages/core/src/setup.ts";
 import { ON_ENGINE } from "../../apps/desktop/src/engine/mode.ts";
 import { appEnv } from "../desktop-driver.ts";
+import { computerLinkIdle } from "./computer.ts";
 import { ACCOUNT_SAVE_PATIENCE_MS, RESULT_RESERVE_MS, WALK_BUDGET_MS } from "./patience.ts";
 import { SCRIPTED_REPLY, scriptedProvider, successfulScriptedRequests } from "./provider.ts";
 import {
@@ -645,6 +646,16 @@ async function observeAccountSheet(savedAt: number): Promise<NonNullable<typeof 
   }
 }
 
+/** Check source builds only. A manual walk may be testing a release from before Link. */
+function checkComputerIdle() {
+  if (mode === "release") return;
+  if (!child?.pid || !computerLinkIdle(app, child.pid))
+    throw new Stop(
+      "computer-link-not-idle",
+      "Could not confirm the computer connection stayed unloaded.",
+    );
+}
+
 /** The engine's own process: a Node utility process of the app's, started by its main process. */
 function engineProcessRuns(): boolean {
   const out = execFileSync("/bin/ps", ["-axww", "-o", "ppid=,command="], { encoding: "utf8" });
@@ -687,6 +698,7 @@ async function opensOnEngine(): Promise<Outcome> {
   const output = readFileSync(appOutput, "utf8");
   if (!engineProcessRuns() || /^\[engine\] /m.test(output))
     throw new Stop("engine-not-running", "The app's engine isn't running.");
+  checkComputerIdle();
   connectedAt = performance.now();
   return "opened-on-engine";
 }
@@ -922,6 +934,7 @@ try {
       }
       refuseForbidden(await sample(true));
       if (!appAlive()) throw new Stop("app-stopped", "Clawtrate quit during the observation.");
+      if (ON_ENGINE) checkComputerIdle();
       afterConnectionSeconds = Math.floor((performance.now() - connectedAt) / 1000);
     } catch (error) {
       fail(error);

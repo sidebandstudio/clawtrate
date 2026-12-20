@@ -1,4 +1,6 @@
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 export function requireUnsignedEnvironment(env: NodeJS.ProcessEnv) {
+  requireOrdinaryBuild(env);
   const windowsSigningTool =
     /^(?:SIGNTOOL_(?:PATH|TIMEOUT)|USE_SYSTEM_(?:OSSL)?SIGNCODE|ELECTRON_BUILDER_(?:OSSL_SIGNCODE|WINDOWS_KITS)_PATH)$/i;
   if (

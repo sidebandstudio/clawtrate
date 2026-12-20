@@ -53,6 +53,7 @@ export function ContextView({
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
+  const placeholder = context?.placeholder;
   const part = (key: number, heading: string, text: string, grey?: string, full?: number) => (
     <li key={key} className="b-note memory-item">
       <div className="ctx-head">
@@ -60,7 +61,7 @@ export function ContextView({
         <small>{bytes(full ?? lengthOf(text))}</small>
       </div>
       {grey && <small>{grey}</small>}
-      <MemoryText text={text.trimEnd()} />
+      <MemoryText text={text.trimEnd()} placeholder={placeholder} />
     </li>
   );
   const start = (context?.parts ?? []).reduce(
@@ -101,6 +102,12 @@ export function ContextView({
       )}
       {context && (
         <>
+          {placeholder && (
+            <p className="b-hint">
+              {name}'s main conversation is named after its next message. Until then,{" "}
+              <span className="ctx-placeholder">{placeholder}</span> stands in for the name.
+            </p>
+          )}
           <section>
             <h4 className="b-group">When its session opens, {bytes(start)}</h4>
             <ul className="memory-items">

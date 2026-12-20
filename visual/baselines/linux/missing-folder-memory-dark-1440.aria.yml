@@ -157,19 +157,25 @@
         - text: Memory text
         - textbox "Memory text": Keep the weekly notes together.
         - button "Cancel"
-        - button "Save memory"
+        - button "Save memory" [disabled]
       - listitem:
         - paragraph: Prefers short answers with the steps numbered.
         - text: You · Fri
+        - button "Edit" [disabled]
+        - button "Forget" [disabled]
     - heading "Otto remembers" [level=4]
     - paragraph: Only Otto sees these.
     - list:
       - listitem:
         - paragraph: Run the checks before opening a pull request.
         - text: Earlier · Nov 4
+        - button "Edit" [disabled]
+        - button "Forget" [disabled]
       - listitem:
         - paragraph: Keep the media box disk under 80% full.
         - text: Otto in Disk almost full on the media box · 5:36 PM
+        - button "Edit" [disabled]
+        - button "Forget" [disabled]
     - heading "This conversation" [level=4]
     - paragraph: Only Otto sees these, and only in the conversation they're from.
     - heading "Disk almost full on the media box" [level=5]
@@ -177,10 +183,14 @@
       - listitem:
         - paragraph: Old episodes moved to the archive drive.
         - text: Otto in Disk almost full on the media box · 5:35 PM
+        - button "Edit" [disabled]
+        - button "Forget" [disabled]
     - heading "Weekly backup check" [level=5]
     - list:
       - listitem:
         - paragraph: The nightly backup finishes around 3:25 AM.
         - text: Otto in Weekly backup check · 2:34 PM
+        - button "Edit" [disabled]
+        - button "Forget" [disabled]
   - status
 - status

@@ -1,18 +1,22 @@
 // Shared install commands and entrances on the site.
 
 (function () {
-  // Copy the install command. The label says what happened, then goes back.
+  // Copy the command or sample prompt. The label says what happened, then goes back.
   document.querySelectorAll("[data-copy]").forEach((button) => {
+    const label = button.textContent;
     let reset = 0;
     const restore = () => {
       clearTimeout(reset);
       reset = 0;
-      button.textContent = "Copy";
+      button.textContent = label;
     };
     button.addEventListener("click", async () => {
       let said;
       try {
-        await navigator.clipboard.writeText(button.parentElement.querySelector("code").textContent);
+        const code = button.parentElement.querySelector("code");
+        await navigator.clipboard.writeText(
+          button.closest(".job-prompt") ? code.innerText : code.textContent,
+        );
         said = "Copied";
       } catch {
         const code = button.parentElement.querySelector("code");

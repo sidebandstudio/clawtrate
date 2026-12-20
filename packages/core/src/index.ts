@@ -14,6 +14,7 @@ export * from "./origins.ts";
 export * from "./update-notice.ts";
 export * from "./skill-notes.ts";
 export * from "./avatar.ts";
+export * from "./engine-repair.ts";
 export * from "./gateway-update.ts";
 export * from "./openclaw-update.ts";
 export * from "./runs.ts";

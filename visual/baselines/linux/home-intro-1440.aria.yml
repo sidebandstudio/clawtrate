@@ -1,0 +1,8 @@
+- heading "Your agents, orchestrated." [level=1]
+- paragraph: Draft replies, prepare for meetings and get a daily brief. Give each job to a bot on your Mac using your Claude Code or Codex subscription.
+- link "Download for Mac":
+  - /url: download/mac/
+- link "Try a job":
+  - /url: "#jobs"
+- text: Free and open source · Mac beta ·
+- group: Terminal
