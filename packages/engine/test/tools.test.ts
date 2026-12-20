@@ -527,15 +527,21 @@ describe("tools for agents", () => {
       } = await asked;
       expect(action).toMatchObject({ installClawtrate: true });
       expect(install).not.toHaveBeenCalled();
-      if (outcome === "skip") e.commit("request.skip", { turnId, requestId });
-      else if (outcome === "stop") e.commit("turn.stop", { turnId });
-      else
-        e.commit("request.answer", {
-          turnId,
-          requestId,
-          installClawtrate: true,
-          answer: { optionId: "allow_once" },
+      const answer = {
+        turnId,
+        requestId,
+        installClawtrate: true,
+        answer: { optionId: "allow_once" },
+      };
+      if (outcome === "skip" || outcome === "stop") {
+        if (outcome === "skip") e.commit("request.skip", { turnId, requestId });
+        else e.commit("turn.stop", { turnId });
+        // Another device may still show Allow before the runner finishes stopping.
+        expect(e.commit("request.answer", answer)).toMatchObject({
+          receipt: { status: "refused" },
+          events: [],
         });
+      } else e.commit("request.answer", answer);
       if (outcome === "revoke") {
         const signal = await started.promise;
         e.commit("computer.permission", { botId: "ada", on: false });
