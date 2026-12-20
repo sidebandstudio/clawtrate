@@ -318,8 +318,9 @@ export function MessagedCard({
             {view.who && (
               <>
                 <Avatar bot={view.who} size={20} />
+                {/* A no-break space keeps the avatar on the line with the start of the name. */}
                 <Txt size={TOUCH.bodyText} weight="medium">
-                  {` ${view.who.name}`}
+                  {`\u00a0${view.who.name}`}
                 </Txt>
               </>
             )}
