@@ -36,9 +36,11 @@ export function connectionsOf(state: ClawtrateState, shell: Shell): ConnectionsS
         : [];
     const allowed: GoogleAccount["allowed"] = [];
     const renew: GoogleAccount["renew"] = [];
+    const stored: GoogleAccount["stored"] = [];
     for (const { botId, capability, mode, stale } of row.grants) {
       if (mode === "allow" && isAbility(capability) && offered.includes(capability))
         (stale ? renew : allowed).push({ botId, ability: capability });
+      if (isAbility(capability)) stored.push({ botId, ability: capability });
     }
     return {
       id: row.id,
@@ -49,6 +51,7 @@ export function connectionsOf(state: ClawtrateState, shell: Shell): ConnectionsS
       offered,
       allowed: allowed.slice(0, 3 * MAX_BOTS),
       renew: renew.slice(0, 3 * MAX_BOTS),
+      stored: stored.slice(0, 3 * MAX_BOTS),
     };
   });
   const held = state.connections;

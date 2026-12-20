@@ -1827,6 +1827,8 @@ export interface GoogleAccount {
   allowed: { botId: string; ability: GoogleAbility }[];
   /** Allowed before the bot last changed: refused at use, off until the owner allows it again. */
   renew: { botId: string; ability: GoogleAbility }[];
+  /** Every grant each bot holds on it, whatever its value (Allow, a stale Allow or Ask): what Remove takes. */
+  stored: { botId: string; ability: GoogleAbility }[];
 }
 
 export interface ConnectionsState {

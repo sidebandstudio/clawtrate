@@ -232,6 +232,8 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
       "true",
     );
     await expect(access.getByRole("tab", { name: /^Today/ })).toBeFocused();
+    // Today reads its attempts again as it opens: wait for them before the day turns.
+    await expect(today).toHaveCount(2);
     // Past midnight here, yesterday's attempts leave Today, though nothing was read again.
     await page.clock.fastForward("03:00");
     await expect(today).toHaveCount(0);
@@ -264,11 +266,31 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     ).toBeVisible();
     const grant = () => owner.state.connections!.accounts.find((each) => each.id === desk)!;
     expect(grant().renew).toEqual([{ botId: moss, ability: "read" }]);
-    // Remove takes every grant Moss has here, the stale one included (#3881 review).
+    const mossHolds = () => grant().stored.filter((each) => each.botId === moss);
+    // Only a stale Allow: nobody loses access, so Remove takes it at once, asking nothing.
+    await access.getByRole("button", { name: "Remove Moss's access" }).click();
+    await expect(ask).toHaveCount(0);
+    await expect.poll(mossHolds).toEqual([]);
+    const remove = access.getByRole("button", { name: "Remove Moss's access" });
+    await expect(remove).toBeDisabled();
+    // Remove takes every grant Moss has here, an Ask included, and names only what's allowed now.
+    await owner.command("grant.set", {
+      connectionId: desk,
+      botId: moss,
+      capability: "draft",
+      mode: "ask",
+      reviewed: owner.state.connections!.reviewed,
+    });
+    await expect.poll(mossHolds).toEqual([{ botId: moss, ability: "draft" }]);
+    // The page has the Ask before the next press: Remove has something to take again.
+    await expect(remove).toBeEnabled();
     await ability("Read calendar").click();
     await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "true");
-    await access.getByRole("button", { name: "Remove Moss's access" }).click();
+    await remove.click();
+    await expect(ask).toContainText("calendar");
+    await expect(ask).not.toContainText("Gmail");
     await ask.getByRole("button", { name: "Remove access" }).click();
+    await expect.poll(mossHolds).toEqual([]);
     await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "false");
     await expect.poll(() => grant()).toMatchObject({ allowed: [], renew: [] });
     await expect(access.getByTestId("access-bot-line")).not.toHaveText(/to turn on again/);

@@ -77,6 +77,12 @@ export const allowedFor = (account: GoogleAccount, botId: string): GoogleAbility
     account.allowed.some((each) => each.botId === botId && each.ability === ability),
   );
 
+/** Every grant a bot holds on the account, whatever its value: what Remove takes. */
+export const storedFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
+  ABILITY_ORDER.filter((ability) =>
+    account.stored.some((each) => each.botId === botId && each.ability === ability),
+  );
+
 /** The abilities a bot was allowed before it last changed, turned off until turned on again. */
 export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
   ABILITY_ORDER.filter((ability) =>

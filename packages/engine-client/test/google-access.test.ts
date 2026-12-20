@@ -68,6 +68,13 @@ describe("the owner's Google accounts in the state", () => {
           offered: ["read", "calendar-read"],
           allowed: [{ botId: "a", ability: "calendar-read" }],
           renew: [{ botId: "b", ability: "calendar-read" }],
+          // Every grant held, Ask and a scope not held included: what Remove takes.
+          stored: [
+            { botId: "a", ability: "calendar-read" },
+            { botId: "b", ability: "read" },
+            { botId: "b", ability: "calendar-read" },
+            { botId: "a", ability: "draft" },
+          ],
         },
         {
           id: "club",
@@ -77,6 +84,7 @@ describe("the owner's Google accounts in the state", () => {
           offered: ["read", "calendar-read"],
           allowed: [],
           renew: [],
+          stored: [],
         },
       ],
     });

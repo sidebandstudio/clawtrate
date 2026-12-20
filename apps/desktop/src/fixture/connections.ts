@@ -30,6 +30,7 @@ const DESK: GoogleAccount = {
   offered: ["read", "draft", "calendar-read"],
   allowed: [],
   renew: [],
+  stored: [],
 };
 const CLUB: GoogleAccount = {
   id: "account-club",
@@ -39,6 +40,7 @@ const CLUB: GoogleAccount = {
   offered: ["read", "draft", "calendar-read"],
   allowed: [],
   renew: [],
+  stored: [],
 };
 
 let failing = false;
@@ -49,9 +51,17 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
     scene === "disconnected"
       ? { ...DESK, state: "disconnected", offered: [] }
       : scene === "granted" || scene === "failing"
-        ? { ...DESK, allowed: [{ botId: "otto", ability: "calendar-read" }] }
+        ? {
+            ...DESK,
+            allowed: [{ botId: "otto", ability: "calendar-read" }],
+            stored: [{ botId: "otto", ability: "calendar-read" }],
+          }
         : scene === "stale"
-          ? { ...DESK, renew: [{ botId: "otto", ability: "calendar-read" }] }
+          ? {
+              ...DESK,
+              renew: [{ botId: "otto", ability: "calendar-read" }],
+              stored: [{ botId: "otto", ability: "calendar-read" }],
+            }
           : DESK;
   const connections: ConnectionsState = { reviewed: 1, accounts: [desk, CLUB] };
   return {
@@ -111,17 +121,26 @@ export function connectionsCommand(
       },
     });
   if (command.type === "disconnectGoogle") {
-    change({ ...account, state: "disconnected", offered: [], allowed: [], renew: [] });
+    change({
+      ...account,
+      state: "disconnected",
+      offered: [],
+      allowed: [],
+      renew: [],
+      stored: [],
+    });
     return Promise.resolve();
   }
   const { botId, abilities, mode } = command;
   const other = (each: { botId: string; ability: string }) =>
     each.botId !== botId || !abilities.includes(each.ability as never);
   const others = account.allowed.filter(other);
+  const kept = account.stored.filter(other);
   change({
     ...account,
     allowed: mode === "allow" ? [...others, { botId, ability: abilities[0]! }] : others,
     renew: account.renew.filter(other),
+    stored: mode === "allow" ? [...kept, { botId, ability: abilities[0]! }] : kept,
   });
   return Promise.resolve();
 }

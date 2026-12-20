@@ -28,6 +28,12 @@ const desk: GoogleAccount = {
     { botId: "otto", ability: "draft" },
   ],
   renew: [{ botId: "otto", ability: "read" }],
+  stored: [
+    { botId: "pip", ability: "calendar-read" },
+    { botId: "pip", ability: "read" },
+    { botId: "otto", ability: "draft" },
+    { botId: "otto", ability: "read" },
+  ],
 };
 
 describe("App access words", () => {

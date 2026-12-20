@@ -25,6 +25,7 @@ import {
   accountLine,
   allowedFor,
   renewFor,
+  storedFor,
   botLine,
   disconnectWords,
   outcomeWord,
@@ -97,10 +98,8 @@ export function useAppAccessSection({
   const allowed = account && bot ? allowedFor(account, bot.id) : [];
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = account && bot ? renewFor(account, bot.id) : [];
-  // What Remove takes: every grant the bot has on the account, a stale one turned off included.
-  const grantsHeld = ABILITY_ORDER.filter(
-    (ability) => allowed.includes(ability) || renew.includes(ability),
-  );
+  // What Remove takes: every grant the bot holds on the account, an Ask or a stale Allow included.
+  const grantsHeld = account && bot ? storedFor(account, bot.id) : [];
   const canGrant = !!account && account.state === "connected" && account.confirmed;
   const losing = account ? losingNames(account, bots) : [];
 
@@ -112,7 +111,7 @@ export function useAppAccessSection({
     (asking.kind === "disconnect"
       ? account.state !== "disconnected"
       : asking.kind === "remove"
-        ? grantsHeld.length > 0
+        ? allowed.length > 0
         : allowed.includes(asking.ability));
   useEffect(() => {
     if (asking && !stillAsking) setAsking(null);
@@ -388,7 +387,8 @@ export function useAppAccessSection({
       asking?.kind === "remove" &&
       stillAsking &&
       (() => {
-        const words = removeWords(bot.name, grantsHeld, account.address);
+        // It names only what is allowed now: an Ask or a stale Allow gives no access to lose.
+        const words = removeWords(bot.name, allowed, account.address);
         return question(words.title, words.body, ACCESS_WORDS.removeAccess, () =>
           run(() => setAccess(grantsHeld, "off"), `${bot.name}'s access removed`),
         );
@@ -472,7 +472,12 @@ export function useAppAccessSection({
             className="button"
             data-tone="danger"
             disabled={grantsHeld.length === 0 || busy}
-            onClick={(event) => ask({ kind: "remove" }, event.currentTarget)}
+            onClick={(event) =>
+              // Nothing allowed now: nobody loses access, so it goes at once without asking.
+              allowed.length === 0
+                ? void run(() => setAccess(grantsHeld, "off"), `${bot.name}'s access removed`)
+                : ask({ kind: "remove" }, event.currentTarget)
+            }
           >
             {ACCESS_WORDS.remove(bot.name)}
           </button>
