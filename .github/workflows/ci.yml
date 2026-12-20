@@ -192,7 +192,9 @@ jobs:
           key: playwright-chromium-ubuntu24-${{ hashFiles('node_modules/.pnpm/@playwright+test@*/node_modules/@playwright/test/package.json') }}
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: bash .github/scripts/install-browser.sh
-      - run: node tools/e2e-engine-shard.ts ${{ matrix.shard }} 6
+      - run: pnpm e2e:engine
+        env:
+          CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -319,8 +321,9 @@ jobs:
       # passed only on its retry, so a flaky check is seen without opening every log.
       # A pull request's run leaves out the light tests that have a dark twin (their words are the
       # same). Pushes, scheduled runs and runs by hand include both themes.
-      - run: node tools/visual-shard.ts ${{ matrix.shard }} 16 --reporter=list,github
+      - run: pnpm visual --reporter=list,github
         env:
+          CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}
       # What a failed or flaky check saw, as on the macos job: the actual text records, traces
       # and attachments.

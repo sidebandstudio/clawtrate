@@ -1315,7 +1315,7 @@ describe("migration 11", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     const rows = after.prepare("SELECT * FROM bots ORDER BY id").all();
-    // Migration 15's, 18's, 21's, 24's, 28's, 45's, 60's and 61's columns, at their defaults,
+    // Migration 15's, 18's, 21's, 24's, 28's, 45's, 60's, 61's, 65's and 66's columns, at their defaults,
     // come with the rest, and 25's count, 1 for a bot with a picture.
     const commands = {
       commands_json: null,
@@ -1333,6 +1333,8 @@ describe("migration 11", () => {
       rules_json: null,
       tools_json: null,
       allowed_json: null,
+      bot_sequence: 0,
+      grant_since: 0,
     };
     expect(rows).toEqual(
       before.map((row) => ({

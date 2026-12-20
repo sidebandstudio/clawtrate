@@ -2,12 +2,18 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Bots kept no actions allowed for good before migration 66. */
+/** Bots kept no actions allowed for good before migration 67. */
 export const BEFORE_BOT_ALLOWED = "ALTER TABLE bots DROP COLUMN allowed_json;";
+/** No account metadata, grants or access history before migration 66. */
+export const BEFORE_CONNECTIONS = `${BEFORE_BOT_ALLOWED} DROP TABLE connection_log; DROP TABLE connection_grants; DROP TABLE connections;
+   ALTER TABLE bots DROP COLUMN grant_since;
+   ALTER TABLE bots DROP COLUMN bot_sequence;
+   ALTER TABLE receipts DROP COLUMN connection_hash;`;
 /** Bots kept no tools their agent reported before migration 65. */
-export const BEFORE_BOT_TOOLS = `${BEFORE_BOT_ALLOWED} ALTER TABLE bots DROP COLUMN tools_json;`;
+export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record from the release before the last migration: undoes that migration alone. */
@@ -253,6 +259,32 @@ export function testRecord(path = recordPath(), options: RecordOptions = {}): En
     db.close();
   }
   return record;
+}
+
+export function testConnection(record: EngineRecord, botId?: string) {
+  const account = {
+    provider: "google",
+    address: "notes@example.com",
+    state: "connected",
+    scopes: ["gmail.readonly"],
+    connectedAt: 500,
+  };
+  const payload = { ...account, connectedBy: new ConnectionPerson() };
+  const [connectionId] = record.commit({ id: "add", kind: "connection.record", payload, at: 500 })
+    .receipt.made;
+  if (!connectionId) throw new Error("Missing account");
+  if (botId) {
+    const grant = {
+      botId,
+      connectionId,
+      capability: "read",
+      mode: "allow",
+      reviewed: record.shell().sequence,
+    };
+    const { receipt } = record.commit({ id: "enable", kind: "grant.set", payload: grant, at: 501 });
+    if (receipt.status !== "accepted") throw new Error("Missing grant");
+  }
+  return { account, connectionId };
 }
 
 export const createTask = (record: EngineRecord, id = "create-1", at = 1000) =>
