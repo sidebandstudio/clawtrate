@@ -102,7 +102,7 @@ export type PdfZoom = {
   /** The place in the head the page indicator goes to when the head has room for it. */
   slot?: HTMLElement | null;
   /** Where the file's place is kept, and for which content: the page it reopens at (F-634). */
-  place?: { where: PlaceWhere; version: string; start?: number } | null;
+  place?: { where: PlaceWhere; version: string } | null;
   /** The reader's Find, whose bar the viewer draws over its pages. */
   find?: PdfFindControl | null;
   /**
@@ -328,12 +328,7 @@ export function PdfPageList({
     const scroller = scrollerRef.current;
     if (restored.current || !scroller || view.width === 0 || !sizes) return;
     restored.current = true;
-    // Opened at the page an answer named, from 1 (#3864); else where it was read last.
-    const start = placeRef.current?.start;
-    const kept =
-      start !== undefined
-        ? { at: start - 1, within: 0 }
-        : placeRef.current && keptPage(placeRef.current.where, placeRef.current.version);
+    const kept = placeRef.current && keptPage(placeRef.current.where, placeRef.current.version);
     if (!kept || kept.at >= shown) return;
     scroller.scrollTop = topOf(layout, kept);
     keptScroll.current = { layout, left: scroller.scrollLeft, top: scroller.scrollTop };

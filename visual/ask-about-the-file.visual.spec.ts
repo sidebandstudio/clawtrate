@@ -1,10 +1,9 @@
 // Asking about a file (#3864): the table open beside the conversation with a range quoted and
 // written about, the range still selected; the same range and draft after the whole window and
-// back; an answer that names a row, opening the file there; the Library's search saying it matches
-// file names; and a file whose content is gone, never offered again. Dark, then light, at 1440 and
-// phone width. The scene is apps/desktop/src/fixture/bot-tables.ts (`artifact-asked`).
+// back; a sorted table's quoted row coming back on the same file row after Source and Preview;
+// the Library's search saying it matches file names; and a file whose content is gone. Dark, then
+// light, at 1440 and phone width. The scene is apps/desktop/src/fixture/bot-tables.ts.
 import { test, type Page } from "@playwright/test";
-import { ASKED_ROW } from "../apps/desktop/src/fixture/bot-tables.ts";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
@@ -21,22 +20,23 @@ const places = (page: Page) =>
     .evaluateAll((cells) => cells.map((each) => each.getAttribute("data-cell")));
 const field = (page: Page) => page.getByTestId("composer-input");
 const chips = (page: Page) => page.getByTestId("quote-chip");
-const cited = (page: Page) => page.getByTestId("transcript").getByTestId("cited-open");
+/** The log's row in the conversation, which opens it in the pane. */
+const opener = (page: Page) =>
+  page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText("trail-log.csv", { exact: true }) })
+    .locator(".bot-file-open");
 
 /** Rows 5 and 6 of the log (the table's fourth and fifth), stop to climb. */
 const RIDGE = ["3:1", "3:2", "3:3", "4:1", "4:2", "4:3"];
 
 const open = (page: Page, theme: "dark" | "light") =>
-  openFixture(page, `scene=artifact-asked&${OTTO_DISK}&panel=closed&access=write`, theme);
+  openFixture(page, `scene=artifact-table&${OTTO_DISK}&panel=closed&access=write`, theme);
 
 /** The log open in the pane from its row in the conversation, as its table. */
 async function show(page: Page) {
-  const opener = page
-    .getByTestId("bot-file")
-    .filter({ has: page.getByText("trail-log.csv", { exact: true }) })
-    .locator(".bot-file-open");
-  await opener.scrollIntoViewIfNeeded();
-  await opener.click();
+  await opener(page).scrollIntoViewIfNeeded();
+  await opener(page).click();
   await expect(reader(page)).toHaveAttribute("data-body", "table");
 }
 
@@ -102,20 +102,28 @@ for (const theme of ["dark", "light"] as const)
         await picture(page, `ask-file-kept-${theme}-${size.name}.png`);
       });
 
-      test("#3864: an answer that names a row opens the file with that row selected", async ({
+      test("#3864: a sorted table's quoted row comes back on the same file row after Source and Preview", async ({
         page,
       }) => {
         await open(page, theme);
-        const transcript = page.getByTestId("transcript");
-        await expect(transcript.getByText(ASKED_ROW)).toBeVisible();
-        await expect(cited(page)).toHaveText("Open at row 5");
-        await expect(cited(page)).toHaveAccessibleName("Open trail-log.csv at row 5");
-        await cited(page).scrollIntoViewIfNeeded();
-        await cited(page).click();
-        await expect(reader(page)).toHaveAttribute("data-body", "table");
-        await expect.poll(() => places(page)).toEqual(["3:0", "3:1", "3:2", "3:3", "3:4", "3:5"]);
+        await show(page);
+        // Sorted by its climb, high to low: Ridge top, the file's row 5, first.
+        const climb = reader(page).getByRole("button", { name: "climb_m", exact: true });
+        await climb.click();
+        await climb.click();
+        await expect(cell(page, 0, 1)).toHaveText("Ridge top");
+        await cell(page, 0, 0).click();
+        await cell(page, 0, 3).click({ modifiers: ["Shift"] });
+        await reader(page).getByTestId("ask-about-cells").click();
+        await expect(chips(page)).toHaveCount(1);
+        if (size.phone) await show(page);
+        await reader(page).getByRole("tab", { name: "Source" }).click();
+        await reader(page).getByRole("tab", { name: "Preview" }).click();
+        await expect(reader(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+        await expect(cell(page, 0, 1)).toHaveText("Ridge top");
+        await expect.poll(() => places(page)).toEqual(["0:0", "0:1", "0:2", "0:3"]);
         await settle(page);
-        await picture(page, `ask-file-cited-${theme}-${size.name}.png`);
+        await picture(page, `ask-file-sorted-${theme}-${size.name}.png`);
       });
 
       test("#3864: the Library's search says it matches file names, not the text inside", async ({
@@ -134,7 +142,7 @@ for (const theme of ["dark", "light"] as const)
         await picture(page, `ask-file-search-${theme}-${size.name}.png`);
       });
 
-      test("#3864: a file whose content is gone says so, and the answer no longer offers it", async ({
+      test("#3864: a file whose content is gone says so, with nothing to try again", async ({
         page,
       }) => {
         await open(page, theme);
@@ -147,22 +155,13 @@ for (const theme of ["dark", "light"] as const)
               ? { status: "failed", message: "This file is gone.", gone: true }
               : invoke(command as never)) as ClawtrateBridge["invoke"];
         });
-        await cited(page).scrollIntoViewIfNeeded();
-        await cited(page).click();
+        await opener(page).scrollIntoViewIfNeeded();
+        await opener(page).click();
         const failed = reader(page).getByTestId("artifact-failed");
         await expect(failed).toHaveText("Couldn't open trail-log.csv. This file is gone.");
         await expect(failed.getByRole("button", { name: "Try again" })).toHaveCount(0);
-        const line = page.getByTestId("transcript").getByTestId("cited-gone");
-        await expect(line).toHaveText("trail-log.csv is gone.");
-        await expect(cited(page)).toHaveCount(0);
         await expect(reader(page).getByTestId("artifact-wide")).toHaveCount(0);
         await settle(page);
         await picture(page, `ask-file-gone-${theme}-${size.name}.png`);
-        // With the pane closed, the answer's line in sight: the file is not offered as current.
-        await page.getByRole("button", { name: "Close work panel" }).last().click();
-        await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
-        await line.scrollIntoViewIfNeeded();
-        await settle(page);
-        await picture(page, `ask-file-removed-${theme}-${size.name}.png`);
       });
     });

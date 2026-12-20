@@ -23,13 +23,11 @@ export const AskCells = createContext<{
 
 /**
  * Where a table in the reader keeps its selected cells (#3864): the cells kept for the file when it
- * was last open, kept through expanding and closing the viewer; a row of the file to open at, as
- * the file's rows are numbered (its heading row 1), when the file was opened at a row an answer
- * named; and what keeps the selection as it changes. Null where nothing is kept.
+ * was last open, kept through expanding and closing the viewer, and what keeps the selection as it
+ * changes. Null where nothing is kept.
  */
 export const KeptRange = createContext<{
   kept: KeptCells | null;
-  at: number | null;
   keep: (cells: KeptCells | null) => void;
 } | null>(null);
 

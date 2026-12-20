@@ -72,7 +72,6 @@ import { editable, ReadingBar, selectAllKey, selectPageText, stepKey } from "./R
 import { currentRow, type ReaderPlace } from "./reader-steps.ts";
 import type { Step } from "./ReaderSteps.tsx";
 import { AskCells, KeptRange } from "./cells-quote.ts";
-import { markGone } from "./cited-place.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { formatSize } from "./files-format.ts";
 import type { Line } from "./highlight.ts";
@@ -264,7 +263,6 @@ export async function readArtifact(
       case "elsewhere":
         return { status: "elsewhere", url: read.url, host: read.host };
       case "failed":
-        if (read.gone) markGone(file);
         return { status: "failed", message: read.message, ...(read.gone ? { gone: true } : {}) };
     }
     const data = await collectBytes(bridge, read.transfer, read.bytes);
@@ -457,14 +455,7 @@ export function ArtifactReader({
       onZoom: setZoom,
       onScale: setScale,
       slot,
-      place:
-        version !== null
-          ? {
-              where: artifactWhere(request),
-              version,
-              ...(request.at && "page" in request.at ? { start: request.at.page } : {}),
-            }
-          : null,
+      place: version !== null ? { where: artifactWhere(request), version } : null,
       find:
         pdfOpen !== null && pdfField && pdfClose
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
@@ -603,11 +594,8 @@ export function ArtifactReader({
     [askQuote, file.name],
   );
   // And kept with the file's place as they change, for this content (#3864): the file opens again,
-  // or in the whole window, with the same cells selected; opened at a row an answer named, with it.
-  // Each is read as a table is drawn, so a table drawn again (Source, then Preview) finds the cells
-  // kept last; the row asked for is the first table's only.
-  const openedAt = request.at && "row" in request.at ? request.at.row : null;
-  const atTaken = useRef(false);
+  // or in the whole window, with the same cells selected. Read as a table is drawn, so a table
+  // drawn again (Source, then Preview) finds the cells kept last.
   const keptRange = useMemo(
     () =>
       version === null
@@ -616,15 +604,9 @@ export function ArtifactReader({
             get kept() {
               return keptCells(zoomWhere, version);
             },
-            get at() {
-              return atTaken.current ? null : openedAt;
-            },
-            keep: (kept: Parameters<typeof keepCells>[2]) => {
-              atTaken.current = true;
-              keepCells(zoomWhere, version, kept);
-            },
+            keep: (kept: Parameters<typeof keepCells>[2]) => keepCells(zoomWhere, version, kept),
           },
-    [version, zoomWhere, openedAt],
+    [version, zoomWhere],
   );
   return (
     <AskCells.Provider value={cells}>

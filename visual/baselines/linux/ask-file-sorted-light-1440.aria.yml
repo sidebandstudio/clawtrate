@@ -111,27 +111,14 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - blockquote:
-      - paragraph: trail-log.csv · rows 5–6
-      - paragraph: leg stop climb_m L3 Ridge top 410 L4 Saddle -35
-    - group "You":
-      - paragraph: Which of these climbs most?
-    - toolbar "Actions for your message":
-      - button "Add a reaction to your message"
-      - button "Reply in a thread to your message"
-      - button "More for your message"
-    - group "Otto":
-      - paragraph: "Row 5 climbs most: 410 metres up to the ridge top."
-    - toolbar "Actions for Otto's message":
-      - button "Add a reaction to Otto's message"
-      - button "Reply in a thread to Otto's message"
-      - button "More for Otto's message"
-    - paragraph:
-      - button "Open trail-log.csv at row 5": Open at row 5
     - status
+  - list "Quoted":
+    - listitem:
+      - text: trail-log.csv 1 row as shown, sorted leg stop km climb_m L3 Ridge top 6.0 410
+      - button "Remove the quote of 1 row as shown, sorted from trail-log.csv"
   - button "Attach files"
   - textbox "Message Otto"
-  - button "Send" [disabled]
+  - button "Send"
   - status
 - complementary "Work":
   - separator "Work pane width"
@@ -182,41 +169,13 @@
             - columnheader "note":
               - button "note"
         - rowgroup:
-          - row "L1 Lake car park 0 0 path Water, toilets":
-            - gridcell "L1"
-            - gridcell "Lake car park"
-            - gridcell "0"
-            - gridcell "0"
-            - gridcell "path"
-            - gridcell "Water, toilets"
-          - row "L2 Fern gully 3.1 120 mud Muddy after rain":
-            - gridcell "L2"
-            - gridcell "Fern gully"
-            - gridcell "3.1"
-            - gridcell "120"
-            - gridcell "mud"
-            - gridcell "Muddy after rain"
-          - row "L10 Old road 21.4 15 road":
-            - gridcell "L10"
-            - gridcell "Old road"
-            - gridcell "21.4"
-            - gridcell "15"
-            - gridcell "road"
-            - gridcell
           - row "L3 Ridge top 6.0 410 rock Best view":
             - gridcell "L3" [selected]
             - gridcell "Ridge top" [selected]
             - gridcell "6.0" [selected]
             - gridcell "410" [selected]
-            - gridcell "rock" [selected]
-            - gridcell "Best view" [selected]
-          - row "L4 Saddle 7.5 -35 scree <b>loose</b> at the end":
-            - gridcell "L4"
-            - gridcell "Saddle"
-            - gridcell "7.5"
-            - gridcell "-35"
-            - gridcell "scree"
-            - gridcell "<b>loose</b> at the end"
+            - gridcell "rock"
+            - gridcell "Best view"
           - row "L5 Summit 8.2 160 rock =SUM(C2:C6)":
             - gridcell "L5"
             - gridcell "Summit"
@@ -224,6 +183,55 @@
             - gridcell "160"
             - gridcell "rock"
             - gridcell "=SUM(C2:C6)"
+          - row "L2 Fern gully 3.1 120 mud Muddy after rain":
+            - gridcell "L2"
+            - gridcell "Fern gully"
+            - gridcell "3.1"
+            - gridcell "120"
+            - gridcell "mud"
+            - gridcell "Muddy after rain"
+          - row "L9 Meadow 18.0 30 mud":
+            - gridcell "L9"
+            - gridcell "Meadow"
+            - gridcell "18.0"
+            - gridcell "30"
+            - gridcell "mud"
+            - gridcell
+          - row "L10 Old road 21.4 15 road":
+            - gridcell "L10"
+            - gridcell "Old road"
+            - gridcell "21.4"
+            - gridcell "15"
+            - gridcell "road"
+            - gridcell
+          - row "L12 Lake car park 24.2 10 path Lake again":
+            - gridcell "L12"
+            - gridcell "Lake car park"
+            - gridcell "24.2"
+            - gridcell "10"
+            - gridcell "path"
+            - gridcell "Lake again"
+          - row "L1 Lake car park 0 0 path Water, toilets":
+            - gridcell "L1"
+            - gridcell "Lake car park"
+            - gridcell "0"
+            - gridcell "0"
+            - gridcell "path"
+            - gridcell "Water, toilets"
+          - row "L4 Saddle 7.5 -35 scree <b>loose</b> at the end":
+            - gridcell "L4"
+            - gridcell "Saddle"
+            - gridcell "7.5"
+            - gridcell "-35"
+            - gridcell "scree"
+            - gridcell "<b>loose</b> at the end"
+          - row "L8 Creek 16.1 -40 stones Low enough to cross":
+            - gridcell "L8"
+            - gridcell "Creek"
+            - gridcell "16.1"
+            - gridcell "-40"
+            - gridcell "stones"
+            - gridcell "Low enough to cross"
           - row "L6 Scree 9.0 -120 scree":
             - gridcell "L6"
             - gridcell "Scree"
@@ -238,20 +246,6 @@
             - gridcell "-300"
             - gridcell "Path"
             - gridcell "https://maps.example/descent"
-          - row "L8 Creek 16.1 -40 stones Low enough to cross":
-            - gridcell "L8"
-            - gridcell "Creek"
-            - gridcell "16.1"
-            - gridcell "-40"
-            - gridcell "stones"
-            - gridcell "Low enough to cross"
-          - row "L9 Meadow 18.0 30 mud":
-            - gridcell "L9"
-            - gridcell "Meadow"
-            - gridcell "18.0"
-            - gridcell "30"
-            - gridcell "mud"
-            - gridcell
           - row "L11 Car park 23.0 road Back where you started":
             - gridcell "L11"
             - gridcell "Car park"
@@ -259,16 +253,9 @@
             - gridcell
             - gridcell "road"
             - gridcell "Back where you started"
-          - row "L12 Lake car park 24.2 10 path Lake again":
-            - gridcell "L12"
-            - gridcell "Lake car park"
-            - gridcell "24.2"
-            - gridcell "10"
-            - gridcell "path"
-            - gridcell "Lake again"
-      - text: 1 row, 6 columns
+      - text: 1 row, 4 columns
       - button "Copy cells"
-      - button "Ask about this"
+      - text: Quoted
       - status
-  - status
+  - status: Quoted trail-log.csv in your message
 - status

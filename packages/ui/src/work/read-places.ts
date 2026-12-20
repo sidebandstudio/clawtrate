@@ -8,7 +8,8 @@
 
 import { MAX_READ_PLACE_FILES, MAX_READ_PLACE_TASKS } from "@clawtrate/core";
 import type { ArtifactRequest } from "./ArtifactReader.tsx";
-import type { CellRange } from "./table-copy.ts";
+import type { CellAt } from "./table-copy.ts";
+import type { Sort } from "./table-order.ts";
 
 /** The gateway a memory is kept for: the host's target and the gateway's identity. */
 export type PlaceGateway = { target: number; gatewayId: string | null };
@@ -41,8 +42,20 @@ export type KeptPlace = {
   cells?: KeptCells;
 };
 
-/** A table's selected cells, as its rows are shown in the file's order, and whether they were quoted. */
-export type KeptCells = { sheet: string | null; range: CellRange; quoted?: true };
+/**
+ * A table's selected cells by the file's own rows and columns, never by where they are shown: the
+ * cell the range started from and the one it reaches, each with its row in the file (0 is the
+ * first row under the heading); the order and filter the rows were shown in, which the table
+ * takes back when it is drawn again; and whether the cells were quoted.
+ */
+export type KeptCells = {
+  sheet: string | null;
+  anchor: CellAt;
+  focus: CellAt;
+  sort: Sort;
+  query: string;
+  quoted?: true;
+};
 
 /** The zoom a file was read at: one small field, two numbers' worth at most. */
 export type KeptZoom =

@@ -47,27 +47,49 @@ export const PART_SHOWN_WORDS = "in the part shown";
 
 /** The room kept under the table for a range's row ("3 rows, 2 columns", Copy cells). */
 const RANGE_ROOM = 48;
+/** The file's rows in the order the table shows them, each by its place in the file. */
+export function shownOrder(body: string[][], query: string, sort: Sort): number[] {
+  const place = new Map(body.map((cells, at) => [cells, at]));
+  return sortRows(filterRows(body, query), sort, body).map((cells) => place.get(cells)!);
+}
+
 /**
- * The range a table opens with (#3864): the file's row it was opened at, as the file numbers its
- * rows (the heading is row 1), whole; else the cells kept for it when it was last open, on the same
- * sheet and still within its rows; else none.
+ * The range kept for a table (#3864), where its cells are shown in `order` (the file's rows, each by
+ * its place in the file): the same file rows and columns, wherever they stand now; none when either
+ * end is no longer shown or no longer in the table.
  */
 export function openingRange(
-  kept: { kept: KeptCells | null; at: number | null } | null,
-  sheet: string | null,
-  rows: number,
+  kept: Pick<KeptCells, "anchor" | "focus"> | null,
+  order: readonly number[],
   columns: number,
 ): CellRange | null {
-  if (!kept || rows === 0 || columns === 0) return null;
-  if (kept.at !== null && sheet === null) {
-    const row = kept.at - 2;
-    if (row < 0 || row >= rows) return null;
-    return { anchor: { row, column: 0 }, focus: { row, column: columns - 1 } };
-  }
-  const cells = kept.kept;
-  if (!cells || cells.sheet !== sheet) return null;
-  const { bottom, right } = rectOf(cells.range);
-  return bottom < rows && right < columns ? cells.range : null;
+  if (!kept) return null;
+  const anchor = order.indexOf(kept.anchor.row);
+  const focus = order.indexOf(kept.focus.row);
+  if (anchor < 0 || focus < 0 || Math.max(kept.anchor.column, kept.focus.column) >= columns)
+    return null;
+  return {
+    anchor: { row: anchor, column: kept.anchor.column },
+    focus: { row: focus, column: kept.focus.column },
+  };
+}
+
+/** A range shown in `order`, kept by the file's rows it covers (`KeptCells`). */
+export function keptOf(
+  range: CellRange,
+  order: readonly number[],
+  shownAs: Pick<KeptCells, "sheet" | "sort" | "query">,
+  quoted: boolean,
+): KeptCells | null {
+  const anchor = order[range.anchor.row];
+  const focus = order[range.focus.row];
+  if (anchor === undefined || focus === undefined) return null;
+  return {
+    ...shownAs,
+    anchor: { row: anchor, column: range.anchor.column },
+    focus: { row: focus, column: range.focus.column },
+    ...(quoted ? { quoted: true as const } : {}),
+  };
 }
 
 /** The shortest the table's own scroll is made to fit the pane. */
@@ -94,7 +116,10 @@ export function TableView({
   const head = table.rows[0]!;
   const width = table.columns;
   const body = useMemo(() => table.rows.slice(1), [table]);
-  const [sort, setSort] = useState<Sort>(null);
+  // The cells kept when the file was last open (#3864), with the order and filter they were in.
+  const kept = useContext(KeptRange);
+  const [restored] = useState(() => (kept?.kept?.sheet === sheet ? kept.kept : null));
+  const [sort, setSort] = useState<Sort>(() => restored?.sort ?? null);
   // The table, or the chart drawn from the rows it shows (F-640): the choice is kept while the
   // file is open, each column's kind read from all the rows, so a filter never changes what
   // a column may be.
@@ -107,17 +132,16 @@ export function TableView({
     setSeen("table");
     queueMicrotask(() => tableTabRef.current?.focus());
   };
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => restored?.query ?? "");
   /** The cell that holds the table's one tab stop; row -1 is the heading's. */
   const [active, setActive] = useState<CellAt>({ row: -1, column: 0 });
-  // The cells selected when the file was last open, or the row it was opened at (#3864).
-  const kept = useContext(KeptRange);
+  // The same file rows and columns selected again, wherever they are shown now.
   const [range, setRange] = useState<CellRange | null>(() =>
-    openingRange(kept, sheet, body.length, width),
+    openingRange(restored, shownOrder(body, restored?.query ?? "", restored?.sort ?? null), width),
   );
   /** The range just quoted, or kept as quoted: asking again about the same cells adds nothing. */
   const [asked, setAsked] = useState<CellRange | null>(() =>
-    range !== null && kept?.at === null && kept.kept?.quoted ? range : null,
+    range !== null && restored?.quoted ? range : null,
   );
   /** The latest thing said about the selection or a copy, politely. */
   const [said, setSaid] = useState("");
@@ -132,12 +156,9 @@ export function TableView({
   /** An Escape press that cleared the range: while it is held, its repeats are the table's too. */
   const escaping = useRef(false);
   // Each row keeps its place in the file, which keys it.
+  const order = useMemo(() => shownOrder(body, query, sort), [body, query, sort]);
   const shown = useMemo(() => {
-    const place = new Map(body.map((cells, at) => [cells, at]));
-    return sortRows(filterRows(body, query), sort, body).map((cells) => ({
-      cells,
-      at: place.get(cells)!,
-    }));
+    return order.map((at) => ({ cells: body[at]!, at }));
   }, [body, query, sort]);
   const shownRows = useMemo(() => shown.map(({ cells }) => cells), [shown]);
   // The tab stop stays on a row that is still shown.
@@ -273,19 +294,20 @@ export function TableView({
   }, [range]);
   // The selection is kept with the file's place as it changes, so expanding the viewer, closing it
   // and opening the file again finds the same cells selected.
+  // Kept by the file's rows it covers, never by where they are shown, with the order and filter.
   const keep = kept?.keep;
+  const keepNow = (next: CellRange | null, quoted: boolean) =>
+    keep?.(next ? keptOf(next, order, { sheet, sort, query }, quoted) : null);
   useEffect(() => {
-    keep?.(range ? { sheet, range, ...(asked === range ? { quoted: true as const } : {}) } : null);
-  }, [keep, range, sheet, asked]);
-  // A range the file opened with is brought into sight; opened at a row an answer named, its first
-  // cell is the table's tab stop too. Cells kept from before leave the tab stop where it starts.
-  const opened = useRef({ range, atRow: kept?.at != null });
+    keep?.(range ? keptOf(range, order, { sheet, sort, query }, asked === range) : null);
+  }, [keep, range, order, sheet, sort, query, asked]);
+  // A range the file opened with is brought into sight; the tab stop stays where it starts.
+  const opened = useRef(range);
   useLayoutEffect(() => {
-    const { range: at, atRow } = opened.current;
-    opened.current = { range: null, atRow: false };
+    const at = opened.current;
+    opened.current = null;
     if (!at) return;
     const { top, left } = rectOf(at);
-    if (atRow) setActive({ row: top, column: left });
     elementAt({ row: top, column: left })?.scrollIntoView({ block: "center", inline: "nearest" });
     // Only once, as the table is first drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -351,7 +373,7 @@ export function TableView({
     // once: a narrow window's pane gives way to the message field before the table draws again.
     else if (result === "added") {
       setAsked(range);
-      keep?.({ sheet, range, quoted: true });
+      keepNow(range, true);
     }
     return true;
   };

@@ -50,33 +50,6 @@ export function tableRows(
   ];
 }
 
-/** What the scene's answer says of the log's row the question asked about (#3864). */
-export const ASKED_ROW = "Row 5 climbs most: 410 metres up to the ridge top.";
-
-/**
- * The `artifact-asked` scene's question and answer after the log (#3864): two of its rows quoted
- * with "Ask about this", and an answer that names one of them.
- */
-export function askedRows(start: number) {
-  return [
-    {
-      role: "user",
-      content:
-        '> Quoting "trail-log.csv", rows 5–6:\n> leg\tstop\tclimb_m\n> L3\tRidge top\t410\n' +
-        "> L4\tSaddle\t-35\n\nWhich of these climbs most?",
-      timestamp: start + 180 * SECOND,
-      __openclaw: { id: "row-9", seq: 9 },
-    },
-    {
-      role: "assistant",
-      content: [{ type: "text", text: ASKED_ROW }],
-      timestamp: start + 184 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-10", seq: 10, runId: "run-files-4" },
-    },
-  ];
-}
-
 /** The log's bytes as the host hands them over. */
 export function tableAnswer(artifactId: string): ChatFileRead | null {
   if (artifactId !== LOG) return null;

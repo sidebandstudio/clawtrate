@@ -34,7 +34,7 @@ import { turnedPdf } from "./bot-turned.ts";
 import { compareAnswer, compareRows, longAnswer, longRows } from "./bot-compare.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
-import { askedRows, rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
+import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
 import {
   bookletDocx,
   borderedTablesDocx,
@@ -64,8 +64,6 @@ import { chartPicture, crewMark } from "./files.ts";
 // address outside the gateway and one the gateway lists without its content, for the Work
 // pane's view of each (work-pane.md, section 13).
 // `artifact-table` instead adds an answer with a table to sort and filter (`bot-tables.ts`).
-// `artifact-asked` is `artifact-table` with two of the table's rows asked about after it, and an
-// answer that names one of them (#3864).
 // `artifact-chart` instead adds an answer with a table of no numbers, for the chart's "nothing to
 // chart" (`bot-tables.ts`, F-640).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
@@ -120,7 +118,6 @@ import { chartPicture, crewMark } from "./files.ts";
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
-  "artifact-asked",
   "artifact-chart",
   "artifact-pane",
   "artifact-limits",
@@ -1310,10 +1307,7 @@ export function botFileScene(
       ? documentRows(earlier, start)
       : []),
     ...(scene === "artifact-word-document" ? wordDocumentRows(start) : []),
-    ...(scene === "artifact-table" || scene === "artifact-asked"
-      ? tableRows(start, attachment)
-      : []),
-    ...(scene === "artifact-asked" ? askedRows(start) : []),
+    ...(scene === "artifact-table" ? tableRows(start, attachment) : []),
     ...(scene === "artifact-chart" ? rotaRows(start, attachment) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
