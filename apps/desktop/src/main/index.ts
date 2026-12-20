@@ -734,6 +734,37 @@ async function startInterface(): Promise<void> {
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
   }
   if (quitting) return;
+  // The update handlers are in place before the page loads, as hello is: an ask that comes before
+  // the updater has started (an automated check can ask as soon as the bridge exists) waits for it.
+  const updater = Promise.withResolvers<Awaited<ReturnType<typeof startDesktopUpdates>>>();
+  const withUpdates =
+    <A extends unknown[], R>(use: (updates: Awaited<typeof updater.promise>, ...args: A) => R) =>
+    async (_event: unknown, ...args: A) =>
+      use(await updater.promise, ...args);
+  ipcMain.handle(
+    "clawtrate:update:restart",
+    withUpdates((updates, id: unknown) => updates.restart(id, confirmQuit)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:get",
+    withUpdates((updates) => updates.get()),
+  );
+  ipcMain.handle(
+    "clawtrate:update:check",
+    withUpdates((updates, track: unknown, revision: unknown) => updates.check(track, revision)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:track",
+    withUpdates((updates, track: unknown) => updates.chooseTrack(track)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:download",
+    withUpdates((updates, id: unknown) => updates.download(id)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:background",
+    withUpdates((updates, on: unknown) => updates.setBackgroundDownload(on)),
+  );
   const starting = startOnEngine();
   const firstWindow = createWindow(ready.promise);
   if (!(await starting)) return;
@@ -755,18 +786,7 @@ async function startInterface(): Promise<void> {
   if (runningTrack) info.runningTrack = runningTrack;
   app.on("will-quit", () => updates.quitting());
   app.on("quit", () => updates.shutdown());
-  ipcMain.handle("clawtrate:update:restart", (_event, id: unknown) =>
-    updates.restart(id, confirmQuit),
-  );
-  ipcMain.handle("clawtrate:update:get", () => updates.get());
-  ipcMain.handle("clawtrate:update:check", (_event, track: unknown, revision: unknown) =>
-    updates.check(track, revision),
-  );
-  ipcMain.handle("clawtrate:update:track", (_event, track: unknown) => updates.chooseTrack(track));
-  ipcMain.handle("clawtrate:update:download", (_event, id: unknown) => updates.download(id));
-  ipcMain.handle("clawtrate:update:background", (_event, on: unknown) =>
-    updates.setBackgroundDownload(on),
-  );
+  updater.resolve(updates);
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
   // The platform, for This Mac in Machines.
