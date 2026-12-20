@@ -97,6 +97,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
+  // How many runs started since a time, by bot, routine and source: counts, never a share.
+  "work.counts": "read",
   "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",

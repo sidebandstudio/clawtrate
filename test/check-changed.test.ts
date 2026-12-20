@@ -373,6 +373,37 @@ test("#2761: previewing local checks neither runs tools nor saves or revokes a p
   }
 });
 
+test("#2761: a misplaced check fails before the test runner can report a pass", async () => {
+  const { put, run } = repository();
+  const missed = [
+    "packages/sample/src/stray.test.ts",
+    "apps/mobile/test/stray.test.tsx",
+    "test/stray.test.mts",
+    "test/stray.test.jsx",
+    "test/stray.test.cjs",
+    "test/stray.spec.ts",
+    "visual/stray.test.ts",
+    "e2e-engine/linux/stray.spec.ts",
+    "apps/mobile/simulator/nested/launch.test.ts",
+    "apps/mobile/simulator/device.spec.ts",
+  ];
+  for (const file of missed) put(file);
+  const started = vi.fn();
+  const checks = run([], started);
+  for (const file of missed) await expect(checks).rejects.toThrow(file);
+  expect(started).not.toHaveBeenCalled();
+});
+
+test("#2761: the Simulator, nested unit tests and browser specs keep their own names", async () => {
+  const { put, run } = repository();
+  put("apps/mobile/simulator/ios.test.ts");
+  put("e2e-updates/nested/launch.test.ts");
+  put("packages/sample/test/nested/tasks.test.ts");
+  put("e2e-engine/tasks.spec.ts");
+  put("visual/message.visual.spec.ts");
+  expect((await run()).oxlint).toHaveLength(5);
+});
+
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {
   const { put, run } = repository();
   const check = (title: string, modifier = "") => `test${modifier}("${title}", () => {});\n`;

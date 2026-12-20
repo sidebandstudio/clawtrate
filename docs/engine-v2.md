@@ -206,6 +206,10 @@ The full paired view waits for a display event sampled after the request. An unc
 
 On a Mac without the app, the first installation uses the desktop updater’s download limits and certificate checks. The private trial requires the engine’s version, its own feed address and both Mac ZIPs on the same origin. The engine downloads only the ZIP for this Mac and follows no redirects. It checks the length and SHA-512 of the bytes read back from an unnamed file. The installer receives a read-only file descriptor and must verify the app separately. Stop cancels the download.
 
+The connection checks both Applications folders without starting the app or asking for Mac permissions. An unreadable, incompatible or duplicate app blocks the connection. The installer needs write access to `/Applications`. Even an empty folder at `/Applications/Clawtrate.app` blocks installation.
+
+The installer uses the desktop updater’s ZIP reader and checks the app’s identity, version, architecture and signature, including nested code. After looking for other copies one last time, it checks that the Mac is unlocked, the display is awake and the request is still live. Only then can it move the app into place as `Clawtrate.app`. It never replaces an existing copy.
+
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
 
 The driver keeps a private temporary home and lets macOS handle confirmation. If the driver cannot capture the screen, the engine closes it and stops computer use for that turn. The bot gets a plain reason and instructions to stop without retrying or using a script.
@@ -223,6 +227,8 @@ Only tests connect a Mac session to the menu bar so far. With no visible window,
 In the staged desktop connection, only one engine can use the Mac at a time. The app accepts a single verified invitation while idle. It discards competing invitations and those left over from before Stop, lock or sleep. A late Stop from a previous connection cannot end a new session.
 
 If the app is running, only that instance can answer the invitation, even if another starts at the same path. A background launch can consider only its own invitation from the first directory listing. Both processes still verify each other. Opening the desktop keeps the same process alive, and a background launch exits if no verified connection arrives.
+
+The app can answer an invitation in the background without opening a window or starting its local engine or updater. Opening the app during a session starts the interface once and keeps the session running. An invitation leaves an existing window in place. Locking the Mac, putting it to sleep, shutting it down, quitting the app or installing an update ends the session.
 
 If the app loses the directory watch, it ends the session. An open app watches again when the directory returns. It ignores every invitation in the first complete listing, just as it does on a normal launch. After sleep and lock, it waits for both wake and unlock before accepting a new invitation.
 
@@ -752,6 +758,12 @@ A person's answer to a bot's question (`request.answer`, a request of kind `ques
 - A skipped question and an approval's answer write no message.
 
 A client draws the message from the request it names, never from its words: the answer is the option's label or the words typed, and the question is the request's prompt. An answer from before migration 48 has no message; the client draws it from the request, at the time it was given (`answeredAt`, migration 47), or at the time the question was asked when the request has no `answeredAt`.
+
+### What waits on the person
+
+A waiting task's row in the shell carries `asking`: the open request its `waitingFor` names, picked as `refreshTask` picks it (the first of its running turn, else its first). It has the request's id, turn and kind, its prompt on one line cut at a word (`ASKING_PROMPT_MAX_CHARS`, 240), when it was asked, and an approval's `action` with its command, paths and tool each cut (`ASKING_CALL_MAX_CHARS`, 200); an approval to change more than `ASKING_MAX_PATHS` (4) files carries no paths. A client lists what needs the person from it without opening any task, and since every client gets the shell, a request answered on one leaves `asking` on all. It names no answer and approves nothing: answering stays `request.answer` in the task.
+
+`work.counts` (read scope) counts the runs (turns that started, none brought over by an import) since `since`, an engine time, from the record: one row for each bot, routine and source that had any, with `runs`. A run's source is the message it answered: `routine` (a routine's), `bot` (another bot's, `from_bot`), `person` (sent from an app, `by_client`), else `other`. A client sums the rows for each grouping. The counts say nothing of a provider's limits, which only the subscription's `limits` carry.
 
 ### Linked tasks
 

@@ -218,6 +218,7 @@ import {
   type BudgetChange,
   type BudgetRoutine,
   type ProviderLimits,
+  type WorkCounts,
   type UsagePeriod,
 } from "./usage.ts";
 import {
@@ -1330,6 +1331,8 @@ export type BridgeCommand =
       stamp?: GatewayStamp;
     }
   | { type: "readUsageLimits"; stamp: GatewayStamp }
+  /** On the engine, the runs it started since `since`, by bot, routine and source; read now. */
+  | { type: "readWorkCounts"; stamp: GatewayStamp; since: number }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -1788,6 +1791,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   readUsageLimits: ProviderLimits;
+  readWorkCounts: WorkCounts;
   changeBudget: void;
   refreshUsage: void;
   listRoutines: BudgetRoutine[];
@@ -4725,6 +4729,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "readUsageLimits":
       return { type: "readUsageLimits", stamp: gatewayStampOf(command.stamp) };
+    case "readWorkCounts":
+      return {
+        type: "readWorkCounts",
+        stamp: gatewayStampOf(command.stamp),
+        since: count(command.since, Number.MAX_SAFE_INTEGER, "time"),
+      };
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":
@@ -5318,6 +5328,7 @@ class ViewerSession implements BridgeSession {
       case "updateEngine":
       case "dismissEngineUpdate":
       case "askAgent":
+      case "readWorkCounts":
       case "stopAskingAgent":
       case "listAskableSubscriptions":
       case "importHomes":
