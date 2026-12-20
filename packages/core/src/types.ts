@@ -454,6 +454,8 @@ export type Task = {
   sessionId: string | null;
   title: string;
   preview: string | null;
+  /** The missed run described by this preview, when its message carried the fields. */
+  missedRun?: MissedRun;
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
@@ -693,6 +695,17 @@ export type SentThreadLink = {
   state: "open" | "archived" | "gone" | "unlinked";
 };
 
+/** The due time of a routine, alongside the original text for readers that use it. */
+export type MissedRun = {
+  kind: "routine-missed";
+  routineId: string;
+  name: string;
+  dueAt: number | null;
+  timeZone: string;
+  /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
+  wallAt: number | null;
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -823,6 +836,8 @@ export type TranscriptItem = {
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /** A missed run keeps its system text in blocks for readers that don't format it. */
+  missedRun?: MissedRun;
   /**
    * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
    * its call id. History draws the calls up to it before the message, where the engine's record

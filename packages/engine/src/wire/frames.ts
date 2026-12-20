@@ -102,6 +102,15 @@ export interface Message {
   checkInId: string | null;
   /** A system line's kind and fields, which the app draws it from; its text is a plain fallback. */
   line: TaskLine | null;
+  /** A missed run of `checkInId`. Separate from `line` so apps that hide unknown lines show `text`. */
+  missedRun?: {
+    kind: "routine-missed";
+    name: string;
+    dueAt: number;
+    timeZone: string;
+    /** Scheduled local calendar and clock fields encoded with Date.UTC, for readers missing this zone. */
+    wallAt: number;
+  };
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -1785,8 +1794,12 @@ export interface EngineSettings {
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
-  /** Its last message on one line, cut. */
+  /** Its last message on one line, cut unless already a single plain system line. */
   preview: string;
+  /** The complete literal line, including punctuation in the routine's name and zone. */
+  previewPlain?: true;
+  /** When the last message records a missed run, the same facts the chat uses. */
+  missedRun?: NonNullable<Message["missedRun"]> & { routineId: string };
   /** How many files `task.files` lists; absent from an engine before that read. */
   changedFiles?: number;
   /** Goes up whenever that list changes, a file changed again or removed included: read it again. */

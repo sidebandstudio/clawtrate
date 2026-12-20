@@ -404,7 +404,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Per task: 30,000,000, today's figure plus headroom: 20,689,551 on 2026-11-29
   - State: 350,000,000, today's figure plus headroom: 300,318,558 on 2026-12-17
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
-  - Host: 1,600,000,000, today's figure plus headroom: 1,526,425,319 on 2026-12-18
+  - Host: 1,680,000,000, today's figure plus headroom: 1,600,121,219 on 2026-12-20
 
 ## Pictures a bot hands over
 
