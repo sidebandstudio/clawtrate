@@ -35,7 +35,6 @@ import {
   turnOffWords,
 } from "./words.ts";
 import "./app-access.css";
-import { isNotAvailable } from "../NotAvailable.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 
 const ICONS: Record<GoogleAbility, ReactNode> = {
@@ -44,7 +43,11 @@ const ICONS: Record<GoogleAbility, ReactNode> = {
   "calendar-read": <CalendarIcon />,
 };
 
-type Asking = { kind: "off"; ability: GoogleAbility } | { kind: "remove" } | { kind: "disconnect" };
+/** A question open, with the account and bot it was asked about: it acts on those alone. */
+type Asking =
+  | { kind: "off"; ability: GoogleAbility; accountId: string; botId: string }
+  | { kind: "remove"; accountId: string; botId: string }
+  | { kind: "disconnect"; accountId: string };
 type Activity =
   | { status: "reading" }
   | { status: "failed" }
@@ -100,10 +103,13 @@ export function useAppAccessSection({
   const canGrant = !!account && account.state === "connected" && account.confirmed;
 
   // A question stays only while it is still true: an ability turned off elsewhere, or an account
-  // gone, takes it away.
+  // gone, takes it away. It stays only on the account it was asked about, and the bot: when that
+  // account is no longer listed, the section shows another, and the question goes, sending nothing.
   const stillAsking =
     asking !== null &&
     !!account &&
+    account.id === asking.accountId &&
+    (asking.kind === "disconnect" || bot?.id === asking.botId) &&
     (asking.kind === "disconnect"
       ? account.state !== "disconnected"
       : asking.kind === "remove"
@@ -166,28 +172,30 @@ export function useAppAccessSection({
       setBusy(false);
     }
   };
-  // Remove: the engine takes every grant the bot holds here, whatever this window lists. An
-  // engine from before can't, and nothing is sent in its place: the switches still turn each off.
-  const removeAccess = async () => {
-    try {
-      await bridge.invoke({
-        type: "removeGoogleAccess",
-        connectionId: account!.id,
-        botId: bot!.id,
-        reviewed,
-        stamp,
-      });
-    } catch (failure) {
-      if (isNotAvailable(failure))
-        throw new Error(ACCESS_WORDS.removeNeedsUpdate(bot!.name), { cause: failure });
-      throw failure;
-    }
+  // Remove: the engine takes every grant the bot holds on the account, whatever this window
+  // lists. An engine from before can't, and nothing is sent in its place: the switches still turn
+  // each off.
+  const removeAccess = async (connectionId: string, removed: Bot) => {
+    const answer = await bridge.invoke({
+      type: "removeGoogleAccess",
+      connectionId,
+      botId: removed.id,
+      reviewed,
+      stamp,
+    });
+    if (answer.status === "unsupported")
+      throw new Error(ACCESS_WORDS.removeNeedsUpdate(removed.name));
   };
-  const setAccess = (abilities: GoogleAbility[], mode: "off" | "allow") =>
+  const setAccess = (
+    abilities: GoogleAbility[],
+    mode: "off" | "allow",
+    connectionId = account!.id,
+    to = bot!.id,
+  ) =>
     bridge.invoke({
       type: "setGoogleAccess",
-      connectionId: account!.id,
-      botId: bot!.id,
+      connectionId,
+      botId: to,
       abilities,
       mode,
       reviewed,
@@ -319,9 +327,11 @@ export function useAppAccessSection({
     stillAsking &&
     (() => {
       const words = disconnectWords(account.address);
+      // The account it was asked about, never the one shown at the press.
+      const { accountId } = asking;
       return question(words.title, words.body, ACCESS_WORDS.disconnectNow, () =>
         run(
-          () => bridge.invoke({ type: "disconnectGoogle", connectionId: account.id, stamp }),
+          () => bridge.invoke({ type: "disconnectGoogle", connectionId: accountId, stamp }),
           `${account.address} disconnected`,
         ),
       );
@@ -333,7 +343,7 @@ export function useAppAccessSection({
       <button
         type="button"
         className="link-button aa-quiet"
-        onClick={(event) => ask({ kind: "disconnect" }, event.currentTarget)}
+        onClick={(event) => ask({ kind: "disconnect", accountId: account.id }, event.currentTarget)}
       >
         {ACCESS_WORDS.disconnect}
       </button>
@@ -380,9 +390,10 @@ export function useAppAccessSection({
       stillAsking &&
       (() => {
         const words = turnOffWords(bot.name, asking.ability, account.address);
+        const { ability, accountId, botId: asked } = asking;
         return question(words.title, words.body, ACCESS_WORDS.turnOff, () =>
           run(
-            () => setAccess([asking.ability], "off"),
+            () => setAccess([ability], "off", accountId, asked),
             `${ABILITY_WORDS[asking.ability].name} off for ${bot.name}`,
           ),
         );
@@ -393,8 +404,9 @@ export function useAppAccessSection({
       (() => {
         // It names only what is allowed now: an Ask or a stale Allow gives no access to lose.
         const words = removeWords(bot.name, allowed, account.address);
+        const { accountId } = asking;
         return question(words.title, words.body, ACCESS_WORDS.removeAccess, () =>
-          run(removeAccess, `${bot.name}'s access removed`),
+          run(() => removeAccess(accountId, bot), `${bot.name}'s access removed`),
         );
       })();
     accessBody = (
@@ -428,7 +440,11 @@ export function useAppAccessSection({
                   disabled={!canGrant || (!held && !on) || busy}
                   aria-busy={busy || undefined}
                   onClick={(event) => {
-                    if (on) return ask({ kind: "off", ability }, event.currentTarget);
+                    if (on)
+                      return ask(
+                        { kind: "off", ability, accountId: account.id, botId: bot.id },
+                        event.currentTarget,
+                      );
                     setAsking(null);
                     void run(
                       () => setAccess([ability], "allow"),
@@ -479,8 +495,8 @@ export function useAppAccessSection({
             onClick={(event) =>
               // Nothing allowed now: nobody loses access, so it goes at once without asking.
               allowed.length === 0
-                ? void run(removeAccess, `${bot.name}'s access removed`)
-                : ask({ kind: "remove" }, event.currentTarget)
+                ? void run(() => removeAccess(account.id, bot), `${bot.name}'s access removed`)
+                : ask({ kind: "remove", accountId: account.id, botId: bot.id }, event.currentTarget)
             }
           >
             {ACCESS_WORDS.remove(bot.name)}
@@ -488,7 +504,9 @@ export function useAppAccessSection({
           <button
             type="button"
             className="link-button aa-quiet"
-            onClick={(event) => ask({ kind: "disconnect" }, event.currentTarget)}
+            onClick={(event) =>
+              ask({ kind: "disconnect", accountId: account.id }, event.currentTarget)
+            }
           >
             {ACCESS_WORDS.disconnect}
           </button>

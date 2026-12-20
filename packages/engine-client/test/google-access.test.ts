@@ -285,7 +285,7 @@ describe("the owner's choices on an account", () => {
         reviewed: reviewed(),
         stamp,
       });
-    await remove();
+    expect(await remove()).toEqual({ status: "removed" });
     await until(me.client, () => entry(ada) === undefined);
     // No entry: the engine's shell holds no grant of Ada's at all.
     expect(entry(bea)).toEqual({ botId: bea, allowed: ["read"], renew: [], stored: true });
@@ -302,7 +302,7 @@ describe("the owner's choices on an account", () => {
     const sent = () =>
       me.sockets.flatMap((each) => each.sent).filter((frame) => frame.t === "command");
     const before = sent().length;
-    await expect(remove()).rejects.toBeInstanceOf(NotAvailable);
+    expect(await remove()).toEqual({ status: "unsupported" });
     expect(
       sent()
         .slice(before)
@@ -310,6 +310,18 @@ describe("the owner's choices on an account", () => {
     ).toEqual(["grant.remove"]);
     expect(entry(ada)).toEqual({ botId: ada, allowed: ["read"], renew: [], stored: true });
     scopes["grant.remove"] = scope;
+    // An account no longer listed is refused before anything is sent: no engine is blamed.
+    const at = sent().length;
+    await expect(
+      me.apply({
+        type: "removeGoogleAccess",
+        connectionId: "account-gone",
+        botId: ada,
+        reviewed: reviewed(),
+        stamp,
+      }),
+    ).rejects.toBeInstanceOf(NotAvailable);
+    expect(sent().slice(at)).toEqual([]);
   });
 
   it("#3881 review: Disconnect from a view that can't list a bot still takes that bot's access", async () => {

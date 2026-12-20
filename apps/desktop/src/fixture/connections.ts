@@ -129,7 +129,7 @@ export function connectionsCommand(
   const others = account.bots.filter((each) => each.botId !== botId);
   if (command.type === "removeGoogleAccess") {
     change({ ...account, bots: others });
-    return Promise.resolve();
+    return Promise.resolve({ status: "removed" });
   }
   // As the engine keeps them: an Off drops the grant, an Allow is current.
   const { abilities, mode } = command;

@@ -53,7 +53,7 @@ function readsCalendar(): AgentAdapter {
   };
 }
 
-test("#3635: the owner allows one bot one ability, sees today's attempts, turns it off and disconnects, each naming who loses access", async ({
+test("#3635: the owner allows one bot one ability, sees today's attempts, turns it off and disconnects, turning off naming who loses access", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -338,7 +338,7 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
  * One confirmed account on an engine of the test's own, 35 bots (more than the app lists), and
  * Settings › App access open on the page. `close` stops it all and opens the record to read.
  */
-async function crowdedDesk(page: Page) {
+async function crowdedDesk(page: Page, count = 35) {
   const errors: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "google-access-"));
   const home = join(dir, "engine");
@@ -375,18 +375,22 @@ async function crowdedDesk(page: Page) {
     });
     await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
     await expect.poll(() => owner.state.connection.status).toBe("connected");
-    remote.fake.address = DESK;
-    remote.fake.subject = randomUUID();
-    const signedIn = await signInGoogle(
-      owner,
-      { kind: "connection.connect", groups: ["mail", "calendar"] },
-      { remote: false },
-      new AbortController().signal,
-      remote.browser,
-    );
-    expect(signedIn.kind).toBe("connected");
+    /** Another account signed in on the stand-in, its own Google identity. */
+    const signIn = async (address: string) => {
+      remote.fake.address = address;
+      remote.fake.subject = randomUUID();
+      const signedIn = await signInGoogle(
+        owner,
+        { kind: "connection.connect", groups: ["mail", "calendar"] },
+        { remote: false },
+        new AbortController().signal,
+        remote.browser,
+      );
+      expect(signedIn.kind).toBe("connected");
+    };
+    await signIn(DESK);
     const desk = owner.state.connections!.accounts[0]!.id;
-    const names = Array.from({ length: 35 }, (_, at) => `Ledger ${at + 1}`);
+    const names = Array.from({ length: count }, (_, at) => `Ledger ${at + 1}`);
     const made: string[] = [];
     for (const name of names) {
       const { made: ids } = await owner.command("bot.create", {
@@ -443,7 +447,7 @@ async function crowdedDesk(page: Page) {
       await stop();
       return new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
     };
-    return { errors, desk, names, made, listed, access, set, pick, close, remove };
+    return { errors, desk, names, made, listed, access, set, pick, close, remove, owner, signIn };
   } catch (error) {
     await remove();
     throw error;
@@ -546,6 +550,109 @@ test("#3881 review: Disconnect takes every bot's access on the account at once, 
     } finally {
       record.close();
     }
+  } finally {
+    await desk.remove();
+  }
+});
+
+test("#3881 review: an open Disconnect question goes, sending nothing, once its account is no longer listed", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const desk = await crowdedDesk(page, 1);
+  try {
+    const { access, owner, signIn } = desk;
+    for (let at = 1; at < 32; at++) await signIn(`stand-in-${at}@example.com`);
+    const picker = access.getByRole("combobox", { name: "Account" });
+    await expect(picker.locator("option")).toHaveCount(32);
+    const old = owner.state.connections!.accounts.at(-1)!;
+    await picker.selectOption(old.id);
+    await access.getByRole("button", { name: "Disconnect account" }).click();
+    const ask = access.getByTestId("access-confirm");
+    await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${old.address}?`);
+    // More accounts signed in elsewhere push it off the list, which keeps the first by id.
+    for (let at = 32; at < 40; at++) {
+      await signIn(`stand-in-${at}@example.com`);
+      if (!owner.state.connections!.accounts.some((each) => each.id === old.id)) break;
+    }
+    expect(owner.state.connections!.accounts.some((each) => each.id === old.id)).toBe(false);
+    const shown = owner.state.connections!.accounts[0]!;
+    await expect(picker).toHaveValue(shown.id);
+    // The question was about that account alone: it goes, and the account now shown stays.
+    await expect(ask).toHaveCount(0);
+    expect(owner.state.connections!.accounts.find((each) => each.id === shown.id)?.state).toBe(
+      "connected",
+    );
+    expect(desk.errors).toEqual([]);
+  } finally {
+    await desk.remove();
+  }
+});
+
+test("#3881 review: Remove for an account no longer listed says so, never to update a current engine", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  // The page's view of the state can be held, as a window that hasn't heard yet.
+  await page.addInitScript(() => {
+    const control = { hold: false, held: 0 };
+    Object.assign(window, { control });
+    window.WebSocket = class extends WebSocket {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        if (!new URL(url).pathname.endsWith("/bridge")) return;
+        this.addEventListener(
+          "message",
+          (event) => {
+            if (!control.hold) return;
+            const { type } = JSON.parse(String(event.data)) as { type: string };
+            if (type !== "state" && type !== "patch") return;
+            control.held++;
+            event.stopImmediatePropagation();
+          },
+          true,
+        );
+      }
+    };
+  });
+  const desk = await crowdedDesk(page, 1);
+  try {
+    const { access, owner, signIn, made } = desk;
+    for (let at = 1; at < 32; at++) await signIn(`stand-in-${at}@example.com`);
+    const picker = access.getByRole("combobox", { name: "Account" });
+    await expect(picker.locator("option")).toHaveCount(32);
+    const old = owner.state.connections!.accounts.at(-1)!;
+    await picker.selectOption(old.id);
+    await owner.command("grant.set", {
+      connectionId: old.id,
+      botId: made[0]!,
+      capability: "read",
+      mode: "allow",
+      reviewed: owner.state.connections!.reviewed,
+    });
+    const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
+    await expect(gmail).toHaveAttribute("aria-checked", "true");
+    await access.getByRole("button", { name: "Remove Ledger 1's access" }).click();
+    await page.evaluate(() => {
+      (window as unknown as { control: { hold: boolean } }).control.hold = true;
+    });
+    for (let at = 32; at < 40; at++) {
+      await signIn(`stand-in-${at}@example.com`);
+      if (!owner.state.connections!.accounts.some((each) => each.id === old.id)) break;
+    }
+    expect(owner.state.connections!.accounts.some((each) => each.id === old.id)).toBe(false);
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as unknown as { control: { held: number } }).control.held),
+      )
+      .toBeGreaterThan(0);
+    await access
+      .getByTestId("access-confirm")
+      .getByRole("button", { name: "Remove access" })
+      .click();
+    const alert = access.getByRole("alert");
+    await expect(alert).toBeVisible();
+    await expect(alert).not.toContainText("Update the engine");
   } finally {
     await desk.remove();
   }
