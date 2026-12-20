@@ -23,6 +23,8 @@
 //   {"level":0.42}            how loud the voice is now, from 0 to 1, at most every 50 ms
 //   {"final":"…"}             Dictate after "stop": the settled words, then the helper exits
 //   {"utterance":"…"}         one settled phrase in a call, empty to clear an abandoned caption
+//   {"paused":true}           after "pause": recognition stopped before reading a reply aloud
+//   {"resumed":true}          after "resume": a fresh recognition request is ready
 //   {"refused":"microphone"}  or "speech": the system refused; nothing was heard
 //   {"failed":"…"}            listening stopped on its own; a sentence says why, and the words
 //                             heard before it stand
@@ -247,7 +249,16 @@ static int listening(BOOL call) {
                                         stopCapture:^{ endAudio(); }];
     if (call) [session callWithClock:^NSTimeInterval {
         return NSProcessInfo.processInfo.systemUptime;
-    } settle:^{ settleCallPiece(); }];
+    } settle:^{ settleCallPiece(); } recognize:^(BOOL on) {
+        if (on) {
+            listenPiece();
+            return;
+        }
+        setRequest(nil);
+        recognizing = nil;
+        [task cancel];
+        task = nil;
+    }];
     [session watchParent];
     [session readCommands:STDIN_FILENO];
     ask();

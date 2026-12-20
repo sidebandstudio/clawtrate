@@ -25,7 +25,9 @@
 /** `stopCapture` turns the microphone off; it is called before any last line is sent. */
 - (instancetype)initWithOutput:(SpeechOutput *)output stopCapture:(void (^)(void))stopCapture;
 /** In a call, ask the recognizer to settle a phrase at a pause. It alone can settle the words. */
-- (void)callWithClock:(NSTimeInterval (^)(void))clock settle:(void (^)(void))settle;
+- (void)callWithClock:(NSTimeInterval (^)(void))clock
+               settle:(void (^)(void))settle
+            recognize:(void (^)(BOOL))recognize;
 @property(nonatomic, readonly) SpeechWords *words;
 /** "stop" came, or the listening ended: nothing new starts. */
 @property(nonatomic, readonly) BOOL over;

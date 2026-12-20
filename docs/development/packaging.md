@@ -69,6 +69,8 @@ Run `pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts` on a Mac 
 
 In `--call-listen`, `words` revises a caption. A pause requests a final result from the on-device recognizer. Only a nonempty `utterance` can start a bot turn. An empty one clears the caption. The next phrase starts fresh. Closing the input pipe stops capture and drops unfinished words. A stalled reader cannot keep the microphone on by filling the queue.
 
+Before reading a reply aloud, send `pause` and wait for `paused`. The helper drops the current phrase and stops passing audio to recognition. After playback, `resume` creates a fresh request and reports `resumed`. Mute and Hang up close the listening helper entirely.
+
 The Mac speech tests feed the session a clock and sample recognition events through a separate pipe. They never run the listening mode of the actual helper.
 
 ## The update feed

@@ -127,6 +127,8 @@ static const float SPEAKING_LEVEL = 0.30f;
     // Calls only. Dictate keeps its own draft across pauses in SpeechWords.
     NSTimeInterval (^_clock)(void);
     void (^_settle)(void);
+    void (^_recognize)(BOOL);
+    BOOL _paused;
     NSString *_partial;
     NSTimeInterval _lastSound;
     NSUInteger _turn;
@@ -143,9 +145,12 @@ static const float SPEAKING_LEVEL = 0.30f;
     return self;
 }
 
-- (void)callWithClock:(NSTimeInterval (^)(void))clock settle:(void (^)(void))settle {
+- (void)callWithClock:(NSTimeInterval (^)(void))clock
+               settle:(void (^)(void))settle
+            recognize:(void (^)(BOOL))recognize {
     _clock = [clock copy];
     _settle = [settle copy];
+    _recognize = [recognize copy];
 }
 
 - (void)end:(NSDictionary *)line {
@@ -153,6 +158,18 @@ static const float SPEAKING_LEVEL = 0.30f;
     _over = YES;
     _stopCapture();
     [_output sendLast:line within:LAST_LINE_SECONDS];
+}
+
+// A reply can start only after this acknowledgement. Discard the recognizer's current
+// phrase before playback and start from a clean request when the reply has ended.
+- (void)setPaused:(BOOL)paused {
+    if (!_recognize || _over || !_capturing || _paused == paused) return;
+    _paused = paused;
+    _partial = nil;
+    _settling = NO;
+    _turn++;
+    _recognize(!paused);
+    if (!_over) [_output send:paused ? @{@"paused": @YES} : @{@"resumed": @YES}];
 }
 
 - (void)readCommands:(int)descriptor {
@@ -177,9 +194,15 @@ static const float SPEAKING_LEVEL = 0.30f;
             if (!end) break;
             NSUInteger length = (NSUInteger)(end - bytes);
             BOOL stop = length == 4 && !memcmp(bytes, "stop", 4);
+            BOOL pause = length == 5 && !memcmp(bytes, "pause", 5);
+            BOOL resume = length == 6 && !memcmp(bytes, "resume", 6);
             [session->_pending replaceBytesInRange:NSMakeRange(0, length + 1) withBytes:NULL length:0];
             if (stop) [session stop];
+            else if (pause) [session setPaused:YES];
+            else if (resume) [session setPaused:NO];
+            else if (session->_recognize) [session fail:@"Speech recognition ran into a problem."];
         }
+        if (session->_pending.length > 64) [session fail:@"Speech recognition ran into a problem."];
     });
     dispatch_resume(_commands);
 }
@@ -198,7 +221,7 @@ static const float SPEAKING_LEVEL = 0.30f;
 }
 
 - (void)level:(float)level {
-    if (_over || !_capturing) return;
+    if (_over || !_capturing || _paused) return;
     if (_settle && _partial && !_settling) {
         NSTimeInterval now = _clock();
         if (level >= SPEAKING_LEVEL) _lastSound = now;
@@ -221,7 +244,7 @@ static const float SPEAKING_LEVEL = 0.30f;
 
 // An empty settle clears a caption. Only a nonempty final result can become a message.
 - (void)callWords:(NSString *)text final:(BOOL)final error:(NSError *)error nextPiece:(void (^)(void))nextPiece {
-    if (_over || !_capturing) return;
+    if (_over || !_capturing || _paused) return;
     BOOL silence = [error.domain isEqualToString:@"kAFAssistantErrorDomain"] && error.code == 1110;
     if ((error && !silence) || text.length > 32000 ||
         (text && [text rangeOfString:@"\0"].location != NSNotFound))

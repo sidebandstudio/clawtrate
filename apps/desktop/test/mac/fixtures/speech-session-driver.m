@@ -66,7 +66,8 @@ int main(int argc, char **argv) {
         }];
         if (argc == 2 && !strcmp(argv[1], "--call-listen"))
             [session callWithClock:^NSTimeInterval { return now; }
-                            settle:^{ note(@{@"settle": @YES}); }];
+                            settle:^{ note(@{@"settle": @YES}); }
+                         recognize:^(BOOL on) { note(@{@"recognizing": @(on)}); }];
         [session watchParent];
         [session readCommands:STDIN_FILENO];
         NSMutableData *pending = [NSMutableData new];

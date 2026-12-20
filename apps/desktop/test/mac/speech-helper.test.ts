@@ -809,6 +809,60 @@ describe.runIf(process.platform === "darwin")("listening between turns on this M
     }
   });
 
+  it("#3662: recognition pauses before the bot speaks and starts with a clean phrase afterwards", async () => {
+    const run = session({ call: true });
+    try {
+      run.event("ready");
+      run.event("words earlier");
+      await marked(run);
+      run.child.stdin!.write("pa");
+      run.child.stdin!.write("use\npause\n");
+      await until(() => run.out.includes('"paused"'), "the pause acknowledgement");
+      run.event("final An earlier reply");
+      run.event("words Echo");
+      run.event("final Echo");
+      run.event("level 0.8");
+      run.event("mark");
+      await until(() => run.notes().filter((n) => n.mark).length === 2, "all playback callbacks");
+      run.child.stdin!.write("resume\nresume\n");
+      await until(() => run.out.includes('"resumed"'), "the new request");
+      run.event("final Another question");
+      await until(() => run.out.includes("Another question"), "words after the reply");
+      run.stop();
+      expect(await run.exit).toBe(0);
+      expect(run.notes().filter((n) => "recognizing" in n)).toEqual([
+        { recognizing: false },
+        { recognizing: true },
+      ]);
+      expect(run.lines()).toEqual([
+        ready,
+        { words: "earlier" },
+        { paused: true },
+        { resumed: true },
+        { utterance: "Another question" },
+      ]);
+    } finally {
+      run.child.stdin!.end();
+    }
+  });
+
+  it("#3662: a pause with no final response stops input instead of sending the last caption", async () => {
+    const run = session({ call: true });
+    try {
+      for (const line of ["ready", "words a draft", "time 2", "level 0"]) run.event(line);
+      await until(() => !!capture(run), "the stalled recognition ending", 8000);
+      expect(await run.exit).toBe(0);
+      expect(run.lines()).toEqual([
+        ready,
+        { words: "a draft" },
+        { level: 0 },
+        { failed: "Speech recognition ran into a problem." },
+      ]);
+    } finally {
+      run.child.stdin!.end();
+    }
+  });
+
   it("#3662: a reader that stops taking settled phrases cannot leave the microphone on or grow the queue forever", async () => {
     const run = session({ call: true, stalled: true });
     run.event("ready");
