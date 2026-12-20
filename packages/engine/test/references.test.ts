@@ -408,4 +408,53 @@ describe("references a person gives a bot", () => {
     const listed = read("bot.files") as { value: { files: { name: string }[] } };
     expect(listed.value.files.map((file) => file.name)).toContain(`skills/${name}/SKILL.md`);
   });
+
+  it("#3868 review: a file there the engine can't read is never written over: its name is refused as taken", () => {
+    const { folder, call } = setUp();
+    call("bot.reference.add", { name: "trip.txt", text: TRIP });
+    const locked = join(folder, "references", "trip.txt");
+    chmodSync(locked, 0o000);
+    onTestFinished(() => chmodSync(locked, 0o644));
+    expect(call("bot.reference.add", { name: "trip.txt", text: "Something else.\n" })).toEqual({
+      refused: referenceTaken("trip.txt"),
+    });
+    chmodSync(locked, 0o644);
+    expect(readFileSync(locked, "utf8")).toBe(TRIP);
+  });
+
+  it("#3868 review: a file is the person's by what it holds: other bytes under its name are missing, the same bytes are theirs", () => {
+    const { folder, call, read } = setUp();
+    call("bot.reference.add", { name: "trip.txt", text: TRIP });
+    const at = join(folder, "references", "trip.txt");
+    const files = () =>
+      (read("bot.references") as { value: { files: { name: string; missing?: true }[] } }).value
+        .files;
+    renameSync(at, join(folder, "trip-moved.txt"));
+    writeFileSync(at, "Harbour Line departs at 9:45 AM from platform 4.\n");
+    expect(files()).toEqual([expect.objectContaining({ name: "trip.txt", missing: true })]);
+    expect(read("bot.reference", { name: "trip.txt" })).toEqual({ refused: REFERENCE_GONE });
+    // The same bytes under that name are the file the person gave, whoever wrote them.
+    writeFileSync(at, TRIP);
+    expect(files()[0]).not.toHaveProperty("missing");
+    expect(read("bot.reference", { name: "trip.txt" })).toEqual({
+      value: { name: "trip.txt", text: TRIP },
+    });
+  });
+
+  it("#3868 review: a file's text reads back exactly as given, a leading byte order mark included", () => {
+    const { call, read } = setUp();
+    const text = "\uFEFFTrip\n";
+    expect(call("bot.reference.add", { name: "trip.txt", text })).toEqual({ value: {} });
+    expect(read("bot.reference", { name: "trip.txt" })).toEqual({
+      value: { name: "trip.txt", text },
+    });
+  });
+
+  it("#3868 review: with a file in place of references/, reading a reference says it is gone", () => {
+    const { folder, call, read } = setUp();
+    call("bot.reference.add", { name: "trip.txt", text: TRIP });
+    rmSync(join(folder, "references"), { recursive: true });
+    writeFileSync(join(folder, "references"), "Not a folder.\n");
+    expect(read("bot.reference", { name: "trip.txt" })).toEqual({ refused: REFERENCE_GONE });
+  });
 });
