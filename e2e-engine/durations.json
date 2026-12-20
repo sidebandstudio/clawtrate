@@ -11,6 +11,7 @@
   "e2e-engine/bot-job.spec.ts": 5.3,
   "e2e-engine/bot-model.spec.ts": 1.7,
   "e2e-engine/bot-names.spec.ts": 1.7,
+  "e2e-engine/bot-skills.spec.ts": 1.5,
   "e2e-engine/bring-bots-over.spec.ts": 4.4,
   "e2e-engine/check-ins.spec.ts": 0.8,
   "e2e-engine/conversation.spec.ts": 13.1,

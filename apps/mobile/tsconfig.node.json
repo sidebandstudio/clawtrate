@@ -40,6 +40,7 @@
     "test/routine-editor.test.ts",
     "test/delete-bot-sheet.test.ts",
     "test/bot-profile.test.ts",
+    "test/memory-list.test.ts",
     "test/fast-mode.test.ts",
     "test/profile-identity.test.ts",
     "test/bot-pictures.test.ts",
