@@ -1,10 +1,11 @@
 // An agent's open requests as the cards a task shows: a question card, or an approval card.
-import type {
-  ApprovalCard,
-  ApprovalDecision,
-  ApprovalStatus,
-  QuestionCard,
-  QuestionStatus,
+import {
+  allowedActionOf,
+  type ApprovalCard,
+  type ApprovalDecision,
+  type ApprovalStatus,
+  type QuestionCard,
+  type QuestionStatus,
 } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
 
@@ -107,7 +108,7 @@ export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
  */
 export function optionFor(request: AgentRequest, decision: ApprovalDecision): string | undefined {
   const engines = decision === "allow-always" && !request.action?.computer;
-  if (engines && request.action?.exact !== true) return undefined;
+  if (engines && !allowedActionOf(request.action)) return undefined;
   const wanted = engines ? "allow-once" : decision;
   return request.options.find((option) => decisionOf(option.id) === wanted)?.id;
 }
