@@ -749,6 +749,12 @@ A person's answer to a bot's question (`request.answer`, a request of kind `ques
 
 A client draws the message from the request it names, never from its words: the answer is the option's label or the words typed, and the question is the request's prompt. An answer from before migration 48 has no message; the client draws it from the request, at the time it was given (`answeredAt`, migration 47), or at the time the question was asked when the request has no `answeredAt`.
 
+### What waits on the person
+
+A waiting task's row in the shell carries `asking`: the open request its `waitingFor` names, picked as `refreshTask` picks it (the first of its running turn, else its first). It has the request's id, turn and kind, its prompt on one line cut at a word (`ASKING_PROMPT_MAX_CHARS`, 240), when it was asked, and an approval's `action` with its command, paths and tool each cut (`ASKING_CALL_MAX_CHARS`, 200); an approval to change more than `ASKING_MAX_PATHS` (4) files carries no paths. A client lists what needs the person from it without opening any task, and since every client gets the shell, a request answered on one leaves `asking` on all. It names no answer and approves nothing: answering stays `request.answer` in the task.
+
+`work.counts` (read scope) counts the runs (turns that started, none brought over by an import) since `since`, an engine time, from the record: one row for each bot, routine and source that had any, with `runs`. A run's source is the message it answered: `routine` (a routine's), `bot` (another bot's, `from_bot`), `person` (sent from an app, `by_client`), else `other`. A client sums the rows for each grouping. The counts say nothing of a provider's limits, which only the subscription's `limits` carry.
+
 ### Linked tasks
 
 `message.send` and `task.create` take `links`: the ids of up to `MAX_MESSAGE_LINKS` (8) tasks. Only these ids link a task; the engine never reads a message's words for a link. Each link is refused, and the whole message with it, when it is not an id, is named twice, is the message's own task, is gone (`LINK_GONE`) or is archived (`LINK_ARCHIVED`). When the refusal is about one id (named twice, the message's own task, gone, archived), the `result` carries that `taskId` beside the `reason`, and a repeat of the command answers the same. A refusal of the list as a whole (not ids, more than 8) names none, and neither does `LINK_NOT_YOURS`, which a caller without `read` gets for any link.

@@ -84,9 +84,11 @@ describe("usage limits on the engine", () => {
           label: "5-hour",
           usedPercent: 12.5,
           resetAt: Date.parse("2026-12-07T20:00:00.000Z"),
+          // Each window's own reading time, for the screen to say when it was read.
+          readAt: seenAt,
           windowMinutes: 300,
         },
-        { label: "Weekly", usedPercent: 40, resetAt: null, windowMinutes: 10080 },
+        { label: "Weekly", usedPercent: 40, resetAt: null, readAt: seenAt, windowMinutes: 10080 },
       ],
       error: null,
       account: "codex:codex",
