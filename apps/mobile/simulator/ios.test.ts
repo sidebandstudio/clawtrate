@@ -3322,7 +3322,8 @@ describe("the iOS app", () => {
           try {
             for (const posture of ["upright", "wide"] as const) {
               await duoPosture(posture);
-              if (name === "bot-profile" && duoTouchTool) scrollDuoUntilVisible("Effort", "DOWN");
+              if (name === "bot-profile" && duoTouchTool)
+                scrollDuoUntilVisible("How hard it thinks", "DOWN");
               await pause(900);
               await shoot(`${name}-${posture}`, "dark");
             }
@@ -8188,13 +8189,13 @@ describe("the iOS app", () => {
           await steps(`engine-profile-model-row-${tag}`, [
             ...chatAction("Task details"),
             waitFor({ id: "task-info" }, 20_000),
-            waitFor({ id: "task-model-row", text: lit("Model, Codex's default") }, 30_000),
+            waitFor({ id: "task-model-row", text: lit("Model, Codex picks") }, 30_000),
           ]);
           await shoot(`engine-profile-model-row-${tag}`, "dark");
           await steps(`engine-profile-picker-${tag}`, [
             tap({ id: "task-model-row" }),
             waitFor({ id: "task-model-page" }, 20_000),
-            see({ id: "task-model-choice", text: lit("Codex's default, Garden Large today") }),
+            see({ id: "task-model-choice", text: lit("Codex picks, Garden Large today") }),
             see({ id: "task-model-choice", text: "Garden Large" }),
             see({ id: "task-model-choice", text: "Garden Small" }),
             notSee({ text: ".*garden-.*" }),
@@ -8214,7 +8215,7 @@ describe("the iOS app", () => {
             // Below "What it's for" at the largest text size, so the row is scrolled to first; its
             // value reads "Not reported" until the bot's settings arrive, so it is waited for there.
             scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
-            waitFor({ id: "profile-model-value", text: lit("Codex's default") }, 30_000),
+            waitFor({ id: "profile-model-value", text: lit("Codex picks") }, 30_000),
             scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
@@ -8416,7 +8417,10 @@ describe("the iOS app", () => {
       const fast = { id: "bot-fast-mode" };
       const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
       // The system's menu reads as one button: its name, then the level that is set.
-      const value = (text: string) => ({ id: "profile-effort", text: `Effort, ${text}` });
+      const value = (text: string) => ({
+        id: "profile-effort",
+        text: `How hard it thinks, ${text}`,
+      });
       const change = { id: "profile-effort" };
       // The menu's items carry no id: each is its level's word.
       const high = "High";
@@ -8521,11 +8525,17 @@ describe("the iOS app", () => {
         ),
         tap({ id: "profile-rules" }),
         // Codex holds a tool server's rule and the shell's only while the bot may change any file.
-        waitFor({ ...mail, text: "No mail, Can't use any of mail's tools\\., Bypassable" }, 30_000),
-        see({ id: "profile-rule-shell", text: "No shell, Can't run commands\\., Bypassable" }),
+        waitFor(
+          { ...mail, text: "Can't use mail, Blocks all of mail's tools\\., Bypassable" },
+          30_000,
+        ),
+        see({
+          id: "profile-rule-shell",
+          text: "Can't run programs on this computer, Blocks commands and scripts\\., Bypassable",
+        }),
         // Why sits behind the row's "i".
         tap(mail),
-        waitFor({ ...mail, text: "No mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
+        waitFor({ ...mail, text: "Can't use mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
         // What its agent reported, to add.
         scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
         still,
@@ -8573,7 +8583,7 @@ describe("the iOS app", () => {
       const [teasel] = (await engineBots(url, credential, ["Teasel"], ENGINE_RULER)) as [string];
       await engineSetBotRules(url, credential, teasel, { deny: ["mcp__mail"] });
       const key = await engineTask(url, credential, teasel, "Send the reading list.", "Mail");
-      const row = { id: "engine-line", text: lit("Blocked: using mail. Rule: No mail.") };
+      const row = { id: "engine-line", text: lit("Blocked: using mail. Rule: Can't use mail.") };
       launch({ fresh: true, engine: true });
       await steps("engine-blocked-row", [
         waitFor({ id: "home" }, 120_000),

@@ -258,20 +258,20 @@ describe("accounts on the engine", () => {
       ["kiro:kiro", "kiro", "ok"],
     ]);
     expect(accounts.models).toEqual([
-      expect.objectContaining({ provider: "codex", id: DEFAULT_MODEL, name: "Codex's default" }),
+      expect.objectContaining({ provider: "codex", id: DEFAULT_MODEL, name: "Codex picks" }),
       expect.objectContaining({
         provider: "claude",
         id: DEFAULT_MODEL,
-        name: "Claude Code's default",
+        name: "Claude Code picks",
       }),
       expect.objectContaining({
         provider: "opencode",
         id: DEFAULT_MODEL,
-        name: "OpenCode's default",
+        name: "OpenCode picks",
       }),
-      expect.objectContaining({ provider: "kiro", id: DEFAULT_MODEL, name: "Kiro's default" }),
+      expect.objectContaining({ provider: "kiro", id: DEFAULT_MODEL, name: "Kiro picks" }),
     ]);
-    expect(defaultModelName("claude")).toBe("Claude Code's default");
+    expect(defaultModelName("claude")).toBe("Claude Code picks");
   });
 
   it("makes a bot on an added subscription as New bot sends it, with no model, and it answers", async () => {

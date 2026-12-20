@@ -89,7 +89,7 @@ export const ENGINE_CONNECT_WORDS = {
   cantReachLine: "Clawtrate keeps trying.",
   check: (name: string, tailscale: boolean) =>
     tailscale
-      ? `Check that ${name} is on and connected to Tailscale.`
+      ? `Check that ${name} is on and connected to your private network (Tailscale).`
       : `Check that your phone is on the same Wi-Fi as ${name}.`,
   tryNow: "Try now",
   versions: (name: string) => `This iPhone and ${name} are on different versions`,
