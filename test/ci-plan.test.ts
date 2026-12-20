@@ -19,6 +19,7 @@ import {
   plan,
   SWITCHES,
   verdict,
+  visualLight,
   VISUAL_ENGINE_PATHS,
   type Plan,
   type Run,
@@ -415,10 +416,35 @@ describe("ci.yml", () => {
     }
   });
 
-  it("omits duplicate light scenes only for pull requests and merge groups", () => {
-    expect(ci).toContain(
-      "CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}",
-    );
+  it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
+    expect(workflow.jobs.changes!.steps[0]).toMatchObject({
+      with: {
+        "fetch-depth": 2,
+        "sparse-checkout": "/.github/scripts/\n/package.json\n",
+        "sparse-checkout-cone-mode": false,
+      },
+    });
+    expect(ci).toContain("PR_BASE: ${{ github.event.pull_request.base.sha }}");
+  });
+
+  it("#2761: checks both themes when a pull request updates only one record of a pair", () => {
+    const light = "visual/baselines/linux/settings-light-phone.aria.yml";
+    const dark = "visual/baselines/linux/settings-dark-phone.aria.yml";
+    for (const event of ["pull_request", "merge_group"]) {
+      const mode = (files: string[] | null, present = true) =>
+        visualLight({ event, files }, () => present);
+      expect(mode([dark])).toBe("");
+      expect(mode([light])).toBe("");
+      expect(mode([light, dark], false)).toBe("");
+      expect(mode(null)).toBe("");
+      expect(mode([dark, light])).toBe("twinless");
+      expect(mode([dark], false)).toBe("twinless");
+      expect(mode(["packages/ui/src/example.ts"])).toBe("twinless");
+    }
+    for (const event of ["push", "schedule", "workflow_dispatch"])
+      expect(visualLight({ event, files: [light, dark] })).toBe("");
+    expect(ci).toContain("visual-light: ${{ steps.plan.outputs.visual-light }}");
+    expect(ci).toContain("CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}");
     expect(ci.match(/CLAWTRATE_VISUAL_LIGHT/g)).toHaveLength(1);
   });
 
