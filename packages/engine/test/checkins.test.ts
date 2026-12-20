@@ -758,10 +758,13 @@ describe("check-ins", () => {
       value: { hits: { excerpt: string; role: string; checkInId?: string }[] };
     };
     expect(
-      found.value.hits.map(({ excerpt, role, checkInId }) => [excerpt, role, checkInId]),
+      // Both at one instant: their order is their ids'.
+      found.value.hits
+        .map(({ excerpt, role, checkInId }) => [excerpt, role, checkInId])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
     ).toEqual([
-      ["Plan the week.", "person", undefined],
       ["Plan the day.", "person", id],
+      ["Plan the week.", "person", undefined],
     ]);
   });
 
