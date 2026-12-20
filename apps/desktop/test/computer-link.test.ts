@@ -43,6 +43,18 @@ it("#3348: a Mac engine with or without Link stays idle, including beside an old
   expect(existsSync(launched)).toBe(false);
 });
 
+it("#3348: a running Mac app's invitation cannot pass to a replacement at the same path", () => {
+  const program = read("engine-link.m");
+  expect(program).toContain("engine, prepare, wake, desktop");
+  expect(program).toContain("installed(raw) && selectRecipient(raw)");
+  expect(program).toContain("if (connection->recipient) return !connection->recipient.terminated;");
+  expect(program).toContain("runningApplicationWithProcessIdentifier:pid");
+  expect(program).toContain('stringWithFormat:@"--computer-link=%s", marker');
+  const channel = read("link-channel.c");
+  expect(channel).toMatch(/checks->installed\(.*marker = open\(/s);
+  expect(channel).toContain("checks->wake(checks->context, offer + strlen(root) + 1)");
+});
+
 it("#3348: both ends require a signed peer from the same user and remain disabled at startup", () => {
   const program = read("engine-link.m");
   const module = read("link-module.m");
@@ -58,7 +70,8 @@ it("#3348: both ends require a signed peer from the same user and remain disable
   expect(program).toContain(
     "config.activates = config.addsToRecentItems = config.promptsUserIfNeeded = NO;",
   );
-  expect(program).toContain("signedPeer(fd, @APP_ID) isEqualToString:expected");
+  expect(program).toContain("signedPeerProcess(fd, @APP_ID, &pid)");
+  expect(program).toContain("matchingDesktop(expected, path, connection->recipient, peer)");
   expect(module).toContain("signedPeer(fd, @LINK_ID)");
   expect(module).toMatch(/linkEnabled && getuid\(\).*signedGuest\(.*@APP_ID/s);
   expect(trust).toMatch(/getpeereid.*uid != getuid\(\).*LOCAL_PEERTOKEN.*kSecGuestAttributeAudit/s);

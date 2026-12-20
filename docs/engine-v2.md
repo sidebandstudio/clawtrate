@@ -218,7 +218,9 @@ Only tests connect a Mac session to the menu bar so far. With no visible window,
 
 In the staged desktop connection, only one engine can use the Mac at a time. The app accepts a single verified invitation while idle. It discards competing invitations and those left over from before Stop, lock or sleep. A late Stop from a previous connection cannot end a new session.
 
-A background launch exits if no verified connection arrives. Opening the desktop during the wait or the session keeps the same process alive. After sleep and lock, a running desktop waits for both wake and unlock before accepting a new invitation.
+If the app is running, only that instance can answer the invitation, even if another starts at the same path. A background launch can consider only its own invitation from the first directory listing. Both processes still verify each other. Opening the desktop keeps the same process alive, and a background launch exits if no verified connection arrives.
+
+If the app loses the directory watch, it ends the session. An open app watches again when the directory returns. It ignores every invitation in the first complete listing, just as it does on a normal launch. After sleep and lock, it waits for both wake and unlock before accepting a new invitation.
 
 ### In the desktop app
 
