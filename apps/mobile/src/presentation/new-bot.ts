@@ -64,6 +64,8 @@ export type NewBotDraft = {
   /** Null until New bot opens and gives it `firstLook`. */
   picture: AvatarChoice | null;
   account: string | null;
+  /** Unset: it asks before changes. */
+  permissions?: "full" | "ask";
 };
 
 export const freshNewBot = (): NewBotDraft => ({

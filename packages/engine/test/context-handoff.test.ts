@@ -298,7 +298,7 @@ describe("a task's new agent conversation", () => {
     const codex = agent("codex", [[say("Noted.")]]);
     const e = await engine({ codex: codex.adapter });
     await e.send("Remember the launch is on Friday");
-    await command(e.peer, "bot.update", { botId: e.botId, permissions: "ask" });
+    await command(e.peer, "bot.update", { botId: e.botId, permissions: "full" });
     await e.send("When is the launch?");
 
     expect(codex.opened).toHaveLength(2);
