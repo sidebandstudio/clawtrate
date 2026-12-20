@@ -352,3 +352,93 @@ test("#3815 review: a thread dropped on the stand-in, its link check answered af
   );
   expect(kept.some((key) => key.endsWith(`|${standIn}`))).toBe(false);
 });
+
+/** The stand-in's own kept words and tasks: none once its conversation arrived. */
+async function keptAtStandIn(page: Page, standIn: string) {
+  return page.evaluate(
+    (key) =>
+      Object.keys(localStorage).filter(
+        (each) =>
+          (each.startsWith("clawtrate.draft.") || each.startsWith("clawtrate.draft-tasks.")) &&
+          each.endsWith(`|${key}`),
+      ),
+    standIn,
+  );
+}
+
+test("#3815 review: a thread dropped on an empty stand-in, its link check answered after the conversation arrives, shows in the arrived chat", async ({
+  page,
+}) => {
+  const otherId = await seedBot(URL, "Bugleweed");
+  const otherKey = await seedTask(URL, otherId, "Pot list");
+  const { gatewayId } = await seedConnection(URL, otherId);
+  const { bridge, standIn } = await openStandIn(page, "Speedwell");
+  await expect(field(page)).toHaveValue("");
+
+  // Nothing typed, so nothing to carry: the arrived chat draws a composer of its own.
+  bridge.holdLinks();
+  const markdown = threadLinkMarkdown({ gateway: gatewayId!, key: otherKey }, "Pot list")!;
+  await field(page).evaluate(
+    (box, [type, data]) => {
+      const transfer = new DataTransfer();
+      transfer.setData(type!, data!);
+      for (const kind of ["dragenter", "dragover", "drop"])
+        box.dispatchEvent(
+          new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer: transfer }),
+        );
+    },
+    [THREAD_DRAG_TYPE, markdown],
+  );
+  await expect.poll(() => bridge.sent.filter((each) => each.type === "linkTasks").length).toBe(1);
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  bridge.releaseLinks();
+  await expect(threadChips(page).filter({ hasText: "Pot list" })).toBeVisible();
+
+  // Opened again, the chip is the arrived chat's.
+  await botRow(page, "Bugleweed").click();
+  await expect(threadChips(page)).toHaveCount(0);
+  await botRow(page, "Speedwell").click();
+  await expect(threadChips(page).filter({ hasText: "Pot list" })).toBeVisible();
+  expect(await keptAtStandIn(page, standIn)).toEqual([]);
+});
+
+test("#3815 review: words heard by Dictate in the stand-in go into the arrived chat's draft as its conversation arrives, never the stand-in's", async ({
+  page,
+}) => {
+  await page.addInitScript(() => Object.assign(window, { clawtrateScriptedCall: "on" }));
+  await seedBot(URL, "Brookweed");
+  const { bridge, standIn } = await openStandIn(page, "Toadrush");
+  await typeWithCaret(page, WORDS, WORDS);
+
+  const composer = page.getByTestId("composer");
+  await composer.getByRole("button", { name: "Dictate", exact: true }).click();
+  const bar = composer.getByRole("group", { name: "Dictation" });
+  await expect(bar).toBeVisible();
+  const speech = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { clawtrateScriptedCall: { speech: { microphoneOn: boolean } } })
+          .clawtrateScriptedCall.speech.microphoneOn,
+    );
+  await expect.poll(speech).toBe(true);
+  await page.evaluate(() =>
+    (
+      window as unknown as { clawtrateScriptedCall: { speech: { say(text: string): boolean } } }
+    ).clawtrateScriptedCall.speech.say("and the pots"),
+  );
+  await expect(page.getByTestId("dictation-words")).toContainText("and the pots");
+
+  // The conversation arrives after the words were heard: they go into the arrived chat's draft,
+  // after the words typed, as the stand-in's box goes.
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  await expect(field(page)).toHaveValue(/^Water the beds on the left\s*and the pots/);
+  await expect(bar).toHaveCount(0);
+
+  // Opened again, the words are the arrived chat's, and nothing was written for the stand-in.
+  await botRow(page, "Brookweed").click();
+  await botRow(page, "Toadrush").click();
+  await expect(field(page)).toHaveValue(/^Water the beds on the left\s*and the pots/);
+  expect(await keptAtStandIn(page, standIn)).toEqual([]);
+});
