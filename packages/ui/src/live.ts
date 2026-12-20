@@ -625,7 +625,7 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Steer" | "Queue" | "Hold" | "Answer" | null;
+  modeWord: "Now" | "After" | "Wait" | "Answer" | null;
   /** The open question eligible for Send answer, even while Queue is selected. */
   answers: QuestionCard | null;
   /** The question that offers Queue, even when a chip prevents a typed answer. */
@@ -678,7 +678,7 @@ export function composerFor(
       ? "Type your answer, or pick one above"
       : "Pick an answer above"
     : `Answer above, or message ${options.bot}`;
-  const holdWord = answers ? "Answer" : "Hold";
+  const holdWord = answers ? "Answer" : "Wait";
   if (!run || !transcript) {
     return {
       placeholder: away
@@ -729,7 +729,7 @@ export function composerFor(
     stoppable:
       isActive(run.state) && !offline && runningRunId(transcript, run.id) === run.id ? run : null,
     stopping: false,
-    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "Queue" : "Steer",
+    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "After" : "Now",
     menu: held ? "hold" : "run",
     offline,
     answers,
@@ -743,11 +743,11 @@ export function sendName(mode: SendMode): string {
     case "send":
       return "Send";
     case "steer":
-      return "Request a steer";
+      return "Tell it now";
     case "queue":
-      return "Queue after this turn";
+      return "Send when it's done";
     case "hold":
-      return "Hold until you answer";
+      return "Wait for my answer";
   }
 }
 
@@ -1323,6 +1323,16 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   return "The model's provider refused the request.";
 }
 
+/** Engine failure kinds whose card says to change something first: the same send fails again. */
+const CHANGE_FIRST = new Set([
+  "model-refused",
+  "not-found",
+  "not-signed-in",
+  "auth-required",
+  "choice-needed",
+  "home-changed",
+]);
+
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
 
@@ -1397,6 +1407,11 @@ export function turnErrorOf(
   const resentAway = sentAgain?.away === true;
   // A not-run retry that left and has not settled as a failure.
   const sending = sentAgain?.sending === true;
+  // Try again leads only where sending the same again can work (#3774).
+  const retryLeads =
+    !repeated &&
+    reason !== "Choose another model for this bot." &&
+    !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
   return {
     earlier,
     notRun,
@@ -1409,6 +1424,7 @@ export function turnErrorOf(
     reason,
     details,
     resentAway,
+    retryLeads,
   };
 }
 

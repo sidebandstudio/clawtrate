@@ -356,8 +356,8 @@ test.describe("questions", () => {
       await field.fill(later);
       await expect(button).toHaveAccessibleName("Send answer");
       await page.getByRole("button", { name: "How to send: Answer" }).click();
-      await page.getByRole("menuitemradio", { name: "Queue after this turn" }).click();
-      await expect(button).toHaveAccessibleName("Queue after this turn");
+      await page.getByRole("menuitemradio", { name: "Send when it's done" }).click();
+      await expect(button).toHaveAccessibleName("Send when it's done");
       await expect(page.getByTestId("needs-you")).toContainText(
         "Queued messages still run if you stop.",
       );
@@ -366,7 +366,7 @@ test.describe("questions", () => {
       const shelf = page.getByTestId("shelf-row");
       await expect(shelf).toHaveCount(1);
       await expect(shelf).toContainText(later);
-      await expect(shelf).toContainText("Queued");
+      await expect(shelf).toContainText("Sends when it's done");
       await expect(card).toHaveAttribute("data-state", "pending");
       await expect(button).toHaveAccessibleName("Send answer");
       await expect
@@ -414,12 +414,12 @@ test.describe("questions", () => {
         buffer: Buffer.from(solidPng(48, 32, [30, 100, 140])),
       });
       await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(1);
-      await page.getByRole("button", { name: "How to send: Hold" }).click();
-      await page.getByRole("menuitemradio", { name: "Queue after this turn" }).click();
-      await expect(button).toHaveAccessibleName("Queue after this turn");
+      await page.getByRole("button", { name: "How to send: Wait" }).click();
+      await page.getByRole("menuitemradio", { name: "Send when it's done" }).click();
+      await expect(button).toHaveAccessibleName("Send when it's done");
       await page.getByRole("button", { name: "Remove map.png" }).click();
       await expect(page.locator(".attachments .chip")).toHaveCount(0);
-      await expect(button).toHaveAccessibleName("Queue after this turn");
+      await expect(button).toHaveAccessibleName("Send when it's done");
       await field.press("Enter");
       await expect(page.getByTestId("shelf-row")).toContainText(later);
       await expect(button).toHaveAccessibleName("Send answer");
