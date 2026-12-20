@@ -123,7 +123,7 @@ export function macConnection(lib: string, team: string, check: Check = verify) 
   let sequence = 0;
   let invalidThrough = 0;
   let openedThrough = 0;
-  let ready: { id: number; file: string } | undefined;
+  let ready: { id: number; file: string; request: AbortSignal } | undefined;
 
   async function checked(signal: AbortSignal) {
     signal.throwIfAborted();
@@ -156,7 +156,8 @@ export function macConnection(lib: string, team: string, check: Check = verify) 
         // A second viewer can join a connection opened while its check was in
         // flight. That answer cannot reopen it or override a later refusal.
         if (id <= invalidThrough) return "failed";
-        if (id > openedThrough && (!ready || id > ready.id)) ready = { id, file: expected };
+        if (id > openedThrough && (!ready || ready.request.aborted || id > ready.id))
+          ready = { id, file: expected, request: signal };
         return "ready";
       }
       invalidThrough = Math.max(invalidThrough, id);
@@ -195,7 +196,10 @@ export function macConnection(lib: string, team: string, check: Check = verify) 
       ready = undefined;
       openedThrough = sequence;
       try {
-        if (expected && expected.file === identity(file)) return offer(file, signal);
+        // The shared session has its own lifetime. The request that made
+        // this handoff possible must still be live when the session starts.
+        if (expected && !expected.request.aborted && expected.file === identity(file))
+          return offer(file, signal);
       } catch {
         // A replacement needs a new inspection.
       }

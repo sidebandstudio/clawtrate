@@ -221,6 +221,21 @@ describe.runIf(process.platform !== "win32")("the private Mac child", () => {
     expect(f.calls()).toEqual(["--inspect", "--inspect"]);
   });
 
+  it("#3348: a cancelled Mac check cannot launch the app for another session", async () => {
+    const f = fixture();
+    const request = new AbortController();
+    expect(await f.inspect(request.signal)).toBe("ready");
+    request.abort();
+    expect(() => f.open(f.signal)).toThrow(unavailable);
+    expect(f.calls()).toEqual(["--inspect"]);
+    expect(await f.inspect(f.signal)).toBe("ready");
+    const stream = f.open(f.signal);
+    expect(String((await once(stream, "data"))[0])).toBe("attached");
+    const closed = once(stream, "close");
+    f.controller.abort();
+    await closed;
+  });
+
   it("#3348: a late inspection cannot override a more recent display failure", async () => {
     const f = fixture();
     const waiting = Promise.withResolvers<void>();
