@@ -33,12 +33,19 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => own?.stop());
 
+/** The bots opened before in this file, each with a conversation an earlier test wrote to. */
+const opened = new Set<string>();
+
 async function openBot(page: Page, name: string) {
   await page.goto(own.url);
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
     .click();
+  // Its earlier conversation read first, so a count of its replies made next counts them all.
+  if (opened.has(name))
+    await expect(page.getByTestId("transcript")).toHaveAttribute("data-status", "ready");
+  opened.add(name);
 }
 
 /** Sends `text` and waits for the bot's `reply` to it: one more of them than before. */
