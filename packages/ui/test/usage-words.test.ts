@@ -26,6 +26,9 @@ import {
   limitWords,
   meterTone,
   moreTasks,
+  noPlanLimits,
+  planCard,
+  resetWhen,
   reachedLine,
   reportFits,
   sourceBars,
@@ -342,13 +345,13 @@ describe("a provider's limit, in the app's words", () => {
   });
 
   it("F-235: the Usage page's heading and spoken line name the window in the app's words", () => {
-    const week = limitWords("OpenAI", { label: "168h", usedPercent: 92, resetAt: null }, null);
+    const week = limitWords("OpenAI", { label: "168h", usedPercent: 92, resetAt: null }, null, 0);
     expect(week.heading).toBe("OpenAI · Weekly");
     expect(
-      limitWords("Claude", { label: "5h", usedPercent: 40, resetAt: null }, null).heading,
+      limitWords("Claude", { label: "5h", usedPercent: 40, resetAt: null }, null, 0).heading,
     ).toBe("Claude · 5-hour");
     expect(
-      limitWords("Claude", { label: "Opus", usedPercent: 40, resetAt: null }, null).heading,
+      limitWords("Claude", { label: "Opus", usedPercent: 40, resetAt: null }, null, 0).heading,
     ).toBe("Claude · Opus");
     expect(week.spoken).toBe("OpenAI's weekly limit: 92% used");
   });
@@ -382,5 +385,40 @@ describe("an agent that never reports its limits", () => {
       { agent: "kiro", state: "ready" },
     ] as never;
     expect(quietAgents(both, ready)).toEqual(["opencode", "kiro"]);
+  });
+});
+
+describe("a plan's card", () => {
+  const now = new Date(2026, 11, 19, 9, 0).getTime();
+  const hour = 3_600_000;
+
+  it("#3706: a window that resets within a day says the time, a later one the date", () => {
+    expect(resetWhen(now + 2 * hour, now)).toBe(`today at ${clock(now + 2 * hour)}`);
+    expect(resetWhen(now + 20 * hour, now)).toBe(`tomorrow at ${clock(now + 20 * hour)}`);
+    expect(resetWhen(now + 3 * 24 * hour, now)).toBe("Dec 22");
+  });
+
+  it("#3706: leads with the share of the window with the least left, then its reset and the others'", () => {
+    const card = planCard(
+      "Your Claude plan",
+      [
+        { label: "Weekly", usedPercent: 18.4, resetAt: now + 4 * 24 * hour },
+        { label: "5-hour", usedPercent: 42, resetAt: now + 2 * hour },
+        // Its reset has passed: what it says was used is no longer so.
+        { label: "Opus", usedPercent: 99, resetAt: now - hour },
+      ],
+      now,
+    );
+    expect(card).toEqual({
+      percent: "42%",
+      line: `Resets today at ${clock(now + 2 * hour)} · weekly limit 18% used`,
+      width: 42,
+      tone: undefined,
+      summary: `42% used · resets today at ${clock(now + 2 * hour)} · weekly limit 18% used`,
+      spoken: `Your Claude plan: 42% used, resets today at ${clock(now + 2 * hour)}, weekly limit 18% used.`,
+    });
+    expect(planCard("Your Claude plan", [], now)).toBeNull();
+    expect(noPlanLimits("claude")).toBe("Claude hasn't shared this plan's limits yet.");
+    expect(noPlanLimits("codex")).toBe("ChatGPT hasn't shared this plan's limits yet.");
   });
 });

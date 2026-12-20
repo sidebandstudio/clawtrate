@@ -1,10 +1,10 @@
 - status
-- region "Providers":
+- region "Subscriptions":
   - button "Back to settings"
-  - heading "Providers" [level=3]
+  - heading "Subscriptions" [level=3]
   - list:
     - listitem:
-      - button "Codex · Default, Couldn't check Codex. Open.": Codex · Default Couldn't check Codex.
+      - button "Your ChatGPT plan, Couldn't check Codex. Open.": Your ChatGPT plan Couldn't check Codex.
       - button "Check again for Codex": Check again
   - status
 - status

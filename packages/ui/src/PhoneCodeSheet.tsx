@@ -11,7 +11,13 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 
 /** The QR code as one SVG path, with a quiet zone of four modules, drawn here on the device. */
-export function PhoneQr({ text }: { text: string }) {
+export function PhoneQr({
+  text,
+  label = "QR code of the setup code",
+}: {
+  text: string;
+  label?: string;
+}) {
   const path = useMemo(() => {
     const modules = toQR(text);
     const size = Math.round(Math.sqrt(modules.length));
@@ -25,7 +31,7 @@ export function PhoneQr({ text }: { text: string }) {
       className="phone-qr"
       viewBox={`0 0 ${path.view} ${path.view}`}
       role="img"
-      aria-label="QR code of the setup code"
+      aria-label={label}
       shapeRendering="crispEdges"
     >
       <path d={path.d} fill="currentColor" />

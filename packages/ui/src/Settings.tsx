@@ -1,7 +1,7 @@
 // Settings, opened with the rail's gear or Cmd/Ctrl+, (bots.md section 7). A page, not a window:
 // the rail's list of bots gives way to "Back to chats" and the list of sections, and the chosen
 // section stands where the chat was. A section is rows; a row that holds more opens a page one
-// level down, with a way back. It opens on Providers (Accounts on a gateway). Escape, or Back to
+// level down, with a way back. It opens on Your plan (Accounts on a gateway). Escape, or Back to
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
@@ -73,6 +73,7 @@ function useNarrow(): boolean {
 
 import {
   sectionNameOn,
+  sectionsOn,
   SETTINGS_SECTIONS,
   SettingsSlotsContext,
   type SettingsSection,
@@ -408,7 +409,7 @@ export function Settings({
   accounts: AccountsState;
   bots: readonly Bot[];
   waitingMessages: string;
-  /** The section to open on; otherwise Providers (Accounts on a gateway). */
+  /** The section to open on; otherwise Your plan (Accounts on a gateway). */
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
   initialAccount?: string | null;
@@ -434,7 +435,9 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  const [section, setSectionState] = useState<Section>(() => initialSection ?? "accounts");
+  const [section, setSectionState] = useState<Section>(
+    () => initialSection ?? (engine ? "usage" : "accounts"),
+  );
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -645,9 +648,11 @@ export function Settings({
   );
 
   const accountsSection = useAccountsSection({
-    // On the engine, Providers stands in this section's place and looks at the agents itself, once
-    // each time it is opened: this section's own look on opening and its finder ask nothing more.
-    refreshOnOpen: section !== "updates" && !(engine && section === "accounts"),
+    // On the engine, Subscriptions stands in this section's place and looks at the agents itself,
+    // once each time it is opened: this section's own look on opening and its finder ask nothing
+    // more, nor does Your plan, where Settings opens.
+    refreshOnOpen:
+      section !== "updates" && !(engine && (section === "accounts" || section === "usage")),
     shown: section === "accounts" && !engine,
     accounts,
     bots,
@@ -852,7 +857,7 @@ export function Settings({
     <nav className="b-nav" aria-label="Settings" ref={navRef}>
       {backToChats}
       <h2 id="settings-title">Settings</h2>
-      {SETTINGS_SECTIONS.map(([id, label]) => (
+      {sectionsOn(engine).map(([id, label]) => (
         <button
           key={id}
           type="button"

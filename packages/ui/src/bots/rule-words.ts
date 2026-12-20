@@ -2,7 +2,13 @@
 // section, and the chat's row for a call they blocked. Plain text, no React and no DOM, so the phone
 // takes them too. What a rule is about is read from its pattern as the engine reads it
 // (`packages/agents/src/rules.ts`), which an app does not import.
-import type { Bot, BotRulesChange } from "@clawtrate/core";
+import {
+  fileName,
+  toolWords,
+  type AllowedAction,
+  type Bot,
+  type BotRulesChange,
+} from "@clawtrate/core";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 
 type Rules = NonNullable<Bot["rules"]>;
@@ -106,10 +112,13 @@ export const RULES_AGENTS: readonly string[] = ["claude", "codex"];
 
 /**
  * Whether a bot's settings show its Rules row: on an agent that can hold a rule, or wherever the
- * bot already has rules, which keep it from running there until removed.
+ * bot already has rules, which keep it from running there until removed, or actions it may do
+ * without asking.
  */
-export const rulesOffered = (bot: Pick<Bot, "rules">, agent: string | null): boolean =>
-  (agent !== null && RULES_AGENTS.includes(agent)) || bot.rules !== undefined;
+export const rulesOffered = (bot: Pick<Bot, "rules" | "allowed">, agent: string | null): boolean =>
+  (agent !== null && RULES_AGENTS.includes(agent)) ||
+  bot.rules !== undefined ||
+  bot.allowed !== undefined;
 
 const programOf = (agent: string | null) =>
   (agent === null ? undefined : ENGINE_AGENT_NAMES[agent]) ?? "this agent";
@@ -231,3 +240,32 @@ export function rulesSummary(rules: Rules | undefined): string {
   if (statuses.every((each) => each === "enforced")) return `${count}, enforced`;
   return statuses.includes("not-enforced") ? `${count}, not all enforced` : `${count}, bypassable`;
 }
+
+/** Under the rules, what the bot does without asking. */
+export const ALLOWED_LABEL = "Allowed without asking";
+export const allowedLead = (name: string) =>
+  `You answered Always allow for these. Remove one and ${name} asks again.`;
+
+/** Characters of a command a sentence names; Details and Rules show the whole. */
+const SAID_COMMAND_CHARS = 60;
+
+/** What an allowed action has the bot do, after its name: "runs git status", "changes notes.md". */
+export function allowedDoes(action: AllowedAction): string {
+  if (action.kind === "file_change") return `changes ${fileName(action.path)}`;
+  if (action.kind === "tool") return `uses ${toolWords(action.tool)}`;
+  const [line = ""] = action.command.split("\n");
+  const cut = line.length > SAID_COMMAND_CHARS || line !== action.command;
+  return `runs ${cut ? `${line.slice(0, SAID_COMMAND_CHARS).trimEnd()}…` : line}`;
+}
+
+/** An allowed action as Rules lists it: "Run a command" over its text, "Change notes.md" over its path. */
+export function allowedRow(action: AllowedAction): { title: string; detail: string } {
+  if (action.kind === "command") return { title: "Run a command", detail: action.command };
+  if (action.kind === "file_change")
+    return { title: `Change ${fileName(action.path)}`, detail: action.path };
+  return { title: `Use ${toolWords(action.tool)}`, detail: action.tool };
+}
+
+/** The chat's line after "Always allow". */
+export const alwaysAllowedLine = (name: string, action: AllowedAction): string =>
+  `Always allowed. ${name} ${allowedDoes(action)} without asking.`;

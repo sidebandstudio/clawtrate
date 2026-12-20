@@ -90,12 +90,12 @@ export function makeView(db: DatabaseSync): MakeView {
 /**
  * Inside the write of every accepted command a client sent (one the scope table has, under an id
  * that is not the engine's): each bot a bot made that the command names, or whose task or check-in
- * it names, or that its events touch, is from then on used by a person. Undo's own command is not
- * a use. A command added later passes here too.
+ * it names, or that its events touch, is from then on used by a person. Undo and grant changes
+ * never count as use, so grants cannot affect what a paired device can undo.
  */
 export function markClientUse(db: DatabaseSync, command: Command, events: StoredEvent[]): void {
   if (command.id.startsWith(REPORT_ID_PREFIX) || commandScope(command.kind) === undefined) return;
-  if (command.kind === "bot.make.undo") return;
+  if (command.kind === "bot.make.undo" || command.kind === "grant.set") return;
   const bots: unknown[] = [command.payload.botId];
   const tasks: unknown[] = [command.payload.taskId];
   const checkIns: unknown[] = [command.payload.checkInId];
@@ -166,7 +166,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (typeof name === "string" && NOT_ONE_LINE.test(name)) {
       return { refused: "A bot's name is one line of text." };
     }
-    // Every setting is the maker's, so no default (permissions' "full" among them) applies; only
+    // Every setting is the maker's, so no default (permissions' "ask" among them) applies; only
     // a subscription the person chose for new bots comes before the maker's.
     const { agent, model, effort, fast, permissions } = maker;
     const subscription = state.newBotSubscription(agent) ?? maker.subscription;

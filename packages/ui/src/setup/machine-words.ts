@@ -305,6 +305,11 @@ export const MACHINES_WORDS = {
   add: "Add a machine",
   addLine: "Over SSH, or with a setup code",
   phonesLine: (name: string) => `Connect a phone to ${name}`,
+  iphone: "Get the iPhone app on TestFlight",
+  showDownload: "Show QR code",
+  hideDownload: "Hide QR code",
+  downloadQr: "QR code for Clawtrate on TestFlight",
+  scanDownload: "Scan with your iPhone camera to open TestFlight.",
   /** Said as a thing the engine doesn't have yet. */
   phoneLater: "Connecting a phone",
   // A phone's code from a machine added over SSH, when its engine made none.

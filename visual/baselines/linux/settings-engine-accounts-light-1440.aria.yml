@@ -6,8 +6,8 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
+    - button "Your plan"
+    - button "Subscriptions"
     - button "Machines"
     - button "General"
     - button "Appearance"
@@ -17,10 +17,10 @@
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Providers":
-  - heading "Providers" [level=3]
+- region "Subscriptions":
+  - heading "Subscriptions" [level=3]
   - list:
     - listitem:
-      - button "Codex · Default, No bots yet. Open.": Codex · Default No bots yet
+      - button "Your ChatGPT plan, Codex · No bots yet, Signed in. Open.": Your ChatGPT plan Codex · No bots yet Signed in
   - status
 - status

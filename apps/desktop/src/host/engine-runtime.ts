@@ -21,6 +21,7 @@ import {
   type StartRecovery,
 } from "@clawtrate/engine-client";
 import { randomBytes, randomUUID } from "node:crypto";
+import { googleHost } from "./google.ts";
 import { WebSocket } from "ws";
 import type { EngineHostRuntime, EngineRuntimeOptions } from "./runtime.ts";
 
@@ -198,6 +199,7 @@ export async function startEngineRuntime(
   }
   return {
     client,
+    ...(options.kind === "desktop" && { google: googleHost(client) }),
     info: {
       kind: options.kind,
       version: options.version,

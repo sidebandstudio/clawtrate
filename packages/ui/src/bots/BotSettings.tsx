@@ -258,7 +258,7 @@ export function BotSettings({
     setPickEffort(null);
     setChoicesRead(accounts.readOn ?? shownStamp(connection));
   }
-  const go = (next: View, focus = "[data-bs-focus]", pick: string | null = null) => {
+  const go = (next: View, focus: string | null = "[data-bs-focus]", pick: string | null = null) => {
     // From an answer, `bot` is the bot it was asked for (#781): once another is drawn, its page stays.
     if (drawnBot.current !== bot.id) return;
     setView(next);
@@ -268,7 +268,7 @@ export function BotSettings({
     setPick(pick);
     setPickModel(null);
     setPickEffort(null);
-    focusIn(focus);
+    if (focus) focusIn(focus);
   };
 
   // "Change model" or "Change account" under a message the bot couldn't run (#663), or "Set what
@@ -284,7 +284,13 @@ export function BotSettings({
   }
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
-    setView(request.part === "model" || request.part === "job" ? "main" : "account");
+    setView(
+      request.part === "model" || request.part === "job"
+        ? "main"
+        : request.part === "rules"
+          ? "rules"
+          : "account",
+    );
     setError(null);
     setPick(null);
   }
@@ -529,7 +535,7 @@ export function BotSettings({
         setSkill(opened);
         go("skill");
       }}
-      onAdd={() => go("skill-add", "[data-testid='skill-add'] input")}
+      onAdd={() => go("skill-add", null)}
       onUndone={() => setRemovedSkill(null)}
       announce={announce}
     />
@@ -580,6 +586,15 @@ export function BotSettings({
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
             announce(said);
+          }}
+          remove={async (action) => {
+            await bridge.invoke({
+              type: "removeAllowedAction",
+              botId: bot.id,
+              action,
+              stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+            });
+            announce(`${name} asks again next time`);
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />

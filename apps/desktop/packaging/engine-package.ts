@@ -19,6 +19,7 @@
 //
 // Everything is made in a work folder beside the output and moved into place at the end, so a
 // run that stops, a signal included, leaves no partial tarball or feed.
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -39,7 +40,10 @@ import { zstdDecompressSync } from "node:zlib";
 import type { KeyObject } from "node:crypto";
 import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
+import { buildConnections } from "./connections.ts";
 import { buildEngineLink, LINK_FILE } from "./computer-link.ts";
+import { MAC_TARGETS, type ComputerProof } from "./computer-proof.ts";
+import { enginePackage } from "./update-defines.ts";
 import { EM_AARCH64, EM_X86_64, machOMinos, readElf, type ElfDynamic } from "./engine-binary.ts";
 import {
   ENGINE_LIBATOMIC,
@@ -193,6 +197,7 @@ export interface Layout {
   link?: Uint8Array;
   engine: Uint8Array;
   manifest: Manifest;
+  connections?: Uint8Array;
   nodeLicense: Uint8Array;
   notices: Uint8Array;
   /** On Linux: Ubuntu's libatomic, its copyright file and the GPL version 3 that file names. */
@@ -207,6 +212,7 @@ export function layoutFiles(layout: Layout): Array<{ path: string; data: Uint8Ar
   return [
     { path: "bin/clawtrate-engine", data: Buffer.from(layout.launcher) },
     { path: "lib/node", data: layout.node },
+    ...(layout.connections ? [{ path: "lib/connections.node", data: layout.connections }] : []),
     ...(layout.link ? [{ path: `lib/${LINK_FILE}`, data: layout.link }] : []),
     { path: "lib/engine.mjs", data: layout.engine },
     { path: "manifest.json", data: Buffer.from(manifestText(layout.manifest)) },
@@ -268,13 +274,30 @@ export function makeFeed(
   version: string,
   releaseDate: Date,
   tarballs: readonly Written[],
+  proof?: ComputerProof,
 ): EngineFeed {
+  if (
+    proof &&
+    (proof.kind !== "engine-darwin" ||
+      proof.version !== version ||
+      tarballs.length !== MAC_TARGETS.length ||
+      !MAC_TARGETS.every((target) => tarballs.some((file) => file.target === target)))
+  )
+    throw new Error("The private Mac trial requires exactly its two Mac archives.");
   const files: Partial<Record<EngineTarget, FeedFile>> = {};
   for (const { target, size, sha256 } of [...tarballs].sort((a, b) =>
     a.target.localeCompare(b.target),
   ))
-    files[target] = { url: downloadUrl(version, target), size, sha256 };
-  return { format: 1, version, releaseDate: releaseDate.toISOString(), files };
+    files[target] = {
+      url: proof
+        ? proof.engine[target as keyof ComputerProof["engine"]]
+        : downloadUrl(version, target),
+      size,
+      sha256,
+    };
+  const feed: EngineFeed = { format: 1, version, releaseDate: releaseDate.toISOString(), files };
+  if (proof) enginePackage(FEED_FILE, feedText(feed), version, proof);
+  return feed;
 }
 
 export const feedText = (feed: EngineFeed) => `${JSON.stringify(feed, null, 2)}\n`;
@@ -552,6 +575,7 @@ export function parseOptions(argv: string[], root = ROOT): Options {
 
 /** What a run reaches outside itself; the tests pass stand-ins. */
 export interface Deps {
+  buildConnections(file: string, env: NodeJS.ProcessEnv): void;
   runner: Run;
   buildLink: typeof buildEngineLink;
   fetch: Fetch;
@@ -574,6 +598,7 @@ export interface Deps {
 
 /** The real tools and places: what `pnpm engine:package` runs with. */
 export const DEPS = (): Deps => ({
+  buildConnections,
   runner: run,
   buildLink: buildEngineLink,
   fetch: realFetch,
@@ -707,6 +732,7 @@ export async function packageEngine(
   deps: Deps = DEPS(),
   session?: EngineSession,
 ): Promise<string[]> {
+  requireOrdinaryBuild(deps.env);
   const { version, targets, out, unsigned } = options;
   // An unsigned cross-build on a non-Mac keeps the CLI-only layout. A failed Mac build stops.
   const linkTargets = targets.filter(
@@ -797,6 +823,16 @@ export async function packageEngine(
     }
     // Both signing paths take the same inventory. Reuse the checked files in the archive.
     const programs = [...mac.values()].flatMap(({ node, link }) => [node, link]);
+    // Sign and submit one universal module. Both Mac archives take the same checked bytes.
+    let connections: MacProgram | undefined;
+    const firstMac = linkTargets[0];
+    if (team && firstMac) {
+      const file = join(work, "connections.node");
+      deps.buildConnections(file, deps.env);
+      connections = macProgram(firstMac, "connections.node", file);
+      programs.push(connections);
+      await stopping.checkpoint();
+    }
     if (team && session) {
       await codesignPrograms(deps.runner, session.signing, programs, team, stopping);
       await notarizePrograms(
@@ -823,6 +859,7 @@ export async function packageEngine(
         node: pair ? checkedBytes(pair.node) : readFileSync(nodeFile(target, "node")),
         ...(pair && { link: linkBytes(pair.link, engineDigest) }),
         engine,
+        ...(connections && !isLinuxTarget(target) && { connections: checkedBytes(connections) }),
         manifest: {
           version,
           commit,

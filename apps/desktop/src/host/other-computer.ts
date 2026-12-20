@@ -1,11 +1,11 @@
-// Bots on another computer: the app works with this computer's engine, or with one other
-// computer's, paired by the setup link a phone uses, and never mixes the two. The window's client
-// and sessions follow whichever is in use; switching deletes nothing, and the other computer's
-// session is kept, sealed, until Forget.
+// Each paired computer follows its own engine. Only the focused client answers a window's
+// commands and supplies its conversation, even when two engines use the same task keys.
 
 import {
   createStore,
   GIVE_UP_MS,
+  initialState,
+  type BotHome,
   QUIET_RETRY_MS,
   type BridgePolicy,
   type BridgeSession,
@@ -38,6 +38,7 @@ import {
 } from "@clawtrate/engine-client";
 import { isDeviceName } from "@clawtrate/engine/wire";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { pairingId, savedBot, savedTask } from "./saved-view.ts";
 import { windowSession } from "./engine-runtime.ts";
 import type { DevicesOn } from "./paired-devices.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
@@ -58,12 +59,15 @@ export type KeptComputer = {
   /** The name its engine reported, once it has. */
   name: string | null;
   current: boolean;
+  engineId?: string;
 };
+
+type Computers = KeptComputer & { others?: KeptComputer[] };
 
 /** Where the kept computer lives between starts. */
 export interface ComputerStore {
-  load(): Promise<KeptComputer | null>;
-  save(kept: KeptComputer | null): Promise<void>;
+  load(): Promise<Computers | null>;
+  save(kept: Computers | null): Promise<void>;
 }
 
 const isKept = (value: unknown): value is KeptComputer => {
@@ -75,6 +79,7 @@ const isKept = (value: unknown): value is KeptComputer => {
     typeof kept.device?.id === "string" &&
     typeof kept.device.token === "string" &&
     (kept.name === null || typeof kept.name === "string") &&
+    (kept.engineId === undefined || typeof kept.engineId === "string") &&
     typeof kept.current === "boolean"
   );
 };
@@ -84,7 +89,7 @@ const isKept = (value: unknown): value is KeptComputer => {
  * never in plain text. Without secure storage it is kept only while the app runs.
  */
 export function sealedComputerStore(path: string, box: SecretBox | null): ComputerStore {
-  let held: KeptComputer | null = null;
+  let held: Computers | null = null;
   let writes: Promise<void> = Promise.resolve();
   const sealed = async () => box !== null && (await box.available().catch(() => false));
   return {
@@ -104,7 +109,11 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
       if (!(await sealed())) return held;
       try {
         const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
-        return isKept(kept) ? kept : null;
+        if (!isKept(kept)) return null;
+        const { others } = kept as Computers;
+        return others === undefined || (Array.isArray(others) && others.every(isKept))
+          ? kept
+          : null;
       } catch {
         return null;
       }
@@ -154,22 +163,43 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   read(text: string): OtherComputerRead;
   connect(text: string): Promise<OtherComputerAnswer>;
   use(computer: "this" | "other"): Promise<void>;
-  forget(): Promise<void>;
+  forget(homeId?: string): Promise<void>;
+  useBotHome(homeId: string): boolean;
+  retryBotHome(homeId: string): Promise<void>;
+  readonly local: EngineClient;
+  homeClients(): Map<string, EngineClient>;
   /** `retry`: on a machine reached over SSH, keep its engine running first; nothing here. */
   phoneCode(retry?: boolean): Promise<OtherComputerPhoneCode>;
-  /**
-   * This device's session on the kept computer; null when none is kept. `current` only while the
-   * client in use is that session's own, with its own state (`state`); and this computer's engine.
-   */
-  paired(): {
-    device: string;
-    current: boolean;
-    state: ClawtrateState | null;
-    here: string | null;
-  } | null;
+  pairings(): Map<string, string>;
   /** Paired devices: the client in use, and this app's device there while that is the kept one's. */
   devicesOn(): DevicesOn | null;
 };
+
+export function botHome(
+  id: string,
+  name: string,
+  kind: NonNullable<BotHome["kind"]>,
+  current: boolean,
+  state: ClawtrateState,
+): BotHome {
+  const { connection, bots, tasksByBot, sidebar } = state;
+  const connected = connection.status === "connected" && connection.gatewayId !== null;
+  return {
+    id,
+    name,
+    kind,
+    current,
+    connected,
+    gatewayId: connection.gatewayId,
+    ...(sidebar && { sidebar }),
+    bots: connected ? bots : bots.map(savedBot),
+    tasksByBot: connected
+      ? tasksByBot
+      : Object.fromEntries(
+          Object.entries(tasksByBot).map(([key, tasks]) => [key, tasks.map(savedTask)]),
+        ),
+  };
+}
 
 export async function withOtherComputer(
   options: OtherComputerOptions,
@@ -180,13 +210,45 @@ export async function withOtherComputer(
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
   const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
   const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
-  /** The next quiet try, once the client gave up. */
-  let quiet: ReturnType<typeof setTimeout> | undefined;
   const localClient = local.client as EngineClient;
-  let kept = await kept$.load();
-  let remote: EngineClient | null = null;
-  /** The session `remote` is this device's, so a client is never taken for another's. */
-  let remoteFor: string | null = null;
+  const localId = pairingId({ kind: "local", device: localClient.state.connection.gatewayId! });
+  type Remote = {
+    id: string;
+    kept: KeptComputer;
+    client: EngineClient;
+    wait: MachineWait | null;
+    triedAt: number | null;
+    retrying: boolean;
+    freshTried: boolean;
+    quiet?: ReturnType<typeof setTimeout>;
+    stop(): void;
+  };
+  const remotes = new Map<string, Remote>();
+  let focused: Remote | null = null;
+  let last: Remote | null = null;
+  const current = () => focused?.client ?? localClient;
+  const ended = ({ client }: Remote) =>
+    client.state.connection.error?.code === DEVICE_SESSION_ENDED;
+  const nameOf = ({ kept }: Remote) => kept.name || computerOf(kept.host);
+  const load = async () => {
+    const saved = await kept$.load();
+    if (!saved) return [];
+    const { others = [], ...first } = saved;
+    return [first, ...others];
+  };
+  const save = () => {
+    const records = [...remotes.values()].filter((remote) => !ended(remote));
+    const first = last && records.includes(last) ? last : records[0];
+    if (!first) return kept$.save(null);
+    const others = records
+      .filter((each) => each !== first)
+      .map(({ kept }) => ({ ...kept, current: false }));
+    return kept$.save({
+      ...first.kept,
+      current: first === focused,
+      ...(others.length && { others }),
+    });
+  };
   /**
    * When each of the latest codes was first seen here: one refused past its five minutes has
    * expired. Only the latest few are kept.
@@ -198,80 +260,69 @@ export async function withOtherComputer(
     for (const old of seen.keys()) if (seen.size > SEEN_CODES) seen.delete(old);
   };
   let pairing = false;
-  /**
-   * The wait for the other computer's engine, until it is connected: from when it was chosen, the
-   * app started on it, or it dropped, with the tries that failed since; and the latest try's time.
-   */
-  let wait: MachineWait | null = null;
-  let triedAt: number | null = null;
-  /** Whether a Try now restart is under way, and whether the current client came from one. */
-  let retrying = false;
-  let freshTried = false;
-
-  const permanentRefusal = (code: string | undefined) =>
-    code === DEVICE_SESSION_ENDED ||
-    code === PAIR_CODE_REFUSED ||
-    code === DEVICE_NAME_INVALID ||
-    code === "AUTH_TOKEN_MISMATCH";
-
-  const deviceClient = (device: PairedDevice) =>
-    createEngineClient({ device, open, fileLimits: ENGINE_SEND_LIMITS });
-  const current = (): EngineClient => (kept?.current && remote) || localClient;
-
-  /** What the windows see: the client in use, and the other computer, when there is one. */
   const shown = (): ClawtrateState => {
-    const state = current().state;
-    if (kept === null) return state;
-    const on = kept.current && remote !== null;
-    const name = (on && remote!.state.connection.gatewayName) || kept.name || computerOf(kept.host);
     const here = localClient.state.connection.computer ?? "this computer";
-    const otherComputer: OtherComputer = { name, host: kept.host, current: on, here };
-    const waiting = wait !== null && state.connection.status !== "connected" ? { wait } : {};
-    const connection = on
-      ? // Its engine, said by its name, before its first welcome too.
-        { ...state.connection, engine: true as const, computer: name, otherComputer, ...waiting }
+    const botHomeId = focused?.id ?? localId;
+    const other = focused ?? last;
+    if (!other) return { ...localClient.state, botHomeId };
+    const state =
+      ended(other) && focused
+        ? {
+            ...initialState,
+            connection: {
+              ...initialState.connection,
+              status: "error" as const,
+              error: other.client.state.connection.error,
+            },
+          }
+        : current().state;
+    const name = nameOf(other);
+    const otherComputer: OtherComputer = { name, host: other.kept.host, current: !!focused, here };
+    const botHomes = [botHome(localId, here, "here", !focused, localClient.state)];
+    for (const remote of remotes.values()) {
+      const own = remote === focused ? state : remote.client.state;
+      botHomes.push(
+        botHome(remote.id, remote.kept.name || "Other computer", "code", remote === focused, own),
+      );
+    }
+    const connection = focused
+      ? {
+          ...state.connection,
+          engine: true as const,
+          computer: name,
+          otherComputer,
+          ...(focused.wait && { wait: focused.wait }),
+        }
       : { ...state.connection, otherComputer };
-    return { ...state, connection };
+    return { ...state, botHomeId, botHomes, connection };
   };
   const store: Store<ClawtrateState> = createStore(shown());
   const refresh = () => store.set(shown());
-  let unfollow = (): void => {};
-  /** Follows the client in use, and keeps the name its engine reports. */
-  const follow = () => {
-    unfollow();
-    const client = current();
-    if (client === remote) waited(client.state.connection);
-    unfollow = client.store.subscribe(() => {
-      if (client === remote) waited(client.state.connection);
-      const named = client === remote ? client.state.connection.gatewayName : null;
-      if (kept !== null && named && named !== kept.name) {
-        kept = { ...kept, name: named };
-        void kept$.save(kept).catch(() => {});
-      }
-      refresh();
-    });
-    refresh();
-  };
-
-  /** Each window's session, moved to the client in use on a switch. */
+  const unfollow = localClient.store.subscribe(refresh);
   const sessions = new Set<{
     inner: BridgeSession;
     policy: BridgePolicy;
     recovery: StartRecovery;
   }>();
-  const sessionOf = (policy: BridgePolicy, recovery: StartRecovery) =>
-    current() === localClient
-      ? local.session(policy, recovery)
-      : windowSession(current(), policy, false, retryRemote, recovery);
-  /** `reopen`: a fresh client for the same computer, where each window's open tasks are followed again. */
-  const switched = (reopen = false) => {
+  const sessionOf = (policy: BridgePolicy, recovery: StartRecovery) => {
+    const remote = focused;
+    return remote
+      ? windowSession(remote.client, policy, false, () => retryRemote(remote), recovery)
+      : local.session(policy, recovery);
+  };
+  const focus = (next: Remote | null) => {
+    if (focused === next) return;
+    if (focused && ended(focused)) {
+      remotes.delete(focused.id);
+      last = remotes.values().next().value ?? null;
+    }
+    focused = next;
+    if (next) last = next;
     for (const held of sessions) {
-      const open = reopen ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
-      for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
-    follow();
+    refresh();
   };
 
   /**
@@ -280,101 +331,138 @@ export async function withOtherComputer(
    * that failed `giveUpMs` or more into the wait is the last by itself: the client then tries only
    * quietly, every `quietRetryMs`, and the card stays until one gets in.
    */
-  const waited = ({ status, retryAt, error }: ClawtrateState["connection"]) => {
+  const waited = (remote: Remote) => {
+    const { client, wait, freshTried } = remote;
+    const { status, retryAt, error } = client.state.connection;
     if (status === "connected") {
-      wait = null;
-      freshTried = false;
-    } else if (status === "reconnecting" && retryAt !== null && retryAt !== triedAt) {
-      wait = wait === null ? { since: now(), failed: 0 } : { ...wait, failed: wait.failed + 1 };
-      if (wait.failed > 0 && now() - wait.since >= giveUpMs) {
-        wait = { ...wait, gaveUp: { why: "unreachable" } };
-        // Outside the client's own update: its next try is called off, its address kept, and a
-        // quiet one set.
-        const client = remote;
+      remote.wait = null;
+      remote.freshTried = false;
+    } else if (status === "reconnecting" && retryAt !== null && retryAt !== remote.triedAt) {
+      const next =
+        wait === null ? { since: now(), failed: 0 } : { ...wait, failed: wait.failed + 1 };
+      remote.wait = next;
+      if (next.failed > 0 && now() - next.since >= giveUpMs) {
+        remote.wait = { ...next, gaveUp: { why: "unreachable" } };
         queueMicrotask(() => {
-          if (remote !== client || !wait?.gaveUp || client === null) return;
+          if (remotes.get(remote.id) !== remote || !remote.wait?.gaveUp) return;
           client.pause();
-          clearTimeout(quiet);
-          quiet = setTimeout(() => {
-            if (remote === client && wait?.gaveUp) client.retry();
+          clearTimeout(remote.quiet);
+          remote.quiet = setTimeout(() => {
+            if (remote.wait?.gaveUp) client.retry();
           }, quietRetryMs);
         });
       }
     } else if (status === "error") {
-      const code = error?.code;
-      // A fresh connection started by Try now was refused again (not an ended session or another
-      // version, which have their own screens): say what to do instead of looping on Try now.
-      const stopped = freshTried && code !== DEVICE_SESSION_ENDED && code !== "PROTOCOL_MISMATCH";
-      wait = {
+      const stopped =
+        freshTried && error?.code !== DEVICE_SESSION_ENDED && error?.code !== "PROTOCOL_MISMATCH";
+      remote.wait = {
         ...(wait ?? { since: now(), failed: 0 }),
         ...(stopped ? { stopped: true as const } : {}),
       };
     }
-    triedAt = retryAt;
+    remote.triedAt = retryAt;
   };
-  const startRemote = (device: PairedDevice, host: string) => {
-    remote?.stop();
-    remote = deviceClient(device);
-    remoteFor = device.id;
-    wait = { since: now(), failed: 0 };
-    triedAt = null;
-    void remote.connect({ url: engineUrl(host) });
+  const startRemote = (kept: KeptComputer) => {
+    const id = pairingId({ kind: "computer", device: kept.device.id });
+    const client = createEngineClient({
+      device: kept.device,
+      open,
+      fileLimits: ENGINE_SEND_LIMITS,
+      liveness: true,
+    });
+    const remote: Remote = {
+      id,
+      kept,
+      client,
+      wait: { since: now(), failed: 0 },
+      triedAt: null,
+      retrying: false,
+      freshTried: false,
+      stop() {
+        unsubscribe();
+        clearTimeout(remote.quiet);
+      },
+    };
+    remotes.set(id, remote);
+    const unsubscribe = client.store.subscribe(({ connection }) => {
+      const { gatewayName, gatewayId, status } = connection;
+      if (status === "connected" && remote.kept.engineId && gatewayId !== remote.kept.engineId) {
+        client.store.update(() => ({
+          ...initialState,
+          connection: {
+            ...initialState.connection,
+            status: "error",
+            error: { code: DEVICE_SESSION_ENDED, message: "Another engine answered.", hint: null },
+          },
+        }));
+        return;
+      }
+      waited(remote);
+      if (ended(remote)) {
+        remote.stop();
+        client.stop();
+        if (remote !== focused) {
+          remotes.delete(id);
+          if (last === remote) last = remotes.values().next().value ?? null;
+        }
+        void save().catch(() => {});
+      } else if (
+        status === "connected" &&
+        gatewayId &&
+        (gatewayId !== remote.kept.engineId || (gatewayName && gatewayName !== remote.kept.name))
+      ) {
+        remote.kept = {
+          ...remote.kept,
+          engineId: gatewayId,
+          name: gatewayName || remote.kept.name,
+        };
+        void save().catch(() => {});
+      }
+      refresh();
+    });
+    void client.connect({ url: engineUrl(kept.host) });
+    return remote;
   };
-  const markStopped = () => {
-    wait = { ...(wait ?? { since: now(), failed: 0 }), stopped: true };
-    refresh();
-  };
-  /**
-   * Try now: a client that still holds its address dials again on its own; one that stopped
-   * (`address === null`) starts a fresh connection from its saved details, the same way launch
-   * does, or says what to do when a fresh start is impossible.
-   */
-  const retryRemote = async () => {
-    if (retrying || wait?.stopped || !kept?.current || remote === null) return;
-    retrying = true;
+
+  const retryRemote = async (remote: Remote) => {
+    if (remote.retrying || remote.wait?.stopped || ended(remote)) return;
+    const { client, id, kept } = remote;
+    remote.retrying = true;
     try {
-      const client = remote;
-      const active = kept;
-      if ((await client.savedSettings()) !== null) {
-        if (remote !== client) return;
-        // After it gave up, Try now is a new wait.
-        if (wait?.gaveUp) {
-          wait = { since: now(), failed: 0 };
-          triedAt = null;
+      const settings = await client.savedSettings();
+      if (remotes.get(id) !== remote) return;
+      if (settings !== null) {
+        if (remote.wait?.gaveUp) {
+          remote.wait = { since: now(), failed: 0 };
+          remote.triedAt = null;
         }
         client.retry();
         return;
       }
-      if (remote !== client || kept !== active || !kept.current) return;
       const code = client.state.connection.error?.code;
-      if (permanentRefusal(code)) {
-        if (code !== DEVICE_SESSION_ENDED) markStopped();
-        return;
-      }
-      const saved = await kept$.load().catch(() => null);
-      if (remote !== client || kept !== active || !kept.current) return;
+      const saved = (await load().catch(() => [])).find(
+        (item) => item.device.id === kept.device.id,
+      );
+      if (remotes.get(id) !== remote || remote.kept !== kept || ended(remote)) return;
       if (
-        saved === null ||
-        !saved.current ||
-        saved.device.id !== active.device.id ||
-        saved.device.id.length === 0 ||
-        saved.device.token.length === 0 ||
+        code === PAIR_CODE_REFUSED ||
+        code === DEVICE_NAME_INVALID ||
+        code === "AUTH_TOKEN_MISMATCH" ||
+        !saved?.device.token ||
+        !saved.device.id ||
+        saved.device.token !== kept.device.token ||
+        saved.host !== kept.host ||
         savedEngineUrl(saved.host, true) === null
       ) {
-        markStopped();
+        remote.wait = { ...(remote.wait ?? { since: now(), failed: 0 }), stopped: true };
+        refresh();
         return;
       }
-      kept = { ...saved, name: active.name ?? saved.name };
-      freshTried = true;
-      startRemote(kept.device, kept.host);
-      switched(true);
+      remote.freshTried = true;
+      await client.connect({ url: engineUrl(saved.host) });
     } finally {
-      retrying = false;
+      remote.retrying = false;
     }
-  };
-  const keep = async (next: KeptComputer | null) => {
-    kept = next;
-    await kept$.save(next);
   };
 
   /** Lets go of a session: the revoke goes once it is let in, within the wait; nothing waits on its answer. */
@@ -403,7 +491,10 @@ export async function withOtherComputer(
 
   /** Pairs with a link's code on a connection of its own, which never dials twice. */
   const pair = (url: string, code: string, name: string) =>
-    new Promise<PairedDevice | Exclude<OtherComputerAnswer, { kind: "connected" }>>((resolve) => {
+    new Promise<
+      | { device: PairedDevice; engineId: string }
+      | Exclude<OtherComputerAnswer, { kind: "connected" }>
+    >((resolve) => {
       let sent = false;
       let paired: PairedDevice | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -446,7 +537,8 @@ export async function withOtherComputer(
       };
       const stop = client.store.subscribe(() => {
         const { status, error } = client.state.connection;
-        if (status === "connected" && paired) end(paired);
+        if (status === "connected" && paired && client.state.connection.gatewayId)
+          end({ device: paired, engineId: client.state.connection.gatewayId });
         else if (status === "error")
           end(
             error?.code === PAIR_CODE_REFUSED
@@ -459,8 +551,19 @@ export async function withOtherComputer(
       void client.connect({ url }).catch(() => end({ kind: "failed", name }));
     });
 
-  if (kept?.current) startRemote(kept.device, kept.host);
-  follow();
+  for (const kept of await load()) {
+    const remote = startRemote(kept);
+    last ??= remote;
+    if (kept.current) focused = remote;
+  }
+  refresh();
+  const stop = () => {
+    unfollow();
+    for (const remote of remotes.values()) {
+      remote.stop();
+      remote.client.stop();
+    }
+  };
 
   const runtime: OtherComputerRuntime = {
     client: {
@@ -470,7 +573,7 @@ export async function withOtherComputer(
       },
       handlingEvent: () => current().handlingEvent(),
       start: async () => {},
-      stop: () => {},
+      stop,
       connect: async () => {},
       savedSettings: async () => null,
     },
@@ -496,9 +599,7 @@ export async function withOtherComputer(
     reattach: (engine) => local.reattach(engine),
     detach: () => local.detach(),
     async stop() {
-      unfollow();
-      clearTimeout(quiet);
-      remote?.stop();
+      stop();
       await local.stop();
     },
 
@@ -520,71 +621,81 @@ export async function withOtherComputer(
       } finally {
         pairing = false;
       }
-      if (!("token" in outcome)) return outcome;
+      if (!("device" in outcome)) return outcome;
       seen.delete(link.code);
-      // One other computer: a new one takes the last one's place, which is let go there.
-      const before =
-        kept !== null && remote !== null ? { client: remote, id: kept.device.id } : null;
-      remote = null;
-      if (before) void revoke(before.client, before.id);
-      await keep({ host: link.host, device: outcome, name: null, current: true });
-      freshTried = false;
-      startRemote(outcome, link.host);
-      switched();
+      const { device, engineId } = outcome;
+      // A second code for the same engine replaces only that pairing.
+      const before = [...remotes.values()].find((each) => each.kept.engineId === engineId);
+      if (before) {
+        before.stop();
+        remotes.delete(before.id);
+        if (!ended(before)) void revoke(before.client, before.kept.device.id);
+      }
+      const next = startRemote({ host: link.host, device, engineId, name: null, current: true });
+      focus(next);
+      await save();
       return { kind: "connected" };
     },
     async use(computer) {
-      if (computer === "this") {
-        if (kept === null || !kept.current) return;
-        // A session that engine ended is of no more use: it goes with the way back.
-        const ended = remote?.state.connection.error?.code === DEVICE_SESSION_ENDED;
-        remote?.stop();
-        remote = null;
-        wait = null;
-        triedAt = null;
-        freshTried = false;
-        await keep(ended ? null : { ...kept, current: false });
-        return switched();
+      const next = computer === "this" ? null : last;
+      if (next === focused || (next && ended(next))) return;
+      focus(next);
+      await save();
+    },
+    useBotHome(homeId) {
+      const next = homeId === localId ? null : remotes.get(homeId);
+      if (next === undefined) return false;
+      const { status, gatewayId } = (next?.client ?? localClient).state.connection;
+      if (status !== "connected" || !gatewayId) return false;
+      if (next !== focused) {
+        focus(next);
+        void save().catch(() => {});
       }
-      if (kept === null || kept.current) return;
-      await keep({ ...kept, current: true });
-      freshTried = false;
-      startRemote(kept.device, kept.host);
-      switched();
+      return store.get().botHomeId === homeId && store.get().connection.status === "connected";
     },
-    async forget() {
-      if (kept === null) return;
-      const { device, host } = kept;
-      const client = remote ?? deviceClient(device);
-      if (remote === null) void client.connect({ url: engineUrl(host) });
-      remote = null;
-      wait = null;
-      triedAt = null;
-      freshTried = false;
-      // What this app keeps goes first, whatever else happens.
-      await keep(null);
-      switched();
-      await revoke(client, device.id);
+    async retryBotHome(homeId) {
+      const remote = remotes.get(homeId);
+      if ((remote?.client ?? localClient).state.connection.status === "connected") return;
+      if (remote) return retryRemote(remote);
+      if (homeId !== localId) return;
+      const session = local.session({});
+      try {
+        await session.apply({ type: "retry" });
+      } finally {
+        session.dispose();
+      }
     },
-    paired: () => {
-      if (kept === null) return null;
-      const own = kept.current && remote !== null && remoteFor === kept.device.id ? remote : null;
-      return {
-        device: kept.device.id,
-        current: own !== null,
-        state: own?.state ?? null,
-        here: localClient.state.connection.gatewayId,
-      };
+    async forget(homeId) {
+      const remote = homeId === undefined ? last : remotes.get(homeId);
+      if (!remote) return;
+      remote.stop();
+      remotes.delete(remote.id);
+      if (last === remote) last = remotes.values().next().value ?? null;
+      if (focused === remote) focus(null);
+      else refresh();
+      await save();
+      if (!ended(remote)) await revoke(remote.client, remote.kept.device.id);
+    },
+    local: localClient,
+    homeClients() {
+      const clients = new Map([[localId, localClient]]);
+      for (const remote of remotes.values())
+        if (!ended(remote)) clients.set(remote.id, remote.client);
+      return clients;
+    },
+    pairings() {
+      const pairings = new Map<string, string>();
+      for (const remote of remotes.values())
+        if (!ended(remote)) pairings.set(remote.id, remote.kept.device.id);
+      return pairings;
     },
     devicesOn: () =>
-      current() === localClient
-        ? { client: localClient, self: null }
-        : remoteFor === kept?.device.id
-          ? { client: current(), self: kept.device.id }
-          : null,
+      focused && ended(focused)
+        ? null
+        : { client: current(), self: focused?.kept.device.id ?? null },
     async phoneCode() {
-      if (!kept?.current || remote?.state.connection.status !== "connected")
-        return { kind: "failed" };
+      const remote = focused?.client;
+      if (remote?.state.connection.status !== "connected") return { kind: "failed" };
       try {
         const made = (await remote.call("device.code.create", {})) as {
           code: string;
