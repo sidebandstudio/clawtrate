@@ -193,7 +193,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   subscriptionChosen: row.subscription_chosen !== 0,
 });
 
-/** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
+/** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
   uses_profile, closed_to_json, rules_json, allowed_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
