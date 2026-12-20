@@ -21,6 +21,9 @@ import {
   attemptAfter,
   attemptDone,
   attemptFor,
+  attemptOn,
+  choiceGoneWords,
+  choicesUsable,
   CREATE,
   CREATE_AND_ASK,
   createOutcome,
@@ -33,6 +36,7 @@ import {
   requestLine,
   unconfirmedWords,
   unsentDraft,
+  type CreateChoices,
 } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
@@ -50,6 +54,17 @@ vi.mock("react", async (importOriginal) => {
 });
 
 const STAMP = { gatewayId: "engine", target: 1 };
+/** The engine every attempt here is sent to, and what its press chose. */
+const ON = STAMP.gatewayId;
+const CHOSE: CreateChoices = {
+  name: "Ada",
+  account: "codex:codex",
+  provider: "codex",
+  model: "default",
+  effort: null,
+  job: "Keeps my reading list.",
+  permissions: "ask",
+};
 const READ = { ...STAMP, connectedAt: 9 };
 const ELECTRON = "Error invoking remote method 'clawtrate:command': ";
 
@@ -104,7 +119,7 @@ const connection: ConnectionState = {
  * New bot drawn on its Runs on step, with Ada's job, the plan chosen and `request` typed; or, with
  * `first`, first setup with Juniper's job and the plan chosen.
  */
-function draw(request: string | undefined, first = false) {
+function draw(request: string | undefined, first = false, listed = accounts) {
   const typed = request === undefined ? {} : { request };
   if (first)
     remember("first-bot", {
@@ -129,7 +144,7 @@ function draw(request: string | undefined, first = false) {
       },
       step: "account",
     });
-  const state = { ...initialState, accounts, connection };
+  const state = { ...initialState, accounts: listed, connection };
   const bridge = {
     send: () => Promise.resolve(),
     invoke: () => new Promise(() => {}),
@@ -164,8 +179,8 @@ beforeAll(() => {
 afterEach(() => {
   remember("new-bot", null);
   remember("first-bot", null);
-  attemptDone();
-  attemptDone(true);
+  attemptDone(ON);
+  attemptDone(ON, true);
 });
 
 describe("New bot's first request", () => {
@@ -236,33 +251,35 @@ describe("New bot's first request", () => {
   });
 
   it("#3734: every try of a Create goes under its id until the engine answers it", () => {
-    const first = attemptFor(null, "Plan my week.", ["otto"]);
+    const first = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
     expect(first).toMatchObject({ unconfirmed: false, request: "Plan my week.", listed: ["otto"] });
-    expect(keptAttempt()).toEqual(first);
+    expect(keptAttempt(ON)).toEqual(first);
     // Its answer was lost: the next try is the same Create, now Create alone if so pressed.
     const lost = attemptAfter(first, new Error("The engine didn't confirm it."));
     expect(lost).toEqual({ ...first, unconfirmed: true });
-    expect(attemptFor(lost, "", ["otto"])).toEqual({
+    expect(attemptFor(lost, "", ["otto"], ON, CHOSE)).toEqual({
       id: first.id,
       unconfirmed: true,
       request: "",
       listed: ["otto"],
+      on: ON,
+      choices: CHOSE,
     });
     // A try that never went says nothing new of the first: still the same Create, unconfirmed.
     const unsent = attemptAfter(lost!, new Error("Not connected to the engine."));
     expect(unsent).toEqual({ ...first, unconfirmed: true });
-    expect(keptAttempt()).toEqual(unsent);
+    expect(keptAttempt(ON)).toEqual(unsent);
     // The engine answered: refused, the next press is a new Create.
     expect(attemptAfter(unsent!, new Error("A bot is already called Ada."))).toBeNull();
-    expect(keptAttempt()).toBeNull();
-    expect(attemptFor(null, "", []).id).not.toBe(first.id);
+    expect(keptAttempt(ON)).toBeNull();
+    expect(attemptFor(null, "", [], ON, CHOSE).id).not.toBe(first.id);
     // Made: the next New bot is a new Create.
-    attemptDone();
-    expect(keptAttempt()).toBeNull();
+    attemptDone(ON);
+    expect(keptAttempt(ON)).toBeNull();
   });
 
   it("#3734: an unconfirmed Create is tried again by itself only once a bot is listed that wasn't when it went", () => {
-    const went = attemptFor(null, "Plan my week.", ["otto"]);
+    const went = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
     const lost = attemptAfter(went, new Error("The engine didn't confirm it."));
     // Nothing new listed, or a confirmed Create: nothing goes by itself.
     expect(listedSince(lost, [{ id: "otto" }])).toBe(false);
@@ -271,14 +288,14 @@ describe("New bot's first request", () => {
     // A bot listed since, whatever its name: the engine is asked, under the Create's id.
     expect(listedSince(lost, [{ id: "otto" }, { id: "ada" }])).toBe(true);
     // Its try lists that bot as seen: it isn't tried again for the same bot.
-    const again = attemptFor(lost, "Plan my week.", ["otto", "ada"]);
+    const again = attemptFor(lost, "Plan my week.", ["otto", "ada"], ON, CHOSE);
     expect(again.id).toBe(went.id);
     expect(listedSince(again, [{ id: "otto" }, { id: "ada" }])).toBe(false);
   });
 
   it("#3734: a Create that finishes by itself sends what its press sent, and an edit made since waits unsent", () => {
     // Create and ask sent the request; its answer was lost; the request was edited, unpressed.
-    const pressed = attemptFor(null, "Plan my week.", ["otto"]);
+    const pressed = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
     const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."))!;
     const edit = "Plan my month instead.";
     // Once a bot is listed, the try that goes by itself sends what the press sent, under its id:
@@ -298,7 +315,7 @@ describe("New bot's first request", () => {
     expect(unsentDraft("ada", "Plan my week.", " \n")).toBeUndefined();
     // Pressed again with the edit: the edit is what that press sends, under the same id, and
     // nothing waits.
-    const again = attemptFor(lost, edit, ["otto"]);
+    const again = attemptFor(lost, edit, ["otto"], ON, CHOSE);
     expect(again).toEqual({ ...lost, request: edit });
     expect(firstRequestAsk("ada", again.request, STAMP, again)).toEqual({
       botId: "ada",
@@ -313,7 +330,7 @@ describe("New bot's first request", () => {
 
   it("#3734: Create sends nothing, and words in the request wait unsent in the new bot's message field", () => {
     // A filled request with Create: nothing goes, the request waits.
-    const pressed = attemptFor(null, "", ["otto"]);
+    const pressed = attemptFor(null, "", ["otto"], ON, CHOSE);
     expect(firstRequestAsk("ada", pressed.request, STAMP, pressed)).toBeUndefined();
     expect(unsentDraft("ada", pressed.request, "\nPlan my week. ")).toEqual({
       botId: "ada",
@@ -346,27 +363,27 @@ describe("New bot's first request", () => {
   });
 
   it("#3734: first setup's Create goes under one id until it is answered, kept apart from New bot's", () => {
-    const pressed = attemptFor(null, "Plan my week.", [], true);
-    expect(keptAttempt(true)).toEqual(pressed);
-    expect(keptAttempt()).toBeNull();
+    const pressed = attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
+    expect(keptAttempt(ON, true)).toEqual(pressed);
+    expect(keptAttempt(ON)).toBeNull();
     const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."), true);
-    expect(keptAttempt(true)).toEqual({ ...pressed, unconfirmed: true });
+    expect(keptAttempt(ON, true)).toEqual({ ...pressed, unconfirmed: true });
     // The try after the bot is listed, by itself or pressed: the same Create.
-    expect(attemptFor(lost, "Plan my week.", ["juniper"], true).id).toBe(pressed.id);
-    expect(keptAttempt()).toBeNull();
+    expect(attemptFor(lost, "Plan my week.", ["juniper"], ON, CHOSE, true).id).toBe(pressed.id);
+    expect(keptAttempt(ON)).toBeNull();
     // A New bot opened meanwhile is a Create of its own.
-    expect(attemptFor(null, "", []).id).not.toBe(pressed.id);
-    attemptDone(true);
-    expect(keptAttempt(true)).toBeNull();
-    expect(keptAttempt()).not.toBeNull();
+    expect(attemptFor(null, "", [], ON, CHOSE).id).not.toBe(pressed.id);
+    attemptDone(ON, true);
+    expect(keptAttempt(ON, true)).toBeNull();
+    expect(keptAttempt(ON)).not.toBeNull();
   });
 
   it("#3734: first setup found with its Create unconfirmed says so, and holds what it sent", () => {
     // New bot's Create is not first setup's.
-    attemptFor(null, "Plan my week.", []);
+    attemptFor(null, "Plan my week.", [], ON, CHOSE);
     expect(draw("Plan my week.", true)).not.toContain('data-testid="create-unconfirmed"');
-    attemptDone();
-    attemptFor(null, "Plan my week.", [], true);
+    attemptDone(ON);
+    attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
     const html = draw("Plan my week.", true);
     expect(text(html)).toContain(unconfirmedWords("Juniper"));
     expect(html).toContain('data-testid="create-unconfirmed"');
@@ -385,9 +402,9 @@ describe("New bot's first request", () => {
   });
 
   it("#3734: a Create found waiting on opening is shown unconfirmed, with what it sent held", () => {
-    const kept = attemptFor(null, "Plan my week.", []);
+    const kept = attemptFor(null, "Plan my week.", [], ON, CHOSE);
     const html = draw("Plan my week.");
-    expect(keptAttempt()).toEqual(kept);
+    expect(keptAttempt(ON)).toEqual(kept);
     expect(text(html)).toContain(unconfirmedWords("Ada"));
     expect(text(html)).toContain(
       "Couldn't confirm Ada was made. Try again: if it was, Ada opens and no second one is made.",
@@ -400,6 +417,91 @@ describe("New bot's first request", () => {
     // The request is not part of the Create: it can still be changed, and is still offered.
     expect(html).not.toMatch(/<textarea[^>]*id="b-request"[^>]*disabled/);
     expect(button(html, "create")?.[1]).toBe(CREATE_AND_ASK);
+  });
+
+  it("#3762: a Create whose answer was lost goes with what its press chose, whatever a later press shows", () => {
+    // Pressed on one plan and model; its answer lost.
+    const lost = attemptAfter(
+      attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
+      new Error("The engine didn't confirm it."),
+    )!;
+    // A try after it, with the dialog showing another plan and model since (a reconnect, a plan
+    // suggested): the same Create, with what its own press chose. Only the request is the try's.
+    const shown: CreateChoices = {
+      ...CHOSE,
+      account: "codex:work",
+      model: "gpt-6",
+      effort: "high",
+    };
+    const again = attemptFor(lost, "Plan my month.", ["otto"], ON, shown);
+    expect(again).toEqual({ ...lost, request: "Plan my month.", choices: CHOSE });
+    expect(keptAttempt(ON)).toEqual(again);
+    // One that never went and was never unconfirmed takes what the next press chooses.
+    const unsent = attemptAfter(
+      attemptFor(null, "", [], "elsewhere", CHOSE),
+      new Error("Not connected to the engine."),
+    )!;
+    expect(unsent.unconfirmed).toBe(false);
+    expect(attemptFor(unsent, "", [], "elsewhere", shown).choices).toEqual(shown);
+    attemptDone("elsewhere");
+  });
+
+  it("#3762: a Create belongs to the engine it was sent to: another engine never tries it", () => {
+    const lost = attemptAfter(
+      attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
+      new Error("The engine didn't confirm it."),
+    )!;
+    // Another engine has none of it: nothing kept for it, nothing standing on it.
+    expect(keptAttempt("another")).toBeNull();
+    expect(keptAttempt(null)).toBeNull();
+    expect(attemptOn(lost, "another")).toBeNull();
+    expect(attemptOn(lost, ON)).toBe(lost);
+    // A Create there is a new one, under its own id, and leaves this engine's as it was.
+    const there = attemptFor(lost, "", [], "another", CHOSE);
+    expect(there.id).not.toBe(lost.id);
+    expect(there).toMatchObject({ on: "another", unconfirmed: false });
+    expect(keptAttempt(ON)).toEqual(lost);
+    attemptDone("another");
+    expect(keptAttempt(ON)).toEqual(lost);
+    // New bot opened on this engine shows its Create held; with only another's kept, nothing.
+    expect(draw("Plan my week.")).toContain('data-testid="create-unconfirmed"');
+    attemptDone(ON);
+    attemptAfter(
+      attemptFor(null, "Plan my week.", [], "another", CHOSE),
+      new Error("The engine didn't confirm it."),
+    );
+    expect(draw("Plan my week.")).not.toContain('data-testid="create-unconfirmed"');
+    attemptDone("another");
+  });
+
+  it("#3762: a held Create's choices can be sent only while its plan and model still can", () => {
+    expect(choicesUsable(CHOSE, accounts, "this Mac")).toBe(true);
+    // Its subscription gone, or of another agent, or unable to answer: none goes.
+    expect(choicesUsable(CHOSE, { ...accounts, accounts: [] }, "this Mac")).toBe(false);
+    expect(choicesUsable({ ...CHOSE, provider: "claude" }, accounts, "this Mac")).toBe(false);
+    const out = { ...accounts, accounts: [{ ...CODEX, status: "missing" as const }] };
+    expect(choicesUsable(CHOSE, out, "this Mac")).toBe(false);
+    // Its model no longer offered by an agent that lists models; one that lists none says nothing.
+    expect(choicesUsable({ ...CHOSE, model: "gone" }, accounts, "this Mac")).toBe(false);
+    expect(
+      choicesUsable({ ...CHOSE, model: "gone" }, { ...accounts, models: [] }, "this Mac"),
+    ).toBe(true);
+    // Before the list is read, nothing is known: none goes.
+    expect(choicesUsable(CHOSE, { ...accounts, status: "loading" }, "this Mac")).toBe(false);
+  });
+
+  it("#3762: a Create found waiting whose plan can't be used says so, and offers no Create", () => {
+    attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    const html = draw("Plan my week.", false, { ...accounts, accounts: [] });
+    expect(text(html)).toContain(choiceGoneWords("Ada"));
+    expect(text(html)).toContain(
+      "Couldn't confirm Ada was made, and the subscription it was sent with can't be used now. Nothing more was sent. Close this, and check your bots for Ada before you make it again.",
+    );
+    expect(text(html)).not.toContain(unconfirmedWords("Ada"));
+    expect(/<button[^>]*data-testid="create"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
+    expect(/<button[^>]*data-testid="create-only"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
+    // What it was sent with stays as the draft holds it.
+    expect(html).not.toContain('aria-label="Back to the picture"');
   });
 
   it("#3734: first setup has the same first request, and with a job it offers no ask to set up", () => {

@@ -11,14 +11,23 @@
 // Create with a request written sends nothing too: the request waits in the bot's message field,
 // as words typed while a lost Create waited do once it finishes.
 // First setup sends nothing but its first request, and finishes a lost Create the same way, its
-// starters made once and none of them asked. Each case reads what happened from the engine's shell
+// starters made once and none of them asked. A lost Create goes again only with what its press
+// chose and only to the engine it was sent to: after a reconnect it keeps its subscription and
+// model, one whose subscription can't be used sends nothing and says so, and first setup on
+// another engine never sends it. Each case reads what happened from the engine's shell
 // while it runs, and from its record once it has stopped. The cases where the request is written
 // run at 1440 wide and at phone width, each from the Runs on step on. With
 // CLAWTRATE_FIRST_REQUEST_PICTURES set to a folder, each state is saved there too, dark and light.
 
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
-import type { BridgeClientMessage, BridgeServerMessage } from "../packages/core/src/index.ts";
+import type { AgentModel } from "../packages/agents/src/index.ts";
+import type {
+  BridgeClientMessage,
+  BridgeCommand,
+  BridgeServerMessage,
+} from "../packages/core/src/index.ts";
 import {
+  choiceGoneWords,
   FIRST_REQUEST_EXAMPLE,
   requestLine,
   unconfirmedWords,
@@ -101,8 +110,11 @@ async function makeBot(url: string, name: string) {
   }));
 }
 
-/** New bot, named, given its job, on its Runs on step with Claude Code's subscription chosen. */
-async function toRunsOn(page: Page, name: string) {
+/**
+ * New bot, named, given its job, on its Runs on step with Claude Code's subscription chosen, or
+ * the subscription `account`.
+ */
+async function toRunsOn(page: Page, name: string, account = CLAUDE) {
   // ⌘N is the shell's once it can write, as the rail's New button is: pressed before, it's lost.
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+n");
@@ -112,17 +124,17 @@ async function toRunsOn(page: Page, name: string) {
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
   await dialog.getByRole("button", { name: "Next" }).click();
   await expect(dialog.getByRole("heading", { name: "Runs on" })).toBeVisible();
-  const claude = subscription(page);
+  const claude = subscription(page, "Subscriptions", account);
   await claude.click();
   await expect(claude).toHaveAttribute("aria-checked", "true");
   return dialog;
 }
 
-const subscription = (page: Page, label = "Subscriptions") =>
+const subscription = (page: Page, label = "Subscriptions", account = CLAUDE) =>
   page
     .getByTestId("new-bot")
     .getByRole("radiogroup", { name: label })
-    .locator(`[data-value="${CLAUDE}"]`);
+    .locator(`[data-value="${account}"]`);
 
 const request = (page: Page) =>
   page.getByTestId("new-bot").getByRole("textbox", { name: "First request" });
@@ -223,11 +235,12 @@ type Answer = { as: "go" | "lost" | "held" | "late" } | { as: "never"; words: st
  * `lost` sends it on and answers it with "didn't confirm" in place of the engine's answer; `held`
  * sends it on only once `release()` is called; `late` answers it with "didn't confirm" at once,
  * and sends it on only once `release()` is called, its own answer dropped. `ids`: the id each
- * Create went under; `names`: the bot each was for.
+ * Create went under; `names`: the bot each was for; `sent`: each Create as the page sent it.
  */
 async function routeCreates(page: Page, answer: (turn: number, name: string) => Answer) {
   const ids: (string | undefined)[] = [];
   const names: string[] = [];
+  const creates: Extract<BridgeCommand, { type: "createBot" }>[] = [];
   const lost = new Set<string>();
   const dropped = new Set<string>();
   let release = () => {};
@@ -246,6 +259,7 @@ async function routeCreates(page: Page, answer: (turn: number, name: string) => 
       const { name } = sent.command;
       ids.push(sent.command.commandId);
       names.push(name);
+      creates.push(sent.command);
       const how = answer(names.filter((each) => each === name).length, name);
       if (how.as === "never") {
         const refused: BridgeServerMessage = {
@@ -273,7 +287,7 @@ async function routeCreates(page: Page, answer: (turn: number, name: string) => 
       ws.send(message);
     });
   });
-  return { ids, names, release: () => release() };
+  return { ids, names, sent: creates, release: () => release() };
 }
 
 for (const size of SIZES)
@@ -533,6 +547,205 @@ test("#3734: words typed while a Create waits, after its answer was lost, go uns
     await engine.close();
     recordHolds(engine, "Wrenna", botId, null);
   } finally {
+    await engine.remove();
+  }
+});
+
+/** Two of Claude Code's models, made up: the one it starts on, and one a person may choose. */
+const STEADY: AgentModel = {
+  id: "steady",
+  name: "Steady",
+  isDefault: true,
+  efforts: ["low", "high"],
+  defaultEffort: "low",
+  fast: false,
+};
+const DEEP: AgentModel = {
+  id: "deep",
+  name: "Deep",
+  isDefault: false,
+  efforts: ["low", "high"],
+  defaultEffort: "high",
+  fast: false,
+};
+
+/**
+ * An engine whose Claude Code lists Steady and Deep, with two subscriptions of it, Home and Work,
+ * and the app on it with Ostrel made last on Work: New bot starts on Work. Each Create of Wrenna
+ * is answered as `answer` says; every other goes as it is.
+ */
+async function onTwoPlans(page: Page, answer: (turn: number) => Answer) {
+  const engine = await startAccountsEngine(
+    { claude: true, codex: true },
+    { models: { claude: [STEADY, DEEP] } },
+  );
+  const added: Record<string, string> = {};
+  for (const name of ["Home", "Work"]) {
+    await engine.owner.command("subscription.add", { agent: "claude", name, home: null });
+    const named = () => engine.owner.subscriptions()?.find((each) => each.name === name);
+    await expect.poll(() => named()?.id).toBeDefined();
+    added[name] = named()!.id;
+  }
+  const creates = await routeCreates(page, (turn, name) =>
+    name === "Wrenna" ? answer(turn) : { as: "go" },
+  );
+  const url = await engine.openAsOwner(page);
+  await command<{ botId: string }>(url, ({ connection }) => ({
+    type: "createBot",
+    name: "Ostrel",
+    avatar: null,
+    account: `claude:${added.Work}`,
+    provider: "claude",
+    model: STEADY.id,
+    effort: null,
+    job: "Keeps the other notes.",
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  }));
+  return { engine, url, creates, home: `claude:${added.Home}`, work: `claude:${added.Work}` };
+}
+
+/** New bot on Home with Deep chosen, and its Create and ask pressed with `ASKED`: lost before it went. */
+async function lostOnHome(page: Page, home: string, work: string) {
+  // ⌘N is the shell's once it can write, as the rail's New button is: pressed before, it's lost.
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = page.getByTestId("new-bot");
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
+  await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
+  await dialog.getByRole("button", { name: "Next" }).click();
+  // Work, which Ostrel was made on, is where New bot starts; Home is chosen over it.
+  await expect(subscription(page, "Subscriptions", work)).toHaveAttribute("aria-checked", "true");
+  await subscription(page, "Subscriptions", home).click();
+  await expect(subscription(page, "Subscriptions", home)).toHaveAttribute("aria-checked", "true");
+  await dialog.getByTestId("model-select").click();
+  await page
+    .getByRole("menu", { name: "Model" })
+    .getByRole("menuitemradio", { name: /^Deep\b/ })
+    .click();
+  await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(/Deep/);
+  await request(page).fill(ASKED);
+  await dialog.getByRole("button", { name: "Create and ask" }).click();
+  await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(unconfirmedWords("Wrenna"));
+  return dialog;
+}
+
+test("#3762: a lost Create, after a reconnect to the same engine, goes again with the subscription and model its press chose", async ({
+  page,
+}) => {
+  const { engine, url, creates, home, work } = await onTwoPlans(page, (turn) =>
+    turn === 1 ? { as: "never", words: NOT_CONFIRMED } : { as: "go" },
+  );
+  try {
+    const dialog = await lostOnHome(page, home, work);
+    const pressed = creates.sent[0]!;
+    expect(pressed).toMatchObject({ account: home, provider: "claude", model: DEEP.id });
+
+    // The connection drops and comes back to the same engine, on the same target; a bot is
+    // listed that wasn't: the Create goes again by itself, as its press sent it, not on Work,
+    // where Pell's is.
+    engine.redial();
+    // While it waits, what it was sent with stays as shown.
+    await expect(subscription(page, "Subscriptions", home)).toHaveAttribute("aria-checked", "true");
+    await makeBot(url, "Pell");
+    await expect(dialog).toHaveCount(0);
+    expect(creates.sent).toHaveLength(2);
+    const { stamp: _first, ...first } = pressed;
+    const { stamp: _again, ...again } = creates.sent[1]!;
+    expect(again).toEqual(first);
+
+    const named = () => engine.owner.state.bots.filter((each) => each.name === "Wrenna");
+    await expect.poll(() => named().length).toBe(1);
+    const botId = named()[0]!.id;
+    expect(engine.owner.bot(botId)).toMatchObject({
+      agent: "claude",
+      subscription: home.slice("claude:".length),
+    });
+    await inItsChat(page, "Wrenna");
+    await expect(page.getByTestId("transcript").locator('.msg[data-role="user"]')).toHaveText([
+      ASKED,
+    ]);
+    await engine.close();
+    expect(
+      engine.record("SELECT subscription, model, effort FROM bots WHERE id = ?", botId),
+    ).toEqual([
+      { subscription: home.slice("claude:".length), model: DEEP.id, effort: pressed.effort },
+    ]);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3762: a lost Create whose subscription can't be used by the time it would go again sends nothing, says so and keeps the draft", async ({
+  page,
+}) => {
+  const { engine, url, creates, home, work } = await onTwoPlans(page, () => ({
+    as: "never",
+    words: NOT_CONFIRMED,
+  }));
+  try {
+    const dialog = await lostOnHome(page, home, work);
+    // Home goes, and a bot is listed that wasn't: nothing goes again by itself.
+    await engine.owner.command("subscription.remove", {
+      subscriptionId: home.slice("claude:".length),
+    });
+    await makeBot(url, "Pell");
+    await expect(listed(page, "Pell")).toBeVisible();
+    await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(choiceGoneWords("Wrenna"));
+    await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(
+      "Couldn't confirm Wrenna was made, and the subscription it was sent with can't be used now. Nothing more was sent. Close this, and check your bots for Wrenna before you make it again.",
+    );
+    await expect(dialog.getByTestId("create")).toBeDisabled();
+    await expect(dialog.getByTestId("create-only")).toBeDisabled();
+    // The draft stays: the name, the job and the request.
+    await expect(request(page)).toHaveValue(ASKED);
+    await picture(page, "new-bot-request-choice-gone", { widths: true });
+    expect(creates.sent).toHaveLength(1);
+    expect(engine.owner.state.bots.map((each) => each.name).toSorted()).toEqual(["Ostrel", "Pell"]);
+    expect(engine.turns).toEqual([]);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3762: a lost Create stays with the engine it was sent to: first setup on another engine never sends it or its request", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  const other = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const creates = await routeCreates(page, (turn) =>
+      turn === 1 ? { as: "never", words: NOT_CONFIRMED } : { as: "go" },
+    );
+    const url = await engine.openAsOwner(page);
+    // First setup's Create and ask, lost before it went; then closed.
+    let dialog = await toFirstSetup(page, "Wrenna");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(unconfirmedWords("Wrenna"));
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // The app on another engine, which has no bot yet: first setup there, and then a bot listed
+    // that the first engine never listed.
+    await engine.reconnect(other.address);
+    await page.getByRole("button", { name: "Get started" }).click();
+    const firstRun = page.getByTestId("first-run");
+    await expect(firstRun.locator('[data-agent="claude"]')).toHaveAttribute("data-state", "ready");
+    await firstRun.getByRole("button", { name: "Start" }).click();
+    dialog = page.getByTestId("new-bot");
+    await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+    // Nothing of the first engine's Create is held here: its first setup is its own to fill in.
+    await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
+    await expect(dialog.getByRole("textbox", { name: "Name" })).toBeEditable();
+    await makeBot(url, "Juniper");
+    await expect(listed(page, "Juniper")).toBeVisible();
+    // Nothing went there: no Create, no Wrenna, no request; its first setup waits for a press.
+    await expect(dialog.getByTestId("create")).toHaveText("Create bot");
+    expect(creates.sent).toHaveLength(1);
+    expect(other.owner.state.bots.map((each) => each.name)).toEqual(["Juniper"]);
+    expect(other.turns).toEqual([]);
+  } finally {
+    await other.remove();
     await engine.remove();
   }
 });

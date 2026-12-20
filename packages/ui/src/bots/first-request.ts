@@ -3,16 +3,20 @@
 // subscription it runs on. Create makes the bot and sends nothing; Create and ask makes it and
 // sends the request, exactly as written, once, in its main conversation. A Create whose answer was
 // lost is tried again under the same id, so the engine answers it with the bot it made, never a
-// second one; a try that goes by itself sends what its press sent, never an edit made since.
+// second one; a try that goes by itself sends what its press sent, never an edit made since. Every
+// try of it goes to the engine its press sent it to, with what that press chose to create.
 
 import {
   CHANGED_WHILE_CHOOSING,
   HostReplyLost,
   MAX_MESSAGE_CHARS,
   randomId,
+  type AccountsState,
   type GatewayStamp,
+  type StarterBotId,
 } from "@clawtrate/core";
 import { recall, remember } from "./memory.ts";
+import { engineState, modelsOf } from "./words.ts";
 import type { SetupAsk } from "./setup-ask.ts";
 
 export const FIRST_REQUEST = "First request";
@@ -48,6 +52,10 @@ export const askLabel = (count: number, bot: string) =>
 export const unconfirmedWords = (bot: string) =>
   `Couldn't confirm ${bot} was made. Try again: if it was, ${bot} opens and no second one is made.`;
 
+/** Said there instead while the subscription or model that Create was sent with can't be used. */
+export const choiceGoneWords = (bot: string) =>
+  `Couldn't confirm ${bot} was made, and the subscription it was sent with can't be used now. Nothing more was sent. Close this, and check your bots for ${bot} before you make it again.`;
+
 /** The new bot's chat, when its first request couldn't be sent: the request is kept, to send. */
 export const requestNotSentWords = (bot: string) => `Your first request to ${bot} wasn't sent.`;
 export const sendRequestWords = (bot: string) => `Ask ${bot}`;
@@ -81,10 +89,29 @@ export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "ref
 }
 
 /**
+ * What a Create's press chose to make: every try of it sends exactly these, whatever the dialog
+ * shows by then. A reconnect, a list read again or a plan suggested since changes none of them.
+ */
+export type CreateChoices = {
+  name: string;
+  /** The subscription, and the agent it is of. */
+  account: string;
+  provider: string;
+  model: string;
+  effort: string | null;
+  job?: string;
+  /** Ask before changes. */
+  permissions: "full" | "ask";
+  /** First setup's starter bots, made once the bot is. */
+  starters?: readonly StarterBotId[];
+};
+
+/**
  * One Create, from its first press until the engine's answer is known: its id, which every try
  * sends, and whether an answer was lost (`unconfirmed`). Kept until the app quits, as the draft
- * is, so a dialog closed while it waits tries the same Create when it opens again. New bot's and
- * first setup's (`first`) are kept apart.
+ * is, so a dialog closed while it waits tries the same Create when it opens again: only on the
+ * engine it was sent to (`on`, that engine's id). New bot's and first setup's (`first`) are kept
+ * apart, and each engine's.
  */
 export type CreateAttempt = {
   id: string;
@@ -96,29 +123,66 @@ export type CreateAttempt = {
   request: string;
   /** The bots listed when its last try went. */
   listed: readonly string[];
+  /** The engine its press sent it to: no other is ever sent it. */
+  on: string;
+  /** What its press chose to create: once its answer was lost, every try sends these. */
+  choices: CreateChoices;
 };
 
 const KEPT = "new-bot-create";
 const FIRST_KEPT = "first-bot-create";
-const keptAt = (first: boolean) => (first ? FIRST_KEPT : KEPT);
+const keptAt = (first: boolean, on: string) => `${first ? FIRST_KEPT : KEPT}:${on}`;
 
-export const keptAttempt = (first = false) => recall<CreateAttempt>(keptAt(first));
+/** The Create kept for the engine `on`; none for another engine's, or before an engine is known. */
+export const keptAttempt = (on: string | null, first = false) =>
+  on === null ? null : recall<CreateAttempt>(keptAt(first, on));
 
-/** The attempt a try sends under, the one standing or a new one, with the request it sends. */
+/** The attempt that stands on the engine `on`: none when it was sent to another. */
+export const attemptOn = (attempt: CreateAttempt | null, on: string | null) =>
+  attempt !== null && attempt.on === on ? attempt : null;
+
+/**
+ * The attempt a try sends under on the engine `on`, with the request it sends: the one standing
+ * there, or a new one. One whose answer was lost goes with the choices its press made; any other
+ * with those of this press.
+ */
 export function attemptFor(
   standing: CreateAttempt | null,
   request: string,
   listed: readonly string[],
+  on: string,
+  choices: CreateChoices,
   first = false,
 ): CreateAttempt {
+  const own = attemptOn(standing, on);
   const attempt = {
-    id: standing?.id ?? randomId(),
-    unconfirmed: standing?.unconfirmed ?? false,
+    id: own?.id ?? randomId(),
+    unconfirmed: own?.unconfirmed ?? false,
     request,
     listed,
+    on,
+    choices: own?.unconfirmed ? own.choices : choices,
   };
-  remember(keptAt(first), attempt);
+  remember(keptAt(first, on), attempt);
   return attempt;
+}
+
+/**
+ * Whether the choices a Create was sent with can still be sent: its subscription listed, of the
+ * same agent and able to answer, and its model still offered when the agent lists its models.
+ * When they can't, a try would make a bot that differs from the one pressed for: none goes.
+ */
+export function choicesUsable(
+  choices: CreateChoices,
+  accounts: AccountsState,
+  computer: string,
+): boolean {
+  if (accounts.status !== "ready") return false;
+  const account = accounts.accounts.find((each) => each.id === choices.account);
+  if (!account || account.provider !== choices.provider || engineState(account, computer) !== null)
+    return false;
+  const models = modelsOf(accounts, choices.provider);
+  return models.length === 0 || models.some((each) => each.id === choices.model);
 }
 
 /**
@@ -147,12 +211,12 @@ export function attemptAfter(
       : outcome === "unconfirmed"
         ? { ...attempt, unconfirmed: true }
         : attempt;
-  remember(keptAt(first), next);
+  remember(keptAt(first, attempt.on), next);
   return next;
 }
 
-/** The bot was made: the next New bot, or first setup, is a new Create. */
-export const attemptDone = (first = false) => remember(keptAt(first), null);
+/** The bot was made: the next New bot, or first setup, on that engine is a new Create. */
+export const attemptDone = (on: string, first = false) => remember(keptAt(first, on), null);
 
 /**
  * Words typed in the request field that a press didn't send (#3734): a filled field with Create,

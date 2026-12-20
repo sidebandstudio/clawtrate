@@ -5,11 +5,12 @@
 // engine's as its client folds it (packages/engine-client/src/fold/accounts.ts); the accounts are
 // made up.
 import { test, type Page } from "@playwright/test";
-import type {
-  BridgeCommand,
-  ClawtrateBridge,
-  ClawtrateState,
-  GatewayAccount,
+import {
+  unreadEvidence,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type GatewayAccount,
 } from "../packages/core/src/index.ts";
 import {
   contextFor,
@@ -791,4 +792,99 @@ test("#3721: a first request that failed on one machine is never offered to a ma
   expect(
     (await commands(page)).filter((command) => command.type === "sendSetupMessage"),
   ).toHaveLength(1);
+});
+
+test("#3762: a lost Create, after a reconnect to the same engine, goes again with the subscription and model its press chose, not the plan suggested since", async ({
+  page,
+}) => {
+  await chooseMachine(page);
+  await page.keyboard.press("Escape");
+  // Work can answer now, and the last bot made is on it: a plan suggested after a reconnect
+  // would be Work, with its default model.
+  await page.evaluate((evidence) => {
+    const fixture = window as unknown as HomesFixture & { creates: BridgeCommand[] };
+    const bridge = fixture.clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    fixture.creates = [];
+    // Every Create is kept; the first one's answer is lost before it reaches the engine.
+    bridge.invoke = ((command: BridgeCommand) => {
+      if (command.type !== "createBot") return invoke(command);
+      fixture.creates.push(command);
+      if (fixture.creates.length === 1)
+        return Promise.reject(new Error("The engine didn't confirm it."));
+      return new Promise(() => {});
+    }) as ClawtrateBridge["invoke"];
+    bridge.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) =>
+          each.id === "codex:work" ? { ...each, status: "ok" as const } : each,
+        ),
+        bindings: [
+          {
+            botId: state.bots[0]!.id,
+            primary: "codex/default@codex:work",
+            provider: "codex",
+            model: "default",
+            account: "codex:work",
+            mode: "account",
+            fallbacks: null,
+            suffixLost: false,
+            accountMissing: false,
+            effort: null,
+            order: null,
+            evidence,
+            fallbacksUnwritten: false,
+          },
+        ],
+      },
+    }));
+  }, unreadEvidence);
+  const dialog = newBot(page);
+  await expect(dialog.getByRole("radio", { name: CHATGPT })).toBeChecked();
+  await dialog.getByTestId("model-select").click();
+  await page
+    .getByRole("menu", { name: "Model" })
+    .getByRole("menuitemradio", { name: /^GPT-5\.5(?! mini)\b/ })
+    .click();
+  await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(/GPT-5\.5/);
+  await dialog.getByTestId("create").click();
+  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+
+  // The same engine on the same target, newly connected and read again; then a bot listed that
+  // wasn't, so the Create goes again by itself.
+  await page.evaluate(() => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => {
+      const read = {
+        gatewayId: state.connection.gatewayId,
+        target: state.connection.target,
+        connectedAt: (state.connection.connectedAt ?? 0) + 1,
+      };
+      return {
+        ...state,
+        connection: { ...state.connection, connectedAt: read.connectedAt },
+        accounts: { ...state.accounts, readOn: read },
+      };
+    });
+  });
+  await expect(dialog.getByRole("radio", { name: CHATGPT })).toBeChecked();
+  await page.evaluate(() => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [...state.bots, { ...state.bots[0]!, id: "pell", name: "Pell" }],
+    }));
+  });
+  const creates = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { creates: Extract<BridgeCommand, { type: "createBot" }>[] }).creates,
+    );
+  await expect.poll(async () => (await creates()).length).toBe(2);
+  const [pressed, again] = await creates();
+  expect(pressed).toMatchObject({ account: "codex:codex", model: "gpt-5.5" });
+  expect(again!.commandId).toBe(pressed!.commandId);
+  const { stamp: _pressed, ...sent } = pressed!;
+  const { stamp: _again, ...tried } = again!;
+  expect(tried).toEqual(sent);
 });
