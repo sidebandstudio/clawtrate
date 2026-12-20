@@ -803,6 +803,19 @@ function startingOn(state: StateView, command: Command): Command {
   return { ...command, payload: { ...command.payload, subscription: chosen } };
 }
 
+/**
+ * `bot.create`, where a bot that names no permissions asks first only on an agent the engine can
+ * hold to it (`asksFirst`, `canAskFirst` in `agents/setup.ts`); on another it never could ask.
+ */
+export const botCreate =
+  (asksFirst: (agent: unknown) => boolean): Decider =>
+  (state, command, newId) => {
+    const { payload } = command;
+    const permissions = payload.permissions ?? (asksFirst(payload.agent) ? "ask" : "full");
+    const chosen = { ...command, payload: { ...payload, permissions } };
+    return createBot(state, startingOn(state, chosen), newId);
+  };
+
 export const BOT_DECIDERS: Record<string, Decider> = {
   /** What the turn runner reports, when `toolsReported` says it changes the list. */
   "bot.tools.report"(state, command) {
@@ -810,7 +823,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     if (payload === undefined) return { events: [], effects: [] };
     return { events: [{ kind: "bot.tools.seen", payload }], effects: [] };
   },
-  "bot.create": (state, command, newId) => createBot(state, startingOn(state, command), newId),
+  // A record with no agents to ask, such as a test's: every new bot asks first.
+  "bot.create": botCreate(() => true),
 
   /**
    * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and

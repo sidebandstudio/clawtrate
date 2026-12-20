@@ -4,9 +4,10 @@ import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
-import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { linkBotSkills } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
+import { botCreate } from "./bots/record.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
@@ -508,6 +509,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // A subscription's home is never the engine's own folder or inside it.
     const deciders = {
       ...subscriptionDeciders({ engineHome: folder }),
+      "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;
