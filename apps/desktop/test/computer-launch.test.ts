@@ -1,14 +1,18 @@
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
-import { computerLaunch, installedOffers, isComputerLaunch } from "../src/main/computer-launch.ts";
+import {
+  computerInvitation,
+  computerLaunch,
+  installedOffers,
+} from "../src/main/computer-launch.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-function desktop(hidden = true) {
+function desktop(hidden = true, invitation = "rStart1") {
   const quit = vi.fn();
   let done: (() => void) | undefined;
   const cancel = vi.fn(() => done!());
@@ -17,18 +21,20 @@ function desktop(hidden = true) {
     return cancel;
   });
   const show = vi.fn();
-  const host = computerLaunch(hidden, connect, show, quit);
-  let names: string[] = [];
+  const host = computerLaunch(hidden ? invitation : null, connect, show, quit);
+  let names: string[] | null = [];
   let changed: () => void;
+  let lost: () => void;
   const unwatch = vi.fn();
   const claim = vi.fn(async () => new PassThrough());
   const offers = {
     names: () => names,
     claim,
-    watch(next: () => void) {
+    watch: vi.fn((next: () => void, failed: () => void) => {
       changed = next;
+      lost = failed;
       return unwatch;
-    },
+    }),
   };
   const arrive = (name: string) => {
     names = [name];
@@ -46,6 +52,10 @@ function desktop(hidden = true) {
     claim,
     host,
     offers,
+    fail: () => lost(),
+    list: (next: string[] | null) => {
+      names = next;
+    },
     arrive,
     invite,
     end: () => done!(),
@@ -53,16 +63,141 @@ function desktop(hidden = true) {
   };
 }
 
-it("#3348: only the single Mac hosting argument requests a windowless launch", () => {
-  expect(isComputerLaunch(["app", "--computer-link"])).toBe(true);
+it("#3348: only a single Mac invitation can select a windowless launch", () => {
+  expect(computerInvitation(["app", "--computer-link=r012aBc"])).toBe("r012aBc");
   for (const args of [
     [],
+    ["--computer-link"],
     ["--computer-link=yes"],
-    ["--", "--computer-link"],
+    ["--computer-link=r12345"],
+    ["--computer-link=r1234567"],
+    ["--computer-link=r12/456"],
+    ["--computer-link=r../abc"],
+    ["--computer-link=r123456", "file"],
+    ["--", "--computer-link=r123456"],
     ["--computer-link", "file"],
   ])
-    expect(isComputerLaunch(["app", ...args])).toBe(false);
+    expect(computerInvitation(["app", ...args])).toBeNull();
 });
+
+it.each(["visible", "hidden"])(
+  "#3348: Stop leaves no invitation for a replacement %s Mac app",
+  async (launch) => {
+    const first = desktop(true, "rFirst1");
+    first.arrive("rFirst1");
+    first.host.listen(first.offers);
+    await first.invite("rLater1");
+    expect(first.connect).toHaveBeenCalledOnce();
+    first.end();
+    expect(first.quit).toHaveBeenCalledOnce();
+
+    const next = desktop(launch === "hidden", "rNew001");
+    next.list(launch === "hidden" ? ["rLater1", "rNew001"] : ["rLater1"]);
+    next.host.listen(next.offers);
+    await Promise.resolve();
+    if (launch === "visible") {
+      expect(next.claim).not.toHaveBeenCalled();
+      await next.invite("rNew001");
+    }
+    expect(next.claim.mock.calls).toEqual([["rNew001"]]);
+    expect(next.connect).toHaveBeenCalledOnce();
+    next.host.close();
+  },
+);
+
+it.each(["before", "after"])(
+  "#3348: opening the desktop %s the initial scan keeps its one invitation for one attempt",
+  async (when) => {
+    const f = desktop();
+    f.list(["rOther1", "rStart1"]);
+    if (when === "before") f.host.open();
+    f.host.listen(f.offers);
+    if (when === "after") f.host.open();
+    await Promise.resolve();
+    expect(f.claim.mock.calls).toEqual([["rStart1"]]);
+    f.list([]);
+    f.end();
+    await f.invite("rStart1");
+    expect(f.connect).toHaveBeenCalledOnce();
+    await f.invite("rFresh1");
+    expect(f.connect).toHaveBeenCalledTimes(2);
+    f.host.close();
+  },
+);
+
+it("#3348: a cold Mac invitation that expires before a complete scan cannot come back", async () => {
+  vi.useFakeTimers();
+  const f = desktop();
+  f.list(null);
+  f.host.listen(f.offers);
+  await f.invite("rOlder1");
+  await f.invite("rStart1");
+  vi.advanceTimersByTime(8000);
+  expect(f.claim).not.toHaveBeenCalled();
+  expect(f.quit).toHaveBeenCalledOnce();
+});
+
+it("#3348: an awake Mac recovers a lost watch without reviving old invitations", async () => {
+  vi.useFakeTimers();
+  const f = desktop(false);
+  f.host.listen(f.offers);
+  await f.invite("rActive");
+  const [changed, lost] = f.offers.watch.mock.calls[0]!;
+  lost();
+  expect(f.cancel).toHaveBeenCalledOnce();
+  expect(f.unwatch).toHaveBeenCalledOnce();
+  f.offers.watch.mockImplementationOnce(() => {
+    throw new Error("Directory still unavailable");
+  });
+  vi.advanceTimersByTime(1000);
+  f.arrive("rDuring");
+  vi.advanceTimersByTime(1000);
+  expect(f.offers.watch).toHaveBeenCalledTimes(3);
+  f.arrive("rFresh1");
+  changed();
+  lost();
+  expect(f.claim).toHaveBeenCalledOnce();
+  await f.invite("rFresh1");
+  expect(f.claim.mock.calls).toEqual([["rActive"], ["rFresh1"]]);
+  expect(f.connect).toHaveBeenCalledTimes(2);
+  expect(f.quit).not.toHaveBeenCalled();
+  f.host.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["quit", "lock", "local Stop"])(
+  "#3348: %s outranks a delayed Mac watch recovery and an earlier claim",
+  async (event) => {
+    vi.useFakeTimers();
+    const f = desktop(false);
+    const pending = Promise.withResolvers<PassThrough>();
+    f.claim.mockReturnValueOnce(pending.promise);
+    f.host.listen(f.offers);
+    await f.invite("rFirst1");
+    f.fail();
+    if (event === "quit") f.host.close();
+    if (event === "lock") f.host.lock(true);
+    if (event === "local Stop") {
+      const local = f.host.embedded(() => ({ perform: vi.fn(), close: vi.fn() }));
+      local.activity!({ kind: "bot", name: "Otto", stop: vi.fn() });
+    }
+    vi.advanceTimersByTime(5000);
+    expect(f.offers.watch).toHaveBeenCalledOnce();
+    f.arrive("rDuring");
+    if (event === "lock") f.host.lock(false);
+    if (event === "local Stop") f.show.mock.lastCall![0]!.stop();
+    f.host.listen(f.offers);
+    const late = new PassThrough();
+    pending.resolve(late);
+    await f.invite("rDuring");
+    expect(late.destroyed).toBe(true);
+    expect(f.connect).not.toHaveBeenCalled();
+    await f.invite("rFresh1");
+    expect(f.connect).toHaveBeenCalledTimes(Number(event !== "quit"));
+    f.host.close();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 it("#3348: the installed app reads offers only from its own complete native module", () => {
   const root = tempDir("module-");

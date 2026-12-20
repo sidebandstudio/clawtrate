@@ -91,14 +91,19 @@ export async function socketInFront(port: number) {
 }
 
 /** The engine on the box, its owner's client there, and the devices it lets in. */
-export async function engineBox() {
-  const engine = await startEngine({
-    home: join(tempDir("box-"), "home"),
-    ownerSecret: SECRET,
-    agents: agents(),
-    env: {},
-    computer: { host: "box", os: "Ubuntu 24.04", arch: "x64" },
-  });
+export async function engineBox(options: Pick<Parameters<typeof startEngine>[0], "update"> = {}) {
+  const home = join(tempDir("box-"), "home");
+  const started = (port?: number) =>
+    startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: agents(),
+      env: {},
+      computer: { host: "box", os: "Ubuntu 24.04", arch: "x64" },
+      ...options,
+      ...(port === undefined ? {} : { port }),
+    });
+  let engine = await started();
   onTestFinished(() => engine.close());
   const owner = createEngineClient({
     credential: SECRET,
@@ -109,7 +114,25 @@ export async function engineBox() {
   await until(owner.store, (state) => state.connection.status === "connected");
   const devices = async () =>
     (await owner.read("devices.list", {})) as { id: string; name: string }[];
-  return { engine, owner, devices };
+  /**
+   * The engine goes and starts again on the same home and port, as its own update restarts it: the
+   * forward in front of it stays, and a dial meanwhile ends as one to a port nobody listens on.
+   * It is back once `away` settles.
+   */
+  const restart = async (away: Promise<unknown> = Promise.resolve()) => {
+    const { port } = engine;
+    await engine.close();
+    await away;
+    engine = await started(port);
+  };
+  return {
+    get engine() {
+      return engine;
+    },
+    owner,
+    devices,
+    restart,
+  };
 }
 
 /** A bot on the box, with a task. */
