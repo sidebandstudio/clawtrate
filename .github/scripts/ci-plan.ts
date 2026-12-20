@@ -317,7 +317,6 @@ export const NO_VISUAL_PATHS = [
   ...NO_BROWSER_PATHS,
   "e2e/**",
   "e2e-engine/**",
-  "tools/e2e-engine-shard.ts",
   "apps/desktop/src/main/**",
   "apps/desktop/src/preload/**",
   "apps/desktop/src/setup/**",
@@ -340,7 +339,6 @@ export const NO_E2E_ENGINE_PATHS = [
   "playwright.visual.config.ts",
   "apps/desktop/src/fixture/**",
   "apps/desktop/vite.fixture.config.ts",
-  "tools/visual-shard.ts",
 ];
 
 /** A git :(glob) pathspec as a test of one path: `**` crosses folders, `*` and `?` do not. */
