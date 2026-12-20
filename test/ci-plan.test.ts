@@ -371,10 +371,10 @@ describe("what the skipped jobs run", () => {
     const files = [
       "packages/ui/src/Composer.tsx",
       "packages/ui/src/styles/app.css",
-      "packages/ui/test/chat.test.ts",
-      "e2e-engine/messages.spec.ts",
+      "packages/ui/test/chat-blocks.test.ts",
+      "e2e-engine/tasks.spec.ts",
       "visual/messages.visual.spec.ts",
-      "visual/baselines/linux/messages-dark.aria.yml",
+      "visual/baselines/linux/messages-thread-dark-1440.aria.yml",
       "docs/development/releases.md",
     ];
     const run = { event: "pull_request" as const, files };
@@ -394,6 +394,7 @@ describe("what the skipped jobs run", () => {
       "apps/desktop/test/no-home-paths.test.ts",
       "packages/ui/test/colour-literals.test.ts",
       "packages/engine/test/google.test.ts",
+      "tools/dev-gateway/test/e2e-record.test.ts",
       "test/parity.test.ts",
       ...TESTED_DOCS.values(),
     ])
