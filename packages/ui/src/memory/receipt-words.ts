@@ -3,18 +3,7 @@
 // no React, read from the engine's answer (`MemoryChange`) and the bots the app lists.
 
 import type { MemoryChange } from "@clawtrate/core";
-
-/**
- * Where the item stands now against the bot's change: still `done`, `undone` back to what it was,
- * `changed` to another text since, or `gone`.
- */
-export type ReceiptState = "done" | "undone" | "changed" | "gone";
-
-export function receiptState(change: MemoryChange): ReceiptState {
-  if (change.current === null) return "gone";
-  if (change.current === change.text) return "done";
-  return change.current === change.was.text ? "undone" : "changed";
-}
+import { daysAgo, shortDay } from "../format.ts";
 
 /** What the bot changed, by the scope the item is in. */
 export function receiptTitle(change: Pick<MemoryChange, "scope">, bot: string): string {
@@ -39,7 +28,7 @@ export function receiptLine(
   bot: string,
   profileBots: readonly string[],
 ): string {
-  const state = receiptState(change);
+  const { state } = change;
   if (state === "gone") return "It's been removed since, so there's nothing to undo.";
   if (state === "changed") return `It's been changed since. It now says “${change.current}”.`;
   if (state === "undone") return "Undone. It's back to what it was.";
@@ -53,4 +42,22 @@ export function receiptLine(
   return profileBots.length === 1
     ? `${bot} uses your profile, and gets this from its next run.`
     : `${botList(profileBots)} use your profile, and get this from their next runs.`;
+}
+
+/**
+ * Who saved what the item was, and when, said under it: "You saved this today.", "Pip saved this
+ * yesterday.", "Pip saved this on Dec 18.". Null for an item from earlier, or a bot no longer
+ * listed (`botName` gives null).
+ */
+export function savedLine(
+  was: MemoryChange["was"],
+  botName: (botId: string) => string | null,
+  now = Date.now(),
+): string | null {
+  const { source, updatedAt } = was;
+  const who = source.by === "person" ? "You" : source.by === "bot" ? botName(source.botId) : null;
+  if (who === null) return null;
+  const days = daysAgo(updatedAt, now);
+  const when = days <= 0 ? "today" : days === 1 ? "yesterday" : `on ${shortDay(updatedAt)}`;
+  return `${who} saved this ${when}.`;
 }

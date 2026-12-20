@@ -3,7 +3,7 @@
 
 import type { MemoryChange } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { botList, receiptLine, receiptState, receiptTitle } from "../src/memory/receipt-words.ts";
+import { botList, receiptLine, receiptTitle, savedLine } from "../src/memory/receipt-words.ts";
 
 const change = (fields: Partial<MemoryChange> = {}): MemoryChange => ({
   scope: "bot",
@@ -12,6 +12,7 @@ const change = (fields: Partial<MemoryChange> = {}): MemoryChange => ({
   text: "Comes Friday.",
   source: { by: "bot", botId: "pip", taskId: "t1", turnId: "turn-1" },
   at: 2,
+  state: "done",
   current: "Comes Friday.",
   reaches: true,
   ...fields,
@@ -49,15 +50,13 @@ describe("a memory receipt", () => {
   });
 
   it("#3736: says when it was undone, changed since or removed, so Undo is no longer offered", () => {
-    const undone = change({ current: "Comes Thursday." });
-    const changed = change({ current: "Due at six." });
-    const gone = change({ current: null });
-    expect([change(), undone, changed, gone].map(receiptState)).toEqual([
-      "done",
-      "undone",
-      "changed",
-      "gone",
-    ]);
+    const undone = change({ state: "undone", current: "Comes Thursday." });
+    const changed = change({ state: "changed", current: "Due at six." });
+    const gone = change({ state: "gone", current: null });
+    // As the engine says where the change stands: the same words left by a newer edit are that edit.
+    expect(receiptLine(change({ state: "changed" }), "Pip", ["Pip"])).toBe(
+      "It's been changed since. It now says “Comes Friday.”.",
+    );
     expect(receiptLine(undone, "Pip", ["Pip"])).toBe("Undone. It's back to what it was.");
     expect(receiptLine(changed, "Pip", ["Pip"])).toBe(
       "It's been changed since. It now says “Due at six.”.",
@@ -65,5 +64,27 @@ describe("a memory receipt", () => {
     expect(receiptLine(gone, "Pip", ["Pip"])).toBe(
       "It's been removed since, so there's nothing to undo.",
     );
+  });
+
+  it("#3736: says who saved the old text and when, by the app's day words, and nothing for an earlier one", () => {
+    const now = new Date(2026, 11, 20, 15, 0).getTime();
+    const names = (botId: string) => (botId === "pip" ? "Pip" : null);
+    const was = (source: MemoryChange["was"]["source"], updatedAt: number) => ({
+      text: "Comes Thursday.",
+      source,
+      updatedAt,
+    });
+    const pip = { by: "bot", botId: "pip", taskId: "t1", turnId: "turn-1" } as const;
+    expect(savedLine(was({ by: "person" }, new Date(2026, 11, 20, 9).getTime()), names, now)).toBe(
+      "You saved this today.",
+    );
+    expect(savedLine(was(pip, new Date(2026, 11, 19, 23).getTime()), names, now)).toBe(
+      "Pip saved this yesterday.",
+    );
+    expect(savedLine(was(pip, new Date(2026, 11, 18, 8).getTime()), names, now)).toMatch(
+      /^Pip saved this on Dec\s18\.$/,
+    );
+    expect(savedLine(was({ by: "earlier" }, now), names, now)).toBeNull();
+    expect(savedLine(was({ ...pip, botId: "gone" }, now), names, now)).toBeNull();
   });
 });

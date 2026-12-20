@@ -1347,6 +1347,12 @@ export interface MemoryChange {
   source: MemorySource;
   at: number;
   /**
+   * Where the bot's change stands: `done` while the very item it wrote is there, `undone`, `changed`
+   * by a newer edit since, or `gone`. The item is followed by who saved it and when, so one removed
+   * and saved again with the same words is `gone`, and one edited away and back is `changed`.
+   */
+  state: "done" | "undone" | "changed" | "gone";
+  /**
    * What the item reads now: `text` while it holds it, `was.text` once undone, another text when it
    * was changed since, null when it is gone.
    */

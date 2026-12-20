@@ -24,6 +24,7 @@
       - paragraph: Otto updated what it remembers.
       - term: Before
       - definition: The piano tuner comes Thursday morning.
+      - definition: You saved this yesterday.
       - term: Now
       - definition: The piano tuner comes Friday at 2 PM.
       - status: Only Otto gets this, from its next run.

@@ -2532,6 +2532,13 @@ button.reaction {
   font-size: var(--text-sm);
 }
 
+/* Who saved what it was, and when, under that text: quiet, and no control. */
+.memory-receipt-values .memory-receipt-saved {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
 .memory-receipt-line {
   color: var(--text-muted);
 }

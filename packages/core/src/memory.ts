@@ -62,10 +62,12 @@ export function forgottenItem(
 export const FORGOTTEN_PUT_BACK = "Put back.";
 
 /**
- * On the engine: one item a bot's `replace_memory` replaced in place (`bot.memory.change`). `current`
- * is what the item reads now: `text` while it holds it, `was.text` once undone, another text when
- * it was changed since, null when it is gone. `reaches`: the next turn of the task it was replaced
- * in is given `current`, as the turn builds its start text.
+ * On the engine: one item a bot's `replace_memory` replaced in place (`bot.memory.change`). `state`
+ * is where the change stands: `done` while the very item the bot wrote is there, `undone`,
+ * `changed` by a newer edit since, or `gone`. `current` is what the item reads now: `text` while it
+ * holds it, `was.text` once undone, another text when it was changed since, null when it is gone.
+ * `reaches`: the next turn of the task it was replaced in is given `current`, as the turn builds
+ * its start text.
  */
 export type MemoryChange = {
   scope: MemoryScope;
@@ -75,28 +77,29 @@ export type MemoryChange = {
   text: string;
   source: MemorySource;
   at: number;
+  state: "done" | "undone" | "changed" | "gone";
   current: string | null;
   reaches: boolean;
 };
 
 /**
- * On the engine, the item a bot's `replace_memory` replaced, as its row has it: what the receipt
- * reads (`readMemoryChange`) and its Undo names (`undoMemoryChange`). Null for any other call, or
- * one that failed or changed nothing.
+ * On the engine, the item a bot's `replace_memory` replaced, by its row: its turn, its call's work
+ * item and its title. What the receipt reads (`readMemoryChange`) and its Undo names
+ * (`undoMemoryChange`). Null for any other call, or one that failed or changed nothing.
  */
 export function replacedItem(
-  step: Pick<Step, "engineTool" | "engineTitle" | "status"> | undefined,
+  step: Pick<Step, "engineTool" | "engineTitle" | "status" | "toolCallId"> | undefined,
   turnId: string | undefined,
   taskKey: string,
   state: Pick<ClawtrateState, "tasksByBot">,
-): { botId: string; turnId: string; text: string } | null {
+): { botId: string; turnId: string; itemId: string; text: string } | null {
   if (step?.engineTool !== "replace_memory" || step.status !== "done" || !step.engineTitle)
     return null;
   const task = Object.values(state.tasksByBot)
     .flat()
     .find((each) => each.key === taskKey);
-  if (task === undefined || turnId === undefined) return null;
-  return { botId: task.botId, turnId, text: step.engineTitle };
+  if (task === undefined || turnId === undefined || !step.toolCallId) return null;
+  return { botId: task.botId, turnId, itemId: step.toolCallId, text: step.engineTitle };
 }
 
 /**

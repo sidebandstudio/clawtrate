@@ -1,6 +1,7 @@
 // The receipt a bot's `replace_memory` leaves under its run on the engine (#3736), at 1440 and at
 // phone width, dark then light: an update of what the bot remembers, one of the person's profile
-// with the bots that use it, and one changed since on another device, whose Undo is refused. The
+// with the bots that use it, and one changed since on another device, whose Undo is refused. Under
+// the old text, who saved it and when: the person, or a bot. The
 // transcript is the engine client's fold of a made-up record (packages/engine-client/src/fold/
 // transcript.ts): one turn whose `replace_memory` call replaced an item, then the bot's reply. The
 // receipt's reads and Undo are answered by the fixture, as the engine client would answer them.
@@ -87,13 +88,21 @@ const held: TaskRecord = {
   live: {},
 };
 
+const DAY = 86_400_000;
+const BY_OTTO = { by: "bot", botId: "otto", taskId: TASK, turnId: turn.id } as const;
+
+/** The profile's old text was saved by Otto three days before; the bot's own, by the person. */
 const change = (scope: MemoryChange["scope"]): MemoryChange => ({
   scope,
   file: scope === "personal" ? "USER.md" : "MEMORY.md",
-  was: { text: WAS, source: { by: "person" }, updatedAt: AT - 86_400_000 },
+  was:
+    scope === "personal"
+      ? { text: WAS, source: { ...BY_OTTO, turnId: "turn-0" }, updatedAt: AT - 3 * DAY }
+      : { text: WAS, source: { by: "person" }, updatedAt: AT - DAY },
   text: NOW_TEXT,
-  source: { by: "bot", botId: "otto", taskId: TASK, turnId: turn.id },
+  source: BY_OTTO,
   at: AT - 58_000,
+  state: "done",
   current: NOW_TEXT,
   reaches: true,
 });
@@ -124,10 +133,10 @@ async function onReceipt(
         if (type !== "undoMemoryChange") return invoke(command);
         fixture.sent.push(command as never);
         if (undo === "put back") {
-          current = { ...current, current: current.was.text };
+          current = { ...current, state: "undone", current: current.was.text };
           return undefined;
         }
-        current = { ...current, current: newer };
+        current = { ...current, state: "changed", current: newer };
         throw new Error(
           `That memory changed since: it now says “${newer}”, so nothing was put back.`,
         );
@@ -169,6 +178,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(card.getByRole("status")).toHaveText(
           "Only Otto gets this, from its next run.",
         );
+        await expect(card.locator(".memory-receipt-saved")).toHaveText("You saved this yesterday.");
         const undo = card.getByRole("button", { name: `Undo: Otto updated ${NOW_TEXT}` });
         await expect(undo).toBeVisible();
         await page.mouse.move(0, 0);
@@ -188,6 +198,9 @@ for (const theme of ["dark", "light"] as const) {
         await expect(card.getByRole("status")).toHaveText(
           "Juniper, Otto and Pip use your profile, and get this from their next runs.",
         );
+        await expect(card.locator(".memory-receipt-saved")).toHaveText(
+          "Otto saved this on Nov 13.",
+        );
         await page.mouse.move(0, 0);
         await settle(page);
         await expect(page).toHaveScreenshot(`memory-receipt-profile-${theme}-${size.name}.png`);
@@ -202,7 +215,11 @@ for (const theme of ["dark", "light"] as const) {
         await expect(card.getByRole("alert")).toHaveText(
           `That memory changed since: it now says “${NEWER}”, so nothing was put back.`,
         );
-        await expect(card.locator(".memory-receipt-values dd")).toHaveText([WAS, NOW_TEXT]);
+        await expect(card.locator(".memory-receipt-values dd")).toHaveText([
+          WAS,
+          "You saved this yesterday.",
+          NOW_TEXT,
+        ]);
         await expect(card.getByRole("status")).toHaveCount(0);
         await expect(card.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
         await page.mouse.move(0, 0);

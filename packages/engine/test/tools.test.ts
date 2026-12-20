@@ -28,7 +28,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { listMemory } from "../src/memory/index.ts";
+import { listMemory, memoryChange } from "../src/memory/index.ts";
 import { viaMacSession } from "./mac-session.ts";
 import { packagedMac } from "../src/mac/packaged.ts";
 import { pushKindOf } from "../src/devices/push.ts";
@@ -3680,5 +3680,41 @@ describe("proof that a call is the engine's own", () => {
         { id: "d", engineTool: "read_task", engineTitle: expect.any(String) },
       ]),
     );
+  });
+
+  it("#3736: tells a correction its call's work item, by its ticket or as its receipt is taken, and its receipt finds it by that alone", async () => {
+    for (const receipts of [false, true]) {
+      const e = await engine({ receipts });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      const { mcp, call } = await e.client(token);
+      await call("remember", { scope: "bot", text: "Tunes the piano on Thursday." });
+      const fix = {
+        scope: "bot",
+        item: "Tunes the piano on Thursday.",
+        text: "Tunes the piano on Friday.",
+      };
+      report({ id: "fix-1", status: "running", title: "clawtrate: replace_memory" });
+      if (receipts) {
+        const result = await mcp.callTool({ name: "replace_memory", arguments: fix });
+        const receipt = String((result._meta as Record<string, unknown>)[ENGINE_RECEIPT]);
+        report({ id: "fix-1", status: "completed", engineReceipt: receipt });
+      } else {
+        const ticket = input.toolServer!.ticket!(turnId, "fix-1");
+        await mcp.callTool({
+          name: "replace_memory",
+          arguments: { ...fix, [ENGINE_TICKET_ARGUMENT]: ticket },
+        });
+      }
+      const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+      // Named by a title that is not its own: only its work item finds it.
+      const ref = { turnId, itemId: "fix-1", title: "Something else." };
+      await vi.waitFor(() =>
+        expect(memoryChange(place, "ada", ref)).toMatchObject({
+          text: "Tunes the piano on Friday.",
+          state: "done",
+        }),
+      );
+    }
   });
 });

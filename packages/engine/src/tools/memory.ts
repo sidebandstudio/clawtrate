@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   forget,
   MEMORY_ITEM_MAX_CHARS,
+  placeChange,
   remember,
   replace,
   type MemoryPlace,
@@ -125,9 +126,12 @@ export const replaceMemoryTool = defineTool({
         existed: true,
       };
     }
+    const { id } = done;
     return {
       text: `Replaced in ${WHERE[scope]}: “${done.was}” is now “${done.text}”`,
       title: done.text,
+      // Its receipt finds this change by the call's work item, never by its words.
+      ...(id === undefined ? {} : { placed: (row: string) => placeChange(place, botId, id, row) }),
     };
   },
 });

@@ -1,13 +1,14 @@
 // On the engine, the receipt a bot's `replace_memory` leaves in its conversation, under the run's
-// line (#3736): what the item was and what the bot set, where it applies and who gets it, and Undo
-// while the item still reads what the bot left. Read from the engine (`readMemoryChange`), so on
-// every device one line names a newer edit or a removal since, and Undo is not offered over it.
+// line (#3736): what the item was and who saved that, what the bot set, where it applies and who
+// gets it, and Undo while the very item the bot wrote is there. Read from the engine by the call's
+// work item (`readMemoryChange`), so on every device one line names a newer edit or a removal
+// since, and Undo is not offered over it.
 
 import { gatewayStamp, replacedItem, type MemoryChange, type Run } from "@clawtrate/core";
 import { useContext, useEffect, useState } from "react";
 import { ActionEnvContext } from "../actions/ActionCards.tsx";
 import { useBridgeIfAny } from "../bridge.tsx";
-import { receiptLine, receiptState, receiptTitle } from "./receipt-words.ts";
+import { receiptLine, receiptTitle, savedLine } from "./receipt-words.ts";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -41,11 +42,12 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
   const [refused, setRefused] = useState<string | null>(null);
   const botId = item?.botId;
   const turnId = item?.turnId;
+  const itemId = item?.itemId;
   const text = item?.text;
   useEffect(() => {
-    if (!bridge || botId === undefined || turnId === undefined || text === undefined) return;
+    if (!bridge || !botId || !turnId || !itemId || text === undefined) return;
     let active = true;
-    bridge.invoke({ type: "readMemoryChange", botId, turnId, text }).then(
+    bridge.invoke({ type: "readMemoryChange", botId, turnId, itemId, text }).then(
       (read) => {
         if (active) setChange(read);
       },
@@ -55,12 +57,13 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
     return () => {
       active = false;
     };
-  }, [bridge, botId, turnId, text, revision]);
+  }, [bridge, botId, turnId, itemId, text, revision]);
   if (!bridge || !state || !item || !change) return null;
   const bots = state.bots;
   const bot = bots.find((each) => each.id === item.botId)?.name ?? "";
   const profileBots = bots.filter((each) => each.usesProfile !== false).map((each) => each.name);
-  const now = receiptState(change);
+  const now = change.state;
+  const saved = savedLine(change.was, (id) => bots.find((each) => each.id === id)?.name ?? null);
   const canUndo = now === "done" && !env?.readOnly && state.connection.canAdmin === true;
   const undo = () => {
     setBusy(true);
@@ -74,16 +77,18 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
         setRevision((value) => value + 1);
       });
   };
-  // A record of what the bot did: the old text struck through, then what it set. Undone, the old
-  // text stands again and the bot's is struck. A newer edit or a removal is named in the line only.
-  const values: { label: string; text: string; old: boolean }[] =
+  // A record of what the bot did: the old text struck through, with who saved it, then what it
+  // set. Undone, the old text stands again and the bot's is struck. A newer edit or a removal is
+  // named in the line only.
+  const was = { text: change.was.text, saved };
+  const values: { label: string; text: string; old: boolean; saved?: string | null }[] =
     now === "undone"
       ? [
-          { label: "Now", text: change.was.text, old: false },
+          { label: "Now", ...was, old: false },
           { label: "Undone", text: change.text, old: true },
         ]
       : [
-          { label: "Before", text: change.was.text, old: true },
+          { label: "Before", ...was, old: true },
           { label: now === "done" ? "Now" : `${bot}'s update`, text: change.text, old: false },
         ];
   return (
@@ -102,6 +107,7 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
             <div key={value.label} data-old={value.old || undefined}>
               <dt className="visually-hidden">{value.label}</dt>
               <dd>{value.old ? <s>{value.text}</s> : value.text}</dd>
+              {value.saved && <dd className="memory-receipt-saved">{value.saved}</dd>}
             </div>
           ))}
         </dl>

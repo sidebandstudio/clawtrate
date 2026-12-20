@@ -1,6 +1,6 @@
 // A correction in a conversation replaces what a bot remembered (#3736): the bot's `replace_memory`
-// leaves one receipt under its run, with what the item was and is now, where it applies, the bots
-// that get it, and Undo. A newer edit made elsewhere shows first, and Undo is refused over it. The
+// leaves one receipt under its run, with what the item was and who saved that, what it is now,
+// where it applies, the bots that get it, and Undo. A newer edit made elsewhere shows first, and Undo is refused over it. The
 // engine is one of this file's own, whose scripted agents keep what each session was opened with
 // (recording-engine.ts), so each check also holds what the bot's next turn is given.
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -85,6 +85,7 @@ test("#3736: a correction shows one receipt with the old and new value, where it
   await expect(card).toHaveAttribute("data-state", "done");
   await expect(card.locator(".memory-receipt-title")).toHaveText("Pip updated what it remembers.");
   await expect(card.locator("s")).toHaveText(THURSDAY);
+  await expect(card.locator(".memory-receipt-saved")).toHaveText("Pip saved this today.");
   await expect(card.locator(".memory-receipt-values > div:not([data-old]) dd")).toHaveText(FRIDAY);
   await expect(card.getByRole("status")).toHaveText("Only Pip gets this, from its next run.");
   expect((await items(pip)).map((item) => item.text)).toEqual([FRIDAY]);
@@ -160,7 +161,11 @@ test("#3736: after a newer edit from another device the receipt keeps the bot's 
   await expect(card).toHaveAttribute("data-state", "changed");
   // Still the record of what Cy did: the old text struck, then what it set. The refusal is the
   // one line, never beside another.
-  await expect(card.locator(".memory-receipt-values dd")).toHaveText([was, now]);
+  await expect(card.locator(".memory-receipt-values dd")).toHaveText([
+    was,
+    "Cy saved this today.",
+    now,
+  ]);
   await expect(card.locator("s")).toHaveText([was]);
   await expect(card.getByRole("status")).toHaveCount(0);
   await expect(card.getByRole("button", { name: /^Undo/ })).toHaveCount(0);

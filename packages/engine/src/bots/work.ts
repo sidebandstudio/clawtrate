@@ -62,6 +62,7 @@ import { splitSkill } from "./skill-file.ts";
 import {
   addItem,
   changeItem,
+  type ChangeRef,
   listMemory,
   memoryChange,
   restore,
@@ -402,6 +403,19 @@ const payloadText = (payload: Payload, key: string): string => {
   return value;
 };
 
+/** Which replacement of a bot a request is about: its turn, its call's work item, and its text. */
+const changeRef = (payload: Payload): ChangeRef => {
+  const { itemId } = payload;
+  if (itemId !== undefined && typeof itemId !== "string") {
+    throw new BotError("invalid", "the request names its itemId");
+  }
+  return {
+    turnId: payloadText(payload, "turnId"),
+    ...(itemId === undefined ? {} : { itemId }),
+    title: payloadText(payload, "text"),
+  };
+};
+
 /** A request about one ready bot; any other bot is refused the same, whatever its folder holds. */
 function aboutReadyBot(
   record: EngineRecord,
@@ -564,9 +578,10 @@ export function botReaders(options: {
       }
     },
     "bot.memory": aboutReadyBot(record, (botId) => listMemory(options, botId)),
-    // One item the bot replaced in a turn, by the turn and the text it replaced it with.
+    // One item the bot replaced in a turn, by its call's work item (`itemId`), or else the text it
+    // replaced it with while that tells it apart.
     "bot.memory.change": aboutReadyBot(record, (botId, payload) =>
-      memoryChange(options, botId, payloadText(payload, "turnId"), payloadText(payload, "text")),
+      memoryChange(options, botId, changeRef(payload)),
     ),
     // What the bot gets when its next turn starts in the task, its main one when none is named.
     async "task.context"(payload: Payload) {
@@ -756,13 +771,7 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      revert(
-        options,
-        botId,
-        payloadText(payload, "turnId"),
-        payloadText(payload, "text"),
-        Date.now(),
-      );
+      revert(options, botId, changeRef(payload), Date.now());
       return {};
     }),
     "bot.memory.add": aboutReadyBot(record, (botId, payload) => {

@@ -1178,18 +1178,19 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /**
-   * On the engine: the item a bot replaced in its turn `turnId` (`replace_memory`), `text` being
-   * what it replaced it with, or its start, as its row has it.
+   * On the engine: the item a bot replaced in its turn `turnId` (`replace_memory`) in the call of
+   * work item `itemId`, `text` being what it replaced it with, or its start, as its row has it.
    */
-  | { type: "readMemoryChange"; botId: string; turnId: string; text: string }
+  | { type: "readMemoryChange"; botId: string; turnId: string; itemId: string; text: string }
   /**
-   * On the engine: Undo of that replacement, which puts back what the item was only while it still
-   * reads what the bot replaced it with. Refused, saying what it reads now, once it changed since.
+   * On the engine: Undo of that replacement, which puts back what the item was only while the very
+   * item the bot wrote is there. Refused, saying what it reads now, once it changed since.
    */
   | {
       type: "undoMemoryChange";
       botId: string;
       turnId: string;
+      itemId: string;
       text: string;
       stamp: GatewayStamp;
     }
@@ -3595,6 +3596,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readMemoryChange",
         botId: botId(command.botId),
         turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
       };
     case "undoMemoryChange":
@@ -3602,6 +3604,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoMemoryChange",
         botId: botId(command.botId),
         turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
         stamp: gatewayStampOf(command.stamp),
       };

@@ -16,6 +16,7 @@ import {
   forget,
   listMemory,
   memoryChange,
+  placeChange,
   remember,
   replace,
   restore,
@@ -473,6 +474,7 @@ describe("an item a bot replaces in place", () => {
     expect(replace(place, id, TASK, "task", THURSDAY, FRIDAY, fixer, 2000)).toEqual({
       was: THURSDAY,
       text: FRIDAY,
+      id: expect.any(String),
     });
     // In place: the items around it stay where they were.
     expect(readFileSync(join(botsRoot, id, "memory", "tasks", `${TASK}.md`), "utf8")).toBe(
@@ -537,26 +539,29 @@ describe("an item a bot replaces in place", () => {
     writeFileSync(join(botsRoot, id, "USER.md"), `- Prefers mornings.\n- ${THURSDAY}\n`);
     seeMemory(place, id, TASK);
     replace(place, id, TASK, "bot", THURSDAY, FRIDAY, fixer, 2000);
-    expect(memoryChange(place, id, "turn-2", FRIDAY)).toEqual({
+    // A change its call's work item was never told of is found by its turn and its words.
+    const change = { turnId: "turn-2", title: FRIDAY };
+    expect(memoryChange(place, id, change)).toEqual({
       scope: "bot",
       file: "USER.md",
       was: { text: THURSDAY, source: { by: "earlier" }, updatedAt: expect.any(Number) },
       text: FRIDAY,
       source: fixer,
       at: 2000,
+      state: "done",
       current: FRIDAY,
       reaches: true,
     });
-    expect(revert(place, id, "turn-2", FRIDAY, 3000)).toEqual({ was: FRIDAY, text: THURSDAY });
+    expect(revert(place, id, change, 3000)).toEqual({ was: FRIDAY, text: THURSDAY });
     expect(readFileSync(join(botsRoot, id, "USER.md"), "utf8")).toBe(
       `- Prefers mornings.\n- ${THURSDAY}\n`,
     );
     expect(items(place, id).find((item) => item.text === THURSDAY)?.source).toEqual({
       by: "earlier",
     });
-    expect(memoryChange(place, id, "turn-2", FRIDAY).current).toBe(THURSDAY);
-    expect(() => revert(place, id, "turn-2", FRIDAY, 4000)).toThrow("that memory is already back");
-    expect(() => revert(place, id, "turn-9", FRIDAY, 4000)).toThrow(
+    expect(memoryChange(place, id, change)).toMatchObject({ state: "undone", current: THURSDAY });
+    expect(() => revert(place, id, change, 4000)).toThrow("that memory is already back");
+    expect(() => revert(place, id, { ...change, turnId: "turn-9" }, 4000)).toThrow(
       "that change is no longer in the archive",
     );
   });
@@ -565,13 +570,16 @@ describe("an item a bot replaces in place", () => {
     const { place, id } = setUp();
     const fixer = { ...PLANNER, botId: id, turnId: "turn-2" };
     remember(place, id, TASK, "personal", THURSDAY, { ...fixer, turnId: "turn-1" }, 1000);
-    replace(place, id, TASK, "personal", THURSDAY, FRIDAY, fixer, 2000);
+    const { id: made } = replace(place, id, TASK, "personal", THURSDAY, FRIDAY, fixer, 2000)!;
+    placeChange(place, id, made!, "item-7");
+    const change = { turnId: "turn-2", itemId: "item-7", title: FRIDAY };
     const listed = listMemory(place, id).items.find((item) => item.text === FRIDAY);
     changeItem(place, id, listed!.id, "The piano tuner comes Friday at 3 PM.", 3000);
-    expect(memoryChange(place, id, "turn-2", FRIDAY).current).toBe(
-      "The piano tuner comes Friday at 3 PM.",
-    );
-    expect(() => revert(place, id, "turn-2", FRIDAY, 4000)).toThrow(
+    expect(memoryChange(place, id, change)).toMatchObject({
+      state: "changed",
+      current: "The piano tuner comes Friday at 3 PM.",
+    });
+    expect(() => revert(place, id, change, 4000)).toThrow(
       "that memory changed since: it now says “The piano tuner comes Friday at 3 PM.”, so nothing was put back",
     );
     expect(readFileSync(join(place.profile, "USER.md"), "utf8")).toBe(
@@ -579,8 +587,8 @@ describe("an item a bot replaces in place", () => {
     );
     // Removed since: nothing to put back, and nothing is.
     changeItem(place, id, listMemory(place, id).items[0]!.id, null, 5000);
-    expect(memoryChange(place, id, "turn-2", FRIDAY).current).toBeNull();
-    expect(() => revert(place, id, "turn-2", FRIDAY, 6000)).toThrow(
+    expect(memoryChange(place, id, change)).toMatchObject({ state: "gone", current: null });
+    expect(() => revert(place, id, change, 6000)).toThrow(
       "that memory is gone since, so nothing was put back",
     );
     expect(listMemory(place, id).items).toEqual([]);
@@ -595,10 +603,172 @@ describe("an item a bot replaces in place", () => {
     );
     seeMemory(place, id, TASK);
     replace(place, id, TASK, "bot", THURSDAY, FRIDAY, fixer, 2000);
-    expect(memoryChange(place, id, "turn-2", FRIDAY)).toMatchObject({
+    expect(memoryChange(place, id, { turnId: "turn-2", title: FRIDAY })).toMatchObject({
       current: FRIDAY,
       reaches: false,
     });
     expect(turnText(botsRoot, id, { taskId: TASK })).not.toContain(FRIDAY);
+  });
+});
+
+describe("Undo of a correction holds to the change its receipt shows", () => {
+  /** What the app has of a correction: its turn, the id of its row, and the row's title. */
+  type Receipt = { turnId: string; row: string; title: string };
+  /** A row's title as the app shows it: cut with an ellipsis past 60 characters. */
+  const shown = (text: string) => (text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text);
+  let rows = 0;
+  type Place = ReturnType<typeof setUp>["place"];
+
+  /**
+   * The bot's correction of `item` to `text` in its turn `turnId`, and the receipt its row leaves:
+   * the engine tells the change its call's work item, unless `placed` is false.
+   */
+  function correct(
+    place: Place,
+    id: string,
+    scope: "personal" | "bot" | "task",
+    item: string,
+    text: string,
+    turnId: string,
+    at: number,
+    placed = true,
+  ): Receipt {
+    const by = { ...PLANNER, botId: id, turnId };
+    const done = replace(place, id, TASK, scope, item, text, by, at);
+    const row = `item-${++rows}`;
+    if (placed) placeChange(place, id, done!.id!, row);
+    return { turnId, row, title: shown(text) };
+  }
+  const undo = (place: Place, id: string, receipt: Receipt, at: number) =>
+    revert(place, id, { turnId: receipt.turnId, itemId: receipt.row, title: receipt.title }, at);
+  const read = (place: Place, id: string, receipt: Receipt) =>
+    memoryChange(place, id, { turnId: receipt.turnId, itemId: receipt.row, title: receipt.title });
+  const texts = (place: Place, id: string) => items(place, id).map((item) => item.text);
+
+  it("#3736: a correction to words another item already holds leaves that item be, and Undo puts back only the one it took", () => {
+    const { place, botsRoot, id } = setUp();
+    addItem(place, id, "bot", "Water the ferns on Sunday.", undefined, 1000);
+    addItem(place, id, "bot", "Water the palms on Sunday.", undefined, 1500);
+    const receipt = correct(
+      place,
+      id,
+      "bot",
+      "Water the ferns on Sunday.",
+      "Water the palms on Sunday.",
+      "turn-2",
+      2000,
+    );
+    expect(texts(place, id)).toEqual(["Water the palms on Sunday."]);
+    undo(place, id, receipt, 3000);
+    // Both again, in their places, each as its saver left it.
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe(
+      "- Water the ferns on Sunday.\n\n- Water the palms on Sunday.\n",
+    );
+    expect(listMemory(place, id).items.map(({ text, updatedAt }) => [text, updatedAt])).toEqual([
+      ["Water the ferns on Sunday.", 1000],
+      ["Water the palms on Sunday.", 1500],
+    ]);
+  });
+
+  it("#3736: Undo of an item removed since is refused, even when the same words were saved again", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "bot", "Return the library books on Monday.", undefined, 1000);
+    const receipt = correct(
+      place,
+      id,
+      "bot",
+      "Return the library books on Monday.",
+      "Return the library books on Tuesday.",
+      "turn-2",
+      2000,
+    );
+    changeItem(place, id, listMemory(place, id).items[0]!.id, null, 3000);
+    addItem(place, id, "bot", "Return the library books on Tuesday.", undefined, 4000);
+    expect(() => undo(place, id, receipt, 5000)).toThrow(
+      "that memory is gone since, so nothing was put back",
+    );
+    expect(items(place, id)).toEqual([
+      { scope: "bot", text: "Return the library books on Tuesday.", source: { by: "person" } },
+    ]);
+  });
+
+  it("#3736: two corrections in one turn whose row titles read the same each undo only their own", () => {
+    const { place, id } = setUp();
+    const list = "Before the recital, check the music stand, the bench height, the lamp and ";
+    addItem(place, id, "bot", "First list.", undefined, 1000);
+    addItem(place, id, "bot", "Second list.", undefined, 1000);
+    const one = correct(place, id, "bot", "First list.", `${list}the page turner.`, "turn-2", 2000);
+    const two = correct(place, id, "bot", "Second list.", `${list}spare glasses.`, "turn-2", 2001);
+    expect(one.title).toBe(two.title);
+    undo(place, id, one, 3000);
+    expect(texts(place, id)).toEqual(["First list.", `${list}spare glasses.`]);
+    undo(place, id, two, 3001);
+    expect(texts(place, id)).toEqual(["First list.", "Second list."]);
+  });
+
+  it("#3736: a receipt reads and undoes its own scope's change, never a longer one elsewhere that starts with its words", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "bot", "Practice scales daily.", undefined, 1000);
+    addItem(place, id, "personal", "Takes lessons on Mondays.", undefined, 1000);
+    correct(
+      place,
+      id,
+      "bot",
+      "Practice scales daily.",
+      "Recital pieces first, then scales.",
+      "turn-2",
+      2000,
+    );
+    const profile = correct(
+      place,
+      id,
+      "personal",
+      "Takes lessons on Mondays.",
+      "Recital",
+      "turn-2",
+      2001,
+    );
+    expect(read(place, id, profile)).toMatchObject({ scope: "personal", text: "Recital" });
+    undo(place, id, profile, 3000);
+    expect(items(place, id).map(({ scope, text }) => `${scope}: ${text}`)).toEqual([
+      "personal: Takes lessons on Mondays.",
+      "bot: Recital pieces first, then scales.",
+    ]);
+  });
+
+  it("#3736: Undo is refused after the item was edited away and back to the same words: that is the person's edit", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "bot", "Swim on Tuesdays.", undefined, 1000);
+    const receipt = correct(
+      place,
+      id,
+      "bot",
+      "Swim on Tuesdays.",
+      "Swim on Wednesdays.",
+      "turn-2",
+      2000,
+    );
+    changeItem(place, id, listMemory(place, id).items[0]!.id, "Swim on Thursdays.", 3000);
+    changeItem(place, id, listMemory(place, id).items[0]!.id, "Swim on Wednesdays.", 4000);
+    expect(() => undo(place, id, receipt, 5000)).toThrow(
+      "that memory changed since: it now says “Swim on Wednesdays.”, so nothing was put back",
+    );
+    expect(items(place, id)).toEqual([
+      { scope: "bot", text: "Swim on Wednesdays.", source: { by: "person" } },
+    ]);
+  });
+
+  it("#3736: a change never told its row is refused, with nothing written, when its words can't tell it from another", () => {
+    const { place, botsRoot, id } = setUp();
+    const list = "After the lesson, put away the metronome, the music folder, the pencil and ";
+    addItem(place, id, "bot", "Tidy up.", undefined, 1000);
+    addItem(place, id, "bot", "Pack up.", undefined, 1000);
+    const one = correct(place, id, "bot", "Tidy up.", `${list}the stool.`, "turn-2", 2000, false);
+    correct(place, id, "bot", "Pack up.", `${list}the lamp.`, "turn-2", 2001, false);
+    const before = readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8");
+    const apart = "that change can't be told apart from another the bot made in that turn";
+    expect(() => read(place, id, one)).toThrow(apart);
+    expect(() => undo(place, id, one, 3000)).toThrow(apart);
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe(before);
   });
 });

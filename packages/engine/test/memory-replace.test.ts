@@ -137,6 +137,10 @@ async function given(e: Awaited<ReturnType<typeof setUp>>, taskId: string, text:
   return { ...done, text: opened.join("\n") };
 }
 
+/** The work item of a turn's `replace_memory` call: what its receipt names the change by. */
+const rowOf = (done: { items: Frame[] }) =>
+  done.items.findLast((item) => item.engineTool === "replace_memory")?.itemId as string;
+
 const memory = async (peer: Peer, botId: string) =>
   ((await ask(peer, "read", "bot.memory", { botId })) as { items: MemoryEntry[] }).items;
 
@@ -192,6 +196,7 @@ describe("a correction in a conversation", () => {
     const change = (await ask(e.peer, "read", "bot.memory.change", {
       botId: ada,
       turnId: fixed.turnId,
+      itemId: rowOf(fixed),
       text: FRIDAY,
     })) as unknown as MemoryChange;
     expect(change).toMatchObject({
@@ -200,6 +205,7 @@ describe("a correction in a conversation", () => {
       was: { text: THURSDAY, source: { by: "bot", botId: ada, taskId: plan } },
       text: FRIDAY,
       source: { by: "bot", botId: ada, taskId: plan, turnId: fixed.turnId },
+      state: "done",
       current: FRIDAY,
       reaches: true,
     });
@@ -219,14 +225,19 @@ describe("a correction in a conversation", () => {
     const plan = await task(e.peer, ada, "Plan");
     await turn(e.peer, plan, `remember for you: ${THURSDAY}`);
     const first = await turn(e.peer, plan, `correct for you: ${THURSDAY} => ${FRIDAY}`);
-    const undo = (turnId: string) =>
-      ask(e.peer, "call", "bot.memory.revert", { botId: ada, turnId, text: FRIDAY });
+    const undo = (done: { turnId: string; items: Frame[] }) =>
+      ask(e.peer, "call", "bot.memory.revert", {
+        botId: ada,
+        turnId: done.turnId,
+        itemId: rowOf(done),
+        text: FRIDAY,
+      });
 
-    expect(await undo(first.turnId)).toEqual({});
+    expect(await undo(first)).toEqual({});
     const back = await given(e, plan, "When is it due?");
     expect(back.text).toContain(THURSDAY);
     expect(back.text).not.toContain(FRIDAY);
-    expect(await undo(first.turnId)).toEqual({ refused: "That memory is already back." });
+    expect(await undo(first)).toEqual({ refused: "That memory is already back." });
 
     // Corrected again; then a newer edit from another device, before Undo.
     const second = await turn(e.peer, plan, `correct for you: ${THURSDAY} => ${FRIDAY}`);
@@ -235,15 +246,21 @@ describe("a correction in a conversation", () => {
     expect(
       await ask(e.peer, "call", "bot.memory.item", { botId: ada, id: item.id, text: LATER }),
     ).toEqual({});
-    expect(await undo(second.turnId)).toEqual({
+    expect(await undo(second)).toEqual({
       refused: `That memory changed since: it now says “${LATER}”, so nothing was put back.`,
     });
     const change = (await ask(e.peer, "read", "bot.memory.change", {
       botId: ada,
       turnId: second.turnId,
+      itemId: rowOf(second),
       text: FRIDAY,
     })) as unknown as MemoryChange;
-    expect(change).toMatchObject({ was: { text: THURSDAY }, text: FRIDAY, current: LATER });
+    expect(change).toMatchObject({
+      was: { text: THURSDAY },
+      text: FRIDAY,
+      state: "changed",
+      current: LATER,
+    });
     const after = await given(e, plan, "When is it due?");
     expect(after.text).toContain(LATER);
     expect(after.text).not.toContain(THURSDAY);
