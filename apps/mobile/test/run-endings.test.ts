@@ -521,6 +521,15 @@ describe("the iPhone streaming reply", () => {
           expect(marker()).toHaveLength(1);
         }
         const text = ending === "final" ? PARTIAL + " has 12 GB." : PARTIAL;
+        // Once the run ends, the reply is history's: the client reads it 150 ms after the end, and
+        // on a busy machine that read can come before the checks below (#3309). So history holds
+        // the reply's row from the end on; one without it would take the bubble away.
+        gateway.handlers["chat.history"] = () => ({
+          messages: [
+            ...history,
+            reply("a-4", 4, "run-1", [words(text)], ending === "final" ? "stop" : ending),
+          ],
+        });
         await emit(4, ending, ending === "final" ? text : undefined);
         expect(bubbles().map(textOf)).toEqual([old, text]);
         expect(marker()).toHaveLength(0);
@@ -529,12 +538,6 @@ describe("the iPhone streaming reply", () => {
           ending === "error" ? ["Couldn't finish"] : [],
         );
         expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
-        gateway.handlers["chat.history"] = () => ({
-          messages: [
-            ...history,
-            reply("a-4", 4, "run-1", [words(text)], ending === "final" ? "stop" : ending),
-          ],
-        });
         await act(async () => {
           gateway.emit("session.message", { sessionKey: KEY });
           await until(() => transcript().items.some((item) => item.id.startsWith("a-4:")));
