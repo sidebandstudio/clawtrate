@@ -74,7 +74,11 @@ import {
 import { OUTPUT_VARIABLE } from "./output.ts";
 import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
 import { APP_ID, PRODUCT_NAME } from "./config.ts";
-import { carriedConnections, RELEASE_CONNECTION_VARIABLES } from "./connections.ts";
+import {
+  connectionsProblem,
+  RELEASE_CONNECTION_VARIABLES,
+  releaseConnections,
+} from "./connections.ts";
 import {
   DEPS as ENGINE_DEPS,
   FEED_FILE as ENGINE_FEED_FILE,
@@ -87,7 +91,7 @@ import {
 } from "./engine-package.ts";
 import { Stopping } from "./engine-stop.ts";
 import { ENGINE_TARGETS, isLinuxTarget } from "./engine-pins.ts";
-import { readTar } from "./engine-tar.ts";
+import { readTar, type ReadEntry } from "./engine-tar.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
 import { enginePackage } from "./update-defines.ts";
@@ -620,40 +624,41 @@ export function requireCompiledPackage(app: string, pkg: EnginePackage): void {
 }
 
 /**
- * The Google sign-in settings the release's Mac engines carry, read from the `lib/connections.node`
- * in each Mac tarball in `engineDir`. Every Mac engine must carry one and the same.
+ * Each Mac engine's `lib/connections.node`, in its tarball in `engineDir`, must carry exactly
+ * `expected` in every slice.
  */
-export function engineConnections(engineDir: string, version: string): string {
-  const found = new Set<string>();
+export function requireEngineConnections(
+  engineDir: string,
+  version: string,
+  expected: string,
+): void {
   for (const target of ENGINE_TARGETS.filter((each) => !isLinuxTarget(each))) {
     const name = tarballName(version, target);
-    let carried: string[] = [];
+    const path = `${name.replace(/\.tar\.gz$/, "")}/lib/connections.node`;
+    let entry: ReadEntry | undefined;
     try {
-      const path = `${name.replace(/\.tar\.gz$/, "")}/lib/connections.node`;
-      const entry = readTar(gunzipSync(readFileSync(join(engineDir, name)))).find(
+      entry = readTar(gunzipSync(readFileSync(join(engineDir, name)))).find(
         (each) => each.path === path,
       );
-      if (entry) carried = carriedConnections(entry.data);
     } catch {
       stop(`${name} could not be read for its Google sign-in settings.`);
     }
-    if (carried.length !== 1) stop(`${name} carries no single set of Google sign-in settings.`);
-    found.add(carried[0]!);
+    if (!entry) stop(`${name} has no lib/connections.node.`);
+    const problem = connectionsProblem(entry.data, expected);
+    if (problem) stop(`${name}: its lib/connections.node ${problem}.`);
   }
-  if (found.size !== 1) stop("The Mac engines carry different Google sign-in settings.");
-  return [...found][0]!;
 }
 
-/** The app's connections.node must carry exactly the engine's Google sign-in settings. */
-export function requireSameConnections(app: string, engine: string): void {
-  let carried: string[];
+/** The app's connections.node must carry exactly `expected` in every slice. */
+export function requireAppConnections(app: string, expected: string): void {
+  let module: Buffer;
   try {
-    carried = carriedConnections(readFileSync(join(app, "Contents/Helpers/connections.node")));
+    module = readFileSync(join(app, "Contents/Helpers/connections.node"));
   } catch {
     stop(`${app}: its connections.node could not be read.`);
   }
-  if (carried.length !== 1 || carried[0] !== engine)
-    stop(`${app} does not carry the engine's Google sign-in settings.`);
+  const problem = connectionsProblem(module, expected);
+  if (problem) stop(`${app}: its connections.node ${problem}.`);
 }
 
 /** Whether a main bundle's text holds the Beta feed address as a whole literal, and no legacy one. */
@@ -1352,7 +1357,10 @@ async function prepareLocked(
     } catch (error) {
       stop(`The engine's feed is not this release's: ${(error as Error).message}`);
     }
-    const engineSignIn = engineConnections(engineDir, version);
+    // What both Mac builds compile from this environment: the engine's from it directly, the
+    // app's through buildEnvironment (connections.ts). Every slice of both must carry it.
+    const signIn = releaseConnections(process.env);
+    requireEngineConnections(engineDir, version, signIn);
     const build = await runBuild(
       process.execPath,
       [join(APP_DIR, "packaging/candidate-build.ts"), out, version],
@@ -1421,7 +1429,7 @@ async function prepareLocked(
       checkZip(zip);
       requireCompiledFeed(app);
       requireCompiledPackage(app, enginePkg);
-      requireSameConnections(app, engineSignIn);
+      requireAppConnections(app, signIn);
       if (checked.teamId !== signing.teamId)
         stop(`${key} is signed by team ${checked.teamId}, not ${signing.teamId}.`);
       teamId = checked.teamId;

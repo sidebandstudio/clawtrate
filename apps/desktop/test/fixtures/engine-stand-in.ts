@@ -19,15 +19,51 @@ import { gzipFixed, writeTar } from "../../packaging/engine-tar.ts";
 import type { PackEngine, Run } from "../../packaging/release-beta.ts";
 import { enginePackage } from "../../packaging/update-defines.ts";
 
-/** A stand-in connections.node carrying `settings`, as a compiled module holds its C string. */
+/** One stand-in slice of connections.node carrying `settings`, as compiled code holds its C string. */
 export const connectionsModule = (settings = releaseConnections({})) =>
   Buffer.from(`module\0${settings}\0rest\0`, "latin1");
 
+const CPU_TYPES = { arm64: 0x0100000c, x86_64: 0x01000007 } as const;
+
+/** A universal (fat) module of `slices`, laid out as lipo does: a header, then each slice on its own page. */
+export function universalModule(slices: ReadonlyArray<[keyof typeof CPU_TYPES, Buffer]>): Buffer {
+  const PAGE = 4096;
+  const header = Buffer.alloc(PAGE);
+  header.writeUInt32BE(0xcafebabe, 0);
+  header.writeUInt32BE(slices.length, 4);
+  const parts = [header];
+  let offset = PAGE;
+  slices.forEach(([arch, bytes], index) => {
+    const at = 8 + index * 20;
+    header.writeUInt32BE(CPU_TYPES[arch], at);
+    header.writeUInt32BE(offset, at + 8);
+    header.writeUInt32BE(bytes.length, at + 12);
+    header.writeUInt32BE(12, at + 16);
+    const padded = Buffer.alloc(Math.ceil(bytes.length / PAGE) * PAGE);
+    bytes.copy(padded);
+    parts.push(padded);
+    offset += padded.length;
+  });
+  return Buffer.concat(parts);
+}
+
+/** A stand-in universal connections.node: its arm64 and x86_64 slices, both sign-in off by default. */
+export const universalConnections = (arm64 = connectionsModule(), x86_64 = arm64) =>
+  universalModule([
+    ["arm64", arm64],
+    ["x86_64", x86_64],
+  ]);
+
 /**
- * Each target's made-up tarball. A Mac one is a real tarball holding only the stand-in
- * `lib/connections.node`, with sign-in off, as a release with no sign-in settings builds it.
+ * Each target's made-up tarball. A Mac one is a real tarball holding only `connections` as
+ * `lib/connections.node`: by default universal with sign-in off, as a release with no sign-in
+ * settings builds it.
  */
-export const tarballBytes = (version: string, target: EngineTarget) =>
+export const tarballBytes = (
+  version: string,
+  target: EngineTarget,
+  connections = universalConnections(),
+) =>
   isLinuxTarget(target)
     ? Buffer.from(`engine for ${target}\n`)
     : gzipFixed(
@@ -36,7 +72,7 @@ export const tarballBytes = (version: string, target: EngineTarget) =>
             {
               path: `${tarballName(version, target).replace(/\.tar\.gz$/, "")}/lib/connections.node`,
               mode: 0o755,
-              data: connectionsModule(),
+              data: connections,
             },
           ],
           0,

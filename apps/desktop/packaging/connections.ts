@@ -22,13 +22,78 @@ export function releaseConnections(env: NodeJS.ProcessEnv): string {
   return JSON.stringify({ clientId, groups });
 }
 
+/** Every settings text in `bytes`, as the C string `releaseConnections` gives the compiler. */
+export function carriedConnections(bytes: Uint8Array): string[] {
+  const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
+  return text.match(/\{"clientId":[^\0]*?\}(?=\0)/g) ?? [];
+}
+
+/** The architectures a Mach-O header names, by CPU type. */
+const ARCHITECTURES: Readonly<Record<number, string>> = {
+  0x0100000c: "arm64",
+  0x01000007: "x86_64",
+};
+
+/** A thin module's architecture, from its Mach-O header, or "only" for anything else. */
+function thinArch(module: Uint8Array): string {
+  const file = Buffer.from(module.buffer, module.byteOffset, module.byteLength);
+  const macho = file.length >= 8 && file.readUInt32LE(0) === 0xfeedfacf;
+  return (macho && ARCHITECTURES[file.readUInt32LE(4)]) || "only";
+}
+
+/** The slices a universal connections.node is built with (`buildConnections`). */
+export const CONNECTIONS_SLICES = ["arm64", "x86_64"] as const;
+
+/** One architecture's part of a module. */
+export interface Slice {
+  arch: string;
+  bytes: Buffer;
+}
+
 /**
- * The settings a built connections.node carries: each distinct settings text compiled into it, as
- * the C string `releaseConnections` gives the compiler. A universal module holds one per architecture.
+ * A universal (fat) module's slices, each by architecture, from its header; null when the header's
+ * ranges fall outside the file. Undefined for a thin module, which is one slice.
  */
-export function carriedConnections(module: Uint8Array): string[] {
-  const text = Buffer.from(module.buffer, module.byteOffset, module.byteLength).toString("latin1");
-  return [...new Set(text.match(/\{"clientId":[^\0]*?\}(?=\0)/g) ?? [])];
+export function fatSlices(module: Uint8Array): Slice[] | null | undefined {
+  const file = Buffer.from(module.buffer, module.byteOffset, module.byteLength);
+  if (file.length < 8 || file.readUInt32BE(0) !== 0xcafebabe) return undefined;
+  const count = file.readUInt32BE(4);
+  if (8 + count * 20 > file.length) return null;
+  const slices: Slice[] = [];
+  for (let index = 0; index < count; index++) {
+    const at = 8 + index * 20;
+    const type = file.readUInt32BE(at);
+    const offset = file.readUInt32BE(at + 8);
+    const size = file.readUInt32BE(at + 12);
+    if (offset + size > file.length) return null;
+    slices.push({
+      arch: ARCHITECTURES[type] ?? `CPU type ${type}`,
+      bytes: file.subarray(offset, offset + size),
+    });
+  }
+  return slices;
+}
+
+/**
+ * What is wrong with a module's sign-in settings, or null: every slice must carry exactly
+ * `expected`, once, and a universal module both slices it is built with.
+ */
+export function connectionsProblem(module: Uint8Array, expected: string): string | null {
+  const fat = fatSlices(module);
+  if (fat === null) return "is not a readable universal module";
+  if (fat)
+    for (const arch of CONNECTIONS_SLICES)
+      if (!fat.some((slice) => slice.arch === arch)) return `has no ${arch} slice`;
+  const slices = fat ?? [{ arch: thinArch(module), bytes: Buffer.from(module) }];
+  for (const { arch, bytes } of slices) {
+    const carried = carriedConnections(bytes);
+    if (carried.length === 0) return `has no Google sign-in settings in the ${arch} slice`;
+    if (carried.length > 1)
+      return `has more than one set of Google sign-in settings in the ${arch} slice`;
+    if (carried[0] !== expected)
+      return `has other Google sign-in settings than this release's in the ${arch} slice`;
+  }
+  return null;
 }
 
 /** One Node-API module for the app's utility process and the standalone Mac engine. */
