@@ -1291,14 +1291,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       );
       const base = { ...shared, engineId: record.engineId, taskId };
       if (approval === undefined) return notifier.notify(allowed, base);
-      // Only a device that may answer the card is told which approval it is, to answer it there.
+      // Only a device that may answer the card, and is sent the words of what it allows, is told
+      // which approval it is, to answer it there.
       const needs = commandScope("request.answer")!;
+      const answers = ({ scopes, key }: (typeof allowed)[number]) =>
+        key !== null && scopes.includes(needs);
+      notifier.notify(allowed.filter(answers), { ...base, approval });
       notifier.notify(
-        allowed.filter(({ scopes }) => scopes.includes(needs)),
-        { ...base, approval },
-      );
-      notifier.notify(
-        allowed.filter(({ scopes }) => !scopes.includes(needs)),
+        allowed.filter((target) => !answers(target)),
         base,
       );
     } catch (error) {

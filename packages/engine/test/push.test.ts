@@ -917,7 +917,7 @@ describe("notifications to a closed device", () => {
     const phone = await connect(engine.port);
     phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
     const { device } = (await phone.next()) as { device: { id: string; token: string } };
-    await ask(phone, "call", "device.push.set", { address: ADDRESS });
+    await ask(phone, "call", "device.push.set", { address: ADDRESS, key: phoneKey().key });
     await closeDevice(me, { peer: phone, id: device.id });
 
     const raised = await message(me, taskId, "request.changed");
@@ -932,6 +932,7 @@ describe("notifications to a closed device", () => {
       botName: "",
       turnId,
       requestId,
+      brief: expect.any(String),
     });
     // An approval that can't be allowed once is not named: its notification only opens the task.
     const plain = await newTask(me, botId);
@@ -968,6 +969,52 @@ describe("notifications to a closed device", () => {
     };
     expect(await outcome(taskId)).toEqual(["answered", answer, "finished"]);
     expect(await outcome(plain)).toEqual(await outcome(taskId));
+  });
+
+  it("#3754: names an approval only to a device that may answer it and is sent the words of what it allows", async () => {
+    const sender = await standInSender();
+    const home = join(tempDir("engine-push-"), "home");
+    const first = await engineWith([], { pushUrl: sender.url, home });
+    const { botId, taskId } = await botAndTask(first.me);
+    const words = phoneKey();
+    const devices: Record<string, string> = {};
+    for (const [address, key] of [
+      ["read-only", phoneKey().key],
+      ["no-words", null],
+      ["answers", words.key],
+    ] as const) {
+      const device = await pairDevice(first.engine.port, first.me);
+      await ask(device.peer, "call", "device.push.set", { address, ...(key && { key }) });
+      await closeDevice(first.me, device);
+      devices[address] = device.id;
+    }
+    await first.engine.close();
+    // A device kept from before with a session that reads and nothing more.
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE devices SET scopes_json = ? WHERE id = ?").run(
+      JSON.stringify(["read"]),
+      devices["read-only"]!,
+    );
+    db.close();
+
+    const second = await engineWith([[ANSWERABLE]], { pushUrl: sender.url, home });
+    second.me.send({ t: "follow", stream: "task", taskId });
+    await until(second.me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    const raised = await message(second.me, taskId, "request.changed");
+    const { turnId, requestId } = raised.payload as { turnId: string; requestId: string };
+    await sender.received(3);
+    const by = Object.fromEntries(parsed(sender).map((body) => [body.address, body]));
+    const base = { kind: "approval", engineId: second.engine.engineId, botId, taskId, botName: "" };
+    expect(by["read-only"]).toEqual({ ...base, address: "read-only", brief: expect.any(String) });
+    expect(by["no-words"]).toEqual({ ...base, address: "no-words" });
+    expect(by.answers).toEqual({
+      ...base,
+      address: "answers",
+      turnId,
+      requestId,
+      brief: expect.any(String),
+    });
+    expect(words.open(by.answers!.brief!)).toBe("Wants to run a command");
   });
 
   it("sends nothing while the device has a socket open, nor with no sender set", async () => {
