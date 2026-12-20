@@ -5044,7 +5044,7 @@ export function cutRow(
 
 /**
  * A confirmed stop draws its note, "Stopped after …", under the reply, so the reply needs no
- * "Incomplete" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
+ * "Couldn't finish" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
  * say it.
  */
 export function stopNoteSaysCut(run: Pick<Run, "state" | "outcomeKnown" | "turnLimit">): boolean {

@@ -41,7 +41,7 @@ import { notAvailable } from "../not-available.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
-import { CloseIcon, WarnIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { Button, RoundButton, Txt } from "./ui.tsx";
 
 /** What an ending acts in: the task, its bot's name, and the gateway the chat was opened on. */
@@ -360,13 +360,18 @@ export function TurnError({
               onPress={() => showRaw(!rawOpen)}
               style={{
                 minHeight: TOUCH.roundButton,
-                justifyContent: "center",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-2"],
                 paddingHorizontal: S["space-3"],
               }}
             >
               <Txt weight="medium" color="text-muted">
                 {row.details ? W.details : W.raw}
               </Txt>
+              <View style={{ transform: [{ rotate: rawOpen ? "90deg" : "0deg" }] }}>
+                <ChevronIcon color={c["text-faint"]} size={12} />
+              </View>
             </Pressable>
           )}
         </View>
