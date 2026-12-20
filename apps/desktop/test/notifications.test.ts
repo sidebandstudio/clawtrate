@@ -241,7 +241,7 @@ async function host(
     changes,
     written,
     chosen: () => chosen,
-    engineNow: (next: NoticeState) => (now = next),
+    engineNow: (next: NoticeState & { botHomeId?: string }) => (now = next),
     clock,
     /** The timers set and not cleared: none is ever set for quiet hours. */
     armed: () => timers.filter((each) => !each.cleared),
@@ -276,10 +276,13 @@ it("#3721: a background approval opens only its own home even when the same bot 
   app.shown[0]!.events.chosen();
   expect(focused).toEqual(["there"]);
   expect(app.notifications.take()).toMatchObject({ taskKey: key, gatewayId: "other" });
+  app.shown[0]!.events.chosen();
+  app.engineNow({ ...there, botHomeId: "replaced" });
+  expect(app.notifications.take()).toBeNull();
   clients.delete("there");
   app.notifications.update(here, false);
   app.shown[0]!.events.chosen();
-  expect(focused).toEqual(["there"]);
+  expect(focused).toEqual(["there", "there"]);
   expect(app.notifications.take()).toBeNull();
 });
 
