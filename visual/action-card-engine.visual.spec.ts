@@ -236,13 +236,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }) => {
         const held = record(false);
         held.items = [];
-        // Enough earlier talk that the card can be scrolled out of view.
-        held.messages = [
-          ...Array.from({ length: 30 }, (_, index) =>
-            message({ id: `earlier-${index}`, role: "person", text: `Earlier note ${index + 1}.` }),
-          ),
-          message({ id: "asked", role: "person", text: "Update the plan." }),
-        ];
+        held.messages = [message({ id: "asked", role: "person", text: "Update the plan." })];
         held.requests = [
           {
             id: "approval",
@@ -265,10 +259,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await turnIs(page, held);
         const card = transcript(page).getByTestId("approval-card");
         await expect(card.getByRole("heading")).toHaveText(title);
-        // #3705: while the card is in view the strip doesn't repeat it; scrolled away, it does.
-        await expect(page.getByTestId("needs-you")).toHaveCount(0);
-        await transcript(page).locator(".msg").first().scrollIntoViewIfNeeded();
-        await expect(card).not.toBeInViewport();
         await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
           action ? title : "Otto needs your approval",
         );

@@ -292,16 +292,11 @@ for (const size of [WIDE, PHONE, { name: "200%", width: 720, height: 450 }]) {
             ? card.locator('.request-actions[data-row="main"] > button').first()
             : card.getByRole("radio").first();
         const header = page.locator(".conversation-header");
-        // #3705: the approval fits whole in view, so no strip repeats it; ⌘J still goes to it.
-        const keys =
-          scene === "approval-plugin" ? ["ControlOrMeta+j"] : ["Review", "ControlOrMeta+j"];
-        for (const key of keys) {
+        for (const key of ["Review", "ControlOrMeta+j"]) {
           const transcript = page.getByTestId("transcript");
           await transcript.focus();
           await transcript.evaluate((el) => (el.scrollTop = el.scrollHeight));
           await settle(page);
-          if (scene === "approval-plugin")
-            await expect(page.getByTestId("needs-you")).toHaveCount(0);
           if (key === "Review")
             await page.getByTestId("needs-you").getByRole("button", { name: key }).click();
           else await page.keyboard.press(key);

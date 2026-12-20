@@ -73,6 +73,8 @@
       - paragraph: Expires in 28 minutes; the action is not run if it does.
     - group "Otto, waiting for you.": Waiting for you · 1 action
     - status
+  - text: Otto needs your approval
+  - button "Review"
   - button "Attach files"
   - textbox "Answer above, or message Otto"
   - button "Stop Otto"

@@ -2278,7 +2278,8 @@ export function Conversation({
     const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
     if (oldest) focusPending(oldest);
   }, [transcript, canApprove, canAnswer]);
-  // While the approval itself is on screen, the strip above the box doesn't repeat it.
+  // While the approval itself is on screen, the "Needs you" pill doesn't repeat it. The strip
+  // above the box stays, so the card doesn't move as it comes into view (#3576).
   const oldestCard = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
   const approvalDomId = oldestCard?.kind === "approval" ? cardDomId(oldestCard) : null;
   const [approvalInView, setApprovalInView] = useState(false);
@@ -2912,9 +2913,7 @@ export function Conversation({
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
               ]}
-              needsYou={
-                needs?.line?.kind === "approval" && approvalInView ? null : (needs?.line ?? null)
-              }
+              needsYou={needs?.line ?? null}
               onReview={review}
               onNotice={addNotice}
               onDismissNotice={(id) => {

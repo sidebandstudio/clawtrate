@@ -158,8 +158,6 @@ test.describe("approvals", () => {
         "Always allow",
         "Don't allow",
       ]);
-      // The card is in view, so the strip above the box doesn't repeat it.
-      await expect(page.getByTestId("needs-you")).toHaveCount(0);
 
       await approval.getByRole("button", { name: "Always allow" }).click();
       const line = transcript(page).getByRole("status").filter({ hasText: "Always allowed." });
