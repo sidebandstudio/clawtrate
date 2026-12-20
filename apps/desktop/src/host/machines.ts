@@ -616,15 +616,23 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // client is dialled again through that forward on an even, short wait, until the engine's
     // welcome or the restart's wait ends. Any other drop waits as before.
     let restartDial: ReturnType<typeof setTimeout> | undefined;
+    /** `on` is still the client in use, waiting for its engine's restart through the forward held. */
+    const restarting = (on: EngineClient) =>
+      on === client &&
+      !closed &&
+      forward !== null &&
+      on.state.connection.status === "reconnecting" &&
+      on.state.engineUpdate?.phase === "restarting";
     const dialAgain = (on: EngineClient) => {
-      const { connection, engineUpdate } = on.state;
-      if (restartDial !== undefined || connection.status !== "reconnecting") return;
-      if (engineUpdate?.phase !== "restarting" || forward === null) return;
+      if (restartDial !== undefined || !restarting(on)) return;
       restartDial = setTimeout(() => {
         restartDial = undefined;
-        if (on === client && forward !== null && !closed && !dialing) on.retry();
+        // Read again when it is due: the restart's wait may have ended meanwhile.
+        if (restarting(on) && !dialing) on.retry();
       }, restartRetryMs);
     };
+    // Following again (a switch) clears the wait: the client's state now says whether one is due.
+    if (followed) dialAgain(followed);
     const unsubscribe =
       followed?.store.subscribe(() => {
         if (followed !== client) return;

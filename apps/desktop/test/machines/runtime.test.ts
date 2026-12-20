@@ -31,6 +31,7 @@ import {
   createEngineClient,
   createEngineSession,
   createStartRecovery,
+  RESTART_WAIT_MS,
   engineLink,
   parseEngineLink,
   START_ELSEWHERE,
@@ -1603,8 +1604,9 @@ describe("#3744: the machine's engine restarting on its own update", () => {
    * In use on a box with Ada, whose update program restarts its engine on the same home and port,
    * back once `back` resolves, with the forward up all along. Each dial of the machine is counted;
    * one made while `away.held` goes nowhere, as one to an engine that isn't back yet.
+   * `restartRetryMs` is the wait between dials while it restarts.
    */
-  async function updating() {
+  async function updating(restartRetryMs = 20) {
     const local = await thisMac();
     const back = Promise.withResolvers<void>();
     const box = await engineBox({
@@ -1622,7 +1624,7 @@ describe("#3744: the machine's engine restarting on its own update", () => {
       away.dials += 1;
       return throughSocket(away.held ? nowhere : socketPath, url);
     };
-    const runtime = await app(local, fake.transport, store, 20, dial, 20);
+    const runtime = await app(local, fake.transport, store, 20, dial, restartRetryMs);
     runtime.add("box");
     expect((await ended(runtime)).status).toBe("done");
     await onMachine(runtime);
@@ -1697,6 +1699,57 @@ describe("#3744: the machine's engine restarting on its own update", () => {
     expect(said(runtime.client.state, task)).toEqual(said(box.owner.state, task));
     expect(said(runtime.client.state, task)).toHaveLength(2);
     expect(runtime.client.state.engineUpdate?.phase).toBe("rolled-back");
+  });
+
+  it("keeps dialling the machine after a switch to this Mac's bot while a dial waits, and its home comes back with this Mac in focus", async () => {
+    const { fake, runtime, session, away, back } = await updating(1_000);
+    const ssh = runtime.client.state.botHomeId!;
+    const local = runtime.client.state.botHomes!.find((home) => home.kind === "here")!;
+    away.held = true;
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    // A dial waits a second: this Mac's bot is chosen meanwhile.
+    expect(runtime.useBotHome(local.id)).toBe(true);
+    away.held = false;
+    back.resolve();
+    // The machine's home is back by itself, through the same forward, and this Mac stays in focus.
+    await until(
+      runtime.client.store,
+      (state) => state.botHomes?.find((home) => home.id === ssh)?.connected,
+    );
+    expect(runtime.client.state.botHomeId).toBe(local.id);
+    expect(forwardsOf(fake)).toBe(1);
+  });
+
+  it("dials no more once the restart's wait ends, though a dial was already waiting", async () => {
+    const { runtime, session, away } = await updating(500);
+    away.held = true;
+    // The client's restart wait, held here to end it at once; every other wait as it is.
+    const real = globalThis.setTimeout;
+    let endWait: (() => void) | null = null;
+    const held = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      if (ms !== RESTART_WAIT_MS) return real(run, ms);
+      endWait = run;
+      return real(() => {}, ms).unref();
+    }) as never);
+    onTestFinished(() => held.mockRestore());
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    held.mockRestore();
+    expect(endWait).not.toBeNull();
+    // A dial waits half a second; the restart's wait ends first.
+    const from = away.dials;
+    endWait!();
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
+    // Three times the dial's wait: it never came.
+    await pause(1_500);
+    expect(away.dials).toBe(from);
   });
 
   it("leaves an ordinary restart of that engine, with no update under way, to Try now as before", async () => {

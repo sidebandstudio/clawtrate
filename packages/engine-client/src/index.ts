@@ -20,6 +20,7 @@ export {
   STALL_MS,
   type EngineClock,
 } from "./clock.ts";
+export { RESTART_WAIT_MS } from "./engine-update.ts";
 export { EngineRefusal, NOT_CONNECTED, type Committed } from "./requests.ts";
 export { createEngineSession, ANSWERED, type Kind } from "./session.ts";
 export { createStartRecovery, type StartRecovery } from "./start-recovery.ts";
