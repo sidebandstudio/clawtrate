@@ -14,7 +14,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
-import { routineCommands, type RoutineParams } from "../src/fixture/routines.ts";
+import { outsideList, routineCommands, type RoutineParams } from "../src/fixture/routines.ts";
 import {
   ASKED,
   ASKED_CARD,
@@ -73,8 +73,10 @@ function bridge(
   mode: string | null = null,
 ) {
   let held = state;
-  const answer = briefCommands(mode);
-  const routine = routineCommands(NOW, params);
+  // As the fixture's bridge: both read the routines past the shared list from one place.
+  const outside = outsideList(NOW, params);
+  const answer = briefCommands(mode, params, outside);
+  const routine = routineCommands(NOW, params, outside);
   return {
     apply: (command: BridgeCommand) => {
       const get = () => held;
@@ -485,4 +487,137 @@ describe("#3604: the fixture's brief routine writes", () => {
         vi.useRealTimers();
       }
     });
+});
+
+describe("#3624: brief schedules in the fixture", () => {
+  const state = withBriefs(base(), NOW);
+  const stamp = gatewayStamp(state.connection);
+  const input: NewBriefRoutine = {
+    botId: "otto",
+    name: "Morning",
+    text: "Write my morning brief.",
+    target: "other",
+    taskId: ASKING_TASK,
+    reads: [{ kind: "tasks" }],
+    deliver: { chat: true, phone: true },
+    schedule: {
+      kind: "cron",
+      expr: "30 7 * * 1-5",
+      tz: "UTC",
+      everyMs: null,
+      at: null,
+      name: null,
+    },
+  };
+
+  it("#3624: refuses a monthly schedule it cannot calculate on create and edit", async () => {
+    const view = bridge(state);
+    const schedule = { ...input.schedule, expr: "30 7 1 * *" };
+    expect
+      .soft(await view.apply({ type: "createBriefRoutine", input: { ...input, schedule }, stamp }))
+      .toMatchObject({ status: "refused" });
+    expect
+      .soft(
+        await view.apply({
+          type: "updateBriefRoutine",
+          id: BRIEF_ROUTINE,
+          edit: { schedule },
+          stamp,
+        }),
+      )
+      .toMatchObject({ status: "refused" });
+    expect(view.state).toBe(state);
+  });
+
+  it("#3624: a Sunday brief at a skipped wall time runs an hour later on create and edit", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-03-02T12:00:00-05:00"));
+      const view = bridge(state);
+      const schedule = { ...input.schedule, expr: "30 2 * * 0", tz: "America/New_York" };
+      const create = view.apply({
+        type: "createBriefRoutine",
+        input: { ...input, schedule },
+        stamp,
+      });
+      const edit = view.apply({
+        type: "updateBriefRoutine",
+        id: BRIEF_ROUTINE,
+        edit: { schedule },
+        stamp,
+      });
+      await vi.runAllTimersAsync();
+      const saved = {
+        status: "saved",
+        routine: { nextRunAt: Date.parse("2026-03-08T03:30:00-04:00") },
+      };
+      expect.soft(await create).toMatchObject(saved);
+      expect(await edit).toMatchObject(saved);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#3624: an unlisted brief routine joins the shared list only when its edit saves", async () => {
+    vi.useFakeTimers();
+    try {
+      const view = bridge(state, { state: "ready" }, "unlisted");
+      const create = view.apply({ type: "createBriefRoutine", input, stamp });
+      await vi.runAllTimersAsync();
+      expect(await create).toMatchObject({ status: "unknown" });
+      const update = { type: "updateBriefRoutine", id: "routine-brief-1", stamp } as const;
+      const invalid = view.apply({
+        ...update,
+        edit: { schedule: { ...input.schedule, expr: "30 7 1 * *" } },
+      });
+      await vi.runAllTimersAsync();
+      expect(await invalid).toMatchObject({ status: "refused" });
+      expect(view.state).toBe(state);
+      const valid = view.apply({ ...update, edit: { schedule: input.schedule } });
+      await vi.runAllTimersAsync();
+      expect(await valid).toMatchObject({ status: "saved" });
+      expect(view.state.routines.routines.filter((row) => row.id === update.id)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#3624: saves just one of two simultaneous creates in the same chat", async () => {
+    const view = bridge(state);
+    const create = () => view.apply({ type: "createBriefRoutine", input, stamp });
+    const answers = await Promise.all([create(), create()]);
+    expect(answers).toMatchObject([{ status: "saved" }, { status: "refused" }]);
+    expect(
+      view.state.routines.routines.filter((each) => each.sharedSessionKey === ASKING_TASK),
+    ).toHaveLength(1);
+  });
+
+  it("#3624: a simultaneous phone change preserves a schedule edit", async () => {
+    const view = bridge(state);
+    const schedule = { ...input.schedule, expr: "30 8 * * 1-5" };
+    const deliver = { chat: true, phone: false } as const;
+    const update = { type: "updateBriefRoutine", id: BRIEF_ROUTINE, stamp } as const;
+    const [first, second] = await Promise.all([
+      view.apply({ ...update, edit: { schedule } }),
+      view.apply({ ...update, edit: { deliver } }),
+    ]);
+    expect(first).toMatchObject({ status: "saved" });
+    expect(second).toMatchObject({ status: "saved", routine: { schedule, deliver } });
+    expect(view.state.routines.routines[0]).toMatchObject({ schedule, deliver });
+  });
+});
+
+it("#3624: the brief fixture reads a bot's routines outside the shared list", async () => {
+  const state = withBriefs(base(), NOW);
+  const answer = briefCommands(null, { state: "truncated", botOmitted: 2 });
+  expect(
+    await answer(
+      { type: "readBotRoutines", botId: "quartermaster" },
+      () => state,
+      () => {},
+    ),
+  ).toMatchObject({
+    routines: [{ name: "Stores count" }],
+    omitted: 2,
+  });
 });

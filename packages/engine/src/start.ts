@@ -618,12 +618,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
+    accounts = googleAccounts(record, options.google);
     tools = createToolEndpoint({
       record,
       botsRoot,
       home: folder,
       files,
       clock,
+      ...(accounts.use && { google: accounts.use }),
       ...(options.computerHost
         ? { computerHost: options.computerHost }
         : COMPUTER_USE && options.control?.platform === "darwin"
@@ -689,7 +691,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     const screen =
       options.control?.platform === "linux" && !tools.computer && virtualScreen(env, record);
-    accounts = googleAccounts(record, options.google);
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -822,6 +823,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
                 botsRoot,
                 importFrom,
                 engineHome: folder,
+                profile,
                 now: clock.now,
               })),
         },

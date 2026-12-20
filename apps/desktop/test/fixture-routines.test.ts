@@ -93,6 +93,24 @@ describe("the fixture's routine host", () => {
     vi.restoreAllMocks();
   });
 
+  it("#3624: a routine outside the shared list can be read by its id", async () => {
+    vi.useFakeTimers();
+    const view = host({ state: "truncated" });
+    const { routines } = await view.ask<{ routines: Routine[] }>({
+      type: "readBotRoutines",
+      botId: "quartermaster",
+    });
+    expect(routines).toHaveLength(1);
+    const id = routines[0]!.id;
+    expect(view.routines().some((row) => row.id === id)).toBe(false);
+    expect(await view.ask({ type: "readRoutine", id, stamp: STAMP })).toEqual(routines[0]);
+    const refused = expect(
+      view.send({ type: "readRoutine", id, stamp: { ...STAMP, target: 1 } }),
+    ).rejects.toThrow("Another gateway");
+    await vi.runAllTimersAsync();
+    await refused;
+  });
+
   it("finds a create in doubt only on the bridge it was sent to", async () => {
     vi.useFakeTimers();
     const sent = host({ save: "noanswer" });

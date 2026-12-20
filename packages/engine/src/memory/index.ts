@@ -7,7 +7,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { addMemoryItem, changeMemoryItem, memoryItems, type MemoryItem } from "./items.ts";
+import {
+  addMemoryItem,
+  changeMemoryItem,
+  memoryItems,
+  memoryItemSource,
+  type MemoryItem,
+} from "./items.ts";
 import type { KeptItem } from "./rows.ts";
 import {
   MEMORY_ARCHIVE_FILE,
@@ -364,33 +370,89 @@ function replacements(place: MemoryPlace, botId: string, file: MemoryFile): Arch
   }
 }
 
+/** An item's source without its list mark, as one line: how a correction's `held` is matched. */
+const heldKey = (source: string): string => oneLine(source.replace(LIST_MARK, ""));
+
 /**
- * What the item that once read `text` reads now in `content`, by the replacements recorded since:
- * `text` while the file holds it, the text the latest replacement left, or undefined when none of
- * them is there any more. The item's text as the file holds it.
+ * A file's items and the replacements recorded for it, read once: each item's text by its one-line
+ * text, the latest replacement of each text, whether a correction stands in the file (what it left,
+ * or what an Undo put back, is there), and the sources, as `heldKey` reads them, of every item a
+ * chain of corrections that ends in the file superseded, which the file no longer holds.
  */
-function currentIn(
-  content: string,
-  replaced: readonly Archived[],
-  text: string,
-): string | undefined {
-  const there = new Map(memoryItems(content).map((item) => [oneLine(item.text), item.text]));
+interface Corrections {
+  there: Map<string, string>;
+  latest: Map<string, Archived>;
+  stands: boolean;
+  older: Set<string>;
+}
+
+function correctionsIn(content: string, replaced: readonly Archived[]): Corrections {
+  const items = memoryItems(content);
+  const there = new Map(items.map((item) => [oneLine(item.text), item.text]));
+  const sources = new Set(items.map((item) => heldKey(memoryItemSource(content, item))));
+  const latest = new Map<string, Archived>();
+  // For each source a correction left, the sources it took over from: what the item was, or, once
+  // the correction was undone, what it had left, which the Undo took over from in turn.
+  const from = new Map<string, string[]>();
+  let stands = false;
+  for (const entry of replaced) {
+    const key = oneLine(entry.text);
+    const last = latest.get(key);
+    if (last === undefined || entry.forgotAt >= last.forgotAt) latest.set(key, entry);
+    if (entry.replacedBy === undefined) continue;
+    const { held } = entry;
+    if (held === undefined) {
+      const now = oneLine(entry.replacedBy);
+      if (entry.undone === undefined && key !== now && there.has(now)) stands = true;
+      continue;
+    }
+    const undone = entry.undone !== undefined;
+    const was = heldKey(undone ? held.now : held.was);
+    const now = heldKey(undone ? held.was : held.now);
+    if (was === now) continue;
+    if (sources.has(now)) stands = true;
+    const earlier = from.get(now);
+    if (earlier === undefined) from.set(now, [was]);
+    else earlier.push(was);
+  }
+  // Back along those from each source the file holds: every one passed is superseded, unless the
+  // file holds it too. Each source is passed once.
+  const older = new Set<string>();
+  const seen = new Set(sources);
+  const next = [...sources];
+  for (let at = next.pop(); at !== undefined; at = next.pop()) {
+    for (const was of from.get(at) ?? []) {
+      if (seen.has(was)) continue;
+      seen.add(was);
+      older.add(was);
+      next.push(was);
+    }
+  }
+  return { there, latest, stands, older };
+}
+
+/**
+ * What the item that once read `text` reads now in the file `index` was read from, by the
+ * replacements recorded since: `text` while the file holds it, the text the latest replacement left,
+ * or undefined when none of them is there any more. The item's text as the file holds it.
+ */
+function currentAt(index: Corrections, text: string): string | undefined {
+  const { there, latest } = index;
   const passed = new Set<string>();
   for (let at: string | undefined = oneLine(text); at !== undefined;) {
     const found = there.get(at);
     if (found !== undefined) return found;
     if (passed.has(at)) return undefined;
     passed.add(at);
-    const latest = replaced
-      .filter((entry) => oneLine(entry.text) === at)
-      .reduce<Archived | undefined>(
-        (last, entry) => (last === undefined || entry.forgotAt >= last.forgotAt ? entry : last),
-        undefined,
-      );
-    at = latest?.replacedBy === undefined ? undefined : oneLine(latest.replacedBy);
+    const next: string | undefined = latest.get(at)?.replacedBy;
+    at = next === undefined ? undefined : oneLine(next);
   }
   return undefined;
 }
+
+/** `currentAt` in `content`, for one text. */
+const currentIn = (content: string, replaced: readonly Archived[], text: string) =>
+  currentAt(correctionsIn(content, replaced), text);
 
 /** The archive's line for `was` replaced by `text` in `file`, as `by`, with who saved `was`. */
 function replacedLine(
@@ -420,6 +482,76 @@ function replacedLine(
     ...(was === text ? { wrote: saved } : {}),
     ...more,
   });
+}
+
+/**
+ * `bytes`, as an import brings them into the bot's file `path`, without each item a correction
+ * replaced while what replaced it stands in a file the bot is given: its own files, its tasks'
+ * notes, and the profile while it uses it. Matched as a bot's `remember` is refused, by its words,
+ * and by its source as the file held it before a correction that kept its words, such as a link's
+ * new address, so an older line never stands beside the correction. With how many items were left
+ * out; any other file, and one with none to leave out, as it came.
+ */
+export function withoutCorrected(
+  place: MemoryPlace,
+  botId: string,
+  path: string,
+  bytes: Uint8Array,
+): { bytes: Uint8Array; left: number } {
+  if (memoryFileAt(path)?.scope !== "bot") return { bytes, left: 0 };
+  const usesProfile = place.record.view((state) => state.bot(botId)?.usesProfile === true);
+  // Each file's items and replacements are read once, not once for each line brought in.
+  const given = filesOf(place, botId).flatMap((file) => {
+    if (file.scope === "personal" && !usesProfile) return [];
+    const replaced = replacements(place, botId, file);
+    if (replaced.length === 0) return [];
+    try {
+      return [correctionsIn(read(place, botId, file).text, replaced)];
+    } catch {
+      // A file that cannot be read holds no correction that stands.
+      return [];
+    }
+  });
+  if (given.length === 0) return { bytes, left: 0 };
+  const content = Buffer.from(bytes).toString("utf8");
+  const kept: string[] = [];
+  let from = 0;
+  let left = 0;
+  for (const item of memoryItems(content)) {
+    const line = oneLine(item.text);
+    const source = heldKey(memoryItemSource(content, item));
+    const corrected = given.some((file) => {
+      if (file.older.has(source)) return true;
+      const now = currentAt(file, line);
+      return now !== undefined && oneLine(now) !== line;
+    });
+    if (!corrected) continue;
+    // Taken out with its own line ending, as `changeMemoryItem` takes out an item.
+    kept.push(content.slice(from, item.start));
+    from = item.end + (/^\r?\n/.exec(content.slice(item.end, item.end + 2))?.[0].length ?? 0);
+    left += 1;
+  }
+  if (left === 0) return { bytes, left };
+  kept.push(content.slice(from));
+  return { bytes: Buffer.from(kept.join("")), left };
+}
+
+/**
+ * Whether a correction stands in the bot's file `path` as it holds `bytes`: what a replacement there
+ * left, or what an Undo put back, is in it. An import takes such a file as changed here, even when
+ * it reads as copied or as the source does, so it never writes over the correction.
+ */
+export function holdsCorrection(
+  place: MemoryPlace,
+  botId: string,
+  path: string,
+  bytes: Uint8Array | null,
+): boolean {
+  const file = memoryFileAt(path);
+  if (file?.scope !== "bot" || bytes === null) return false;
+  const replaced = replacements(place, botId, file);
+  if (replaced.length === 0) return false;
+  return correctionsIn(Buffer.from(bytes).toString("utf8"), replaced).stands;
 }
 
 /** Records in `file`'s archive that `was` was replaced by `text`, as `by`: written first. */
