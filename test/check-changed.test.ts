@@ -34,6 +34,17 @@ function repository() {
     });
   git("init", "-q");
   put(".gitignore", "node_modules/\n");
+  put(
+    "packages/sample/package.json",
+    JSON.stringify({
+      scripts: { typecheck: "tsgo -p tsconfig.json && tsgo -p tsconfig.test.json" },
+    }),
+  );
+  put("packages/sample/tsconfig.json", '{"include":["src/**/*.ts"]}');
+  put(
+    "packages/sample/tsconfig.test.json",
+    '{"include":["src/**/*.ts","test/**/*.ts"],"exclude":["test/missing.test.ts"]}',
+  );
   put("packages/sample/src/index.ts");
   put("packages/sample/src/sample-data.ts", "export const marker = 1;");
   put("test/data.test.ts", 'import "../packages/sample/src/sample-data.ts";');
@@ -115,12 +126,19 @@ test("#2761: a package test stays in its workspace and a shared source checks de
   const { put, run } = repository();
   put("packages/sample/test/edit.test.ts");
   const scoped = await run();
-  expect(scoped.typecheck).toEqual(["packages/sample/"]);
+  expect(scoped.typecheck).toEqual(["packages/sample/tsconfig.test.json"]);
   expect(scoped.vitest?.[0]).toBe("run");
   put("packages/sample/src/index.ts", "export const value = 1;");
   const shared = await run();
   expect(shared.typecheck).toEqual([]);
   expect(shared.vitest?.[0]).toBe("related");
+});
+
+test("#2761: an excluded test cannot pass by typechecking only the app", async () => {
+  const { put, run } = repository();
+  put("packages/sample/test/edit.test.ts");
+  put("packages/sample/test/missing.test.ts");
+  await expect(run()).rejects.toThrow("missing.test.ts");
 });
 
 test("#2761: editing a checked test reruns it without rechecking unchanged sources", async () => {
