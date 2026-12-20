@@ -6,6 +6,7 @@
 // is apps/desktop/src/fixture/files-tools.ts, all made up.
 import { test, type Page } from "@playwright/test";
 import { TOOLS_SCRIPT } from "../apps/desktop/src/fixture/files-tools.ts";
+import { readClipboardText } from "./clipboard-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 import { FILES, listed, openRow } from "./files-helpers.ts";
 
@@ -218,7 +219,7 @@ test.describe("reader tools behaviour", () => {
     await field(page).fill("size");
     await expect(count(page)).not.toHaveText("No matches");
     await head(page).getByRole("button", { name: "Copy the text of free_space.py" }).click();
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(TOOLS_SCRIPT);
+    await expect.poll(() => readClipboardText(page)).toBe(TOOLS_SCRIPT);
   });
 
   test("F-629 F-630 F-632: no tools for a workspace picture, a PDF, or the Changes view", async ({

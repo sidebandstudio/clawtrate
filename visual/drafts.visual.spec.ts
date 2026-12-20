@@ -3,6 +3,7 @@
 // which opens it again, and Bring back unfolds it. The marking's rules are in
 // packages/core/test/drafts.test.ts.
 import { test, type Page } from "@playwright/test";
+import { readClipboardText } from "./clipboard-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -45,7 +46,7 @@ test.describe("a draft", () => {
     await open(page);
     const email = card(page, "email");
     await email.getByTestId("draft-copy").click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    expect(await readClipboardText(page)).toBe(
       "Hi Dana,\n\nCould we move Thursday's review to 3 PM? The build won't be ready before lunch. Same room.\n\nThanks",
     );
     // Copy turns into a check, keeping its room.

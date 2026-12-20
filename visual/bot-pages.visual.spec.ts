@@ -6,6 +6,7 @@
 import { test, type Page } from "@playwright/test";
 import { ARTIFACT_WORDS } from "../packages/ui/src/work/artifact.ts";
 import { LONG_CODE, ROUTE_SCRIPT } from "../apps/desktop/src/fixture/bot-pages.ts";
+import { readClipboardText } from "./clipboard-helpers.ts";
 import {
   contextFor,
   expect,
@@ -176,7 +177,7 @@ test.describe("bot pages behaviour", () => {
     await code.getByRole("button", { name: "Copy the text of legs.json" }).click();
     // Said in the conversation's one polite live region.
     await expect(page.getByTestId("announcer")).toHaveText("Copied legs.json");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ROUTE_SCRIPT);
+    expect(await readClipboardText(page)).toBe(ROUTE_SCRIPT);
   });
 
   test("when Copy can't reach the clipboard, cut code is shown whole and selected for Ctrl+C", async ({
@@ -205,10 +206,8 @@ test.describe("bot pages behaviour", () => {
     await expect(page.getByTestId("announcer")).toHaveText("Couldn't copy. The text is selected.");
     await expect(code.locator(".code-line")).toHaveCount(total);
     await page.keyboard.press("ControlOrMeta+c");
-    // Windows reads the clipboard's line breaks back as \r\n, and the browser copies a selection
-    // without its last line's break.
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
-    expect(copied.replace(/\r\n/g, "\n")).toBe(ROUTE_SCRIPT.replace(/\n$/, ""));
+    // The browser copies a selection without its last line's break.
+    expect(await readClipboardText(page)).toBe(ROUTE_SCRIPT.replace(/\n$/, ""));
   });
 
   test("a reply's block is named by its language, never numbered; Copy shows a check", async ({
@@ -224,9 +223,7 @@ test.describe("bot pages behaviour", () => {
     await copy.click();
     await expect(page.getByTestId("announcer")).toHaveText("Copied");
     await expect(copy.locator(".copy-face-check")).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-      "for leg in legs(STOPS, parts=3):",
-    );
+    expect(await readClipboardText(page)).toContain("for leg in legs(STOPS, parts=3):");
   });
 
   test("in the pane, the page's i says once that its scripts are not run", async ({ page }) => {
@@ -261,7 +258,7 @@ test.describe("bot pages behaviour", () => {
     await code.getByRole("button", { name: "Show all 5000 lines" }).click();
     await expect(code.locator(".code-line")).toHaveCount(5_000);
     await code.getByRole("button", { name: "Copy the text of long.json" }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(LONG_CODE);
+    expect(await readClipboardText(page)).toBe(LONG_CODE);
   });
 
   test("a page and code under a row are only read from the gateway the row was drawn from", async ({

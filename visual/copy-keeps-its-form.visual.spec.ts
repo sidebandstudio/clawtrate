@@ -9,6 +9,7 @@
 // parse to its worker takes under 50 ms, and the press only compares the text with the form kept.
 // A page that draws such a file is too busy, on a slow machine, to take a press steadily.
 import { test, type Page } from "@playwright/test";
+import { normalizeClipboardText } from "./clipboard-helpers.ts";
 import {
   contextFor,
   expect,
@@ -57,7 +58,7 @@ async function browsersPlain(page: Page) {
     window.addEventListener("copy", leave, { capture: true, once: true });
   });
   await page.keyboard.press("ControlOrMeta+C");
-  return (await clipboard(page))["text/plain"];
+  return normalizeClipboardText((await clipboard(page))["text/plain"]!);
 }
 
 /** Nothing of the page's own in a clean form: no attribute but a link's address, no picture. */
@@ -145,7 +146,9 @@ test.describe("copy keeps its form", () => {
     // Source view copies its source as ever: the text alone.
     await reader(page).getByRole("tab", { name: "Source" }).click();
     await reader(page).getByRole("button", { name: "Copy the text of disk-report.md" }).click();
-    expect(await clipboard(page)).toEqual({ "text/plain": source });
+    const copiedSource = await clipboard(page);
+    expect(Object.keys(copiedSource)).toEqual(["text/plain"]);
+    expect(normalizeClipboardText(copiedSource["text/plain"]!)).toBe(source);
   });
 
   test("F-641: a selection of rendered Markdown in the pane gives the browser's own text and the selected part's clean form", async ({

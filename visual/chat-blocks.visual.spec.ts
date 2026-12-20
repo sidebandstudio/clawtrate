@@ -4,6 +4,7 @@
 // and once it is done (the whole reply, under the run line). Every name and text is invented.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Run, TranscriptItem } from "../packages/core/src/index.ts";
+import { readClipboardText } from "./clipboard-helpers.ts";
 import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 import { onEngine, TASK } from "./link-chips-helpers.ts";
 
@@ -194,7 +195,7 @@ test.describe("A reply's blocks, pressed", () => {
     const copy = block(page).getByRole("button", { name: "Copy the text" });
     await copy.click();
     await expect(copy.locator(".copy-face-check")).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PLAIN);
+    expect(await readClipboardText(page)).toBe(PLAIN);
     await expect(copy.locator(".copy-face-check")).toHaveCount(0, { timeout: 3_000 });
   });
 
@@ -203,7 +204,7 @@ test.describe("A reply's blocks, pressed", () => {
     await block(page).getByRole("tab", { name: "Preview" }).click();
     await expect(block(page).locator(".reply-code-preview h2")).toHaveText("Lantern notes");
     await block(page).getByRole("button", { name: "Copy the code" }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(MARKDOWN);
+    expect(await readClipboardText(page)).toBe(MARKDOWN);
     // Back to Source with the arrow key, as the file view's switch does.
     await block(page).getByRole("tab", { name: "Preview" }).press("ArrowLeft");
     await expect(block(page).getByRole("tab", { name: "Source" })).toBeFocused();

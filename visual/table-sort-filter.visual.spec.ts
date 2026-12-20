@@ -4,6 +4,7 @@
 // keeps. The scenes are apps/desktop/src/fixture/bot-tables.ts and bot-kinds.ts, all made up.
 import { test, type Page } from "@playwright/test";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
+import { readClipboardText } from "./clipboard-helpers.ts";
 import {
   contextFor,
   expect,
@@ -272,7 +273,7 @@ test.describe("table sort and filter behaviour", () => {
     await filter(page).fill("rock");
     await expect(count(page)).toHaveText("2 of 12 rows");
     await reader(page).getByRole("button", { name: "Copy the text of trail-log.csv" }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(TRAIL_LOG);
+    expect(await readClipboardText(page)).toBe(TRAIL_LOG);
     // Source shows it as it came too.
     await reader(page).getByRole("tab", { name: "Source" }).click();
     await expect(reader(page).locator(".code-line").nth(2)).toContainText("L2,Fern gully");

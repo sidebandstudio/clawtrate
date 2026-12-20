@@ -201,6 +201,7 @@ async function matchText(region: Locator, name: string): Promise<void> {
   const mode = info.config.updateSnapshots;
   if (!existsSync(path)) {
     if (mode === "all" || mode === "changed" || mode === "missing") {
+      mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, actual);
       return;
     }
