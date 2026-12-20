@@ -9,6 +9,7 @@ const PAGES = [
   "site/index.html",
   "site/download/mac/index.html",
   "site/docs/index.html",
+  "site/privacy/index.html",
   "site/use-cases/index.html",
 ];
 
@@ -31,6 +32,18 @@ describe("link preview cards (run `pnpm brand:cards` to draw them)", () => {
       const file = readFileSync(join(ROOT, card.path));
       expect(pngSize(file), card.path).toEqual({ width: card.width, height: card.height });
       expect(file.length, card.path).toBeLessThan(1_000_000);
+    }
+  });
+
+  it("#3648: links describe the same name and slogan as the shared card", () => {
+    const template = readFileSync(join(ROOT, "tools/brand/card.html"), "utf8");
+    const slogan = "Your agents, orchestrated.";
+    expect(template).toContain("<h1>Clawtrate</h1>");
+    expect(template).toContain(`<p>${slogan}</p>`);
+    for (const path of PAGES) {
+      const page = readFileSync(join(ROOT, path), "utf8");
+      expect(meta(page, "og:image:alt"), path).toBe(`Clawtrate. ${slogan}`);
+      expect(meta(page, "twitter:image:alt"), path).toBe(`Clawtrate. ${slogan}`);
     }
   });
 

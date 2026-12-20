@@ -28,6 +28,7 @@
   "visual/bot-name.visual.spec.ts": 34.8,
   "visual/bot-names-engine.visual.spec.ts": 19.2,
   "visual/bot-pages.visual.spec.ts": 38.4,
+  "visual/bot-skills.visual.spec.ts": 8,
   "visual/bots.visual.spec.ts": 30.9,
   "visual/bring-bots-over.visual.spec.ts": 154.5,
   "visual/button-fill-check.visual.spec.ts": 1.1,

@@ -1,7 +1,7 @@
 // The Mac app's speech helper (mac/speech.m): built while packaging into the app's Helpers, beside
-// its other helpers, so the app's signature covers it. It recognizes speech on this Mac only. It
+// its other helpers, so the app's signature covers it. It listens and reads aloud on this Mac. It
 // carries its own Info.plist, since the Speech framework reads the usage string from the main
-// bundle of the process that asks, and a bare executable has none. Nothing in the app starts it yet.
+// bundle of the process that asks, and a bare executable has none.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -28,7 +28,7 @@ const LIBRARIES = new Set([
   "/usr/lib/libobjc.A.dylib",
   "/usr/lib/libSystem.B.dylib",
 ]);
-/** What a helper that only listens never imports: a way to the network. */
+/** Speech stays on this Mac. The helper must never import a way to the network. */
 const NETWORK =
   /^_(?:socket|connect|getaddrinfo|sendto|OBJC_CLASS_\$_NSURL(?:Session|Connection))$/;
 
@@ -79,6 +79,7 @@ export function buildSpeech(helpers: string): void {
         join(import.meta.dirname, "mac", "speech.m"),
         join(import.meta.dirname, "mac", "speech-words.m"),
         join(import.meta.dirname, "mac", "speech-session.m"),
+        join(import.meta.dirname, "mac", "speech-voice.m"),
         "-o",
         join(helpers, SPEECH_FILE),
       ],

@@ -299,6 +299,7 @@ describe("Model and permissions", () => {
       "Permissions",
       "Model",
       "More",
+      "Skills",
     ]);
     expect(groups[2]).toContain('data-testid="bot-ask-first"');
     expect(groups[3]).toContain('data-testid="model-select"');

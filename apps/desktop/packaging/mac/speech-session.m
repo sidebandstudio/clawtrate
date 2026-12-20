@@ -50,7 +50,8 @@ static const double LEVEL_SECONDS = 0.05;
     NSMutableData *data = [[NSJSONSerialization dataWithJSONObject:line options:0 error:NULL] mutableCopy];
     if (!data) return;
     [data appendBytes:"\n" length:1];
-    if ([kind isEqualToString:@"level"] || [kind isEqualToString:@"words"])
+    if ([kind isEqualToString:@"level"] || [kind isEqualToString:@"words"] ||
+        [kind isEqualToString:@"spoken"])
         [_lines filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSArray *queued, id bindings) {
             return ![queued[0] isEqualToString:kind];
         }]];
