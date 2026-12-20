@@ -869,14 +869,23 @@ export const waitLine = (stage: WaitStage, name: string) =>
 
 /**
  * The machine's page in Settings while the app waits for it: the wait's line and Try now, there
- * all along; once nothing tries, what stopped it and Try again. Focus stays where it is.
+ * all along; once nothing tries, what stopped it and Try again. While its engine restarts on its
+ * own update (`restarting`) it says so, with nothing to press: the app tries every second until
+ * the engine is back. Focus stays where it is.
  */
-export function WaitCard({ connection }: { connection: ConnectionState }) {
+export function WaitCard({
+  connection,
+  restarting = false,
+}: {
+  connection: ConnectionState;
+  restarting?: boolean;
+}) {
   const other = connection.otherComputer!;
   const { stage, trying, tryNow } = useWait(connection);
   const checked = useCheckLine(connection);
   const stopped = stage === "stopped";
   const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
+  const restart = restarting && checked === null && unreached === null && !stopped;
   return (
     <div className="facts settings-card" data-testid="other-waiting">
       <div className="settings-card-row">
@@ -885,7 +894,8 @@ export function WaitCard({ connection }: { connection: ConnectionState }) {
             {checked?.line ??
               (stopped
                 ? OTHER_WORDS.failed(other.name)
-                : (unreached?.title ?? waitLine(stage, other.name)))}
+                : (unreached?.title ??
+                  (restart ? ENGINE_RESTARTING : waitLine(stage, other.name))))}
           </span>
           {checked === null &&
             (stopped ? (
@@ -898,7 +908,7 @@ export function WaitCard({ connection }: { connection: ConnectionState }) {
               )
             ))}
         </span>
-        {(checked !== null || !stopped) && (
+        {(checked !== null || !stopped) && !restart && (
           <button
             type="button"
             className="button"

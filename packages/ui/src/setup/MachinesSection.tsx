@@ -597,7 +597,7 @@ export function MachinePage({
   onPhoneAsked: () => void;
 }) {
   const bridge = useBridge();
-  const { engineAgents } = useClawtrateState();
+  const { engineAgents, engineUpdate } = useClawtrateState();
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -630,7 +630,7 @@ export function MachinePage({
         {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
-      <WaitCard connection={connection} />
+      <WaitCard connection={connection} restarting={engineUpdate?.phase === "restarting"} />
     ) : machine.state === "ended" ? (
       <EndedCard
         other={card}
