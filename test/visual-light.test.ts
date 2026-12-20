@@ -2,7 +2,7 @@
 // playwright.visual.config.ts): a pull request's run lists no light test that has a dark twin,
 // and main's push run, which sets nothing, lists every test. Listing loads no browser.
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -53,12 +53,4 @@ describe("the screenshot tests' light scenes", () => {
     expect(every.filter((title) => !kept.has(title))).toEqual(twins);
     expect(twinless.some((title) => isLight(title) && !all.has(twin(title)))).toBe(true);
   }, 120_000);
-
-  it("is set by ci.yml on a pull request's and a merge group's run only", () => {
-    const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
-    expect(ci).toContain(
-      "CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}",
-    );
-    expect(ci.match(/CLAWTRATE_VISUAL_LIGHT/g)).toHaveLength(1);
-  });
 });

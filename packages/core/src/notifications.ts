@@ -35,15 +35,17 @@ const TASK_CHOICE_BYTES = 49;
 const QUIET_BYTES = 84;
 /** The device-wide switch in the file, at its longest: `"enabled":false,`. */
 const ENABLED_BYTES = 16;
+/** Desktop switches can prefix each bot id with its 32-character home id and a colon. */
+const HOME_PREFIX_BYTES = 33;
 /**
  * The largest file of switches, in bytes after encoding, read or written: the device-wide switch,
- * `MAX_NOTIFICATIONS_OFF` ids of `MAX_NOTIFY_BOT_ID_CHARS` with their quotes and commas, quiet
+ * `MAX_NOTIFICATIONS_OFF` bot ids with their home prefixes, quotes and commas, quiet
  * hours, and `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain
  * characters only, so nothing in an id is escaped), and the brackets and names around them.
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
   ENABLED_BYTES +
-  MAX_NOTIFICATIONS_OFF * (MAX_NOTIFY_BOT_ID_CHARS + 3) +
+  MAX_NOTIFICATIONS_OFF * (HOME_PREFIX_BYTES + MAX_NOTIFY_BOT_ID_CHARS + 3) +
   QUIET_BYTES +
   MAX_TASK_NOTIFY_CHOICES *
     (MAX_NOTIFY_GATEWAY_ID_CHARS + 2 * MAX_NOTIFY_TASK_ID_CHARS + TASK_CHOICE_BYTES) +
