@@ -99,6 +99,7 @@ import {
 import { approvalView, questionName } from "./cards/model.ts";
 import {
   Composer,
+  onComposerSent,
   reachable,
   type AddDraft,
   type AttachFiles,
@@ -1045,14 +1046,13 @@ const TranscriptView = memo(function TranscriptView({
   }, [activity, toEnd]);
 
   // A message the person sends from here shows, even while they were reading older ones.
-  // Only a new send jumps: one settling can leave an older one the latest again.
-  const sending = transcript.outbox.findLast((message) => message.onItsWay)?.id;
-  const sent = useRef(new Set(sending === undefined ? [] : [sending]));
-  useEffect(() => {
-    if (sending === undefined || sent.current.has(sending)) return;
-    sent.current.add(sending);
-    jumpToLatest();
-  }, [sending, jumpToLatest]);
+  useEffect(
+    () =>
+      onComposerSent((key) => {
+        if (key === task.key) jumpToLatest();
+      }),
+    [task.key, jumpToLatest],
+  );
 
   // A question asked from the reading view lands here: the latest message, the question in view.
   useEffect(
