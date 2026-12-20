@@ -108,6 +108,75 @@ async function notifications(viewer: Viewer) {
   return { after, take: (): NoticeTarget | null => host.take(), stop: () => host.stop() };
 }
 
+// First, while this file's engine has run nothing yet.
+test("#3783 review: Back to settings then Your plan on a narrow layout starts with Recorded runs closed", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Beechwood");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(own.url);
+  await page.keyboard.press("ControlOrMeta+,");
+  const plan = settingsPage(page).getByRole("button", { name: "Your plan", exact: true });
+  await plan.click();
+  const counts = page.getByTestId("recorded-runs").getByRole("button", { name: "Recorded runs" });
+  await expect(counts).toHaveAttribute("aria-expanded", "false");
+  await counts.click();
+  await expect(counts).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("runs-line")).toContainText("No runs");
+  await page.getByRole("button", { name: "Back to settings", exact: true }).click();
+  await expect(plan).toBeVisible();
+  await plan.click();
+  await expect(counts).toBeVisible();
+  await expect(counts).toHaveAttribute("aria-expanded", "false", { timeout: 2000 });
+});
+
+test("#3783 review: coming back to Your plan reads the runs again only on a press, narrow and wide", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Hornbeam");
+  // Every command the page sends, in order, as it sends them.
+  const sent: string[] = [];
+  await page.routeWebSocket(/\/bridge/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      const parsed = JSON.parse(String(message)) as { type?: string; command?: { type: string } };
+      if (parsed.type === "command" && parsed.command) sent.push(parsed.command.type);
+      server.send(message);
+    });
+    server.onMessage((message) => socket.send(message));
+  });
+  const reads = () => sent.filter((type) => type === "readWorkCounts").length;
+  for (const narrow of [true, false]) {
+    await page.setViewportSize(narrow ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await page.goto(own.url);
+    // The app is up before the shortcut: it has opened a bot's conversation.
+    await expect(page.getByRole("textbox", { name: /^Message / })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    const plan = settings.getByRole("button", { name: "Your plan", exact: true });
+    const counts = page.getByTestId("recorded-runs").getByRole("button", { name: "Recorded runs" });
+    // The answer shows: the counts, or the line that there are none.
+    const line = page.getByTestId("runs-line").or(page.getByTestId("run-row").first());
+    await plan.click();
+    const before = reads();
+    // A press reads once, and its answer shows.
+    await counts.click();
+    await expect(line).toBeVisible();
+    expect(reads()).toBe(before + 1);
+    // Away and back: closed, and nothing read meanwhile.
+    if (narrow) await page.getByRole("button", { name: "Back to settings", exact: true }).click();
+    else await settings.getByRole("button", { name: "General", exact: true }).click();
+    await plan.click();
+    await expect(counts).toHaveAttribute("aria-expanded", "false");
+    await expect(line).toHaveCount(0);
+    // Pressed again: its read is the only one since the first, and it answers.
+    await counts.click();
+    await expect(line).toBeVisible();
+    expect(reads()).toBe(before + 2);
+    await page.keyboard.press("Escape");
+  }
+});
+
 test("#3783: a question answered on another device goes quiet here before its notification is chosen, and makes one notification", async ({
   page,
 }) => {
@@ -384,6 +453,7 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
   }
 });
 
+// Last: it stops this file's engine.
 test("#3783: Your plan shows a limit with when it was read, then plainly, with no number, when it is stale, missing or can't be reached; the runs are counted apart", async ({
   page,
 }) => {

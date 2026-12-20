@@ -344,7 +344,7 @@ function Plans() {
  * On the engine, apart from the limits: the runs it started in the last week, from its own record,
  * summed by bot, by routine or by source; never a share of a plan. Read only once the person opens
  * the group, and again on another connection: Settings opening on Your plan, on the way to another
- * section, asks the engine for nothing.
+ * section, or coming back to it, asks the engine for nothing.
  */
 function RecordedRuns({ shown }: { shown: boolean }) {
   const bridge = useBridge();
@@ -355,6 +355,16 @@ function RecordedRuns({ shown }: { shown: boolean }) {
   const key = JSON.stringify([connection.gatewayId, connection.target, connection.connectedAt]);
   const [answer, setAnswer] = useState<{ key: string; counts: WorkCounts | null } | null>(null);
   const online = connection.status === "connected";
+  // The section stays mounted while its pane is out of view (a phone's list of sections): leaving
+  // closes the group and lets its answer go, so coming back reads nothing until a press.
+  const [wasShown, setWasShown] = useState(shown);
+  if (wasShown !== shown) {
+    setWasShown(shown);
+    if (!shown) {
+      setOpen(false);
+      setAnswer(null);
+    }
+  }
   useEffect(() => {
     if (!open || !shown || !online) return;
     let live = true;
