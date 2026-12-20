@@ -29,6 +29,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory } from "../src/memory/index.ts";
+import { viaMacSession } from "./mac-session.ts";
 import { packagedMac } from "../src/mac/packaged.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
@@ -491,14 +492,15 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     15000,
   );
 
-  it.each([
+  const grantOrders = [
     { first: "type", permission: "accessibility", card: "accessibility" },
     { first: "screenshot", permission: "accessibility", card: "accessibility" },
     { first: "type", permission: "accessibility", card: "consent" },
     { first: "type", permission: "recording", card: "consent" },
-  ] as const)(
-    "#3348: granting $permission last during $card only lets a screenshot continue ($first)",
-    async ({ first, permission, card }) => {
+  ] as const;
+  it.each(grantOrders.flatMap((order) => ["direct", "linked"].map((path) => ({ ...order, path }))))(
+    "#3348: granting $permission last during $card only lets a screenshot continue ($first, $path)",
+    async ({ first, permission, card, path }) => {
       let granted = false;
       const sent: string[] = [];
       const prepareCapture = vi.fn<NonNullable<ComputerHost["prepareCapture"]>>(async () => ({
@@ -516,7 +518,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
         prepareCapture,
         close: vi.fn(),
       };
-      const e = await engine({ computerHost: host });
+      const e = await engine({ computerHost: path === "linked" ? viaMacSession(host) : host });
       const { token, taskId } = await e.working();
       if (card !== "consent") e.commit("computer.permission", { botId: "ada", on: true });
       const { call } = await e.client(token);
@@ -1002,7 +1004,12 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     });
   });
 
-  it("#3348: a local Stop cannot hand control back or restart capture through a paired view", async () => {
+  it.each(["direct", "linked"])(
+    "#3348: a local Stop cannot hand control back or restart capture through a paired view (%s)",
+    stopAtMac,
+  );
+
+  async function stopAtMac(path: string) {
     const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
     const latest = () => activity.mock.lastCall?.[0];
     const bot = vi.fn<ComputerHost["perform"]>(async () => ({
@@ -1023,16 +1030,15 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     }));
     const closePreview = vi.fn();
     const closeControl = vi.fn();
-    const e = await engine({
-      computerHost: {
-        activity,
-        perform: bot,
-        close: vi.fn(),
-        preview,
-        closePreview,
-        controller: () => ({ perform: person, close: closeControl }),
-      },
-    });
+    const host: ComputerHost = {
+      activity,
+      perform: bot,
+      close: vi.fn(),
+      preview,
+      closePreview,
+      controller: () => ({ perform: person, close: closeControl }),
+    };
+    const e = await engine({ computerHost: path === "linked" ? viaMacSession(host) : host });
     e.commit("computer.permission", { botId: "ada", on: true });
     const { taskId, token } = await e.working();
     const a = await e.client(token);
@@ -1043,11 +1049,13 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     await a.call("computer", { action: "screenshot" });
     expect(latest()).toMatchObject({ kind: "bot", name: "Ada" });
     await desk.call("computer.control", { take: true });
-    expect(latest()).toMatchObject({ kind: "controlling", name: "Desk" });
+    await vi.waitFor(() => expect(latest()).toMatchObject({ kind: "controlling", name: "Desk" }));
     await other.call("computer.view", { full: true });
     await other.call("computer.control", { take: true });
-    expect(latest()).toMatchObject({ kind: "controlling", name: "Office" });
-    const { frameId } = (await other.call("computer.view", { full: true })) as { frameId: string };
+    await vi.waitFor(() => expect(latest()).toMatchObject({ kind: "controlling", name: "Office" }));
+    const { frameId } = (await other.call("computer.view", { full: true })) as {
+      frameId: string;
+    };
     expect(frameId).toBeTruthy();
     const key = a.call("computer", { action: "key", keys: "enter" });
     const reading = Promise.withResolvers<void>();
@@ -1081,9 +1089,14 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     expect(await joined.call("computer.view", { full: false })).toEqual(ended);
     expect(preview).toHaveBeenCalledTimes(4);
     expect(latest()).toBeNull();
-  });
+  }
 
-  it("#3348: a bot waits while a paired app has control and must look again after disconnect", async () => {
+  it.each(["direct", "linked"])(
+    "#3348: a bot waits while a paired app has control and must look again after disconnect (%s)",
+    disconnectWhilePaused,
+  );
+
+  async function disconnectWhilePaused(path: string) {
     const bot = vi.fn<ComputerHost["perform"]>(async () => ({
       status: "picture",
       width: 160,
@@ -1095,14 +1108,13 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
         ? { status: "picture", width: 160, height: 90, png: "bound" }
         : { status: "confirmed" },
     );
-    const e = await engine({
-      computerHost: {
-        perform: bot,
-        preview: async () => ({ status: "frame", jpeg: "private-picture" }),
-        close: vi.fn(),
-        controller: () => ({ perform: person, close: vi.fn() }),
-      },
-    });
+    const host: ComputerHost = {
+      perform: bot,
+      preview: async () => ({ status: "frame", jpeg: "private-picture" }),
+      close: vi.fn(),
+      controller: () => ({ perform: person, close: vi.fn() }),
+    };
+    const e = await engine({ computerHost: path === "linked" ? viaMacSession(host) : host });
     e.commit("computer.permission", { botId: "ada", on: true });
     const { taskId, token } = await e.working();
     const a = await e.client(token);
@@ -1155,7 +1167,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     expect((await a.call("computer", { action: "screenshot" })).error).toBe(false);
     expect(bot).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(e.record.eventsAfter(0))).not.toMatch(/private-picture|private input/);
-  });
+  }
 
   it("answers only a live session's token, never a page, and keeps the token out of the record", async () => {
     const logged = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
