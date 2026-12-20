@@ -116,11 +116,12 @@ describe("the plan", () => {
     }
   });
 
-  it("runs the Mac checks when the connection test or either native fixture changes alone", () => {
+  it("runs the Mac checks when the connection test or a native fixture changes alone", () => {
     for (const file of [
       "apps/desktop/test/computer-link.test.ts",
       "apps/desktop/test/mac/link-channel.c",
       "apps/desktop/test/mac/link-policy.m",
+      "apps/desktop/test/mac/paired-frame.m",
     ])
       expect(pr([file]).macos, file).toBe(true);
   });
@@ -221,6 +222,13 @@ describe("the plan", () => {
     expect(pr([file, "packages/ui/src/Shell.tsx"])).toEqual(pr(["packages/ui/src/Shell.tsx"]));
     expect(pr(["packages/engine/test/windows-attachments.test.ts"]).windows).toBe(true);
     expect(pr(["test/temp-dir.ts"])["e2e-engine"]).toBe(true);
+  });
+
+  it("#2761: package unit tests run only the jobs that use them", () => {
+    const tests = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(pr(tests)).toEqual({ ...UNIT_ONLY, code: true, windows: true });
+    const source = "packages/engine/src/wire/frames.ts";
+    expect(pr([...tests, source])).toEqual(pr([source]));
   });
 
   it("runs every job but those its own lists leave out for a shared file", () => {
@@ -385,7 +393,12 @@ describe("what the skipped jobs run", () => {
       ...tracked("e2e-engine/*.ts"),
       "apps/desktop/src/web-host/main.ts",
     ];
-    expect(inside(MOBILE_PATHS, reached(entries, { packages: true }))).toEqual([]);
+    const imports = reached(entries, { packages: true });
+    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+    const unit = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(unit.filter((file) => pr([file]).windows)).toEqual(
+      unit.filter((file) => imports.has(file)),
+    );
   });
 });
 
@@ -416,7 +429,7 @@ describe("ci.yml", () => {
   it("runs the engine's suite and evenly sharded unit tests with no OpenClaw or browser install", () => {
     expect(workflow.jobs.e2e).toBeUndefined();
     const runs = (job: string) => workflow.jobs[job]!.steps.map((step) => step.run);
-    expect(runs("e2e-engine")).toContain("node tools/e2e-engine-shard.ts ${{ matrix.shard }} 6");
+    expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
     expect(runs("test")).toContain("pnpm test --shard=${{ matrix.shard }}/8");
     expect(runs("test").join("\n")).not.toContain("openclaw@");
     expect(runs("test").join("\n")).not.toContain("install-browser.sh");
@@ -429,6 +442,22 @@ describe("ci.yml", () => {
     ]);
     expect(workflow.on.push).toEqual({ branches: ["main"] });
     expect(workflow.on.schedule).toEqual([{ cron: "17 6 * * *" }]);
+  });
+
+  it("#2761: each browser job selects its files before Playwright loads the tests", () => {
+    for (const [job, command] of [
+      ["e2e-engine", "pnpm e2e:engine"],
+      ["visual-linux", "pnpm visual --reporter=list,github"],
+    ] as const) {
+      expect(workflow.jobs[job]!.steps).toContainEqual(
+        expect.objectContaining({
+          run: command,
+          env: expect.objectContaining({
+            CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/${{ strategy.job-total }}",
+          }),
+        }),
+      );
+    }
   });
 
   it("no unit test needs OpenClaw or launches Playwright Chromium", () => {
