@@ -355,6 +355,18 @@ export function liveThought(run: Run): string | null {
 }
 
 /**
+ * The first line of the run's latest progress note while nothing of the run came after it: with
+ * the notes folded into the run's list, the status line says it in place of the work's kind.
+ */
+export function liveNote(run: Run, transcript: Transcript): string | null {
+  if (run.text.trim()) return null;
+  const last = transcript.items.findLast((item) => item.runId === run.id);
+  if (!last?.progress) return null;
+  const text = last.blocks.find((block) => block.kind === "text")?.text.trim() ?? "";
+  return text.split("\n", 1)[0]!.replace(/[*`]/g, "").trim() || null;
+}
+
+/**
  * The status line of a run that is running, waiting or stopping: one phrase
  * and the avatar's state, by the table in section 5. While the connection is
  * lost it stops and says what was last seen; back on the connection, until the
@@ -389,6 +401,7 @@ export function statusLineFor(
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
   const found = phraseCallOf(run, ctx);
   const call = found && options.readCall ? options.readCall(found) : found;
+  const note = options.quiet === true && !options.thinking ? liveNote(run, transcript) : null;
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -439,6 +452,7 @@ export function statusLineFor(
       phrase:
         row?.running ??
         words?.[1] ??
+        note ??
         (options.quiet
           ? kindPhrase(call, ctx)
           : options.quiet === false
@@ -456,7 +470,7 @@ export function statusLineFor(
     view = {
       state: "thinking",
       badge: null,
-      phrase: phasePhrase(run.phase) ?? actionWords.PHRASES.thinking,
+      phrase: note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking,
       tone: "live",
       startedAt: null,
       callId: null,
@@ -543,8 +557,10 @@ export function statusLineName(
   shows: boolean,
 ): string {
   const words = view.state === "waiting" ? "waiting for you" : view.state;
-  if (shows) return `${bot.name}, ${words}: ${view.phrase}. Show the action.`;
-  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "" : `: ${view.phrase}`}.`;
+  // A progress note is a sentence of its own, often with its stop.
+  const stop = /[.!?]$/.test(view.phrase) ? "" : ".";
+  if (shows) return `${bot.name}, ${words}: ${view.phrase}${stop} Show the action.`;
+  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${view.phrase}${stop}`}`;
 }
 
 /** The lifecycle words the announcer speaks for a run (section 2). */

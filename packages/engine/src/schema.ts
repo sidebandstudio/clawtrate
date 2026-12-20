@@ -1171,6 +1171,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 67,
+    // 1 on a bot's whole message that is a progress note on the way to its turn's answer
+    // (`TaskAnswer`); null on every other message, and on every message before.
+    sql: "ALTER TABLE messages ADD COLUMN progress INTEGER;",
+  },
+  {
+    version: 68,
     // The actions a person answered "Always allow" for, as JSON; null when there are none. Kept
     // here alone, as its rules are.
     sql: "ALTER TABLE bots ADD COLUMN allowed_json TEXT;",

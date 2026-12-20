@@ -813,6 +813,12 @@ export type TranscriptItem = {
    */
   heardUpTo?: number;
   /**
+   * On the engine, a bot's words on the way to its answer: the conversation draws them with the
+   * run's actions, not as its reply. Absent on the answer and on every message before the engine
+   * marked them.
+   */
+  progress?: true;
+  /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
    * on every other message, and on an engine from before briefs.

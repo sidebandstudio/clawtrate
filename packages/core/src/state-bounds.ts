@@ -1124,6 +1124,7 @@ const item = flagged<TranscriptItem>()({
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
   callId: ID,
   heardUpTo: NUMBER,
+  progress: FLAG,
   routineBrief,
 });
 const call = object<TaskCall>()({
