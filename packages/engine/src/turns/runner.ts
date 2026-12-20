@@ -1259,7 +1259,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       case "work_item": {
         markAnswered(turn);
         const { id: itemId, kind, status } = event;
-        if (kind !== "thinking") markProgress(turn, turn.answer.act(), true);
+        if (kind !== "thinking") markProgress(turn, turn.answer.act(itemId), true);
         // Named in the bot's folder, so no full path is written. A file-change item is titled by
         // those names only, never by what the agent called it.
         const changes = event.changes?.flatMap((change) => {

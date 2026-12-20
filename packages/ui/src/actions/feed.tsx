@@ -656,7 +656,8 @@ export function quietFeed(
  */
 export function viewGroups(
   groups: Groups,
-  view: { commands: boolean; thinking: boolean; live: boolean },
+  /** `notes`: progress notes go to the run's list; by default when thinking is hidden. */
+  view: { commands: boolean; thinking: boolean; live: boolean; notes?: boolean },
   ctx: ReadingContext = {},
   keeps?: (call: ActionCall) => boolean,
 ): { shown: Groups; hidden: Groups } {
@@ -668,7 +669,7 @@ export function viewGroups(
         : thought,
       hidden: [],
     };
-  return quietFeed(thought, view.live, ctx, keeps, !view.thinking);
+  return quietFeed(thought, view.live, ctx, keeps, view.notes ?? !view.thinking);
 }
 
 /**
@@ -937,7 +938,13 @@ export function ActionScope({
       const folded = runId !== undefined && toolRuns.has(runId);
       const { shown, hidden: cards } = viewGroups(
         groups,
-        { commands: !quiet && !folded, thinking: thinkingShown, live },
+        // A Clawtrate-tool run folds its calls with commands shown, but either switch keeps its notes.
+        {
+          commands: !quiet && !folded,
+          thinking: thinkingShown,
+          live,
+          notes: quiet && !thinkingShown,
+        },
         ctx,
         (call) => runId !== undefined && endedOn.get(runId) === call.id,
       );

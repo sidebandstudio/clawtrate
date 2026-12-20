@@ -328,4 +328,11 @@ describe("#3704: progress notes fold into the run's list", () => {
     const { shown } = viewGroups(groups, { commands: false, thinking: true, live: false });
     expect(keys(shown)).toEqual(["bubble", "bubble"]);
   });
+
+  it("#3704: a run that folds its calls with commands shown keeps its note in place", () => {
+    const view = { commands: false, thinking: false, live: false, notes: false };
+    const { shown, hidden } = viewGroups(groups, view);
+    expect(keys(shown)).toEqual(["bubble", "bubble"]);
+    expect(keys(hidden)).toEqual(["read"]);
+  });
 });

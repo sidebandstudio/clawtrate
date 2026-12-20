@@ -90,6 +90,16 @@ describe("progress notes", () => {
     expect(turn.kinds).not.toContain("message.progress");
   });
 
+  it("#3704: words between an action's start and its later report stay the answer", async () => {
+    const turn = await played([
+      { ...work("look"), status: "running" },
+      say("Here is the first part."),
+      work("look"),
+      say("And the rest."),
+    ]);
+    expect(turn.kinds).not.toContain("message.progress");
+  });
+
   it("#3704: words before a last action with nothing after it are the answer again", async () => {
     const turn = await played([say("I'll write the report."), work("write")]);
     expect(turn.words).toEqual([{ text: "I'll write the report.", progress: undefined }]);

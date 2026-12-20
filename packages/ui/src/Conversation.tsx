@@ -1045,12 +1045,13 @@ const TranscriptView = memo(function TranscriptView({
   }, [activity, toEnd]);
 
   // A message the person sends from here shows, even while they were reading older ones.
+  // Only a new send jumps: one settling can leave an older one the latest again.
   const sending = transcript.outbox.findLast((message) => message.onItsWay)?.id;
-  const lastSending = useRef(sending);
+  const sent = useRef(new Set(sending === undefined ? [] : [sending]));
   useEffect(() => {
-    if (sending === lastSending.current) return;
-    lastSending.current = sending;
-    if (sending !== undefined) jumpToLatest();
+    if (sending === undefined || sent.current.has(sending)) return;
+    sent.current.add(sending);
+    jumpToLatest();
   }, [sending, jumpToLatest]);
 
   // A question asked from the reading view lands here: the latest message, the question in view.

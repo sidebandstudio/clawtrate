@@ -18,6 +18,8 @@ export class TaskAnswer {
   #since: string[] = [];
   /** The words the last action made notes: its answer again if the turn ends with none after. */
   #before: string[] = [];
+  /** The actions already reported: a later report of one is no new action. */
+  readonly #actions = new Set<string>();
 
   /** True for words that are a progress note as soon as they are whole. */
   add(id: string, { phase, responseId, text }: MessageEvent): boolean {
@@ -37,7 +39,9 @@ export class TaskAnswer {
   }
 
   /** An action started: the words before it were on the way to the answer. Their ids. */
-  act(): string[] {
+  act(itemId: string): string[] {
+    if (this.#actions.has(itemId)) return [];
+    this.#actions.add(itemId);
     if (this.#since.length === 0) return [];
     this.#before = this.#since;
     this.#since = [];
