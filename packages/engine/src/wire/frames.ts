@@ -2073,6 +2073,8 @@ export type ServerFrame =
       skillInventory?: true;
       /** A paired manager can watch this Mac and manage its computer use. */
       macComputer?: true;
+      /** A paired manager can watch the engine's virtual display without sending input. */
+      virtualScreen?: true;
       protocol: number;
       engineId: string;
       startId: string;
