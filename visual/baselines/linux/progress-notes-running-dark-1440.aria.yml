@@ -1,0 +1,12 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 5:38 PM
+  - group "You":
+    - paragraph: Was this machine a good buy?
+  - toolbar "Actions for your message":
+    - button "Add a reaction to your message"
+    - button "Reply in a thread to your message"
+    - button "More for your message"
+  - 'group "Otto, working: It runs two services around the clock. Now I''m comparing prices for a smaller machine."': It runs two services around the clock. Now I'm comparing prices for a smaller machine. · 2 actions
+  - status

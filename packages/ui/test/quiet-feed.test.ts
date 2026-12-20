@@ -305,3 +305,34 @@ describe("F-532: a message repeats a reply only when the text is the same", () =
     expect(marked("- a\n  - b", "- a\n- b")).toBe(false);
   });
 });
+
+describe("#3704: progress notes fold into the run's list", () => {
+  const look = call("read", { path: "notes.md" });
+  const note: FeedEntry<FeedRef> = {
+    type: "bubble",
+    id: "n1",
+    ref: { t: "text", text: "Checking the notes.", progress: true },
+  };
+  const groups = groupFeed<FeedRef>([note, action(look), bubble("a1", "Here it is.")], QUIET);
+
+  it("#3704: with thinking hidden, a note goes beside the actions, in order, and the answer stays", () => {
+    const { shown, hidden } = viewGroups(groups, { commands: false, thinking: false, live: false });
+    expect(keys(shown)).toEqual(["bubble"]);
+    expect(hidden.map((g) => (g.type === "bubble" ? g.ref : keys([g])[0]))).toEqual([
+      { t: "note", text: "Checking the notes." },
+      "read",
+    ]);
+  });
+
+  it("#3704: with thinking shown, a note stays in place", () => {
+    const { shown } = viewGroups(groups, { commands: false, thinking: true, live: false });
+    expect(keys(shown)).toEqual(["bubble", "bubble"]);
+  });
+
+  it("#3704: a run that folds its calls with commands shown keeps its note in place", () => {
+    const view = { commands: false, thinking: false, live: false, notes: false };
+    const { shown, hidden } = viewGroups(groups, view);
+    expect(keys(shown)).toEqual(["bubble", "bubble"]);
+    expect(keys(hidden)).toEqual(["read"]);
+  });
+});
