@@ -76,7 +76,12 @@ export function validateAttachmentMeta(
   return { fileName, mimeType };
 }
 
-type Entry = { info: AttachmentInfo; attachment: OutgoingAttachment; expiresAt: number };
+type Entry = {
+  homeId?: string;
+  info: AttachmentInfo;
+  attachment: OutgoingAttachment;
+  expiresAt: number;
+};
 
 /** Why a file is refused when there is no room left for it, unless the store is given its own. */
 const NO_ROOM = "Too many files are waiting to be sent.";
@@ -186,9 +191,10 @@ export class AttachmentStore {
     meta: { fileName: unknown; mimeType: unknown },
     sizeBytes: number,
     encode: () => string,
+    homeId?: string,
   ): AttachmentInfo {
     const { fileName, mimeType } = this.check(meta, sizeBytes);
-    return this.keep(fileName, mimeType, sizeBytes, encode());
+    return this.keep(fileName, mimeType, sizeBytes, encode(), homeId);
   }
 
   private keep(
@@ -196,9 +202,11 @@ export class AttachmentStore {
     mimeType: string,
     sizeBytes: number,
     base64: string,
+    homeId?: string,
   ): AttachmentInfo {
     const info: AttachmentInfo = { id: this.options.newId(), fileName, mimeType, sizeBytes };
     this.entries.set(info.id, {
+      ...(homeId && { homeId }),
       info,
       attachment: {
         type: isImageType(mimeType) ? "image" : "file",
@@ -209,6 +217,11 @@ export class AttachmentStore {
       expiresAt: this.options.now() + this.options.ttlMs,
     });
     return info;
+  }
+
+  /** Engine-held files are checked by their own viewer. Only host-held files share this store. */
+  belongTo(ids: readonly string[], homeId: string | undefined): boolean {
+    return ids.every((id) => !this.entries.has(id) || this.entries.get(id)?.homeId === homeId);
   }
 
   /** The files for these ids, in order. Throws if any is unknown or expired. */

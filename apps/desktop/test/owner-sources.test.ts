@@ -241,13 +241,15 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/notifications.ts:createNotifier>held":
     "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
-    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS`; a switch beyond it is refused",
+    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed or closed, but on Windows a closed one stays as it stays in Action Center",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
+  "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
+    "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the four reasons an engine skips a run",
   "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",

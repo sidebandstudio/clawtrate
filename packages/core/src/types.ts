@@ -1396,8 +1396,25 @@ export type DiscoveryState = {
   botsRead?: ReadStamp | null;
 };
 
+/** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
+export type BotHome = {
+  id: string;
+  name: string;
+  kind?: "here" | "code" | "ssh";
+  current: boolean;
+  connected: boolean;
+  gatewayId?: string | null;
+  bots: Bot[];
+  tasksByBot: Record<string, Task[]>;
+  sidebar?: SidebarState;
+};
+
 export type ClawtrateState = {
   connection: ConnectionState;
+  /** Stable across reconnects, including when this is the only home. */
+  botHomeId?: string;
+  /** Includes the focused home when there is more than one. */
+  botHomes?: BotHome[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
