@@ -1268,6 +1268,25 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         WHERE started_by_task IS NOT NULL;
     `,
   },
+  {
+    version: 76,
+    // The files a person gave a bot to use (#3857), by name, with the hash and size of what they
+    // gave: of what is in its references/, only a file of a given name that still matches is
+    // theirs. Anything else put there, by the bot or anyone, is no reference. `removed_at`: the
+    // person took it back; the row stays so the bot is still told it has none, and neither counts,
+    // holds its name nor shows.
+    sql: `
+      CREATE TABLE bot_references (
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        removed_at INTEGER,
+        PRIMARY KEY (bot_id, name)
+      );
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

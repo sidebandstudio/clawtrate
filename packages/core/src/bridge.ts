@@ -24,6 +24,8 @@ import {
   type MemoryList,
   type TurnContext,
   type MemoryScope,
+  type BotReferences,
+  type ReferenceOrigin,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
@@ -582,8 +584,18 @@ export type BridgeCommand =
       scope: MemoryScope;
       taskId?: string;
       text: string;
+      /** The reference it was saved from (#3857). */
+      from?: ReferenceOrigin;
       stamp: GatewayStamp;
     }
+  /** On the engine: what the bot has of the references a person gave it (#3857). */
+  | { type: "listBotReferences"; botId: string }
+  /** On the engine: the text of one file in the bot's `references/`, as it is now. */
+  | { type: "readBotReference"; botId: string; name: string }
+  /** On the engine: a person's text file put in the bot's `references/` for it to use. */
+  | { type: "addBotReference"; botId: string; name: string; text: string; stamp: GatewayStamp }
+  /** On the engine: a file taken out of the bot's `references/`; what it remembered stays. */
+  | { type: "removeBotReference"; botId: string; name: string; stamp: GatewayStamp }
   | { type: "readMemory"; botId: string; path: string }
   | {
       type: "writeMemory";
@@ -1125,6 +1137,8 @@ export type BridgeCommand =
       name: string;
       description: string;
       text: string;
+      /** The reference its steps came from (#3857). */
+      from?: ReferenceOrigin;
       stamp: GatewayStamp;
     }
   /**
@@ -1732,6 +1746,10 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
+  listBotReferences: BotReferences;
+  readBotReference: { name: string; text: string };
+  addBotReference: void;
+  removeBotReference: void;
   saveBotSkill: void;
   removeBotSkill: { archived: string };
   restoreBotSkill: void;
@@ -2326,6 +2344,25 @@ const MAX_FILE_PATH_CHARS = 4096;
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
 const MAX_SKILL_DESCRIPTION_CHARS = 1024;
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+
+/** The longest file a person gives a bot to use (#3857), as the engine takes it. */
+export const MAX_REFERENCE_BYTES = 1024 * 1024;
+
+/** A file's name in a bot's `references/`: one plain name. */
+const referenceName = (value: unknown): string => {
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value))
+    throw new Error("invalid file name");
+  return value;
+};
+
+/** A command's `from`, when it has one: a file of the person's by its name, or a passage. */
+const originOf = (value: unknown): { from?: ReferenceOrigin } => {
+  if (value === undefined) return {};
+  const { kind, name } = asRecord(value) ?? {};
+  if (kind === "passage") return { from: { kind } };
+  if (kind === "file") return { from: { kind, name: referenceName(name) } };
+  throw new Error("invalid reference origin");
+};
 
 const skillName = (value: unknown): string => {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value))
@@ -3578,6 +3615,28 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         name: skillName(command.name),
         description: skillDescription(command.description),
         text: skillFileText(command.text),
+        ...originOf(command.from),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "listBotReferences":
+      return { type: command.type, botId: botId(command.botId) };
+    case "readBotReference":
+      return { type: command.type, botId: botId(command.botId), name: referenceName(command.name) };
+    case "addBotReference":
+      if (typeof command.text !== "string" || utf8Length(command.text) > MAX_REFERENCE_BYTES)
+        throw new Error("A reference file holds at most 1 MB.");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: referenceName(command.name),
+        text: command.text,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "removeBotReference":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: referenceName(command.name),
         stamp: gatewayStampOf(command.stamp),
       };
     case "saveBotSkill":
@@ -4393,6 +4452,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         scope,
         ...(taskId === undefined ? {} : { taskId: id(taskId, "task id") }),
         text,
+        ...originOf(command.from),
         stamp: gatewayStampOf(command.stamp),
       };
     }

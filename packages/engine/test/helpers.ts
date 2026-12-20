@@ -7,9 +7,10 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No record said which files in a bot's references/ a person gave before migration 76. */
+export const BEFORE_BOT_REFERENCES = "DROP TABLE bot_references;";
 /** No task or routine kept the chain of starts above it before migration 75. */
-export const BEFORE_TASK_CHAINS =
-  "ALTER TABLE tasks DROP COLUMN chain_json; ALTER TABLE check_ins DROP COLUMN chain_json;";
+export const BEFORE_TASK_CHAINS = `${BEFORE_BOT_REFERENCES} ALTER TABLE tasks DROP COLUMN chain_json; ALTER TABLE check_ins DROP COLUMN chain_json;`;
 /** No task kept when a person marked it unread before migration 74. */
 export const BEFORE_MARKED_UNREAD = `${BEFORE_TASK_CHAINS} ALTER TABLE tasks DROP COLUMN marked_unread_at;`;
 /** A make kept no line to say once its bot settles before migration 73. */
@@ -33,8 +34,8 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** A record from the release before the last migration (74): undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_TASK_CHAINS;
+/** A record from the release before the last migration (76): undoes that migration alone. */
+export const BEFORE_LAST_MIGRATION = BEFORE_BOT_REFERENCES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

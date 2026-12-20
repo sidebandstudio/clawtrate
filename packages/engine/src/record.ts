@@ -4,6 +4,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { markClientUse } from "./bots/make.ts";
@@ -264,6 +265,79 @@ export class EngineRecord {
         )
         .get(botId) !== undefined
     );
+  }
+
+  /**
+   * The files a person gave the bot to use (#3857) and hasn't taken back, by name, with the hash
+   * and size of what they gave and when each was given, oldest first. Of what is in its
+   * `references/`, only a file of one of these names that still matches is theirs.
+   */
+  referencesGiven(botId: string): GivenReference[] {
+    return this.#db
+      .prepare(
+        `SELECT name, added_at, hash, size FROM bot_references
+         WHERE bot_id = ? AND removed_at IS NULL ORDER BY added_at, name`,
+      )
+      .all(botId)
+      .map((row) => ({
+        name: String(row.name),
+        addedAt: Number(row.added_at),
+        hash: String(row.hash),
+        size: Number(row.size),
+      }));
+  }
+
+  /** Whether the person ever gave the bot a file, taken back since or not. */
+  everGivenReferences(botId: string): boolean {
+    return (
+      this.#db.prepare("SELECT 1 FROM bot_references WHERE bot_id = ? LIMIT 1").get(botId) !==
+      undefined
+    );
+  }
+
+  /**
+   * The person gave the bot the file `name`, now in its `references/` with `hash` and `size`. It
+   * takes the place of any row of that name, taken back or not, and `dropped` leave the record:
+   * rows of a name the folder takes as the same, and a missing one whose place it takes.
+   */
+  giveReference(
+    botId: string,
+    name: string,
+    at: number,
+    hash: string,
+    size: number,
+    dropped: readonly string[] = [],
+  ): void {
+    transaction(this.#db, () => {
+      const drop = this.#db.prepare("DELETE FROM bot_references WHERE bot_id = ? AND name = ?");
+      for (const each of dropped) drop.run(botId, each);
+      this.#db
+        .prepare(
+          `INSERT INTO bot_references (bot_id, name, added_at, hash, size, removed_at)
+           VALUES (?, ?, ?, ?, ?, NULL)
+           ON CONFLICT (bot_id, name) DO UPDATE SET added_at = excluded.added_at,
+             hash = excluded.hash, size = excluded.size, removed_at = NULL`,
+        )
+        .run(botId, name, at, hash, size);
+    });
+  }
+
+  /** The person took the file `name` back: it is no longer theirs, and the row says when. */
+  takeReference(botId: string, name: string, at: number): void {
+    this.#db
+      .prepare(
+        "UPDATE bot_references SET removed_at = ? WHERE bot_id = ? AND name = ? AND removed_at IS NULL",
+      )
+      .run(at, botId, name);
+  }
+
+  /** A removal of `name` that took it back at `at` failed: it is theirs again, as it was. */
+  untakeReference(botId: string, name: string, at: number): void {
+    this.#db
+      .prepare(
+        "UPDATE bot_references SET removed_at = NULL WHERE bot_id = ? AND name = ? AND removed_at = ?",
+      )
+      .run(botId, name, at);
   }
 
   /** The machines bots work on that some bot works on, by their sessions' ids. */
