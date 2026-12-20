@@ -48,9 +48,33 @@ const WORKFLOW_TESTS = new Map([
   ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
 ]);
 
+const STYLE_TESTS = new Map([
+  [
+    "packages/ui/src/styles/tokens.css",
+    [
+      "apps/mobile/test/design.test.ts",
+      "packages/ui/test/appearance-paint.test.ts",
+      "packages/ui/test/contrast.test.ts",
+      "packages/ui/test/secondary-button.test.ts",
+    ],
+  ],
+  [
+    "packages/ui/src/styles/app.css",
+    ["packages/ui/test/edge-widths.test.ts", "packages/ui/test/secondary-button.test.ts"],
+  ],
+  ["packages/ui/src/actions/actions.css", ["packages/ui/test/command-line-narrow.test.ts"]],
+  ["packages/ui/src/setup/first-run.css", ["packages/ui/test/machine-run-words.test.ts"]],
+  [
+    "packages/ui/src/work/docx/docx.css",
+    ["packages/ui/test/docx-pages.test.ts", "packages/ui/test/docx-styles.test.ts"],
+  ],
+]);
+
 function readers(file: string): string[] {
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
+  if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
+    return ["packages/ui/test/colour-literals.test.ts", ...(STYLE_TESTS.get(file) ?? [])];
   const workflow = /^\.github\/workflows\/(.+\.ya?ml)$/.exec(file);
   if (workflow)
     return ["test/no-machine-openclaw.test.ts", ...(WORKFLOW_TESTS.get(workflow[1]!) ?? [])];
