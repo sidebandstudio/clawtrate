@@ -631,7 +631,7 @@ test.describe("the Work drawer and Escape", () => {
         "tab",
         "About this task's model",
         "Model: dev-1",
-        "Effort: Medium",
+        "How hard it thinks: Medium",
       ],
     ],
     ["read", ["About changing Otto's name", "tab", "About this task's model"]],

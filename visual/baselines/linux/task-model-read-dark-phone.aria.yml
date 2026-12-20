@@ -95,7 +95,7 @@
       - button "About this task's model"
     - term: Model
     - definition: dev-1
-    - term: Effort
+    - term: How hard it thinks
     - definition: Medium
     - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode" [disabled]

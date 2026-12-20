@@ -762,6 +762,20 @@ button.b-choice:hover {
   color: var(--text-muted);
 }
 
+/* New bot's narrowest width with large text: its two choices go on two lines, never past the edge. */
+.ap-segments.b-ask-first {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.ap-segments.b-ask-first button {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 30px;
+  padding-block: 5px;
+  white-space: normal;
+}
+
 /* new: model and effort, side by side. Two pill buttons that open menus. */
 /* The engine's one model for an account, as words: nothing opens. */
 .b-model-plain {

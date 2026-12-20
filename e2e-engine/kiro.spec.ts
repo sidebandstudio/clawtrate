@@ -135,7 +135,7 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     await makeBot(page, "Wren", "claude:claude");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Machines", exact: true }).click();
+    await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
     await page.getByText(/Bots here work while this Mac is on/).click();
     await settings.locator('[data-page="agents"]').first().click();

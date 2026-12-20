@@ -15,15 +15,12 @@ on:
     paths:
       - ".github/workflows/ios.yml"
       - "apps/mobile/**"
+      - "!apps/mobile/test/**/*.test.ts"
       - "packages/engine*/**"
       - "!packages/engine*/test/**/*.test.ts"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
-      - "tools/dev-gateway/src/**"
+      - "tools/scripted-files.ts"
       - "tools/brand/src/png.ts"
-      - "apps/desktop/src/host/runtime.ts"
-      - "apps/desktop/src/host/engine-runtime.ts"
-      - "apps/desktop/src/host/google.ts"
-      - "apps/desktop/src/host/phone-wifi.ts"
   schedule:
     - cron: "0 9 * * *"
   workflow_dispatch:
@@ -259,7 +256,7 @@ jobs:
             pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
           fi
           pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
-      # Keep the screenshots, screen hierarchies and redacted development logs for a few days.
+      # Keep the screenshots and screen hierarchies for a few days.
       # Each Maestro flow, command list and log can hold the token it typed.
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -268,25 +265,13 @@ jobs:
           path: |
             apps/mobile/build/maestro/**/screenshots/*.png
             apps/mobile/build/maestro/**/screen-hierarchy/*.json
-            apps/mobile/build/maestro/logs/gateway.log
-            apps/mobile/build/maestro/logs/provider.log
-            apps/mobile/build/maestro/logs/ordinary/gateway.log
-            apps/mobile/build/maestro/logs/ordinary/provider.log
-            apps/mobile/build/maestro/logs/profile/gateway.log
-            apps/mobile/build/maestro/logs/profile/provider.log
           include-hidden-files: true
           retention-days: 3
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
       # check fails. Only shoot() in apps/mobile/simulator/harness.ts reads CLAWTRATE_IOS_SHOTS,
       # and it writes nothing into that folder but <name>-light.png and <name>-dark.png, taken
       # with simctl or converted from the app switcher's snapshot iOS saved: no flow, command list
-      # or log. A picture is the app's screen as a check left it, or the switcher's picture of it:
-      # the development gateway's sample bots and tasks, the messages the checks add, the
-      # addresses they type (loopback ports, a documentation address and, for a protected
-      # address, this runner's own network address) and this run's pairing request. Some show the
-      # Connect screen after a token was typed, its field masked. That token belongs to the job's
-      # own development gateway, started for it on this runner and reset when it ends. Every other
-      # address is one the checks open on this runner, or one nothing answers.
+      # or log. The checks use sample data on the runner's scripted engine.
       - if: ${{ !cancelled() && inputs.shots }}
         uses: actions/upload-artifact@v7
         with:

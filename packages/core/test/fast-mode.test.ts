@@ -218,8 +218,8 @@ describe("the bot's switch writes `agents.entries.<bot>.fastModeDefault` and not
   });
 
   it("a press refused because the model can't run fast: the model by its shown name, alone", () => {
-    expect(noFastModeWords("Codex's default")).toBe(
-      "Codex's default doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+    expect(noFastModeWords("Codex picks")).toBe(
+      "Codex picks: no fast mode. To use fast mode, choose a model that offers it.",
     );
   });
 });

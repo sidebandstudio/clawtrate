@@ -166,7 +166,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (typeof name === "string" && NOT_ONE_LINE.test(name)) {
       return { refused: "A bot's name is one line of text." };
     }
-    // Every setting is the maker's, so no default (permissions' "full" among them) applies; only
+    // Every setting is the maker's, so no default (permissions' "ask" among them) applies; only
     // a subscription the person chose for new bots comes before the maker's.
     const { agent, model, effort, fast, permissions } = maker;
     const subscription = state.newBotSubscription(agent) ?? maker.subscription;

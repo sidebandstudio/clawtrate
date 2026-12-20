@@ -133,7 +133,7 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
           models: ["claude", "codex"].map((provider) => ({
             provider,
             id: "default",
-            name: provider === "claude" ? "Claude Code's default" : "Codex's default",
+            name: provider === "claude" ? "Claude Code picks" : "Codex picks",
             available: true,
             levels: [],
             defaultLevel: null,
@@ -1954,7 +1954,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await remove.click();
       const ask = page.getByRole("alertdialog", { name: "Remove Your Claude plan · Work?" });
       await expect(ask).toHaveAccessibleDescription(
-        "Marlow moves to Your Claude plan · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+        "Marlow moves to Your Claude plan · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.",
       );
       await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
       await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
@@ -2310,7 +2310,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         name: "Remove Your ChatGPT plan · Side project?",
       });
       await expect(ask).toHaveAccessibleDescription(
-        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.",
       );
       await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
       expect(await commands(page)).toEqual([]);

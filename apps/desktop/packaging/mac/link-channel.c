@@ -117,9 +117,10 @@ bool offerLink(const char *root, int parent, int channel, int timeout, const Lin
     int peer = -1, listener = localSocket(), marker = -1;
     if (listener >= 0 && !bind(listener, (struct sockaddr *)&addr, sizeof(addr)) &&
         !chmod(addr.sun_path, 0600) && !listen(listener, 1)) {
-        // A running app observes only the marker, after listen. A cold app finds it at startup.
+        // A cold app may consider only this invitation from its first listing.
         marker = open(offer, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
-        if (marker >= 0 && !cancelled(parent, channel) && checks->wake(checks->context) &&
+        if (marker >= 0 && !cancelled(parent, channel) &&
+            checks->wake(checks->context, offer + strlen(root) + 1) &&
             ready(listener, parent, channel, timeout)) peer = accept(listener, NULL, NULL);
     }
     if (listener >= 0) close(listener);

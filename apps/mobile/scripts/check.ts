@@ -1,21 +1,11 @@
-// `pnpm mobile:check`: the iOS app's checks in the Simulator, from one command,
-// with nobody at the screen. It creates a Simulator device of its own and boots
-// it without the Simulator window, installs the build `pnpm mobile:build` made,
-// starts a named development gateway instance of its own, and runs the checks
-// in `simulator/` (Vitest driving Maestro flows). Afterwards it shuts down and
-// deletes its device and resets its instance, also when a check fails or the
-// run is interrupted; a termination stops the driver with the checks. A run
-// killed outright leaves its record in `build/check-run.json`, and the next run
-// removes what that record names, once it has proved each is that run's own
-// (check-run.ts). A device or an instance it cannot remove is reported, and the
-// record kept.
+// Run the Simulator checks on a temporary device and an engine with scripted agents.
+// Keep the device's identity on disk so the next run can clean up an interrupted run.
 //
 // `node apps/mobile/scripts/check.ts --boot` creates and boots the device alone, ahead of the
 // checks, and says in `build/check-boot.json` how that went. CI runs it as a step of its own after
 // the app builds (booting during the build made the build about three times as long). The next
 // `pnpm mobile:check` in the checkout then waits for it if it's still booting and uses that device;
-// when that boot failed, it removes the device and boots a new one once more itself. The early
-// boot starts no development gateway, so its record has no instance to reset.
+// when that boot failed, it removes the device and boots a new one once more itself.
 //
 // Set CLAWTRATE_IOS_SHOTS=<folder> to also save each screen in light and dark.
 // Arguments after the command go to Vitest (`pnpm mobile:check --bail=1`).
@@ -36,14 +26,11 @@ import {
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { readDevConnection } from "../../desktop/src/host/runtime.ts";
-import { engineCheck, selectedTitles } from "../simulator/jobs.ts";
-import { saveDevLogs } from "../simulator/harness.ts";
+import { once } from "node:events";
 import { bootDevice, installApp, within } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
 import {
   deviceName,
-  instanceName,
   maestroEnv,
   newRun,
   ownsDevice,
@@ -131,25 +118,6 @@ function chooseDevice(env: NodeJS.ProcessEnv): { runtime: string; type: string; 
   throw new Error(`No installed iOS Simulator runtime supports ${wanted.join(" or ")}.`);
 }
 
-function devGateway(action: "start" | "reset", ...args: string[]) {
-  const result = spawnSync(
-    process.execPath,
-    [join(REPO, "tools/dev-gateway/src/cli.ts"), action, ...args],
-    {
-      cwd: REPO,
-      // The approved workspace listing in the seed fixture uses byte order.
-      env: { ...process.env, LC_ALL: "C" },
-      // The start's stderr identifies the health wait separately from later checks and seeding.
-      stdio: action === "start" ? ["inherit", "inherit", "pipe"] : "inherit",
-      encoding: "utf8",
-    },
-  );
-  if (result.stderr) process.stderr.write(result.stderr);
-  // A tool that never started printed nothing of its own, so say why here.
-  if (result.error) console.error(`pnpm dev-gateway ${action}: ${result.error.message}`);
-  return result;
-}
-
 /** A loopback port nothing listens on, for what must not reach the network. */
 async function closedPort(): Promise<number> {
   const server = createServer();
@@ -165,12 +133,8 @@ async function closedPort(): Promise<number> {
  */
 const CLEANUP = { timeout: 6 * 60_000, killSignal: "SIGKILL" } as const;
 
-/**
- * Remove what a record names, each only once it is proven the run's own: the
- * device by its recorded identity, the instance through the
- * dev tool with the run's id. A step that fails is reported and the record kept.
- */
-function clean(record: CheckRecord, env: NodeJS.ProcessEnv, gateway = true): boolean {
+/** Delete a device only after verifying ownership. Keep its record on failure. */
+function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
   let ok = true;
   if (record.device !== null || record.deviceName !== undefined) {
     const devices = JSON.parse(simctl(env, "list", "devices", "-j")) as {
@@ -221,15 +185,6 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv, gateway = true): boo
         ok = false;
       } else console.log(`Removed the Simulator device ${found.name}.`);
     }
-  }
-  if (
-    gateway &&
-    devGateway("reset", "--instance", record.instance, "--run-id", record.run).status !== 0
-  ) {
-    console.error(
-      `Could not reset the development gateway instance ${record.instance}; it was left as it is.`,
-    );
-    ok = false;
   }
   if (ok) rmSync(RECORD, { force: true });
   else console.error(`The record ${RECORD} is kept, so a later run can try again.`);
@@ -303,14 +258,9 @@ function deviceState(udid: string, env: NodeJS.ProcessEnv): string | undefined {
     .find((device) => device.udid === udid)?.state;
 }
 
-/**
- * Remove what an earlier run that has ended left. One that was an early boot started no
- * development gateway, so it has none to reset.
- */
 function cleanEarlier(previous: CheckRecord, env: NodeJS.ProcessEnv) {
   console.log("Cleaning up after an earlier run that did not finish…");
-  if (!clean(previous, env, readBoot()?.run !== previous.run))
-    throw new Error("An earlier run's device or instance could not be removed.");
+  if (!clean(previous, env)) throw new Error("An earlier run's device could not be removed.");
 }
 
 /**
@@ -336,7 +286,6 @@ export function bootEarly(): number {
     started: startTime(process.pid) ?? "",
     device: null,
     deviceName: deviceName(run),
-    instance: instanceName(run),
   };
   // Named in BOOT before the record, so a run that finds the record knows it for this boot's.
   const boot: EarlyBoot = { run, state: "booting" };
@@ -406,8 +355,7 @@ async function earlyDevice(
     return { record };
   }
   console.log(`The early boot failed (${failed}). Removing its device and booting once more…`);
-  if (!clean(previous, env, false))
-    throw new Error("The early boot's device could not be removed.");
+  if (!clean(previous, env)) throw new Error("The early boot's device could not be removed.");
   rmSync(BOOT, { force: true });
   return { failed };
 }
@@ -430,7 +378,6 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     started: startTime(process.pid) ?? "",
     device: null,
     deviceName: deviceName(run),
-    instance: instanceName(run),
   };
   let engine: { close(): Promise<void> } | undefined;
   let child: ChildProcess | null = null;
@@ -479,134 +426,50 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     if (stopping) return 130;
 
     const form = choice.type === DUO ? "duo" : "phone";
-    const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
-    const onlyLookedAt = titles.length === 1 && titles[0]!.startsWith("F-683:");
-    const fixtures = [
+    // Keep the early boot independent of the engine. Vitest selects the tests once.
+    const { serveEngine } = await import("../simulator/engine-fixture.ts");
+    if (stopping) return 130;
+    const served = await serveEngine();
+    engine = served;
+    const driverEnv = maestroEnv(await closedPort(), maestroTemp, env.MAESTRO_OPTS);
+    const hierarchyPort = await closedPort();
+    if (stopping) return 130;
+
+    child = spawn(
+      join(REPO, "node_modules/.bin/vitest"),
+      // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
+      ["run", "--root", join(import.meta.dirname, "../simulator"), ...vitestArgs],
       {
-        name: "ordinary",
-        filter: "!bot-pictures && !engine",
-        // This check pairs its own phone and uses no sample chats.
-        flags: onlyLookedAt ? ["--no-seed"] : [],
-      },
-      { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
-      // These run on the engine, started here instead of the development gateway.
-      { name: "engine", filter: "engine", flags: [] },
-    ];
-    const selected = new Set<string>(
-      titles.map((title) => {
-        if (title.startsWith("F-535:")) return "pictures";
-        if (engineCheck(title)) return "engine";
-        return "ordinary";
-      }),
-    );
-    if (!titles.length) selected.add("ordinary"); // Let Vitest report an empty selection.
-    const groups = fixtures.filter(({ name }) => selected.has(name));
-    for (const [index, group] of groups.entries()) {
-      const previous = groups[index - 1];
-      if (previous) {
-        saveDevLogs(record.instance, run, {
-          output: join(BUILD_DIR, "maestro", "logs", previous.name),
-        });
-        if (devGateway("reset", "--instance", record.instance, "--run-id", run).status !== 0)
-          throw new Error(
-            `Could not reset the development gateway before the ${group.name} check.`,
-          );
-      }
-      let target: NodeJS.ProcessEnv;
-      if (group.name === "engine") {
-        console.log("Starting the engine…");
-        // Loaded only here, so a run with no check on the engine never loads it.
-        const { serveEngine } = await import("../simulator/engine-fixture.ts");
-        const served = await serveEngine();
-        engine = served;
-        target = {
+        cwd: REPO,
+        stdio: "inherit",
+        detached: true,
+        env: {
+          ...env,
+          ...CHECKS_ENV,
+          ...driverEnv,
+          JAVA_HOME: javaHome,
+          CLAWTRATE_IOS_MAESTRO: maestro,
+          CLAWTRATE_IOS_DEVICE: device,
+          CLAWTRATE_IOS_HIERARCHY_PORT: String(hierarchyPort),
+          CLAWTRATE_IOS_FORM: form,
+          CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
+          CLAWTRATE_IOS_APP: APP_PATH,
           CLAWTRATE_IOS_ENGINE: served.url,
           CLAWTRATE_IOS_ENGINE_CREDENTIAL: served.credential,
-        };
-      } else {
-        const seeding = group.flags.includes("--no-seed")
-          ? ""
-          : " (it seeds its bots; a few minutes)";
-        console.log(`Starting the development gateway instance ${record.instance}${seeding}…`);
-        const start = () =>
-          devGateway(
-            "start",
-            "--instance",
-            record.instance,
-            "--run-id",
-            run,
-            // No check calls the coding agent, and its start held turns up to 30 s each (#1479).
-            "--no-coding-agent",
-            ...group.flags,
-          );
-        let started = start();
-        // These are the gateway health wait's two failures (startProblem in the dev tool).
-        if (
-          !stopping &&
-          started.status === 1 &&
-          /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
-            started.stderr ?? "",
-          )
-        ) {
-          console.log(
-            "The development gateway did not answer during startup. Starting it once more.",
-          );
-          started = start();
-        }
-        if (started.status !== 0)
-          throw new Error("pnpm dev-gateway start failed; its output above says which step.");
-        const gateway = readDevConnection(REPO, { instance: record.instance });
-        if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
-        target = { CLAWTRATE_IOS_GATEWAY: gateway.url, CLAWTRATE_IOS_TOKEN: gateway.token };
-      }
-      const driverEnv = maestroEnv(await closedPort(), maestroTemp, env.MAESTRO_OPTS);
-      if (stopping) return 130;
-
-      child = spawn(
-        join(REPO, "node_modules/.bin/vitest"),
-        // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
-        [
-          "run",
-          "--root",
-          join(import.meta.dirname, "../simulator"),
-          ...vitestArgs,
-          ...(groups.length > 1 ? [`--tagsFilter=${group.filter}`] : []),
-        ],
-        {
-          cwd: REPO,
-          stdio: "inherit",
-          detached: true,
-          env: {
-            ...env,
-            ...CHECKS_ENV,
-            ...driverEnv,
-            JAVA_HOME: javaHome,
-            CLAWTRATE_IOS_MAESTRO: maestro,
-            CLAWTRATE_IOS_DEVICE: device,
-            CLAWTRATE_IOS_HIERARCHY_PORT: String(await closedPort()),
-            CLAWTRATE_IOS_FORM: form,
-            CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
-            CLAWTRATE_IOS_APP: APP_PATH,
-            CLAWTRATE_IOS_INSTANCE: record.instance,
-            ...target,
-          },
         },
-      );
-      const code = await new Promise<number>((resolve) =>
-        child!.on("exit", (status) => resolve(status ?? 1)),
-      );
-      child = null;
-      await engine?.close();
-      engine = undefined;
-      if (stopping || code !== 0) return stopping ? 130 : code;
-    }
-    return 0;
+      },
+    );
+    const [status] = await once(child, "exit");
+    child = null;
+    return stopping ? 130 : (status ?? 1);
   } finally {
-    await engine?.close();
-    saveDevLogs(record.instance, record.run);
-    if (!clean(record, env)) process.exitCode = 1;
-    await maestroLeftoversEnded(maestroTemp);
-    rmSync(maestroTemp, { recursive: true, force: true, maxRetries: 3 });
+    try {
+      await engine?.close();
+    } finally {
+      if (!clean(record, env)) process.exitCode = 1;
+      await maestroLeftoversEnded(maestroTemp);
+      rmSync(maestroTemp, { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 }
 

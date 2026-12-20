@@ -333,3 +333,21 @@ function RemoveAsk({
     </Dialog>
   );
 }
+
+/**
+ * Settings › Your iPhone, on a Connect a phone row: for each `ask` (a count, 0 for none), makes a
+ * code once, only while the row offers Make a code and asks nothing (`ready`), then calls
+ * `onAsked`. A row that is busy or stopped is only shown, and says why itself: the ask is dropped
+ * either way, so nothing the row does later makes a code without a fresh press.
+ */
+export function usePressOnAsk(ask: number, ready: boolean, make: () => void, onAsked: () => void) {
+  // React runs a mount's effect twice in development: the second must not make another.
+  const done = useRef(0);
+  useEffect(() => {
+    if (ask === 0 || done.current === ask) return;
+    done.current = ask;
+    if (ready) make();
+    onAsked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask]);
+}

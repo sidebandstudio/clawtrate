@@ -27,14 +27,27 @@ import {
   type ReleaseAssets,
 } from "./address.ts";
 import { FILE_EXTENSION, fileKeyFor, parseFeed, type FeedFile, type FileKey } from "./feed.ts";
-import { FetchRefused, open, readAll, Transfer, type FetchCause } from "./fetch.ts";
+import {
+  FetchRefused,
+  open,
+  readAll,
+  Transfer,
+  type FetchCause,
+  MAX_FEED_BYTES,
+  FEED_TIMEOUT_MS,
+  MAX_DOWNLOAD_BYTES,
+  DOWNLOAD_TIMEOUT_MS,
+  IDLE_TIMEOUT_MS,
+} from "@clawtrate/engine/desktop-transfer";
 import { formatVersion, isNewer, parseVersion, type Version } from "./version.ts";
 
-export const MAX_FEED_BYTES = 64 * 1024;
-export const FEED_TIMEOUT_MS = 15_000;
-export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
-export const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
-export const IDLE_TIMEOUT_MS = 60_000;
+export {
+  MAX_FEED_BYTES,
+  FEED_TIMEOUT_MS,
+  MAX_DOWNLOAD_BYTES,
+  DOWNLOAD_TIMEOUT_MS,
+  IDLE_TIMEOUT_MS,
+};
 /** A downloading state is reported at most once per this many bytes, and at the end. */
 const PROGRESS_STEP_BYTES = 1024 * 1024;
 

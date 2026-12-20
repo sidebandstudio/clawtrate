@@ -243,6 +243,7 @@ export function parseBotSettings(text: string, kinds: readonly string[]): Bot | 
   const model = value.model ?? null;
   const effort = value.effort ?? null;
   const fast = value.fast ?? false;
+  // A file that names none is an older bot's, which never asked first: it keeps not asking.
   const permissions = value.permissions ?? "full";
   const closedTo = closedToOf(value.closedTo, id);
   if (

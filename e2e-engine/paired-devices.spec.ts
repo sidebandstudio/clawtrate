@@ -218,7 +218,7 @@ async function machinePage(page: Page, kind: "here" | "code") {
   await page.keyboard.press("ControlOrMeta+,");
   await expect(settings.first()).toBeVisible();
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator(`[data-machine="${kind}"] .mh-open`).click();

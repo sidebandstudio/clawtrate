@@ -113,12 +113,12 @@ async function onEngine(page: Page, listed = false) {
         ],
         models: listed
           ? [
-              model("codex", "Codex's default", "default", efforts),
+              model("codex", "Codex picks", "default", efforts),
               model("codex", "GPT-5.5", "gpt-5.5", efforts),
               model("codex", "GPT-5.5 mini", "gpt-5.5-mini"),
-              model("claude", "Claude Code's default"),
+              model("claude", "Claude Code picks"),
             ]
-          : [model("codex", "Codex's default"), model("claude", "Claude Code's default")],
+          : [model("codex", "Codex picks"), model("claude", "Claude Code picks")],
       },
     }));
   }, listed);
@@ -213,7 +213,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // One that can't answer can't be chosen.
       for (const name of [/Not on this Mac$/, /Not signed in$/])
         await expect(choices.getByRole("radio", { name })).toBeDisabled();
-      await expect(newBot(page).getByTestId("model-plain")).toHaveText("Codex's default");
+      await expect(newBot(page).getByTestId("model-plain")).toHaveText("Codex picks");
       await expect(newBot(page).getByTestId("create")).toBeEnabled();
       await expect(newBot(page).getByText(/gateway/i)).toHaveCount(0);
       await page.mouse.move(0, 0);
@@ -234,10 +234,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await choices.getByRole("radio", { name: CHATGPT }).click();
       await expect(newBot(page).getByTestId("model-plain")).toHaveCount(0);
       await expect(newBot(page).getByTestId("model-select")).toHaveAccessibleName(
-        "Model: Codex's default",
+        "Model: Codex picks",
       );
       await expect(newBot(page).getByTestId("effort-select")).toHaveAccessibleName(
-        "Effort: Medium",
+        "How hard it thinks: Medium",
       );
       await expect(newBot(page).getByText(/gateway/i)).toHaveCount(0);
       await page.mouse.move(0, 0);
