@@ -216,6 +216,8 @@ The desktop app runs its engine in an Electron utility process of its own, so an
 
 On macOS the packaged desktop app starts the computer driver and talks to it over a private socket. The app’s engine reaches the driver through its existing connection to the app. A Mac engine without a host reports that computer use is unavailable.
 
+When the app offers local Stop at engine startup, its private port ties the menu, input and pictures to one session. Only a permission check can run before that session. Stop or Quit invalidates the session in the app before the engine hears about it. A delayed message cannot reopen it. The released app does not yet offer this mode.
+
 The engine tells bots to try `computer` first for Mac apps and desktop actions. It allows for AppleScript or JXA from the shell only when the tool is unavailable or cannot do the job. The same instructions rule out working around a permission, refusal, stop or pause. This guides the agent. It does not change which commands its shell can run.
 
 The engine asks for access in the task before it sends input or takes a picture for a bot. Only the owner can grant access. “Allow for this task” applies to that task, including later runs. “Always allow” turns on “Can use this Mac” on the bot’s page. Turning it off cancels current use and clears all of that bot’s grants. A separate card opens the Mac’s privacy settings when needed. The app checks the permission again before continuing. Only the running turn can use the display. Stop, a lost connection during input or the end of that turn closes the driver. The app checks the active login, display and macOS permissions before dispatch. The agent gets the picture in the tool reply. The engine keeps it out of the task record.
