@@ -172,6 +172,23 @@ describe("clawtrate.dev technical SEO metadata", () => {
   });
 });
 
+it("#3718: the iPhone policy names the providers, notification storage, removal and a contact", () => {
+  const section =
+    read("privacy/index.html").match(/<section id="iphone">([\s\S]+?)<\/section>/)?.[1] ?? "";
+  const words = section.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  for (const detail of [
+    "OpenAI",
+    "Anthropic",
+    "Keychain",
+    "device token",
+    "Forget this computer",
+    "Apple Push Notification service",
+    "sample bots",
+  ])
+    expect(words).toContain(detail);
+  expect(section).toContain('href="https://sideband.studio/contact"');
+});
+
 it("#3641: the Mac guide, downloads and waitlist lead to the current privacy page", () => {
   const page = read("privacy/index.html");
   for (const [path, prefix] of [

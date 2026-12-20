@@ -7,6 +7,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("the app's configuration for files", () => {
+  it("#3718: the local network prompt explains which computer this iPhone pairs with", () => {
+    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    expect(app.expo.ios.infoPlist.NSLocalNetworkUsageDescription).toBe(
+      "Clawtrate uses your local network to connect to the computer running your bots when you pair this iPhone.",
+    );
+  });
+
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8")) as {
       expo: {
