@@ -183,6 +183,7 @@ it("#3718: the iPhone policy names the providers, notification storage, removal 
     "device token",
     "Forget this computer",
     "Apple Push Notification service",
+    "identifiers for the run and the approval request",
     "sample bots",
   ])
     expect(words).toContain(detail);
