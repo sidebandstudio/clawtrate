@@ -1232,6 +1232,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       DROP TABLE attempts_old;
     `,
   },
+  {
+    version: 72,
+    // The sequence of the `grant.changed` that set each grant. A bot's use of it is current only
+    // when it was set after the bot's last relevant change. A grant from before carries 0.
+    sql: "ALTER TABLE connection_grants ADD COLUMN since INTEGER NOT NULL DEFAULT 0;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

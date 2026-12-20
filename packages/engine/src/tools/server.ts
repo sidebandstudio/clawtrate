@@ -28,6 +28,8 @@ import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
+import type { GoogleUse } from "../connections/accounts.ts";
+import { googleTools } from "./google.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
@@ -79,6 +81,8 @@ export const TOOLS: readonly Tool[] = [
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
   computerHost?: ComputerHost | null;
+  /** Present only while Google sign-in is configured: the tools that use a granted account. */
+  google?: GoogleUse;
   record: EngineRecord;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
@@ -186,6 +190,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const { record, botsRoot, clock = { now: Date.now } } = options;
   const computer =
     options.computerHost === undefined ? undefined : computerTool(options.computerHost);
+  const google = googleTools(options.google);
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
   /** By the hex of the token's hash: the token itself is never kept. */
@@ -413,6 +418,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call.signal);
     for (const tool of TOOLS) register(server, tool, context, grant);
     if (computer) register(server, computer.tool, context, grant);
+    for (const tool of google) register(server, tool, context, grant);
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,

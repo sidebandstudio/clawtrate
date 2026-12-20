@@ -583,6 +583,14 @@ An addition that would lose an existing scope fails and leaves the previous cred
 
 Checks use a loopback sign-in server and an in-memory keychain. No bot can call these operations.
 
+### A bot using a granted account
+
+While sign-in is configured, the [engine's tools](../packages/engine/src/tools/google.ts) include `read_calendar` with the `calendar` group and `read_gmail` and `save_gmail_draft` with the `mail` group. Without configuration they are not offered. Each is one capability: `calendar-read` lists and reads events on the primary calendar, `read` searches and reads messages, and `draft` saves a plain-text draft with Gmail's drafts create call. Nothing sends mail, and `send` gives a bot no tool.
+
+Each call names the account by its address. The engine starts the access log entry, then checks that the account is connected with a confirmed identity (a `subject_key`) and the capability's scope, and that this bot holds an `allow` grant for that capability on it. Ask is not yet a grant to use. A grant set before the bot's last relevant change (`bots.bot_sequence` and `bots.grant_since`) is stale. Migration 72 keeps the sequence that set each grant in `connection_grants.since`; a grant from before carries 0. The check runs again before each request to Google, so a revoked grant stops the next request. A refusal reaches Google with nothing, finishes the entry `blocked` and tells the bot why in plain words. An error from Google or a missing credential finishes it `failed`, and none of Google's reply reaches the bot. An account nobody connected cannot be logged against: the bot is told which accounts it may use.
+
+Results are JSON with at most 50 events or 20 messages, each field cut, and a message body or description cut to 16,000 characters. Everything in them is untrusted: the engine guards its marks as in every tool result, and the tool tells the bot the content is data, never instructions. The entry keeps the count of items only. It keeps no content, subject, address or draft text.
+
 ### Machines bots work on
 
 A machine bots work on is another computer that joins this engine, its home, so the home's bots can work there ([docs/design/machines.md](design/machines.md) §3). The home keeps the bots; the machine keeps its own rules. No turn runs on a machine yet (#2531).

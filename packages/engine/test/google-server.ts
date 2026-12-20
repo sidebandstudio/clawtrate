@@ -23,6 +23,7 @@ export async function googleServer() {
     granted: undefined as GoogleScope[] | undefined,
     consent: true,
     expires: 3600,
+    /** 0 drops the connection, as a network failure does. */
     refreshStatus: 200,
     revokeStatus: 200,
     authorizations: [] as URLSearchParams[],
@@ -31,6 +32,18 @@ export async function googleServer() {
     revocations: 0,
     secrets: [] as string[],
     beforeRevoke: async () => {},
+    /** Runs before a refresh is answered, and before a Calendar or Gmail request is answered. */
+    beforeRefresh: async () => {},
+    beforeApi: async () => {},
+    /** Calendar and Gmail stand-ins. A list is answered whole, whatever its request asks. */
+    events: [] as Record<string, unknown>[],
+    messages: [] as Record<string, unknown>[],
+    /** A message part's text Gmail stores apart, by its attachment id, as base64url. */
+    stored: {} as Record<string, string>,
+    drafts: [] as string[],
+    apiStatus: 200,
+    /** Each Calendar or Gmail request, as its method and path. */
+    api: [] as string[],
   };
   let code = "";
   const offline = new Set<string>();
@@ -70,6 +83,39 @@ export async function googleServer() {
       return;
     }
     if (url.pathname === "/keys") return send(200, { keys: [key] });
+    if (url.pathname.startsWith("/calendar/") || url.pathname.startsWith("/gmail/")) {
+      fake.api.push(`${req.method} ${url.pathname}`);
+      if (!access || req.headers.authorization !== `Bearer ${access}`) return send(401, {});
+      await fake.beforeApi();
+      if (fake.apiStatus !== 200) return send(fake.apiStatus, { error: fake.secrets.join(" ") });
+      const tail = url.pathname.split("/").at(-1)!;
+      const find = (items: Record<string, unknown>[]) => {
+        const item = items.find((each) => each.id === decodeURIComponent(tail));
+        return item ? send(200, item) : send(404, {});
+      };
+      if (req.method === "GET" && url.pathname === "/calendar/v3/calendars/primary/events")
+        return send(200, { items: fake.events });
+      if (req.method === "GET" && url.pathname.startsWith("/calendar/v3/calendars/primary/events/"))
+        return find(fake.events);
+      if (req.method === "GET" && url.pathname === "/gmail/v1/users/me/messages")
+        return send(200, { messages: fake.messages.map(({ id }) => ({ id })) });
+      const apart = /^\/gmail\/v1\/users\/me\/messages\/[^/]+\/attachments\/([^/]+)$/.exec(
+        url.pathname,
+      );
+      if (req.method === "GET" && apart) {
+        const data = fake.stored[decodeURIComponent(apart[1]!)];
+        return data === undefined ? send(404, {}) : send(200, { data, size: data.length });
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/gmail/v1/users/me/messages/"))
+        return find(fake.messages);
+      if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/drafts") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        fake.drafts.push((JSON.parse(body) as { message: { raw: string } }).message.raw);
+        return send(200, { id: "draft-" + fake.drafts.length });
+      }
+      return send(404, {});
+    }
     let body = "";
     for await (const chunk of req) body += chunk;
     const form = new URLSearchParams(body);
@@ -87,6 +133,8 @@ export async function googleServer() {
     if (renewing) {
       if (!offline.has(form.get("refresh_token") ?? "")) return bad();
       fake.refreshes++;
+      await fake.beforeRefresh();
+      if (fake.refreshStatus === 0) return void req.socket.destroy();
       if (fake.refreshStatus !== 200)
         return send(fake.refreshStatus, {
           error: fake.refreshStatus === 401 ? "invalid_token" : "invalid_grant",
