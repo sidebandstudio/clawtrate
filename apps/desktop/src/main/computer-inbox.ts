@@ -14,7 +14,8 @@ type NativeLink = {
 };
 
 type Offers = {
-  names(): string[];
+  /** A partial listing cannot establish which invitations predate Stop. */
+  names(): string[] | null;
   claim(name: string): Promise<Duplex | null>;
   watch(changed: Stop, failed: Stop): Stop;
 };
@@ -52,6 +53,7 @@ export function desktopOffers(link: NativeLink): Offers | null {
   if (!root) return null;
   return {
     names() {
+      const before = lstatSync(root, { bigint: true });
       const dir = opendirSync(root);
       const names: string[] = [];
       try {
@@ -61,6 +63,15 @@ export function desktopOffers(link: NativeLink): Offers | null {
           if (!entry) break;
           if (entry.isFile() && /^r[0-9a-zA-Z]{6}$/.test(entry.name)) names.push(entry.name);
         }
+        if (dir.readSync()) return null;
+        const after = lstatSync(root, { bigint: true });
+        if (
+          before.ino !== after.ino ||
+          before.dev !== after.dev ||
+          before.mtimeNs !== after.mtimeNs ||
+          before.ctimeNs !== after.ctimeNs
+        )
+          return null;
         return names;
       } finally {
         dir.closeSync();
@@ -88,9 +99,19 @@ export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop
   let paused = false;
   let current: { stop: Stop } | undefined;
   let unwatch: Stop | undefined;
-  let seen = new Set<string>();
+  let seen: Set<string> | null = new Set();
   let generation = 0;
   let pending = 0;
+  let deferred = false;
+
+  function snapshot() {
+    deferred = false;
+    const names = offers.names();
+    // After an incomplete scan the first complete listing is a new baseline.
+    // No name in it can be proved to have arrived since Stop or unlock.
+    if (names === null) ++generation;
+    seen = names && new Set(names);
+  }
 
   function begin(socket: Duplex) {
     // Invalidate all other outstanding claims, including one that finishes after Stop.
@@ -114,7 +135,7 @@ export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop
       // Remember it before returning control, even if its event has not arrived.
       if (!closed) {
         try {
-          seen = new Set(offers.names());
+          snapshot();
         } catch {
           close();
           return;
@@ -145,6 +166,7 @@ export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop
       // A missing, expired or unverified offer is never retried.
     } finally {
       --pending;
+      if (deferred && !current && !paused && !closed) changed();
     }
   }
 
@@ -152,12 +174,18 @@ export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop
     if (closed) return;
     try {
       const before = seen;
-      seen = new Set(offers.names());
-      if (paused || current) return;
+      snapshot();
+      if (!before || !seen || paused || current) return;
       // Never queue a second session behind a running one. A new turn needs a new marker.
       for (const name of seen) {
-        if (pending >= 2) return;
-        if (!before.has(name)) void claim(name, generation);
+        if (before.has(name)) continue;
+        if (pending < 2) void claim(name, generation);
+        else {
+          // Re-read the directory when a lookup finishes. Never retain the
+          // invitation itself, which could expire or cross a pause meanwhile.
+          seen.delete(name);
+          deferred = true;
+        }
       }
     } catch {
       close();
@@ -173,7 +201,7 @@ export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop
   function close() {
     if (closed) return;
     closed = true;
-    seen.clear();
+    seen = null;
     unwatch?.();
     const wasActive = !!current;
     pause();

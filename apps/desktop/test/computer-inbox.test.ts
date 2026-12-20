@@ -6,7 +6,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { computerInbox, desktopOffers, type AttachComputer } from "../src/main/computer-inbox.ts";
 
 function start(initial: string[] = [], attach?: AttachComputer) {
-  let names = initial;
+  let names: string[] | null = initial;
   let signal: () => void;
   let fail: () => void;
   const detach = vi.fn();
@@ -53,7 +53,7 @@ function start(initial: string[] = [], attach?: AttachComputer) {
     stop,
     detach,
     idle,
-    offer(next: string[], tell = true) {
+    offer(next: string[] | null, tell = true) {
       names = next;
       if (tell) signal();
     },
@@ -122,6 +122,64 @@ it("#3348: Stop drops both a late verified socket and a competing offer whose no
   app.inbox.close();
 });
 
+it.each(["Stop", "unlock"])(
+  "#3348: an incomplete scan on %s cannot make an old invitation new",
+  async (reason) => {
+    const app = start(["a", "b"]);
+    if (reason === "Stop") await app.finish("a");
+    else app.inbox.pause();
+    app.offer(null, false);
+    if (reason === "Stop") app.sessions[0]!.end();
+    else app.inbox.resume();
+    app.offer(null);
+    app.offer(["old"]);
+    expect((await app.finish("b")).destroyed).toBe(true);
+    expect(app.claim.mock.calls).toEqual([["a"], ["b"]]);
+    app.offer(["old", "fresh"]);
+    expect((await app.finish("fresh")).destroyed).toBe(false);
+    expect(app.claim.mock.calls.at(-1)).toEqual(["fresh"]);
+    app.inbox.close();
+  },
+);
+
+it("#3348: a fresh invitation waits for a free lookup but an expired one never starts", async () => {
+  const app = start(["a", "b"]);
+  app.inbox.pause();
+  app.offer(["old"], false);
+  app.inbox.resume();
+  app.offer(["old", "gone", "fresh"]);
+  expect(app.claim).toHaveBeenCalledTimes(2);
+  app.offer(["old", "fresh"], false);
+  expect((await app.finish("a")).destroyed).toBe(true);
+  expect(app.claim.mock.calls).toEqual([["a"], ["b"], ["fresh"]]);
+  expect((await app.finish("b")).destroyed).toBe(true);
+  const socket = await app.finish("fresh");
+  expect(app.sessions.map((s) => s.socket)).toEqual([socket]);
+  app.inbox.close();
+});
+
+it("#3348: an incomplete directory check retires even a lookup already in flight", async () => {
+  const app = start(["pending"]);
+  app.offer(null);
+  expect((await app.finish("pending")).destroyed).toBe(true);
+  app.offer(["old"]);
+  expect(app.claim.mock.calls).toEqual([["pending"]]);
+  expect(app.sessions).toHaveLength(0);
+  app.inbox.close();
+});
+
+it("#3348: a second lock discards an invitation still waiting for a lookup", async () => {
+  const app = start(["a", "b"]);
+  app.offer(["a", "b", "waiting"]);
+  app.inbox.pause();
+  app.inbox.resume();
+  await app.finish("b", "error");
+  await app.finish("a", "null");
+  app.offer(["waiting"]);
+  expect(app.claim).toHaveBeenCalledTimes(2);
+  app.inbox.close();
+});
+
 it.each(["pause", "quit", "watch failure"])(
   "#3348: %s discards a pending connection and cannot resume stale offers",
   async (reason) => {
@@ -178,8 +236,23 @@ it("#3348: only marker files are checked in the native directory and no offer wo
     expect(attach).not.toHaveBeenCalled();
     for (let at = 0; at < 100; ++at)
       writeFileSync(join(root, "r" + String(at).padStart(6, "0")), "");
-    expect(offers.names().length).toBeLessThanOrEqual(64);
+    expect(offers.names()).toBeNull();
   } finally {
     inbox.close();
   }
 });
+
+it.each([16, 32, 64])(
+  "#3348: a directory with %i invitation pairs returns every marker or no snapshot",
+  (count) => {
+    const root = tempDir("clawtrate-offers-");
+    const offers = desktopOffers({ directory: () => root, accept: vi.fn() })!;
+    for (let i = 0; i < count; i++) {
+      const suffix = String(i).padStart(6, "0");
+      mkdirSync(join(root, "c" + suffix));
+      writeFileSync(join(root, "r" + suffix), "");
+    }
+    if (count > 32) expect(offers.names()).toBeNull();
+    else expect(offers.names()).toHaveLength(count);
+  },
+);
