@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import type { ComputerHost, ComputerSession } from "../computer.ts";
-import { startDriver, type Driver } from "./driver.ts";
+import { startDriver } from "./driver.ts";
 import { macComputer } from "./host.ts";
-import { macPipe, screenPreview, type MacConsole } from "./preview.ts";
+import { macPipe, screenPreview } from "./preview.ts";
 
 function availability(reply: string) {
   switch (reply) {
@@ -23,20 +23,11 @@ export function installedComputer(
   helpers: string,
   userStopped: () => void,
 ): ComputerHost {
-  return checkedComputer(
-    { paired: join(helpers, "ClawtrateConsole") },
-    (signal) => startDriver(join(helpers, "cua-driver"), signal, { appId, paired: true }),
-    userStopped,
-  );
-}
-
-/** Each controller has a separate driver. Permission checks and setup never start one. */
-export function checkedComputer(
-  helper: MacConsole,
-  start: (signal: AbortSignal) => Promise<Driver>,
-  userStopped?: () => void,
-): ComputerHost {
+  const helper = { paired: join(helpers, "ClawtrateConsole") };
+  const start = (signal: AbortSignal) =>
+    startDriver(join(helpers, "cua-driver"), signal, { appId, paired: true });
   const preview = screenPreview(helper, userStopped);
+  // Each controller has a separate driver. Permission checks and setup never start one.
   function session(viewer: boolean): ComputerSession {
     const probe = macPipe(helper, "check");
     const host = macComputer(
