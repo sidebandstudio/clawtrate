@@ -385,9 +385,9 @@ describe("#3705: an action allowed for good", () => {
       kind: "file_change",
       path: "/bot/notes.md",
     });
-    expect(allowedOf({ kind: "tool", tool: "mcp__mail__send", exact: true })).toEqual({
+    expect(allowedOf({ kind: "tool", tool: "Read", exact: true })).toEqual({
       kind: "tool",
-      tool: "mcp__mail__send",
+      tool: "Read",
     });
     // Not marked exact, two files, more access, or too long to keep: never allowed for good.
     expect(allowedOf({ kind: "command", command: "git status" })).toBeUndefined();
@@ -395,6 +395,12 @@ describe("#3705: an action allowed for good", () => {
     expect(allowedOf({ kind: "access", exact: true })).toBeUndefined();
     const long = "x".repeat(ALLOWED_MAX_CHARS + 1);
     expect(allowedOf({ kind: "command", command: long, exact: true })).toBeUndefined();
+  });
+
+  it("#3705: a connector tool is never allowed for good, even when marked exact", () => {
+    for (const tool of ["mcp__mail__send", "mcp__calendar__create_event", "mcp__mail"]) {
+      expect(allowedOf({ kind: "tool", tool, exact: true })).toBeUndefined();
+    }
   });
 
   it("is held back by a rule that denies it", () => {

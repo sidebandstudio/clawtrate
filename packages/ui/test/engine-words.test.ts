@@ -193,7 +193,7 @@ describe("F-102: a failed turn's card on the engine words what its record says",
 });
 
 describe("the machine's name", () => {
-  it("is this Mac, its name, or your machine; at a sentence's head, capitalised only as words", () => {
+  it("is this Mac, its name, or your computer; at a sentence's head, capitalised only as words", () => {
     expect(machineName({ computer: "this Mac" })).toBe("this Mac");
     expect(machineName({ computer: "studio" })).toBe("studio");
     expect(machineName({ computer: "this computer" })).toBe("your computer");

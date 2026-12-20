@@ -187,6 +187,26 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("here"));
       });
 
+      test("#3725: get the iPhone beta without making a setup code", async ({ page }) => {
+        const settings = await open(page, theme);
+        const link = settings.getByRole("link", { name: "Get the iPhone app on TestFlight" });
+        await expect(link).toHaveAttribute("href", "https://testflight.apple.com/join/eHGeScRV");
+        await expect(link).toHaveAttribute("target", "_blank");
+        await link.click({ trial: true });
+        const button = settings.getByRole("button", { name: "Show QR code" });
+        await expect(button).toHaveAttribute("aria-expanded", "false");
+        await button.click();
+        const code = settings.getByRole("img", { name: "QR code for Clawtrate on TestFlight" });
+        await expect(code).toBeVisible();
+        await expect(page.getByRole("img", { name: "QR code of the setup code" })).toHaveCount(0);
+        await expect(settings.getByTestId("machine-page")).toHaveCount(0);
+        await code.scrollIntoViewIfNeeded();
+        await picture(page, name("iphone"));
+        await settings.getByRole("button", { name: "Hide QR code" }).click();
+        await expect(code).toHaveCount(0);
+        await expect(button).toHaveAttribute("aria-expanded", "false");
+      });
+
       test("an SSH machine where the bots live, and This Mac with Switch", async ({ page }) => {
         const settings = await open(page, theme, onBox());
         const box = settings.locator('[data-machine="ssh"]');

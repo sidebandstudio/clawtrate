@@ -6,6 +6,9 @@
   - text: Running
   - button "Add a computer Over SSH, or with a setup code"
   - button "Phones and other apps Connect a phone to this Mac"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
   - dialog "Add a computer":
     - heading "Add a computer" [level=2]
     - button "Close"

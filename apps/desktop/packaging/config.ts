@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
 import { COMPUTER_USE } from "../../../packages/engine/src/computer.ts";
 import { stageComputer } from "./computer.ts";
+import { buildConnections } from "./connections.ts";
 import { buildLinkModule, LINK_MODULE } from "./computer-link.ts";
 import { buildHaptics } from "./haptics.ts";
 import { HAPTICS_FILE } from "../src/main/haptics.ts";
@@ -55,6 +56,7 @@ export function afterPack(env: Env) {
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       buildHaptics(helpers);
+      buildConnections(join(helpers, "connections.node"), env);
       buildSpeech(helpers);
       // The release passes the team it pinned for this engine. Other builds have no trusted peer.
       const team = macSigningRequested(env) ? env.CLAWTRATE_ENGINE_TEAM_ID?.trim() : null;
@@ -89,6 +91,7 @@ export function afterPack(env: Env) {
       // Every file put in Helpers above; an unsigned build has no update inspection helper.
       signAdHoc(join(context.appOutDir, `${PRODUCT_NAME}.app`), [
         HAPTICS_FILE,
+        "connections.node",
         SPEECH_FILE,
         LINK_MODULE,
         ...(COMPUTER_USE ? ["ClawtrateConsole", "cua-driver"] : []),

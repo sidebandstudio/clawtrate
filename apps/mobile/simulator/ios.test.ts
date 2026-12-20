@@ -53,7 +53,7 @@ import {
   ATTACH_PDF_PATH,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
-} from "../../../tools/dev-gateway/src/scripted-files.ts";
+} from "../../../tools/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { conversationLine, MESSAGED_STATES } from "../../../packages/ui/src/cards/model.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -3025,7 +3025,7 @@ describe("the iOS app", () => {
         // As on the engine, Usage reads only the limits, which the sample doesn't have.
         await steps("sample-usage", [
           tap({ id: "usage-open" }),
-          waitFor(lit("No limits reported on your machine.")),
+          waitFor(lit("No limits reported on your computer.")),
           notSee(lit("This gateway doesn't report usage.")),
         ]);
         launch({ engine: "joined" });

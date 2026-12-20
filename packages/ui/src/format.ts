@@ -1,4 +1,4 @@
-import { loopbackHost, type ConnectionState } from "@clawtrate/core";
+import { loopbackHost, type Bot, type ConnectionState } from "@clawtrate/core";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -105,6 +105,16 @@ export function availableMac(connection: ConnectionState): string | undefined {
   if (connection.macComputer && connection.scopes.includes("manage"))
     return machineName(connection);
   return undefined;
+}
+
+export function availableScreen(
+  connection: ConnectionState,
+  bot: Bot | undefined,
+): string | undefined {
+  if (!connection.engine || !bot) return;
+  if (connection.virtualScreen && connection.scopes.includes("manage"))
+    return machineName(connection);
+  return bot.canUseMac === undefined ? undefined : availableMac(connection);
 }
 
 export function gatewayLabel(url: string | null): string {

@@ -237,7 +237,8 @@ export class Asks {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
-    const always = lasting.length > 0 && !options.suppressAlwaysAllowRule;
+    const always =
+      !toolName.startsWith("mcp__") && lasting.length > 0 && !options.suppressAlwaysAllowRule;
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
       : [ALLOW_ONCE, DECLINE_OPTION];
@@ -479,6 +480,8 @@ function approvalAction(
   folder: string | undefined,
   unchecked: boolean,
 ): RequestAction {
+  // A connector's command argument is part of its input. It cannot inherit a saved shell approval.
+  if (toolName.startsWith("mcp__")) return { kind: "tool", tool: toolName };
   const exact = { exact: true } as const;
   if (typeof input.command === "string" && input.command.trim() !== "") {
     const { description } = input;

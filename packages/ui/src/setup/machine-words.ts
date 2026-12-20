@@ -309,6 +309,11 @@ export const MACHINES_WORDS = {
   phonesLine: (name: string) => `Connect a phone to ${name}`,
   /** The phone row while a setup run holds the machine: why Make a code waits. */
   phoneSettingUp: (name: string) => `Setting up ${name}. Make a code once it's done.`,
+  iphone: "Get the iPhone app on TestFlight",
+  showDownload: "Show QR code",
+  hideDownload: "Hide QR code",
+  downloadQr: "QR code for Clawtrate on TestFlight",
+  scanDownload: "Scan with your iPhone camera to open TestFlight.",
   /** Said as a thing the engine doesn't have yet. */
   phoneLater: "Connecting a phone",
   // A phone's code from a machine added over SSH, when its engine made none.
