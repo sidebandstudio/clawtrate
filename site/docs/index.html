@@ -999,7 +999,7 @@
               <ol class="rail-tasks">
                 <li><a href="#the-main-window">The main window</a></li>
                 <li><a href="#start-and-manage-tasks">Start and manage tasks</a></li>
-                <li><a href="#send-steer-queue-and-stop">Send, steer, queue and stop</a></li>
+                <li><a href="#send-steer-queue-and-stop">Send during a reply, and stop</a></li>
                 <li><a href="#action-cards-and-activity">Action cards and activity</a></li>
                 <li><a href="#approvals-and-questions">Approvals and questions</a></li>
                 <li><a href="#bot-to-bot-and-t3-code-cards">Bot-to-bot and T3 Code cards</a></li>
@@ -2343,6 +2343,61 @@
               drag them into the chat. Open the Work pane to read files beside the conversation. To
               refer to another task, drag it into the message or pick it with <b>@</b>.
             </p>
+            <p>
+              While a bot replies, the mode word in the message box says what
+              <span class="keys"><kbd>↵</kbd></span> does. Click that word to see the send menu.
+            </p>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Mode</th>
+                    <th scope="col">What happens</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><b>Now</b></td>
+                    <td>
+                      <b>Tell it now</b> gives your message to the reply in progress. Your message
+                      reads <b>Telling it now…</b> until the agent has it. In this mode,
+                      <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span> works like
+                      <span class="keys"><kbd>↵</kbd></span
+                      >.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>After</b></td>
+                    <td>
+                      When the agent can't take a message mid-reply,
+                      <span class="keys"><kbd>↵</kbd></span> and
+                      <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span> both mean
+                      <b>Send when it's done</b>. Your message waits above the message box as
+                      <b>Sends when it's done</b>, with <b>Edit</b>, <b>Tell it now</b> and
+                      <b>Cancel</b>. You can't edit a message that replies to another message.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>Wait</b></td>
+                    <td>
+                      Your message waits behind the question. Answer it on the card. You can edit or
+                      cancel a waiting message. If you stop the run, the waiting message is still
+                      sent.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>Answer</b></td>
+                    <td>
+                      Your words answer the open question. To send a separate message instead, click
+                      <b>Answer</b> and choose <b>Send when it's done</b>, if it's offered. Press
+                      <span class="keys"><kbd>↵</kbd></span
+                      >. Only that message waits for the next turn. The question stays open, and the
+                      button goes back to <b>Send answer</b>.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
             <p>
               For a recurring task, open <b>Routines</b>, choose <b>New routine</b>, pick a bot and
               set the instruction and schedule. The computer running it needs to be available. Open
@@ -4732,10 +4787,10 @@
             aria-labelledby="send-steer-queue-and-stop-title"
           >
             <h3 id="send-steer-queue-and-stop-title">
-              Send, steer, queue and stop<a
+              Send during a reply, and stop<a
                 class="mark"
                 href="#send-steer-queue-and-stop"
-                aria-label="Link to Send, steer, queue and stop"
+                aria-label="Link to Send during a reply, and stop"
                 >#</a
               >
             </h3>
@@ -4776,9 +4831,12 @@
             </p>
             <h4 id="send-steer-queue-and-stop-guide-a-live-run">Guide a live run</h4>
             <p>
-              Steering folds your new message into a run that is already in progress instead of
-              waiting for it to finish. Clawtrate offers it when the bot's agent can take a message
-              mid-reply. Otherwise your message waits for the next turn.
+              While a bot replies, the mode word in the message box says what
+              <span class="keys"><kbd>↵</kbd></span> does. <b>Now</b> gives your message to the
+              reply in progress. <b>After</b> sends it when the reply is done. <b>Wait</b> keeps it
+              until you answer the bot's question. Clawtrate offers Now when the bot's agent can
+              take a message mid-reply. Otherwise <span class="keys"><kbd>↵</kbd></span> sends
+              after.
             </p>
             <div class="table">
               <table>
@@ -4790,26 +4848,28 @@
                 </thead>
                 <tbody>
                   <tr>
-                    <td><b>Steer</b></td>
+                    <td><b>Tell it now</b></td>
                     <td>
-                      Default while working, when the bot's agent can take a message mid-reply.
-                      Sends <b>Request a steer</b> to fold your message into the run. It reads
-                      <b>Steer requested</b> until the agent has it.
+                      The default while it works, when the bot's agent can take a message mid-reply.
+                      Your message reads <b>Telling it now…</b> until the agent has it.
                     </td>
                   </tr>
                   <tr>
-                    <td><b>Queue after this turn</b></td>
+                    <td><b>Send when it's done</b></td>
                     <td>
                       What <span class="keys"><kbd>↵</kbd></span> does when the agent can't take a
-                      message mid-reply. On another gateway, also from the send menu or
+                      message mid-reply. You can also choose it in the send menu or press
                       <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span
-                      >. Use <b>Send now</b>, <b>Edit</b> or <b>Cancel</b> on the strip above the
-                      composer.
+                      >. The message waits above the message box as <b>Sends when it's done</b>,
+                      with <b>Tell it now</b> and <b>Cancel</b>.
                     </td>
                   </tr>
                   <tr>
-                    <td><b>Hold until you answer</b></td>
-                    <td>Holds new messages while an approval or question card waits.</td>
+                    <td><b>Wait for my answer</b></td>
+                    <td>
+                      While a question is open, new messages wait as <b>Held until you answer</b>,
+                      with <b>Edit</b> and <b>Cancel</b>.
+                    </td>
                   </tr>
                   <tr>
                     <td>Stop the run</td>
@@ -6318,7 +6378,7 @@
                     <td>
                       <span class="keys"><kbd>↵</kbd></span>
                     </td>
-                    <td>Send, steer or hold, as the mode word says</td>
+                    <td>Send now, after or wait, as the mode word says</td>
                   </tr>
                   <tr>
                     <td>
@@ -6330,7 +6390,7 @@
                     <td>
                       <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span>
                     </td>
-                    <td>Queue after this turn</td>
+                    <td>Send when it's done</td>
                   </tr>
                   <tr>
                     <td>
