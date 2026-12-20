@@ -698,6 +698,7 @@ it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machine
     "providers-open",
     "gateway-details-open",
     "bubbles-open",
+    "privacy-open",
     "licenses-open",
     "settings-close",
   ]);
@@ -2908,6 +2909,15 @@ describe("#3453: Settings as a system grouped list", () => {
     };
   };
 
+  it("#3718: Settings opens the iPhone privacy policy without sending account or machine details", () => {
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true);
+    native.openURL.mockClear();
+    expect(byRole(renderer, "button", "Privacy policy")).toHaveLength(1);
+    press(renderer, "privacy-open");
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith("https://clawtrate.dev/privacy/#iphone");
+    act(() => renderer.unmount());
+  });
+
   it("#3453: Settings is a system grouped list in the app's colours, its groups in order, and a chevron on each row that opens a page", () => {
     const push = granted();
     const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, false, {
@@ -2926,7 +2936,7 @@ describe("#3453: Settings as a system grouped list", () => {
       { title: "Appearance", rows: ["bubbles-open", "recent-on-home"] },
       { title: null, rows: ["notifications"] },
       { title: "Chats", rows: ["conversation-open"] },
-      { title: null, rows: ["licenses-open"] },
+      { title: null, rows: ["privacy-open", "licenses-open"] },
     ]);
     const kind = (id: string) =>
       renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id)

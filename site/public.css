@@ -2516,6 +2516,11 @@ summary::-webkit-details-marker {
 .priv section p {
   margin-top: 19px;
 }
+.priv h3 {
+  margin-top: 32px;
+  font-size: clamp(18px, 1.5vw, 20px);
+  letter-spacing: normal;
+}
 .priv a {
   color: var(--link);
 }

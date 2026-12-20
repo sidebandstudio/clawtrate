@@ -6,6 +6,10 @@ import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your agents, orchestrated.";
+export const PRIVACY_POLICY = {
+  label: "Privacy policy",
+  url: "https://clawtrate.dev/privacy/#iphone",
+} as const;
 
 export const CONNECT_WORDS = {
   connecting: "Connecting…",
@@ -31,7 +35,10 @@ export const SETUP_CODE_WORDS = {
   noCamera: "This device has no camera. Paste a setup code instead.",
   cameraOff: "The camera is off for Clawtrate. Paste a setup code instead.",
   cameraFailed: "Could not open the camera. Paste a setup code instead.",
-  connect: "Connect",
+  destination: "Your messages and files go to this computer.",
+  sharing:
+    "Allow its bots to share them and task results with their AI provider, such as OpenAI or Anthropic?",
+  connect: "Allow and connect",
   address: (address: string) => `This code leads to ${address}, over an encrypted connection.`,
   /** The review's line for an address that is this device's own. */
   addressHere: (address: string) => `This code leads to ${address}, on this device.`,
