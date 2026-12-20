@@ -8,6 +8,19 @@ import {
   type RoutineBrief,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { when } from "../routines/schedule.ts";
+
+/** Relative dates use the same calendar in the routine's zone as its schedule. */
+export function dayWords(ms: number, now: number, tz: string): string {
+  const relative = when(ms, now, tz).split(" ")[0];
+  if (relative === "today" || relative === "tomorrow") return relative;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    weekday: "long",
+    month: "short",
+    day: "numeric",
+  }).format(ms);
+}
 
 /** Each part of the read line, in its order: its noun, singular and plural, after the count. */
 const PARTS = [

@@ -7,7 +7,7 @@ import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
 import { claudeCodeFixture } from "./claude-code.ts";
-import { fixtureRoutines, routineCommands, type RoutineParams } from "./routines.ts";
+import { fixtureRoutines, outsideList, routineCommands, type RoutineParams } from "./routines.ts";
 import {
   applyApprovalResolved,
   applyQuestionResolved,
@@ -1414,8 +1414,9 @@ export function createFixtureBridge(
   const memory = memoryCommands(now);
   const memoryItems = memoryItemCommands(now);
   const skills = skillCommands(() => Date.now());
-  const routineCommand = routineCommands(now, routineParams);
-  const briefCommand = briefCommands(options.briefTurnOn ?? null);
+  const outside = outsideList(now, routineParams);
+  const routineCommand = routineCommands(now, routineParams, outside);
+  const briefCommand = briefCommands(options.briefTurnOn ?? null, routineParams, outside);
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
     const searched = searchCommand(command, () => state);

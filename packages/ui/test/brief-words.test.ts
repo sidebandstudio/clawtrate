@@ -16,7 +16,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { readLine as engineReadLine } from "../../engine/src/briefs/commands.ts";
-import { drawnBrief, readLine } from "../src/brief/words.ts";
+import { dayWords, drawnBrief, readLine } from "../src/brief/words.ts";
 
 const count = (handed: number, total = handed) => ({ handed, total });
 
@@ -235,4 +235,13 @@ describe("#3503: whether a brief can be drawn", () => {
     expect(drawnBrief({})).toBeNull();
     expect(drawnBrief(item(["routineBriefs"]))).toBe(brief);
   });
+});
+
+it("#3624: names tomorrow by the dates in the routine's zone across both clock changes", () => {
+  const day = (now: string, next: string) =>
+    dayWords(Date.parse(next), Date.parse(now), "America/New_York");
+  expect.soft(day("2026-03-08T04:30Z", "2026-03-08T16:00Z")).toBe("tomorrow");
+  expect.soft(day("2026-11-01T04:15Z", "2026-11-02T14:00Z")).toBe("tomorrow");
+  expect(day("2026-03-08T04:30Z", "2026-03-09T04:30Z")).toBe("Monday, Mar 9");
+  expect(day("2026-11-01T04:15Z", "2026-11-02T04:15Z")).toBe("today");
 });
