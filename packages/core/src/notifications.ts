@@ -55,6 +55,11 @@ export const MAX_NOTIFICATION_FILE_BYTES =
  * defaults stand for this launch (every bot on).
  */
 export const MAX_NOTIFICATION_READ_MS = 3_000;
+/**
+ * The requests told of kept, each by its task: a request asked again after a move away and back
+ * (a queued message ran meanwhile, say) is not told again. The oldest is let go first.
+ */
+export const MAX_REQUESTS_TOLD = 64;
 /** How long a "Finished." waits to give way to a question, an approval or a failure of its task. */
 export const NOTICE_SETTLE_MS = 1_500;
 
@@ -73,7 +78,13 @@ export type NoticeTarget = {
   card: "question" | "approval" | null;
 };
 
-export type TaskNotice = NoticeTarget & { event: NoticeEvent; title: string; body: string };
+export type TaskNotice = NoticeTarget & {
+  event: NoticeEvent;
+  title: string;
+  body: string;
+  /** On the engine, the request a question or an approval is about: each is told of once. */
+  requestId?: string;
+};
 
 /** A time of day on this device's wall clock: an hour (0 to 23) and a minute (0 to 59). */
 export type ClockTime = { hour: number; minute: number };
@@ -214,9 +225,13 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
-    return before.status === "waiting" && before.waitingFor === after.waitingFor
-      ? null
-      : after.waitingFor;
+    if (before.status !== "waiting") return after.waitingFor;
+    // On the engine each request is named: another one asked in its place is news of its own.
+    const same =
+      before.asking && after.asking
+        ? before.asking.requestId === after.asking.requestId
+        : before.waitingFor === after.waitingFor;
+    return same ? null : after.waitingFor;
   }
   if (after.status === "failed") return before.status === "failed" ? null : "failed";
   if (after.status === "done")
@@ -321,6 +336,9 @@ export function noticesBetween(
             "Clawtrate")
           : "Clawtrate",
         body: name ? `${name}\n${sentence}` : sentence,
+        ...((event === "question" || event === "approval") && task.asking
+          ? { requestId: task.asking.requestId }
+          : {}),
       });
     }
   }
@@ -368,6 +386,16 @@ export function createNotifier(options: NotifierOptions) {
     string,
     { timer: unknown; notice: TaskNotice; read?: NoticeState["discovery"]["tasksRead"] }
   >();
+  // Each task's request last told of, at most `MAX_REQUESTS_TOLD`: one request, one notification.
+  const told = new Map<string, string>();
+  const firstTold = (notice: TaskNotice): boolean => {
+    if (notice.requestId === undefined) return true;
+    if (told.get(notice.taskKey) === notice.requestId) return false;
+    told.delete(notice.taskKey);
+    told.set(notice.taskKey, notice.requestId);
+    if (told.size > MAX_REQUESTS_TOLD) told.delete(told.keys().next().value!);
+    return true;
+  };
   const release = (key: string) => {
     const entry = held.get(key);
     if (entry === undefined) return;
@@ -403,6 +431,7 @@ export function createNotifier(options: NotifierOptions) {
           (gatewayId !== null && gateway.id !== null && gateway.id !== gatewayId));
       if (moved) {
         for (const key of [...held.keys()]) release(key);
+        told.clear();
         before = null;
       }
       gateway = { url: gatewayUrl, id: gatewayId ?? (moved ? null : (gateway?.id ?? null)) };
@@ -432,7 +461,8 @@ export function createNotifier(options: NotifierOptions) {
       if (before && live) {
         // Off on this device or during quiet hours: nothing is shown, and nothing is kept to show later.
         const view = options.view();
-        if (view.enabled !== false && !view.quiet) notices = noticesBetween(before, state, view);
+        if (view.enabled !== false && !view.quiet)
+          notices = noticesBetween(before, state, view).filter(firstTold);
       }
       before = state;
       for (const notice of settled) if (stillDue(notice)) notices.push(notice);
@@ -457,6 +487,7 @@ export function createNotifier(options: NotifierOptions) {
     },
     stop(): void {
       for (const key of [...held.keys()]) release(key);
+      told.clear();
       before = null;
       gateway = null;
     },

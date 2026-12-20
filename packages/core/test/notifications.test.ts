@@ -384,6 +384,37 @@ describe("one notification per event (section 2)", () => {
     expect(shown.map((each) => each.event)).toEqual(["approval", "finished"]);
   });
 
+  it("#3783: one request is told of once, even asked again after its task moved away and back", () => {
+    const { shown, notifier } = harness();
+    const asking = (requestId: string) => ({
+      status: "waiting" as const,
+      waitingFor: "question" as const,
+      asking: { requestId, kind: "question" as const, prompt: "Which?", createdAt: 1 },
+    });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, asking("q1")))), true);
+    // A message queued meanwhile ran and ended: the same question waits again.
+    notifier.update(state(one(A, task(A, { status: "queued" }))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, task(A, asking("q1")))), true);
+    expect(shown.map((each) => [each.event, each.requestId])).toEqual([["question", "q1"]]);
+    // Another question asked in its place, with no move between, is news of its own.
+    notifier.update(state(one(A, task(A, asking("q2")))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "q2"]);
+    // A notice chooses its task and its card, and carries nothing that answers it.
+    expect(Object.keys(shown[0]!).sort()).toEqual([
+      "body",
+      "botId",
+      "card",
+      "event",
+      "gatewayId",
+      "requestId",
+      "sessionId",
+      "taskKey",
+      "title",
+    ]);
+  });
+
   it("F-204 past the held notices, a Finished. shows at once rather than being lost", () => {
     const { shown, notifier } = harness();
     const keys = Array.from({ length: MAX_NOTICES_HELD + 1 }, (_, at) => `agent:marlow:${at}`);

@@ -238,6 +238,8 @@ const ALLOWED: Record<string, string> = {
     "the empty list while the stop is sent; the answer replaces it, never grows it",
   "packages/core/src/computer.ts:stopTask>stop.runIds":
     "one answer; the runs it names, cut to `MAX_STOPPED_RUNS` before they are kept in the pane",
+  "packages/core/src/notifications.ts:createNotifier>told":
+    "at most `MAX_REQUESTS_TOLD` task keys with the request last told of each, the oldest let go first; cleared on another gateway and on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
     "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":

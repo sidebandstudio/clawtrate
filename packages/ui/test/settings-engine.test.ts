@@ -190,13 +190,13 @@ describe("Settings on the engine", () => {
     expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device"]);
   });
 
-  it("Usage: the limits alone, no counts or budgets", () => {
+  it("Usage: the limits, and apart from them the runs counted, with no tokens or budgets", () => {
     const gateway = draw("usage", false);
     for (const part of ["Provider limits", "By bot", "Budgets"]) expect(gateway).toContain(part);
     expect(gateway).toContain('id="limits-note"');
 
     const html = draw("usage", true, [CODEX], info, LIMITS);
-    expect(groups(html)).toEqual(["Limits"]);
+    expect(groups(html)).toEqual(["Limits", "Recorded runs"]);
     expect(html).not.toContain("Budget");
     expect(html).not.toContain("gateway");
     expect(html).not.toContain("Tokens");

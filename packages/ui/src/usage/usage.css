@@ -394,3 +394,56 @@
 .c-limit-which.c-limit-none {
   font-weight: var(--weight-regular, 400);
 }
+
+/* On the engine, a plan with no figure to show says why on its own line under its name. */
+.facts.c-limits
+  > .c-limit:is(
+    [data-state="stale"],
+    [data-state="missing"],
+    [data-state="signed-out"],
+    [data-state="not-installed"],
+    [data-state="offline"]
+  ) {
+  grid-template-areas:
+    "which"
+    "figures";
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+
+.c-limit:is(
+    [data-state="stale"],
+    [data-state="missing"],
+    [data-state="signed-out"],
+    [data-state="not-installed"],
+    [data-state="offline"]
+  )
+  .c-limit-figures {
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+/* The runs counted, apart from the limits: a row for each bot, routine or source, with its count. */
+.c-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.c-runs .b-group {
+  margin-bottom: 0;
+}
+
+.facts.c-run-rows > .c-run-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.c-run-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
