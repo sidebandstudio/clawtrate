@@ -510,9 +510,13 @@ it("#3461: reading the state while a batch is waiting keeps the change for the o
     change("a");
     await hello();
     vi.advanceTimersByTime(20);
-    expect(send).toHaveBeenCalledWith("clawtrate:state-patch", {
-      tasksByBot: { set: { a: [] } },
-    });
+    expect(send).toHaveBeenCalledWith(
+      "clawtrate:state-patch",
+      {
+        tasksByBot: { set: { a: [] } },
+      },
+      expect.any(String),
+    );
     // A reload takes its own initial snapshot and receives only changes since then.
     send.mockClear();
     commit(window, PAGE);
@@ -522,12 +526,34 @@ it("#3461: reading the state while a batch is waiting keeps the change for the o
     await hello();
     change("c");
     vi.advanceTimersByTime(20);
-    expect(send).toHaveBeenCalledWith("clawtrate:state-patch", {
-      tasksByBot: { set: { c: [] }, del: ["b"] },
-    });
+    expect(send).toHaveBeenCalledWith(
+      "clawtrate:state-patch",
+      {
+        tasksByBot: { set: { c: [] }, del: ["b"] },
+      },
+      expect.any(String),
+    );
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("#3721: commands and file bytes from an old window snapshot cannot reach the new engine", async () => {
+  const window = await startWith("darwin", []);
+  const sender = window.webContents;
+  const { origin } = (await recorded.handlers.get("clawtrate:hello")!({ sender })) as {
+    origin: string;
+  };
+  const send = recorded.handlers.get("clawtrate:command")!;
+  const attach = recorded.handlers.get("clawtrate:attach")!;
+  recorded.store!.update((state) => ({
+    ...state,
+    connection: { ...state.connection, gatewayId: "different" },
+  }));
+  await expect(send({ sender }, { type: "openSession", key: "same" }, origin)).rejects.toThrow();
+  expect(() =>
+    attach({ sender }, { name: "a.txt", type: "text/plain", data: new ArrayBuffer(1) }, origin),
+  ).toThrow();
 });
 
 it("F-735: the installed menu sends one shortcut per click and leaves typed commands to the page", async () => {
@@ -878,7 +904,7 @@ describe("a Mac session in the menu bar", () => {
         otherComputer: { current: true, name: "Office", host: "office.test", here: "this Mac" },
       },
     }));
-    await vi.waitFor(() => expect(recorded.tray).toBeNull());
+    expect(recorded.tray).not.toBeNull();
   }
 
   it("#3348: before any window exists a session alone owns the item until the Mac stops it", async () => {
@@ -949,14 +975,14 @@ describe("a Mac session in the menu bar", () => {
     expect(perform).not.toHaveBeenCalled();
   });
 
-  it("#3348: a temporary item keeps a session alive and drops a previous session's click", async () => {
+  it("#3721: the Mac menu stays on a remote chat and drops a previous session's click", async () => {
     const { window, host, viewer } = await session();
     await switchAway(viewer);
     const actor = { kind: "watching", name: "Desk", stop: vi.fn() } as const;
     host.activity!(actor);
     close(window);
     emit("window-all-closed");
-    expect(labels()).toEqual(["Desk is watching this Mac", "Stop computer use"]);
+    expect(labels()?.slice(0, 2)).toEqual(["Desk is watching this Mac", "Stop computer use"]);
     expect(recorded.trayCount).toBe("");
     const previous = click("Stop computer use");
     const stop = vi.fn();
@@ -968,16 +994,16 @@ describe("a Mac session in the menu bar", () => {
     expect(actor.stop).not.toHaveBeenCalled();
     click("Stop computer use")();
     expect(stop).toHaveBeenCalledOnce();
-    expect(recorded.tray).toBeNull();
+    expect(labels()?.[0]).toBe("No bots working right now");
     await Promise.resolve();
-    expect(recorded.quits).toBe(1);
+    expect(recorded.quits).toBe(0);
   });
 
   it.each([
     ["Keep working", 0],
     ["Cancel", 2],
   ] as const)(
-    "#3348: %s leaves a way back after Stop removes the only menu",
+    "#3721: %s keeps local work available after Stop while a remote chat is focused",
     async (_choice, answer) => {
       recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
       const { window, host, viewer } = await session();
@@ -990,22 +1016,16 @@ describe("a Mac session in the menu bar", () => {
       click("Stop computer use")();
       expect(stop).toHaveBeenCalledOnce();
       await Promise.resolve();
-      expect(recorded.quits).toBe(1);
+      expect(recorded.quits).toBe(0);
       recorded.ask.mockReturnValue(answer);
       expect(quit()).toBe(true);
       expect(recorded.ask).toHaveBeenCalledOnce();
       expect(recorded.runtimeUse).not.toContain("engine.stop");
       expect(recorded.windows).toHaveLength(1);
-      if (answer === 0) {
-        expect(recorded.dockVisible).toBe(false);
-        expect(labels()?.[0]).toBe("1 bot working on this Mac");
-        expect(labels()).not.toContain("Stop computer use");
-        click("Open Clawtrate")();
-      } else {
-        expect(recorded.tray).toBeNull();
-        expect(recorded.dockVisible).toBe(true);
-        emit("activate");
-      }
+      expect(recorded.dockVisible).toBe(false);
+      expect(labels()?.[0]).toBe("1 bot working on this Mac");
+      expect(labels()).not.toContain("Stop computer use");
+      click("Open Clawtrate")();
       expect(recorded.windows).toHaveLength(2);
       expect(viewer.get().connection.otherComputer?.current).toBe(true);
     },

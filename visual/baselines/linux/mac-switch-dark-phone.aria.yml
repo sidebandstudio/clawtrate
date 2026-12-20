@@ -105,7 +105,7 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
+      - button "Runs on, Your ChatGPT plan · Default. Open.": Runs on Your ChatGPT plan · Default
       - 'button "Model: Codex''s default"': Codex's default
     - region "Routines":
       - button "Routines"
@@ -115,6 +115,9 @@
       - option "Every bot" [selected]
       - option "Every bot except…"
       - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

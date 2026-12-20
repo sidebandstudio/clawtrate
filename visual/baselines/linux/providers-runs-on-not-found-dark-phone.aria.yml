@@ -103,7 +103,7 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Claude Code · Max, Not on this Mac. Open.": Runs on Claude Code · Max Not on this Mac
+      - button "Runs on, Your Claude plan · Max, Not on this Mac. Open.": Runs on Your Claude plan · Max Not on this Mac
       - 'button "Model: Claude Code''s default"': Claude Code's default
     - region "Routines":
       - button "Routines"
@@ -113,6 +113,9 @@
       - option "Every bot" [selected]
       - option "Every bot except…"
       - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

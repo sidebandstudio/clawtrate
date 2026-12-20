@@ -124,7 +124,8 @@ export async function createDesktopBridge(
   const emit = (next: ClawtrateState) => {
     if (
       state &&
-      (state.connection.target !== next.connection.target ||
+      (state.botHomeId !== next.botHomeId ||
+        state.connection.target !== next.connection.target ||
         (state.connection.gatewayId &&
           next.connection.gatewayId &&
           state.connection.gatewayId !== next.connection.gatewayId))
@@ -170,6 +171,7 @@ export async function createDesktopBridge(
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
+    ...(api.speech ? { speech: api.speech } : {}),
     ...(api.haptic ? { haptic: api.haptic } : {}),
     onThermalState: (listener) => api.onThermalState((raw) => listener(thermalStateOf(raw))),
     onLowPower: (listener) => api.onLowPower((raw) => listener(lowPowerOf(raw))),

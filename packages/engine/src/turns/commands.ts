@@ -1245,8 +1245,12 @@ const RUNNER: Record<string, Decider> = {
     const messageId = text(command, "messageId");
     if (turn?.status !== "running" || messageId === undefined) return NOTHING;
     const known = state.message(messageId);
-    // A whole message is final.
-    if (known?.status === "whole") return NOTHING;
+    // Only this turn's own unfinished reply can take another piece under the same id.
+    if (
+      known !== undefined &&
+      (known.role !== "bot" || known.turnId !== turn.id || known.status !== "streaming")
+    )
+      return NOTHING;
     // Where it came into its turn among the calls, fixed by its first piece.
     const callsBefore = known === undefined ? state.callCount(turn.id) : known.callsBefore;
     // A reply to a call's words is the call's too, fixed by its first piece.
@@ -1270,6 +1274,28 @@ const RUNNER: Record<string, Decider> = {
         ...resumedBy(state, turn, command.at),
         { kind: "bot.message", taskId: turn.taskId, payload },
         ...cut,
+      ],
+      effects: [],
+    };
+  },
+
+  /** Whole bot messages of a running turn marked as progress on the way to its answer, or not. */
+  "turn.progress"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const { messageIds, progress } = command.payload;
+    if (turn?.status !== "running" || !Array.isArray(messageIds)) return NOTHING;
+    const ids = messageIds.filter((id) => {
+      const message = typeof id === "string" ? state.message(id) : undefined;
+      return message?.turnId === turn.id && message.role === "bot" && message.status === "whole";
+    });
+    if (ids.length === 0) return NOTHING;
+    return {
+      events: [
+        {
+          kind: "message.progress",
+          taskId: turn.taskId,
+          payload: { turnId: turn.id, messageIds: ids, progress: progress === true },
+        },
       ],
       effects: [],
     };

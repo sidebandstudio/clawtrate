@@ -666,3 +666,64 @@ describe("#3340: a turn's end, and the replies spoken on a call", () => {
     expect(historyReads(spoken)).toBe(0);
   });
 });
+
+it("#3637: each reply keeps the call of its first piece across steers and a retry, without taking another message's place", () => {
+  const record = testRecord(recordPath(), { newId: randomUUID });
+  const taskId = taskIdOf(createTask(record));
+  const first = { id: startCall(record, taskId) };
+  const send = (text: string, call?: { id: string }) =>
+    run(record, "message.send", { taskId, text, ...(call && { call }) }).events[0]!.payload;
+  const start = send("Plan the day", first);
+  const turnId = String(start.startsTurn);
+  const subscriptionId = record.view((state) => state.bot(state.task(taskId)!.botId)!.subscription);
+  const begin = (id: string) => {
+    run(record, "turn.begin", { turnId: id, canSteer: true, subscriptionId });
+    run(record, "turn.hand", { turnId: id, told: [] });
+  };
+  const piece = (id: string, messageId: string, text: string) =>
+    run(record, "turn.message", { turnId: id, messageId, text }).events;
+  begin(turnId);
+  const typed = send("Start at ten");
+  expect(typed).toMatchObject({ status: "steered", turnId });
+  expect(run(record, "message.hand", { messageId: typed.messageId }).events[0]?.kind).toBe(
+    "message.handed",
+  );
+  run(record, "call.end", { callId: first.id });
+  const next = { id: startCall(record, taskId) };
+  const steer = send("Include lunch", next);
+  expect(steer).toMatchObject({ status: "steered", turnId });
+  const a = `${turnId}/a`;
+  const b = `${turnId}/b`;
+  expect(piece(turnId, a, "Ten")).toMatchObject([
+    { kind: "bot.message", payload: { messageId: a, status: "streaming", call: first } },
+  ]);
+  run(record, "message.hand", { messageId: steer.messageId });
+  expect(piece(turnId, a, "Ten sharp.")[0]?.payload.call).toEqual(first);
+  expect(piece(turnId, b, "Lunch")[0]?.payload.call).toEqual(next);
+  expect(bots(record, taskId).map((m) => [m.id, m.call])).toEqual([
+    [a, first],
+    [b, next],
+  ]);
+
+  run(record, "turn.end", {
+    turnId,
+    status: "failed",
+    failureKind: "usage-limit",
+    failureMessage: "Try later.",
+    resetsAt: 6000,
+  });
+  expect(refusal(run(record, "turn.retry.schedule", { turnId }))).toBe("accepted");
+  const queued = run(record, "turn.retry", { turnId });
+  const retry = String(queued.events.find((e) => e.kind === "turn.queued")?.payload.turnId);
+  begin(retry);
+  const reply = `${retry}/a`;
+  expect(piece(retry, reply, "Ten again")).toMatchObject([
+    {
+      kind: "bot.message",
+      payload: { turnId: retry, messageId: reply, status: "streaming", call: first },
+    },
+  ]);
+  // An id already held by the person's steer cannot become a reply on the retry.
+  expect(piece(retry, String(steer.messageId), "Another reply")).toEqual([]);
+  expect(bots(record, taskId).at(-1)).toMatchObject({ id: reply, call: first });
+});

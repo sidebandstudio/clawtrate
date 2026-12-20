@@ -177,17 +177,17 @@ describe("a bot's Settings on the engine", () => {
     const html = draw(true, "ready", folded);
     expect(html).not.toContain('aria-label="Account:');
     expect(html).toContain('data-bs="subscription"');
-    expect(html).toContain('aria-label="Runs on, Codex\u00a0·\u00a0Default. Open."');
+    expect(html).toContain('aria-label="Runs on, Your ChatGPT plan. Open."');
     expect(html).not.toContain("codex:codex");
     expect(html).not.toContain('data-testid="account-word"');
     expect(html).toContain('data-testid="bot-job"');
     expect(html).toContain("Codex's default");
     expect(html).not.toContain("as the gateway lists them");
-    // The agent's own as Default while it reports no plan, with no line while no limit is read; no fast
+    // The agent's only one by its plan's name, with no line while no limit is read; no fast
     // mode, which an agent that lists no models can't run. Its agent's logo is
     // logos-in-rows.test.ts's.
     expect(html.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "")).toContain(
-      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Codex\u00a0·\u00a0Default</span></span></span>',
+      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Your ChatGPT plan</span></span></span>',
     );
     expect(html).not.toContain("Through Codex on this Mac.");
     expect(html).not.toContain("Fast mode");
@@ -299,6 +299,7 @@ describe("Model and permissions", () => {
       "Permissions",
       "Model",
       "More",
+      "Skills",
     ]);
     expect(groups[2]).toContain('data-testid="bot-ask-first"');
     expect(groups[3]).toContain('data-testid="model-select"');

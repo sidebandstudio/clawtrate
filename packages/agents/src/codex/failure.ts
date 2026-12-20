@@ -1,5 +1,6 @@
 // How a failed Codex turn is told: a usage limit with its reset time, not being signed in, or the rest.
 
+import { createHash } from "node:crypto";
 import type { AgentLimits, LimitWindow, TurnFailure } from "../adapter.ts";
 import type { CodexErrorInfo } from "./protocol/v2/CodexErrorInfo.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
@@ -56,6 +57,13 @@ export function isoFromSeconds(value: unknown): string | undefined {
  * undefined when it gave none of them.
  */
 export function codexLimits(limits: RateLimitSnapshot): AgentLimits | undefined {
+  // The default quota keeps the two ids older engines and apps know. Other quotas use the
+  // same two names, so distinguish them without forwarding a program's raw id or label.
+  const { limitId } = limits;
+  const prefix =
+    typeof limitId === "string" && limitId !== "" && limitId !== "codex"
+      ? `window_${createHash("sha256").update(limitId).digest("hex").slice(0, 32)}_`
+      : "";
   const windows: LimitWindow[] = [];
   for (const id of ["primary", "secondary"] as const) {
     const window = limits[id];
@@ -63,7 +71,7 @@ export function codexLimits(limits: RateLimitSnapshot): AgentLimits | undefined 
     const { usedPercent, windowDurationMins: windowMinutes } = window;
     const resetsAt = isoFromSeconds(window.resetsAt);
     windows.push({
-      id,
+      id: prefix + id,
       ...(Number.isFinite(usedPercent) ? { usedPercent } : {}),
       ...(resetsAt === undefined ? {} : { resetsAt }),
       ...(windowMinutes == null ? {} : { windowMinutes }),

@@ -81,7 +81,7 @@ it("#3348: the connection can import only code verification from Security", () =
 });
 
 it.skipIf(process.platform === "win32")(
-  "#3348: a private invitation passes a stream once, after both checks, and closes on Stop, timeout or either exit",
+  "#3348: a private invitation needs a receipt and closes on Stop, timeout or either exit",
   () => {
     // Keep the Unix socket address short even when the runner's temporary path is long.
     const dir = tempDir("ct-link-", "/tmp");
@@ -122,6 +122,51 @@ it.runIf(process.platform === "darwin")(
     execFileSync(test, [dir, digest], { cwd: dir });
   },
   20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#3348: a full paired view waits for fresh display evidence and drops delayed or empty samples",
+  () => {
+    const dir = tempDir("paired-frame-");
+    const test = join(dir, "frames");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      "-framework",
+      "Foundation",
+      join(fixture, "paired-frame.m"),
+      "-o",
+      test,
+    ]);
+    execFileSync(test, [], { cwd: dir, timeout: 8000 });
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#3348: the paired permission checks and preview compile on both Mac architectures",
+  () => {
+    // Exercise the code omitted from ordinary builds without creating a capture program.
+    for (const arch of ["arm64", "x86_64"])
+      execFileSync("/usr/bin/xcrun", [
+        "clang",
+        "-fobjc-arc",
+        "-Wall",
+        "-Werror",
+        "-fsyntax-only",
+        "-arch",
+        arch,
+        "-mmacosx-version-min=12.0",
+        "-DLINK_ENABLED=1",
+        '-DAPP_ID="test.desktop"',
+        '-DTEAM_REQUIREMENT="never"',
+        join(source, "console.m"),
+        join(source, "preview.m"),
+      ]);
+  },
+  30_000,
 );
 
 it.runIf(process.platform === "darwin")(

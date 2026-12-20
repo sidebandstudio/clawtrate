@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { welcomed } from "../src/fold/connection.ts";
 import {
   applyEvents,
+  applyLive,
   fromSnapshot,
   keptCalls,
   shownRecord,
@@ -371,5 +372,173 @@ describe("#3340: a task's calls in the client's record", () => {
       ],
     );
     expect(shown(record).outbox).toMatchObject([{ id: "m2", status: "queued", callId: "c1" }]);
+  });
+});
+
+describe("#3637: a call's running reply", () => {
+  const running = () =>
+    applyEvents(fromSnapshot(snapshot({ calls: [call("c1", 40)] })), [
+      event("message.sent", {
+        messageId: "m",
+        role: "person",
+        text: "Go",
+        ordinal: 1,
+        startsTurn: "u",
+      }),
+      event("turn.began", { turnId: "u", canSteer: true }),
+    ]);
+  const live = (record: TaskRecord, messageId: string, text: string) =>
+    applyLive(record, { taskId: "t1", turnId: "u", messageId, text });
+  const saved = (messageId: string, text: string, id?: string, status = "streaming") =>
+    event("bot.message", {
+      messageId,
+      turnId: "u",
+      text,
+      status,
+      ordinal: sequence + 1,
+      ...(id && { call: { id } }),
+    });
+  const reply = (record: TaskRecord) => shown(record).runs[0]!;
+
+  it("#3637: only the matching stored reply counts after a spoken steer and a second reply", () => {
+    const first = applyEvents(running(), [
+      saved("u/a", "Typed"),
+      event("message.sent", {
+        messageId: "s",
+        turnId: "u",
+        role: "person",
+        status: "steered",
+        text: "Shorter",
+        ordinal: sequence + 1,
+        call: { id: "c1" },
+      }),
+      // Even a later piece carrying the steer's call cannot tag an existing typed reply.
+      saved("u/a", "Typed reply", "c1", "whole"),
+    ]);
+    expect(item(first, "u/a")?.callId).toBeUndefined();
+    const ahead = live(first, "u/b", "Hi 🌻 there");
+    expect(reply(ahead).textCall).toBeUndefined();
+    const second = applyEvents(ahead, [saved("u/b", "Hi 🌻", "c1")]);
+    expect(reply(second)).toMatchObject({
+      textItemId: "u/b",
+      text: "Hi 🌻 there",
+      textCall: { id: "c1", storedUpTo: 5 },
+    });
+    // A different message can start before the first one finishes.
+    const overlapping = applyEvents(second, [saved("u/c", "Hi")]);
+    expect(reply(overlapping)).toMatchObject({
+      textItemId: "u/b",
+      textCall: { id: "c1", storedUpTo: 5 },
+    });
+    const next = live(second, "u/c", "Hi 🌻 too");
+    expect(reply(next).textItemId).toBe("u/c");
+    expect(reply(next).textCall).toBeUndefined();
+    const typed = applyEvents(next, [saved("u/c", "Hi")]);
+    expect(reply(typed).textCall).toBeUndefined();
+  });
+
+  it("#3637: a missing live piece, replay and a changed live suffix count only matching UTF-16 text", () => {
+    const start = running();
+    const stored = saved("u/a", "A 🌻", "c1");
+    const held = applyEvents(start, [stored]);
+    expect(reply(held).textCall).toEqual({ id: "c1", storedUpTo: 4 });
+    const changed = live(held, "u/a", "A 🌱 grows");
+    expect(reply(changed)).toMatchObject({
+      text: "A 🌱 grows",
+      textCall: { id: "c1", storedUpTo: 2 },
+    });
+    const caughtUp = applyEvents(changed, [saved("u/a", "A 🌱 g"), stored]);
+    expect(reply(caughtUp).textCall).toEqual({ id: "c1", storedUpTo: 6 });
+    const ended = applyEvents(caughtUp, [saved("u/a", "Changed.", "c1", "whole")]);
+    expect(item(ended, "u/a")).toMatchObject({ callId: "c1" });
+    expect(ended.live).toEqual({});
+  });
+
+  it("#3637: a snapshot supplies its own stored prefix and an older engine's plain record supplies none", () => {
+    const turn = running().turns[0]!;
+    const plain = message("u/a", "bot", "One", { status: "streaming", turnId: turn.id });
+    const frame = snapshot({ turns: [turn], messages: [plain] });
+    const held = live(fromSnapshot(frame), "u/a", "One two");
+    expect(reply(held).textCall).toBeUndefined();
+    const tagged = fromSnapshot(
+      {
+        ...frame,
+        sequence: 20,
+        calls: [call("c1", 40)],
+        messages: [{ ...plain, call: { id: "c1" } }],
+      },
+      held,
+    );
+    expect(reply(tagged)).toMatchObject({ text: "One two", textCall: { id: "c1", storedUpTo: 3 } });
+    expect(reply(fromSnapshot(frame, tagged)).textCall).toBeUndefined();
+    const wrongTask = fromSnapshot({
+      ...frame,
+      messages: [{ ...plain, taskId: "other", call: { id: "c1" } }],
+    });
+    expect(reply(wrongTask).textCall).toBeUndefined();
+  });
+
+  it("#3637: a resumed attempt cannot borrow the last attempt's saved words or call", () => {
+    const before = live(running(), "u/a", "Earlier");
+    const resumed = applyEvents(before, [event("turn.resumed", { turnId: "u", generation: 2 })]);
+    const writing = live(resumed, "u~2/a", "Another answer");
+    expect(reply(writing).textCall).toBeUndefined();
+    const current = applyEvents(writing, [
+      event("turn.recovery", {
+        turnId: "u",
+        recovery: { generation: 2, outcome: "resumed", at: 45 },
+      }),
+      saved("u~2/a", "Another", "c1"),
+    ]);
+    expect(reply(current)).toMatchObject({
+      textItemId: "u~2/a",
+      textCall: { id: "c1", storedUpTo: 7 },
+    });
+    expect(reply(live(current, "u/a", "Late piece"))).toEqual(reply(current));
+    const old = message("u/a", "bot", "Earlier", {
+      status: "streaming",
+      turnId: "u",
+      call: { id: "c1" },
+    });
+    const reloaded = fromSnapshot(snapshot({ turns: [...current.turns], messages: [old] }));
+    expect(reply(reloaded).textCall).toBeUndefined();
+    expect(
+      reply(
+        applyLive(current, {
+          taskId: "other",
+          turnId: "u",
+          messageId: "u~2/a",
+          text: "Wrong task",
+        }),
+      ),
+    ).toEqual(reply(current));
+  });
+
+  it("#3637: the reply keeps its own call id when the newest 200 calls no longer include it", () => {
+    const held = applyEvents(running(), [saved("u/a", "Earlier", "c1")]);
+    const full = applyEvents(
+      held,
+      Array.from({ length: MAX_TASK_CALLS }, (_, i) =>
+        event("call.started", {
+          callId: `new-${i}`,
+          botId: "ada",
+          speech: "local",
+          voice: null,
+          pace: 1,
+        }),
+      ),
+    );
+    const transcript = shown(full);
+    expect(transcript.calls).toHaveLength(MAX_TASK_CALLS);
+    expect(transcript.calls?.some((c) => c.id === "c1")).toBe(false);
+    expect(transcript.runs[0]?.textCall).toEqual({ id: "c1", storedUpTo: 7 });
+  });
+
+  it("#3637: a hidden credential cannot move the stored boundary into different words", () => {
+    const own = "own-credential-1234567890";
+    const held = applyEvents(running(), [saved("u/a", `Here ${own} and more`, "c1")]);
+    const hidden = shownRecord(held, (text) => withoutOwn(text, own));
+    expect(reply(hidden).text).not.toContain(own);
+    expect(reply(hidden).textCall).toEqual({ id: "c1", storedUpTo: 5 });
   });
 });

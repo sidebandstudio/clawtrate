@@ -212,6 +212,8 @@ export type OwnerCall =
 const UNDERSTANDS = "connection.understands";
 
 interface Connection {
+  /** A cursor belongs to one socket, including across reconnects of the same device. */
+  inventoryKey: string;
   socket: WebSocket;
   /** Set once refused: it no longer holds a pending place. */
   refused: boolean;
@@ -401,18 +403,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
   /**
-   * The shell; `full` for the owner and a device on the local network, which are told its port and
-   * the computer's addresses there. Any other device is told only whether it is on.
+   * Only the owner sees accounts. A device on the local network also sees the network's
+   * port and addresses. Each of these choices belongs in the cache key below.
    */
   const shellFrame = (
-    full: boolean,
-    kinds: ReadonlySet<string>,
+    connection: Connection,
     shell = record.shell(clock.now(), tools?.computer !== undefined),
-  ): ServerFrame =>
-    shellForKinds(
+  ): ServerFrame => {
+    const { connections: accounts, ...shared } = shell;
+    return shellForKinds(
       {
         t: "shell" as const,
-        ...shell,
+        ...shared,
+        ...(seesAccounts(connection) && accounts && { connections: accounts }),
         // Each subscription with its own sign-in, from the looks of it alone.
         subscriptions: shell.subscriptions.map((each) => ({
           ...each,
@@ -423,15 +426,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         runsOnItsOwn: options.runsOnItsOwn === true,
         sharing: devices.sharing(),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
-        ...(lan === undefined ? {} : { lan: lan.shell(full) }),
+        ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
       },
-      kinds,
+      connection.kinds,
     );
+  };
+  const seesAccounts = (connection: Connection): boolean =>
+    connection.scopes?.includes("owner") === true;
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
-  /** Which shell a connection is sent: what it sees of the network, and the kinds it reads. */
   const shellKey = (connection: Connection): string =>
-    `${seesLan(connection)}|${[...connection.kinds].sort().join(",")}`;
+    `${seesAccounts(connection)}|${lan !== undefined && seesLan(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -447,11 +452,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const shell = record.shell(clock.now(), tools?.computer !== undefined);
         for (const connection of followers) {
           const key = shellKey(connection);
-          if (!texts.has(key))
-            texts.set(
-              key,
-              JSON.stringify(shellFrame(seesLan(connection), connection.kinds, shell)),
-            );
+          if (!texts.has(key)) texts.set(key, JSON.stringify(shellFrame(connection, shell)));
         }
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
@@ -518,7 +519,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // A call is started by the device that sends it, or the owner's own app: the server says
       // which, whatever the payload says.
       const given = kind === "call.start" ? { ...payload, startedBy: deviceId ?? null } : payload;
-      const { committed, receipt } = record.commit({ id, kind, payload: given, at: clock.now() });
+      const { committed, receipt } = record.commit({
+        id,
+        kind,
+        payload: given,
+        at: clock.now(),
+        ...(deviceId && { deviceId }),
+      });
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
@@ -563,7 +570,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const direct = (
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "read" | "call" },
-    gone: AbortSignal,
+    connection: Connection,
     caller: Caller,
   ): ServerFrame | Promise<ServerFrame> => {
     const { id, kind, payload } = frame;
@@ -574,12 +581,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // A session without the scope must get the same refusal with or without the feature.
     if (needs !== undefined && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
+    const inventory = record.inventory;
     const answer =
-      frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
-        ? (given: Payload) => deviceCallTable[kind]!(given, caller)
-        : Object.hasOwn(table, kind)
-          ? table[kind]
-          : undefined;
+      frame.t === "read" && kind === "skills.inventory" && inventory
+        ? (given: Payload) =>
+            inventory(given, {
+              key: connection.inventoryKey,
+              kinds: connection.kinds,
+              manage: scopes.includes("manage"),
+              connected: deviceConnected,
+            })
+        : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
+          ? (given: Payload) => deviceCallTable[kind]!(given, caller)
+          : Object.hasOwn(table, kind)
+            ? table[kind]
+            : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
@@ -598,7 +614,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
-      const answered = (answer as DirectCall)(payload, gone, caller);
+      const answered = (answer as DirectCall)(payload, connection.gone.signal, caller);
       return answered instanceof Promise ? answered.then(framed, failed) : framed(answered);
     } catch (error) {
       return failed(error);
@@ -657,7 +673,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         kinds.size !== connection.kinds.size ||
         [...kinds].some((each) => !connection.kinds.has(each));
       connection.kinds = kinds;
-      if (changed && connection.shell) send(connection, shellFrame(seesLan(connection), kinds));
+      if (changed && connection.shell) send(connection, shellFrame(connection));
     }
     return {
       t: "answer",
@@ -706,7 +722,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
-      send(connection, shellFrame(seesLan(connection), connection.kinds));
+      send(connection, shellFrame(connection));
       tunnel?.followed();
       return programs?.followed();
     }
@@ -854,6 +870,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
     send(connection, {
       t: "welcome",
+      ...(scopes.includes("owner") && { connections: true as const }),
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
@@ -861,6 +878,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
+      ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
       ...welcomed,
       scopes: [...scopes],
@@ -980,7 +998,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
         const caller = { deviceId, host: connection.host, ...(deviceName && { deviceName }) };
-        const answer = direct(scopes, frame, connection.gone.signal, caller);
+        const answer = direct(scopes, frame, connection, caller);
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
       }
@@ -1006,6 +1024,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const accept = (socket: WebSocket, host: string, deviceHost: boolean, lanDoor: boolean): void => {
     if (closing !== undefined) return void socket.terminate();
     const connection: Connection = {
+      inventoryKey: randomUUID(),
       socket,
       refused: false,
       scopes: undefined,
