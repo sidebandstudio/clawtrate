@@ -39,3 +39,7 @@ pnpm desktop
 ```
 
 This builds and starts the Electron app on its engine. The first run downloads the Electron binary. A development build is never a person's own launch, so its engine gets the scripted agent and a data folder of its own, a fresh temporary one unless the launch names one, and it never imports, installs or signs in from your home ([The engine in the desktop app](../engine-v2.md#in-the-desktop-app)). `CLAWTRATE_REAL_AGENTS=codex` or `claude` swaps in that one real agent program, signed in as it already is on your computer.
+
+### Checking Dictate on a Mac
+
+The packaged window check uses `--clawtrate-test-dictate` in a setup sandbox. An in-memory stand-in answers the app with sample words and failures. The switch has no effect on an ordinary launch. The app never starts the Mac speech helper or asks for microphone access.

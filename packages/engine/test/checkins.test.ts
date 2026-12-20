@@ -1990,3 +1990,29 @@ describe("#3537: a brief routine that names its chat", () => {
     expect(checkIn(e.record, plain)).toMatchObject({ target: "new-task" });
   });
 });
+
+it("#3606: the create and each edit return the change shown on the routine", () => {
+  const e = engine();
+  const checkInId = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+  expect(checkIn(e.record, checkInId)?.changeId).toBe(checkInId);
+  const edit = e.command("checkin.update", { checkInId, ifChange: checkInId, name: "Later" });
+  const [change] = edit.receipt.made;
+  expect(change).toBeTruthy();
+  expect(change).not.toBe(checkInId);
+  expect(list(e.record)[0]).toMatchObject({ name: "Later", changeId: change });
+  expect(e.command("checkin.remove", { checkInId, ifChange: change }).events).toHaveLength(1);
+});
+
+for (const kind of ["checkin.update", "checkin.remove"])
+  it(`#3606: ${kind} refuses a superseded change even after the same name comes back`, () => {
+    const e = engine();
+    const checkInId = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    e.command("checkin.update", { checkInId, name: "Later" });
+    e.command("checkin.update", { checkInId, name: "Morning" });
+    const before = checkIn(e.record, checkInId);
+    const undo = e.command(kind, { checkInId, ifChange: checkInId, name: "Earlier" });
+    expect(undo.receipt.error).toBe("the routine has changed since.");
+    expect(undo.events).toEqual([]);
+    expect(undo.receipt.made).toEqual([]);
+    expect(checkIn(e.record, checkInId)).toEqual(before);
+  });

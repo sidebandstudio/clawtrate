@@ -1,8 +1,16 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { computerLinkIdle } from "../e2e-packaged/first-run/computer.ts";
 import {
   assertPublic,
   FIRST_MESSAGE,
@@ -56,6 +64,22 @@ import {
   STEPS,
   verdict,
 } from "../e2e-packaged/first-run/verdict.ts";
+
+it("F-143: the first run finds the packaged computer link present but unloaded in the app it started", () => {
+  const app = realpathSync(tempDir("first-run-computer-"));
+  const helpers = join(app, "Contents", "Helpers");
+  mkdirSync(helpers, { recursive: true });
+  const link = join(helpers, "ClawtrateLink.node");
+  const haptics = join(helpers, "ClawtrateHaptics.node");
+  const listing = (pid: number) => `p${pid}\nn${haptics}\n`;
+  expect(computerLinkIdle(app, 73, listing)).toBe(false);
+  writeFileSync(link, "fixture");
+  expect(computerLinkIdle(app, 73, listing)).toBe(true);
+  expect(computerLinkIdle(app, 73, () => "")).toBe(false);
+  expect(computerLinkIdle(app, 73, () => "p73\n")).toBe(false);
+  expect(computerLinkIdle(app, 73, () => listing(17))).toBe(false);
+  expect(computerLinkIdle(app, 73, () => listing(73) + `n${link}\n`)).toBe(false);
+});
 
 describe("Public settings-read log", () => {
   it("keeps the shipped retry, answer and give-up records", () => {
@@ -381,8 +405,12 @@ describe("Packaged first run public result", () => {
     const result = assertPublic(publicResult(raw));
     expect(result).toMatchObject({ verdict: "passed", failure: null, onEngine: true });
     expect(result.steps.map(({ step }) => step)).toEqual(["clean-mac", "opens-on-engine"]);
-    // Its step that found a connect screen, or no engine running, fails the walk.
-    for (const outcome of ["connect-screen-on-engine", "engine-not-running"]) {
+    // A failed startup check gives a fixed reason without any process or file details.
+    for (const outcome of [
+      "connect-screen-on-engine",
+      "engine-not-running",
+      "computer-link-not-idle",
+    ]) {
       raw.steps[1] = {
         ...raw.steps[1]!,
         status: "failed",
@@ -850,6 +878,9 @@ describe("Packaged first run artifact", () => {
       ]),
     );
     expect(workflow.on.push.branches).toEqual(["main"]);
+    expect(pr.indexOf("!packages/engine/test/**/*.test.ts")).toBeGreaterThan(
+      pr.indexOf("packages/engine/**"),
+    );
     expect(workflow.on.push.paths).toEqual([...pr, "pnpm-lock.yaml"]);
     for (const path of workflow.on.push.paths)
       expect(path.includes("*") || existsSync(join(import.meta.dirname, "..", path))).toBe(true);

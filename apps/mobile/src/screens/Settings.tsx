@@ -1105,9 +1105,11 @@ export function Settings({
           )}
         </ScreenFrame>
       )}
-      {updateOpen && updateWords && (
+      {updateOpen && updateWords && update && (
         <EngineUpdateSheet
           view={updateWords}
+          update={update}
+          version={connection.serverVersion}
           onPress={pressUpdate}
           onClose={() => {
             seen();

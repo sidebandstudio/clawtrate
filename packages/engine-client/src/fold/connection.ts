@@ -61,6 +61,7 @@ export function welcomed(
     replyQuotes: frame.replyQuotes === true,
     pushKinds: frame.pushKinds === true,
     routineRestore: frame.routineRestore === true,
+    routineGuards: frame.routineGuards === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
     calls: frame.calls === true,
     briefs: frame.briefs === true,

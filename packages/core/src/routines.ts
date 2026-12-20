@@ -80,6 +80,25 @@ export type BriefDelivery = { chat: true; phone: boolean };
  */
 export const ROUTINE_SKIPS = ["missed", "busy", "too-soon", "no-subscription"] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
+/**
+ * Why an engine's last run of a routine failed (`lastStatus: "error"`): `not-started`, the engine
+ * could not start it (its bot wasn't ready, its agent can't run here), its reason the engine's own
+ * sentence; any other, how the turn it started failed, as the engine names the turn's failure.
+ */
+export const ROUTINE_FAILURES = [
+  "not-started",
+  "usage-limit",
+  "not-found",
+  "not-signed-in",
+  "process-ended",
+  "engine-restarted",
+  "model-refused",
+  "home-changed",
+  "auth-required",
+  "choice-needed",
+  "other",
+] as const;
+export type RoutineFailure = (typeof ROUTINE_FAILURES)[number];
 
 export type RoutineSchedule = {
   kind: "cron" | "every" | "at" | "other";
@@ -103,6 +122,8 @@ export type RoutineSchedule = {
 };
 
 export type Routine = {
+  /** Last change recorded by the engine, for Undo. */
+  change?: string;
   id: string;
   botId: string;
   name: string;
@@ -129,6 +150,13 @@ export type Routine = {
   lastStatus: "ok" | "error" | "skipped" | null;
   /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
   lastSkip?: RoutineSkip;
+  /** On the engine, when its last run failed: why, by kind. Absent elsewhere and on a gateway. */
+  lastFailure?: RoutineFailure;
+  /**
+   * On the engine, for a last run missed or not started: when it was due (its slot), where
+   * `lastRunAt` is when the engine recorded it, after it was running again. Absent elsewhere.
+   */
+  lastDueAt?: number;
   lastError: string | null;
   /**
    * On the engine: how the turn its last run started went, while that turn is kept. A failed one is
@@ -650,9 +678,8 @@ export type RoutineRevision = RoutineFields & { updatedAt: number | null };
 /** How a write ended. Only `saved` says the gateway shows the change. */
 export type RoutineWrite =
   /**
-   * `change`, from a pause or resume on an engine that marks a routine's changes (its welcome's
-   * `routineRestore`): the id of this change, which its Undo names (`setRoutineEnabled.ifChange`),
-   * or null when it changed nothing. Absent elsewhere: a gateway, or an engine from before.
+   * The change this write made, as its Undo must name it, or null if it changed nothing.
+   * Absent on a gateway or an engine without the corresponding guard.
    */
   | { status: "saved"; routine: Routine; change?: string | null }
   /**

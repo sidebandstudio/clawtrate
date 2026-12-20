@@ -692,12 +692,20 @@ export type BridgeCommand =
    * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
    * that takes one (`ConnectionState.briefRoutines`). Answered as a routine's write.
    */
-  | { type: "createBriefRoutine"; input: NewBriefRoutine; stamp: GatewayStamp }
+  | { type: "createBriefRoutine"; input: NewBriefRoutine; commandId?: string; stamp: GatewayStamp }
+  /** The id made by this create on this engine, or null without its receipt. */
+  | { type: "readRoutineCreate"; commandId: string; stamp: GatewayStamp }
   /**
    * On an engine that keeps briefs: change a brief routine's name, message, schedule, reads or
    * delivery, the engine's `checkin.update` with only the fields `edit` gives.
    */
-  | { type: "updateBriefRoutine"; id: string; edit: BriefRoutineEdit; stamp: GatewayStamp }
+  | {
+      type: "updateBriefRoutine";
+      id: string;
+      edit: BriefRoutineEdit;
+      ifChange?: string;
+      stamp: GatewayStamp;
+    }
   /**
    * After a create whose answer never came: the routine its draft made, found
    * by the draft's key, against `input`. Refused when any other gateway answers.
@@ -748,7 +756,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
-  | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
+  | { type: "removeRoutine"; id: string; ifChange?: string; listedOn: number; stamp: GatewayStamp }
   /**
    * Undo of a delete: puts back a routine the engine still keeps (`RoutineRemove.restorable`).
    * `ifChange`: the delete it undoes (`RoutineRemove.change`); nothing is done once superseded.
@@ -1119,6 +1127,35 @@ export type BridgeCommand =
    * text archived. Refused once the skill changed again.
    */
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
+  /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
+  | { type: "listBotSkills"; botId: string }
+  /** On the engine: one of the bot's own skills, its description and instructions apart. */
+  | { type: "readBotSkill"; botId: string; name: string }
+  /** On the engine: a new skill of the bot's own, `skills/<name>/SKILL.md`. */
+  | {
+      type: "addBotSkill";
+      botId: string;
+      name: string;
+      description: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /**
+   * On the engine: a skill's description and instructions written back as its `SKILL.md`, the rest
+   * of its front matter kept; refused when the file changed since `hash` was read.
+   */
+  | {
+      type: "saveBotSkill";
+      botId: string;
+      name: string;
+      description: string;
+      text: string;
+      hash: string;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
+  | { type: "removeBotSkill"; botId: string; name: string; stamp: GatewayStamp }
+  | { type: "restoreBotSkill"; botId: string; archived: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
@@ -1561,6 +1598,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readRunConversation: RunConversation;
   createRoutine: RoutineWrite;
   createBriefRoutine: RoutineWrite;
+  readRoutineCreate: string | null;
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   checkRoutineUpdate: RoutineSaveCheck;
@@ -1675,6 +1713,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoBotName: void;
   undoForgottenMemory: void;
   undoLearnedSkill: void;
+  listBotSkills: BotSkills;
+  readBotSkill: BotSkillRead;
+  addBotSkill: void;
+  saveBotSkill: void;
+  removeBotSkill: { archived: string };
+  restoreBotSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -2280,6 +2324,27 @@ const MAX_CALL_VOICE_CHARS = 100;
 
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
+/** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
+const MAX_SKILL_DESCRIPTION_CHARS = 1024;
+const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+
+const skillName = (value: unknown): string => {
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value))
+    throw new Error("invalid skill name");
+  return value;
+};
+
+const skillDescription = (value: unknown): string => {
+  const text = shortText(value, MAX_SKILL_DESCRIPTION_CHARS, "description");
+  if (/[\r\n]/.test(text)) throw new Error("invalid description");
+  return text;
+};
+
+const skillFileText = (value: unknown): string => {
+  if (typeof value !== "string" || utf8Length(value) > MAX_SKILL_FILE_BYTES)
+    throw new Error("The skill is too large to save.");
+  return value;
+};
 
 /** A file path as a command names it: bounded, no control characters; "" only where allowed. */
 function filePath(value: unknown, allowRoot = false): string {
@@ -2305,6 +2370,28 @@ function count(value: unknown, max: number, what: string): number {
 }
 
 /** A bot's rules as `setBotRules` gives them: what the engine takes, which checks each name. */
+/**
+ * A bot's skills on the engine. `own`: its own, from its folder; `editable` for one in its
+ * `skills/`, which Settings can save and remove. `agent`: its agent program's skills, as the agent
+ * last reported them, or null before it has reported any.
+ */
+export type BotSkills = {
+  own: { name: string; editable: boolean }[];
+  agent: { name: string; description: string | null }[] | null;
+};
+
+/**
+ * One of the bot's own skills: the description in its front matter, its instructions after it
+ * (`text`), and the hash of its `SKILL.md` a save names.
+ */
+export type BotSkillRead = {
+  name: string;
+  description: string;
+  text: string;
+  hash: string;
+  editable: boolean;
+};
+
 export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
 
 /** As many names as the engine keeps (`RULES_MAX`), each as long as it takes (`RULE_MAX_CHARS`). */
@@ -2975,11 +3062,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
+    case "readRoutineCreate":
+      return {
+        type: command.type,
+        commandId: id(command.commandId, "create command"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "createBriefRoutine": {
       const input = record(command.input, "brief routine");
       const { delivery: _, ...fields } = routineFields({ ...input, delivery: "none" });
       return {
         type: "createBriefRoutine",
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
         input: {
           ...fields,
           botId: botId(input.botId),
@@ -2998,6 +3094,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const { name, text, schedule, reads, deliver } = edit;
       return {
         type: "updateBriefRoutine",
+        ...(command.ifChange === undefined
+          ? {}
+          : { ifChange: id(command.ifChange, "routine change") }),
         id: id(command.id, "routine id"),
         edit: {
           ...(name === undefined ? {} : { name: shortText(name, 256, "name") }),
@@ -3055,6 +3154,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "removeRoutine":
     case "restoreRoutine":
       return {
         type: command.type,
@@ -3066,7 +3166,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "runRoutineNow":
-    case "removeRoutine":
       return {
         type: command.type,
         id: id(command.id, "routine id"),
@@ -3447,6 +3546,45 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoLearnedSkill",
         botId: botId(command.botId),
         changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "listBotSkills":
+      return { type: command.type, botId: botId(command.botId) };
+    case "readBotSkill":
+      return { type: command.type, botId: botId(command.botId), name: skillName(command.name) };
+    case "addBotSkill":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: skillName(command.name),
+        description: skillDescription(command.description),
+        text: skillFileText(command.text),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "saveBotSkill":
+      if (typeof command.hash !== "string" || !/^[a-f0-9]{64}$/i.test(command.hash))
+        throw new Error("invalid skill revision");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: skillName(command.name),
+        description: skillDescription(command.description),
+        text: skillFileText(command.text),
+        hash: command.hash,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "removeBotSkill":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: skillName(command.name),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreBotSkill":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        archived: skillName(command.archived),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoBotName":
@@ -5045,6 +5183,7 @@ class ViewerSession implements BridgeSession {
         );
       case "createRoutine":
         return client.createRoutine(command.input, command.key, owner, command.stamp);
+      case "readRoutineCreate":
       case "createBriefRoutine":
       case "updateBriefRoutine":
         // Only the engine keeps briefs.
@@ -5075,6 +5214,7 @@ class ViewerSession implements BridgeSession {
       case "runRoutineNow":
         return client.runRoutineNow(command.id, owner, command.listedOn, command.stamp);
       case "removeRoutine":
+        if (command.ifChange !== undefined) return { status: "not-sent", reason: "changed" };
         return client.removeRoutine(command.id, owner, command.listedOn, command.stamp);
       // A gateway deletes a routine at once: there is nothing to put back.
       case "restoreRoutine":
@@ -5306,6 +5446,12 @@ class ViewerSession implements BridgeSession {
       case "undoForgottenMemory":
       case "addMemoryItem":
       case "undoLearnedSkill":
+      case "listBotSkills":
+      case "readBotSkill":
+      case "addBotSkill":
+      case "saveBotSkill":
+      case "removeBotSkill":
+      case "restoreBotSkill":
         // Only the engine keeps these.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":

@@ -136,6 +136,8 @@ export type ConnectionState = {
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
    */
   routineRestore?: boolean;
+  /** The engine proves creates by receipt and guards edits and removals against later changes. */
+  routineGuards?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
   /**
@@ -374,6 +376,8 @@ export type Bot = {
   canUseMac?: boolean;
   /** On the engine, whether the person's profile goes into the bot's turns. */
   usesProfile?: boolean;
+  /** On the engine, goes up each time its agent reports a new list of skills and commands. */
+  commandsRev?: number;
   /**
    * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
    * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while

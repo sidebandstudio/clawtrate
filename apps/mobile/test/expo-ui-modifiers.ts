@@ -38,6 +38,7 @@ export const onGeometryChange = modifier("onGeometryChange");
 export const onSubmit = modifier("onSubmit");
 export const pickerStyle = modifier("pickerStyle");
 export const progressViewStyle = modifier("progressViewStyle");
+export const refreshable = modifier("refreshable");
 export const scrollContentBackground = modifier("scrollContentBackground");
 export const scrollDismissesKeyboard = modifier("scrollDismissesKeyboard");
 export const searchable = modifier("searchable");

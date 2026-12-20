@@ -45,6 +45,7 @@ import {
   remembersGroup,
   THIS_CONVERSATION,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import type { FolderWords } from "../../../../packages/ui/src/live.ts";
 import { MEMORY_WORDS as W } from "../presentation/memory.ts";
 import { useTheme } from "../theme/index.ts";
 
@@ -99,6 +100,7 @@ export function MemoryList({
   bot,
   usesProfile,
   canEdit,
+  missingFolder,
   inRail,
   clean,
   botName,
@@ -111,6 +113,8 @@ export function MemoryList({
   bot: string;
   usesProfile: boolean;
   canEdit: boolean;
+  /** Its words while the bot's folder is missing: every change stays shown but unusable, as on the Mac. */
+  missingFolder: FolderWords | undefined;
   /** The page sits clear of the vertical bar already: the list takes no inset of its own for it. */
   inRail: boolean;
   /** A text the engine gave, as the profile shows such text. */
@@ -138,7 +142,7 @@ export function MemoryList({
       .finally(() => setBusy(false));
   };
   const rows = [listRowBackground(c["bg-bubble"])];
-  const off = disabled(busy || !canEdit);
+  const off = disabled(busy || !canEdit || missingFolder !== undefined);
   const groups = memoryGroups(items, usesProfile);
   // A conversation whose last note was forgotten keeps its section, for the Undo.
   const tasks =
@@ -276,6 +280,11 @@ export function MemoryList({
           ...(inRail ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })] : []),
         ]}
       >
+        {missingFolder && (
+          <Section modifiers={rows}>
+            <Words color="danger">{clean(`${missingFolder.title} ${missingFolder.reason}`)}</Words>
+          </Section>
+        )}
         {failure && (
           <Section modifiers={rows}>
             <Words color="danger">{failure}</Words>

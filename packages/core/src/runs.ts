@@ -647,6 +647,11 @@ export type Run = {
   textSource: "chat" | "agent" | null;
   textItemId: string | null;
   /**
+   * The call recorded on this exact reply (`textItemId`). The first `storedUpTo` UTF-16 units
+   * of `text` match the stored message now. A later write can change them, even on completion.
+   */
+  textCall?: { id: string; storedUpTo: number };
+  /**
    * `textItemId` is an earlier message's: the gateway started another message after it (its
    * `lifecycle` `model` event, sent at each message's start). No call of a later message places it
    * beside itself, nor does that message's preamble item take it.

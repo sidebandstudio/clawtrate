@@ -12,7 +12,8 @@
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
     "./version": "./src/version.ts",
-    "./memory-items": "./src/memory/items.ts"
+    "./memory-items": "./src/memory/items.ts",
+    "./skill-file": "./src/bots/skill-file.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",

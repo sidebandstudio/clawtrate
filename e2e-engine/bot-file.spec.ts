@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { botFile, botNamed, keptBot, pictureBytes } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
-import { PNG, seedFullBot } from "./seed.ts";
+import { PNG, seedBot, seedFullBot } from "./seed.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -96,5 +96,30 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     expect(botFile(madeId!, "SOUL.md", record.run)).toBe(`${JOB}\n`);
   } finally {
     cleanUpEngine(record);
+  }
+});
+
+test("#3632: the four website downloads open for review and add bots with their own jobs", async ({
+  page,
+}) => {
+  await seedBot(URL, "Elm");
+  await page.goto(URL);
+  await expect(page.getByTestId("plus")).toBeVisible();
+  for (const slug of ["inbox-triage", "meeting-prep", "research", "daily-brief"]) {
+    const name = `${slug}.clawtrate-bot.json`;
+    const buffer = readFileSync(new globalThis.URL(`../site/bots/${name}`, import.meta.url));
+    const bot = JSON.parse(buffer.toString("utf8")).bot;
+    await page.locator(".rail-footer .gateway-pill").click();
+    await page.getByRole("menuitem", { name: "Import a bot file…" }).click();
+    const review = page.getByTestId("import-bot");
+    await review
+      .getByTestId("import-input")
+      .setInputFiles({ name, mimeType: "application/json", buffer });
+    await expect(review.getByRole("heading", { name: `Add ${bot.name}?` })).toBeVisible();
+    await expect(review.getByRole("textbox", { name: "What is it for?" })).toHaveValue(bot.job);
+    expect(botNamed(bot.name)).toBeNull();
+    await review.getByTestId("import-add").click();
+    await expect(review).toHaveCount(0);
+    expect(botFile(botNamed(bot.name)!, "SOUL.md")).toBe(`${bot.job}\n`);
   }
 });
