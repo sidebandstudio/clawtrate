@@ -1,5 +1,6 @@
 import {
   ALLOW_ONCE,
+  ALLOWED_LIST_CHARS,
   ALLOWED_MAX,
   allowedOf,
   cleanText,
@@ -413,7 +414,7 @@ const respond = (
 
 const NOT_FOR_GOOD = "That approval can't be allowed for good.";
 const allowedFull = (name: string) =>
-  `${name} already does ${ALLOWED_MAX} things without asking. Remove one in Rules first.`;
+  `${name}'s list of what it does without asking is full. Remove one in Rules first.`;
 
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
@@ -437,8 +438,12 @@ function allowingForGood(
     return { refused: NOT_FOR_GOOD };
   }
   if (bot.allowed.some((each) => sameAllowed(each, allowed))) return { events: [] };
-  if (bot.allowed.length >= ALLOWED_MAX) return { refused: allowedFull(bot.name) };
   const payload = { botId: bot.id, allowed: [...bot.allowed, allowed] };
+  if (
+    payload.allowed.length > ALLOWED_MAX ||
+    JSON.stringify(payload.allowed).length > ALLOWED_LIST_CHARS
+  )
+    return { refused: allowedFull(bot.name) };
   return { events: [{ kind: "bot.allowed", payload }] };
 }
 

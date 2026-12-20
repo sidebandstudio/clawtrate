@@ -3,7 +3,12 @@
 // other action still asks, a rule still wins, and taking it off the list brings the card back.
 
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { ScriptedAgent, type RequestAction, type ScriptStep } from "@clawtrate/agents";
+import {
+  ALLOWED_LIST_CHARS,
+  ScriptedAgent,
+  type RequestAction,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -179,6 +184,38 @@ describe("#3705: Always allow on the engine", () => {
     const shown = await snapshotWhen(peer, taskId, asking);
     expect((shown.requests as Frame[]).find((request) => request.status === "open")).toMatchObject({
       action: GIT_STATUS,
+    });
+  });
+
+  it("#3705: a list as long as an app keeps refuses one more Always allow until a person removes one", async () => {
+    const long = (n: number): RequestAction => ({
+      kind: "command",
+      command: `echo ${String(n).repeat(4_085)}`,
+      exact: true,
+    });
+    const { peer, botId, taskId, send, bot } = await engineWith(
+      [1, 2, 3, 4].map((n) => [ask(`long-${n}`, long(n)), { type: "say", pieces: ["Ok."] }]),
+    );
+    for (const n of [1, 2, 3]) {
+      await send(`Run ${n}`);
+      expect(
+        await answerOpen(peer, taskId, { optionId: "allow_once", always: true }),
+      ).toMatchObject({ ok: true });
+      await snapshotWhen(peer, taskId, turnsEnded(n));
+    }
+    await send("Run 4");
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once", always: true })).toMatchObject({
+      ok: false,
+      reason: "Ada's list of what it does without asking is full. Remove one in Rules first.",
+    });
+    const kept = (await bot()).allowed as Frame[];
+    expect(kept).toHaveLength(3);
+    expect(JSON.stringify(kept).length).toBeLessThanOrEqual(ALLOWED_LIST_CHARS);
+    expect(await command(peer, "bot.update", { botId, allowed: kept.slice(1) })).toMatchObject({
+      ok: true,
+    });
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once", always: true })).toMatchObject({
+      ok: true,
     });
   });
 

@@ -217,6 +217,8 @@ export const ALLOW_ONCE: ReadonlySet<string> = new Set(["allow_once", "accept", 
 export const ALLOWED_MAX = 64;
 /** The longest command, path or tool name kept. */
 export const ALLOWED_MAX_CHARS = 4096;
+/** The most the whole list may take as JSON, as a bot's rules do: an app keeps no more. */
+export const ALLOWED_LIST_CHARS = 16_384;
 
 /**
  * The action an approval's `action` names, as one to allow for good, or none: only where its

@@ -356,8 +356,8 @@ export const MAX_RECORD_CHARS = 2_048;
 export const MAX_AVATAR_CHARS = 32_768;
 /** A bot's rules and their status, as JSON; larger ones are not kept. */
 export const MAX_BOT_RULES_CHARS = 16_384;
-/** A bot's allowed actions, as JSON: as many as the engine keeps, each as long as it keeps one. */
-export const MAX_BOT_ALLOWED_CHARS = 64 * 4_200;
+/** A bot's allowed actions, as JSON: the engine keeps no longer list (`ALLOWED_LIST_CHARS`). */
+export const MAX_BOT_ALLOWED_CHARS = 16_384;
 /** The tools a bot's agent said it has, and each one's name, as the engine keeps them. */
 export const MAX_BOT_TOOLS = 256;
 export const MAX_BOT_TOOL_CHARS = 512;
