@@ -143,7 +143,7 @@ import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
-import { availableMac, engineMachine } from "./format.ts";
+import { availableScreen, engineMachine } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { useWait } from "./OtherComputer.tsx";
@@ -2170,7 +2170,7 @@ export function Shell({
                   tab={
                     state.connection.engine &&
                     workTab === "computer" &&
-                    (bot?.canUseMac === undefined || !availableMac(state.connection))
+                    !availableScreen(state.connection, bot)
                       ? "details"
                       : workTab
                   }
