@@ -239,7 +239,7 @@ test("#3783: a question answered on another device goes quiet here and closes it
 test("#3783: a notification chosen in the moment before its question is answered elsewhere opens the task as it has become, and answers nothing", async ({
   page,
 }) => {
-  const botId = await seedBot(own.url, "Burnet");
+  const botId = await seedBot(own.url, "Fleabane");
   const here = await openViewer(own.url);
   const other = await openViewer(own.otherUrl);
   const notified = await notifications(here);
@@ -268,7 +268,7 @@ test("#3783: a notification chosen in the moment before its question is answered
     // The task it names opens as it has become: the other device's answer, once, and no card.
     await page
       .getByTestId("bot-list")
-      .getByRole("button", { name: /^Burnet(,|$)/ })
+      .getByRole("button", { name: /^Fleabane(,|$)/ })
       .click();
     await expect(
       page.getByTestId("transcript").getByText("Watered the bed you chose."),

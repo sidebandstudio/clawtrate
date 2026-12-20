@@ -326,6 +326,41 @@ it("#3721: a bot's notification switch follows its home across a restart with ma
   expect((await older.notifications.get()).off).toEqual(["marlow"]);
 });
 
+/** A task with nothing open on the record: it neither waits, runs nor is queued. */
+const ended = (key: string) => task(key, { status: "idle" });
+
+it("#3783: a question still open while its task runs, is queued or waits on another request keeps its notification, closed once nothing is open", async () => {
+  const app = await host();
+  const a = "agent:marlow:a";
+  app.notifications.update(state([task(a)]), false);
+  app.notifications.update(state([askingFor(a, "q1")]), true);
+  const q1 = () => app.shown[0]!;
+  expect(app.shown).toHaveLength(1);
+  // A later message runs, then another waits its turn, with q1 still open on the record.
+  for (const status of ["running", "queued"] as const) {
+    app.notifications.update(state([task(a, { status })]), true);
+    expect(q1().closed).toBe(false);
+  }
+  // That run asks for approval a2: the task waits on a2, and q1 is still open.
+  app.notifications.update(
+    state([
+      task(a, {
+        status: "waiting",
+        waitingFor: "approval",
+        asking: { requestId: "a2", kind: "approval", prompt: "Run it?", createdAt: 2 },
+      }),
+    ]),
+    true,
+  );
+  expect(q1().closed).toBe(false);
+  // The run ends and the task waits on q1 again: neither is closed, for either may be open.
+  app.notifications.update(state([askingFor(a, "q1")]), true);
+  expect(app.shown.map((each) => each.closed)).not.toContain(true);
+  // Answered, and nothing open on the task: now every one of its notifications closes.
+  app.notifications.update(state([ended(a)]), true);
+  expect(app.shown.map((each) => each.closed)).not.toContain(false);
+});
+
 it("#3783: a request's notification goes once its task moves past it, only that one, and the same request asked again makes none", async () => {
   const app = await host();
   const a = "agent:marlow:a";
@@ -338,8 +373,9 @@ it("#3783: a request's notification goes once its task moves past it, only that 
     ["Pip", false],
   ]);
 
-  // Answered elsewhere: Marlow's task runs on, and its notification is closed; Pip's stays.
-  app.notifications.update(state([task(a), askingFor(b, "r2")]), true);
+  // Answered elsewhere and its run over: nothing open on Marlow's task, and its notification is
+  // closed; Pip's stays.
+  app.notifications.update(state([ended(a), askingFor(b, "r2")]), true);
   expect(banners()).toEqual([
     ["Marlow", true],
     ["Pip", false],
@@ -363,7 +399,7 @@ it("#3783: a request's notification goes once its task moves past it, only that 
   // own, and a catch-up that settles Pip's closes Pip's.
   app.notifications.update(state([askingFor(a, "r1"), askingFor(b, "r2")]), false);
   app.notifications.update(state([askingFor(a, "r3"), askingFor(b, "r2")]), true);
-  app.notifications.update(state([askingFor(a, "r3"), task(b)]), false);
+  app.notifications.update(state([askingFor(a, "r3"), ended(b)]), false);
   expect(banners()).toEqual([
     ["Marlow", true],
     ["Pip", true],
@@ -396,7 +432,7 @@ it("#3783: on Windows a request answered before its toast is made is closed once
   // The first and the last are answered elsewhere before any toast is made.
   const answered = (n: number) => n === 0 || n === MAX_NOTICES_SHOWN;
   app.notifications.update(
-    state(keys.map((key, n) => (answered(n) ? task(key) : askingFor(key, `r${n}`)))),
+    state(keys.map((key, n) => (answered(n) ? ended(key) : askingFor(key, `r${n}`)))),
     true,
   );
   win.make();
