@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const file = "ClawtrateEnergySaver.exe";
 
-/** Compile energy-saver.c in its own directory with the installed VS 2022 compiler and SDK. */
+/** Compile energy-saver.c in its own directory with the installed MSVC compiler and Windows SDK. */
 export async function compileEnergySaver(scratch: string): Promise<void> {
   const programFiles = process.env["ProgramFiles(x86)"];
   if (!programFiles) throw new Error("Build the Energy Saver helper on Windows.");
@@ -22,7 +22,7 @@ export async function compileEnergySaver(scratch: string): Promise<void> {
       "-products",
       "*",
       "-version",
-      "[17.0,18.0)",
+      "[17.0,)",
       "-requires",
       "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
       "-find",
@@ -32,7 +32,7 @@ export async function compileEnergySaver(scratch: string): Promise<void> {
   );
   const vcvars = stdout.trim();
   if (!vcvars)
-    throw new Error("Install Visual Studio 2022 with C++ x64 tools and the Windows SDK.");
+    throw new Error("Install Visual Studio 2022 or later with C++ x64 tools and the Windows SDK.");
 
   // vcvars64 sets up the compiler and SDK in the command interpreter that runs it.
   const command =

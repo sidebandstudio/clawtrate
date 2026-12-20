@@ -16,7 +16,7 @@ On macOS, `pnpm check:packaged` builds its own ad hoc signed app for the current
 
 ## On Windows
 
-On x64 Windows, install Node.js 26, pnpm 11 and Git. In the installer for Visual Studio 2022 or its Build Tools, select **Desktop development with C++** and include the MSVC x64/x86 build tools and a Windows SDK. The build uses `vswhere.exe` to find the compiler. You can build from a regular terminal without administrator rights or the OpenClaw CLI.
+On x64 Windows, install Node.js 26, pnpm 11 and Git. Install Visual Studio or Build Tools for Visual Studio, version 2022 or later. Select **Desktop development with C++** and include the MSVC x64/x86 build tools and a Windows SDK. The build uses `vswhere.exe` to find the compiler. You can build from a regular terminal without administrator rights or the OpenClaw CLI.
 
 Clone with LF line endings. Git for Windows converts to CRLF by default.
 
