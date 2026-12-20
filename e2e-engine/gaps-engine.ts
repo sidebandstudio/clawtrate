@@ -77,8 +77,30 @@ const tool = (id: string, name: string, input: Record<string, unknown>): ScriptS
 
 const say = (words: string): ScriptStep => ({ type: "say", pieces: [words] });
 
+/** What one bot asks another in the checks of asking another bot, and the answer it gets. */
+export const ASKED = {
+  request: "Which item leads the morning brief?",
+  answer: "The weather leads, then the calendar.",
+} as const;
+
+/** How many "ask …" calls this process's agents made: each call's id is its own, as an agent's. */
+let asks = 0;
+
 /** The script a turn of this file's agents plays, by the words of its text. */
 export function gapScript(text: string): ScriptStep[] {
+  // "ask June: …": the words after the colon go to that bot with `message_bot`, not waiting.
+  const ask = /^ask (\S+): (.+)$/i.exec(text);
+  if (ask !== null)
+    return [
+      tool(`ask-${++asks}`, "message_bot", { bot: ask[1]!, message: ask[2]!.trim() }),
+      say(`I'll pass on what ${ask[1]} says.`),
+    ];
+  // "read task …": the engine's `read_task` on that task, whatever comes of it.
+  const read = /^read task (\S+)$/i.exec(text);
+  if (read !== null)
+    return [tool(`read-${++asks}`, "read_task", { task_id: read[1]! }), say("I tried to read it.")];
+  // The other bot's answer to that, once the check lets its pause go.
+  if (text === ASKED.request) return [{ type: "pause", ms: 1 }, say(ASKED.answer)];
   // "start a task to …, then message Kestrel about …": both of the engine's starts in one turn.
   const both = /\bstart a task to (.+?), then message (\S+) about (.+)$/i.exec(text);
   if (both !== null)

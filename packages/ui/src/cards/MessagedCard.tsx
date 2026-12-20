@@ -175,8 +175,10 @@ export function BotMessageCardView({
   // Lands only when the state moves on from in flight, not when the connection drops.
   const landed = useLanded(LIVE_STATES.has(key));
   const first = firstLineOf(card.text);
-  // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
-  const onlyTask = env.connection.engine === true && card.text === null && card.reply === null;
+  // The engine gave no message (one from before it kept them), or the recipient's task is settled,
+  // gone or not listed here: what has become of the conversation, in the recipient's task.
+  const onlyTask =
+    env.connection.engine === true && (card.text === null || card.unavailable !== undefined);
   const domId = cardDomId({ kind: "bot-message", id: card.id });
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
 
@@ -230,7 +232,8 @@ export function BotMessageCardView({
   const canOpen = opens !== null && env.openTask !== null;
   // A follow-up to a task the bot started names that task, not the bot.
   const target = task ? task.title : recipient.name;
-  const [, , tone] = MESSAGED_STATES[key];
+  // A refused line is a warning: it needs the person to look, though nothing went wrong in a run.
+  const tone = card.refused ? "warn" : MESSAGED_STATES[key][2];
 
   // One short line in the conversation, centred, that names the recipient; opened, the exchange.
   // While the message is in flight the recipient's Clawling works and a sweep crosses the line;
@@ -297,7 +300,20 @@ export function BotMessageCardView({
           </ol>
         ) : (
           <ol className="exchange">
-            <SentItem sender={sender} verb={sentVerb(key)} at={card.requestedAt} text={card.text} />
+            <SentItem
+              sender={sender}
+              verb={sentVerb(key)}
+              at={card.requestedAt}
+              text={card.text}
+              chips={
+                card.textCut &&
+                opens !== null && (
+                  <p className="exchange-note" data-testid="exchange-cut">
+                    The rest is in {recipient.name}'s task.
+                  </p>
+                )
+              }
+            />
             {cameBack}
           </ol>
         )}

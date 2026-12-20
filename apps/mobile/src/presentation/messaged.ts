@@ -248,16 +248,19 @@ export function messagedView(
   const recipient = recipientName(card, env.bots);
   const recipientBot = named(botFor(env.bots, recipient.id, recipient.name), env);
   const sender = named(env.bot ?? botFor(env.bots, null, "The bot"), env);
-  const [mark, word, tone] = MESSAGED_STATES[key];
+  const [mark, word, stateTone] = MESSAGED_STATES[key];
+  // A refused line is a warning, as the desktop's.
+  const tone = card.refused ? "warn" : stateTone;
   // The call's payload is kept whole or not at all (`isMessagedStep`), so its texts aren't cut; an
   // error may be the step's own, which core may have cut, so it is scrubbed as a run's ending is.
   const text = card.text === null ? null : scrub(card.text, env);
   const error = card.error === null ? null : scrub(card.error, env, true);
   const first = firstLineOf(text);
   const shown = env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
-  // The engine's call (`Step.messaged`) gave neither the message nor a reply, as the desktop's card.
-  const engine = step?.messaged !== undefined;
-  const onlyTask = engine && text === null && card.reply === null;
+  // The engine's call (`Step.messaged`) gave no message (one from before it kept them), or its
+  // task is settled, gone or not listed here, as the desktop's card.
+  const engine = step?.messaged !== undefined || step?.asking !== undefined;
+  const onlyTask = engine && (text === null || card.unavailable !== undefined);
   let back: CameBack;
   if (key === "working") {
     const at = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);

@@ -94,7 +94,9 @@ function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
  * The bot a call messaged, by its id and its name, the task the call started and that task's first
  * turn when the engine named it (`messagedOf`).
  */
-export type Messaged = NonNullable<Step["messaged"]> & { name: string };
+export type Messaged =
+  | (NonNullable<Step["messaged"]> & { name: string; asked?: string; answer?: string })
+  | { name: string; asking: NonNullable<Step["asking"]>; asked: string };
 
 /**
  * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
@@ -105,17 +107,20 @@ export type Messaged = NonNullable<Step["messaged"]> & { name: string };
  */
 export function stepOf(
   item: WorkItem,
-  messaged: Messaged | null = null,
+  called: Messaged | null = null,
   startedTask: string | null = null,
 ): Step {
+  // A call that started no task yet keeps its own row's place as the message's line.
+  const asking = called !== null && "asking" in called ? called : null;
+  const messaged = called !== null && !("asking" in called) ? called : null;
+  const asked = called?.asked;
+  const answer = messaged?.answered === true ? messaged.answer : undefined;
   const reasoning = item.kind === "thinking";
   const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
   const status = STEP_STATUS[item.status] ?? "unknown";
   const open = status === "running";
   const { toolName, args } =
-    messaged === null
-      ? callOf(item)
-      : { toolName: BOT_MESSAGE_TOOL, args: { label: messaged.name } };
+    called === null ? callOf(item) : { toolName: BOT_MESSAGE_TOOL, args: { label: called.name } };
   const started = messaged?.taskId ?? startedTask;
   const engineTitle = item.engineTitle === undefined ? null : engineRowTitle(item.engineTitle);
   return {
@@ -127,11 +132,13 @@ export function stepOf(
     status,
     startedAt: item.startedAt ?? null,
     endedAt: item.endedAt ?? null,
-    // The title is enough for Readable, but the engine does not keep the call's input for Raw.
-    argsText: null,
-    // While it runs, what it has written so far; once done, its output (a command's tail).
+    // The title is enough for Readable, but the engine does not keep the call's input for Raw. A
+    // message to another bot keeps what it asked, as its record says.
+    argsText: asked === undefined ? null : text(asked),
+    // While it runs, what it has written so far; once done, its output (a command's tail). A call
+    // that waited for another bot's reply returned that reply.
     output: detail !== null && (open || reasoning) ? text(detail) : null,
-    result: open || reasoning ? null : text(detail ?? ""),
+    result: answer !== undefined ? text(answer) : open || reasoning ? null : text(detail ?? ""),
     error: null,
     approvalId: null,
     failureKind: null,
@@ -159,8 +166,10 @@ export function stepOf(
             ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
             ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
             ...(messaged.replied ? { replied: true as const } : {}),
+            ...(answer !== undefined ? { answered: true as const } : {}),
           },
         }),
+    ...(asking === null ? {} : { asking: asking.asking }),
     ...(startedTask === null ? {} : { startedTask }),
     // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
     // Its title as the row shows it, which keeps the step within its bound.

@@ -381,7 +381,7 @@ describe("Messaged cards from the engine's state", () => {
     expect(say("messaged-approval")).toBe(
       "This message waits for your approval. Nothing has been sent.",
     );
-    expect(say("messaged-sent")).toBe("Marlow received it. No reply yet.");
+    expect(say("messaged-sent")).toBe("Received. No reply yet.");
     expect(say("messaged-no-reply")).toBe("Finished. The answer is in Marlow's task.");
     expect(say("messaged-no-reply-timeout")).toMatch(
       /^The message was sent, and no reply came in time\./,

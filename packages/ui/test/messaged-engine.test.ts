@@ -189,7 +189,8 @@ describe("a message to another bot whose reply came back", () => {
       ["m4", "sent"],
     ]);
     expect(MESSAGED_STATES.replied[1]).toBe("Replied");
-    // The reply keeps its own line: the card opens to where the conversation is, as before.
+    // A record from before an engine kept a call's words: the reply keeps its own line alone, and
+    // the card opens to where the conversation is, as before.
     expect(cards[1]!.reply).toBeNull();
     expect(cards[1]!.text).toBeNull();
   });
@@ -273,5 +274,146 @@ describe("the short line a message from another bot folds to", () => {
   it("F-125 F-469: waiting for the person reads amber, a failure red, on the folded line", () => {
     expect(RECEIVED_STATES.waiting[2]).toBe("warn");
     expect(RECEIVED_STATES.failed[2]).toBe("danger");
+  });
+});
+
+describe("what one bot asked another, and the answer (#3844)", () => {
+  const WORDS = "Which disks on the build server are nearly full?";
+  const ANSWER = "Disk 2 is at 94%.";
+  /** Ada's one call, as its item's events say it, then `replies` as in `folded`. */
+  function asked(
+    items: readonly Record<string, unknown>[],
+    replies: readonly { from: string; text: string }[] = [],
+  ) {
+    const empty = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: 0,
+      task,
+      messages: [],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    const call = (payload: Record<string, unknown>) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId: "i1",
+        kind: "tool_call",
+        title: "clawtrate: message_bot",
+        engineTool: "message_bot",
+        detail: null,
+        ...payload,
+      });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Ask Marlow",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      ...items.map(call),
+      ...replies.map(({ from, text }, n) =>
+        event("message.sent", {
+          messageId: `r${n}`,
+          role: "person",
+          text,
+          ordinal: n + 2,
+          fromBot: "marlow",
+          fromTask: from,
+        }),
+      ),
+    ]);
+    const transcript = transcriptOf("t1", record, 5, undefined, bots, tasks);
+    const [card] = selectMessageCards(transcript, {}).botMessages;
+    return { card: card!, transcript };
+  }
+  const note = (card: ReturnType<typeof asked>["card"]) =>
+    botMessageNote(
+      botMessageKey(card),
+      card,
+      { sender: "Ada", recipient: "Marlow" },
+      [],
+      undefined,
+    );
+
+  it("a call whose record kept its words shows them, and a receipt until a reply comes back", () => {
+    const { card } = asked([{ status: "completed", startedTaskId: "m2", asked: WORDS }]);
+    expect([botMessageKey(card), card.text, card.reply]).toEqual(["sent", WORDS, null]);
+    expect(note(card)).toBe("Received. No reply yet.");
+  });
+
+  it("a reply that came back from another task is never this call's answer", () => {
+    const { card } = asked(
+      [{ status: "completed", startedTaskId: "m2", asked: WORDS }],
+      [{ from: "m3", text: ANSWER }],
+    );
+    expect([botMessageKey(card), card.reply]).toEqual(["sent", null]);
+  });
+
+  it("the reply that came back from its own task is its answer, the message it came back as named", () => {
+    const { card, transcript } = asked(
+      [{ status: "completed", startedTaskId: "m2", asked: WORDS }],
+      [{ from: "m2", text: ANSWER }],
+    );
+    expect([botMessageKey(card), card.text, card.reply]).toEqual([
+      "replied",
+      WORDS,
+      { text: ANSWER },
+    ]);
+    expect(card.replyItemId).toBe(transcript.interSession[0]?.itemId);
+  });
+
+  it("a call that waited and was given the answer shows that answer, not the call's own result", () => {
+    const { card } = asked([
+      {
+        status: "completed",
+        startedTaskId: "m2",
+        asked: WORDS,
+        answer: ANSWER,
+        detail: "Some other words of the program's.",
+      },
+    ]);
+    expect([botMessageKey(card), card.reply, card.replyItemId]).toEqual([
+      "replied",
+      { text: ANSWER },
+      undefined,
+    ]);
+  });
+
+  it("while it runs, only begun, named as the call named the bot; a later event that says less drops it", () => {
+    const running = asked([{ status: "running", asked: WORDS, askedBot: "marlow" }]).card;
+    expect([botMessageKey(running), running.text, running.recipient.agentId]).toEqual([
+      "call-started",
+      WORDS,
+      "marlow",
+    ]);
+    expect(botLine(botMessageKey(running), false, false).verb).toBe("Messaging");
+    expect(
+      asked([{ status: "running", asked: WORDS, askedBot: "marlow" }, { status: "running" }])
+        .transcript.runs[0]!.steps[0]!.asking,
+    ).toBeUndefined();
+  });
+
+  it("refused: not sent, nothing reached the bot, with the engine's words, and nothing to open", () => {
+    const { card } = asked([
+      { status: "running", asked: WORDS, askedBot: "Marlow" },
+      { status: "failed", asked: WORDS, askedBot: "Marlow", detail: "You can't message Marlow." },
+    ]);
+    expect([botMessageKey(card), card.refused, card.error]).toEqual([
+      "not-sent",
+      true,
+      "You can't message Marlow.",
+    ]);
+    expect(note(card)).toBe("Nothing reached Marlow.");
+    expect(card.recipient.sessionKey).toBeNull();
+    // A bot no list names is named as the call named it.
+    const unknown = asked([
+      { status: "failed", asked: WORDS, askedBot: "Nobody", detail: "No bot is named Nobody." },
+    ]).card;
+    expect([unknown.recipient.agentId, unknown.recipient.label]).toEqual([null, "Nobody"]);
   });
 });

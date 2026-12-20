@@ -734,9 +734,14 @@ export function botMessageNote(
     case "call-started":
       return `${s} began this call. Nothing yet shows that it was made.`;
     case "sent":
-      // A gateway's send that went always carries its status; the engine's carries none, and no
-      // reply tied to it, so it claims none.
-      return card.resultStatus === null ? conversationLine(r) : `${r} received it. No reply yet.`;
+      // A gateway's send that went always carries its status; the engine's carries none. The
+      // engine's that names its words started the task they were given to, and no reply came back.
+      return card.resultStatus === null && card.text === null
+        ? conversationLine(r)
+        : "Received. No reply yet.";
+    case "replied":
+      // Replied with no reply to show here: it is in the recipient's task.
+      return conversationLine(r);
     case "recipient-waiting":
       return `${r} is waiting on its user in its own task: it asked a question, or it needs an approval.`;
     case "no-reply":
@@ -754,7 +759,10 @@ export function botMessageNote(
     case "blocked":
       return `A messaging rule stopped this${card.error ? `: ${card.error}` : ""}. Nothing was sent.`;
     case "not-sent":
-      return notSentLine(approvalOf(card.approvalId, approvals), s, run);
+      // The engine refused the call before it started anything: it says why (`error`).
+      return card.refused
+        ? `Nothing reached ${r}.`
+        : notSentLine(approvalOf(card.approvalId, approvals), s, run);
     case "unknown":
       return senderStopped(run)
         ? `${s} was stopped before the call returned. The gateway cannot say whether ${r} received it.`

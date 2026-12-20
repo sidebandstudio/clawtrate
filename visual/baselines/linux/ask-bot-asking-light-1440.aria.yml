@@ -1,0 +1,13 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 5:21 PM
+  - group "You":
+    - paragraph: The nightly backup keeps failing. Ask Marlow which disks are nearly full.
+  - toolbar "Actions for your message":
+    - button "Add a reaction to your message"
+    - button "Reply in a thread to your message"
+    - button "More for your message"
+  - group: Messaging Marlow · Which disks on the build server are nearly full?
+  - 'button "Otto, working: Messaging Marlow. Show the action."': Messaging Marlow · 1 action
+  - status

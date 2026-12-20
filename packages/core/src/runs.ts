@@ -243,10 +243,22 @@ export type Step = {
     unavailable?: "archived" | "gone" | "unlisted";
     /**
      * The other bot's reply came back to this task: a message here names that task as the one it
-     * came from (the record's `fromTask`). The reply is its own "Message from" line.
+     * came from (the record's `fromTask`), and the reply is its own "Message from" line; or the
+     * call waited and was given it (`answered`).
      */
     replied?: true;
+    /**
+     * The call waited and was given the other bot's reply, which is the step's `result`. The words
+     * the call asked are its `argsText`, on every such step whose record kept them.
+     */
+    answered?: true;
   };
+  /**
+   * On the engine, a `message_bot` call that has started no task: running (its record names it
+   * only once it returns), or refused, so nothing reached the bot. The bot as the call named it,
+   * and that bot's id when it is a listed bot; the words it asked are the step's `argsText`.
+   */
+  asking?: { to: string; botId?: string };
   /**
    * On the engine, a `start_task` call that started a task of the bot's own: that task, which
    * draws the call as its "Started a task" card (`selectStartedTasks`).

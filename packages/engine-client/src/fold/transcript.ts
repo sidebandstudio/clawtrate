@@ -45,6 +45,7 @@ import {
   drawnAs,
   questionCard,
 } from "./cards.ts";
+import { askedOf } from "./events.ts";
 import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
@@ -561,7 +562,21 @@ function listedIndexOf(tasks: Listed): ListedIndex {
   return index;
 }
 
-/** The handoff confirms the send. Older engines named only the started task. */
+/**
+ * The listed bot a `message_bot` call named, as the engine finds it: by its id, else the one bot
+ * with that name in any case.
+ */
+function namedBot(botNames: ReadonlyMap<string, string>, bot: string): string | undefined {
+  if (botNames.has(bot)) return bot;
+  const named = [...botNames].filter(([, name]) => name.toLowerCase() === bot.toLowerCase());
+  return named.length === 1 ? named[0]![0] : undefined;
+}
+
+/**
+ * The handoff confirms the send. Older engines named only the started task. A call of the engine's
+ * own `message_bot` that started no task yet, running or refused, is its line all the same, named
+ * from what the record kept of it (`asking`).
+ */
 function messagedOf(
   item: WorkItem,
   task: Task | null,
@@ -570,12 +585,26 @@ function messagedOf(
   repliedFrom: ReadonlySet<string>,
 ): Messaged | null {
   const taskId = item.startedTaskId;
+  const { asked, askedBot } = askedOf(item);
+  if (
+    item.kind === "tool_call" &&
+    taskId === undefined &&
+    item.engineTool === "message_bot" &&
+    (item.status === "running" || item.status === "failed") &&
+    asked !== undefined &&
+    askedBot !== undefined
+  ) {
+    const botId = namedBot(botNames, askedBot);
+    const name = botId === undefined ? askedBot : botNames.get(botId)!;
+    return { name, asked, asking: { to: name, ...(botId === undefined ? {} : { botId }) } };
+  }
   if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
   const botId = item.messagedBotId ?? listedIndex.ownerByTask.get(taskId);
   if (botId === undefined || task === null || botId === task.botId) return null;
   const name = botNames.get(botId);
   if (name === undefined && item.messagedBotId === undefined) return null;
   const listed = name !== undefined && (listedIndex.keysByBot.get(botId)?.has(taskId) ?? false);
+  const { answer } = askedOf(item);
   const unavailable =
     item.targetState === "archived" || item.targetState === "gone"
       ? item.targetState
@@ -588,7 +617,9 @@ function messagedOf(
     taskId,
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
-    ...(repliedFrom.has(taskId) ? { replied: true as const } : {}),
+    ...(repliedFrom.has(taskId) || answer !== undefined ? { replied: true as const } : {}),
+    ...(asked === undefined ? {} : { asked }),
+    ...(answer === undefined ? {} : { answer, answered: true as const }),
   };
 }
 

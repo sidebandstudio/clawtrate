@@ -4,6 +4,9 @@ import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
   ENGINE_TOOL_NAME,
   MAX_ENGINE_TITLE_CHARS,
+  MAX_ANSWER_CHARS,
+  MAX_ASKED_BOT_CHARS,
+  MAX_ASKED_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
   type AgentRequest,
@@ -75,6 +78,33 @@ const startedTask = (
         ...(startedId(payload.startedTurnId) ? { startedTurnId: payload.startedTurnId } : {}),
       }
     : {};
+
+const within = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value !== "" && value.length <= max;
+
+/**
+ * A `message_bot` call's words, the bot it named and the answer it was given, as an event names
+ * them; nothing for any other item. Each event says them whole, so none it leaves out stays.
+ */
+export const askedOf = (
+  payload: Pick<WorkItem, "asked" | "askedBot" | "answer"> | Payload,
+): Pick<WorkItem, "asked" | "askedBot" | "answer"> =>
+  within(payload.asked, MAX_ASKED_CHARS)
+    ? {
+        asked: payload.asked,
+        ...(within(payload.askedBot, MAX_ASKED_BOT_CHARS) ? { askedBot: payload.askedBot } : {}),
+        ...(within(payload.answer, MAX_ANSWER_CHARS) ? { answer: payload.answer } : {}),
+      }
+    : {};
+
+/** An item without what an earlier event said it asked, for the next event to say again. */
+function withoutAsked(item: WorkItem): WorkItem {
+  const rest = { ...item };
+  delete rest.asked;
+  delete rest.askedBot;
+  delete rest.answer;
+  return rest;
+}
 
 /**
  * An item's call of the engine's own tool, its title and whether it found its item already there,
@@ -665,6 +695,7 @@ export const PROJECT: Record<string, Projector> = {
       title: text(payload, "title"),
       detail: payload.detail ?? null,
       ...startedTask(payload),
+      ...askedOf(payload),
       // As the projector keeps them: an event that carries none leaves the earlier ones.
       ...(Array.isArray(payload.changes) ? { changes: payload.changes as TaskChange[] } : {}),
     };
@@ -680,7 +711,7 @@ export const PROJECT: Record<string, Projector> = {
         record.items,
         (item) => item === known,
         (item) => ({
-          ...item,
+          ...withoutAsked(item),
           ...fields,
           ...(item.engineTool === undefined ? engine : {}),
           ...(item.engineTool !== undefined &&

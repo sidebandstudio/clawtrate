@@ -610,7 +610,9 @@ export const STEP: Bound = flagged<Step>()({
     turnId: ID,
     unavailable: ENUM,
     replied: FLAG,
+    answered: FLAG,
   }),
+  asking: object<NonNullable<Step["asking"]>>()({ to: text(MAX_NAME_CHARS), botId: ID }),
   startedTask: ID,
   // A tool's name is an id: a cut one would name another tool. The engine's are at most 64
   // letters (`ENGINE_TOOL_NAME`), 66 JSON characters with its quotes, and a client drops a longer

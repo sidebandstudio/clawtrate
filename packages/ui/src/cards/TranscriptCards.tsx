@@ -441,8 +441,13 @@ function related(
       text: card.reply!.text,
       at: card.resultAt,
     }));
+  // A reply a card shows is the message it came back as: listed once, as that card's reply.
+  const shown = new Set(selected.botMessages.flatMap((card) => card.replyItemId ?? []));
   const incoming = env.transcript.interSession
-    .filter((message) => same(message.sourceSessionKey, message.senderAgentId))
+    .filter(
+      (message) =>
+        same(message.sourceSessionKey, message.senderAgentId) && !shown.has(message.itemId),
+    )
     .map((message) => ({
       id: message.itemId,
       who: recipientBot(env, message.senderAgentId),

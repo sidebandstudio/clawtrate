@@ -7,6 +7,6 @@
       - text: "Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines."
     - listitem:
       - text: Marlow
-      - paragraph: Marlow received it. No reply yet.
+      - paragraph: Received. No reply yet.
   - button "Open this message in Marlow's task": Open in Marlow
   - button "Raw"

@@ -103,8 +103,17 @@ export type BotMessageCard = {
   recipient: Recipient;
   /** `args.message`. */
   text: string | null;
+  /** `text` is only the start of the message: the rest did not fit what this app keeps. */
+  textCut?: true;
+  /** On the engine, the call was refused before it started anything: `error` says why. */
+  refused?: true;
   /** `result.details.reply`. A late reply is never attached: no identifier ties it to one card. */
   reply: { text: string } | null;
+  /**
+   * On the engine, the message the reply came back as (`InterSessionMessage.itemId`), which names
+   * the task this call started: the same words, so a list of the exchange shows them once.
+   */
+  replyItemId?: string;
   /** `result.details.runId`: the recipient's run. */
   recipientRunId: string | null;
   unavailable?: NonNullable<Step["messaged"]>["unavailable"];
@@ -421,16 +430,28 @@ function recipientState(run: LinkedRun | undefined): BotMessageState | null {
 
 /**
  * The Messaged card of an engine's `message_bot` call that started a task (`Step.messaged`): sent,
- * to that bot, opening that task at the run its message started, when the engine named it; replied
- * once the record has that bot's reply back in this task, which stays its own line, so the card
- * holds no reply. The engine keeps no status, so the card claims none (`resultStatus` null); the
- * call's result is its own words.
+ * to that bot, opening that task at the run its message started, when the engine named it, with the
+ * words it asked as the record kept them (`argsText`); replied once the record has that bot's reply
+ * back in this task, which stays its own line too, or the call waited and was given it (its
+ * `result`). The engine keeps no status, so the card claims none (`resultStatus` null).
  */
 function engineMessageCard(
   step: Step,
   run: Run,
   messaged: NonNullable<Step["messaged"]>,
+  interSession: readonly InterSessionMessage[],
 ): BotMessageCard {
+  const back = interSession.find(
+    (message) =>
+      message.sourceSessionKey === messaged.taskId && message.senderAgentId === messaged.botId,
+  );
+  const reply = messaged.answered ? (step.result?.text ?? "") : (back?.text ?? "");
+  // Held only where the card shows it: under the words it asked, while that task is there.
+  const shown =
+    messaged.replied === true &&
+    reply !== "" &&
+    step.argsText !== null &&
+    messaged.unavailable === undefined;
   return {
     id: step.id,
     stepId: step.id,
@@ -442,8 +463,10 @@ function engineMessageCard(
       label: null,
       source: "result",
     },
-    text: null,
-    reply: null,
+    text: step.argsText?.text ?? null,
+    ...(textCut(step) ? { textCut: true as const } : {}),
+    reply: shown ? { text: reply } : null,
+    ...(shown && !messaged.answered && back !== undefined ? { replyItemId: back.itemId } : {}),
     recipientRunId: messaged.turnId ?? null,
     ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
     recipientRunState: null,
@@ -461,13 +484,60 @@ function engineMessageCard(
   };
 }
 
+/** The words a call asked are only the start of what it asked: the rest did not fit the step. */
+const textCut = (step: Step): boolean =>
+  step.argsText !== null && step.argsText.totalChars > step.argsText.text.length;
+
+/**
+ * The Messaged card of an engine's `message_bot` call that has started no task (`Step.asking`):
+ * while it runs, only begun; refused, not sent, with the engine's words for why. Named as the call
+ * named the bot, and by that bot's id when it is a listed one; nothing opens a task.
+ */
+function engineAskingCard(
+  step: Step,
+  run: Run,
+  asking: NonNullable<Step["asking"]>,
+): BotMessageCard {
+  const refused = step.status === "failed";
+  return {
+    id: step.id,
+    stepId: step.id,
+    toolCallId: step.toolCallId,
+    runId: run.id,
+    recipient: {
+      sessionKey: null,
+      agentId: asking.botId ?? null,
+      label: asking.to,
+      source: "arguments",
+    },
+    text: step.argsText?.text ?? null,
+    ...(textCut(step) ? { textCut: true as const } : {}),
+    reply: null,
+    recipientRunId: null,
+    recipientRunState: null,
+    recipientRunHasAnswer: false,
+    resultStatus: null,
+    error: refused ? step.result?.text || null : null,
+    ...(refused ? { refused: true as const } : {}),
+    deliveryUncertain: false,
+    state: refused ? "not-sent" : "started",
+    approvalId: null,
+    requestedAt: step.startedAt,
+    sentAt: null,
+    resultAt: refused ? step.endedAt : null,
+    endedAt: step.endedAt,
+    correction: step.correction,
+  };
+}
+
 function botMessageCard(
   step: Step,
   run: Run,
   raw: StepRaw | null,
   input: CardInput,
 ): BotMessageCard {
-  if (step.messaged) return engineMessageCard(step, run, step.messaged);
+  if (step.messaged) return engineMessageCard(step, run, step.messaged, input.interSession ?? []);
+  if (step.asking) return engineAskingCard(step, run, step.asking);
   const args = callArgs(raw);
   const body = resultBody(raw);
   const details = sendDetails(body);
