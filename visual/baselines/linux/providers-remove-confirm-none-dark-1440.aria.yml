@@ -8,7 +8,8 @@
     - heading "Settings" [level=2]
     - button "Your plan"
     - button "Subscriptions"
-    - button "Machines"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
@@ -29,7 +30,7 @@
   - button "Remove…"
   - alertdialog "Remove Your ChatGPT plan · Side project?":
     - heading "Remove Your ChatGPT plan · Side project?" [level=2]
-    - paragraph: Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.
+    - paragraph: Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.
     - button "Cancel"
     - button "Remove"
   - status

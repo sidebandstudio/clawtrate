@@ -127,7 +127,7 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     await expect(page.getByTestId("limit-never")).toHaveCount(0);
     await expect(page.getByTestId("limits")).not.toContainText("OpenCode");
     await picture(page, "usage-not-installed");
-    await settings.getByRole("button", { name: "Machines", exact: true }).click();
+    await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
     await page.getByText(/Bots here work while this Mac is on/).click();
     await settings.locator('[data-page="agents"]').first().click();

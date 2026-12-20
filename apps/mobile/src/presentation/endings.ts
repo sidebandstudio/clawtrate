@@ -186,7 +186,7 @@ function stopNote(
     ending.timeouts !== null
       ? [
           `Stopped after ${ending.timeouts} tool calls in a row timed out.`,
-          `The machine ${bot} works on may not be responding. ${W.notUndone}`,
+          `The computer ${bot} works on may not be responding. ${W.notUndone}`,
         ]
       : ending.followUp
         ? [

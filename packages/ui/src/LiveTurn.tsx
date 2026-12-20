@@ -550,7 +550,7 @@ function RunEndingCard({
         <div>
           {ending.timeouts !== null ? (
             <p>
-              <b>Stopped after {ending.timeouts} tool calls in a row timed out.</b> The machine{" "}
+              <b>Stopped after {ending.timeouts} tool calls in a row timed out.</b> The computer{" "}
               {bot.name} works on may not be responding. Completed actions are not undone.
             </p>
           ) : ending.followUp ? (

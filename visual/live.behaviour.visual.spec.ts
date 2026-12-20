@@ -1258,7 +1258,7 @@ test.describe("Stop", () => {
     const card = page.getByTestId("turn-error");
     await expect(card).toContainText("Otto's turn reached its 50 minute limit");
     await expect(card).toContainText(
-      "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed.",
+      "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed.",
     );
     await expect(card).not.toContainText("The gateway ended the turn");
   });
@@ -1397,7 +1397,7 @@ test.describe("steering, queueing and holding", () => {
     await open(page, "run-stopped-timeouts");
     const note = page.getByTestId("stop-note");
     await expect(note.locator("b")).toHaveText("Stopped after 3 tool calls in a row timed out.");
-    await expect(note).toContainText("The machine Otto works on may not be responding.");
+    await expect(note).toContainText("The computer Otto works on may not be responding.");
     await expect(note.locator(".glyph")).toHaveAttribute("data-state", "stopped");
   });
 

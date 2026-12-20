@@ -86,6 +86,6 @@
 - status
 - dialog "Verify access to studio":
   - heading "Verify access to studio" [level=2]
-  - paragraph: Tailscale needs you to verify access to this machine.
+  - paragraph: Tailscale needs you to verify access to this computer.
   - button "Later"
   - button "Verify with Tailscale"

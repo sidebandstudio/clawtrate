@@ -143,6 +143,8 @@ describe("where Paired devices is drawn", () => {
           onDetails: null,
           onRemove: () => {},
           onClose: () => {},
+          phoneAsk: 0,
+          onPhoneAsked: () => {},
         }),
       }),
     ).replaceAll("&#x27;", "'");

@@ -3025,7 +3025,7 @@ describe("the iOS app", () => {
         // As on the engine, Usage reads only the limits, which the sample doesn't have.
         await steps("sample-usage", [
           tap({ id: "usage-open" }),
-          waitFor(lit("No limits reported on your machine.")),
+          waitFor(lit("No limits reported on your computer.")),
           notSee(lit("This gateway doesn't report usage.")),
         ]);
         launch({ engine: "joined" });
@@ -4379,18 +4379,27 @@ describe("the iOS app", () => {
       await steps("engine-update-offer", [
         waitFor({ id: "home" }, 120_000),
         ...openSettings,
-        waitFor({ id: "engine-update-open", text: lit(`Update engine, ${ENGINE_NEWEST}`) }, 30_000),
+        waitFor(
+          {
+            id: "engine-update-open",
+            text: `${lit("Update Clawtrate on ")}.*${lit(`, ${ENGINE_NEWEST}`)}`,
+          },
+          30_000,
+        ),
         still,
       ]);
       await shoot("engine-update-offer", "dark");
       await steps("engine-update-ready", [
         tap({ id: "engine-update-open" }),
         waitFor(
-          { id: "engine-update-title", text: lit(`Engine ${ENGINE_NEWEST} is available`) },
+          {
+            id: "engine-update-title",
+            text: `${lit(`Clawtrate ${ENGINE_NEWEST} is available for `)}.*`,
+          },
           20_000,
         ),
-        see({ id: "engine-update-line", text: `${lit("Updating restarts the engine on ")}.*` }),
-        see({ id: "engine-update-start", text: "Update engine" }),
+        see({ id: "engine-update-line", text: `${lit("Updating restarts Clawtrate on ")}.*` }),
+        see({ id: "engine-update-start", text: `${lit("Update Clawtrate on ")}.*` }),
         still,
       ]);
       await shoot("engine-update-ready", "dark");
@@ -4398,7 +4407,7 @@ describe("the iOS app", () => {
       // across a change of display. The app never gets an invented percentage or timeout.
       await steps("engine-update-running", [
         tap({ id: "engine-update-start" }),
-        waitFor({ id: "engine-update-title", text: `${lit("Updating the engine on ")}.*` }, 30_000),
+        waitFor({ id: "engine-update-title", text: `${lit("Updating Clawtrate on ")}.*` }, 30_000),
         see({ id: "engine-update-line", text: lit("Downloading and checking the new version.") }),
         notSee({ id: "engine-update-start" }),
       ]);
@@ -4407,12 +4416,13 @@ describe("the iOS app", () => {
       behind.finishUpdate();
       // The stand-in refuses the update as an engine not installed from a release would.
       await steps("engine-update-not-packaged", [
-        waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
+        waitFor(
+          { id: "engine-update-title", text: `${lit("Couldn't update Clawtrate on ")}.*` },
+          60_000,
+        ),
         see({
           id: "engine-update-line",
-          text: lit(
-            "This engine wasn't installed from a release, so update it the way it was installed.",
-          ),
+          text: `${lit("Clawtrate on ")}.*${lit(" wasn't installed from a release, so update it the way it was installed.")}`,
         }),
         notSee({ id: "engine-update-again" }),
         still,
@@ -9537,10 +9547,11 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-join-settings-${tag}`, [
             ...openSettings,
-            see({
-              id: "gateway-details-open",
-              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
-            }),
+            // Your plan comes first: at the largest text size Computers is below it, out of view.
+            scrollTo(
+              { id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` },
+              "DOWN",
+            ),
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
@@ -9897,10 +9908,11 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
-            see({
-              id: "gateway-details-open",
-              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
-            }),
+            // Your plan comes first: at the largest text size Computers is below it, out of view.
+            scrollTo(
+              { id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` },
+              "DOWN",
+            ),
           ]);
           await shoot(`engine-machines-settings-${tag}`, "dark");
           await steps(`engine-machines-list-${tag}`, [
