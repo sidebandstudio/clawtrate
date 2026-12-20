@@ -278,10 +278,10 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
     await expect(settings.locator('[data-machine="code"]')).toContainText("forgeYour bots");
     await expect(addButton).toBeFocused();
     // Paired there for real, and the machine in use.
-    expect(machines.paired()?.current).toBe(true);
+    expect(machines.client.state.connection.otherComputer?.current).toBe(true);
     const devices = (await owner.read("devices.list", {})) as { id: string; connected: boolean }[];
     expect(devices.map(({ id, connected }) => ({ id, connected }))).toEqual([
-      { id: machines.paired()!.device, connected: true },
+      { id: machines.devicesOn()!.self!, connected: true },
     ]);
   } finally {
     for (const stop of stops) await stop().catch(() => {});

@@ -325,6 +325,90 @@ describe("bots on another computer", () => {
     await expect(read(onOther)).rejects.toThrow(START_ELSEWHERE);
   });
 
+  it("#3721: two code pairings with matching bot IDs reconnect independently and forget only the revoked engine", async () => {
+    const local = await thisMac();
+    const first = await otherComputer();
+    const second = await otherComputer();
+    await seedOther(first.owner);
+    await seedOther(second.owner);
+    const path = join(tempDir("kept-"), "other");
+    const launch = async () => (await app(local, sealedComputerStore(path, fakeBox()))).runtime;
+    let host = await launch();
+    const here = host.client.state.botHomeId!;
+    expect(host.client.state.botHomes).toBeUndefined();
+    const add = async (other: typeof first) => {
+      expect(await host.connect(await other.link())).toEqual({ kind: "connected" });
+      await until(
+        host.client.store,
+        (state) =>
+          state.connection.gatewayId === other.owner.state.connection.gatewayId &&
+          state.bots.length > 0 &&
+          state.discovery.tasksRead,
+      );
+      return host.client.state.botHomeId!;
+    };
+    const a = await add(first);
+    const b = await add(second);
+    const homes = () => host.client.state.botHomes!;
+    expect(new Set(homes().map((home) => home.id))).toEqual(new Set([here, a, b]));
+    const botId = first.owner.state.bots[0]!.id;
+    expect(second.owner.state.bots[0]!.id).toBe(botId);
+    expect(homes().filter((home) => home.bots.some((bot) => bot.id === botId))).toHaveLength(2);
+    host.client.stop();
+    host = await launch();
+    await until(
+      host.client.store,
+      (state) =>
+        state.botHomes?.length === 3 &&
+        state.botHomes.every((home) => home.connected && home.bots.length),
+    );
+    expect(host.client.state.botHomeId).toBe(b);
+    const select = (homeId: string, allowed = true) =>
+      answerOtherComputerCommand({ type: "useBotHome", homeId }, host, () => allowed);
+    expect(await select(a, false)).toBe(false);
+    expect(await select("gone")).toBe(false);
+    expect(await select(a)).toBe(true);
+    const session = host.session({});
+    onTestFinished(() => session.dispose());
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "First only",
+      label: null,
+    });
+    await until(first.owner.store, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key),
+    );
+    expect(second.owner.state.tasksByBot[botId]?.some((task) => task.key === key)).toBe(false);
+    await first.owner.stop();
+    await first.engine.close();
+    const offline = await until(host.client.store, (state) =>
+      state.botHomes?.find((home) => home.id === a && !home.connected),
+    );
+    expect(offline.bots.map((bot) => bot.name)).toEqual(["Ada"]);
+    expect(
+      offline.tasksByBot[botId]?.every((task) => task.preview === null && task.sessionId === null),
+    ).toBe(true);
+    expect(await select(b)).toBe(true);
+    expect(await select(a)).toBe(false);
+    expect(host.client.state.connection.gatewayId).toBe(second.owner.state.connection.gatewayId);
+    const back = await otherComputer(first.home, first.engine.port);
+    await host.retryBotHome(a);
+    await until(host.client.store, (state) =>
+      state.botHomes?.some((home) => home.id === a && home.connected),
+    );
+    expect(host.client.state.botHomeId).toBe(b);
+    await back.owner.call("device.revoke", { deviceId: (await back.devices())[0]!.id });
+    await until(host.client.store, (state) => state.botHomes?.length === 2);
+    expect(host.pairings().has(a)).toBe(false);
+    expect(await select(a)).toBe(false);
+    expect(host.client.state.botHomeId).toBe(b);
+    expect(await select(here)).toBe(true);
+    await host.forget(b);
+    expect(host.client.state.botHomes).toBeUndefined();
+    expect(await second.devices()).toHaveLength(0);
+  });
+
   it("keeps the session sealed through a restart of the app", async () => {
     const local = await thisMac();
     const other = await otherComputer();
@@ -345,7 +429,7 @@ describe("bots on another computer", () => {
       name: "studio",
       current: false,
     });
-    expect(again.dialled).toEqual([]);
+    expect(again.dialled).toEqual([`ws://${other.host}/ws`]);
     await again.runtime.use("other");
     await connectedTo(again.runtime, "studio");
 
