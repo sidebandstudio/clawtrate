@@ -78,12 +78,12 @@
     - status
   - button "Attach files"
   - textbox "Message Otto": Then look at the photos
-  - 'button "How to send: Steer" [expanded]': Steer
+  - 'button "How to send: Now" [expanded]': Now
   - button "Stop Otto"
-  - button "Request a steer"
+  - button "Tell it now"
   - menu "How to send":
-    - menuitemradio "Request a steer" [checked]
-    - menuitemradio "Queue after this turn"
+    - menuitemradio "Tell it now" [checked]
+    - menuitemradio "Send when it's done"
     - menuitem "Start as new task"
   - status
 - status

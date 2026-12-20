@@ -989,6 +989,8 @@ export type BridgeCommand =
       verifyAccountModel?: boolean;
       /** What the person said the bot is for: kept in its instructions (`bot-job.ts`). */
       job?: string;
+      /** Whether it asks before changes; none is the engine's default, which asks. */
+      permissions?: "full" | "ask";
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
     }
@@ -3756,6 +3758,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.job === undefined
           ? {}
           : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
+        ...(command.permissions === undefined
+          ? {}
+          : { permissions: oneOf(command.permissions, ["full", "ask"], "permissions") }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "sendSetupMessage":

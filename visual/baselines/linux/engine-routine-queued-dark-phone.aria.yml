@@ -22,6 +22,6 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Send when it's done" [disabled]
   - status: Otto is working
 - status

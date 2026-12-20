@@ -12,6 +12,7 @@ import {
   type HostInfo,
 } from "@clawtrate/core";
 import { atStart } from "../format.ts";
+import { EFFORT_LABEL } from "./words.ts";
 
 /** Whether this connection can duplicate: offline and below admin are said, never offered. */
 export type CopyOffer = "offline" | "needs-admin" | "ready";
@@ -58,7 +59,7 @@ export function rowLabel(row: Pick<CopyRow, "key">, copyName: string): string {
     case "fallbacks":
       return "Fallback list: none";
     case "effort":
-      return "Effort";
+      return EFFORT_LABEL;
     case "tools":
       return "Tool permissions";
     case "skills":
@@ -183,6 +184,6 @@ export function unconfirmedLine(name: string, listed: boolean | null, on?: strin
 /** Why Duplicate's dialog no longer applies: another computer, or a new connection. */
 export function elsewhereLine(where: "gateway" | "connection"): string {
   return where === "gateway"
-    ? "Clawtrate is now connected to another machine, so this no longer applies. Nothing more was sent."
+    ? "Clawtrate is now connected to another computer, so this no longer applies. Nothing more was sent."
     : "The connection changed since this opened, so it no longer applies. Nothing more was sent.";
 }

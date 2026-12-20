@@ -5,7 +5,7 @@
 // gateway's own shapes (apps/desktop/src/fixture/bot-files.ts); the live check,
 // on the engine, is e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
-import { reviewsDraftPdf } from "../tools/dev-gateway/src/scripted-files.ts";
+import { reviewsDraftPdf } from "../tools/scripted-files.ts";
 import {
   contextFor,
   expect,

@@ -62,7 +62,7 @@ describe("the engine's lines on iPhone", () => {
       rule: "no mcp__mail__send",
     };
     expect(whole(shownEngineLine(blocked, "Tutor"))).toBe(
-      "Blocked: using mail's send. Rule: No mail: send.",
+      "Blocked: using mail's send. Rule: Can't use mail to send.",
     );
   });
 

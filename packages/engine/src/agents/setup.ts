@@ -615,6 +615,13 @@ const starterOf = (caller: Caller | undefined): string | null => caller?.deviceI
  */
 const ASK_FIRST_UNCHECKED: readonly string[] = ["copilot"];
 
+/** Whether the engine can hold a bot on `agent` to ask before changes. */
+export const canAskFirst = (agents: ReadonlyMap<string, AgentAdapter>, agent: unknown): boolean =>
+  typeof agent === "string" &&
+  // A stand-in with no capabilities says nothing of its own asks.
+  agents.get(agent)?.capabilities?.().ownPermissions !== true &&
+  !ASK_FIRST_UNCHECKED.includes(agent);
+
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
   const platform = setUp?.platform ?? process.platform;
@@ -782,10 +789,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
-        // A stand-in with no capabilities says nothing of its own asks.
-        canAskFirst:
-          agents.get(agent)?.capabilities?.().ownPermissions !== true &&
-          !ASK_FIRST_UNCHECKED.includes(agent),
+        canAskFirst: canAskFirst(agents, agent),
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
         canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn: canSignInHere && canSignIn && known,

@@ -72,7 +72,7 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
-    - paragraph: "Blocked: using mail's send. Rule: No mail: send."
+    - paragraph: "Blocked: using mail's send. Rule: Can't use mail to send."
     - status
   - button "Attach files"
   - textbox "Message Otto"

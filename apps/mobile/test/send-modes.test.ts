@@ -33,7 +33,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import { linkedOn } from "../src/engine.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
-import type { Picked, Pickers } from "../src/host/pickers.ts";
+import type { Picked } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { COMPOSER_WORDS, waitWords } from "../src/presentation/composer.ts";
 import { CHAT_MIN } from "../src/presentation/panes.ts";
@@ -192,6 +192,7 @@ function fakePickers() {
     next: { status: "cancelled" } as Picked,
     written: [] as string[],
     files: async () => pickers.next,
+    pasted: () => () => {},
     photos: async (): Promise<Picked> => ({ status: "cancelled" }),
     camera: async (): Promise<Picked> => ({ status: "cancelled" }),
     /** A read waits for this, when the test sets it. */
@@ -244,7 +245,7 @@ async function draw(opened: Opened, storage = memoryStorage(), dark = false): Pr
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     drafts,
     questions: createQuestionDrafts(chat.me.client.store),
-    pickers: pickers as Pickers,
+    pickers,
     attached: createAttached(chat.files, pickers),
   });
   const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock, dark });
@@ -430,7 +431,7 @@ async function waitingOnEngine({
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
-    pickers: pickers as Pickers,
+    pickers,
     attached: createAttached(new AttachmentStore({ newId: () => "file" }), pickers),
   } as unknown as Runtime;
   const bot = {
@@ -476,44 +477,44 @@ describe('F-061 F-096 F-282: the send menu\'s items (conversation.md, section 15
 
   it("are the desktop's: during a run the mode marked, held while a question is pending, Send with no run; Start as new task only without files", () => {
     expect(labels({ menu: "run", mode: "steer" }, false)).toEqual([
-      "✓ Request a steer",
-      "Queue after this turn",
+      "✓ Tell it now",
+      "Send when it's done",
       "Start as new task",
     ]);
     expect(labels({ menu: "run", mode: "queue" }, false)).toEqual([
-      "Request a steer",
-      "✓ Queue after this turn",
+      "Tell it now",
+      "✓ Send when it's done",
       "Start as new task",
     ]);
     expect(labels({ menu: "hold", mode: "hold" }, false)).toEqual([
-      "✓ Hold until you answer",
-      "Queue after this turn",
+      "✓ Wait for my answer",
+      "Send when it's done",
       "Start as new task",
     ]);
     expect(labels({ menu: "idle", mode: "send" }, false)).toEqual(["Send", "Start as new task"]);
     expect(labels({ menu: "idle", mode: "send" }, true)).toEqual(["Send"]);
     expect(labels({ menu: "run", mode: "steer" }, true)).toEqual([
-      "✓ Request a steer",
-      "Queue after this turn",
+      "✓ Tell it now",
+      "Send when it's done",
     ]);
   });
 
   it("on the engine, offer only what the engine will do with the message: a steer into a turn that takes one, else a queue", () => {
     expect(labels({ menu: "run", mode: "steer" }, false, "steer")).toEqual([
-      "✓ Request a steer",
+      "✓ Tell it now",
       "Start as new task",
     ]);
     expect(labels({ menu: "run", mode: "queue" }, false, "queue")).toEqual([
-      "✓ Queue after this turn",
+      "✓ Send when it's done",
       "Start as new task",
     ]);
     expect(labels({ menu: "hold", mode: "hold" }, false, "steer")).toEqual([
-      "✓ Hold until you answer",
+      "✓ Wait for my answer",
       "Start as new task",
     ]);
     expect(labels({ menu: "hold", mode: "hold" }, true, "queue")).toEqual([
-      "✓ Hold until you answer",
-      "Queue after this turn",
+      "✓ Wait for my answer",
+      "Send when it's done",
     ]);
     expect(labels({ menu: "idle", mode: "send" }, false, null)).toEqual([
       "Send",
@@ -535,7 +536,7 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(box.borderWidth).toBeUndefined();
   });
 
-  it("during a run whose turn takes a message, with something to send, reads Steer before Stop and Send, and opens the sheet with Request a steer marked and no Queue; VoiceOver has the items on it and on Send; Send steers the turn", async () => {
+  it("during a run whose turn takes a message, with something to send, reads Now before Stop and Send, and opens the sheet with Tell it now marked and no After; VoiceOver has the items on it and on Send; Send steers the turn", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
     await type(drawn, "Hello");
@@ -547,8 +548,8 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(all(drawn, "mode-word")).toHaveLength(0);
     await type(drawn, "Check the logs");
     const word = one(drawn, "mode-word");
-    expect(textOf(word)).toBe("Steer");
-    expect(word.props.accessibilityLabel).toBe("How to send: Steer");
+    expect(textOf(word)).toBe("Now");
+    expect(word.props.accessibilityLabel).toBe("How to send: Now");
     const order = one(drawn, "composer")
       .findAll(
         (node) =>
@@ -560,15 +561,15 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     await press(word);
     expect(sheet()).toMatchObject({
       title: "How to send",
-      options: ["✓ Request a steer", "Start as new task", "Cancel"],
+      options: ["✓ Tell it now", "Start as new task", "Cancel"],
       cancelButtonIndex: 2,
     });
-    const items = ["Request a steer", "Start as new task"];
+    const items = ["Tell it now", "Start as new task"];
     expect(actionsOf(one(drawn, "mode-word"))).toEqual(items);
     expect(actionsOf(one(drawn, "send"))).toEqual(items);
     // Touch and hold on Send opens the same sheet.
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    expect(sheet().options).toEqual(["✓ Request a steer", "Start as new task", "Cancel"]);
+    expect(sheet().options).toEqual(["✓ Tell it now", "Start as new task", "Cancel"]);
     await choose("Cancel");
     await press(one(drawn, "send"));
     const sent = () =>
@@ -582,23 +583,23 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(texts(drawn, "outgoing-caption")).toEqual([]);
   });
 
-  it("during a run whose turn takes no message, reads Queue, and its sheet offers Queue after this turn marked and no steer: each message waits, Queued, with Edit and Cancel; the next turn takes the first, and is Queue again", async () => {
+  it("during a run whose turn takes no message, reads After, and its sheet offers Send when it's done marked and no Tell it now: each message waits, Queued, with Edit and Cancel; the next turn takes the first, and is After again", async () => {
     const task = await opened();
     const drawn = await draw(task);
     await working(drawn, task);
     await type(drawn, "Then the backups");
-    expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
-    expect(one(drawn, "send").props.accessibilityLabel).toBe("Queue after this turn");
+    expect(textOf(one(drawn, "mode-word"))).toBe("After");
+    expect(one(drawn, "send").props.accessibilityLabel).toBe("Send when it's done");
     await press(one(drawn, "mode-word"));
-    expect(sheet().options).toEqual(["✓ Queue after this turn", "Start as new task", "Cancel"]);
-    expect(actionsOf(one(drawn, "send"))).toEqual(["Queue after this turn", "Start as new task"]);
+    expect(sheet().options).toEqual(["✓ Send when it's done", "Start as new task", "Cancel"]);
+    expect(actionsOf(one(drawn, "send"))).toEqual(["Send when it's done", "Start as new task"]);
     await choose("Cancel");
     await press(one(drawn, "send"));
     // VoiceOver says Queued once the engine answers the send, after the queue's own change or
     // before it.
     await settle(() => queued(task).length === 1 && native.announced.includes("Queued"));
     await type(drawn, "And the logs");
-    expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
+    expect(textOf(one(drawn, "mode-word"))).toBe("After");
     await press(one(drawn, "send"));
     await settle(() => queued(task).length === 2);
     expect(of(drawn, "sendMessage")).toMatchObject([
@@ -611,13 +612,13 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(all(drawn, "outgoing-cancelQueued").map(textOf)).toEqual(["Cancel", "Cancel"]);
     // The engine would refuse Send now next to a turn that takes no message.
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
-    // The turn ends: the engine starts the first queued, and the mode is Queue again.
+    // The turn ends: the engine starts the first queued, and the mode is After again.
     await act(() => task.pace.next());
     await settle(() => queued(task).length === 1 && running(task) !== undefined);
     expect(queued(task)).toEqual(["And the logs"]);
     expect(texts(drawn, "outgoing-caption")).toEqual(["Queued"]);
     await type(drawn, "One more");
-    expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
+    expect(textOf(one(drawn, "mode-word"))).toBe("After");
   });
 
   it("with no run, a touch and hold on Send offers Send and Start as new task, as VoiceOver's actions do; Send sends", async () => {
@@ -642,8 +643,8 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     await attachNotes(drawn);
     await press(one(drawn, "mode-word"));
     expect(sheet().message).toBe(SEND_MENU_WORDS.noFiles);
-    expect(sheet().options).toEqual(["✓ Queue after this turn", "Cancel"]);
-    expect(actionsOf(one(drawn, "send"))).toEqual(["Queue after this turn"]);
+    expect(sheet().options).toEqual(["✓ Send when it's done", "Cancel"]);
+    expect(actionsOf(one(drawn, "send"))).toEqual(["Send when it's done"]);
   });
 
   it("a choice acts only with the chat on screen and in front", async () => {
@@ -704,7 +705,7 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     const first = running(task)!.id;
     await type(drawn, "With the map");
     await attachNotes(drawn);
-    expect(textOf(one(drawn, "mode-word"))).toBe("Steer");
+    expect(textOf(one(drawn, "mode-word"))).toBe("Now");
     const read = deferred<void>();
     drawn.pickers.hold = read.promise;
     await press(one(drawn, "send"));

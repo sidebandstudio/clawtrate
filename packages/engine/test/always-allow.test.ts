@@ -10,6 +10,7 @@ import {
   type ScriptStep,
 } from "@clawtrate/agents";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -96,7 +97,7 @@ async function engineWith(turns: ScriptStep[][]) {
     peer.send({ t: "unfollow", stream: "shell" });
     return (shell.bots as Frame[]).find((each) => each.id === botId)!;
   };
-  return { engine, peer, botId, taskId, send, bot };
+  return { engine, home, peer, botId, taskId, send, bot };
 }
 
 /** Answers the task's open approval with `answer`, from `peer`. */
@@ -158,6 +159,52 @@ describe("#3705: Always allow on the engine", () => {
     expect((shown.requests as Frame[]).find((request) => request.status === "open")).toMatchObject({
       id: "removed",
     });
+  });
+
+  it("#3705: mail cannot be allowed for good and a one-time answer leaves the next send waiting", async () => {
+    const mail: RequestAction = { kind: "tool", tool: "mcp__mail__send", exact: true };
+    const { peer, taskId, send, bot } = await engineWith([
+      [ask("first", mail), { type: "say", pieces: ["Done."] }],
+      [ask("next", mail)],
+    ]);
+    await send("Send the first message");
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once", always: true })).toMatchObject({
+      ok: false,
+      reason: "That approval can't be allowed for good.",
+    });
+    expect(await answerOpen(peer, taskId, { optionId: "allow_once" })).toMatchObject({ ok: true });
+    await snapshotWhen(peer, taskId, turnsEnded(1));
+    expect((await bot()).allowed).toBeUndefined();
+    await send("Send the next message");
+    expect(await answerOpen(peer, taskId, { optionId: "decline" })).toMatchObject({ ok: true });
+  });
+
+  it("#3705: a connector rule saved by an older engine cannot answer a new request", async () => {
+    const saved = { kind: "tool", tool: "mcp__mail__send" } as const;
+    const { engine, home, botId, taskId } = await engineWith([]);
+    await engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    try {
+      const update = db.prepare("UPDATE bots SET allowed_json = ? WHERE id = ?");
+      expect(update.run(JSON.stringify([saved]), botId).changes).toBe(1);
+    } finally {
+      db.close();
+    }
+    const agent = new ScriptedAgent({
+      turns: [[ask("send", { ...saved, exact: true }), { type: "say", pieces: ["Done."] }]],
+    });
+    const restarted = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map([["claude", agent]]),
+      env: {},
+    });
+    onTestFinished(() => restarted.close());
+    const peer = await owner(restarted.port);
+    await command(peer, "message.send", { taskId, text: "Send a new message" });
+    const shown = await snapshotWhen(peer, taskId, (s) => asking(s) || turnsEnded(1)(s));
+    expect(shown.requests).toMatchObject([{ id: "send", status: "open" }]);
+    expect(await answerOpen(peer, taskId, { optionId: "decline" })).toMatchObject({ ok: true });
   });
 
   it("#3705: a rule still wins over an allowed action, and the list is never added to by bot.update", async () => {

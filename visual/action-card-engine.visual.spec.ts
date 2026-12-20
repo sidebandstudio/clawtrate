@@ -293,6 +293,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
+    test("#3705: an older engine's connector approval asks only about this send", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Send the update." })];
+      held.requests = [
+        {
+          ...exactApproval("open", null),
+          prompt: "Send the update",
+          action: { kind: "tool", tool: "mcp__mail__send", exact: true },
+        },
+      ];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const card = transcript(page).getByTestId("approval-card");
+      await expect(card.locator('.request-actions[data-row="main"] button')).toHaveText([
+        "Allow",
+        "Don't allow",
+      ]);
+      await picture(card, `approval-engine-connector-dark-${size.name}.png`);
+    });
+
     test("#3705: after Always allow the card is one line that says what the bot now does, with Rules", async ({
       page,
     }) => {

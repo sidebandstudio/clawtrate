@@ -78,6 +78,13 @@ export interface Message {
   status: string;
   /** A bot's reply's turn, or the running turn a person's message steered. */
   turnId: string | null;
+  /**
+   * On a steered message: whether the agent's program has been given it in that turn, its handover
+   * mark (`message.handed`). Until then it is not part of the reply, and a turn that ends first
+   * gives it a turn of its own. Absent on every other message, and from an engine before it said
+   * so, which a client takes as given.
+   */
+  handed?: boolean;
   /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
   fromBot: string | null;
   /**
@@ -1786,11 +1793,23 @@ export interface ShellTask extends Task {
   filesRev?: number;
 }
 
-export type ConnectionScope =
-  | "gmail.readonly"
-  | "gmail.compose"
-  | "calendar.events.readonly"
-  | "calendar.events";
+export const googleScopes = [
+  "gmail.readonly",
+  "gmail.compose",
+  "calendar.events.readonly",
+] as const;
+export type GoogleScope = (typeof googleScopes)[number];
+export const scopeUrl = (scope: GoogleScope) => "https://www.googleapis.com/auth/" + scope;
+export const isGoogleScope = (value: unknown): value is GoogleScope =>
+  googleScopes.some((scope) => scope === value);
+
+export type GoogleGroup = "mail" | "calendar";
+export const isGoogleGroup = (value: unknown): value is GoogleGroup =>
+  value === "mail" || value === "calendar";
+export const googleGroup = (scope: GoogleScope): GoogleGroup =>
+  scope === "calendar.events.readonly" ? "calendar" : "mail";
+
+export type ConnectionScope = GoogleScope | "calendar.events";
 export type ConnectionCapability = "read" | "draft" | "send" | "calendar-read" | "calendar-change";
 
 export interface ConnectionGrant {
@@ -1805,6 +1824,7 @@ export interface ShellConnection {
   address: string;
   state: "connected" | "disconnected" | "needs-reconnect";
   scopes: ConnectionScope[];
+  scopeLoss?: { scope: ConnectionScope; reason: "not-granted" | "removed" }[];
   connectedAt: number;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
@@ -2045,7 +2065,13 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * has a turn running or a question open, which `task.archive` without `stop` leaves alone. A
  * client reads this, never the sentence; one that knows no kind reads the sentence as before.
  */
-export type RefusalKind = "active-run";
+type ConnectionRefusal = "group-unavailable" | "account-mismatch" | "identity-unavailable";
+export type RefusalKind = "active-run" | ConnectionRefusal;
+export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
+  return (
+    kind === "group-unavailable" || kind === "account-mismatch" || kind === "identity-unavailable"
+  );
+}
 
 export type ServerFrame =
   | {

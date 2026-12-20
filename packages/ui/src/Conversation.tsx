@@ -297,6 +297,13 @@ const Turn = memo(function Turn({
           </SentFiles>
         </MessageUnit>
       )}
+      {/* On the engine, a steer its turn's agent has not been given yet is not part of the reply:
+          it says so until the engine records that it was given. */}
+      {item.steerWaiting && (
+        <div className="msg-caption" data-testid="steer-waiting">
+          <span>Telling it now…</span>
+        </div>
+      )}
       {incomplete && <IncompleteCaption />}
     </div>
   );
@@ -2924,6 +2931,7 @@ export function Conversation({
               // Writable only when connected and not held: while Send waits, every write control is
               // offline too, and the held Send says why itself (`holding`).
               connected={online && held === null}
+              canAnswer={connection.canAnswer}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({

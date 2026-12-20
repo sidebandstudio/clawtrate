@@ -1,7 +1,7 @@
 // How a run ended, in a task's chat on iPhone (conversation.md, sections 7.7, 7.9, 16 and 17):
 // the stop's note, the failed turn's card and the run line, drawn from their rows
 // (presentation/endings.ts). The card leads with the triangle and its title, says the reason, and
-// offers Try again, Copy request ID, Raw and its round Dismiss; dismissed, it folds to a line with
+// offers Try again first, Raw with Copy request ID inside it, and its round Dismiss; dismissed, it folds to a line with
 // its title that opens it again. Try again sends what the desktop's does (`turnErrorOf`): the same
 // message as a new run, on the gateway the chat was opened on, with write held, once per press;
 // a refusal is said under it, scrubbed. Raw is read from core when it opens and shown scrubbed.
@@ -263,9 +263,8 @@ export function TurnError({
 
   const copyRequest = async () => {
     if (!row.requestId) return;
-    // The clipboard refused: Raw shows the id, to select by hand.
-    if (!(await copy(row.requestId, W.copiedRequestId)) && !rawOpen && mounted.current)
-      showRaw(true);
+    // The clipboard refused: the id above the button is there to select by hand.
+    await copy(row.requestId, W.copiedRequestId);
   };
 
   if (dismissed)
@@ -341,23 +340,16 @@ export function TurnError({
           {refused}
         </Txt>
       )}
-      {(row.tryAgain || row.requestId || row.raw) && (
+      {(row.tryAgain || row.raw) && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
           {row.tryAgain && (
             <Button
               testID="turn-error-retry"
               label={W.tryAgain}
+              variant={row.tryAgainLeads ? "primary" : "default"}
               busy={retrying || row.tryAgain === "busy"}
               disabled={retrying || row.tryAgain === "busy"}
               onPress={tryAgain}
-            />
-          )}
-          {row.requestId && (
-            <Button
-              testID="turn-error-copy"
-              label={W.copyRequestId}
-              variant="quiet"
-              onPress={() => void copyRequest()}
             />
           )}
           {row.raw && (
@@ -394,6 +386,11 @@ export function TurnError({
               >
                 {row.requestId}
               </Txt>
+              <Button
+                testID="turn-error-copy"
+                label={W.copyRequestId}
+                onPress={() => void copyRequest()}
+              />
             </View>
           )}
           {row.details && !payloadOpen && (

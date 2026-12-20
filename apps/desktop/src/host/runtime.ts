@@ -17,6 +17,7 @@ import {
 /** Where the computer node's own key is kept: a credential key, so secure storage seals it. */
 export const THIS_MAC_NODE_KEY = `deviceToken:${encodeURIComponent("this-mac")}:node:key`;
 import { createNodeHost, storedKeySigner, type SecretBox } from "@clawtrate/core/node";
+import type { googleHost } from "./google.ts";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { ImportFrom } from "@clawtrate/engine";
 import type { EngineClient, HostClient, StartRecovery } from "@clawtrate/engine-client";
@@ -138,6 +139,7 @@ export type EngineRuntimeOptions = {
 
 /** A runtime on the engine: its client, and a session of the engine for each viewer. */
 export type EngineHostRuntime = {
+  google?: ReturnType<typeof googleHost>;
   client: HostClient & Pick<EngineClient, "handlingEvent">;
   info: HostInfo;
   policy: BridgePolicy;

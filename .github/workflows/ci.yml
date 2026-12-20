@@ -45,10 +45,13 @@ jobs:
       lint: ${{ steps.plan.outputs.lint }}
       typecheck: ${{ steps.plan.outputs.typecheck }}
       test: ${{ steps.plan.outputs.test }}
+      unit-shards: ${{ steps.plan.outputs.unit-shards }}
+      unit-files: ${{ steps.plan.outputs.unit-files }}
       older: ${{ steps.plan.outputs.older }}
       e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
       macos: ${{ steps.plan.outputs.macos }}
       visual: ${{ steps.plan.outputs.visual }}
+      site-only: ${{ steps.plan.outputs.site-only }}
       visual-light: ${{ steps.plan.outputs.visual-light }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
@@ -112,8 +115,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
 
-  # Every unit test on every code change, split evenly across eight runners with no OpenClaw or
-  # browser install.
+  # Phone and documentation changes on a pull request can use fewer runners.
+  # Pushes to main keep the full suite whenever the unit job runs.
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -122,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(needs.changes.outputs.unit-shards) }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -135,8 +138,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The engine's page previews start the runner's Chrome within 30 s. A first start reads it
       # from a cold disk, which on a shard busy with tests can take longer, so it starts once here.
-      - run: timeout 60 /usr/bin/google-chrome --headless --dump-dom about:blank > /dev/null || true
-      - run: pnpm test --shard=${{ matrix.shard }}/8
+      - if: needs.changes.outputs.unit-files == ''
+        run: timeout 60 /usr/bin/google-chrome --headless --dump-dom about:blank > /dev/null || true
+      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          CLAWTRATE_UNIT_FILES: ${{ needs.changes.outputs.unit-files }}
 
   # Run released clients alongside the unit tests. Check each pinned commit
   # and require every connected case to pass.
@@ -230,8 +236,8 @@ jobs:
           CLAWTRATE_REAL_PMSET: "1"
       # The speech helper built as packaging builds it, its probe, and an app carrying it signed ad hoc.
       - run: pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts
-      # The iPhone notification extension's Swift opens what the engine's own sealBrief made.
-      - run: pnpm exec vitest run apps/mobile/test/brief-open.test.ts
+      # The iPhone Swift checks require Mac frameworks and no Simulator.
+      - run: pnpm exec vitest run apps/mobile/test/swift.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:
@@ -268,7 +274,8 @@ jobs:
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
 
-  # Every screenshot test, against the text records in visual/baselines/linux/ and the rule checks,
+  # A website-only run needs just one runner. All other visual runs check
+  # every screenshot test against the text records in visual/baselines/linux/ and the rule checks,
   # with no picture taken (CLAWTRATE_VISUAL_PICTURES unset), split across sixteen Ubuntu 24.04
   # runners with the pinned DejaVu fonts and fontconfig. Pixel-exact captures (pictures.yml and
   # `pnpm visual:linux`) still use the pinned Docker image in visual/linux/.
@@ -280,7 +287,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: ${{ fromJSON(needs.changes.outputs.site-only == 'true' && '[1]' || '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -326,6 +333,7 @@ jobs:
       - run: pnpm visual --reporter=list,github
         env:
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          CLAWTRATE_VISUAL_SITE_ONLY: ${{ needs.changes.outputs.site-only }}
           CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}
       # What a failed or flaky check saw, as on the macos job: the actual text records, traces
       # and attachments.

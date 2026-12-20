@@ -151,7 +151,7 @@ test("F-472: Create writes the bot on the account chosen, with its model and eff
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
-  await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+  await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
   // A model with no levels offers no effort: Model takes the row.
   await page.getByTestId("model-select").click();
   await page.getByRole("menuitemradio", { name: "GPT B" }).click();
@@ -414,7 +414,7 @@ test("F-533: New bot takes a model id typed in, says only that it was typed in, 
   await expect(field).toHaveCount(0);
   await expect(newBot(page)).toBeVisible();
   await expect(select).toBeFocused();
-  await expect(select).toHaveAccessibleName("Model: Codex's default");
+  await expect(select).toHaveAccessibleName("Model: Codex picks");
   // The provider's own prefix is dropped.
   await typeModel(page, "codex/gpt-9-preview");
   await expect(select).toHaveAccessibleName("Model: gpt-9-preview");
@@ -456,7 +456,7 @@ test("F-533: what was typed for one provider goes when another provider's accoun
   await page.getByRole("radio", { name: /^Your Claude plan/ }).click();
   await expect(field).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByTestId("model-plain")).toHaveText("Claude Code's default");
+  await expect(page.getByTestId("model-plain")).toHaveText("Claude Code picks");
   await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
   await page.getByTestId("model-select").click();
   await page.getByRole("menuitem", { name: "Use another model…" }).click();
@@ -613,7 +613,7 @@ test("a read-only connection shows a bot's settings with every value, and change
     settings.getByRole("button", { name: /^Runs on, Your ChatGPT plan\b/ }),
   ).toBeVisible();
   await expect(page.getByTestId("model-select")).toBeDisabled();
-  await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+  await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
   await expect(page.getByTestId("effort-select")).toBeDisabled();
   await expect(page.getByTestId("bot-ask-first-switch")).toBeDisabled();
   await expect(settings.getByRole("button", { name: "Change account" })).toHaveCount(0);

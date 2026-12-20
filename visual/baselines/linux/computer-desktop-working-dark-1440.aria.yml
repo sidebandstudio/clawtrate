@@ -80,7 +80,7 @@
   - button "Attach files"
   - textbox "Message Juniper"
   - button "Stop Juniper"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status
 - complementary "Work":
   - separator "Work pane width"

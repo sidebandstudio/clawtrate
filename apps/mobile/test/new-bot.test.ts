@@ -652,7 +652,7 @@ describe("New bot on iPhone", () => {
     expect((await opened([account, home])).text()).not.toContain("Choose an account");
     expect(
       (await opened([{ ...account, status: "missing" } as GatewayAccount, notHere])).text(),
-    ).toContain("Set up an agent on Garden Mac from Clawtrate on your computer.");
+    ).toContain("Sign in to OpenAI on Garden Mac first, in Clawtrate on your computer.");
   });
 
   it("on the engine: only an account that can answer is chosen for you; with none that can, nothing is, Create stays off and the line says where to set one up", async () => {
@@ -678,7 +678,9 @@ describe("New bot on iPhone", () => {
       expect(none.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
       expect(none.host("new-bot-create").props.disabled).toBe(true);
       expect(none.text()).toContain(
-        "Set up an agent on Garden Mac from Clawtrate on your computer.",
+        status === "not-found"
+          ? "Set up an agent on Garden Mac first, in Clawtrate on your computer."
+          : "Sign in to OpenAI on Garden Mac first, in Clawtrate on your computer.",
       );
     }
   });
@@ -705,6 +707,26 @@ describe("New bot on iPhone", () => {
       "test-bot",
       newBotSetup("test-bot", JOB, { gatewayId: stamp.gatewayId, target: stamp.target }, true),
     );
+  });
+
+  it("#3747: on the engine New bot asks first unless the person lets it work without asking", async () => {
+    const made = async (choose?: string) => {
+      const ui = await sheet("openai/model", true, { engine: true });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.radio("Ask me first").props.accessibilityState.checked).toBe(true);
+      expect(ui.radio("Let it work without asking").props.accessibilityState.checked).toBe(false);
+      if (choose) await ui.press(choose);
+      await ui.press("new-bot-create");
+      return ui.send.mock.calls.find(([command]) => command.type === "createBot")![0];
+    };
+    expect(await made()).toMatchObject({ permissions: "ask" });
+    expect(await made("new-bot-ask-first-full")).toMatchObject({ permissions: "full" });
+    // On a gateway nothing keeps it, and nothing is offered.
+    const gateway = await sheet("openai/model");
+    await gateway.job();
+    await gateway.press("new-bot-next");
+    expect(gateway.text()).not.toContain("Ask me first");
   });
 
   it.each([

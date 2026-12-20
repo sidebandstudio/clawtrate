@@ -103,7 +103,7 @@ export function toolWords(tool: string): string {
 
 /** The action as the bot's list keeps it once it is allowed for good, or null when it can't be. */
 export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
-  if (action?.exact !== true) return null;
+  if (action?.exact !== true || action.tool?.startsWith("mcp__")) return null;
   const [path] = action.paths ?? [];
   if (action.kind === "command" && action.command)
     return { kind: "command", command: action.command };

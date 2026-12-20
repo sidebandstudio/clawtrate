@@ -177,7 +177,7 @@ function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId
   const messages = change(
     record.messages,
     (message) => message.id === messageId && (forwarded || message.status === "steered"),
-    ({ callsBefore: _, ...message }) => ({
+    ({ callsBefore: _, handed: _handed, ...message }) => ({
       ...message,
       status: "sent",
       turnId: null,
@@ -249,6 +249,8 @@ export const PROJECT: Record<string, Projector> = {
       text: text(payload, "text"),
       status: typeof payload.status === "string" ? payload.status : "sent",
       turnId: typeof payload.turnId === "string" ? payload.turnId : null,
+      // A steer is sent before the agent's program is given it (`message.handed`).
+      ...(payload.status === "steered" ? { handed: false } : {}),
       fromBot: typeof payload.fromBot === "string" ? payload.fromBot : null,
       ...(typeof payload.fromTask === "string" ? { fromTask: payload.fromTask } : {}),
       file: null,
@@ -564,10 +566,21 @@ export const PROJECT: Record<string, Projector> = {
           ...message,
           status: "steered",
           turnId: text(payload, "turnId"),
+          handed: false,
           ...callsBeforeOf(payload.callsBefore),
         }),
       ),
     };
+  },
+  // A steer given to the agent's program in its turn: from here it is part of that turn.
+  "message.handed"(record, event) {
+    const messageId = text(event.payload, "messageId");
+    const messages = change(
+      record.messages,
+      (message) => message.id === messageId && message.status === "steered" && !message.handed,
+      (message) => ({ ...message, handed: true }),
+    );
+    return messages === record.messages ? record : { ...record, messages };
   },
   // The link as the engine wrote it: unlinked, with when, whatever the task has become.
   "message.unlinked"(record, event) {
