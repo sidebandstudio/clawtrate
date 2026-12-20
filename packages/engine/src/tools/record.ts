@@ -216,45 +216,55 @@ const CHAIN_FULL =
 const NONE = { events: [], effects: [] };
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
-  // The card records the person's answer before the download begins. Settle it
-  // separately, on the same request, without changing the bot's saved access.
-  "computer.reinstall"(state, { payload }) {
+  // A person can answer before an installation or a final Mac check fails.
+  // Use the recorded choice to grant access and confirm that same card atomically.
+  "computer.confirm"(state, { payload }) {
     const { turnId, requestId, verified } = payload;
     if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
     const request = state.request(turnId, requestId);
     const action = request?.action;
     if (
       request?.status !== "answered" ||
-      !action?.installClawtrate ||
-      !action.reinstall ||
-      action.reinstall.installed
+      action?.computer !== "consent" ||
+      action.macAccess !== "checking"
     )
       return NONE;
     const { taskId } = request;
     const turn = state.turn(turnId);
     const task = state.task(taskId);
+    const bot = task && state.bot(task.botId);
+    const option = (request.answer as { optionId?: unknown } | null)?.optionId;
+    const reinstall = action.reinstallFor !== undefined;
     if (
       verified !== true ||
       turn?.status !== "running" ||
       turn.stopRequested ||
-      !task ||
-      !state.bot(task.botId)?.canUseMac
+      bot?.status !== "ready" ||
+      bot.worksOn !== null ||
+      (option !== "allow_once" && option !== "always_allow") ||
+      (reinstall && !bot.canUseMac)
     )
       return {
         events: [{ kind: "request.closed", taskId, payload: { turnId, requestId } }],
         effects: [],
       };
-    const confirmed = { ...action, reinstall: { ...action.reinstall, installed: true } };
-    return {
-      events: [
-        {
-          kind: "request.changed",
-          taskId,
-          payload: { turnId, requestId, status: "answered", action: confirmed },
-        },
-      ],
-      effects: [],
-    };
+    const events: NewEvent[] = [];
+    if (!reinstall)
+      events.push({
+        kind: "computer.changed",
+        payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
+      });
+    events.push({
+      kind: "request.changed",
+      taskId,
+      payload: {
+        turnId,
+        requestId,
+        status: "answered",
+        action: { ...action, macAccess: "granted" },
+      },
+    });
+    return { events, effects: [] };
   },
 
   "computer.permission"(state, { payload }) {

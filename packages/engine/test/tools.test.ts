@@ -417,14 +417,15 @@ describe("tools for agents", () => {
         kind: "access",
         computer: "consent",
         installClawtrate: true,
-        ...(saved && { reinstall: { bot: "Ada" } }),
+        macAccess: "checking",
+        ...(saved && { reinstallFor: "Ada" }),
       });
       if (saved) {
         expect(payload.options).toEqual([
           { id: "allow_once", label: "Allow" },
           { id: "decline", label: "Stop" },
         ]);
-        for (const kind of ["request.answer", "computer.reinstall"]) {
+        for (const kind of ["request.answer", "computer.confirm"]) {
           desk.send({
             t: "command",
             id: randomUUID(),
@@ -478,7 +479,7 @@ describe("tools for agents", () => {
         const again = until(e.record, (event) => event.kind === "request.changed");
         const shot = other.call("computer", { action: "screenshot" });
         const { action, turnId, requestId } = (await again).payload;
-        expect(action).toEqual({ kind: "access", computer: "consent" });
+        expect(action).toEqual({ kind: "access", computer: "consent", macAccess: "checking" });
         e.commit("request.skip", { turnId, requestId });
         expect((await shot).error).toBe(true);
       }
@@ -521,6 +522,7 @@ describe("tools for agents", () => {
       expect(action).toEqual({
         kind: "access",
         computer: "consent",
+        macAccess: "checking",
         ...(before === "missing" && { installClawtrate: true }),
       });
       e.commit("request.answer", {
@@ -534,8 +536,63 @@ describe("tools for agents", () => {
       expect(inspect).toHaveBeenCalledTimes(2);
       expect(e.record.view((s) => s.bot("ada")?.canUseMac)).toBe(status === "ready");
       expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(status === "ready");
+      const settled = e.record.view((s) => s.request(String(turnId), String(requestId)));
+      expect(settled?.status).toBe(status === "ready" ? "answered" : "closed");
+      expect(settled?.action?.macAccess).toBe(status === "ready" ? "granted" : "checking");
+      expect(e.commit("computer.confirm", { turnId, requestId, verified: true }).events).toEqual(
+        [],
+      );
       expect(install).not.toHaveBeenCalled();
       expect(perform).toHaveBeenCalledTimes(status === "ready" ? 1 : 0);
+    },
+  );
+
+  it.each(["fail", "missing", "stop", "success"] as const)(
+    "#3348: first Allow waits for the verified Mac before confirming access (%s)",
+    async (outcome) => {
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      let present = false;
+      const inspect = async () => (present ? ("ready" as const) : ("missing" as const));
+      const install = async () => {
+        started.resolve();
+        await resume.promise;
+        if (outcome === "fail") throw new Error("Installation failed");
+        present = outcome !== "missing";
+      };
+      const perform = vi.fn<ComputerHost["perform"]>();
+      const e = await engine({
+        computerHost: { installation: { inspect, install }, perform, close: vi.fn() },
+      });
+      const { taskId, token } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const pending = call("computer", { action: "type", text: "held" });
+      const {
+        payload: { turnId, requestId },
+      } = await asked;
+      const state = () => e.record.view((s) => s.request(String(turnId), String(requestId)));
+      e.commit("request.answer", {
+        turnId,
+        requestId,
+        installClawtrate: true,
+        answer: { optionId: "allow_once" },
+      });
+      await started.promise;
+      expect(state()).toMatchObject({ status: "answered", action: { macAccess: "checking" } });
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
+      if (outcome === "stop") e.commit("turn.stop", { turnId });
+      resume.resolve();
+      const result = await pending;
+      expect(perform).not.toHaveBeenCalled();
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(outcome === "success");
+      if (outcome === "success") {
+        expect(result.text).toBe("Take a fresh screenshot before continuing.");
+        expect(state()).toMatchObject({ status: "answered", action: { macAccess: "granted" } });
+      } else {
+        expect(result.error).toBe(true);
+        expect(state()?.status).toBe("closed");
+      }
     },
   );
 
@@ -570,9 +627,9 @@ describe("tools for agents", () => {
       const {
         payload: { turnId, requestId, action },
       } = await asked;
-      expect(action).toMatchObject({ installClawtrate: true, reinstall: { bot: "Ada" } });
+      expect(action).toMatchObject({ installClawtrate: true, reinstallFor: "Ada" });
       const state = () => e.record.view((s) => s.request(String(turnId), String(requestId)));
-      expect(state()?.action?.reinstall).toEqual({ bot: "Ada" });
+      expect(state()?.action).toMatchObject({ macAccess: "checking", reinstallFor: "Ada" });
       expect(install).not.toHaveBeenCalled();
       const answer = {
         turnId,
@@ -592,7 +649,7 @@ describe("tools for agents", () => {
       if (outcome === "revoke" || outcome === "interrupt" || outcome === "success") {
         const signal = await started.promise;
         expect(state()?.status).toBe("answered");
-        expect(state()?.action?.reinstall).toEqual({ bot: "Ada" });
+        expect(state()?.action).toMatchObject({ macAccess: "checking", reinstallFor: "Ada" });
         if (outcome === "revoke") e.commit("computer.permission", { botId: "ada", on: false });
         if (outcome === "interrupt") e.commit("turn.stop", { turnId });
         if (outcome !== "success") await vi.waitFor(() => expect(signal.aborted).toBe(true));
@@ -600,7 +657,7 @@ describe("tools for agents", () => {
       }
       const result = await pending;
       expect(perform).not.toHaveBeenCalled();
-      expect(state()?.action?.reinstall?.installed).toBe(outcome === "success" ? true : undefined);
+      expect(state()?.action?.macAccess).toBe(outcome === "success" ? "granted" : "checking");
       expect(e.record.view((s) => s.bot("ada")?.canUseMac)).toBe(outcome !== "revoke");
       if (outcome === "success") {
         expect(result.text).toBe("Take a fresh screenshot before continuing.");

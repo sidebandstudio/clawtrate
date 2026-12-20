@@ -198,12 +198,13 @@ function FullRequest({
 
 function macResult(card: Approval, machine: string): string | null {
   if (card.action?.computer !== "consent") return null;
-  const reinstall = card.action.reinstall;
-  if (reinstall) {
+  const { macAccess, reinstallFor } = card.action;
+  // Allow can precede installation or the final Mac check. Neither has succeeded yet.
+  if (card.status === "allowed" && macAccess === "checking") return null;
+  if (reinstallFor !== undefined) {
     if (card.status === "denied") return "Computer use stopped.";
-    // Allow starts the download. The verified result can arrive much later.
-    if (card.status !== "allowed" || !reinstall.installed) return null;
-    return `Clawtrate is installed on ${machine}. ${reinstall.bot} can still use it in every task.`;
+    if (card.status !== "allowed" || macAccess !== "granted") return null;
+    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still use it in every task.`;
   }
   if (card.status !== "allowed") return "Mac access closed";
   return card.decision === "allow-always"
@@ -255,7 +256,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
     const consent = card.action.computer === "consent";
     const install = consent && card.action.installClawtrate === true && mac !== undefined;
-    const reinstall = card.action.reinstall;
+    const reinstallFor = card.action.reinstallFor;
     const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
       const result = macResult(card, machine);
@@ -298,9 +299,9 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             Allowing access also installs Clawtrate on {mac}. It runs without opening a window.
           </InfoCard>
         )}
-        {reinstall && (
+        {reinstallFor !== undefined && (
           <p className="request-summary mac-away">
-            {reinstall.bot} can already use {machine}. Allow installs Clawtrate on it again.
+            {reinstallFor} can already use {machine}. Allow installs Clawtrate on it again.
           </p>
         )}
         {remote && !consent && (
@@ -428,7 +429,7 @@ function ComputerActions({
     }
   };
   const consent = card.action?.computer === "consent";
-  const reinstall = install && card.action?.reinstall !== undefined;
+  const reinstall = install && card.action?.reinstallFor !== undefined;
   return (
     <>
       <div className="request-actions">

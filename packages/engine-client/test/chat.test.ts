@@ -50,7 +50,7 @@ describe("chat on the engine", () => {
     await TASK_COMMANDS.resolveApproval(allow, viewer);
     expect(command).toHaveBeenCalledTimes(2);
     expect(command).toHaveBeenLastCalledWith("request.answer", answer);
-    Object.assign(action, { installClawtrate: true, reinstall: { bot: "Ada" } });
+    Object.assign(action, { installClawtrate: true, reinstallFor: "Ada" });
     request.options = [
       { id: "allow_once", label: "Allow" },
       { id: "decline", label: "Stop" },

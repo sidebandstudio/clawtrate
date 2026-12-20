@@ -680,7 +680,8 @@ it("#3348: Allow on a saved Mac grant waits for the verified installation on tha
     kind: "access",
     computer: "consent",
     installClawtrate: true,
-    reinstall: { bot: "Ada" },
+    reinstallFor: "Ada",
+    macAccess: "checking",
   };
   const opened = applyEvents(empty, [
     event("message.sent", {
@@ -709,14 +710,14 @@ it("#3348: Allow on a saved Mac grant waits for the verified installation on tha
   const result = event("request.changed", {
     ...ids,
     status: "answered",
-    action: { ...action, reinstall: { bot: "Ada", installed: true } },
+    action: { ...action, macAccess: "granted" },
   });
   expect(transcriptOf("t1", record, 5).approvals[0]?.action).toEqual(action);
   const installed = applyEvents(record, [result]);
   expect(installed.requests[0]?.answeredAt).toBe(answered.occurredAt);
-  expect(transcriptOf("t1", installed, 5).approvals[0]?.action?.reinstall?.installed).toBe(true);
+  expect(transcriptOf("t1", installed, 5).approvals[0]?.action?.macAccess).toBe("granted");
   const stopped = applyEvents(record, [closed, result]);
-  expect(transcriptOf("t1", stopped, 5).approvals[0]?.action?.reinstall?.installed).toBeUndefined();
+  expect(transcriptOf("t1", stopped, 5).approvals[0]?.action?.macAccess).toBe("checking");
   expect(applyEvents(empty, [result]).requests).toEqual([]);
 });
 

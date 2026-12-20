@@ -192,7 +192,7 @@ The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Ne
 
 The following behavior applies to tests with a Mac host attached.
 
-Before opening the app, the engine checks whether this Mac has one trusted installation. Only an absent app can offer installation. The consent card then carries `installClawtrate` and explains what Allow will install. The answer must acknowledge installation on that same open request in the running turn. A saved grant, an older app’s Allow, a viewer and a retry cannot install anything. The engine checks the installed app again before granting access. The bot needs a fresh screenshot before it can send input.
+Before opening the app, the engine checks whether this Mac has one trusted installation. Only an absent app can offer installation. The consent card then carries `installClawtrate` and explains what Allow will install. The answer must acknowledge installation on that same open request in the running turn. A saved grant, an older app’s Allow, a viewer and a retry cannot install anything. After Allow the engine checks the installed app again. It records the grant and the confirmation on the same request together. A failed check closes the request without granting access. The bot needs a fresh screenshot before it can send input.
 
 If the bot already has access in every task, the card asks only whether to install Clawtrate again. Allow and Stop leave the saved switch alone. The engine records the verified installation on that request separately from the answer. A stopped, failed or interrupted installation cannot report success. A closed app cannot tell the engine which Mac permissions changed during consent, so the engine drops waiting input even when the app was already installed.
 

@@ -80,7 +80,8 @@ export type ApprovalResolver = {
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
   installClawtrate?: true;
-  reinstall?: { bot: string; installed?: true };
+  macAccess?: "checking" | "granted";
+  reinstallFor?: string;
   kind: "command" | "file_change" | "tool" | "access";
   command?: string;
   paths?: string[];

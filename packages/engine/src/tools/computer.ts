@@ -76,7 +76,7 @@ async function ask(
   turnId: string,
   name: string,
   signal: AbortSignal,
-  install: "first" | "again" | undefined,
+  app: "installed" | "first" | "again" | undefined,
 ) {
   const request = {
     turnId,
@@ -85,12 +85,13 @@ async function ask(
     action: {
       kind: "access",
       computer: "consent",
-      ...(install && { installClawtrate: true }),
-      ...(install === "again" && { reinstall: { bot: name } }),
+      ...(app && { macAccess: "checking" }),
+      ...((app === "first" || app === "again") && { installClawtrate: true }),
+      ...(app === "again" && { reinstallFor: name }),
     },
     prompt: `${name} wants to use this Mac`,
     options:
-      install === "again"
+      app === "again"
         ? [
             { id: "allow_once", label: "Allow" },
             { id: "decline", label: "Stop" },
@@ -302,8 +303,14 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return resultOf(state);
           }
-          const install = missingApp ? (bot.canUseMac ? "again" : "first") : undefined;
-          const answer = await ask(context, turn.id, bot.name, signal, install);
+          const app = missingApp
+            ? bot.canUseMac
+              ? "again"
+              : "first"
+            : installation
+              ? "installed"
+              : undefined;
+          const answer = await ask(context, turn.id, bot.name, signal, app);
           if (!answer || signal.aborted) {
             run.stop.abort();
             return refuse(stopped);
@@ -314,23 +321,20 @@ export function computerTool(host: ComputerHost | null) {
               await confirmApp(installation, !!missingApp, signal, run.stop);
               verified = !signal.aborted;
             } finally {
-              // An answer permits installation. Only the final check proves it succeeded.
-              // A reinstall must never turn on a revoked grant or add a task grant.
-              if (install === "again") {
-                const result = context.commit("computer.reinstall", {
-                  turnId: turn.id,
-                  requestId: answer.requestId,
-                  verified,
-                });
-                if (!result.events.some((event) => event.kind === "request.changed"))
-                  run.stop.abort();
-              }
+              // Settle the card and the grant together, even when verification failed.
+              const result = context.commit("computer.confirm", {
+                turnId: turn.id,
+                requestId: answer.requestId,
+                verified,
+              });
+              if (!result.events.some((event) => event.kind === "request.changed"))
+                run.stop.abort();
             }
             // A sleeping app can only report its presence. Focus may have changed
             // during consent even if we could not observe the earlier Mac permission.
             run.needsPicture = "setup";
           }
-          if (signal.aborted || (install !== "again" && !grant(context, answer.optionId))) {
+          if (signal.aborted || (!installation && !grant(context, answer.optionId))) {
             run.stop.abort();
             return refuse(stopped);
           }

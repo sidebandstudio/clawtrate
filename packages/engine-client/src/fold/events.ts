@@ -701,7 +701,7 @@ export const PROJECT: Record<string, Projector> = {
   "request.changed"(record, event) {
     const { payload } = event;
     const action = payload.action as RequestAction | undefined;
-    if (payload.status === "answered" && action?.reinstall?.installed)
+    if (payload.status === "answered" && action?.macAccess === "granted")
       return editRequest(record, payload, (request) =>
         request.status === "answered" ? { ...request, action } : request,
       );

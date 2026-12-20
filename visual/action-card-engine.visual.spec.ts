@@ -327,7 +327,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           createdAt: AT,
           prompt: "Otto wants to use this Mac",
           answer: null,
-          action: { kind: "access", computer: "consent", installClawtrate: true },
+          action: {
+            kind: "access",
+            computer: "consent",
+            installClawtrate: true,
+            macAccess: "checking",
+          },
           options: [
             { id: "allow_once", label: "Allow for this task" },
             { id: "always_allow", label: "Always allow" },
@@ -383,6 +388,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           installClawtrate: true,
         });
       await expect(card).toHaveCount(0);
+      const request = held.requests[0]!;
+      const success = transcript(page).getByText("Mac access allowed for this task", {
+        exact: true,
+      });
+      const closed = transcript(page).getByText("Mac access closed", { exact: true });
+      // The answer can arrive well before a download or final inspection finishes.
+      for (const status of ["answered", "closed"] as const) {
+        await turnIs(page, {
+          ...held,
+          requests: [{ ...request, status, answer: { optionId: "allow_once" } }],
+        });
+        await expect(success).toHaveCount(0);
+        await expect(closed).toHaveCount(status === "closed" ? 1 : 0);
+      }
+      await turnIs(page, {
+        ...held,
+        requests: [
+          {
+            ...request,
+            status: "answered",
+            answer: { optionId: "allow_once" },
+            action: { ...request.action!, macAccess: "granted" },
+          },
+        ],
+      });
+      await expect(success).toBeVisible();
     });
 
     test("#3348: reinstalling on a Mac preserves access and waits for confirmation", async ({
@@ -404,7 +435,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           kind: "access",
           computer: "consent",
           installClawtrate: true,
-          reinstall: { bot: "Otto" },
+          reinstallFor: "Otto",
+          macAccess: "checking",
         },
         options: [
           { id: "allow_once", label: "Allow" },
@@ -451,7 +483,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }
         await show({
           ...allowed,
-          action: { ...request.action!, reinstall: { bot: "Otto", installed: true } },
+          action: { ...request.action!, macAccess: "granted" },
         });
         await expect(done).toBeVisible();
         await picture(done, `mac-${where}-reinstalled-dark-${size.name}.png`);
