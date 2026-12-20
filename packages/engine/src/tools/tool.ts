@@ -101,6 +101,8 @@ export type ToolResult =
       readonly title?: string;
       /** It found what it was to make already there, and made nothing. */
       readonly existed?: true;
+      /** Told the work item of this call once the engine knows it, for a call that did its work. */
+      readonly placed?: (itemId: string) => void;
     };
 
 export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
