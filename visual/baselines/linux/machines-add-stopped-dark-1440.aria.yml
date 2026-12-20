@@ -23,6 +23,9 @@
   - text: Running
   - button "Add a machine Over SSH, or with a setup code"
   - button "Phones and other apps Connect a phone to this Mac"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
   - dialog "Can't reach homelab.":
     - button "Back"
     - list:

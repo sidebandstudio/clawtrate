@@ -119,7 +119,7 @@ import {
   type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
-import { phoneMachine } from "./presentation/gateway-state.ts";
+import { connectingMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
@@ -658,7 +658,7 @@ function Screens({
           />
         );
       if (engineView && !adding && !codeSource) {
-        const machine = phoneMachine(connection, engineSession);
+        const machine = connectingMachine(connection, engineSession);
         const onAnother = setupCodes
           ? () => {
               leaveCode();

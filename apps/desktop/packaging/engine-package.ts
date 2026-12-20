@@ -40,6 +40,7 @@ import { zstdDecompressSync } from "node:zlib";
 import type { KeyObject } from "node:crypto";
 import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
+import { buildConnections } from "./connections.ts";
 import { buildEngineLink, LINK_FILE } from "./computer-link.ts";
 import { MAC_TARGETS, type ComputerProof } from "./computer-proof.ts";
 import { enginePackage } from "./update-defines.ts";
@@ -196,6 +197,7 @@ export interface Layout {
   link?: Uint8Array;
   engine: Uint8Array;
   manifest: Manifest;
+  connections?: Uint8Array;
   nodeLicense: Uint8Array;
   notices: Uint8Array;
   /** On Linux: Ubuntu's libatomic, its copyright file and the GPL version 3 that file names. */
@@ -210,6 +212,7 @@ export function layoutFiles(layout: Layout): Array<{ path: string; data: Uint8Ar
   return [
     { path: "bin/clawtrate-engine", data: Buffer.from(layout.launcher) },
     { path: "lib/node", data: layout.node },
+    ...(layout.connections ? [{ path: "lib/connections.node", data: layout.connections }] : []),
     ...(layout.link ? [{ path: `lib/${LINK_FILE}`, data: layout.link }] : []),
     { path: "lib/engine.mjs", data: layout.engine },
     { path: "manifest.json", data: Buffer.from(manifestText(layout.manifest)) },
@@ -572,6 +575,7 @@ export function parseOptions(argv: string[], root = ROOT): Options {
 
 /** What a run reaches outside itself; the tests pass stand-ins. */
 export interface Deps {
+  buildConnections(file: string, env: NodeJS.ProcessEnv): void;
   runner: Run;
   buildLink: typeof buildEngineLink;
   fetch: Fetch;
@@ -594,6 +598,7 @@ export interface Deps {
 
 /** The real tools and places: what `pnpm engine:package` runs with. */
 export const DEPS = (): Deps => ({
+  buildConnections,
   runner: run,
   buildLink: buildEngineLink,
   fetch: realFetch,
@@ -818,6 +823,16 @@ export async function packageEngine(
     }
     // Both signing paths take the same inventory. Reuse the checked files in the archive.
     const programs = [...mac.values()].flatMap(({ node, link }) => [node, link]);
+    // Sign and submit one universal module. Both Mac archives take the same checked bytes.
+    let connections: MacProgram | undefined;
+    const firstMac = linkTargets[0];
+    if (team && firstMac) {
+      const file = join(work, "connections.node");
+      deps.buildConnections(file, deps.env);
+      connections = macProgram(firstMac, "connections.node", file);
+      programs.push(connections);
+      await stopping.checkpoint();
+    }
     if (team && session) {
       await codesignPrograms(deps.runner, session.signing, programs, team, stopping);
       await notarizePrograms(
@@ -844,6 +859,7 @@ export async function packageEngine(
         node: pair ? checkedBytes(pair.node) : readFileSync(nodeFile(target, "node")),
         ...(pair && { link: linkBytes(pair.link, engineDigest) }),
         engine,
+        ...(connections && !isLinuxTarget(target) && { connections: checkedBytes(connections) }),
         manifest: {
           version,
           commit,
