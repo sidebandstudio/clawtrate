@@ -154,7 +154,8 @@ it("#3634: one connected account, two bots: only the granted bot reads its Calen
   expect(s.fake.api).toEqual([]);
 
   expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
-  const read = await s.call("bot-1", "read_calendar", { ...calendar, account: "Desk@Example.com" });
+  // Named in another case than it was connected with: still the same account.
+  const read = await s.call("bot-1", "read_calendar", { ...calendar, account: DESK.toUpperCase() });
   expect(read.refused).toBe(false);
   expect(JSON.parse(read.text)).toMatchObject({
     account: DESK,
