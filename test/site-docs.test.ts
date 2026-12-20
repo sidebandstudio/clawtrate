@@ -75,12 +75,13 @@ describe("the docs page (site/docs/index.html)", () => {
     expect(pictures.filter((tag) => !/\salt=(?:"[^"]{12,}"|'[^']{12,}')/.test(tag))).toEqual([]);
   });
 
-  it("gives the home page's install commands", () => {
+  it("gives the Mac download page's install commands", () => {
+    const download = readFileSync(new URL("../download/mac/index.html", DOCS), "utf8");
     for (const command of [
       "brew install --cask sidebandstudio/tap/clawtrate",
       "curl -fsSL https://clawtrate.dev/install.sh | sh",
     ]) {
-      expect(home).toContain(`<code>${command}</code>`);
+      expect(download.replace(/<\/code\s+>/g, "</code>")).toContain(`<code>${command}</code>`);
       expect(page).toContain(`<code>${command}</code>`);
     }
   });

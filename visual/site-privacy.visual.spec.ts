@@ -13,7 +13,7 @@ for (const width of [390, 1440]) {
     const main = page.getByRole("main");
     await expect(main).toHaveScreenshot(`site-privacy-${width}.png`);
     const topics = main.getByRole("navigation", { name: "On this page" });
-    await expect(topics.getByRole("link")).toHaveCount(6);
+    await expect(topics.getByRole("link")).toHaveCount(7);
     for (const link of await topics.getByRole("link").all()) {
       const id = await link.getAttribute("href");
       await link.click();
@@ -21,7 +21,7 @@ for (const width of [390, 1440]) {
     }
     await expect(main.getByRole("link", { name: "waitlist form" })).toHaveAttribute(
       "href",
-      "../#waitlist",
+      "../pricing/#waitlist",
     );
     const theme = page.getByRole("button", { name: "Switch to light" });
     await expect(theme).toBeVisible();
