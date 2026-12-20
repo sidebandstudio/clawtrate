@@ -939,6 +939,16 @@ describe("the shell and the connection", () => {
     });
     const manager = welcomed(connection, { ...welcome, scopes: ["manage"], macComputer: true }, 10);
     expect(manager.macComputer).toBe(true);
+    const screen = welcomed(
+      connection,
+      { ...welcome, scopes: ["manage"], virtualScreen: true },
+      10,
+    );
+    expect(screen.virtualScreen).toBe(true);
+    expect(welcomed(screen, { ...welcome, scopes: ["manage"] }, 11).virtualScreen).toBe(false);
+    expect(
+      welcomed(screen, { ...welcome, scopes: ["read"], virtualScreen: true }, 11).virtualScreen,
+    ).toBe(false);
     expect(welcomed(manager, { ...welcome, scopes: ["manage"] }, 11).macComputer).toBe(false);
     expect(
       welcomed(manager, { ...welcome, scopes: ["read"], macComputer: true }, 11).macComputer,
