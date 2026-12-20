@@ -1,6 +1,6 @@
 // Interrupt the check while it prepares the driver. All processes, files and sockets are stand-ins.
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const io = vi.hoisted(() => {
@@ -9,6 +9,8 @@ const io = vi.hoisted(() => {
   const simulator = {
     interruptCreate: false,
     duplicate: false,
+    discoveryTimeout: false,
+    changed: null as "name" | "identifier" | "type" | "state" | "runtime" | "availability" | null,
     listFailure: null as "timeout" | "incomplete" | null,
   };
   const engineClose = vi.fn(async () => {});
@@ -34,24 +36,42 @@ const io = vi.hoisted(() => {
     engineClose,
     execFileSync: vi.fn((_command: string, args: string[], _options?: object) => {
       if (args[0] === "-o") return "Thu Nov 19 08:20:00 2026";
-      if (args[1] === "list" && args[2] === "runtimes") return runtimes;
+      if (args[1] === "list" && args[2] === "runtimes") {
+        if (simulator.discoveryTimeout) throw new Error("spawnSync xcrun ETIMEDOUT");
+        return runtimes;
+      }
       if (args[1] === "list" && args[2] === "devices") {
         if (simulator.listFailure === "timeout")
           throw Object.assign(new Error("Stopped"), { code: "ETIMEDOUT" });
         const own = {
           udid: device,
-          name: simulator.listFailure === "incomplete" ? undefined : name,
-          state: "Booted",
+          name:
+            simulator.listFailure === "incomplete"
+              ? undefined
+              : simulator.changed === "name"
+                ? "Renamed"
+                : name,
+          state: simulator.changed === "state" ? "Shutdown" : "Booted",
+          isAvailable: simulator.changed !== "availability",
+          deviceTypeIdentifier: simulator.changed === "type" ? "another-phone" : "test-phone",
         };
-        const other = { ...own, udid: "2091D612-BBED-47BC-B81C-241416358691" };
+        const other = {
+          ...own,
+          udid:
+            simulator.changed === "identifier" ? device : "2091D612-BBED-47BC-B81C-241416358691",
+        };
         return JSON.stringify({
           devices: {
-            runtime: [own, { ...other, name: simulator.duplicate ? name : "Another device" }],
+            [simulator.changed === "runtime" ? "SimRuntime.iOS.other" : "SimRuntime.iOS.test"]: [
+              own,
+              { ...other, name: simulator.duplicate ? name : "Another device" },
+            ],
           },
         });
       }
       if (args[1] === "create") {
         if (simulator.interruptCreate) throw new Error("Interrupted while creating the device");
+        simulator.changed = null;
         return device;
       }
       return "";
@@ -70,7 +90,11 @@ const io = vi.hoisted(() => {
               : "",
       stderr: "",
     })),
+    readFileSync: vi.fn((_file: string): string => {
+      throw new Error("No earlier run");
+    }),
     writeFileSync: vi.fn((_path: string, _data: string) => {}),
+    renameSync: vi.fn((_from: string, _to: string) => {}),
     rmSync: vi.fn((_path: string, _options?: object) => {}),
   };
 });
@@ -84,11 +108,10 @@ vi.mock("node:fs", () => ({
   existsSync: () => true,
   mkdtempSync: (prefix: string) => `${prefix}check-signal`,
   readdirSync: () => [],
-  readFileSync: () => {
-    throw new Error("No earlier run");
-  },
+  readFileSync: io.readFileSync,
+  mkdirSync: () => {},
   writeFileSync: io.writeFileSync,
-  renameSync: () => {},
+  renameSync: io.renameSync,
   rmSync: io.rmSync,
 }));
 vi.mock("node:crypto", () => ({ randomBytes: () => Buffer.alloc(24, 0x11) }));
@@ -114,7 +137,7 @@ vi.mock("../scripts/build.ts", () => ({
 vi.mock("../scripts/xcode.ts", () => ({ findDeveloperDir: () => "/check-signal/Xcode" }));
 vi.mock("../simulator/engine-fixture.ts", () => ({ serveEngine: io.serveEngine }));
 
-import { main } from "../scripts/check.ts";
+import { bootEarly, main } from "../scripts/check.ts";
 
 describe("the Simulator check stopped early", () => {
   const run = "11".repeat(24);
@@ -160,6 +183,11 @@ describe("the Simulator check stopped early", () => {
     vi.clearAllMocks();
     io.simulator.interruptCreate = false;
     io.simulator.duplicate = false;
+    io.simulator.discoveryTimeout = false;
+    io.simulator.changed = null;
+    io.readFileSync.mockReset();
+    vi.stubEnv("CLAWTRATE_IOS_RUNTIME", undefined);
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE_TYPE", undefined);
     io.simulator.listFailure = null;
     vi.stubEnv("JAVA_HOME", "/check-signal/java");
     before = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
@@ -232,6 +260,153 @@ describe("the Simulator check stopped early", () => {
       printed.mockRestore();
     }
   });
+
+  function bootForChecks() {
+    vi.stubEnv("CLAWTRATE_IOS_RUNTIME", "SimRuntime.iOS.test");
+    expect(bootEarly()).toBe(0);
+    // Read exactly what --boot wrote, including the run record it renamed into place.
+    const files = new Map(
+      io.writeFileSync.mock.calls.map(([file, value]) => [
+        basename(file).replace(/\.json\..*$/, ".json"),
+        value,
+      ]),
+    );
+    io.readFileSync.mockImplementation((file) => files.get(basename(file))!);
+    vi.clearAllMocks();
+  }
+
+  it("#3853: a waiting check sees only complete boot records", () => {
+    vi.stubEnv("CLAWTRATE_IOS_RUNTIME", "SimRuntime.iOS.test");
+    expect(bootEarly()).toBe(0);
+    const records = io.writeFileSync.mock.calls.filter(([file]) =>
+      file.includes("check-boot.json"),
+    );
+    expect(records.map(([, data]) => JSON.parse(data).state)).toEqual([
+      "booting",
+      "booting",
+      "booted",
+    ]);
+    for (const [file] of records) {
+      const path = "/check-signal/build/check-boot.json";
+      expect(file).not.toBe(path);
+      expect(io.renameSync).toHaveBeenCalledWith(file, path);
+    }
+  });
+
+  it("#3853: a verified early boot starts the checks without listing the pinned runtime twice", async () => {
+    bootForChecks();
+    io.simulator.discoveryTimeout = true;
+    expect(await main([])).toBe(130);
+    expect(
+      io.execFileSync.mock.calls.filter(([cmd]) => cmd === "xcrun").map(([, args]) => args[2]),
+    ).toEqual(["devices", "devices"]);
+    expect(calls()).toEqual([
+      ...pin.slice(2),
+      ["xcrun", ["simctl", "install", io.device, "/check-signal/Clawtrate.app"]],
+      ["xcrun", ["simctl", "shutdown", io.device]],
+      ["xcrun", ["simctl", "delete", io.device]],
+    ]);
+  });
+
+  it.each(["CLAWTRATE_IOS_RUNTIME", "CLAWTRATE_IOS_DEVICE_TYPE"])(
+    "#3853: a changed %s requires fresh discovery and a timeout removes only the early device",
+    async (key) => {
+      bootForChecks();
+      vi.stubEnv(key, "another");
+      io.simulator.discoveryTimeout = true;
+      await expect(main([])).rejects.toThrow("spawnSync xcrun ETIMEDOUT");
+      expect(calls()).toEqual([
+        ["xcrun", ["simctl", "shutdown", io.device]],
+        ["xcrun", ["simctl", "delete", io.device]],
+      ]);
+      expect(io.serveEngine).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["name", "identifier"] as const)(
+    "#3853: an early device with a changed name or ambiguous identifier (%s) is left alone",
+    async (change) => {
+      bootForChecks();
+      io.simulator.changed = change;
+      await expect(main([])).rejects.toThrow("could not be identified");
+      expect(calls()).toEqual([]);
+      expect(io.rmSync).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#3853: failed device reads preserve the adoption error and both records", async () => {
+    bootForChecks();
+    io.simulator.listFailure = "timeout";
+    await expect(main([])).rejects.toThrow("Stopped");
+    expect(calls()).toEqual([]);
+    expect(io.rmSync).not.toHaveBeenCalled();
+  });
+
+  it("#3853: a check waiting for boot picks up the newly recorded identifier", async () => {
+    bootForChecks();
+    const read = io.readFileSync.getMockImplementation()!;
+    io.readFileSync
+      .mockImplementationOnce((file) => JSON.stringify({ ...JSON.parse(read(file)), device: null }))
+      .mockImplementationOnce((file) =>
+        JSON.stringify({ ...JSON.parse(read(file)), state: "booting" }),
+      );
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const running = expect(main([])).resolves.toBe(130);
+      await Promise.all([running, vi.advanceTimersByTimeAsync(2000)]);
+      expect(io.execFileSync.mock.calls.some(([, args]) => args[1] === "create")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["run", "start time", "missing boot"])(
+    "#3853: a changed %s while waiting leaves both the record and device alone",
+    async (change) => {
+      bootForChecks();
+      const read = io.readFileSync.getMockImplementation()!;
+      io.readFileSync
+        .mockImplementationOnce(read)
+        .mockImplementationOnce((file) =>
+          JSON.stringify({ ...JSON.parse(read(file)), state: "booting" }),
+        )
+        .mockImplementationOnce((file) => (change === "missing boot" ? "" : read(file)))
+        .mockImplementationOnce((file) => {
+          const record = JSON.parse(read(file));
+          if (change === "run") {
+            record.run = "22".repeat(24);
+            record.deviceName = `Clawtrate checks ${record.run}`;
+          } else if (change === "start time") record.started = "another start";
+          return JSON.stringify(record);
+        });
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      try {
+        const running = expect(main([])).rejects.toThrow("run changed while waiting");
+        await Promise.all([running, vi.advanceTimersByTimeAsync(2000)]);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(calls()).toEqual([]);
+      expect(io.rmSync).not.toHaveBeenCalled();
+      expect(io.writeFileSync).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["type", "state", "runtime", "availability"] as const)(
+    "#3853: a device whose %s no longer matches is replaced before the checks",
+    async (change) => {
+      bootForChecks();
+      io.simulator.changed = change;
+      expect(await main([])).toBe(130);
+      const actions = calls()
+        .filter(([cmd]) => cmd === "xcrun")
+        .map(([, args]) => (args as string[])[1]);
+      expect(actions.indexOf("delete")).toBeGreaterThanOrEqual(0);
+      expect(actions.indexOf("delete")).toBeLessThan(actions.indexOf("boot"));
+      expect(actions.indexOf("boot")).toBeLessThan(actions.indexOf("install"));
+      expect(io.execFileSync.mock.calls.filter(([, args]) => args[1] === "create")).toHaveLength(1);
+    },
+  );
 
   it("#3810: discovering, creating and finding the device for cleanup each have a hard stop", async () => {
     expect(await main([])).toBe(130);
