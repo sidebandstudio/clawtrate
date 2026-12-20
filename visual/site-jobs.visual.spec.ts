@@ -72,3 +72,22 @@ for (const width of [390, 1440]) {
     );
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`#3664: the Mac setup guide leads from the job menu to sample prompts at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("https://**/*", (route) => route.abort());
+    await page.goto(new URL("../site/docs/index.html#make-a-bot", import.meta.url).href);
+    await page.evaluate(() => document.fonts.ready);
+    const guide = page.locator("#local-engine #make-a-bot");
+    await expect(guide.getByRole("heading")).toBeInViewport();
+    await expect(guide.getByRole("link", { name: "sample prompt" })).toHaveAttribute(
+      "href",
+      "../#jobs",
+    );
+    await expect(guide).toHaveScreenshot(`site-guide-jobs-${width}.png`);
+  });
+}
