@@ -242,6 +242,13 @@ export const ENGINE_INSTRUCTIONS = "# Agents\n\nLook after the garden, one bed a
 export const ENGINE_WORKER = "Shows its work in the garden.";
 export const ENGINE_WORKED =
   "I listed my folder and read my instructions. Both steps are shown above.";
+/**
+ * The job of a bot whose agent says a progress note before each of its two commands, then
+ * `ENGINE_NARRATED`: the engine marks the notes (#3742).
+ */
+export const ENGINE_NARRATOR = "Says what it does as it goes.";
+export const ENGINE_NOTES = ["Reading my instructions first.", "Now my folder."] as const;
+export const ENGINE_NARRATED = "The garden is looked after one bed at a time.";
 /** The job of a bot whose agent reads its instructions, then says so. */
 export const ENGINE_LOOKER = "Reads up before it digs.";
 export const ENGINE_LOOKED = "I read my instructions.";
@@ -250,10 +257,11 @@ export const ENGINE_WORK_ASKER = "Reads up, then asks which bed comes first.";
 export const ENGINE_BED = "Which bed should I water first?";
 /**
  * The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. It asks
- * as Claude Code's adapter does: the command itself, and what it is.
+ * as Claude Code's adapter does: the exact command, with its description as the reason.
  */
 export const ENGINE_APPROVER = "Asks before it clears anything away.";
 export const ENGINE_TO_APPROVE = "rm -rf build";
+export const ENGINE_APPROVE_REASON = "Clear the old build before the next one.";
 
 /**
  * The job of a bot whose turn calls the engine's `make_bot` with `ENGINE_MADE`, refused in any task
@@ -314,6 +322,18 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_NARRATOR,
+    [
+      [
+        say(ENGINE_NOTES[0]),
+        ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS),
+        say(ENGINE_NOTES[1]),
+        ran("listed", "ls", "AGENTS.md\nSOUL.md\nskills"),
+        say(ENGINE_NARRATED),
+      ],
+    ],
+  ],
   [
     ENGINE_RULER,
     [
@@ -410,7 +430,12 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
             { id: "accept", label: "Allow" },
             { id: "decline", label: "Deny" },
           ],
-          action: { kind: "command", command: ENGINE_TO_APPROVE },
+          action: {
+            kind: "command",
+            command: ENGINE_TO_APPROVE,
+            reason: ENGINE_APPROVE_REASON,
+            exact: true,
+          },
         },
         say("Cleared."),
       ],

@@ -223,6 +223,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-648:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: F-707 F-708 F-706 F-238 F-622 F-721:",
+  "on the engine: #3705:", // as the engine's owner: Always allow needs manage
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: F-002:", // runs on an engine, with no gateway
   "on the engine: F-003 F-009:", // runs on an engine, with no gateway
@@ -279,6 +280,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-115: on iPhone, tapping a PDF", // runs on an engine, with no gateway
   "on the engine: #3227:", // runs on an engine, with no gateway
   "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663:", // runs on an engine, with no gateway
+  "on the engine: #3705:", // runs on an engine, with no gateway
   "on the engine: F-668:", // runs on an engine, with no gateway
   "on the engine: #3222:", // runs on an engine, with no gateway
   "on the engine: F-662:", // runs on an engine, with no gateway
