@@ -1444,6 +1444,10 @@ export interface LimitWindow {
   /** An ISO 8601 time. */
   resetsAt?: string;
   windowMinutes?: number;
+  /** Engine time in milliseconds of this window's last change. Absent on older records. */
+  recordedAt?: number;
+  /** Only when a value was reported. Older apps read the same percentage from usedPercent. */
+  reading?: { value: number; unit: "percent"; denominator?: number };
 }
 
 /** The latest limits a program reported for a subscription, and when they were seen. */

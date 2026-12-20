@@ -304,7 +304,9 @@ export type BridgeCommand =
   | { type: "otherComputerRead"; text: string }
   | { type: "otherComputerConnect"; text: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
-  | { type: "otherComputerForget" }
+  | { type: "otherComputerForget"; homeId?: string }
+  | { type: "useBotHome"; homeId: string }
+  | { type: "retryBotHome"; homeId: string }
   | { type: "otherComputerPhoneCode"; retry?: boolean }
   /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
@@ -1498,6 +1500,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerConnect: OtherComputerAnswer;
   otherComputerUse: void;
   otherComputerForget: void;
+  useBotHome: boolean;
+  retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
@@ -3915,6 +3919,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         computer: oneOf(command.computer, ["this", "other"] as const, "computer"),
       };
     case "otherComputerForget":
+      if (command.homeId === undefined) return { type: command.type };
+      return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "useBotHome":
+    case "retryBotHome":
+      return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "phoneWifiCode":
     case "phoneWifiOn":
     case "sharingOff":
@@ -5260,6 +5269,8 @@ class ViewerSession implements BridgeSession {
       case "otherComputerConnect":
       case "otherComputerUse":
       case "otherComputerForget":
+      case "useBotHome":
+      case "retryBotHome":
       case "otherComputerPhoneCode":
       case "phoneWifiCode":
       case "phoneWifiOn":

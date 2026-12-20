@@ -505,6 +505,9 @@ export interface RequestEvent {
   readonly action?: RequestAction;
 }
 
+/** The most usage windows kept for a subscription, including before a session has a listener. */
+export const MAX_SUBSCRIPTION_WINDOWS = 64;
+
 /** One window of a limit, with only what the program gave. */
 export interface LimitWindow {
   /** Stable for the window, such as the five-hour or the weekly one. */

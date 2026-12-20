@@ -691,7 +691,7 @@ describe("a machine reached over SSH", () => {
     }
   });
 
-  it("F-150: keeps the machine's bots and their read through a reconnect until the new read, and not after a switch", async () => {
+  it("F-150 #3721: keeps the machine's bots through reconnect and focus changes", async () => {
     const { local, fake, path, runtime } = await inUse({}, 20);
     await runtime.close();
     let list = Promise.resolve();
@@ -729,14 +729,14 @@ describe("a machine reached over SSH", () => {
     );
     expect(reread).toMatchObject({ gatewayId: read.gatewayId, target: read.target });
     expect(botNames(again.client.state)).toEqual(["Ada"]);
-    // To this Mac and back: nothing of the machine's last read is shown before its own.
+    // Returning uses the same live connection and its latest read.
     await again.useMachine("this");
     expect(botNames(again.client.state)).toEqual(["Mia"]);
     list = new Promise(() => {});
     await again.useMachine("machine");
     const back = await onMachine(again);
-    expect(back.bots).toEqual([]);
-    expect(back.discovery.botsRead ?? null).toBeNull();
+    expect(botNames(back)).toEqual(["Ada"]);
+    expect(back.discovery.botsRead).toBe(reread);
   });
 
   it("F-782: keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
@@ -847,7 +847,7 @@ describe("a machine reached over SSH", () => {
     fake.say.hold = next.promise;
     await runtime.useMachine("machine");
     expect(runtime.client.state.connection).toMatchObject({
-      status: "connecting",
+      status: "reconnecting",
       wait: { since: first.since + 300_000, failed: 0 },
     });
     next.resolve();
@@ -1137,12 +1137,26 @@ describe("a machine reached over SSH", () => {
     await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
   });
 
-  it("keeps a machine a removal failed on, not connected; Try again removes over SSH with no pairing", async () => {
-    const { fake, runtime } = await inUse();
+  it("#3721: a failed SSH removal keeps the same empty home for Try again without retaining a token", async () => {
+    const { fake, runtime, path } = await inUse();
+    const id = runtime.client.state.botHomeId!;
+    const missing: boolean[] = [];
+    const stop = runtime.client.store.subscribe((state) =>
+      missing.push(!state.botHomes?.some((home) => home.id === id)),
+    );
     const { say } = fake;
     say.remove = { result: "remove-failed", at: "program" };
     const failed = { state: "remove-failed", at: "program" };
     expect(await runtime.remove()).toEqual(failed);
+    stop();
+    expect(missing).not.toContain(true);
+    expect(runtime.client.state.botHomes?.find((home) => home.id === id)).toMatchObject({
+      connected: false,
+      current: false,
+      bots: [],
+      tasksByBot: {},
+    });
+    expect((await sealedMachineStore(path, fakeBox()).load())?.device.token).toBe("");
     expect(keptOf(runtime)).toEqual({
       name: "box",
       current: false,
@@ -1166,6 +1180,10 @@ describe("a machine reached over SSH", () => {
     const { say } = fake;
     await runtime.useMachine("this");
     say.down = true;
+    await fake.drop();
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.kind === "ssh" && !home.connected),
+    );
     const unreached = { state: "remove-failed", at: "reach" };
     expect(await runtime.remove()).toEqual(unreached);
     expect(keptOf(runtime)).toEqual({
@@ -1204,7 +1222,56 @@ describe("a machine reached over SSH", () => {
     expect(keptOf(runtime)).toBeNull();
   });
 
-  it("closes the forward on a switch to this Mac, and on quit; then refuses every machine command", async () => {
+  it("#3721: local, SSH and code homes sharing a name keep distinct labels across rapid switches", async () => {
+    const { runtime } = await inUse();
+    runtime.local.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "box" },
+    }));
+    const remote = await engineBox();
+    await seedBox(remote.owner);
+    const { code } = (await remote.owner.call("device.code.create", {})) as { code: string };
+    expect(await runtime.connect(engineLink("127.0.0.1:" + remote.engine.port, code))).toEqual({
+      kind: "connected",
+    });
+    const homes = await until(
+      runtime.client.store,
+      (state) =>
+        state.botHomes?.length === 3 &&
+        state.botHomes.every((home) => home.connected && home.bots.length) &&
+        state.botHomes,
+    );
+    const names = homes.map((home) => home.name);
+    expect(new Set(names).size).toBe(3);
+    for (const home of homes) {
+      expect(home.name).toMatch(/^box · [A-F0-9]{4,}$/);
+      expect(runtime.useBotHome(home.id)).toBe(true);
+      expect(runtime.client.state.connection.gatewayId).toBe(home.gatewayId);
+      expect(runtime.client.state.botHomes?.map((each) => each.name)).toEqual(names);
+    }
+  });
+
+  it("#3721: a background SSH reconnect leaves the local chat focused and keeps its own home", async () => {
+    const { fake, runtime } = await inUse();
+    const ssh = runtime.client.state.botHomeId!;
+    const local = runtime.client.state.botHomes!.find((home) => home.kind === "here")!;
+    expect(runtime.useBotHome(local.id)).toBe(true);
+    fake.say.down = true;
+    await fake.drop();
+    const ready = (state: ClawtrateState) =>
+      state.botHomes?.find((home) => home.id === ssh)?.connected;
+    await until(runtime.client.store, (state) => ready(state) === false);
+    expect(runtime.useBotHome(ssh)).toBe(false);
+    expect(runtime.client.state.botHomeId).toBe(local.id);
+    fake.say.down = false;
+    await runtime.retryBotHome(ssh);
+    await until(runtime.client.store, ready);
+    expect(runtime.client.state.botHomeId).toBe(local.id);
+    expect(runtime.useBotHome(ssh)).toBe(true);
+    expect(runtime.client.state.connection.computer).toBe("box");
+  });
+
+  it("#3721: keeps the forward on a switch and closes it on quit, then refuses machine commands", async () => {
     const { fake, runtime } = await inUse();
     await answerMachineCommand(
       { type: "machineUse", computer: "this" },
@@ -1212,7 +1279,7 @@ describe("a machine reached over SSH", () => {
       () => true,
       noOpen,
     );
-    expect(fake.calls.at(-1)).toBe("close");
+    expect(fake.calls).not.toContain("close");
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
     expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
 
@@ -1223,7 +1290,7 @@ describe("a machine reached over SSH", () => {
       noOpen,
     );
     await onMachine(runtime);
-    expect(forwardsOf(fake)).toBe(2);
+    expect(forwardsOf(fake)).toBe(1);
     await runtime.close();
     expect(fake.calls.at(-1)).toBe("close");
 
