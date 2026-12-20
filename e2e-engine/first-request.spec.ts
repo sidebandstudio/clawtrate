@@ -966,3 +966,110 @@ for (const size of SIZES)
       }
     });
   }
+
+/** The window's bridge, with the host's answer to the first setup message refused once. */
+async function refuseFirstSetup(page: Page) {
+  const attempts: Array<{ text: string; on: string | null }> = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const sent = JSON.parse(String(message)) as BridgeClientMessage;
+      if (sent.command?.type === "sendSetupMessage") {
+        attempts.push({ text: sent.command.text, on: sent.command.stamp?.gatewayId ?? null });
+        if (attempts.length === 1)
+          return ws.send(
+            JSON.stringify({
+              type: "result",
+              id: sent.id,
+              ok: false,
+              error: "The scripted host refused this first request.",
+            }),
+          );
+      }
+      server.send(message);
+    });
+  });
+  return attempts;
+}
+
+// The owner keeps one app window as its host reconnects to a different scripted engine.
+test("#3734: a refused first request is never offered to the same bot ID on another engine", async ({
+  page,
+}) => {
+  const one = await startAccountsEngine({ claude: true, codex: true });
+  const two = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const attempts = await refuseFirstSetup(page);
+    const url = await one.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Wrenna");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    const firstId = await madeOnClaude(one, "Wrenna");
+    const retry = page.getByRole("button", { name: "Ask Wrenna", exact: true });
+    await inItsChat(page, "Wrenna");
+    await expect(retry).toBeVisible();
+    await expect(page.getByTestId("transcript")).toContainText(ASKED);
+    expect(attempts).toHaveLength(1);
+    const before = one.owner.state.connection.gatewayId;
+    expect(attempts[0]?.on).toBe(before);
+    // Another engine with a bot of the same id, which the same window's host reconnects to.
+    const other = await page.context().newPage();
+    const nextUrl = await two.openAsOwner(other);
+    await makeBot(nextUrl, "Coral");
+    await makeBot(nextUrl, "Wrenna");
+    await expect
+      .poll(() => two.owner.state.bots.find((bot) => bot.name === "Wrenna")?.id)
+      .toBe(firstId);
+    const after = two.owner.state.connection.gatewayId;
+    expect(after).toBeTruthy();
+    expect(after).not.toBe(before);
+    await one.reconnect(two.address);
+    await expect(listed(page, "Coral")).toBeVisible();
+    await expect(listed(page, "Ostrel")).toHaveCount(0);
+    await listed(page, "Wrenna").click();
+    await inItsChat(page, "Wrenna");
+    await expect(page.getByTestId("composer-input")).toBeEditable();
+    await expect(page.getByTestId("transcript").getByRole("heading", { level: 2 })).toBeVisible();
+    // The other engine's Wrenna is shown nothing of the first one's request, and is sent nothing.
+    await expect(retry).toHaveCount(0);
+    expect(await page.getByTestId("transcript").innerText()).not.toContain(ASKED);
+    await expect(page.getByTestId("composer-input")).not.toHaveValue(ASKED);
+    expect(attempts).toHaveLength(1);
+    expect(two.turns).toHaveLength(0);
+  } finally {
+    await two.remove();
+    await one.remove();
+  }
+});
+
+test("#3734: a refused first request is still offered, and goes, after a reconnect to the same engine", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const attempts = await refuseFirstSetup(page);
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Wrenna");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await madeOnClaude(engine, "Wrenna");
+    const retry = page.getByRole("button", { name: "Ask Wrenna", exact: true });
+    await inItsChat(page, "Wrenna");
+    await expect(retry).toBeVisible();
+    const on = engine.owner.state.connection.gatewayId;
+    // The same engine, dialled again: what was refused is still offered there.
+    engine.redial();
+    await expect.poll(() => engine.owner.state.connection.status).toBe("connected");
+    await inItsChat(page, "Wrenna");
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect.poll(() => attempts.length).toBe(2);
+    expect(attempts[1]).toEqual({ text: attempts[0]!.text, on });
+  } finally {
+    await engine.remove();
+  }
+});

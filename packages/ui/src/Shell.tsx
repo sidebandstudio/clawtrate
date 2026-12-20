@@ -511,10 +511,15 @@ export function Shell({
   // With it, words typed in New bot's request that no press sent: put in that conversation's
   // message field once, never sent (#3734).
   const [unsentDraft, setUnsentDraft] = useState<UnsentDraft | null>(null);
+  // The engine each was made on, kept apart: another gateway on the same home, even one listing the
+  // same bot id, never shows, places or sends them. The same engine back, on another port, keeps them.
+  const [setupAskOn, setSetupAskOn] = useState<string | null>(null);
+  const [unsentOn, setUnsentOn] = useState<string | null>(null);
   /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
+  const onAskEngine = () => setupBridge.getState().connection.gatewayId === setupAskOn;
   // Another home can have the same bot and task ids before the first message goes out.
   const stillOnSetupHome = useMachineChange(state.botHomeId ?? null, () => {
     setSetupAsk(null);
@@ -527,6 +532,7 @@ export function Shell({
     () =>
       setSetupAskHandler((ask) => {
         setSetupAsk(ask);
+        setSetupAskOn(ask.stamp?.gatewayId ?? setupBridge.getState().connection.gatewayId);
         selection.selectBot(ask.botId);
       }),
     // The selection's own functions change with it; the latest is the one registered.
@@ -535,6 +541,7 @@ export function Shell({
   );
   const askSetup = (key: string, ask: SetupAsk) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
+    if (!onAskEngine()) return;
     // Once per ask: a second call for the same one, or one already going, sends nothing.
     if (setupTaken.current === ask || ask.state === "sending") return;
     setupTaken.current = ask;
@@ -2096,7 +2103,11 @@ export function Shell({
                           firstConversation?.target === firstTarget
                         }
                         setupAsk={
-                          setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
+                          setupAsk &&
+                          task &&
+                          bot?.id === setupAsk.botId &&
+                          task.isMain === true &&
+                          state.connection.gatewayId === setupAskOn
                             ? {
                                 state: setupAsk.state,
                                 ask: () => askSetup(task.key, setupAsk),
@@ -2109,7 +2120,11 @@ export function Shell({
                             : null
                         }
                         unsentDraft={
-                          unsentDraft && task && bot?.id === unsentDraft.botId && task.isMain
+                          unsentDraft &&
+                          task &&
+                          bot?.id === unsentDraft.botId &&
+                          task.isMain &&
+                          state.connection.gatewayId === unsentOn
                             ? unsentDraft
                             : null
                         }
@@ -2234,6 +2249,8 @@ export function Shell({
                 setBotComputer(id);
               setSetupAsk(setup ?? null);
               setUnsentDraft(unsent ?? null);
+              setSetupAskOn(setup?.stamp?.gatewayId ?? state.connection.gatewayId);
+              setUnsentOn(state.connection.gatewayId);
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
               if (key) selection.selectTask(id, key);
