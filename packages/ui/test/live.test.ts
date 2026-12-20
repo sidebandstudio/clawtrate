@@ -351,6 +351,14 @@ describe("the composer during a run", () => {
       modeWord: "Answer",
       answers: typed,
     });
+    // With a file, a quote or a chip it is a message, held as before.
+    expect(
+      composerFor(transcript([asking], { questions: [typed] }), { ...engine, wordsOnly: false }),
+    ).toMatchObject({
+      placeholder: "Type your answer, or pick one above",
+      modeWord: "Hold",
+      answers: null,
+    });
     const picked = { ...question(), questions: [item(false)] };
     expect(composerFor(transcript([asking], { questions: [picked] }), engine)).toMatchObject({
       placeholder: "Pick an answer above",

@@ -314,7 +314,12 @@ test.describe("questions", () => {
       await expect(page.getByTestId("question-card")).toHaveAttribute("data-state", "pending");
       const field = page.getByTestId("composer-input");
       await expect(field).toHaveAttribute("placeholder", "Type your answer, or pick one above");
-      await send(page, "the north one please");
+      await field.fill("the north one please");
+      await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+        "Greenshank asked a question. What you type here answers it.",
+      );
+      await expect(page.getByTestId("send")).toHaveAccessibleName("Send answer");
+      await field.press("Enter");
       await expect(field).toHaveValue("");
       await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
       await answeredAs(page, QUESTION, "the north one please");

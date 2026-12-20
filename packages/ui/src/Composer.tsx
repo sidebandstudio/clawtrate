@@ -843,6 +843,12 @@ export function Composer({
     holding: holding !== null,
     engine,
     canAnswer,
+    wordsOnly:
+      files.length === 0 &&
+      tokens.length === 0 &&
+      quotes.length === 0 &&
+      linked.length === 0 &&
+      reading === null,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -983,15 +989,7 @@ export function Composer({
       // Words alone, while a question that takes typed text is open, answer it as its own
       // "Type your own answer" does: no message waits behind the question to run after it.
       const question = view.answers;
-      if (
-        how === "hold" &&
-        question !== null &&
-        files.length === 0 &&
-        tokens.length === 0 &&
-        quotes.length === 0 &&
-        linked.length === 0 &&
-        reading === null
-      ) {
+      if (how === "hold" && question !== null) {
         submitting.current = true;
         const words = text;
         setText("");
@@ -1948,11 +1946,12 @@ export function Composer({
   if (needsYou) {
     let notice = needsYou.text;
     if (needsYou.kind === "question" && asking) {
-      if (
-        engine &&
-        (hasContent ||
-          shelf.some((message) => message.status === "queued" || message.status === "held"))
-      )
+      const waiting = shelf.some(
+        (message) => message.status === "queued" || message.status === "held",
+      );
+      if (view.answers && text.trim() && !waiting)
+        notice = `${bot.name} asked a question. What you type here answers it.`;
+      else if (engine && (hasContent || waiting))
         notice = `${bot.name} asked a question. Queued messages still run if you stop.`;
       else if (!engine && text.trim())
         notice = `${bot.name} asked a question. A message sent now is held until you answer.`;

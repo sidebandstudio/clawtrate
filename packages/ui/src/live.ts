@@ -651,6 +651,8 @@ export function composerFor(
     holding?: boolean;
     /** This connection may answer a question; without it, an open question reads as before. */
     canAnswer?: boolean;
+    /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
+    wordsOnly?: boolean;
   },
 ): ComposerView {
   const run = currentRun(transcript);
@@ -667,9 +669,10 @@ export function composerFor(
     held && options.canAnswer && !offline
       ? (transcript?.questions.find((card) => card.status === "pending" && card.ordinary) ?? null)
       : null;
-  const answers = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
+  const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
+  const answers = options.wordsOnly === false ? null : typed;
   const asking = open
-    ? answers
+    ? typed
       ? "Type your answer, or pick one above"
       : "Pick an answer above"
     : `Answer above, or message ${options.bot}`;

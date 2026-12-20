@@ -112,7 +112,7 @@
       - button "Send this answer" [disabled]
     - group "Otto, waiting for you.": Waiting for you
     - status
-  - text: Otto asked a question. Queued messages still run if you stop.
+  - text: Otto asked a question. What you type here answers it.
   - button "Review"
   - button "Attach files"
   - textbox "Type your answer, or pick one above": Send the plan
