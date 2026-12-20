@@ -38,7 +38,7 @@ import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
-import { withoutCorrected, type MemoryPlace } from "../memory/index.ts";
+import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
@@ -718,7 +718,10 @@ export function importEffectHandlers(options: {
           const bytesHere = here.bytes === null ? null : hashText(here.bytes);
           const expected = file.copySha256 ?? file.sha256;
           if (bytesHere === expected) {
-            if (before !== expected) hashes[file.name] = expected;
+            // A correction here the source happens to hold too stays the bot's own: taken as
+            // copied, a later import of an older source would write over it.
+            const own = holdsCorrection(place, botId, file.name, here.bytes);
+            if (before !== expected && !own) hashes[file.name] = expected;
             continue;
           }
           // Untouched: the empty file a new bot starts with, or the file as it was copied.

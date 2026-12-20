@@ -69,7 +69,7 @@ import {
 } from "../src/index.ts";
 import { LEFT_ITEMS_MAX, retireGatewayGuides, unescapedSpaces } from "../src/import/work.ts";
 import { createBot, turnText } from "../src/bots/index.ts";
-import { remember, replace } from "../src/memory/index.ts";
+import { remember, replace, revert } from "../src/memory/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
@@ -818,6 +818,93 @@ describe("bringing bots over", () => {
       expect(again.bots[0]?.came).toMatchObject({ filesUpdated: 1 });
       expect(again.bots[0]?.left.memoryCorrected).toBeUndefined();
       expect(memory("USER.md")).toBe("Lives by the sea.\n\nTakes the train on Sundays.\n");
+    });
+
+    it("#3736: review an equal intermediate copy cannot make a correction disposable", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      const source = { by: "bot" as const, botId: atlas, taskId, turnId: null };
+      replace(place, atlas, taskId, "bot", "Likes tea.", "Likes green tea.", source, T0);
+      expect(memory("MEMORY.md")).toBe("Likes green tea.\n");
+      const file = join(made.dir, "memories/MEMORY.md");
+      write(file, "Likes green tea.\n");
+      await importAll(e);
+      expect(memory("MEMORY.md")).toBe("Likes green tea.\n");
+      write(file, "Likes tea.\n\nWalks at dawn.\n");
+      await importAll(e);
+      const now = memory("MEMORY.md");
+      const given = await nextTurn();
+      expect.soft(now).toContain("Likes green tea.");
+      expect.soft(now).not.toContain("Likes tea.");
+      expect.soft(given).toContain("Likes green tea.");
+      expect.soft(given).not.toContain("Likes tea.");
+    });
+
+    it("#3736: review a link-only correction stays in force across files", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "[Route](https://example.com/one)", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Route",
+        "[Route](https://example.com/two)",
+        PERSON,
+        T0 + 1,
+      );
+      write(
+        join(made.dir, "memories/MEMORY.md"),
+        "Likes tea.\n\n[Route](https://example.com/one)\n",
+      );
+      await importAll(e);
+      expect.soft(memory("MEMORY.md")).not.toContain("example.com/one");
+      const given = await nextTurn();
+      expect.soft(given).toContain("example.com/two");
+      expect.soft(given).not.toContain("example.com/one");
+    });
+
+    it("#3736: review ordinary repeated lines stay in the file after correction undo", async () => {
+      const { made, e, atlas, place, taskId, memory } = await broughtOver();
+      remember(place, atlas, taskId, "personal", "Apple trees.", PERSON, T0);
+      replace(place, atlas, taskId, "personal", "Apple trees.", "Pear trees.", PERSON, T0 + 1);
+      replace(place, atlas, taskId, "personal", "Pear trees.", "Apple trees.", PERSON, T0 + 2);
+      write(
+        join(made.dir, "memories/USER.md"),
+        "Lives by the sea.\n\nApple trees.\n\nPear trees.\n",
+      );
+      await importAll(e);
+      expect(memory("USER.md")).toContain("Apple trees.");
+      expect(memory("USER.md")).not.toContain("Pear trees.");
+    });
+
+    it("keeps a line that only shares a corrected link's label, and the older link once undone", async () => {
+      const { made, e, atlas, place, taskId, memory } = await broughtOver();
+      const turn = { by: "bot" as const, botId: atlas, taskId, turnId: "turn-route" };
+      remember(place, atlas, taskId, "personal", "[Route](https://example.com/one)", PERSON, T0);
+      replace(
+        place,
+        atlas,
+        taskId,
+        "personal",
+        "Route",
+        "[Route](https://example.com/two)",
+        turn,
+        T0 + 1,
+      );
+      const file = join(made.dir, "memories/MEMORY.md");
+      write(file, "Likes tea.\n\n[Route](https://example.com/three)\n\nRoute\n");
+      const again = await importAll(e);
+      expect(again.bots[0]?.left.memoryCorrected).toBeUndefined();
+      expect(memory("MEMORY.md")).toBe(
+        "Likes tea.\n\n[Route](https://example.com/three)\n\nRoute\n",
+      );
+
+      // Undone, the correction no longer keeps the older link out.
+      revert(place, atlas, { turnId: "turn-route", title: "Route" }, T0 + 2);
+      write(file, "Likes tea.\n\n[Route](https://example.com/one)\n");
+      const third = await importAll(e);
+      expect(third.bots[0]?.left.memoryCorrected).toBeUndefined();
+      expect(memory("MEMORY.md")).toBe("Likes tea.\n\n[Route](https://example.com/one)\n");
     });
   });
 
