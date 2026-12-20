@@ -15,6 +15,7 @@ on:
     paths:
       - ".github/workflows/ios.yml"
       - "apps/mobile/**"
+      - "!apps/mobile/test/**/*.test.ts"
       - "packages/engine*/**"
       - "!packages/engine*/test/**/*.test.ts"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
