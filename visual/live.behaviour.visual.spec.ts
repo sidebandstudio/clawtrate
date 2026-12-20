@@ -1526,7 +1526,7 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
   });
 
-  test("F-280 F-281: Send now steers a queued message into the run; Cancel removes another, which never runs", async ({
+  test("F-280 F-281: Tell it now steers a queued message into the run; Cancel removes another, which never runs", async ({
     page,
   }) => {
     await open(page, "run-queued");
@@ -1585,7 +1585,7 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.getByTestId("shelf-row")).toHaveCount(0);
   });
 
-  test("F-421: a message sent while the run is stopping is queued, with no Send now", async ({
+  test("F-421: a message sent while the run is stopping is queued, with no Tell it now", async ({
     page,
   }) => {
     await open(page, "run-stopping");
@@ -1598,7 +1598,7 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
   });
 
-  test("F-468: while a question is pending every message is held, never offered Send now, and Edit takes it back without losing the draft", async ({
+  test("F-468: while a question is pending every message is held, never offered Tell it now, and Edit takes it back without losing the draft", async ({
     page,
   }) => {
     await open(page, "run-question");

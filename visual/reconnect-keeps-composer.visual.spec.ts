@@ -284,7 +284,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
 
   const row = (page: Page) => page.getByTestId("shelf-row");
 
-  test("F-287: a queued message's Send now, Edit and Cancel write nothing while held", async ({
+  test("F-287: a queued message's Tell it now, Edit and Cancel write nothing while held", async ({
     page,
   }) => {
     const sent = await heldPress(page, "run-queued", async () => {
