@@ -1,16 +1,16 @@
 - status
-- region "Providers":
+- region "Subscriptions":
   - button "Back to settings"
-  - heading "Providers" [level=3]
+  - heading "Subscriptions" [level=3]
   - list:
     - listitem:
-      - button "Claude Code · Max, 1 bot · New bots start here. Open.": Claude Code · Max 1 bot · New bots start here
+      - button "Your Claude plan · Max, Claude Code · 1 bot · New bots start here, Signed in. Open.": Your Claude plan · Max Claude Code · 1 bot · New bots start here Signed in
     - listitem:
-      - button "Claude Code · Work, Its folder has moved or changed. Open.": Claude Code · Work Its folder has moved or changed.
+      - button "Your Claude plan · Work, Its folder has moved or changed. Open.": Your Claude plan · Work Its folder has moved or changed.
       - button "Confirm"
     - listitem:
-      - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
+      - button "Your ChatGPT plan · Plus, Codex · 1 bot, Signed in. Open.": Your ChatGPT plan · Plus Codex · 1 bot Signed in
     - listitem:
-      - button "Codex · Side project, No bots yet. Open.": Codex · Side project No bots yet
+      - button "Your ChatGPT plan · Side project, Codex · No bots yet. Open.": Your ChatGPT plan · Side project Codex · No bots yet
   - status
 - status

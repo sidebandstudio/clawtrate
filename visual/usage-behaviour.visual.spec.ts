@@ -610,9 +610,10 @@ test.describe("on a phone", () => {
     ]);
     const rows = settings.getByTestId("limit");
     await expect(rows).toHaveCount(4);
-    // Titled and said in the app's words: "168h" is weekly; an unnamed window is a plain limit.
+    // Titled and said in the app's words: "168h" is weekly; an unnamed window is a plain limit. A
+    // reset within a day is said as a time, a later one as a date.
     const expected = [
-      ["5-hour", "5-hour ", "41% used", "Resets Nov 17."],
+      ["5-hour", "5-hour ", "41% used", "Resets tomorrow at 12:00 PM."],
       ["Weekly", "weekly ", "78% used", "Resets Nov 23."],
       ["37-hour", "37-hour ", "12% used", "Resets Nov 18."],
       ["Limit", "", "55% used", null],
