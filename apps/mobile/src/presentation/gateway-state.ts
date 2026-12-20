@@ -4,6 +4,7 @@
 import type { ConnectionState } from "@clawtrate/core";
 import { machineName } from "../../../../packages/ui/src/format.ts";
 import { tailscaleAddress } from "../../../../packages/ui/src/tailscale.ts";
+import { computerOf } from "../engine-link.ts";
 import { ENGINE_CONNECT_WORDS, failureTitle } from "./connect-words.ts";
 
 export const GATEWAY_APPEARANCE = {
@@ -125,6 +126,18 @@ export function phoneMachine(
 ): string {
   const told = connection.computer === "this computer" ? undefined : connection.computer;
   return machineName({ computer: told ?? session?.computer });
+}
+
+/**
+ * The connection screens' name for the machine: as `phoneMachine` names it, but "your computer"
+ * where that would be the address its session was joined at.
+ */
+export function connectingMachine(
+  connection: Pick<ConnectionState, "computer">,
+  session?: { computer: string; host: string },
+): string {
+  const name = phoneMachine(connection, session);
+  return session && name === computerOf(session.host) ? "your computer" : name;
 }
 
 /** This phone reaches the machine at `url` over Tailscale, else on the same Wi-Fi. */
