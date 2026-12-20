@@ -42,7 +42,11 @@ import {
   parseEngineLink,
   savedEngineUrl,
 } from "../src/engine-link.ts";
-import { createEngineSessions, type EngineSession } from "../src/host/engine-session.ts";
+import {
+  createEngineSessions,
+  INSTALLED_KEY,
+  type EngineSession,
+} from "../src/host/engine-session.ts";
 import { createSecrets, ENGINE_CODE } from "../src/host/secrets.ts";
 import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
@@ -738,6 +742,7 @@ describe("joining an engine by its link", () => {
       },
       7,
       ios.secrets.learn,
+      settings(),
     );
     const pair = async (phone: Runtime) => {
       const { address } = await scriptedEngine([
@@ -943,7 +948,72 @@ describe("joining an engine by its link", () => {
   });
 });
 
+/** The app's settings, which iOS deletes with the app; `installed` once this install has launched. */
+function settings(installed = true) {
+  const kept = new Map<string, string>(installed ? [[INSTALLED_KEY, "1"]] : []);
+  return {
+    kept,
+    get: (key: string) => kept.get(key) ?? null,
+    set: (key: string, value: string) => void kept.set(key, value),
+  };
+}
+
 describe("the session in the Keychain", () => {
+  it("#3748: a reinstall forgets the session the Keychain kept, and a relaunch keeps it", async () => {
+    const session = {
+      host: at,
+      id: "device-1",
+      token: randomBytes(32).toString("base64url"),
+      name: "iPhone 17",
+    };
+    let raw: string | null = JSON.stringify([session]);
+    const keychain = {
+      getItem: () => raw,
+      setItemAsync: async (_: string, value: string) => {
+        raw = value;
+      },
+      deleteItemAsync: vi.fn(async () => {
+        raw = null;
+      }),
+    };
+    const reinstalled = settings(false);
+    const fresh = createEngineSessions(keychain, 7, createSecrets().learn, reinstalled);
+    expect(fresh.read()).toEqual([]);
+    await vi.waitFor(() => expect(raw).toBeNull());
+    expect(reinstalled.kept.get(INSTALLED_KEY)).toBe("1");
+
+    const joined = { ...session, token: randomBytes(32).toString("base64url") };
+    await fresh.save(joined);
+    keychain.deleteItemAsync.mockClear();
+    const relaunched = createEngineSessions(keychain, 7, createSecrets().learn, reinstalled);
+    expect(relaunched.read()).toEqual([joined]);
+    expect(keychain.deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("#3748: a join on a fresh install whose old session couldn't be deleted replaces it", async () => {
+    const old = { host: at, id: "device-1", token: "old-token-old-token", name: "iPhone 17" };
+    let raw: string | null = JSON.stringify([old]);
+    const reinstalled = settings(false);
+    const sessions = createEngineSessions(
+      {
+        getItem: () => raw,
+        setItemAsync: async (_, value) => {
+          raw = value;
+        },
+        deleteItemAsync: async () => {
+          throw new Error("locked");
+        },
+      },
+      7,
+      createSecrets().learn,
+      reinstalled,
+    );
+    const joined = { ...old, id: "device-2", token: randomBytes(32).toString("base64url") };
+    await sessions.save(joined);
+    expect(sessions.read()).toEqual([joined]);
+    expect(reinstalled.kept.get(INSTALLED_KEY)).toBe("1");
+  });
+
   it("#3721: a legacy pairing survives an addition, replacement and stale revocation with matching device IDs", async () => {
     const first = {
       host: at,
@@ -967,6 +1037,7 @@ describe("the session in the Keychain", () => {
       },
       7,
       secrets.learn,
+      settings(),
     );
     await sessions.save(second);
     expect(sessions.read()).toEqual([first, second]);
@@ -985,7 +1056,7 @@ describe("the session in the Keychain", () => {
       deleteItemAsync: async (key: string) => void items.delete(key),
     };
     const secrets = createSecrets();
-    const sessions = createEngineSessions(keychain, 7, secrets.learn);
+    const sessions = createEngineSessions(keychain, 7, secrets.learn, settings());
     expect(sessions.read()).toEqual([]);
     const session = {
       host: at,

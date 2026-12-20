@@ -1,7 +1,10 @@
 // One device-only Keychain item. Older installs kept just the first session here.
+import type { ReadsStore } from "../reads.ts";
 import { itemName, STATE_SERVICE, type KeychainOptions } from "./keychain.ts";
 
 export const ENGINE_SESSION_KEY = "clawtrate.engine";
+/** Set in the app's settings once this install has let go of any session from before it. */
+export const INSTALLED_KEY = "clawtrate.installed";
 
 export type EngineSession = {
   host: string;
@@ -31,10 +34,19 @@ export function createEngineSessions(
   keychain: SessionKeychain,
   accessible: number,
   learn: (key: string, value: string | null) => void,
+  settings: Pick<ReadsStore, "get" | "set">,
 ) {
   const options = { keychainService: STATE_SERVICE, keychainAccessible: accessible };
   const item = itemName(ENGINE_SESSION_KEY);
+  // iOS deletes an app's settings with it, but keeps its Keychain items: a reinstall starts at
+  // the welcome. Until the old item is gone, nothing of it is read.
+  let stale = settings.get(INSTALLED_KEY) === null;
+  const installed = () => {
+    stale = false;
+    settings.set(INSTALLED_KEY, "1");
+  };
   const read = (): EngineSession[] => {
+    if (stale) return [];
     const raw = keychain.getItem(item, options);
     if (!raw) return [];
     try {
@@ -51,7 +63,9 @@ export function createEngineSessions(
     }
   };
   // A remote revocation can arrive while another machine is being paired or forgotten.
-  let writing = Promise.resolve();
+  let writing = stale
+    ? keychain.deleteItemAsync(item, options).then(installed, () => {})
+    : Promise.resolve();
   const change = (old?: EngineSession, next?: EngineSession) => {
     const write = writing.then(async () => {
       const saved = read();
@@ -62,6 +76,8 @@ export function createEngineSessions(
       else if (next) saved.push(next);
       if (!saved.length) await keychain.deleteItemAsync(item, options);
       else await keychain.setItemAsync(item, JSON.stringify(saved), options);
+      // The write replaced the whole item, a stale one with it.
+      if (stale) installed();
     });
     writing = write.catch(() => {});
     return write;
