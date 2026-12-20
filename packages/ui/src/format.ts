@@ -78,13 +78,13 @@ export function fullDate(timestamp: number | null): string {
 
 /**
  * On the engine, the machine its bots live on, as a sentence names it: "this Mac" or "this PC" for
- * the engine's own owner, the machine's name to a paired app, and "your machine" when it isn't
- * told (`connection.computer`). `start`: at the head of a sentence, "This Mac", "Your machine".
+ * the engine's own owner, the machine's name to a paired app, and "your computer" when it isn't
+ * told (`connection.computer`). `start`: at the head of a sentence, "This Mac", "Your computer".
  */
 export function machineName(connection: { computer?: string | undefined }, start = false): string {
   const name =
     connection.computer === undefined || connection.computer === "this computer"
-      ? "your machine"
+      ? "your computer"
       : connection.computer;
   return start ? atStart(name) : name;
 }
@@ -93,7 +93,7 @@ export function machineName(connection: { computer?: string | undefined }, start
 export const computerLabel = (computer: string | undefined): string =>
   (computer ?? "this computer").replace(/^this /, "This ");
 
-/** A machine's name at the head of a sentence: "This Mac", "Your machine"; a host name as it is. */
+/** A machine's name at the head of a sentence: "This Mac", "Your computer"; a host name as it is. */
 export const atStart = (name: string): string =>
   name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1));
 

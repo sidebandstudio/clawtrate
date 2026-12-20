@@ -253,7 +253,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         })),
       );
       await expect(strip).toContainText("Can't reach studio");
-      await expect(strip).toContainText("Check that the machine is online.");
+      await expect(strip).toContainText("Check that the computer is online.");
       await expect(strip.getByRole("button")).toHaveText(["Try again"]);
       await expect(page.getByTestId("saved-wait")).toHaveCount(0);
       await expect(conversation(page).locator(".msg").first()).toBeVisible();

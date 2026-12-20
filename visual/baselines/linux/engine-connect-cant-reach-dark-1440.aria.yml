@@ -15,6 +15,6 @@
 - separator "Sidebar width"
 - status:
   - heading "Can't reach studio." [level=2]
-  - paragraph: Check that the machine is online.
+  - paragraph: Check that the computer is online.
 - button "Try again"
 - status

@@ -463,7 +463,7 @@ test("F-676: the first New bot with Sol and Keeper ticked makes three bots, each
       .getByRole("button", { name: /^Keeper(,|$)/ })
       .click();
     await expect(
-      page.getByText("Ask Keeper about its machine’s disks, logs and backups.", { exact: true }),
+      page.getByText("Ask Keeper about its computer’s disks, logs and backups.", { exact: true }),
     ).toBeVisible();
 
     // Settled, in the record: no message from anyone, and no turn of any status, queued included.
