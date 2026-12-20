@@ -54,6 +54,18 @@ async function open(page: Page, theme: Theme, state: State) {
   if (state === "editing") await edit(page);
 }
 
+/**
+ * Every animation of the page that ends, the card's arrival among them, run to its end. The page
+ * clock doesn't hold them, and a press on a card still arriving is retried by the test runner with
+ * the button scrolled to the middle of the view: a scroll the chat takes as the person's own.
+ */
+async function arrived(page: Page) {
+  await page.evaluate(() => {
+    for (const each of document.getAnimations())
+      if (each.effect?.getComputedTiming().endTime !== Infinity) each.finish();
+  });
+}
+
 /** The person's ask and the bot's proposal, after the chat's last brief, as `state` has them. */
 async function put(page: Page, state: State) {
   await page.evaluate(
@@ -170,6 +182,7 @@ async function put(page: Page, state: State) {
   );
   await run(page, 400);
   await expect(page.getByTestId("proposal")).toBeVisible();
+  await arrived(page);
 }
 
 /** The card changed in place: its time, a day more, and a zone with a longer name. */
