@@ -139,6 +139,7 @@ import type {
   BotClosedTo,
   AgentInstallEnd,
   AgentSignInStart,
+  AllowedAction,
   EngineAgentKind,
   ImportHome,
   ImportPreview,
@@ -1101,6 +1102,8 @@ export type BridgeCommand =
    * change), as a whole; null clears them.
    */
   | { type: "setBotRules"; botId: string; rules: BotRulesChange | null; stamp: GatewayStamp }
+  /** Takes one action off the bot's list: it asks again next time. */
+  | { type: "removeAllowedAction"; botId: string; action: AllowedAction; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
   /** On the engine: which other bots may not message the bot; null opens it to every bot. */
@@ -1705,6 +1708,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotComputer: void;
   setBotUsesProfile: void;
   setBotRules: void;
+  removeAllowedAction: void;
   setBotFastMode: void;
   setBotPermissions: void;
   setBotClosedTo: void;
@@ -2403,6 +2407,19 @@ function botRules(value: unknown): BotRulesChange {
   };
   if (Object.keys(rest).length > 0) throw new Error("invalid rules");
   return { deny: names(deny), ...(writeOnly === undefined ? {} : { writeOnly: names(writeOnly) }) };
+}
+
+/** One allowed action, as long as the engine keeps one (`ALLOWED_MAX_CHARS`). */
+function allowedAction(value: unknown): AllowedAction {
+  const { kind, ...rest } = record(value, "action");
+  const [key, ...more] = Object.keys(rest);
+  const fits =
+    more.length === 0 &&
+    ((kind === "command" && key === "command") ||
+      (kind === "file_change" && key === "path") ||
+      (kind === "tool" && key === "tool"));
+  if (!fits) throw new Error("invalid action");
+  return { kind, [key!]: shortText(rest[key!], 4096, "action") } as AllowedAction;
 }
 
 function botId(value: unknown): string {
@@ -3501,6 +3518,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         on: command.on,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "removeAllowedAction":
+      return {
+        type: "removeAllowedAction",
+        botId: botId(command.botId),
+        action: allowedAction(command.action),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotRules":
@@ -5440,6 +5464,7 @@ class ViewerSession implements BridgeSession {
       case "setBotClosedTo":
       case "setBotUsesProfile":
       case "setBotRules":
+      case "removeAllowedAction":
       case "listMemoryItems":
       case "readTurnContext":
       case "changeMemoryItem":

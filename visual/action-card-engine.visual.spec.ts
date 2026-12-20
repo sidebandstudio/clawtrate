@@ -155,6 +155,32 @@ const REFUSED =
   "Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, " +
   "above its tasks, or Otto's row on Home on the iPhone, then ask there.";
 
+/** A command Otto asks to run, exactly as it would run it. */
+const EXACT = {
+  kind: "command",
+  command: "df -h /srv",
+  reason: "To see how full the disks are.",
+  exact: true,
+} as const satisfies RequestAction;
+
+/** Otto's approval of `EXACT`, open or answered. */
+const exactApproval = (status: string, answer: unknown): TaskRecord["requests"][number] => ({
+  id: "approval",
+  taskId: TASK,
+  turnId: "turn-1",
+  kind: "approval",
+  status,
+  createdAt: AT,
+  prompt: "Run df -h /srv",
+  answer,
+  action: EXACT,
+  options: [
+    { id: "accept", label: "Allow" },
+    { id: "decline", label: "Deny" },
+  ],
+  ...(answer === null ? {} : { answeredAt: AT }),
+});
+
 /** Otto's turn with one refused `make_bot` call, failed with the reason the adapter kept, if any. */
 function refused(detail: string | null): TaskRecord {
   const held = record(true);
@@ -201,7 +227,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.use(contextFor(size));
 
     for (const [action, title] of [
-      [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change a file"],
+      [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change plan.md"],
       [{ kind: "command", command: COMMAND }, "Otto wants to run a command"],
       [undefined, "Otto asks for approval"],
     ] satisfies [RequestAction | undefined, string][]) {
@@ -210,7 +236,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }) => {
         const held = record(false);
         held.items = [];
-        held.messages = [message({ id: "asked", role: "person", text: "Update the plan." })];
+        // Enough earlier talk that the card can be scrolled out of view.
+        held.messages = [
+          ...Array.from({ length: 30 }, (_, index) =>
+            message({ id: `earlier-${index}`, role: "person", text: `Earlier note ${index + 1}.` }),
+          ),
+          message({ id: "asked", role: "person", text: "Update the plan." }),
+        ];
         held.requests = [
           {
             id: "approval",
@@ -233,11 +265,61 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await turnIs(page, held);
         const card = transcript(page).getByTestId("approval-card");
         await expect(card.getByRole("heading")).toHaveText(title);
+        // #3705: while the card is in view the strip doesn't repeat it; scrolled away, it does.
+        await expect(page.getByTestId("needs-you")).toHaveCount(0);
+        await transcript(page).locator(".msg").first().scrollIntoViewIfNeeded();
+        await expect(card).not.toBeInViewport();
         await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
           action ? title : "Otto needs your approval",
         );
       });
     }
+
+    for (const theme of ["dark", "light"] as const) {
+      if (size.phone && theme === "light") continue;
+      test(`#3705: an approval asks in plain words with the bot's reason, its call behind Details, in ${theme}`, async ({
+        page,
+      }) => {
+        const held = record(false);
+        held.items = [];
+        held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+        held.requests = [exactApproval("open", null)];
+        await openFixture(page, OPEN, theme);
+        await onEngine(page);
+        await turnIs(page, held);
+        const card = transcript(page).getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText("Otto wants to run a command");
+        await expect(card).toContainText(EXACT.reason);
+        await expect(card.locator('.request-actions[data-row="main"] button')).toHaveText([
+          "Allow once",
+          "Always allow",
+          "Don't allow",
+        ]);
+        await expect(card.getByText(EXACT.command, { exact: true })).toBeHidden();
+        await picture(card, `approval-engine-ask-${theme}-${size.name}.png`);
+        await card.getByText("Details", { exact: true }).click();
+        await expect(card.getByText(EXACT.command, { exact: true }).first()).toBeVisible();
+        await picture(card, `approval-engine-details-${theme}-${size.name}.png`);
+      });
+    }
+
+    test("#3705: after Always allow the card is one line that says what the bot now does, with Rules", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Check the disks." })];
+      held.requests = [exactApproval("answered", { optionId: "accept", always: true })];
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, held);
+      const line = transcript(page).getByTestId("approval-card");
+      await expect(line).toHaveText(
+        `Always allowed. Otto runs ${EXACT.command} without asking. Rules`,
+      );
+      await expect(line.getByRole("button", { name: "Rules" })).toBeVisible();
+      await picture(line, `approval-engine-always-dark-${size.name}.png`);
+    });
 
     test("F-721 the Mac asks once in the chat and offers the missing permission", async ({
       page,

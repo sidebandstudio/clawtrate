@@ -17,6 +17,8 @@ export type ProfileRoute = GatewayStamp & {
   name: "profile";
   botId: string;
   page: "overview" | "usage" | "files";
+  /** Opened on its Rules page, from the chat's line after "Always allow". */
+  rules?: true;
   fromHome?: true;
   fromChat?: Extract<Route, { name: "task" | "new" }>;
 };

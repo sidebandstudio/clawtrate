@@ -284,7 +284,13 @@ export function BotSettings({
   }
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
-    setView(request.part === "model" || request.part === "job" ? "main" : "account");
+    setView(
+      request.part === "model" || request.part === "job"
+        ? "main"
+        : request.part === "rules"
+          ? "rules"
+          : "account",
+    );
     setError(null);
     setPick(null);
   }
@@ -580,6 +586,15 @@ export function BotSettings({
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
             announce(said);
+          }}
+          remove={async (action) => {
+            await bridge.invoke({
+              type: "removeAllowedAction",
+              botId: bot.id,
+              action,
+              stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+            });
+            announce(`${name} asks again next time`);
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />

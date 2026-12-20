@@ -638,7 +638,9 @@ test.describe("the status line", () => {
     const phrase = page.getByTestId("status-phrase");
     await expect(phrase).toHaveText("Waiting for you");
     await expect(page.locator(".status-line .presence")).toHaveAttribute("data-state", "waiting");
-    await expect(page.getByTestId("needs-you")).toContainText("Otto wants to run a command");
+    // #3705: the card is in view, so the strip above the box doesn't repeat it.
+    await expect(page.getByTestId("approval-card")).toBeInViewport();
+    await expect(page.getByTestId("needs-you")).toHaveCount(0);
     await setRun(page, {
       state: "running",
       pendingCards: [],

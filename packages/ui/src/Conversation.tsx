@@ -97,6 +97,7 @@ import {
   TrailingCards,
 } from "./cards/index.ts";
 import { approvalView, questionName } from "./cards/model.ts";
+import { cardDomId } from "./cards/placement.ts";
 import {
   Composer,
   reachable,
@@ -573,6 +574,7 @@ const TranscriptView = memo(function TranscriptView({
   onAnnounce,
   wrap,
   whole,
+  approvalInView,
 }: {
   exchanges: ThemeExchange[];
   task: Task;
@@ -585,6 +587,8 @@ const TranscriptView = memo(function TranscriptView({
   wrap: HTMLDivElement | null;
   /** Something looks for a message in the transcript, such as Find: every message is drawn. */
   whole: boolean;
+  /** The approval "Needs you" points at is on screen, so the pill doesn't repeat it. */
+  approvalInView: boolean;
 }) {
   const reading = useReading();
   const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
@@ -1366,7 +1370,7 @@ const TranscriptView = memo(function TranscriptView({
                 </MessageProvider>
               </WholeReadsProvider>
             )}
-            {live.needsYou && !atEnd ? (
+            {live.needsYou && !atEnd && !approvalInView ? (
               <button
                 type="button"
                 className="jump-latest"
@@ -2274,6 +2278,20 @@ export function Conversation({
     const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
     if (oldest) focusPending(oldest);
   }, [transcript, canApprove, canAnswer]);
+  // While the approval itself is on screen, the strip above the box doesn't repeat it.
+  const oldestCard = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
+  const approvalDomId = oldestCard?.kind === "approval" ? cardDomId(oldestCard) : null;
+  const [approvalInView, setApprovalInView] = useState(false);
+  useEffect(() => {
+    setApprovalInView(false);
+    const element = approvalDomId === null ? null : document.getElementById(approvalDomId);
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) =>
+      setApprovalInView(entries.some((entry) => entry.isIntersecting)),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [approvalDomId]);
   // A chosen notification's card (notifications.md, section 4): once the task holds a card that
   // waits, it comes into view and takes focus, as Review does. The wait ends with another task,
   // or once the task is read and no longer waits.
@@ -2683,6 +2701,7 @@ export function Conversation({
         transcript={transcript}
         wrap={transcriptWrap}
         whole={finding || revealing}
+        approvalInView={approvalInView}
         liveOptions={liveOptions}
         onAnnounce={onAnnounce}
         note={
@@ -2893,7 +2912,9 @@ export function Conversation({
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
               ]}
-              needsYou={needs?.line ?? null}
+              needsYou={
+                needs?.line?.kind === "approval" && approvalInView ? null : (needs?.line ?? null)
+              }
               onReview={review}
               onNotice={addNotice}
               onDismissNotice={(id) => {

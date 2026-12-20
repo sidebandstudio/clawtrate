@@ -343,6 +343,15 @@ export type SendLimits = {
   files: number;
 };
 
+/**
+ * One action a bot does without asking, from an approval the person answered "Always allow": a
+ * command by its exact text, a change of one file by its exact path, or a tool by its exact name.
+ */
+export type AllowedAction =
+  | { kind: "command"; command: string }
+  | { kind: "file_change"; path: string }
+  | { kind: "tool"; tool: string };
+
 /** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
 export type BotClosedTo = "all" | readonly string[];
 
@@ -388,6 +397,8 @@ export type Bot = {
     writeOnly?: string[];
     status: { deny: Record<string, string>; writeOnly?: string };
   };
+  /** On the engine, what the bot does without asking, as the person answered "Always allow". */
+  allowed?: AllowedAction[];
   /**
    * On the engine, the tools its agent's program last said a session has, by the program's names
    * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.

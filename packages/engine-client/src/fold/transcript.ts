@@ -36,7 +36,14 @@ import type {
   WorkItem,
 } from "@clawtrate/engine/wire";
 import { RESTARTED_LINE } from "@clawtrate/engine/wire";
-import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
+import {
+  answeredByStanding,
+  answerWords,
+  approvalCard,
+  cardId,
+  drawnAs,
+  questionCard,
+} from "./cards.ts";
 import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
@@ -226,6 +233,7 @@ function buildTurnIndexes(
   const requestByKey = new Map<string, AgentRequest>();
   for (let i = 0; i < requests.length; i += 1) {
     const request = requests[i]!;
+    if (answeredByStanding(request)) continue;
     requestByKey.set(requestKey(request.turnId, request.id), request);
     let list = requestsByTurn.get(request.turnId);
     if (list === undefined) {
@@ -983,6 +991,7 @@ function staticFoldOf(
   const approvals: Transcript["approvals"] = [];
   for (let i = 0; i < record.requests.length; i += 1) {
     const req = record.requests[i]!;
+    if (answeredByStanding(req)) continue;
     const kind = drawnAs(req);
     if (kind === "question") questions.push(questionCard(req));
     else if (kind === "approval") {

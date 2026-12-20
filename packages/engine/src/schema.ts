@@ -1125,6 +1125,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // `{ agent, tools }`; null before any said.
     sql: "ALTER TABLE bots ADD COLUMN tools_json TEXT;",
   },
+  {
+    version: 66,
+    // The actions a person answered "Always allow" for, as JSON; null when there are none. Kept
+    // here alone, as its rules are.
+    sql: "ALTER TABLE bots ADD COLUMN allowed_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
