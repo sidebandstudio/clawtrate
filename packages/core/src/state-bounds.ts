@@ -1329,6 +1329,7 @@ const bot = flagged<Bot>()({
   closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
   usesProfile: FLAG,
+  commandsRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
