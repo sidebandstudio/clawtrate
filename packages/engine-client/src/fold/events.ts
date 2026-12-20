@@ -713,6 +713,11 @@ export const PROJECT: Record<string, Projector> = {
   },
   "request.changed"(record, event) {
     const { payload } = event;
+    const action = payload.action as RequestAction | undefined;
+    if (payload.status === "answered" && action?.macAccess === "granted")
+      return editRequest(record, payload, (request) =>
+        request.status === "answered" ? { ...request, action } : request,
+      );
     const turnId = text(payload, "turnId");
     const id = text(payload, "requestId");
     let next = record;

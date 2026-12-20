@@ -393,6 +393,16 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
   const given = command.payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
   const { optionId, text: said } = given as Record<string, unknown>;
+  // An older app can show the two Allow buttons without disclosing the installation.
+  // Require the acknowledgement on this answer, never on the bot's stored permission.
+  if (request.action?.installClawtrate) {
+    if (
+      request.action.computer !== "consent" ||
+      command.payload.installClawtrate !== true ||
+      (optionId !== "allow_once" && optionId !== "always_allow")
+    )
+      return undefined;
+  } else if (command.payload.installClawtrate !== undefined) return undefined;
   if (typeof optionId === "string" && request.options.some((option) => option.id === optionId)) {
     return { optionId };
   }
@@ -1060,6 +1070,11 @@ const PERSON: Record<string, Decider> = {
     const request = requestOf(state, command);
     if (request === undefined) return { refused: "That question does not exist." };
     if (request.status !== "open") return { refused: "That question is no longer open." };
+    if (request.action?.installClawtrate) {
+      const turn = state.turn(request.turnId);
+      if (turn?.status !== "running" || turn.stopRequested)
+        return { refused: "That question is no longer open." };
+    }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };

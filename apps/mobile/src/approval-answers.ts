@@ -3,6 +3,11 @@
 // bridge command its card sends, on this phone's own engine session. An approval that isn't this
 // phone's to answer, on another engine or without the scope to approve, is left alone. One that
 // can't be answered is said in words, for a note that opens the task.
+//
+// Only a command or a file change is answered here, as the engine records the request now, whatever
+// the payload names: an engine before #3798 still names a connector call's approval, and a Codex
+// connector tool's name carries no `mcp__`. Something that can go out as the person is approved
+// only on its card, where the whole call shows.
 
 import type { BridgeCommand, ClawtrateState, Store } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
@@ -14,6 +19,7 @@ export const ANSWER_WAIT_MS = 20_000;
 export const NOT_ANSWERED = {
   gone: "Couldn't answer: that approval was already answered or is no longer waiting.",
   unreachable: "Couldn't reach the computer to answer that approval. Open the task to answer it.",
+  card: "This approval is answered only in the app. Open the task to review the whole call.",
 } as const;
 
 /** What of a runtime on the engine answering takes (`runtime.ts`). */
@@ -41,8 +47,8 @@ export async function answerApproval(
     return failed();
   }
   try {
-    const found = await new Promise<"open" | "gone" | "not-ours" | "late">((resolve) => {
-      const done = (end: "open" | "gone" | "not-ours" | "late") => {
+    const found = await new Promise<"open" | "gone" | "card" | "not-ours" | "late">((resolve) => {
+      const done = (end: "open" | "gone" | "card" | "not-ours" | "late") => {
         clearTimeout(timer);
         stop();
         resolve(end);
@@ -57,7 +63,9 @@ export async function answerApproval(
         const request = record.requests.find(
           (each) => each.turnId === notice.turnId && each.id === notice.requestId,
         );
-        done(request?.status === "open" ? "open" : "gone");
+        if (request?.status !== "open") return done("gone");
+        const kind = request.action?.kind;
+        done(kind === "command" || kind === "file_change" ? "open" : "card");
       };
       const timer = setTimeout(() => done("late"), wait);
       const stop = client.store.subscribe(look);
@@ -65,6 +73,7 @@ export async function answerApproval(
     });
     if (found === "not-ours") return null;
     if (found === "gone") return NOT_ANSWERED.gone;
+    if (found === "card") return NOT_ANSWERED.card;
     if (found === "late") return NOT_ANSWERED.unreachable;
     await send({
       type: "resolveApproval",
