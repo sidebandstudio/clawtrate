@@ -4,12 +4,21 @@
 // read on meets the floor painting gives it. The palettes are a fixed, seeded set: the same on
 // every run.
 import { describe, expect, it } from "vitest";
-import { contrastOf, DARK_BELOW, hexOf, luminanceOf, type Mode } from "../src/appearance/colour.ts";
+import {
+  contrastOf,
+  DARK_BELOW,
+  hexOf,
+  luminanceOf,
+  mix,
+  type Mode,
+} from "../src/appearance/colour.ts";
 import { readTheme } from "../src/appearance/designer/answer.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
+import { editorColors } from "../src/appearance/editor-colors.ts";
 import type { Bubbles } from "../src/appearance/paint.ts";
 import { createAppearanceStore, type AppearanceHost } from "../src/appearance/store.ts";
 import { FILE_COLOURS } from "../src/appearance/theme-file.ts";
+import { THEMES } from "../src/appearance/themes.ts";
 
 /** A theme file's ten colours for one appearance; a designer's answer carries the first six. */
 type Ten = Record<(typeof FILE_COLOURS)[number][0], string>;
@@ -183,6 +192,17 @@ function shortfalls(tokens: Record<string, string>, bubbles: Bubbles): string[] 
     "--bubble-user",
     bubbles === "neutral" ? FLOORS["--text"] : ON_FILL,
   );
+  check("--text on --button-fill", "--text", "--button-fill", 4.5);
+  check("--text on --button-fill-hover", "--text", "--button-fill-hover", 4.5);
+  if (tokens["--bg-bubble"] !== undefined && tokens["--text"] !== undefined) {
+    const label = tokens["--button-disabled-label"] ?? tokens["--text-muted"];
+    if (label === undefined) short.push("disabled button label: not painted");
+    else {
+      const fill = mix(tokens["--bg-bubble"], tokens["--text"], 0.1);
+      const ratio = contrastOf(label, fill);
+      if (!(ratio >= 4.5)) short.push(`disabled button label: ${ratio.toFixed(3)} < 4.5`);
+    }
+  }
   return short;
 }
 
@@ -192,6 +212,50 @@ it("#3716: contrast keeps fractional channels when a colour falls between two by
   expect(grey(10.1)).toBeCloseTo(((10.1 / 255 + 0.055) / 1.055) ** 2.4, 14);
   expect(grey(10.1)).toBeGreaterThan(grey(10));
   expect(grey(10.1)).toBeLessThan(grey(11));
+});
+
+it("#3447: editing Background or Text keeps button labels readable at rest, hovered and disabled, while untouched built-in themes keep their colors", () => {
+  const clawtrate = THEMES.find((theme) => theme.id === "clawtrate")!;
+  const { store, style } = page();
+  store.chooseMode("dark");
+
+  for (const theme of THEMES) {
+    store.chooseTheme(theme.id, "dark");
+    expect(style.has("--button-disabled-label"), theme.id).toBe(false);
+  }
+
+  // An unedited copy of dark Clawtrate keeps its untouched colors.
+  store.previewTheme(
+    { id: "", name: "Clawtrate 2", light: clawtrate.light, dark: clawtrate.dark },
+    "dark",
+  );
+  expect(style.has("--button-disabled-label")).toBe(false);
+
+  const editor = editorColors(clawtrate.dark, { mode: "dark", bubbles: "accent" });
+  for (const [token, color] of [
+    ["--bg", "#ffffff"],
+    ["--text", "#000000"],
+    ["--text", "#ffffff"],
+  ] as const) {
+    const edited = editor.edit(token, color);
+    store.previewTheme(
+      { id: "", name: "Clawtrate 2", light: clawtrate.light, dark: edited },
+      "dark",
+    );
+    const tokens = Object.fromEntries(style);
+    const label = `${token} ${color}`;
+    expect(
+      contrastOf(tokens["--text"]!, tokens["--button-fill"]!),
+      `${label} rest`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastOf(tokens["--text"]!, tokens["--button-fill-hover"]!),
+      `${label} hover`,
+    ).toBeGreaterThanOrEqual(4.5);
+    const disabledFill = mix(tokens["--bg-bubble"]!, tokens["--text"]!, 0.1);
+    const disabledFg = tokens["--button-disabled-label"] ?? tokens["--text-muted"]!;
+    expect(contrastOf(disabledFg, disabledFill), `${label} disabled`).toBeGreaterThanOrEqual(4.5);
+  }
 });
 
 const cases = [...HARD, ...ORDINARY];
