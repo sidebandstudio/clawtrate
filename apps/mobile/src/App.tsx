@@ -145,7 +145,7 @@ import {
 } from "./runtime.ts";
 import { machineLabel, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
-import type { Tap } from "./host/push.ts";
+import type { NoticeAnswer, Tap } from "./host/push.ts";
 import type { SetupCodeSource } from "./engine-join.ts";
 import { ThemeContext, themeFor, useAppearance, useTheme, type Appearance } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
@@ -1935,6 +1935,31 @@ export function App() {
         for (const each of base.machines?.get() ?? [base]) each.away?.(status === "background");
     });
     return () => subscription.remove();
+  }, [base]);
+  // An approval answered from its notification, on the machine it names; the app stays closed.
+  useEffect(() => {
+    const answers = base.answers;
+    if (!answers) return;
+    const take = (notice: NoticeAnswer) => {
+      const all = base.machines?.get() ?? [base];
+      const machine =
+        all.find(
+          (each) =>
+            (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) ===
+            notice.engineId,
+        ) ?? (all.length === 1 ? all[0] : undefined);
+      void machine
+        ?.answer?.(notice)
+        .then(async (words) => {
+          // Woken for the answer alone: the socket goes again, so the engine notifies the phone.
+          if (AppState.currentState !== "active") machine.away?.(true);
+          if (words !== null) await answers.couldNot(notice, words);
+        })
+        .catch(() => {});
+    };
+    const launched = answers.launched();
+    if (launched) take(launched);
+    return answers.listen(take);
   }, [base]);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {

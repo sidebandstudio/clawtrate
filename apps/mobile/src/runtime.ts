@@ -34,8 +34,10 @@ import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createPush, type Push } from "./push.ts";
+import { answerApproval } from "./approval-answers.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
 import type { Pickers } from "./host/pickers.ts";
+import type { NoticeAnswer } from "./host/push.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
@@ -104,6 +106,13 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
+  answers?: IosHost["answers"];
+  /**
+   * Answers an approval on this engine from its notification (`approval-answers.ts`), with a socket
+   * let go of in the background opened again for it: the words of a note when it couldn't.
+   */
+  answer?: (notice: NoticeAnswer) => Promise<string | null>;
   /** Joining an engine by its code (`engine-join.ts`). */
   setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
@@ -196,7 +205,7 @@ function createRuntime(
   const devEngine = on && "credential" in on ? on : null;
   const joined = on && "joined" in on ? on.joined : null;
   const engineAt = devEngine?.url ?? (joined && engineUrl(joined.host));
-  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps } = ios;
+  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps, answers } = ios;
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
@@ -379,7 +388,18 @@ function createRuntime(
     client,
     session,
     ...(simulator && { simulator: true as const }),
-    ...(engine && { engine: true as const, work: engine, away }),
+    ...(engine && {
+      engine: true as const,
+      work: engine,
+      away,
+      answer: (notice: NoticeAnswer) => {
+        if (suspended) {
+          suspended = false;
+          engine.retry();
+        }
+        return answerApproval({ client, work: engine, send }, notice);
+      },
+    }),
     ...(push && { push }),
     ...(engine &&
       joined && {
@@ -418,6 +438,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
     // takes none.
     ...(!devEngine && { setupCodes: engineCodes(join) }),

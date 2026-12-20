@@ -14,6 +14,8 @@ import {
   getLastNotificationResponse,
   getPermissionsAsync,
   requestPermissionsAsync,
+  scheduleNotificationAsync,
+  setNotificationCategoryAsync,
   type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
@@ -27,9 +29,13 @@ import { createDocumentPreviews, type DocumentPreviews, type NativePreview } fro
 import { createPickers, type CameraCheck, type NativePaste, type Pickers } from "./pickers.ts";
 import {
   apnsEnvironment,
+  APPROVAL_ACTIONS,
+  APPROVAL_CATEGORY,
+  noticeAnswerOf,
   pushSender,
   tapOf,
   type Briefs,
+  type NoticeAnswers,
   type PushHost,
   type PushSystem,
   type Taps,
@@ -73,6 +79,8 @@ export type IosHost = {
   push: PushHost | null;
   /** Notifications tapped, for the task each names (`host/push.ts`). */
   taps: Taps;
+  /** Approvals answered from their notifications' actions (`host/push.ts`). */
+  answers: NoticeAnswers;
 };
 
 /** The app's own folder in its cache for files offered to the share sheet: nothing else is in it. */
@@ -135,17 +143,26 @@ const iosPushSystem = (device: SimulatorCheck): PushSystem => ({
   },
 });
 
-// A remote notification's own keys are in its trigger's payload; `data` holds only a `body` key.
-const tapIn = (response: NotificationResponse | null) => {
+// A remote notification's own keys are in its trigger's payload, where `data` holds only a `body`
+// key; those of a note the app posted itself are its `data`.
+const payloadIn = (response: NotificationResponse | null) => {
   const trigger = response?.notification.request.trigger;
-  return tapOf(trigger && "payload" in trigger ? trigger.payload : null);
+  return trigger && "payload" in trigger
+    ? trigger.payload
+    : response?.notification.request.content.data;
 };
+const answerIn = (response: NotificationResponse | null) =>
+  response && noticeAnswerOf(response.actionIdentifier, payloadIn(response));
+const tapIn = (response: NotificationResponse | null) =>
+  answerIn(response) ? null : tapOf(payloadIn(response));
 
 const iosTaps: Taps = {
   launched: () => {
-    const tap = tapIn(getLastNotificationResponse());
+    const response = getLastNotificationResponse();
+    // An answer that launched the app is the answers' own, read after the first screen.
+    if (answerIn(response)) return null;
     clearLastNotificationResponse();
-    return tap;
+    return tapIn(response);
   },
   listen: (listener) => {
     const subscription = addNotificationResponseReceivedListener((response) => {
@@ -155,6 +172,29 @@ const iosTaps: Taps = {
       clearLastNotificationResponse();
     });
     return () => subscription.remove();
+  },
+};
+
+const iosAnswers: NoticeAnswers = {
+  launched: () => {
+    const answer = answerIn(getLastNotificationResponse());
+    if (answer) clearLastNotificationResponse();
+    return answer;
+  },
+  listen: (listener) => {
+    const subscription = addNotificationResponseReceivedListener((response) => {
+      const answer = answerIn(response);
+      if (!answer) return;
+      listener(answer);
+      clearLastNotificationResponse();
+    });
+    return () => subscription.remove();
+  },
+  couldNot: async ({ engineId, botId, taskId }, words) => {
+    await scheduleNotificationAsync({
+      content: { title: "Clawtrate", body: words, data: { engineId, botId, taskId } },
+      trigger: null,
+    });
   },
 };
 
@@ -175,6 +215,8 @@ export function createIosHost(): IosHost {
   pickers.sweep();
   const fetch = requireNativeModule<SimulatorCheck & { deviceModel(): string }>("ClawtrateFetch");
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
+  if (sender !== null)
+    void setNotificationCategoryAsync(APPROVAL_CATEGORY, [...APPROVAL_ACTIONS]).catch(() => {});
   return {
     push:
       sender === null
@@ -188,6 +230,7 @@ export function createIosHost(): IosHost {
                 : null,
           },
     taps: iosTaps,
+    answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
     randomId: randomUUID,
     devEngine: devEngineHint(fetch),

@@ -6,7 +6,7 @@ import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
-import { createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
+import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
@@ -1277,14 +1277,27 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const brief = targets.some(({ key }) => key !== null)
           ? briefOf(event, state, kind)
           : undefined;
-        return { kind, botId, ...(brief !== undefined && { brief }) };
+        const approval = kind === "approval" ? answerableApproval(event, state) : undefined;
+        return { kind, botId, approval, ...(brief !== undefined && { brief }) };
       });
       if (moment === undefined) return;
+      const { approval, ...shared } = moment;
       const now = clock.now();
       const allowed = targets.filter(({ choices }) =>
         pushAllowed(choices, moment.kind, moment.botId, taskId, now),
       );
-      notifier.notify(allowed, { ...moment, engineId: record.engineId, taskId });
+      const base = { ...shared, engineId: record.engineId, taskId };
+      if (approval === undefined) return notifier.notify(allowed, base);
+      // Only a device that may answer the card is told which approval it is, to answer it there.
+      const needs = commandScope("request.answer")!;
+      notifier.notify(
+        allowed.filter(({ scopes }) => scopes.includes(needs)),
+        { ...base, approval },
+      );
+      notifier.notify(
+        allowed.filter(({ scopes }) => !scopes.includes(needs)),
+        base,
+      );
     } catch (error) {
       lastError = error;
     }
