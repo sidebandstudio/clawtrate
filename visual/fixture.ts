@@ -293,6 +293,16 @@ export async function keepWidth(page: Page, key: "readingWidth" | "railWidth", w
 export async function openFixture(page: Page, query: string, theme: Theme = "dark"): Promise<void> {
   await page.clock.setFixedTime(NOW);
   await page.goto(`/?${query}&theme=${theme}`);
+  await waitForFixture(page);
+}
+
+/** The load event can precede the app mounting its keyboard shortcuts. */
+export async function reloadFixture(page: Page): Promise<void> {
+  await page.reload();
+  await waitForFixture(page);
+}
+
+async function waitForFixture(page: Page): Promise<void> {
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expect

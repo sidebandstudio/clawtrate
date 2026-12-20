@@ -4,6 +4,7 @@ import {
   enableExtended,
   expect,
   openFixture,
+  reloadFixture,
   OTTO_DISK,
   settingsPage,
   SIZES,
@@ -56,8 +57,7 @@ test("the local switch works without Studio, persists and can be undone", async 
   await toggle(page).click();
   await expect(toggle(page)).toHaveAccessibleDescription("Colors only");
   await expect(wallpaper(page)).toHaveCount(0);
-  await page.reload();
-  await page.locator(".app").waitFor();
+  await reloadFixture(page);
   await appearance(page);
   await expect(toggle(page)).not.toBeChecked();
   await toggle(page).click();
@@ -303,7 +303,7 @@ test("setting a local picture enables Extended and one Undo restores both the th
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("transcript")).toBeVisible();
   await expect(page.locator(".conversation-wallpaper, .chat-landscape")).toHaveCount(0);
-  await page.reload();
+  await reloadFixture(page);
   await appearance(page);
   await expect(toggle(page)).not.toBeChecked();
 });
