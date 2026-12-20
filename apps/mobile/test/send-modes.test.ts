@@ -4,7 +4,7 @@
 // steer unless a test asks, so a message sent while its turn runs waits, queued, behind it, as the
 // engine queues it. The mode word and its sheet, offering only what the engine will do, touch and
 // hold on Send, VoiceOver's actions, Edit and Cancel, Start as new task, where a choice acts, and
-// the composer's one row at the largest text size. Send now, and a waiting message's buttons
+// the composer's one row at the largest text size. Tell it now, and a waiting message's buttons
 // where another engine answers, are drawn over the engine client's fold of a task
 // (`fromSnapshot`, `transcriptOf`), whose turn the test says can steer or not. What the engine
 // does with a message sent into a running turn is in packages/engine-client and
@@ -583,7 +583,7 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(texts(drawn, "outgoing-caption")).toEqual([]);
   });
 
-  it("during a run whose turn takes no message, reads After, and its sheet offers Send when it's done marked and no Tell it now: each message waits, Queued, with Edit and Cancel; the next turn takes the first, and is After again", async () => {
+  it("during a run whose turn takes no message, reads After, and its sheet offers Send when it's done marked and no Tell it now: each message waits, Sends when it's done, with Edit and Cancel; the next turn takes the first, and is After again", async () => {
     const task = await opened();
     const drawn = await draw(task);
     await working(drawn, task);
@@ -595,9 +595,11 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(actionsOf(one(drawn, "send"))).toEqual(["Send when it's done", "Start as new task"]);
     await choose("Cancel");
     await press(one(drawn, "send"));
-    // VoiceOver says Queued once the engine answers the send, after the queue's own change or
+    // VoiceOver says Sends when it's done once the engine answers the send, after the queue's own change or
     // before it.
-    await settle(() => queued(task).length === 1 && native.announced.includes("Queued"));
+    await settle(
+      () => queued(task).length === 1 && native.announced.includes("Sends when it's done"),
+    );
     await type(drawn, "And the logs");
     expect(textOf(one(drawn, "mode-word"))).toBe("After");
     await press(one(drawn, "send"));
@@ -607,16 +609,19 @@ describe("F-061 F-096: the mode word and the send menu", () => {
       { text: "Then the backups", mode: "queue" },
       { text: "And the logs", mode: "queue" },
     ]);
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Queued", "Queued"]);
+    expect(texts(drawn, "outgoing-caption")).toEqual([
+      "Sends when it's done",
+      "Sends when it's done",
+    ]);
     expect(all(drawn, "outgoing-takeBackMessage").map(textOf)).toEqual(["Edit", "Edit"]);
     expect(all(drawn, "outgoing-cancelQueued").map(textOf)).toEqual(["Cancel", "Cancel"]);
-    // The engine would refuse Send now next to a turn that takes no message.
+    // The engine would refuse Tell it now next to a turn that takes no message.
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
     // The turn ends: the engine starts the first queued, and the mode is After again.
     await act(() => task.pace.next());
     await settle(() => queued(task).length === 1 && running(task) !== undefined);
     expect(queued(task)).toEqual(["And the logs"]);
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Queued"]);
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Sends when it's done"]);
     await type(drawn, "One more");
     expect(textOf(one(drawn, "mode-word"))).toBe("After");
   });
@@ -767,7 +772,7 @@ describe("F-282: Start as new task", () => {
 });
 
 describe("F-280 F-281 F-421: waiting messages' buttons", () => {
-  it("Send now goes once per press, next to a running turn that takes a message", async () => {
+  it("Tell it now goes once per press, next to a running turn that takes a message", async () => {
     const { commands, renderer } = await waitingOnEngine({ canSteer: true });
     const drawn = { renderer, commands } as unknown as Drawn;
     const now = one(drawn, "outgoing-sendQueuedNow");
@@ -781,7 +786,7 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     ]);
   });
 
-  it("Send now isn't offered where the engine would refuse it: the running turn takes no message, or it stops; Edit and Cancel stay", async () => {
+  it("Tell it now isn't offered where the engine would refuse it: the running turn takes no message, or it stops; Edit and Cancel stay", async () => {
     for (const turn of [{ canSteer: false }, { canSteer: true, stopRequested: true }]) {
       const { commands, renderer } = await waitingOnEngine(turn);
       const drawn = { renderer, commands } as unknown as Drawn;
@@ -792,7 +797,7 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     }
   });
 
-  it("Send now isn't offered on a queued message while a question is pending", async () => {
+  it("Tell it now isn't offered on a queued message while a question is pending", async () => {
     const { commands, renderer } = await waitingOnEngine({ canSteer: true, asking: true });
     const drawn = { renderer, commands } as unknown as Drawn;
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
@@ -944,7 +949,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(sent!.replyTo?.messageId).toBe(answer);
   });
 
-  it("F-067 F-280 F-281: on a queued reply, Send now and Cancel work, with no Edit", async () => {
+  it("F-067 F-280 F-281: on a queued reply, Tell it now and Cancel work, with no Edit", async () => {
     const { client, commands, renderer } = await waitingOnEngine({ canSteer: true, reply: true });
     const drawn = { renderer, commands } as unknown as Drawn;
     expect(client.state.transcripts["task-saturday"]!.outbox).toMatchObject([

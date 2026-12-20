@@ -31,7 +31,7 @@ export function Outgoing<C extends string>({
   const { c } = useTheme();
   const words = row.text !== "";
   // Files alone have no bubble to name their state: the line says it, Sent too, and what the
-  // caption adds to it, as "Sent. Steer requested".
+  // caption adds to it, as "Sent. Telling it now…".
   const adds = row.caption !== null && !row.status.includes(row.caption);
   const caption = words
     ? row.caption
