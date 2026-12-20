@@ -284,6 +284,14 @@ export const NO_TYPECHECK_PATHS = [
   ".npmrc",
 ];
 
+// The Windows job runs these unit tests directly as well as packaging the app.
+const WINDOWS_PACKAGE_TESTS = [
+  "packages/agents/test/windows-attachments.test.ts",
+  "packages/engine/test/windows-attachments.test.ts",
+  "packages/engine/test/files.test.ts",
+];
+const PACKAGE_TEST = "packages/*/test/**/*.test.ts";
+
 // Neither browser suite loads the native builds or unit tests. The engine
 // suite shares two temp helpers with the unit tests, listed below.
 const NO_BROWSER_PATHS = [
@@ -306,7 +314,7 @@ const NO_BROWSER_PATHS = [
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
   // The browser suites import fixtures from these folders, never test entries.
-  "packages/*/test/**/*.test.ts",
+  PACKAGE_TEST,
 ];
 
 /**
@@ -368,6 +376,7 @@ const anyOf = (globs: readonly string[]) => {
 };
 
 const inMacos = anyOf(MACOS_PATHS);
+const isPackageTest = globMatcher(PACKAGE_TEST);
 const inWindows = anyOf(WINDOWS_PATHS);
 const inEngine = anyOf(ENGINE_PATHS);
 const inOlderClients = anyOf(OLDER_CLIENT_PATHS);
@@ -449,15 +458,12 @@ export function plan(run: Run): Decision {
     code.find((file) => !inNoTypecheck(file)),
   );
   set("test", code[0] ?? files.find((file) => TESTED_DOCS.has(file)));
-  set("older", code.find(inOlderClients));
-  set(
-    "macos",
-    code.find((file) => inMacos(file)),
-  );
-  set(
-    "engine",
-    code.find((file) => inEngine(file)),
-  );
+  // Keep shared fixtures and the connected suite. Only unit test entries
+  // are absent from the shipped packages and released-client checks.
+  const inputs = code.filter((file) => !isPackageTest(file));
+  set("older", inputs.find(inOlderClients));
+  set("macos", inputs.find(inMacos));
+  set("engine", inputs.find(inEngine));
   // The engine's suite imports nothing of the iPhone app, fixture, visual tests, site, or packaging.
   set(
     "e2e-engine",
@@ -465,7 +471,7 @@ export function plan(run: Run): Decision {
   );
   set(
     "windows",
-    code.find((file) => inWindows(file)),
+    inputs.find(inWindows) ?? code.find((file) => WINDOWS_PACKAGE_TESTS.includes(file)),
   );
   // The screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, and none of NO_VISUAL_PATHS.
   set(

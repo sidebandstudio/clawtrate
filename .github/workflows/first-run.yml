@@ -24,6 +24,7 @@ on:
       - "packages/ui/src/Settings.tsx"
       - "packages/ui/src/Conversation.tsx"
       - "packages/engine/**"
+      - "!packages/engine/test/**/*.test.ts"
   # The pull request list, plus the lockfile.
   push:
     branches: [main]
@@ -41,6 +42,7 @@ on:
       - "packages/ui/src/Settings.tsx"
       - "packages/ui/src/Conversation.tsx"
       - "packages/engine/**"
+      - "!packages/engine/test/**/*.test.ts"
       - "pnpm-lock.yaml"
   workflow_dispatch:
     inputs:
