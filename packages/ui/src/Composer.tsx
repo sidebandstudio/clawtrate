@@ -603,6 +603,30 @@ export function Composer({
   // task, a reconnect), until they are sent or removed: in this window's memory only (`kept-files`).
   const [files, setFiles] = useState<Attached[]>(() => keptFilesOf<Attached>(gateway, taskKey));
   useEffect(() => keepFiles(gateway, taskKey, files), [gateway, taskKey, files]);
+  // Whether this composer is still drawn: one that went (a stand-in's, its conversation arrived)
+  // changes the files where its draft is kept now, for the composer drawn there.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const changeFiles = useCallback((change: (current: Attached[]) => Attached[]) => {
+    const home = draftHome(draftNow.current);
+    if (here.current && home === draftNow.current) return setFiles(change);
+    const at = home.indexOf("|");
+    const scope = home.slice(0, at);
+    const task = home.slice(at + 1);
+    keepFiles(scope, task, change(keptFilesOf<Attached>(scope, task)));
+    draftWritten(`files:${home}`);
+  }, []);
+  // Files kept for this draft from elsewhere (a send put back by a composer that went) are drawn.
+  useEffect(
+    () =>
+      onDraftWritten(`files:${draftKey}`, () => setFiles(keptFilesOf<Attached>(gateway, taskKey))),
+    [draftKey, gateway, taskKey],
+  );
   // Files live only in this window: a restart asks first while any wait here, also while this
   // composer is away and an engine draft's files are kept for its return.
   useEffect(() => {
@@ -1221,17 +1245,30 @@ export function Composer({
       // reading view's file is handed over stays for the next message. A send that doesn't go
       // puts what it took back in front of it.
       const taken = files;
-      setText("");
+      // What is sent leaves the field: its words and its files. Anything typed or added after the
+      // press stays, also in a composer drawn meanwhile where the draft went (a stand-in's, its
+      // conversation arrived).
+      const before = readDraft(draftHome(draftNow.current));
+      const left =
+        before === words
+          ? ""
+          : before.startsWith(words)
+            ? before.slice(words.length).replace(/^\s+/, "")
+            : before;
+      setText(left);
       setQueueFor(null);
-      setFiles([]);
+      changeFiles((current) => current.filter((file) => !taken.includes(file)));
       setTokens([]);
       setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
       setRefusedLinks({});
       setPicker(null);
+      // A send that doesn't go puts back what it took where the draft is now: the field as it was
+      // when nothing was typed since, else its words above what is there; and its files.
       const putBack = () => {
-        restoreWords(words, "failed send");
+        if (left !== "" && readDraft(draftHome(draftNow.current)) === left) setText(before);
+        else restoreWords(words, "failed send");
         if (view.mode === "queue" && view.queueQuestion) setQueueFor(view.queueQuestion);
-        setFiles((current) => [...taken, ...current]);
+        changeFiles((current) => [...taken, ...current.filter((file) => !taken.includes(file))]);
         if (missingFiles.length) setMissingFiles(missingFiles);
         setTokens((current) => [...chips, ...current]);
         setTaskKeys((current) => [

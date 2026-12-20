@@ -49,6 +49,9 @@ async function holdMain(page: Page) {
   // While `holdLinks` is on, each link check's answer waits until `releaseLinks`.
   let linksHeld = false;
   const linkChecks = new Set<string>();
+  // Whether each send was taken, in the order they were answered.
+  const sendIds = new Set<string>();
+  const sendAnswers: boolean[] = [];
   const waiting: Array<() => void> = [];
   /** The page's latest socket: the engine's state as given, and as the page was given it. */
   let socket: Socket | null = null;
@@ -69,12 +72,16 @@ async function holdMain(page: Page) {
         command?: { type: string; key?: string };
       };
       if (parsed.command) sent.push(parsed.command);
-      if (linksHeld && parsed.command?.type === "linkTasks" && parsed.id) linkChecks.add(parsed.id);
+      if (parsed.command?.type === "sendMessage" && parsed.id) sendIds.add(parsed.id);
+      // Held: each link check's answer, and each send's.
+      const held = ["linkTasks", "sendMessage"].includes(parsed.command?.type ?? "");
+      if (linksHeld && held && parsed.id) linkChecks.add(parsed.id);
       server.send(message);
     });
     server.onMessage((message) => {
       const parsed = JSON.parse(String(message)) as BridgeServerMessage;
       if (parsed.type === "result") {
+        if (sendIds.delete(parsed.id)) sendAnswers.push(parsed.ok);
         // A check answered while held waits; one answered after the release goes at once.
         if (linkChecks.delete(parsed.id) && linksHeld) waiting.push(() => ws.send(message));
         else ws.send(message);
@@ -91,6 +98,7 @@ async function holdMain(page: Page) {
   });
   return {
     sent,
+    sendAnswers,
     /** The key of the bot's main conversation as the engine lists it, held back or not. */
     listed: (name: string) => {
       const state = socket?.real;
@@ -150,7 +158,7 @@ const BEFORE = "Water the beds";
 test("#3784: words typed in a new bot's stand-in chat stay, caret and focus kept, as its conversation arrives", async ({
   page,
 }) => {
-  const { bridge, standIn } = await openStandIn(page, "Sorrel");
+  const { bridge, standIn } = await openStandIn(page, "Sweetcicely");
   await typeWithCaret(page, WORDS, BEFORE);
 
   bridge.arrive();
@@ -173,7 +181,7 @@ test("#3784: words typed in a new bot's stand-in chat stay, caret and focus kept
 test("#3784: a file added in a new bot's stand-in chat stays with the words as its conversation arrives", async ({
   page,
 }) => {
-  const { bridge, standIn } = await openStandIn(page, "Chervil");
+  const { bridge, standIn } = await openStandIn(page, "Lemonbalm");
   await typeWithCaret(page, WORDS, BEFORE);
   await page.locator('.composer input[type="file"]').setInputFiles({
     name: "beds.txt",
@@ -441,4 +449,64 @@ test("#3815 review: words heard by Dictate in the stand-in go into the arrived c
   await botRow(page, "Toadrush").click();
   await expect(field(page)).toHaveValue(/^Water the beds on the left\s*and the pots/);
   expect(await keptAtStandIn(page, standIn)).toEqual([]);
+});
+
+test("#3815 review: a send from the stand-in refused after its conversation arrives puts back its words above what was typed since, and its file", async ({
+  page,
+}) => {
+  const { bridge, standIn } = await openStandIn(page, "Lovegrass");
+  await field(page).fill("Please read this");
+  await page
+    .getByTestId("composer")
+    .locator('input[type="file"]')
+    .setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("The notes."),
+    });
+  await expect(chips(page)).toHaveCount(1);
+  // The send leaves the field at once; its answer waits while the conversation arrives.
+  bridge.holdLinks();
+  await field(page).press("Enter");
+  await expect
+    .poll(() => bridge.sent.some((each) => each.type === "sendMessage" && each.key === standIn))
+    .toBe(true);
+  await expect(field(page)).toHaveValue("");
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  await field(page).fill("New typing");
+  bridge.releaseLinks();
+  await expect.poll(() => bridge.sendAnswers).toEqual([false]);
+  await expect(field(page)).toHaveValue("Please read this\nNew typing");
+  await expect(page.getByRole("button", { name: "Remove notes.txt" })).toBeVisible();
+});
+
+test("#3815 review: a send whose link check answers after its conversation arrives never clears what was typed since", async ({
+  page,
+}) => {
+  const other = await seedBot(URL, "Milfoil");
+  await seedTask(URL, other, "Second pot");
+  const { bridge, standIn } = await openStandIn(page, "Quaking");
+  await field(page).fill("@Second");
+  await page.getByRole("option", { name: /Second pot/ }).click();
+  await expect(threadChips(page).filter({ hasText: "Second pot" })).toBeVisible();
+  await field(page).fill("Original words");
+  const checks = bridge.sent.filter((each) => each.type === "linkTasks").length;
+  bridge.holdLinks();
+  await field(page).press("Enter");
+  await expect
+    .poll(() => bridge.sent.filter((each) => each.type === "linkTasks").length)
+    .toBe(checks + 1);
+  await expect(field(page)).toHaveValue("Original words");
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  await field(page).press("End");
+  await page.keyboard.type(" and new words");
+  await expect(field(page)).toHaveValue("Original words and new words");
+  bridge.releaseLinks();
+  await expect
+    .poll(() => bridge.sent.some((each) => each.type === "sendMessage" && each.key === standIn))
+    .toBe(true);
+  await expect.poll(() => bridge.sendAnswers).toEqual([false]);
+  await expect(field(page)).toHaveValue("Original words and new words");
 });
