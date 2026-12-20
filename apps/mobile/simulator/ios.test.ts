@@ -9546,6 +9546,7 @@ describe("the iOS app", () => {
               waitFor({ id: "home" }, 120_000),
               homeRow({ id: `bot-${ada}` }),
               ...openSettings,
+              scrollTo({ id: "gateway-details-open" }, "DOWN", SETTINGS_SCROLL_MS),
               see({
                 id: "gateway-details-open",
                 text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
