@@ -1,6 +1,4 @@
-// The keyboard shortcuts sheet (F-467) against approved baselines, in light and
-// dark at 1440 and at phone width. It is in the macOS set (playwright.visual.config.ts):
-// macOS draws its ⌘ ⇧ ⌥ ⌃ in a system font that the Linux image cannot carry.
+// The keyboard shortcuts sheet (F-467) in light and dark at 1440 and at phone width.
 import { test } from "@playwright/test";
 import {
   contextFor,
@@ -44,9 +42,9 @@ for (const size of [...SHOWN, { name: "200%", width: 720, height: 450 }]) {
       await page.keyboard.press("ControlOrMeta+/");
       const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
       await expect(list).toBeInViewport({ ratio: 1 });
-      await expect(list.locator("dt", { hasText: "⌥↑ ⌥↓" }).locator("+ dd")).toHaveText(
-        "Switch bots outside text fields",
-      );
+      const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+      const botKeys = list.locator("dt", { hasText: mac ? /^⌥↑ ⌥↓$/ : /^Alt\+Up Alt\+Down$/ });
+      await expect(botKeys.locator("+ dd")).toHaveText("Switch bots outside text fields");
       const menuKey = list.locator("dt", { hasText: "Shift+F10" });
       await expect(menuKey.locator("+ dd")).toHaveText("Open the menu for a bot or task");
       await page.keyboard.press("End");
@@ -61,8 +59,12 @@ for (const size of SHOWN) {
       test.use(contextFor(size, theme));
 
       test("F-467: the shortcut list", async ({ page }) => {
+        // Keep one shared record. The keyboard checks exercise both local layouts.
+        await page.addInitScript(() => {
+          Object.defineProperty(navigator, "platform", { value: "Win32" });
+        });
         await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`, theme);
-        await page.keyboard.press("ControlOrMeta+/");
+        await page.keyboard.press("Control+/");
         await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`live-shortcuts-${theme}-${size.name}.png`);

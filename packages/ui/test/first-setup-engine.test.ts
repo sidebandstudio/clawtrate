@@ -90,6 +90,7 @@ function stateOn(engine: boolean, agents = false): ClawtrateState {
 function draw(engine: boolean, agents = false): string {
   const state = stateOn(engine, agents);
   const bridge = {
+    info: { kind: "web", readOnly: false },
     send: () => Promise.resolve(),
     invoke: () => new Promise(() => {}),
     getState: () => state,
@@ -100,7 +101,7 @@ function draw(engine: boolean, agents = false): string {
       bridge,
       children: createElement(Shell, {
         state,
-        info: { readOnly: false } as never,
+        info: bridge.info,
         theme: "dark",
         onTheme: () => {},
         bubbles: "on",

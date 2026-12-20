@@ -20,6 +20,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { isMac } from "../history.ts";
 import { MinusIcon, PlusIcon } from "../icons.tsx";
 import { PdfFind } from "./PdfFind.tsx";
 import { PdfStrip } from "./PdfStrip.tsx";
@@ -852,6 +853,7 @@ export function ZoomGroup({
   const out = zoomOut(scale);
   const into = zoomIn(scale);
   const words = zoomWords(zoom.zoom, scale);
+  const mac = isMac();
   return (
     <div className="pdf-zoom" role="group" aria-label="Zoom">
       <button
@@ -859,7 +861,7 @@ export function ZoomGroup({
         className="icon-button"
         data-variant="quiet"
         aria-label="Zoom out"
-        title="Zoom out (⌘−)"
+        title={mac ? "Zoom out (⌘−)" : "Zoom out (Ctrl+-)"}
         disabled={out === null}
         onClick={() => out !== null && zoom.onZoom(out)}
       >
@@ -869,7 +871,7 @@ export function ZoomGroup({
         type="button"
         className="pdf-zoom-level"
         aria-label={zoom.zoom === "fit" ? "Zoom: fit width" : `Zoom: ${words}. Fit width`}
-        title="Fit width (⌘0)"
+        title={mac ? "Fit width (⌘0)" : "Fit width (Ctrl+0)"}
         onClick={() => zoom.onZoom("fit")}
         data-testid="pdf-zoom-level"
       >
@@ -880,7 +882,7 @@ export function ZoomGroup({
         className="icon-button"
         data-variant="quiet"
         aria-label="Zoom in"
-        title="Zoom in (⌘+)"
+        title={mac ? "Zoom in (⌘+)" : "Zoom in (Ctrl++)"}
         disabled={into === null}
         onClick={() => into !== null && zoom.onZoom(into)}
       >

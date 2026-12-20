@@ -329,7 +329,7 @@ export const WorkPanel = memo(function WorkPanel({
       ref={closeRef}
       onClick={onClose}
       aria-label="Close work panel"
-      title="Close (Esc)"
+      title={drawer ? "Close (Esc)" : isMac() ? "Close (⌘\\)" : "Close (Ctrl+\\)"}
     >
       <CloseIcon />
     </button>

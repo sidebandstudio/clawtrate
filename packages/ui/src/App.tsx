@@ -37,6 +37,7 @@ import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
+import { shortcutAvailable } from "./history.ts";
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -180,7 +181,13 @@ export function App({
   );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key === "," &&
+        shortcutAvailable(event)
+      ) {
         event.preventDefault();
         openSettings();
       }

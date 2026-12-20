@@ -24,7 +24,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
-import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
+import { CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
@@ -44,7 +44,7 @@ import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.t
 import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import { drawnKind, drawnPdf, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
-import { ArtifactBodyView } from "./ArtifactReader.tsx";
+import { ArtifactBodyView, FilesBack } from "./ArtifactReader.tsx";
 import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
 import { keepZoom, keptZoom } from "./read-places.ts";
@@ -411,16 +411,7 @@ export function Reader({
       }}
     >
       <div className="files-head">
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
-          onClick={onBack}
-        >
-          <BackIcon />
-        </button>
+        <FilesBack label={backLabel} onBack={onBack} />
         <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>

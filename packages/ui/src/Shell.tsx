@@ -1933,7 +1933,6 @@ export function Shell({
           onOpen={openDetail}
           onShowList={showList}
           onFold={() => foldKeys.current.fold()}
-          foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
@@ -1953,7 +1952,6 @@ export function Shell({
           onOpenSettings={onOpenSettings}
           updating={updating}
           engineRestarting={state.engineUpdate?.phase === "restarting"}
-          settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
@@ -1974,11 +1972,9 @@ export function Shell({
             openRoutines({ ...ROUTINES_HOME, routine: id, run: runAt === null ? null : { runAt } })
           }
           onOpenPalette={() => openPalette()}
-          paletteKeys={mac ? "⌘K" : "Ctrl+K"}
           inert={drawerOpen || inert || searchOpen || wideShown}
           interactive={interactive}
           sidebar={state.sidebar}
-          newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
@@ -2210,7 +2206,13 @@ export function Shell({
             onOpenChange={setDeviceSheetOpen}
           />
         )}
-        {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
+        {shortcuts && (
+          <ShortcutList
+            mac={mac}
+            desktop={info.kind === "desktop"}
+            onClose={() => setShortcuts(false)}
+          />
+        )}
         {/* Above every screen, so an edit survives moving between them. */}
         <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (

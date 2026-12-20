@@ -46,7 +46,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
-import { plainTabKey } from "./history.ts";
+import { isMac, plainTabKey, shortcutAvailable } from "./history.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -225,10 +225,13 @@ function missingFileNote(names: string[]): string {
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList) => void;
 
-/** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
-export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
+/** The command key is ⌘ on a Mac and Ctrl elsewhere. */
+const commandKey = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
+
+/** A command the window or reader can take. */
+export const command = (event: globalThis.KeyboardEvent) =>
+  commandKey(event) && !event.altKey && shortcutAvailable(event);
 
 /** Whether the composer holds a message: words, or a file, chip, quote or task with none. */
 export const holdsContent = (draft: {
@@ -1223,53 +1226,40 @@ export function Composer({
   // that answers it, ⌘I focuses the field, ⌘L adds the selected text.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return;
       if (listening && dictation && event.key === "Escape") {
-        if (
-          event.isComposing ||
-          event.keyCode === 229 ||
-          event.repeat ||
-          !reachable(doneRef.current)
-        )
-          return;
+        if (!shortcutAvailable(event) || event.repeat || !reachable(doneRef.current)) return;
         event.preventDefault();
         if (dictation.view().phase !== "finishing") dictation.discard();
         return;
       }
-      if (!command(event)) return;
-      // While the bar is up, ⌘. still stops the run and leaves the dictation as it is, and ⌘↵ is
-      // Done: the words land, and a second press sends.
+      if (!command(event) || event.shiftKey) return;
+      if (!reachable(listening ? doneRef.current : focusRef.current)) return;
+      // During dictation, Stop leaves the bar up and ⌘↵ finishes dictation without sending.
+      if (event.key === ".") {
+        if (view.stoppable) {
+          event.preventDefault();
+          stop(view.stoppable);
+        }
+        return;
+      }
       if (listening) {
-        if (!reachable(doneRef.current)) return;
-        if (event.key === "." && !event.shiftKey) {
-          if (view.stoppable) {
-            event.preventDefault();
-            stop(view.stoppable);
-          }
-        } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+        if (event.key === "Enter") {
           event.preventDefault();
           dictation?.done();
         }
         return;
       }
-      if (!reachable(focusRef.current)) return;
-      const target = event.target as Element | null;
-      if (event.key === "." && !event.shiftKey) {
-        if (view.stoppable) {
-          event.preventDefault();
-          stop(view.stoppable);
-        }
-      } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
-        if (target === focusRef.current) return;
+      if (event.key === "Enter") {
+        if (event.target === focusRef.current) return;
         event.preventDefault();
         if (dictation && event.repeat) return;
         void sendAs(view.mode);
-      } else if (event.key.toLowerCase() === "i" && !event.shiftKey) {
+      } else if (event.key.toLowerCase() === "i") {
         event.preventDefault();
         focusRef.current?.focus();
-      } else if (event.key.toLowerCase() === "l" && !event.shiftKey) {
+      } else if (event.key.toLowerCase() === "l") {
         const selected = globalThis.getSelection?.()?.toString() ?? "";
-        if (!selected.trim() || target === focusRef.current) return;
+        if (!selected.trim() || event.target === focusRef.current) return;
         event.preventDefault();
         setText(text ? `${text}\n${selected}` : selected);
         focusRef.current?.focus();
@@ -1595,13 +1585,17 @@ export function Composer({
   // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
   const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Escape" && themeCommand.asking && !event.nativeEvent.isComposing) {
+    // Windows can report AltGr as Ctrl+Alt. Alt+Enter on its own still queues a message.
+    if (!shortcutAvailable(event.nativeEvent) || (event.altKey && (event.ctrlKey || event.metaKey)))
+      return;
+    const withCommand = commandKey(event);
+    if (event.key === "Escape" && themeCommand.asking) {
       event.preventDefault();
       event.stopPropagation();
       themeCommand.stop();
       return;
     }
-    if (pickerOpen && !event.nativeEvent.isComposing) {
+    if (pickerOpen) {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -1609,7 +1603,7 @@ export function Composer({
         return;
       }
       const choosing =
-        (event.key === "Enter" && !event.shiftKey && !event.altKey && !command(event)) ||
+        (event.key === "Enter" && !event.shiftKey && !event.altKey && !withCommand) ||
         (event.key === "Tab" && plainTabKey(event.nativeEvent));
       if (shownRows.length > 0) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -1660,8 +1654,7 @@ export function Composer({
       event.key === "ArrowUp" &&
       !event.shiftKey &&
       !event.altKey &&
-      !command(event) &&
-      !event.nativeEvent.isComposing &&
+      !withCommand &&
       text === "" &&
       tokens.length === 0 &&
       files.length === 0 &&
@@ -1703,14 +1696,42 @@ export function Composer({
       onAnnounce(MENU_WORDS.removed(last));
       return;
     }
-    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.shiftKey && !command(event)) return; // a new line
+    if (event.key !== "Enter") return;
+    if (event.shiftKey && !withCommand) return; // a new line
     event.preventDefault();
     // A held Enter that pressed Done may still be repeating after focus returns here.
     if (dictation && event.repeat) return;
-    if (event.shiftKey && command(event)) void sendAs("new-task");
-    else if (event.altKey) void sendAs("queue");
-    else void sendAs(view.mode);
+    void sendAs(sendShortcut(event) ?? view.mode);
+  };
+
+  // The field and its Send menu share two shortcuts. Plain Enter in the menu chooses a row.
+  function sendShortcut(event: KeyboardEvent): "new-task" | "queue" | null {
+    if (event.shiftKey && !event.altKey && commandKey(event)) return "new-task";
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) return "queue";
+    return null;
+  }
+
+  const onSendMenuKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      event.key !== "Enter" ||
+      !(event.target instanceof Element) ||
+      !event.target.closest(".send-menu") ||
+      !shortcutAvailable(event.nativeEvent)
+    )
+      return;
+    const how = sendShortcut(event);
+    if (!how || (how === "queue" && view.menu === "idle")) return;
+    // Keep the browser from also clicking the focused button.
+    event.preventDefault();
+    if (
+      event.repeat ||
+      event.target.closest(':disabled, [aria-disabled="true"]') ||
+      sendRef.current?.disabled ||
+      !reachable(focusRef.current)
+    )
+      return;
+    setMenu(null);
+    act(() => sendAs(how));
   };
 
   const addFiles = useCallback((list: FileList | File[]) => {
@@ -2017,47 +2038,35 @@ export function Composer({
     );
   }
 
+  const mac = isMac();
+  const enter = mac ? "↵" : "Enter";
+  const newTask = mac ? "⇧⌘↵" : "Ctrl+Shift+Enter";
+  const primary = view.menu === "hold" ? "hold" : "steer";
   const menuEntries: MenuEntry[] =
-    menu === "send" || view.menu === "idle"
-      ? [
-          { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
-          {
-            kind: "item",
-            label: "Start as new task",
-            hint: "⇧⌘↵",
-            onSelect: () => pick("new-task"),
-          },
-        ]
+    view.menu === "idle"
+      ? [{ kind: "item", label: "Send", hint: enter, onSelect: () => pick("send") }]
       : [
-          view.menu === "hold"
-            ? {
-                kind: "radio",
-                label: sendLabel,
-                hint: "↵",
-                checked: true,
-                onSelect: () => pick("hold"),
-              }
-            : {
-                kind: "radio",
-                label: "Request a steer",
-                hint: "↵",
-                checked: view.mode === "steer",
-                onSelect: () => pick("steer"),
-              },
           {
             kind: "radio",
-            label: "Queue after this turn",
-            hint: "⌥↵",
+            label: primary === "hold" ? sendLabel : sendName("steer"),
+            ...(view.mode === primary && { hint: enter }),
+            checked: view.mode === primary,
+            onSelect: () => pick(primary),
+          },
+          {
+            kind: "radio",
+            label: sendName("queue"),
+            hint: view.mode === "queue" ? enter : mac ? "⌥↵" : "Alt+Enter",
             checked: view.mode === "queue",
             onSelect: () => pick("queue"),
           },
-          {
-            kind: "item",
-            label: "Start as new task",
-            hint: "⇧⌘↵",
-            onSelect: () => pick("new-task"),
-          },
         ];
+  menuEntries.push({
+    kind: "item",
+    label: "Start as new task",
+    hint: newTask,
+    onSelect: () => pick("new-task"),
+  });
 
   function pick(how: SendMode | "new-task") {
     setMenu(null);
@@ -2082,8 +2091,22 @@ export function Composer({
   const touch =
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
 
+  const sendMenu = menu && (
+    <Menu
+      className="send-menu"
+      label="How to send"
+      entries={menuEntries}
+      onClose={closeMenu}
+      trigger={trigger}
+    />
+  );
+
   return (
-    <footer className="composer" data-testid="composer">
+    <footer
+      className="composer"
+      data-testid="composer"
+      onKeyDown={menu ? onSendMenuKey : undefined}
+    >
       {connected && quoteWrap && gatewayId && !reading && (
         <QuoteAction
           wrap={quoteWrap}
@@ -2425,7 +2448,7 @@ export function Composer({
                 type="button"
                 className="icon-button stop-button"
                 aria-label={`Stop ${bot.name}`}
-                title={`Stop ${bot.name} (⌘.)`}
+                title={`Stop ${bot.name} (${mac ? "⌘." : "Ctrl+."})`}
                 data-testid="stop"
                 onClick={() => act(() => stop(view.stoppable!))}
               />
@@ -2523,9 +2546,7 @@ export function Composer({
               <ArrowUpIcon />
             </button>
           </div>
-          {menu && !touch && (
-            <Menu label="How to send" entries={menuEntries} onClose={closeMenu} trigger={trigger} />
-          )}
+          {!touch && sendMenu}
         </div>
         {dictating.phase === "off" && dictating.line && (
           <DictationNote line={dictating.line} openSettings={speech?.openSettings?.bind(speech)} />
@@ -2536,7 +2557,7 @@ export function Composer({
         <>
           <div className="sheet-scrim" aria-hidden="true" onPointerDown={() => closeMenu(true)} />
           <div className="composer-sheet" data-testid="send-sheet">
-            <Menu label="How to send" entries={menuEntries} onClose={closeMenu} trigger={trigger} />
+            {sendMenu}
           </div>
         </>
       )}
@@ -2552,7 +2573,7 @@ export function reachable(element: Element | null): boolean {
   if (!element || !element.isConnected) return false;
   if (element.closest("[inert]")) return false;
   if (!element.checkVisibility()) return false;
-  const modal = document.querySelector('[aria-modal="true"]');
+  const modal = document.querySelector('dialog:modal, [aria-modal="true"]');
   return !modal || modal.contains(element);
 }
 

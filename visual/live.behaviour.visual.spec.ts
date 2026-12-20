@@ -1754,7 +1754,10 @@ test.describe("keyboard", () => {
     await page.getByRole("button", { name: "Send", exact: true }).focus();
     await page.keyboard.press("Shift+F10");
     const menu = page.getByRole("menu", { name: "How to send" });
-    await expect(menu.getByRole("menuitem")).toHaveText(["Send↵", "Start as new task⇧⌘↵"]);
+    const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+    await expect(menu.getByRole("menuitem")).toHaveText(
+      mac ? ["Send↵", "Start as new task⇧⌘↵"] : ["SendEnter", "Start as new taskCtrl+Shift+Enter"],
+    );
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(announcer(page)).toHaveText("Started as a new task");
@@ -1769,28 +1772,36 @@ test("F-467: Cmd/Ctrl+/ shows every keyboard shortcut; Escape closes the list an
   await page.keyboard.press("ControlOrMeta+/");
   const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(list).toBeFocused();
-  for (const keys of [
-    "↵",
-    "⇧↵",
-    "⌥↵",
-    "⇧⌘↵",
-    "⌘↵",
-    "⌘.",
+  const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+  await expect(list.locator("kbd:visible")).toHaveText([
+    mac ? "↵" : "Enter",
+    mac ? "⇧↵" : "Shift+Enter",
+    mac ? "⌥↵" : "Alt+Enter",
+    mac ? "⇧⌘↵" : "Ctrl+Shift+Enter",
+    mac ? "⌘↵" : "Ctrl+Enter",
+    mac ? "⌘." : "Ctrl+.",
     "Esc",
-    "⌘J",
-    "⌘I",
-    "⌘L",
-    "⌘F",
-    "⇧⌘F",
-    "⌘1–9",
-    "⌥↑ ⌥↓",
-    "⌃Tab",
-    "⌘\\",
-    "⌘,",
-    "⌘/",
-  ]) {
-    await expect(list.locator("kbd", { hasText: keys }).first()).toBeVisible();
-  }
+    mac ? "⌘J" : "Ctrl+J",
+    mac ? "⌘I" : "Ctrl+I",
+    mac ? "⌘L" : "Ctrl+L",
+    mac ? "⌘F" : "Ctrl+F",
+    mac ? "⌘K" : "Ctrl+K",
+    mac ? "⇧⌘Y" : "Ctrl+Shift+Y",
+    mac ? "⇧⌘F" : "Ctrl+Shift+F",
+    mac ? "⌥T" : "Alt+T", // The browser keeps ⌘T or Ctrl+T for its own tabs.
+    mac ? "⌘1–9" : "Ctrl+1–9",
+    mac ? "⌥↑ ⌥↓" : "Alt+Up Alt+Down",
+    mac ? "⌃Tab" : "Ctrl+Tab",
+    mac ? "⇧⌃Tab" : "Ctrl+Shift+Tab",
+    "Shift+F10",
+    mac ? "⌘[ ⌘]" : "Alt+Left Alt+Right",
+    mac ? "⌘B" : "Ctrl+B",
+    mac ? "⌘\\" : "Ctrl+\\",
+    mac ? "⌘N" : "Ctrl+N",
+    mac ? "⌘," : "Ctrl+,",
+    mac ? "⇧⌘E" : "Ctrl+Shift+E",
+    mac ? "⌘/" : "Ctrl+/",
+  ]);
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
   await expect(field(page)).toBeFocused();

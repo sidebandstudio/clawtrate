@@ -42,7 +42,7 @@ import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
-import { ArtifactReader } from "./ArtifactReader.tsx";
+import { ArtifactReader, FilesBack } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
 import {
   handedFiles,
@@ -444,7 +444,7 @@ export function FilesTab({
   useLayoutEffect(settleLevel, [settleLevel]);
   // An opened file's focus goes to its preview once it is drawn (or Back, when it has nothing to
   // show), unless the person has moved focus meanwhile. The file's name is never focused. While it
-  // loads, Files itself holds focus, with no ring, so its keys (⌘[, Escape) work at once.
+  // loads, Files itself holds focus, with no ring, so Back and Escape work at once.
   useLayoutEffect(() => {
     const target = focusNext.current;
     const root = rootRef.current;
@@ -1331,16 +1331,7 @@ function FolderLevel({
   return (
     <>
       <div className="files-head">
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
-          onClick={onBack}
-        >
-          <BackIcon />
-        </button>
+        <FilesBack label={backLabel} onBack={onBack} />
         <h3 tabIndex={-1} ref={headingRef}>
           {title}
         </h3>

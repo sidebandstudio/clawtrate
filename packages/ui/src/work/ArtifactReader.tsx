@@ -26,7 +26,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { plainTabKey } from "../history.ts";
+import { isMac, plainTabKey } from "../history.ts";
 import { flushSync } from "react-dom";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -715,6 +715,21 @@ export function ArtifactReader({
   );
 }
 
+export function FilesBack({ label, onBack }: { label: string; onBack: () => void }) {
+  return (
+    <button
+      type="button"
+      className="icon-button"
+      data-variant="quiet"
+      aria-label={label}
+      title={`${label} (${isMac() ? "⌘[" : "Alt+Left"})`}
+      onClick={onBack}
+    >
+      <BackIcon />
+    </button>
+  );
+}
+
 /** The pane's view of a handed-over file in one phase: drawn from its props alone. */
 export function ArtifactView({
   reading = null,
@@ -963,16 +978,7 @@ export function ArtifactView({
       {!reading && (
         <>
           <div className="files-head" ref={headRef}>
-            <button
-              type="button"
-              className="icon-button"
-              data-variant="quiet"
-              aria-label={backLabel}
-              title={`${backLabel} (⌘[)`}
-              onClick={onBack}
-            >
-              <BackIcon />
-            </button>
+            <FilesBack label={backLabel} onBack={onBack} />
             <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
               {name}
             </h3>

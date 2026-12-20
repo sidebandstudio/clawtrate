@@ -45,7 +45,8 @@ import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } fro
 import { copyText } from "./clipboard.ts";
 import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
 import { haptic } from "./haptics.ts";
-import { shortcutAvailable } from "./history.ts";
+import { isMac, shortcutAvailable } from "./history.ts";
+import { railShortcuts } from "./Shortcuts.tsx";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
@@ -763,12 +764,10 @@ export const Rail = memo(function Rail({
   onOpen,
   onShowList,
   onFold,
-  foldKeys = "⌘B",
   top,
   notice,
   unseen = false,
   onOpenSettings,
-  settingsKeys = "⌘,",
   onNewBot,
   onDuplicateBot = null,
   duplicateReason = () => null,
@@ -778,14 +777,12 @@ export const Rail = memo(function Rail({
   inert,
   interactive = false,
   sidebar,
-  newTaskHint = "⌘T",
   routines = [],
   showRoutineRuns = false,
   routinesOpen = false,
   onOpenRoutines,
   onOpenRoutineRun,
   onOpenPalette,
-  paletteKeys = "⌘K",
   updating = null,
   engineRestarting = false,
   settingsSlot = null,
@@ -817,8 +814,6 @@ export const Rail = memo(function Rail({
   onShowList: () => void;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
-  /** The fold's keys as this platform names them, for the button's tooltip. */
-  foldKeys?: string;
   /** The one-pane layout's brand and update button, at the start of the top band (titlebar.md). */
   top?: ReactNode;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
@@ -826,8 +821,6 @@ export const Rail = memo(function Rail({
   /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
   unseen?: boolean;
   onOpenSettings: (section?: SettingsSection) => void;
-  /** Settings' keys as this platform names them, for the gear's tooltip. */
-  settingsKeys?: string;
   /**
    * "New bot" in the "+" menu (visual-language.md section 7, bots.md section
    * 3); absent, with the "+" itself, when the connection may not write.
@@ -848,8 +841,6 @@ export const Rail = memo(function Rail({
   interactive?: boolean;
   /** The arrangement as the gateway keeps it. */
   sidebar?: SidebarState | undefined;
-  /** The New task shortcut as this host takes it: ⌘T in the desktop app, ⌥T in a browser. */
-  newTaskHint?: string;
   /** The gateway's routines: a bot works while one of its routines runs (F-024), and each run shows under it (F-193). */
   routines?: Routine[];
   /** List every routine's latest run under its bot, not only a failed one: with "Show sessions from other tools" on (F-563). */
@@ -860,8 +851,6 @@ export const Rail = memo(function Rail({
   onOpenRoutineRun?: (id: string, runAt: number | null) => void;
   /** The round search button opens the search palette (search.md §3). */
   onOpenPalette?: () => void;
-  /** The palette's keys as this platform names them, for the tooltip. */
-  paletteKeys?: string;
   /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
   updating?: UpdatingHere | null;
   /** The engine restarts on its own update: the footer says so, as the strip does. */
@@ -876,6 +865,10 @@ export const Rail = memo(function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
+  const { foldKeys, paletteKeys, settingsKeys, newBotHint, newTaskHint } = railShortcuts(
+    isMac(),
+    bridge.info.kind === "desktop",
+  );
   const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
    * A bot's routine runs listed under it: every recent one with "Show sessions from other tools"
@@ -1640,8 +1633,9 @@ export const Rail = memo(function Rail({
       if (inList) focusAfter.current = "selected";
     };
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (inert) return;
       const command = event.metaKey || event.ctrlKey;
+      if (inert || (!command && !event.altKey)) return;
+      if (document.querySelector('dialog:modal, [aria-modal="true"]')) return;
       const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea") != null;
       if (command && event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
@@ -2735,7 +2729,7 @@ export const Rail = memo(function Rail({
             data-testid="plus"
             aria-haspopup="dialog"
             aria-label="Add a bot"
-            title="Add a bot (⌘N)"
+            title={`Add a bot (${newBotHint})`}
             disabled={!onNewBot}
             onClick={() => {
               setTip(null);
