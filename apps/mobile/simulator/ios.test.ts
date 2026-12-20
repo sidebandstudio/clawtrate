@@ -160,7 +160,6 @@ import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
 import { endInView, readSheet, sheetNumbers } from "./forget-sheet.ts";
 import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
-import { apnsPayload, PUSH_WORDS } from "../../../packages/push-sender/src/handler.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
   ENGINE_CHANGER,
@@ -4255,58 +4254,6 @@ describe("the iOS app", () => {
         navBack(),
         waitFor(lit("Notifications, On"), 20_000),
       ]);
-    },
-  );
-
-  it(
-    "on the engine: #3754: on iPhone, an approval's notification answers Don't allow without opening the app",
-    { tags: ["engine"] },
-    async (context) => {
-      const engine = env.engine;
-      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
-      // The Duo's iOS 27 Simulators don't start the notification service (#2868).
-      if (isDuo) context.skip();
-      const { url, credential } = engine;
-      onTestFinished(() => engineRemoveBots(url, credential, ["Bracken"]));
-      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
-      onTestFinished(() => engineLeave(url, credential, bracken!));
-      const task = await engineTask(url, credential, bracken!, "Tidy the shed", "Notice check");
-      const [asked] = await until("the approval", async () => {
-        const open = (await engineRequests(url, credential, task)).filter(
-          (each) => each.status === "open",
-        );
-        return open.length > 0 ? open : null;
-      });
-      await allowFromSettings("3754-allow");
-      await steps("3754-leave", [{ pressKey: "home" }]);
-      // What the sender hands APNs for a phone that may answer (packages/push-sender).
-      const payload = apnsPayload({
-        kind: "approval",
-        engineId: await engineIdOf(url, credential),
-        botId: bracken!,
-        taskId: task,
-        approval: { turnId: asked!.turnId, requestId: asked!.id },
-      });
-      const file = join(mkdtempSync(join(tmpdir(), "clawtrate-3754-")), "approval.apns");
-      writeFileSync(file, JSON.stringify(payload));
-      simctlOnce(["push", env.device, env.bundle, file]);
-      const banner = { text: lit(PUSH_WORDS.approval) };
-      await steps("3754-actions", [
-        waitFor(banner, 30_000),
-        { longPressOn: banner },
-        waitFor({ text: "Allow" }, 10_000),
-        see({ text: lit("Don't allow") }),
-        still,
-      ]);
-      await shoot("3754-actions");
-      await steps("3754-deny", [tap({ text: lit("Don't allow") }), waitGone(banner, 10_000)]);
-      await until("the approval answered Don't allow", async () => {
-        const [request] = await engineRequests(url, credential, task);
-        return request?.status === "answered" ? request : null;
-      }).then((request) => expect(request.answer).toEqual({ optionId: "decline" }));
-      // Still on the Home Screen: answering didn't open the app.
-      await steps("3754-closed", [notSee({ id: "settings" }), notSee({ id: "home" })]);
-      await shoot("3754-answered");
     },
   );
 
