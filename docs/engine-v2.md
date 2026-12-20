@@ -190,6 +190,8 @@ The standalone Mac engine ships without an app bundle. Only the desktop app carr
 
 The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Neither the engine nor the app starts it. Its tests use a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
 
+The [engine side](../packages/engine/src/mac/connection.ts) checks the connection program’s signature and file identity. Inspecting the Mac returns one status. A ready result permits one handoff. Only the same live request that found the app missing can pass the verified archive to the installer after Allow. The installer discards a cancelled request. The private stream lasts until Stop or disconnect, even after the program that delivered it exits.
+
 The following behavior applies to tests with a Mac host attached.
 
 The [installed app](../packages/engine/src/mac/installed.ts) starts separate drivers for the bot and the person. Its paired console checks that the signed app inside the same bundle started it. A paired preview includes the app’s own windows so the person can see what a click would reach. The regular desktop preview still leaves those windows out. Released builds keep the paired console disabled.
