@@ -5,8 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_LOG_TOTAL_MS,
-  expectNoLogTokens,
-  keepAppWarnings,
+  watchForLogTokens,
   appLog,
   type SimctlResult,
 } from "../simulator/harness.ts";
@@ -60,7 +59,7 @@ describe("the token checks' read of the app's log", () => {
 
   it("persists only the JavaScript logger's Info records on the run's Simulator", () => {
     const run = vi.fn(() => ({ status: 0, stdout: "", stderr: "" }));
-    keepAppWarnings(run);
+    watchForLogTokens(run);
     expect(run.mock.calls).toEqual([
       [
         [
@@ -100,12 +99,30 @@ describe("the token checks' read of the app's log", () => {
     ]);
   });
 
+  it("#3809: warning capture must start before a check can inspect the app's log", () => {
+    const run = vi.fn(() => ({
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: Object.assign(new Error("Stopped"), { code: "ETIMEDOUT" }),
+    }));
+    expect(() => watchForLogTokens(run)).toThrow(/stopped after .* with no answer/);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it("fails the check when a token is only in a warning, at Info", () => {
     const leak = record("I ", "javascript", `[core] sessions.list failed: bad token ${TOKEN}`);
-    const log = tokenRead([DEFAULT, WARNING, leak]).read();
-    expect(() => expectNoLogTokens(log, "other-token", TOKEN)).toThrow(
+    const actions: string[] = [];
+    const checkLog = watchForLogTokens((args) => {
+      actions.push(args[3]!);
+      const stdout = args[3] === "show" && args.includes("--info") ? leak : DEFAULT;
+      return { status: 0, stdout, stderr: "" };
+    });
+    expect(actions).toEqual(["config"]);
+    expect(() => checkLog("other-token", TOKEN)).toThrow(
       new Error("The app logged an engine token."),
     );
+    expect(actions).toEqual(["config", "show"]);
   });
 
   it.each([
