@@ -464,6 +464,7 @@ export function unitJobs({ event, files }: Run) {
         "packages/engine-client/test/**/*.test.ts",
         "packages/core/test/gateway-stamp.test.ts",
         "packages/engine/test/google.test.ts",
+        "packages/engine/test/google-tools.test.ts",
         "packages/engine/test/restart-review.test.ts",
         "tools/dev-gateway/test/e2e-record.test.ts",
         "tools/credits/test/**/*.test.ts",
