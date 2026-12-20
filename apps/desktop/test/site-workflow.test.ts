@@ -6,7 +6,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -112,21 +112,21 @@ function runtimeImports(path: string): string[] {
 }
 
 /** Every file the assembler loads, itself included, and every package any of them loads. */
-function loaded(entry: string) {
+function loaded(entry: string, root = ROOT) {
+  const sourcePath = (file: string) => relative(root, file).split(sep).join("/");
   const files = new Set<string>();
   const packages = new Set<string>();
-  const queue = [join(ROOT, entry)];
+  const queue = [join(root, entry)];
   while (queue.length) {
     const file = queue.pop()!;
     if (files.has(file)) continue;
     files.add(file);
     for (const specifier of runtimeImports(file)) {
       if (specifier.startsWith(".")) queue.push(resolve(dirname(file), specifier));
-      else if (!specifier.startsWith("node:"))
-        packages.add(`${relative(ROOT, file)}: ${specifier}`);
+      else if (!specifier.startsWith("node:")) packages.add(`${sourcePath(file)}: ${specifier}`);
     }
   }
-  return { files: [...files].map((file) => relative(ROOT, file)).sort(), packages: [...packages] };
+  return { files: [...files].map(sourcePath).sort(), packages: [...packages] };
 }
 
 /** The workflow's `push` paths. */
@@ -143,24 +143,15 @@ describe("the Site workflow and the feed assembler", () => {
   it("counts a dynamic import as a load, so a package loaded that way is caught", () => {
     const dir = mkdtempSync(join(tmpdir(), "clawtrate-site-workflow-"));
     try {
-      const entry = join(dir, "entry.ts");
       writeFileSync(
-        entry,
+        join(dir, "entry.ts"),
         'import { a } from "./a.ts";\nexport type X = string;\nimport value from "pkg";\nconst yaml = await import("js-yaml");\nawait import(name);\n',
       );
       writeFileSync(join(dir, "a.ts"), 'export const a = await import("./b.ts");\n');
       writeFileSync(join(dir, "b.ts"), "export {};\n");
-      const found = loaded(relative(ROOT, entry));
-      expect(found.packages.map((each) => each.split(": ")[1])).toEqual([
-        "pkg",
-        "js-yaml",
-        "<dynamic>",
-      ]);
-      expect(found.files.map((file) => file.split("/").at(-1))).toEqual([
-        "a.ts",
-        "b.ts",
-        "entry.ts",
-      ]);
+      const found = loaded("entry.ts", dir);
+      expect(found.packages).toEqual(["entry.ts: pkg", "entry.ts: js-yaml", "entry.ts: <dynamic>"]);
+      expect(found.files).toEqual(["a.ts", "b.ts", "entry.ts"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

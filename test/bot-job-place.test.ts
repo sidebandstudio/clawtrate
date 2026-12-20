@@ -2,7 +2,7 @@
 // packages/core/src/bot-job.ts: every reader and writer of the job goes through `jobOf` and
 // `withJob`. This fails if another source reads the job's heading or its end a way of its own.
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -13,9 +13,10 @@ describe("F-627: where a bot's job is", () => {
     const others: string[] = [];
     for (const root of SOURCES)
       for (const name of readdirSync(join(ROOT, root), { recursive: true, encoding: "utf8" })) {
-        if (!/\.tsx?$/.test(name) || join(root, name) === "packages/core/src/bot-job.ts") continue;
-        if (/Agent purpose|JOB_HEADING|jobPlace/.test(readFileSync(join(ROOT, root, name), "utf8")))
-          others.push(join(root, name));
+        const file = join(root, name).split(sep).join("/");
+        if (!/\.tsx?$/.test(name) || file === "packages/core/src/bot-job.ts") continue;
+        if (/Agent purpose|JOB_HEADING|jobPlace/.test(readFileSync(join(ROOT, file), "utf8")))
+          others.push(file);
       }
     expect(others).toEqual([]);
     // The copy path (Duplicate and Add Bot) reads and writes the job by these two, and no other way.

@@ -9,7 +9,7 @@
 // in the allowlist of `owner-sources.test.ts`.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import ts from "typescript";
 
 export type Kept = {
@@ -142,8 +142,9 @@ export function scanFile(path: string, root: string): Kept[] {
   return scanText(relative(root, path), readFileSync(path, "utf8"));
 }
 
-/** The kept collections of one source text, named as if it were `file`. */
-export function scanText(file: string, text: string): Kept[] {
+/** Use the allowlist's forward slashes for the file in every collection key. */
+export function scanText(path: string, text: string, separator = sep): Kept[] {
+  const file = path.split(separator).join("/");
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const found: Kept[] = [];
   const line = (node: ts.Node) => source.getLineAndCharacterOfPosition(node.getStart()).line + 1;

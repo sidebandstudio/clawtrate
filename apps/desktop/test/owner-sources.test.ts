@@ -528,6 +528,18 @@ describe("the source keeps no collection outside the registry", () => {
     }
   });
 
+  it("#2110: Windows and POSIX paths give a collection the same full allowlist key", () => {
+    const text = "const cache = { entries: new Map() };";
+    for (const [path, separator] of [
+      ["src\\nested\\probe.ts", "\\"],
+      ["src/nested/probe.ts", "/"],
+    ] as const) {
+      expect(scanText(path, text, separator).map(({ file, where }) => ({ file, where }))).toEqual([
+        { file: "src/nested/probe.ts", where: "src/nested/probe.ts:cache.entries" },
+      ]);
+    }
+  });
+
   it("finds a collection a closure keeps, as the review's hidden store map did", () => {
     const text = `
       export function createStore() {
