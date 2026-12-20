@@ -390,7 +390,7 @@ describe("reconnecting while the engine restarts on its update", () => {
     expect(c.client.state.engineUpdate).toBeUndefined();
   });
 
-  it("goes back to the usual waits once the restart's wait ends, grown by the tries made in it", async () => {
+  it("goes back to the usual waits once the restart's wait ends, starting afresh: the tries made in it don't count", async () => {
     const c = await dialled();
     const from = c.clock.now();
     await c.restart();
@@ -408,7 +408,10 @@ describe("reconnecting while the engine restarts on its update", () => {
       asked: true,
     });
     c.end();
-    expect(c.wait()).toBe(RETRY_MAX_MS);
+    expect(c.wait()).toBe(RETRY_FIRST_MS);
+    c.dial();
+    c.end();
+    expect(c.wait()).toBe(retryWait(1));
   });
 });
 
