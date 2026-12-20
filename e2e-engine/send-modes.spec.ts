@@ -60,6 +60,14 @@ async function enterUntilTaken(page: Page): Promise<void> {
   }).toPass({ timeout: 10_000 });
 }
 
+/** A file in the composer, once it is attached: words with it are a message, never an answer. */
+async function attachNotes(page: Page): Promise<void> {
+  await page
+    .locator('.composer input[type="file"]')
+    .setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") }]);
+  await expect(page.locator(".composer .attachments .chip:not([aria-busy=true])")).toHaveCount(1);
+}
+
 /** A turn that waits on an approval card until it is answered; the card. */
 async function approvalTurn(page: Page): Promise<Locator> {
   await send(page, "Ask for approval");
@@ -228,6 +236,7 @@ test("F-468: a question holds a message typed while it is pending, and answering
   await send(page, "Ask me a question");
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAttribute("data-state", "pending");
+  await attachNotes(page);
   await field(page).fill("Also keep the seedlings warm.");
   await expect(page.getByRole("button", { name: "How to send: Hold" })).toBeVisible();
   await field(page).press("Enter");
@@ -277,6 +286,7 @@ test("F-468: Hold explains that a queued message runs even if you stop before an
   await send(page, "question");
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAttribute("data-state", "pending");
+  await attachNotes(page);
   await field(page).fill("Send the plan");
   const notice = page.getByTestId("needs-you");
   await expect(notice).toContainText("Queued messages still run if you stop.");
