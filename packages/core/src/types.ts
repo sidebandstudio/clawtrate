@@ -187,10 +187,9 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
-  /**
-   * Hellos this client has had, raised at every one and never a clock value: the identity of
-   * the connection, which two connections never share. 0 before the first.
-   */
+  /** The target and hello counters start over when the host replaces its engine client. */
+  clientId?: string;
+  /** Hellos this client has had. 0 before the first. */
   hello: number;
   /**
    * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
@@ -320,6 +319,7 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its

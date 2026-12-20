@@ -3324,6 +3324,59 @@ button.thread-link:hover {
   overflow-x: auto;
 }
 
+/* A table or a code line wider than its box fades at each edge it continues past, since the system
+   hides scrollbars at rest (#3091). The fade follows the scroll position, not time, so it is not
+   motion and outranks the reduced-motion rule that stops every animation. With no overflow the
+   timeline is inactive and nothing fades. A mask would cut off the focus ring, so the fade gives
+   way to it. */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes edge-fade {
+  from {
+    --fade-start: 0px;
+    --fade-end: 32px;
+  }
+  5% {
+    --fade-start: 32px;
+  }
+  95% {
+    --fade-end: 32px;
+  }
+  to {
+    --fade-start: 32px;
+    --fade-end: 0px;
+  }
+}
+
+:is(.table-wrap, .md .reply-code:not([data-wraps]) > pre):not(:focus-visible) {
+  animation: edge-fade linear both !important;
+  animation-timeline: scroll(self inline) !important;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
 .md .table-wrap {
   margin: 0 0 0.6em;
 }
