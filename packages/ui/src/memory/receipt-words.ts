@@ -40,8 +40,8 @@ export function receiptLine(
   profileBots: readonly string[],
 ): string {
   const state = receiptState(change);
-  if (state === "gone") return "It was removed since, so there is nothing to undo.";
-  if (state === "changed") return "It was changed since, so Undo would overwrite that.";
+  if (state === "gone") return "It's been removed since, so there's nothing to undo.";
+  if (state === "changed") return `It's been changed since. It now says “${change.current}”.`;
   if (state === "undone") return "Undone. It's back to what it was.";
   if (change.scope === "personal" && !profileBots.includes(bot))
     return `${bot} no longer uses your profile, so its next run won't get this.`;

@@ -193,7 +193,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(page).toHaveScreenshot(`memory-receipt-profile-${theme}-${size.name}.png`);
       });
 
-      test("#3736: after an edit on another device, shows that text first and refuses Undo over it", async ({
+      test("#3736: after an edit on another device, names that text in one line and refuses Undo over it", async ({
         page,
       }) => {
         await onReceipt(page, theme, change("bot"), "changed");
@@ -202,7 +202,8 @@ for (const theme of ["dark", "light"] as const) {
         await expect(card.getByRole("alert")).toHaveText(
           `That memory changed since: it now says “${NEWER}”, so nothing was put back.`,
         );
-        await expect(card.locator(".memory-receipt-values dd").first()).toHaveText(NEWER);
+        await expect(card.locator(".memory-receipt-values dd")).toHaveText([WAS, NOW_TEXT]);
+        await expect(card.getByRole("status")).toHaveCount(0);
         await expect(card.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
         await page.mouse.move(0, 0);
         await settle(page);

@@ -113,9 +113,25 @@ test("#3736: a correction to the profile names the bots that use it, and never o
   await expect(card.getByRole("status")).toHaveText(
     "Pip and June use your profile, and get this from their next runs.",
   );
+
+  // What the receipt forecasts, as the next runs are given it: June's, and Pip's, which uses the
+  // profile too, get the new text and not the old; Cy, with the profile off, gets neither.
+  const june = await openedWith(page, "Where do I live?");
+  expect(june).toContain("I live in Porto.");
+  expect(june).not.toContain("I live in Lisbon.");
+  await openBot(page, "Pip");
+  // Pip's conversation from the first test, loaded, so its replies are counted from there.
+  await expect(page.getByTestId("transcript").getByText("And now?", { exact: true })).toBeVisible();
+  const pipGiven = await openedWith(page, "Where do I live?");
+  expect(pipGiven).toContain("I live in Porto.");
+  expect(pipGiven).not.toContain("I live in Lisbon.");
+  await openBot(page, "Cy");
+  const cyGiven = await openedWith(page, "Where do I live?");
+  expect(cyGiven).not.toContain("I live in Porto.");
+  expect(cyGiven).not.toContain("I live in Lisbon.");
 });
 
-test("#3736: after a newer edit from another device the receipt shows what the item reads now first, and Undo is refused, naming it", async ({
+test("#3736: after a newer edit from another device the receipt keeps the bot's change, names what the item reads now in one line, and Undo is refused", async ({
   page,
 }) => {
   const was = "The lab report is due Friday.";
@@ -142,15 +158,21 @@ test("#3736: after a newer edit from another device the receipt shows what the i
     `That memory changed since: it now says “${newer}”, so nothing was put back.`,
   );
   await expect(card).toHaveAttribute("data-state", "changed");
-  await expect(card.locator(".memory-receipt-values dd").first()).toHaveText(newer);
-  await expect(card.locator("s")).toHaveText([now, was]);
-  await expect(card.getByRole("status")).toHaveText(
-    "It was changed since, so Undo would overwrite that.",
-  );
+  // Still the record of what Cy did: the old text struck, then what it set. The refusal is the
+  // one line, never beside another.
+  await expect(card.locator(".memory-receipt-values dd")).toHaveText([was, now]);
+  await expect(card.locator("s")).toHaveText([was]);
+  await expect(card.getByRole("status")).toHaveCount(0);
   await expect(card.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
   expect((await items(cy)).map((each) => each.text)).toContain(newer);
 
-  // Opened again, it reads what the item reads now from the start.
+  // Opened again, it reads what the item reads now from the start, in its one line.
   await openBot(page, "Cy");
-  await expect(receipt(page, now)).toHaveAttribute("data-state", "changed");
+  const again = receipt(page, now);
+  await expect(again).toHaveAttribute("data-state", "changed");
+  await expect(again.getByRole("status")).toHaveText(
+    `It's been changed since. It now says “${newer}”.`,
+  );
+  await expect(again.getByRole("alert")).toHaveCount(0);
+  await expect(again.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
 });

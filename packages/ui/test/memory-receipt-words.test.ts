@@ -60,10 +60,10 @@ describe("a memory receipt", () => {
     ]);
     expect(receiptLine(undone, "Pip", ["Pip"])).toBe("Undone. It's back to what it was.");
     expect(receiptLine(changed, "Pip", ["Pip"])).toBe(
-      "It was changed since, so Undo would overwrite that.",
+      "It's been changed since. It now says “Due at six.”.",
     );
     expect(receiptLine(gone, "Pip", ["Pip"])).toBe(
-      "It was removed since, so there is nothing to undo.",
+      "It's been removed since, so there's nothing to undo.",
     );
   });
 });

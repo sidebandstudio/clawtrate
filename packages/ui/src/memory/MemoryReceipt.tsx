@@ -1,8 +1,7 @@
 // On the engine, the receipt a bot's `replace_memory` leaves in its conversation, under the run's
-// line (#3736): what the item was and what it is now, where it applies and who gets it, and Undo
-// while the item still reads what the bot left. Read from the engine (`readMemoryChange`), so it
-// says what the item reads now, on every device: a newer edit shows first, and Undo is not offered
-// over it.
+// line (#3736): what the item was and what the bot set, where it applies and who gets it, and Undo
+// while the item still reads what the bot left. Read from the engine (`readMemoryChange`), so on
+// every device one line names a newer edit or a removal since, and Undo is not offered over it.
 
 import { gatewayStamp, replacedItem, type MemoryChange, type Run } from "@clawtrate/core";
 import { useContext, useEffect, useState } from "react";
@@ -75,24 +74,18 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
         setRevision((value) => value + 1);
       });
   };
-  // What the item reads now comes first and plain; what it no longer reads is struck through.
-  const update = `${bot}'s update`;
+  // A record of what the bot did: the old text struck through, then what it set. Undone, the old
+  // text stands again and the bot's is struck. A newer edit or a removal is named in the line only.
   const values: { label: string; text: string; old: boolean }[] =
-    now === "done"
+    now === "undone"
       ? [
-          { label: "Before", text: change.was.text, old: true },
-          { label: "Now", text: change.text, old: false },
+          { label: "Now", text: change.was.text, old: false },
+          { label: "Undone", text: change.text, old: true },
         ]
-      : now === "undone"
-        ? [
-            { label: "Now", text: change.was.text, old: false },
-            { label: "Undone", text: change.text, old: true },
-          ]
-        : [
-            ...(now === "changed" ? [{ label: "Now", text: change.current!, old: false }] : []),
-            { label: update, text: change.text, old: true },
-            { label: "Before", text: change.was.text, old: true },
-          ];
+      : [
+          { label: "Before", text: change.was.text, old: true },
+          { label: now === "done" ? "Now" : `${bot}'s update`, text: change.text, old: false },
+        ];
   return (
     <section
       className="c-composer-note name-line engine-note memory-receipt"
@@ -112,11 +105,13 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
             </div>
           ))}
         </dl>
-        <p className="memory-receipt-line" role="status">
-          {receiptLine(change, bot, profileBots)}
-        </p>
-        {refused !== null && (
-          <p role="alert" className="memory-receipt-refused">
+        {/* One line: the engine's refusal of an Undo takes its place, never beside it. */}
+        {refused === null ? (
+          <p className="memory-receipt-line" role="status">
+            {receiptLine(change, bot, profileBots)}
+          </p>
+        ) : (
+          <p className="memory-receipt-line" role="alert">
             {refused}
           </p>
         )}

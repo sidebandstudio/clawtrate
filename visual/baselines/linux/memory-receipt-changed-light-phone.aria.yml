@@ -22,13 +22,10 @@
     - group: Updated “The piano tuner comes Friday at 2 PM.” 0:02
     - region "A memory Otto updated":
       - paragraph: Otto updated what it remembers.
-      - term: Now
-      - definition: The piano tuner comes Friday at 3 PM.
-      - term: Otto's update
-      - definition: The piano tuner comes Friday at 2 PM.
       - term: Before
       - definition: The piano tuner comes Thursday morning.
-      - status: It was changed since, so Undo would overwrite that.
+      - term: Otto's update
+      - definition: The piano tuner comes Friday at 2 PM.
       - alert: "That memory changed since: it now says “The piano tuner comes Friday at 3 PM.”, so nothing was put back."
     - status
   - button "Attach files"
