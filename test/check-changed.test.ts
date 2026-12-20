@@ -219,3 +219,56 @@ test("#2761: deleting a standalone test still runs the repository guards", async
   expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
   expect(calls.vitest).not.toContain("./test/data.test.ts");
 });
+
+test("#2761: a local CI plan sees the whole edit while Actions compares only committed files", () => {
+  const { cwd, put, git } = repository();
+  git("mv", "packages/sample/src/sample-data.ts", "moved.ts");
+  put("docs/development/releases.md", "new text");
+  // A staged edit with a further unstaged change still counts once.
+  git("add", "docs/development/releases.md");
+  put("docs/development/releases.md", "one more edit");
+  put("test/one file é.test.ts");
+  const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
+  const preview = execFileSync(process.execPath, [ci, "HEAD"], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GITHUB_ACTIONS: "false" },
+  });
+  expect(preview).toContain("4 changed files");
+  expect(preview).toContain("  packages/sample/src/sample-data.ts\n");
+  expect(preview).toContain("  moved.ts\n");
+  expect(preview).toContain("  docs/development/releases.md\n");
+  expect(preview).toContain("  test/one file é.test.ts\n");
+  expect(preview).toMatch(/typecheck +runs/);
+  const push = execFileSync(process.execPath, [ci], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GITHUB_ACTIONS: "true",
+      GITHUB_EVENT_NAME: "push",
+      PUSH_BASE: "HEAD",
+      GITHUB_OUTPUT: join(cwd, "outputs"),
+    },
+  });
+  expect(push).toContain("0 changed files");
+  expect(push).toMatch(/typecheck +skipped/);
+});
+
+test("#2761: previewing local checks neither runs tools nor saves or revokes a pass", async () => {
+  const { put, run } = repository();
+  put(".github/workflows/ci.yml");
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect(await run(["--plan"])).toEqual({});
+    expect(log.mock.calls.flat().join("\n")).toContain("test/ci-plan.test.ts");
+    expect((await run()).vitest).toContain("./test/ci-plan.test.ts");
+    log.mockClear();
+    expect(await run(["--plan"])).toEqual({});
+    expect(log.mock.calls.flat().join("\n")).toContain("Reusing");
+    expect(await run(["--plan", "--fresh"])).toEqual({});
+    expect(await run()).toEqual({});
+  } finally {
+    log.mockRestore();
+  }
+});

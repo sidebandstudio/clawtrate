@@ -1,9 +1,10 @@
 // Check the branch and working tree together. A local repeat can reuse the last
 // passing check. CI and --fresh always run the tools themselves.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
+import { changes } from "../.github/scripts/changed-files.ts";
 import { TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -61,29 +62,6 @@ function readers(file: string): string[] {
   )
     return ["test/site-docs.test.ts"];
   return [];
-}
-
-/** A rename touches both paths. Read Git's NUL-delimited names, including spaces and non-ASCII. */
-function changes(cwd: string, ref: string) {
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  const base = git("merge-base", "--", ref, "HEAD").trim();
-  const diff = (...args: string[]) =>
-    git("diff", "--name-only", "--no-renames", "-z", ...args, "--");
-  // Some repository checks use git ls-files. Staging a new file or a deletion
-  // changes what those checks see even when the working tree stays the same.
-  const staged = diff("--cached");
-  const untracked = git("ls-files", "--others", "--exclude-standard", "-z");
-  const paths = new Set(
-    [diff(base, "HEAD"), staged, diff(), untracked].join("").split("\0").filter(Boolean),
-  );
-  const files: string[] = [];
-  const deleted: string[] = [];
-  for (const file of [...paths].sort()) {
-    const stat = lstatSync(join(cwd, file), { throwIfNoEntry: false });
-    (stat && !stat.isDirectory() ? files : deleted).push(file);
-  }
-  return { base, files, deleted, staged, untracked };
 }
 
 type Changes = ReturnType<typeof changes>;
@@ -200,6 +178,15 @@ function remember(cache: string, key: string): void {
 }
 
 function step(cwd: string, label: string, script: string, args: string[]): void {
+  if (label === "vitest") {
+    const scope =
+      args.length === 1
+        ? "all unit tests"
+        : args[0] === "related"
+          ? `tests related to ${args.length - 3} paths`
+          : `${args.length - 1} test files`;
+    console.log(`[check:changed] Running ${scope}…`);
+  }
   const started = performance.now();
   const result = spawnSync(process.execPath, [join(cwd, script), ...args], {
     cwd,
@@ -218,15 +205,18 @@ function step(cwd: string, label: string, script: string, args: string[]): void 
 
 type Runner = (name: string, script: string, args: string[]) => void;
 
-async function check(cwd: string, inputs: Changes, run: Runner) {
+async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
   const { files, deleted } = inputs;
   const lintable = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file));
   const paths = (list: string[]) => list.map((file) => `./${file}`);
   if (lintable.length) run("oxlint", "node_modules/oxlint/bin/oxlint", paths(lintable));
   if ([...files, ...deleted].some((file) => file.startsWith("packages/machines/src/"))) {
-    const { checkMachinesBoxGuard } = await import("./lint.ts");
-    const failures = checkMachinesBoxGuard(join(cwd, "packages/machines/src"));
-    if (failures.length) throw new Error(failures.join("\n"));
+    if (preview) console.log("[check:changed] machines guard");
+    else {
+      const { checkMachinesBoxGuard } = await import("./lint.ts");
+      const failures = checkMachinesBoxGuard(join(cwd, "packages/machines/src"));
+      if (failures.length) throw new Error(failures.join("\n"));
+    }
   }
   if (files.length)
     run("oxfmt", "node_modules/oxfmt/bin/oxfmt", [
@@ -268,8 +258,17 @@ export async function checkChanged(
   run: Runner = step.bind(null, cwd),
 ) {
   const cache = join(cwd, "node_modules/.cache/check-changed");
-  const refs = args.filter((arg) => arg !== "--fresh");
-  if (refs.length > 1) throw new Error("Usage: pnpm check:changed [base] [--fresh]");
+  const preview = args.includes("--plan");
+  const refs = args.filter((arg) => arg !== "--fresh" && arg !== "--plan");
+  if (refs.length > 1 || refs[0]?.startsWith("-"))
+    throw new Error("Usage: pnpm check:changed [base] [--fresh] [--plan]");
+  if (preview) {
+    console.log("[check:changed] Preview only. No checks will run.");
+    run = (name, _script, options) => {
+      const args = options.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg));
+      console.log([name, ...args].join(" "));
+    };
+  }
   const ref = refs[0] ?? defaultBase(cwd);
   const inputs = changes(cwd, ref);
   const count = inputs.files.length + inputs.deleted.length;
@@ -280,7 +279,7 @@ export async function checkChanged(
   const key = fingerprint(cwd, inputs);
   const tests = key ? changedTests(cache, key, inputs.files) : undefined;
   const fresh = args.includes("--fresh");
-  if (fresh && tests) rmSync(cache, { force: true });
+  if (!preview && fresh && tests) rmSync(cache, { force: true });
   if (!fresh && tests?.length === 0) {
     console.log(
       `[check:changed] Reusing the last pass for ${count} unchanged inputs. Use --fresh to rerun.`,
@@ -291,12 +290,12 @@ export async function checkChanged(
     console.log(
       `[check:changed] Rechecking ${tests.length} edited test files since the last pass.`,
     );
-    await check(cwd, { ...inputs, files: tests, deleted: [] }, run);
+    await check(cwd, { ...inputs, files: tests, deleted: [] }, run, preview);
   } else {
     console.log(`[check:changed] Checking ${count} changed paths against ${ref}`);
-    await check(cwd, inputs, run);
+    await check(cwd, inputs, run, preview);
   }
-  if (!key) return;
+  if (preview || !key) return;
   if (fingerprint(cwd, changes(cwd, ref)) !== key) {
     throw new Error("Inputs changed during the check. Run again to check the latest edits.");
   }
