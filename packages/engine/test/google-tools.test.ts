@@ -828,6 +828,37 @@ for (const disconnect of [false, true]) {
   );
 }
 
+it("#3634: a grant changed while Google answers says the result was held back, and a sent draft says to check first", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const regrant = (capability: string) => async () => {
+    s.fake.beforeApi = async () => {};
+    expect(s.grant(desk, "bot-1", capability, "off")).toBe("accepted");
+    expect(s.grant(desk, "bot-1", capability)).toBe("accepted");
+  };
+  s.fake.beforeApi = regrant("calendar-read");
+  expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
+    refused: true,
+    text: `The owner changed your permission to read Calendar on ${DESK} while this ran, so Clawtrate held back the result. Try again.`,
+  });
+  // The draft's request was sent before the change was seen: it may be saved, so no plain retry.
+  s.fake.beforeApi = regrant("draft");
+  expect(
+    await s.call("bot-1", "save_gmail_draft", {
+      account: DESK,
+      to: ["ferry@example.com"],
+      subject: "Plans",
+      body: "Hello",
+    }),
+  ).toEqual({
+    refused: true,
+    text: `The owner changed your permission to save Gmail drafts on ${DESK} while this ran. A draft may already be saved there, so the owner should check Gmail before you try again.`,
+  });
+});
+
 it("#3634: a huge calendar or mailbox returns at most the cap, each field cut", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);

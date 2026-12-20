@@ -32,8 +32,8 @@ const UNTRUSTED =
 const DAY_MS = 86_400_000;
 
 class Blocked extends Error {
-  readonly why: Exclude<GrantUse, "allow"> | "changed";
-  constructor(why: Exclude<GrantUse, "allow"> | "changed") {
+  readonly why: Exclude<GrantUse, "allow"> | "changed" | "changed-after-draft";
+  constructor(why: Exclude<GrantUse, "allow"> | "changed" | "changed-after-draft") {
     super();
     this.why = why;
   }
@@ -55,7 +55,10 @@ function refusal(why: Blocked["why"], ability: Ability, address: string): string
     case "off":
       return `You may not ${what} on ${address}. Only the owner can allow it.`;
     case "changed":
-      return `The owner changed your permission to ${what} on ${address} while this ran, so nothing came back. Try again.`;
+      return `The owner changed your permission to ${what} on ${address} while this ran, so Clawtrate held back the result. Try again.`;
+    // Only once a draft's request was sent: it may have landed, so a second try could save another.
+    case "changed-after-draft":
+      return `The owner changed your permission to ${what} on ${address} while this ran. A draft may already be saved there, so the owner should check Gmail before you try again.`;
   }
 }
 
@@ -120,7 +123,13 @@ async function using(
     check();
     const { text, count } = await work(access, named);
     // A grant removed or an account disconnected while Google answered: the bot gets nothing of it.
-    check();
+    try {
+      check();
+    } catch (error) {
+      if (error instanceof Blocked && error.why === "changed" && ability === "draft")
+        throw new Blocked("changed-after-draft");
+      throw error;
+    }
     finish({ outcome: "ok", count, itemIds: [] });
     return text;
   } catch (error) {
