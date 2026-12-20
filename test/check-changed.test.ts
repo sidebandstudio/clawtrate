@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { checkChanged } from "../tools/check-changed.ts";
@@ -253,6 +253,43 @@ test("#2761: a local CI plan sees the whole edit while Actions compares only com
   });
   expect(push).toContain("0 changed files");
   expect(push).toMatch(/typecheck +skipped/);
+});
+
+test("#2761: the CI plan sees an untouched light record outside the sparse checkout", () => {
+  const { cwd, put, git } = repository();
+  const dark = "visual/baselines/linux/first-dark-phone.aria.yml";
+  const light = "visual/baselines/linux/first-light-phone.aria.yml";
+  const commit = () => {
+    git("add", "visual");
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "record");
+  };
+  put(dark, "same");
+  put(light, "same");
+  commit();
+  const base = git("rev-parse", "HEAD").toString().trim();
+  put(dark, "changed");
+  commit();
+  git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
+  expect(existsSync(join(cwd, light))).toBe(false);
+  const output = join(cwd, "outputs");
+  const result = execFileSync(
+    process.execPath,
+    [join(import.meta.dirname, "../.github/scripts/ci-plan.ts")],
+    {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_EVENT_NAME: "pull_request",
+        PR_BASE: base,
+        GITHUB_OUTPUT: output,
+      },
+    },
+  );
+  expect(result).toContain("1 changed files");
+  expect(result).toContain("Visual checks run both themes");
+  expect(readFileSync(output, "utf8")).toContain("visual-light=\n");
 });
 
 test("#2761: previewing local checks neither runs tools nor saves or revokes a pass", async () => {
