@@ -16,6 +16,8 @@ export function FirstRequestField({
   bot,
   request,
   plain,
+  count = 1,
+  grow = false,
   disabled,
   onChange,
 }: {
@@ -24,6 +26,10 @@ export function FirstRequestField({
   request: string;
   /** The button beside Create and ask, which sends nothing; Create unless it says more. */
   plain?: string;
+  /** The bots the Create makes; more than one names them in the line. */
+  count?: number;
+  /** First setup's: one line to start with, growing with what is typed. */
+  grow?: boolean;
   disabled: boolean;
   onChange: (request: string) => void;
 }) {
@@ -36,6 +42,13 @@ export function FirstRequestField({
     if (given && document.activeElement === field.current)
       line.current?.scrollIntoView?.({ block: "nearest" });
   }, [request, given]);
+  // First setup's field is one line until more is typed: it takes the height of its words.
+  useLayoutEffect(() => {
+    const typed = field.current;
+    if (!grow || !typed) return;
+    typed.style.height = "auto";
+    typed.style.height = `${typed.scrollHeight}px`;
+  }, [grow, request]);
   // Arriving with a request already written, as on again from the step before: its line in view.
   useLayoutEffect(() => {
     if (given) line.current?.scrollIntoView?.({ block: "nearest" });
@@ -74,7 +87,8 @@ export function FirstRequestField({
         className="input b-job"
         id="b-request"
         data-testid="first-request"
-        rows={2}
+        rows={grow ? 1 : 2}
+        data-grow={grow || undefined}
         maxLength={MAX_FIRST_REQUEST_CHARS}
         placeholder={requestPlaceholder(bot)}
         value={request}
@@ -83,7 +97,7 @@ export function FirstRequestField({
         onChange={(event) => onChange(event.target.value)}
       />
       <p className="b-hint" id="b-request-line" data-testid="first-request-line" ref={line}>
-        {requestLine(bot, request, plain)}
+        {requestLine(bot, request, plain, count)}
       </p>
     </>
   );

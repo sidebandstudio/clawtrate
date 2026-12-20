@@ -27,11 +27,22 @@ export const MAX_FIRST_REQUEST_CHARS = MAX_MESSAGE_CHARS;
 
 export const requestPlaceholder = (bot: string) => `Something for ${bot} to do now`;
 
-/** The line under the field: what each button sends. `plain`: the button that sends nothing. */
-export const requestLine = (bot: string, request: string, plain = CREATE) =>
-  requestGiven(request)
-    ? `${CREATE_AND_ASK} sends this to ${bot} once. ${plain} sends nothing.`
-    : `Optional. Leave it empty and ${plain} just opens ${bot}'s chat.`;
+/**
+ * The line under the field: what each button sends. `plain`: the button that sends nothing.
+ * `count`: the bots this Create makes, first setup's starters with it; only `bot` is asked.
+ */
+export const requestLine = (bot: string, request: string, plain = CREATE, count = 1) =>
+  count > 1
+    ? requestGiven(request)
+      ? `Create ${count} and ask sends this to ${bot} once. The others get nothing.`
+      : "Optional. Leave it empty and nothing is sent."
+    : requestGiven(request)
+      ? `${CREATE_AND_ASK} sends this to ${bot} once. ${plain} sends nothing.`
+      : `Optional. Leave it empty and ${plain} just opens ${bot}'s chat.`;
+
+/** Create and ask, named for the bots it makes when first setup makes more than one. */
+export const askLabel = (count: number, bot: string) =>
+  count > 1 ? `Create ${count} and ask ${bot}` : CREATE_AND_ASK;
 
 /** Said above Create when the last Create's answer never came. */
 export const unconfirmedWords = (bot: string) =>

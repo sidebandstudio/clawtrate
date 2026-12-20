@@ -346,6 +346,12 @@ button.b-job-text {
   max-height: 35vh;
 }
 
+.b-job[data-grow] {
+  min-height: 0;
+  resize: none;
+  overflow-y: hidden;
+}
+
 .b-job {
   display: block;
   height: auto;

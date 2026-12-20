@@ -17,6 +17,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  askLabel,
   attemptAfter,
   attemptDone,
   attemptFor,
@@ -306,6 +307,21 @@ describe("New bot's first request", () => {
     expect(button(asked, "create-only")?.[1]).toBe("Create bot");
     expect(text(asked)).toContain(
       "Create and ask sends this to Juniper once. Create bot sends nothing.",
+    );
+  });
+
+  it("#3734: with starters ticked, the words name the bots made and the one bot asked", () => {
+    expect(requestLine("Juniper", "", "Create 3 bots", 3)).toBe(
+      "Optional. Leave it empty and nothing is sent.",
+    );
+    expect(requestLine("Juniper", "Plan my week.", "Create 3 bots", 3)).toBe(
+      "Create 3 and ask sends this to Juniper once. The others get nothing.",
+    );
+    expect(askLabel(3, "Juniper")).toBe("Create 3 and ask Juniper");
+    // With one bot, as before.
+    expect(askLabel(1, "Juniper")).toBe(CREATE_AND_ASK);
+    expect(requestLine("Juniper", "", "Create bot", 1)).toBe(
+      "Optional. Leave it empty and Create bot just opens Juniper's chat.",
     );
   });
 });

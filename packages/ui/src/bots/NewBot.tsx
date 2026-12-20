@@ -58,6 +58,7 @@ import {
   attemptDone,
   attemptFor,
   CREATE,
+  askLabel,
   CREATE_AND_ASK,
   firstRequestAsk,
   keptAttempt,
@@ -970,6 +971,7 @@ export function NewBot({
     // Create and ask while there is a request to send; beside it, the Create that sends none,
     // named for the bots it makes.
     const plainCreate = createLabel(startersShown ? ticked.length : 0);
+    const making = startersShown ? ticked.length + 1 : 1;
     const asking = requestGiven(draft.request ?? "");
     const createOff = preparing || !canSubmitHere || !admin || !firstChoice;
     head = (
@@ -1022,6 +1024,8 @@ export function NewBot({
                 bot={name}
                 request={draft.request ?? ""}
                 plain={plainCreate}
+                count={making}
+                grow
                 disabled={preparing}
                 onChange={(request) => setDraft((was) => ({ ...was, request }))}
               />
@@ -1092,7 +1096,7 @@ export function NewBot({
               onClick={() => void create(asking)}
               data-testid="create"
             >
-              {preparing ? "Creating…" : asking ? CREATE_AND_ASK : plainCreate}
+              {preparing ? "Creating…" : asking ? askLabel(making, name) : plainCreate}
             </button>
           </div>
         )}
