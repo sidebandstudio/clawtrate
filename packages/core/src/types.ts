@@ -1321,6 +1321,23 @@ export type EngineLine =
       name: string;
       change: "made" | "changed";
       undone: boolean;
+    }
+  /**
+   * `brief-proposed`: the task's bot proposed a brief on a schedule: its `days` (0 Sunday to 6
+   * Saturday, in order), `time` (HH:MM) in `timeZone`, and `phone` when the bot chose. It schedules
+   * nothing; the person turns it on from its card. `routineId` and `change`: the task's brief
+   * routine and its last change when proposed, for a change to it; null for a new one.
+   */
+  | {
+      kind: "brief-proposed";
+      botId: string;
+      proposalId: string;
+      routineId: string | null;
+      change: string | null;
+      days: number[];
+      time: string;
+      timeZone: string;
+      phone: boolean | null;
     };
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */

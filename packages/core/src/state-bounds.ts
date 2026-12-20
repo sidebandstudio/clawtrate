@@ -996,6 +996,17 @@ const engineLine = union<EngineLine, "kind">("kind")({
     change: ENUM,
     undone: FLAG,
   }),
+  "brief-proposed": object<Extract<EngineLine, { kind: "brief-proposed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    proposalId: ID,
+    routineId: ID,
+    change: ID,
+    days: list(7, NUMBER),
+    time: ENUM,
+    timeZone: NAME,
+    phone: FLAG,
+  }),
 });
 const BRIEF_ID = id(MAX_BRIEF_ID_CHARS);
 const briefSource = union<BriefSource, "kind">("kind")({

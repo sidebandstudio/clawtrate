@@ -153,6 +153,11 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       const { botId, changeId, name, change, undone } = line;
       return { kind: line.kind, botId, changeId, name, change, undone };
     }
+    case "brief-proposed": {
+      const { botId, proposalId, routineId, change, days, time, timeZone, phone } = line;
+      const kind = line.kind;
+      return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone };
+    }
     default:
       return null;
   }

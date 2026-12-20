@@ -61,7 +61,9 @@ export const TOOLS_RULES =
   "when the person asks you to come back to something later; each run comes to you marked as " +
   "your own check-in, not from the person. publish_brief publishes the person's brief, only in " +
   "a run of a brief routine, whose message says what it may read, or after start_brief; when " +
-  "the person asks you for a brief, call start_brief, then publish_brief. make_bot makes a new bot, " +
+  "the person asks you for a brief, call start_brief, then publish_brief. When they ask for a " +
+  "brief at set times, or a new time for this chat's brief, call propose_brief: it only shows them " +
+  "a card to turn on. make_bot makes a new bot, " +
   "only when the person asks " +
   "you for one in your main conversation and has given or agreed its job. Asked for a new bot " +
   "anywhere else, do not call it: tell the person in a sentence or two that you can make one " +

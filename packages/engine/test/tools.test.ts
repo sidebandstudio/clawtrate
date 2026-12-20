@@ -1750,6 +1750,7 @@ if (process.argv[2] === "serve") {
       "make_bot",
       "start_brief",
       "publish_brief",
+      "propose_brief",
       "remember",
       "forget",
       "replace_memory",
