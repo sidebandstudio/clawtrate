@@ -135,8 +135,12 @@ async function using(
       throw error;
     }
   };
+  // Set once the call began under an allowing grant: a grant the owner turns off or to Ask after
+  // that changed while this ran, and says so, as a grant replaced does.
+  let began = false;
   try {
     check();
+    began = true;
     const { text, count } = await work(access, named);
     // A grant removed or an account disconnected while Google answered: the bot gets nothing of it.
     check();
@@ -151,6 +155,8 @@ async function using(
       const token = error instanceof GoogleRefused && (error.status === -1 || error.status === 401);
       if (now !== undefined && !(token && now.why === "disconnected")) error = now;
     }
+    if (error instanceof Blocked && began && (error.why === "off" || error.why === "ask"))
+      error = new Blocked("changed");
     // Once a draft request may have reached Gmail, any hold says a draft may be saved there.
     if (error instanceof Blocked && ability === "draft" && sent !== undefined)
       error = new Blocked("changed-after-draft");

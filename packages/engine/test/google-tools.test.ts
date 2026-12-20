@@ -925,9 +925,25 @@ it("#3826 review: a grant replaced while Google answers a lookup with 404 says t
     refused: true,
     text: `Nothing with that ID is on ${DESK}.`,
   });
+  // Turned off, not replaced, while the lookup waited: the same line, and blocked.
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    expect(s.grant(desk, "bot-1", "read", "off")).toBe("accepted");
+  };
+  expect(await s.call("bot-1", "read_gmail", { account: DESK, message_id: "gone" })).toEqual({
+    refused: true,
+    text: `The owner changed your permission to read Gmail on ${DESK} while this ran, so Clawtrate held back the result. Try again.`,
+  });
+  // Off before the call began: the plain refusal, since nothing changed while it ran.
+  expect(await s.call("bot-1", "read_gmail", { account: DESK, message_id: "gone" })).toEqual({
+    refused: true,
+    text: `You may not read Gmail on ${DESK}. Only the owner can allow it.`,
+  });
   expect(s.history(desk)).toEqual([
     { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },
     { botId: "bot-1", capability: "read", outcome: "failed", count: 0 },
+    { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },
+    { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },
   ]);
 });
 
@@ -1180,9 +1196,10 @@ it("#3668: a grant removed or an account disconnected while Google answers gives
   s.fake.beforeApi = async () => {
     expect(s.grant(desk, "bot-1", "read", "off")).toBe("accepted");
   };
+  // Turned off while the call ran: it says so, as a grant replaced does.
   expect(await s.call("bot-1", "read_gmail", { account: DESK, message_id: "m1" })).toEqual({
     refused: true,
-    text: `You may not read Gmail on ${DESK}. Only the owner can allow it.`,
+    text: `The owner changed your permission to read Gmail on ${DESK} while this ran, so Clawtrate held back the result. Try again.`,
   });
   s.fake.beforeApi = async () => {
     s.fake.beforeApi = async () => {};
