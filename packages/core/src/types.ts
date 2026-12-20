@@ -1523,6 +1523,8 @@ export type ClawtrateState = {
   engineAgents?: EngineAgent[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
+  connections?: ConnectionsState;
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**
@@ -1807,3 +1809,39 @@ export const initialState: ClawtrateState = {
   },
   usage: initialUsage,
 };
+
+/** What a bot can be allowed to do on a Google account: read Gmail, save drafts, read Calendar. */
+export type GoogleAbility = "read" | "draft" | "calendar-read";
+export const GOOGLE_ABILITIES: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
+
+/** A Google account the engine's owner connected, as Settings shows it to the owner. */
+export interface GoogleAccount {
+  id: string;
+  address: string;
+  state: "connected" | "needs-reconnect" | "disconnected";
+  /** The engine has verified its Google identity: only then is any bot offered access. */
+  confirmed: boolean;
+  /** The abilities its sign-in holds Google's permission for. */
+  offered: GoogleAbility[];
+  /** Each bot's abilities set to Allow and in effect. Anything else is off. */
+  allowed: { botId: string; ability: GoogleAbility }[];
+  /** Allowed before the bot last changed: refused at use, off until the owner allows it again. */
+  renew: { botId: string; ability: GoogleAbility }[];
+}
+
+export interface ConnectionsState {
+  /** The engine's sequence these were read at: a choice made on them is sent with it. */
+  reviewed: number;
+  accounts: GoogleAccount[];
+}
+
+/** One attempt by a bot on an account: never what it read or wrote. */
+export interface GoogleActivity {
+  id: number;
+  at: number;
+  botId: string;
+  /** Null for a bot since removed or replaced. */
+  botName: string | null;
+  ability: GoogleAbility;
+  outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
+}

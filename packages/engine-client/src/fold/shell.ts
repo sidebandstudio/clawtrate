@@ -14,6 +14,7 @@ import type {
   TaskStatus,
 } from "@clawtrate/core";
 import { plainPreview } from "@clawtrate/core";
+import { connectionsOf } from "./connections.ts";
 import {
   offeredBy,
   type Shell,
@@ -309,7 +310,10 @@ export function foldShell(
   const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
+  // The Google accounts, to the engine's owner alone.
+  const connections = connectionsOf(state, shell);
   if (
+    connections === state.connections &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -320,10 +324,12 @@ export function foldShell(
   )
     return state;
   // An import that ended leaves the state.
-  const { engineImport: _ended, ...rest } = state;
+  const { connections: _accounts, ...base } = state;
+  const { engineImport: _ended, ...rest } = base;
   const { lan: _gone, ...connection } = state.connection;
   return {
-    ...(sameImport ? state : rest),
+    ...(sameImport ? base : rest),
+    ...(connections && { connections }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,

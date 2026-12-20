@@ -546,7 +546,7 @@ Where a change goes:
 
 ### Account connections in the record
 
-See [Connections](#connections) for the rules. The owner's `welcome` includes `connections: true`. Only the owner gets `shell.connections`. Older apps can ignore both fields. Without the flag, a client must leave the account operations below alone. An engine that knows about grants alone can still refuse an unknown sign-in call.
+See [Connections](#connections) for the rules. The owner's `welcome` includes `connections: true`. Only the owner gets `shell.connections`. Older apps can ignore both fields. An account in the shell carries `confirmed: true` once the engine has verified its Google identity. Until then every use is refused, and an app offers no grant on it. A grant set before the bot's last relevant change carries `stale: true`: it is refused at use until the owner sets it again, and an app shows it as off. Without the flag, a client must leave the account operations below alone. An engine that knows about grants alone can still refuse an unknown sign-in call.
 
 Each account has an `id`, a `provider` (`google`), an `address`, a `state` (`connected`, `needs-reconnect` or `disconnected`), the granted `scopes`, `connectedAt` in milliseconds and a list of `grants`. Each grant names a `botId`, a `capability` and a `mode`. The engine omits grants for bots whose agent the app cannot display.
 

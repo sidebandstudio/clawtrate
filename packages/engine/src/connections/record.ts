@@ -102,19 +102,24 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
       scopes: JSON.parse(String(row.scopes_json)) as ConnectionScope[],
       ...(row.scope_loss_json !== "[]" && { scopeLoss: JSON.parse(String(row.scope_loss_json)) }),
       connectedAt: Number(row.connected_at),
+      ...(row.subject_key !== null && { confirmed: true as const }),
       grants: [],
     });
   }
   if (accounts.size === 0) return [];
-  const filter = id === undefined ? "" : " WHERE connection_id = ?";
+  const filter = id === undefined ? "" : " WHERE g.connection_id = ?";
+  // As `grantUse` judges it: a grant set before the bot's last relevant change no longer applies.
   for (const row of db
-    .prepare(`SELECT * FROM connection_grants${filter}
-    ORDER BY connection_id, bot_id, capability`)
+    .prepare(`SELECT g.connection_id, g.bot_id, g.capability, g.mode,
+    (b.id IS NULL OR g.since < MAX(b.bot_sequence, b.grant_since)) AS stale
+    FROM connection_grants g LEFT JOIN bots b ON b.id = g.bot_id${filter}
+    ORDER BY g.connection_id, g.bot_id, g.capability`)
     .all(...ids)) {
     accounts.get(String(row.connection_id))?.grants.push({
       botId: String(row.bot_id),
       capability: row.capability as ConnectionCapability,
       mode: row.mode as ConnectionGrant["mode"],
+      ...(row.stale === 1 && { stale: true as const }),
     });
   }
   return [...accounts.values()];
