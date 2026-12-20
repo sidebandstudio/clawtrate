@@ -109,7 +109,7 @@ describe("a bot's files on the engine", () => {
     const botId = await bot(me, "Ada", "Helps with the garden.");
     writeFileSync(join(home, "bots", botId, "MEMORY.md"), "- Tomatoes by the wall.\n");
 
-    await expect(me.apply({ type: "readTurnContext", botId })).rejects.toThrow(/next message/);
+    expect((await me.apply({ type: "readTurnContext", botId })).placeholder).toBe("[task name]");
     const main = me.client.state.tasksByBot[botId]!.find((task) => task.isMain)!;
     await me.apply({ type: "renameTask", key: main.key, label: "Garden", stamp: stamp(me.client) });
 

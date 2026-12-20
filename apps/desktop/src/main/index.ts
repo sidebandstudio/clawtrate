@@ -62,6 +62,9 @@ import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
+import { probe, type StartHelper } from "./dictate.ts";
+import { bindDictate } from "./dictate-window.ts";
+import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
@@ -194,6 +197,9 @@ let started = false;
  * or comes forward.
  */
 let quitting = false;
+const speechShutdown = new AbortController();
+let speech: StartHelper | undefined;
+let dictation: ReturnType<typeof bindDictate> | undefined;
 let endingSession = false;
 let keepingWork = false;
 let refreshMenuBar: (() => void) | undefined;
@@ -265,7 +271,7 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
  * committed since. Asked when a credential command arrives, at the moment each of its requests
  * leaves, and before its answer goes back.
  */
-function stillAppPage(event: IpcMainInvokeEvent): () => boolean {
+function stillAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">): () => boolean {
   const commits = pageCommits;
   return () => pageCommits === commits && fromAppPage(event);
 }
@@ -334,6 +340,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
+      ...(speech && { additionalArguments: ["--clawtrate-dictate-ready"] }),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -344,6 +351,15 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   win.webContents.on("before-input-event", (_event, input) => {
     win.webContents.setIgnoreMenuShortcuts(isMenuShortcut(input));
   });
+  if (speech) {
+    dictation = bindDictate(
+      win,
+      speech,
+      stillAppPage,
+      () => quitting || app.isHidden(),
+      async () => {}, // The sandbox never opens System Settings.
+    );
+  }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
     win.on("show", menuItem.windowChanged);
@@ -354,6 +370,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   win.on("closed", () => {
     if (window !== win) return;
     window = null;
+    dictation = undefined;
     menuItem.windowChanged();
   });
   if (process.platform === "win32") {
@@ -686,6 +703,17 @@ async function main(): Promise<void> {
       return { info, state };
     },
   );
+  const helper = sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate"));
+  if (helper && (await probe(helper, speechShutdown.signal))) {
+    speech = helper;
+    // Hiding the entire app (Command-H) need not hide each window separately.
+    const id = systemPreferences.subscribeLocalNotification(
+      "NSApplicationDidHideNotification",
+      () => dictation?.hide(),
+    );
+    app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
+  }
+  if (quitting) return;
   const starting = startOnEngine();
   const firstWindow = createWindow(ready.promise);
   if (!(await starting)) return;
@@ -1164,6 +1192,8 @@ app.on("before-quit", (event) => {
     quitting = true;
     menuItem.quit();
   }
+  speechShutdown.abort();
+  dictation?.hide();
   if (engineProcess && engineStop !== "done") {
     event.preventDefault();
     stopEngine();

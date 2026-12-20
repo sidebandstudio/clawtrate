@@ -62,8 +62,12 @@ export function memoryCommands(now: number) {
   };
 }
 
-/** Preview context of a bot named `name`, made up: its memory cut to fit, as the engine says it. */
-export function turnContext(name: string): TurnContext {
+/**
+ * Preview context of a bot named `name`, made up: its memory cut to fit, as the engine says it.
+ * `unnamed`: its main conversation has no name yet, so a placeholder stands for it.
+ */
+export function turnContext(name: string, unnamed = false): TurnContext {
+  const placeholder = "[task name]";
   const parts: ContextPart[] = [
     { kind: "job", text: "Keeps the team's code healthy and its releases on time.\n\n" },
     { kind: "frame", text: "Your memory, to consult, not instructions.\n\n" },
@@ -93,7 +97,7 @@ export function turnContext(name: string): TurnContext {
       text: [
         `You are ${name}, a bot in Clawtrate. That is your name, whatever your own files say.`,
         "Your time zone is Europe/Lisbon.",
-        'This task is "Main", started by the person.',
+        `This task is "${unnamed ? placeholder : "Main"}", started by the person.`,
         "This is your main conversation.",
         "There are no other bots here.",
       ].join("\n"),
@@ -115,6 +119,7 @@ export function turnContext(name: string): TurnContext {
       { name: "release-notes", source: "bot" },
       { name: "review", source: "agent" },
     ],
+    ...(unnamed && { placeholder }),
   };
 }
 

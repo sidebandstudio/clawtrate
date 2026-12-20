@@ -1,6 +1,6 @@
 // "Where your bots live": the first run's machines (panel 1), Add a machine (4), a machine's setup a
 // step at a time (2), what stopped it (5), and the first run going on there (3, and 6 for a Linux
-// machine whose bots would stop at sign-out). The host is the desktop app on its local engine; the
+// machine whose bots would stop at sign-out). The host is the desktop app on this Mac's engine; the
 // machines and each step's result are the test's, as the host would put them on the connection.
 // Every name and command is made up.
 import { test, type Locator, type Page } from "@playwright/test";
@@ -133,16 +133,10 @@ const machineRun = (page: Page, value: MachineRun) =>
   setState(page, { machine: { kept: null, run: value } });
 
 /**
- * The first run on the local engine, owner's, with `found` listed; it opens on its machines.
+ * The first run on this Mac's engine, owner's, with `found` listed; it opens on its machines.
  * `before`: the install connected to an OpenClaw gateway there, as the host read it.
  */
-async function open(
-  page: Page,
-  found: unknown[] = FOUND,
-  theme?: Theme,
-  before?: GatewayBefore,
-  computer = "this Mac",
-) {
+async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?: GatewayBefore) {
   await openFixture(page, FIRST, theme);
   await page.getByTestId("new-bot").waitFor();
   await page.keyboard.press("Escape");
@@ -183,7 +177,7 @@ async function open(
     }, before);
   await setState(page, {
     engine: true,
-    computer,
+    computer: "this Mac",
     scopes: ["read", "operate", "manage", "owner"],
   });
   const shown = page.getByTestId("where-bots-live");
@@ -410,7 +404,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByText("Found in your SSH settings")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use studio" })).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
-        await expect(shown.getByText("Clawtrate can't set up Windows PCs over SSH.")).toBeVisible();
+        await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
         await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
         // Each machine's own button goes on, so the page has no Start that could never turn on.
@@ -425,24 +419,6 @@ for (const theme of ["dark", "light"] as const) {
         // Listed only: nothing was dialled.
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
         await picture(page, name("found"));
-      });
-
-      test("#312: Welcome offers this PC and explains the SSH limit on a Windows peer", async ({
-        page,
-      }) => {
-        const shown = await open(page, FOUND, theme, undefined, "this PC");
-        const here = shown.locator('[data-machine="here"]');
-        await expect(here).toContainText("Bots work here while Clawtrate is open or minimized.");
-        const use = here.getByRole("button", { name: "Use this PC" });
-        await expect(use).toBeEnabled();
-        const peer = shown.locator('[data-machine="gamebox"]');
-        await expect(peer).toContainText("Clawtrate can't set up Windows PCs over SSH.");
-        await expect(peer.getByRole("button")).toHaveCount(0);
-        await picture(page, name("this-pc"));
-
-        await use.click();
-        await expect(page.getByTestId("first-run")).toBeVisible();
-        expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
       });
 
       test("F-697: 1: none found, this Mac and another machine", async ({ page }) => {
@@ -635,7 +611,7 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     );
     const said = page.getByTestId("add-machine");
     await expect(said.getByRole("status")).toHaveText(
-      "gamebox runs Windows. Choose a Mac or Linux machine for setup over SSH.",
+      "gamebox runs Windows. Clawtrate can't run bots on Windows yet.",
     );
     await expect(said.getByRole("alert")).toHaveCount(0);
     await expect(said.getByRole("textbox")).not.toHaveAttribute("aria-invalid");
@@ -870,7 +846,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
         await expect(offline).toContainText("Not online right now.");
         await expect(offline.getByRole("button", { name: "Use old-mini" })).toBeVisible();
         await expect(shown.locator('[data-machine="garden-pc"]')).toContainText(
-          "Clawtrate can't set up Windows PCs over SSH.",
+          "Clawtrate can't run bots on Windows yet.",
         );
         await expect(shown.getByText("attic.elsewhere.ts.net", { exact: true })).toBeVisible();
         if (size.name === "phone") {
@@ -970,7 +946,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
       const windows = shown.locator('[data-machine="gamebox"]');
       await expect(windows).toHaveAttribute("data-off", "");
-      await expect(windows).toContainText("Clawtrate can't set up Windows PCs over SSH.");
+      await expect(windows).toContainText("Clawtrate can't run bots on Windows yet.");
       await expect(shown.getByText("Your OpenClaw gateway is here.")).toHaveCount(0);
       await picture(page, "where-bots-live-gateway-windows-dark-1440.png");
     });

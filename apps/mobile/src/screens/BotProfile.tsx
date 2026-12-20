@@ -68,6 +68,7 @@ import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts"
 import { Markdown } from "../components/Markdown.tsx";
 import { MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
+import { folderWords } from "../../../../packages/ui/src/live.ts";
 import { USES_PROFILE, usesProfileLine } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { ValueRow, Words } from "../components/FormWords.tsx";
@@ -1178,6 +1179,7 @@ export function BotProfile({
                     bot={name}
                     usesProfile={usesProfile}
                     canEdit={connection.canAdmin && roster !== null}
+                    missingFolder={folderWords(bot)}
                     inRail={foldedBar || left > 0}
                     clean={clean}
                     botName={(id) => {
