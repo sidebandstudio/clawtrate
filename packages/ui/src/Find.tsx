@@ -48,14 +48,32 @@ function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Eleme
 }
 
 /**
+ * Where a block's words hold the needle next, at or after `from`, as [start, end) in the words; or
+ * null. Made once for each block's words.
+ */
+export type Matcher = (words: string) => (from: number) => [number, number] | null;
+
+/** Find's own: ignoring case, as `foldCase` folds it. */
+const caseMatcher =
+  (query: string): Matcher =>
+  (words) => {
+    const text = foldCase(words);
+    return (from) => {
+      const at = text.indexOf(query, from);
+      return at === -1 ? null : [at, at + query.length];
+    };
+  };
+
+/**
  * Every case-insensitive occurrence of `needle` in the text under `root`. Text
  * reads as it is rendered: a phrase matches across inline markup (bold, a link,
  * inline code) inside one block, but never runs on from one block into the next
- * or across a line break.
+ * or across a line break. `match` finds it otherwise, as search folds accents too.
  */
-export function findRanges(root: Element, needle: string): Range[] {
+export function findRanges(root: Element, needle: string, match?: Matcher): Range[] {
   const query = foldCase(needle);
   if (!query) return [];
+  const matcher = match ?? caseMatcher(query);
   const ranges: Range[] = [];
   const cache = new Map<Element, boolean>();
   // Asking for a style inside every skipped turn would force the whole
@@ -65,13 +83,13 @@ export function findRanges(root: Element, needle: string): Range[] {
   let words = "";
   const search = () => {
     if (!words) return;
-    const text = foldCase(words);
+    const next = matcher(words);
     let first = 0;
     let offset = 0;
-    while (offset < text.length) {
-      const from = text.indexOf(query, offset);
-      if (from === -1) break;
-      const to = from + query.length;
+    while (offset < words.length) {
+      const found = next(offset);
+      if (found === null) break;
+      const [from, to] = found;
       while (first + 1 < nodes.length && nodes[first + 1]!.start <= from) first++;
       const start = nodes[first]!;
       let last = first;

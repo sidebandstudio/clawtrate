@@ -3,8 +3,39 @@
 // to where the reader was, and, at the message, a newer one in the same chat that has the same
 // words. Nothing here touches the draft.
 
-import { createContext, useContext } from "react";
+import { createContext, useContext, useLayoutEffect, type RefObject } from "react";
+import { findRanges } from "../Find.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { wordsMatcher } from "./match.ts";
+
+/** The term marked in the message found, drawn by `::highlight(clawtrate-found)` (search.css). */
+const MARKS = "clawtrate-found";
+type Highlights = { set(name: string, value: unknown): void; delete(name: string): void };
+const highlights = (): Highlights | null =>
+  (globalThis.CSS as unknown as { highlights?: Highlights } | undefined)?.highlights ?? null;
+const HighlightClass = (
+  globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
+).Highlight;
+
+/**
+ * Where the term is in a message's own words, as search folds case and accents: its bubbles only,
+ * never the note under it. Drawn over the text, so selecting, copying and the reading line are as
+ * they were.
+ */
+export function termRanges(unit: Element, term: string): Range[] {
+  const match = wordsMatcher(term);
+  return [...unit.querySelectorAll(".bubble")].flatMap((bubble) => findRanges(bubble, term, match));
+}
+
+/** The term marked in the message found while it is: gone with the mark. */
+export function useTermMarks(unit: RefObject<Element | null>, term: string | null): void {
+  useLayoutEffect(() => {
+    const registry = highlights();
+    if (term === null || !unit.current || !registry || !HighlightClass) return;
+    registry.set(MARKS, new HighlightClass(...termRanges(unit.current, term)));
+    return () => registry.delete(MARKS);
+  }, [unit, term]);
+}
 
 export const FOUND_WORDS = {
   region: "Found in search",

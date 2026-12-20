@@ -136,7 +136,7 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { FoundLine, FOUND_WORDS, type Found } from "./search/found.tsx";
+import { FoundLine, FOUND_WORDS, termRanges, type Found } from "./search/found.tsx";
 import { newerMention } from "./search/match.ts";
 import { placeIn, returnTo, type ReturnPlace } from "./return-place.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
@@ -486,9 +486,13 @@ export function Shell({
       });
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
-  const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
-    null,
-  );
+  const [reveal, setReveal] = useState<{
+    key: string;
+    messageId: string;
+    said: string;
+    /** The words searched for: a tall message is landed on where they are first. */
+    term?: string;
+  } | null>(null);
   /** The words typed when a result was opened: Search opens with them again, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
   /**
@@ -1452,7 +1456,12 @@ export function Shell({
           from,
           shown: false,
         });
-        setReveal({ key: target.key, messageId: target.messageId, said: target.said });
+        setReveal({
+          key: target.key,
+          messageId: target.messageId,
+          said: target.said,
+          term: term.trim(),
+        });
         // As a drawer Work closes, so the message can be seen and take focus.
         if (drawerOpen) {
           keepFocus.current = true;
@@ -1502,8 +1511,9 @@ export function Shell({
       }
       setReveal(null);
       openFoldsAround(unit);
-      // With room above and below it: centred when it fits in the chat, else from its top.
-      landOn(unit);
+      // With room above and below it: centred when it fits in the chat, else at the first place the
+      // words are, with room above them.
+      landOn(unit, reveal.term ? (termRanges(unit, reveal.term)[0] ?? null) : null);
       // A message said on a call is its line under the call's row.
       const turn = unit.closest<HTMLElement>(".turn, .call-line") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
@@ -1557,7 +1567,12 @@ export function Shell({
   const showNewer = useCallback(() => {
     if (!foundHere || newer === null) return;
     setLanded({ ...foundHere, messageId: newer });
-    setReveal({ key: foundHere.key, messageId: newer, said: FOUND_WORDS.showingNewer });
+    setReveal({
+      key: foundHere.key,
+      messageId: newer,
+      said: FOUND_WORDS.showingNewer,
+      term: foundHere.term,
+    });
   }, [foundHere, newer]);
   const foundAt = useMemo(
     (): Found | null =>

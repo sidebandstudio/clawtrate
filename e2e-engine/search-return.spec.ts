@@ -5,7 +5,9 @@
 // again with the word typed; and Back to where you were returns to the chat, its reading place and
 // its draft, character for character. Dismissing a result changes nothing in the draft. With
 // CLAWTRATE_SEARCH_PICTURES set to a folder, the results, the message landed on and the way back
-// are also saved there as pictures: at 1440 wide and at phone width, dark and then light.
+// are also saved there as pictures: at 1440 wide and at phone width, dark and then light. A message
+// taller than the chat is landed on where the word is first marked, the marks go with the Found
+// line, and a message written in Markdown reads as plain text in its result row.
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { startScriptEngine, type ScriptEngine } from "./script-engine.ts";
@@ -18,6 +20,15 @@ const NEWER = `${TERM} now starts at nine`;
 /** Another word, in one message and in part of a task's title. */
 const MOON = `moon${randomBytes(3).toString("hex")}`;
 const MOON_SAID = `Plan the ${MOON} walk`;
+/** A message far taller than the chat, its own word deep in it. */
+const TALL = `heron${randomBytes(3).toString("hex")}`;
+const TALL_SAID = Array.from({ length: 60 }, (_, n) =>
+  n === 44 ? `Row 45: the ${TALL} goes in the blue box.` : `Row ${n + 1} of the packing list.`,
+).join("\n");
+/** A message in Markdown, and its row's words as plain text. */
+const MD = `otter${randomBytes(3).toString("hex")}`;
+const MD_SAID = `### Notes for ${MD}: **two** \`steps\` and [a link](https://example.com)`;
+const MD_PLAIN = `Notes for ${MD}: two steps and a link`;
 const HELLO = "Hello from the scripted bot.";
 /** A draft with what an edit could lose: spaces at its end, a second line and a character in two parts. */
 const DRAFT = "Water the ferns — twice?  \nThen the 🌙 list  ";
@@ -114,6 +125,31 @@ async function picture(page: Page, name: string) {
   await settled(page);
 }
 
+/** The first place the word is marked in the message found, as drawn now, and how many there are. */
+const firstMark = (page: Page) =>
+  page.evaluate(() => {
+    const registry = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights;
+    const marks = registry?.get("clawtrate-found");
+    const first = marks ? [...marks][0] : undefined;
+    if (!marks || !first) return null;
+    const box = first.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, count: marks.size };
+  });
+
+/** A tall message landed on: at its first mark, on screen and below the band under the header. */
+async function landedOnMark(page: Page) {
+  const tall = unit(page, `the ${TALL} goes in the blue box`);
+  await expect(tall).toHaveAttribute("data-found", "");
+  const header = (await page.locator(".conversation-header").boundingBox())!;
+  const view = (await transcript(page).boundingBox())!;
+  // Taller than the chat: its top is out of view above.
+  expect((await tall.boundingBox())!.y).toBeLessThan(view.y);
+  const mark = (await firstMark(page))!;
+  expect(mark.count).toBe(1);
+  expect(mark.top).toBeGreaterThanOrEqual(header.y + header.height + 24);
+  expect(mark.bottom).toBeLessThanOrEqual(view.y + view.height);
+}
+
 /** Where `locator` is drawn from the top of the transcript. */
 const topIn = (page: Page, locator: ReturnType<Page["locator"]>) =>
   locator.evaluate((element) => {
@@ -142,6 +178,8 @@ test("#3852: the history, typed into the bot's main chat", async ({ page }) => {
   await say(page, "Give me the long answer", () => expect(ends).toHaveCount(1));
   await say(page, NEWER, () => expect(hellos).toHaveCount(2));
   await say(page, MOON_SAID, () => expect(hellos).toHaveCount(3));
+  await say(page, TALL_SAID, () => expect(hellos).toHaveCount(4));
+  await say(page, MD_SAID, () => expect(hellos).toHaveCount(5));
   await say(page, "Give me the long answer again", () => expect(ends).toHaveCount(2));
 });
 
@@ -284,4 +322,33 @@ test("#3852: at phone width, a result in another chat, then back to the draft ty
   await expect(foundLine(page)).toHaveCount(0);
   await expect(page.locator(".msg-unit[data-found]")).toHaveCount(0);
   await expect(composer(page)).toHaveValue(DRAFT);
+});
+
+test("#3852: a tall message is landed on at its first mark, the marks go with the Found line, and a Markdown message's row reads as plain text", async ({
+  page,
+}) => {
+  await openChat(page, "Main");
+  await search(page, MD);
+  await expect(row(page, MD_PLAIN)).toHaveCount(1);
+  await expect(row(page, MD_PLAIN).locator(".s-second")).toHaveText(MD_PLAIN);
+  await picture(page, "search-results-markdown");
+  await field(page).press("Escape");
+
+  await search(page, TALL);
+  await page.keyboard.press("Enter");
+  await expect(palette(page)).toHaveCount(0);
+  await landedOnMark(page);
+  await picture(page, "search-tall");
+  await foundLine(page).getByRole("button", { name: "Dismiss" }).click();
+  await expect.poll(() => firstMark(page)).toBeNull();
+  await expect(page.locator(".msg-unit[data-found]")).toHaveCount(0);
+
+  // The same at phone width, the word still in Search.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toHaveValue(TALL);
+  await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
+  await page.keyboard.press("Enter");
+  await expect(palette(page)).toHaveCount(0);
+  await landedOnMark(page);
 });

@@ -34,6 +34,33 @@ export function findIn(text: string, query: string): [number, number] | null {
   return [start, lastFrom + (last > 0xffff ? 2 : 1)];
 }
 
+/**
+ * The query's next place in a block's words, at or after `from`, as `findIn` folds them (case and
+ * accents), in the words' own places: what marks the term in a message found (`findRanges`).
+ */
+export function wordsMatcher(
+  query: string,
+): (words: string) => (from: number) => [number, number] | null {
+  const q = folded(query.trim()).text;
+  return (words) => {
+    const name = folded(words);
+    // The folded place where each place in the words starts: a mark that folds away, or a
+    // character's second half, takes the next one's.
+    const into: number[] = new Array<number>(words.length + 1).fill(-1);
+    into[words.length] = name.text.length;
+    for (let unit = name.from.length - 1; unit >= 0; unit -= 1) into[name.from[unit]!] = unit;
+    for (let at = words.length - 1; at >= 0; at -= 1) if (into[at]! < 0) into[at] = into[at + 1]!;
+    return (from) => {
+      if (!q) return null;
+      const index = name.text.indexOf(q, into[Math.min(Math.max(from, 0), words.length)]);
+      if (index < 0) return null;
+      const lastFrom = name.from[index + q.length - 1]!;
+      const last = words.codePointAt(lastFrom)!;
+      return [name.from[index]!, lastFrom + (last > 0xffff ? 2 : 1)];
+    };
+  };
+}
+
 /** A letter or digit: what a whole word doesn't run on into. */
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 

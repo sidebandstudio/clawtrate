@@ -6,7 +6,7 @@
 import type { Bot, ClawtrateState, MessageHit, MessageSearch, Transcript } from "@clawtrate/core";
 import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
-import { plural, type IndexedLink } from "./match.ts";
+import { findIn, plural, type IndexedLink } from "./match.ts";
 
 /** Asked after typing pauses (search.md §6). */
 export const PAUSE_MS = 250;
@@ -294,7 +294,7 @@ const isCell = (text: string) => text.length <= 80 && !/[.!?]\s+\S/.test(text.tr
  * next one's start (`| |`, as the engine's one-line excerpt joins rows), then over the cells on
  * either side. Any other pipe is the text's own, as in `cat - | sort` or `a || b`.
  */
-export function snippetText(snippet: string): string {
+export function snippetText(snippet: string, cellGap = " "): string {
   const parts = snippet.replace(/\s+/g, " ").trim().split("|");
   const inner = (at: number) => at > 0 && at < parts.length - 1;
   const rule = (at: number) => inner(at) && RULE_CELL.test(parts[at]!);
@@ -310,10 +310,76 @@ export function snippetText(snippet: string): string {
   parts.forEach((part, at) => {
     // A pipe beside a table's cell is the table's; so is a rule's cell clipped at either end.
     const beside = table[at] || table[at - 1] || table[at + 1];
-    if (at > 0) text += table[at] || table[at - 1] ? " " : "|";
+    // Between two cells, the gap between cells; between a cell and the words around the table, a
+    // space.
+    if (at > 0) text += table[at] && table[at - 1] ? CELL : table[at] || table[at - 1] ? " " : "|";
     text += beside && RULE_CELL.test(part) ? " " : part;
   });
-  return text.replace(/\s+/g, " ").trim();
+  // Between two cells, `cellGap`; at either end, or beside an ellipsis the excerpt was cut at,
+  // a space.
+  return text
+    .replace(/\s+/g, " ")
+    .replace(CELLS, (gap, at: number, all: string) =>
+      at === 0 ||
+      at + gap.length === all.length ||
+      /…\s*$/.test(all.slice(0, at)) ||
+      all.startsWith("…", at + gap.length)
+        ? " "
+        : cellGap,
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Where a table's pipe stood, while a snippet is read. */
+const CELL = "\uE000";
+/** A run of them, with the spaces around them. */
+const CELLS = /[\s\uE000]*\uE000[\s\uE000]*/g;
+
+/** Words before the match kept in a snippet that starts near it. */
+const LEAD_CHARS = 24;
+/** A match further in than this is cut to: about the first line of a phone's two-line row. */
+const NEAR_CHARS = 60;
+
+/**
+ * A message's snippet in a result row, as plain text that starts near the match: no Markdown
+ * marks (headings, emphasis, code, links, quotes, bullets, fences), a table's cells apart, and
+ * the words long before the match cut to "…". The match is the query's first place, as `findIn`
+ * finds it, else that of its first word found.
+ */
+export function plainSnippet(snippet: string, query: string): string {
+  const text = snippetText(stripMarkdown(snippet), " · ");
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  const at = [query.trim(), ...words]
+    .map((each) => findIn(text, each)?.[0])
+    .find((each) => each !== undefined);
+  if (at === undefined || at <= NEAR_CHARS) return text;
+  // From the start of a word, about LEAD_CHARS before the match.
+  const from = text.indexOf(" ", at - LEAD_CHARS);
+  if (from < 0 || from >= at) return text;
+  return `… ${text.slice(from + 1).replace(/^…\s*/, "")}`;
+}
+
+/** A snippet's Markdown marks taken out, its words kept. */
+function stripMarkdown(snippet: string): string {
+  return (
+    snippet
+      // Fences, whole: their words stay.
+      .replace(/(`{3,}|~{3,})[\w-]*/g, " ")
+      // A picture or link: its words.
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      // A heading's marks.
+      .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
+      // A quote's mark, or a bullet: at the start, or alone before a capital, a figure, code or
+      // a quote, as the excerpt's one line runs a list on ("Left - Clearing"); "a - b" stays.
+      .replace(/^\s*(?:>|[-*+])\s+/, "")
+      .replace(/(\s)(?:>|[-*+])\s+(?=[\p{Lu}\p{N}`"“'])/gu, "$1")
+      // Bold, italics and struck words, then inline code.
+      .replace(/(\*\*|__|~~)(?=\S)([^]*?\S)\1/g, "$2")
+      .replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*(?![\w*])/g, "$1$2")
+      .replace(/(^|[^\w])_(?=\S)([^_]*?\S)_(?![\w])/g, "$1$2")
+      .replace(/`([^`]*)`/g, "$1")
+  );
 }
 
 export function dayAndTime(timestamp: number | null): string {

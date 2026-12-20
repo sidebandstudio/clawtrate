@@ -321,15 +321,33 @@
   outline: none;
 }
 
-/* A message opened from search: a still 2 px ring on its bubbles until the search line above the
-   composer is dismissed, with room kept above and below it as it is brought into view. */
+/* A message opened from search: marked, still, until the search line above the composer is
+   dismissed, with room kept above and below it as it is brought into view. The mark is drawn the
+   way a card is, in the card's radius, about 10 px clear of the words without moving them. */
 .msg-unit[data-found] {
   scroll-margin-block: 64px;
 }
 .msg-unit[data-found] .bubble {
-  outline: 2px solid var(--accent-line);
-  /* Clear of a reply's words, which have no bubble of their own. */
-  outline-offset: 6px;
+  position: relative;
+}
+.msg-unit[data-found] .bubble::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border: 1.5px solid color-mix(in srgb, var(--accent-line) 55%, transparent);
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+/* Your message's bubble has its own padding round the words: the mark sits just outside it. */
+.msg-unit[data-found] .msg[data-role="user"] .bubble::after {
+  inset: -4px;
+  border-radius: calc(var(--radius-lg) + 4px);
+}
+
+/* The words searched for, in the message found: on the text's own surface, as Find's matches. */
+.transcript::highlight(clawtrate-found),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-found) {
+  background-color: color-mix(in srgb, currentColor 22%, transparent);
 }
 
 /* Under it: a newer message in the same chat with the same words, and the way to it. */
