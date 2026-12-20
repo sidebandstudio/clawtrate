@@ -42,7 +42,11 @@ export interface GoogleUse {
   /** A current access token for the account, refreshed as `connection.refresh` does; else throws. */
   access(connectionId: string, signal: AbortSignal): Promise<string>;
   /** After Google refuses a current token: renews it, so a revoked account needs reconnecting. */
-  recheck(connectionId: string, signal: AbortSignal): Promise<void>;
+  /**
+   * Renews when Google refused `refused`, the token a request used, while it is still the one held:
+   * a newer sign-in since is never refreshed or invalidated for an older request's refusal.
+   */
+  recheck(connectionId: string, signal: AbortSignal, refused: string): Promise<void>;
 }
 
 /** The keychain could not be read: nothing reached Google. */
@@ -137,7 +141,11 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     for (const scope of requested) {
       if (!scopes.includes(scope)) loss.push({ scope, reason: "not-granted" });
     }
-    const old = previous && (await store!.get(id));
+    const old =
+      previous &&
+      (await store!.get(id).catch(() => {
+        throw new KeychainUnavailable();
+      }));
     signal.throwIfAborted();
     // A refresh answer that comes after a newer connection never replaces it.
     if (
@@ -328,7 +336,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     const id = previous.id;
     const signal = closing.signal;
     const read = async () => {
-      const value = await store.get(id);
+      const value = await store.get(id).catch(() => {
+        throw new KeychainUnavailable();
+      });
       signal.throwIfAborted();
       if (value && (!validToken(value) || value.address !== previous.address)) throw new Error();
       return value;
@@ -388,7 +398,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
 
   // A bot's use refreshes an account's token by itself, one refresh per account at a time; a
   // second use of that account waits for it. Accounts refresh side by side.
-  const renewing = new Map<string, Promise<boolean>>();
+  const renewing = new Map<string, Promise<boolean | "keychain">>();
   // Never queue a second mutation behind one for an older version of the account, nor run one
   // while a use's refresh is still writing.
   function exclusive(call: DirectCall): DirectCall {
@@ -427,7 +437,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   // One refresh per account, shared by every use of it that needs one; never while the owner's own
   // change runs. It goes on for the others when one caller gives up, and gives none of them more
   // than its own grant: each checks that again before the token is used.
-  function renew(id: string, force = false): Promise<boolean> {
+  /** True once renewed; "keychain" when the Keychain couldn't be read for it; false otherwise. */
+  function renew(id: string, force = false): Promise<boolean | "keychain"> {
     let going = renewing.get(id);
     if (going === undefined) {
       if (busy || closing.signal.aborted) return Promise.resolve(false);
@@ -435,7 +446,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         .then(() => update({ connectionId: id }, false, force))
         .then(
           (answer) => !("refused" in answer),
-          () => false,
+          (error: unknown) =>
+            error instanceof KeychainUnavailable ? ("keychain" as const) : false,
         )
         .finally(() => renewing.delete(id));
       renewing.set(id, going);
@@ -455,7 +467,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     };
     const held = await read();
     if (held.expires > Date.now() + 60_000) return held.access;
-    if (!(await waitFor(renew(id), signal))) throw new Error();
+    const renewed = await waitFor(renew(id), signal);
+    if (renewed === "keychain") throw new KeychainUnavailable();
+    if (renewed !== true) throw new Error();
     const value = await read();
     if (value.expires <= Date.now()) throw new Error();
     return value.access;
@@ -466,7 +480,11 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
           groups: allowed,
           api: googleApi(options?.testOrigin),
           access,
-          recheck: async (id, signal) => void (await waitFor(renew(id, true), signal)),
+          recheck: async (id, signal, refused) => {
+            const held = await store.get(id).catch(() => undefined);
+            if (held?.access !== refused) return;
+            await waitFor(renew(id, true), signal);
+          },
         }
       : undefined;
   return {

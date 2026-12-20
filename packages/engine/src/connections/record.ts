@@ -78,6 +78,11 @@ export interface ConnectionView {
   grantCurrent(connectionId: string, botId: string, reviewed: number): boolean;
   /** Read at the moment of use. A sign-in alone is never a grant. */
   grantUse(connectionId: string, botId: string, capability: ConnectionCapability): GrantUse;
+  /**
+   * Which grant this is: the sequence that set it, or null with none. A grant turned off and on
+   * again, or set again after the account was reconnected, is another grant.
+   */
+  grantSince(connectionId: string, botId: string, capability: ConnectionCapability): number | null;
   connection(id: string): ShellConnection | undefined;
   connectionReport(id: string): number | undefined;
   connectionBySubject(key: string): { id: string; reported: number } | undefined;
@@ -141,6 +146,14 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     if (!grant) return "off";
     if (grant.current !== 1) return "stale";
     return grant.mode === "allow" ? "allow" : "ask";
+  },
+  grantSince: (connectionId, botId, capability) => {
+    const row = db
+      .prepare(
+        "SELECT since FROM connection_grants WHERE connection_id = ? AND bot_id = ? AND capability = ?",
+      )
+      .get(connectionId, botId, capability);
+    return row ? Number(row.since) : null;
   },
   connection: (id) => shellConnections(db, id)[0],
   connectionReport: (id) => {

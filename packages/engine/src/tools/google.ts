@@ -32,8 +32,8 @@ const UNTRUSTED =
 const DAY_MS = 86_400_000;
 
 class Blocked extends Error {
-  readonly why: Exclude<GrantUse, "allow">;
-  constructor(why: Exclude<GrantUse, "allow">) {
+  readonly why: Exclude<GrantUse, "allow"> | "changed";
+  constructor(why: Exclude<GrantUse, "allow"> | "changed") {
     super();
     this.why = why;
   }
@@ -54,6 +54,8 @@ function refusal(why: Blocked["why"], ability: Ability, address: string): string
       return `${address} was connected without permission to ${what}. The owner needs to reconnect it and allow that.`;
     case "off":
       return `You may not ${what} on ${address}. Only the owner can allow it.`;
+    case "changed":
+      return `The owner changed your permission to ${what} on ${address} while this ran, so nothing came back. Try again.`;
   }
 }
 
@@ -92,18 +94,26 @@ async function using(
     finish({ outcome: "blocked", count: 0, itemIds: [] });
     return refuse(invalid);
   }
+  // Held to the grant this call began under: one turned off and on again, or set again after the
+  // account was reconnected, while it ran is another grant, and this call gets nothing under it.
+  const since = record.view((state) => state.grantSince(connectionId, botId, ability));
   const check = () => {
     const why = record.view((state) => state.grantUse(connectionId, botId, ability));
     if (why !== "allow") throw new Blocked(why);
+    if (record.view((state) => state.grantSince(connectionId, botId, ability)) !== since)
+      throw new Blocked("changed");
   };
   // Before each request: the grant as it stands now, and a token fresh enough for it, renewed when
   // it runs short partway through a call.
+  // The token the last request went with: only its own refusal is rechecked.
+  let sent: string | undefined;
   const access = async () => {
     check();
     const token = await use.access(connectionId, signal).catch((error: unknown) => {
       throw error instanceof KeychainUnavailable ? error : new GoogleRefused(-1);
     });
     check();
+    sent = token;
     return token;
   };
   try {
@@ -124,7 +134,10 @@ async function using(
     const status = error instanceof GoogleRefused ? error.status : 0;
     // Google refused a current token: renew it, so a revoked account asks the owner to reconnect.
     // The request itself is never sent again.
-    if (status === 401) await use.recheck(connectionId, signal).catch(() => {});
+    // Only while the grant is the one this call began under, for the very token Google refused.
+    const same = record.view((state) => state.grantSince(connectionId, botId, ability)) === since;
+    if (status === 401 && same && sent !== undefined)
+      await use.recheck(connectionId, signal, sent).catch(() => {});
     const lost = record.view((state) => state.grantUse(connectionId, botId, ability));
     if ((status === -1 || status === 401) && lost === "disconnected")
       return refuse(`${named} needs the owner to reconnect it before you can use it.`);

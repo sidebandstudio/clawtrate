@@ -647,6 +647,187 @@ it("#3634: a character that lengthens when lowercased never moves a style out of
   expect(body).toContain("Open");
 });
 
+it("#3668 review: revoking and regranting during a read does not revive the original request", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    expect(s.grant(desk, "bot-1", "calendar-read", "off")).toBe("accepted");
+    expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  };
+  const old = await s.call("bot-1", "read_calendar", { account: DESK });
+  expect.soft(old.refused).toBe(true);
+  expect.soft(old.text).not.toContain("Harbour lunch");
+  expect((await s.call("bot-1", "read_calendar", { account: DESK })).refused).toBe(false);
+  expect(s.history(desk).map((t) => t.outcome)).toEqual(["blocked", "ok"]);
+});
+it("#3668 review: a waiting draft cannot use the replacement grant to reach the service", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const get = s.google.keychain.get;
+  s.google.keychain.get = async (id) => {
+    s.google.keychain.get = get;
+    const value = await get(id);
+    expect(s.grant(desk, "bot-1", "draft", "off")).toBe("accepted");
+    expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+    return value;
+  };
+  const old = await s.call("bot-1", "save_gmail_draft", {
+    account: DESK,
+    to: ["ferry@example.com"],
+    subject: "Access test",
+    body: "Sample",
+  });
+  expect.soft(old.refused).toBe(true);
+  expect.soft(s.fake.api).toHaveLength(0);
+  expect(s.history(desk).map((t) => t.outcome)).toEqual(["blocked"]);
+});
+it("#3668 review: a refusal of the old credential cannot force a refresh on its replacement", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const replacement = {
+    ...(await s.google.keychain.get(desk))!,
+    access: "access-newer",
+    refresh: "offline-newer",
+    expires: Date.now() + 3_600_000,
+  };
+  s.fake.apiStatus = 401;
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    const { address, scopes } = s.record.shell().connections!.find((c) => c.id === desk)!;
+    const ifChange = s.record.view((v) => v.connectionReport(desk));
+    const { receipt } = s.record.commit({
+      id: randomUUID(),
+      kind: "connection.record",
+      at: 900,
+      payload: {
+        provider: "google",
+        address,
+        state: "connected",
+        scopes,
+        connectedAt: 900,
+        id: desk,
+        ifChange,
+      },
+    });
+    expect(receipt.status).toBe("accepted");
+    await s.google.keychain.set(desk, replacement);
+  };
+  const old = await s.call("bot-1", "read_gmail", { account: DESK });
+  expect(old.refused).toBe(true);
+  expect.soft(s.fake.refreshes).toBe(0);
+  expect.soft((await s.google.keychain.get(desk))?.access === replacement.access).toBe(true);
+});
+it("#3668 review: an unrelated grant change leaves the caller able to finish", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  s.fake.beforeApi = async () => {
+    expect(s.grant(desk, "bot-2", "read")).toBe("accepted");
+  };
+  const read = await s.call("bot-1", "read_calendar", { account: DESK });
+  expect(read.refused).toBe(false);
+  expect(read.text).toContain("Harbour lunch");
+});
+for (const at of [2, 3]) {
+  it(
+    "#3668 review: Keychain refusal on read " + at + " during renewal names the Keychain",
+    async () => {
+      const s = await setup();
+      s.fake.expires = 1;
+      const desk = await s.connect(DESK);
+      s.fake.expires = 3600;
+      expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+      const get = s.google.keychain.get;
+      let n = 0;
+      s.google.keychain.get = async (id) => {
+        if (++n === at) throw new Error("locked");
+        return get(id);
+      };
+      const value = await s.call("bot-1", "read_calendar", { account: DESK });
+      expect(value.refused).toBe(true);
+      expect(s.fake.api).toHaveLength(0);
+      expect(value.text).toContain("Keychain");
+    },
+  );
+}
+
+it("#3668 review: old response after disconnect, reconnect and new access stays blocked", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  let connectedAgain = false;
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+    await signInGoogle(
+      s.engine,
+      { kind: "connection.reconnect", connectionId: desk, groups: ["calendar"] },
+      { remote: false },
+      new AbortController().signal,
+      s.browser,
+    );
+    expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+    connectedAgain = true;
+  };
+  const old = await s.call("bot-1", "read_calendar", { account: DESK });
+  expect(connectedAgain).toBe(true);
+  expect.soft(old.refused).toBe(true);
+  expect.soft(old.text).not.toContain("Harbour lunch");
+  expect((await s.call("bot-1", "read_calendar", { account: DESK })).refused).toBe(false);
+  expect(s.history(desk).map((t) => t.outcome)).toEqual(["blocked", "ok"]);
+});
+
+for (const disconnect of [false, true]) {
+  it(
+    "#3668 review: an earlier 401 must not refresh or invalidate a renewed sign-in (disconnect=" +
+      disconnect +
+      ")",
+    async () => {
+      const s = await setup();
+      const desk = await s.connect(DESK);
+      expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+      const first = await s.google.keychain.get(desk);
+      s.fake.apiStatus = 401;
+      s.fake.refreshStatus = 400;
+      let replaced = false;
+      s.fake.beforeApi = async () => {
+        s.fake.beforeApi = async () => {};
+        if (disconnect)
+          await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+        await signInGoogle(
+          s.engine,
+          { kind: "connection.reconnect", connectionId: desk, groups: ["mail", "calendar"] },
+          { remote: false },
+          new AbortController().signal,
+          s.browser,
+        );
+        if (disconnect) expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+        const fresh = await s.google.keychain.get(desk);
+        expect(Boolean(fresh?.access && fresh.access !== first?.access)).toBe(true);
+        replaced = true;
+      };
+      const old = await s.call("bot-1", "read_gmail", { account: DESK });
+      expect(replaced).toBe(true);
+      expect(old.refused).toBe(true);
+      expect(s.fake.api).toHaveLength(1);
+      expect.soft(s.fake.refreshes).toBe(0);
+      expect
+        .soft(s.record.shell().connections?.find((x) => x.id === desk)?.state)
+        .toBe("connected");
+      s.fake.apiStatus = 200;
+      s.fake.refreshStatus = 200;
+      expect((await s.call("bot-1", "read_gmail", { account: DESK })).refused).toBe(false);
+    },
+  );
+}
+
 it("#3634: a huge calendar or mailbox returns at most the cap, each field cut", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);
