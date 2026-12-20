@@ -7,6 +7,7 @@
 import type { ScriptStep } from "@clawtrate/agents";
 import { HELD_MARK } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { EngineRefusal } from "../src/requests.ts";
 import { WebSocket } from "ws";
 import { excerptWithoutOwn, OWN_PIECE_CHARS } from "../src/fold/record.ts";
 import { createEngineClient, type EngineSocket, type PairedDevice } from "../src/index.ts";
@@ -254,5 +255,44 @@ describe("F-689: an excerpt the engine cut, with this device's own token", () =>
     expect(kept.every((text) => excerptWithoutOwn(text, OWN) === text)).toBe(true);
     const cut = `Saved ${OWN.slice(0, 20)}…`;
     expect(excerptWithoutOwn(cut, null) === cut).toBe(true);
+  });
+});
+
+describe("F-689: an engine refusal that quotes this device's own token", () => {
+  /** Made up, a device token's length: 43 characters. */
+  const OWN = "qX7pZm-test-token-0000-made-up-ABCDEFGHIJKL";
+
+  it("F-689: shows it as ••• in the refusal's words", async () => {
+    let socket: EngineSocket & { onopen?: () => void; onmessage?: (e: { data: string }) => void };
+    const sent: { id: string }[] = [];
+    const client = createEngineClient({
+      credential: OWN,
+      reconnect: false,
+      clock: { now: () => 100, after: () => () => {} },
+      open: () =>
+        (socket = {
+          readyState: 1,
+          send: (data: string) => sent.push(JSON.parse(data) as { id: string }),
+          close() {},
+        } as unknown as typeof socket),
+    });
+    const give = (frame: object) => socket.onmessage!({ data: JSON.stringify(frame) });
+    await client.connect({ url: "ws://engine.invalid/ws", token: OWN });
+    socket!.onopen!();
+    give({
+      t: "welcome",
+      engineId: "engine-1",
+      startId: "start-1",
+      version: "example",
+      protocol: 1,
+      scopes: ["owner", "operate", "manage"],
+    });
+    const answer = client.call("device.code.create", {}).catch((error: unknown) => error);
+    const { id } = sent.at(-1)!;
+    give({ t: "answer", id, ok: false, reason: `No device has the token ${OWN}.` });
+    const refused = (await answer) as EngineRefusal;
+    expect(refused instanceof EngineRefusal).toBe(true);
+    expect(refused.reason === `No device has the token ${HELD_MARK}.`).toBe(true);
+    expect(refused.message.includes(OWN)).toBe(false);
   });
 });
