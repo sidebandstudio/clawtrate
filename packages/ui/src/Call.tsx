@@ -348,7 +348,11 @@ function microphoneName(name: string) {
 function CallStrip({ bot, view, call }: { bot: Bot; view: On; call: CallScope }) {
   const word = stateWord(view, bot.name);
   const micName = useMemo(() => microphoneName(bot.name), [bot.name]);
-  const micLine = view.muted ? CALL_SCREEN_WORDS.mutedLine : CALL_SCREEN_WORDS.hears;
+  const micLine = !view.muted
+    ? CALL_SCREEN_WORDS.hears
+    : view.phase === "listening"
+      ? CALL_SCREEN_WORDS.mutedLine
+      : CALL_SCREEN_WORDS.mutedAnswering;
   const [measureName, nameClipped] = useClippedText(bot.name);
   const visibleLine = micLine(micName);
   const [measureLine, lineClipped] = useClippedText(visibleLine);

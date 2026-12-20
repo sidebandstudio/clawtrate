@@ -1116,6 +1116,29 @@ button.status-line[data-tool]:hover > .status-meter {
   }
 }
 
+/* Above the bar while it is up: where the words go, and that nothing is sent. It fades in, by
+   opacity alone; under reduced motion it is simply there. */
+.dictation-local {
+  margin: 0;
+  padding: 2px 8px 6px;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  color: var(--text-muted);
+  animation: dictation-local-in 160ms var(--ease-out);
+}
+
+@keyframes dictation-local-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictation-local {
+    animation: none;
+  }
+}
+
 /* The line under the pill after a dictation that couldn't go on. */
 .dictation-line {
   margin: 8px 0 0;

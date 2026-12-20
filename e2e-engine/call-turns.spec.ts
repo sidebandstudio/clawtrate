@@ -1,5 +1,6 @@
-// Calls on the scripted engine, both through the owner's commands and from the composer.
-// The owner, listener, voice and agent use only this check's data. No device audio is involved.
+// Calls on the scripted engine, both through the owner's commands and from the composer, and
+// Dictate beside Call. The owner, listener, voice and agent use only this check's data. No device
+// audio is involved.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -470,6 +471,211 @@ test("#3535: a hidden call leaves my words off the badge while the bot works, th
     expect(await badge()).toBe(1);
   } finally {
     reply.resolve();
+    await engine.remove();
+  }
+});
+
+// #3878: Dictate and Call apart, on the same scripted listener. Each check has a bot of its own.
+type ScriptedPage = {
+  clawtrateScriptedCall: {
+    speech: { say(text: string): boolean; readonly microphoneOn: boolean };
+  };
+};
+const sayOnPage = (page: Page, words: string) =>
+  page.evaluate(
+    (words) => (window as unknown as ScriptedPage).clawtrateScriptedCall.speech.say(words),
+    words,
+  );
+const microphoneOn = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as ScriptedPage).clawtrateScriptedCall.speech.microphoneOn,
+  );
+
+/** A bot named `name` with a task "Today", and the page on it with the scripted listener `scene`. */
+async function openToday(
+  engine: Awaited<ReturnType<typeof callEngine>>,
+  page: Page,
+  name: string,
+  scene: "on" | "refused" = "on",
+) {
+  const { owner } = engine;
+  const botId = (
+    await owner.command("bot.create", { name, job: "Keeps the day's plan.", agent: "codex" })
+  ).made[0]!;
+  await expect.poll(() => owner.bot(botId)?.status, { timeout: 20_000 }).toBe("ready");
+  const taskId = (await owner.command("task.create", { botId, title: "Today" })).made[0]!;
+  owner.follow(taskId);
+  await page.addInitScript((scene) => {
+    Object.assign(window, { clawtrateScriptedCall: scene });
+  }, scene);
+  await engine.openAsOwner(page);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+    .click();
+  await page
+    .getByRole("list", { name: `${name}'s tasks` })
+    .getByTestId("task")
+    .filter({ hasText: "Today" })
+    .click();
+  return { taskId, calls: () => owner.record(taskId)?.calls ?? [] };
+}
+
+test("#3878: Dictate fills the box with words to edit and sends nothing; the person sends, and no call starts", async ({
+  page,
+}) => {
+  const engine = await callEngine();
+  try {
+    const bot = "Halloran";
+    const today = await openToday(engine, page, bot);
+    const composer = page.getByTestId("composer");
+    const field = composer.getByTestId("composer-input");
+    await expect(composer.getByTestId("call")).toHaveAttribute("title", `Call ${bot}`, {
+      timeout: 20_000,
+    });
+    await composer.getByRole("button", { name: "Dictate", exact: true }).click();
+    const bar = composer.getByRole("group", { name: "Dictation" });
+    await expect(bar).toContainText("Dictating");
+    // The line above the bar says where the words go, and the bar is described by it.
+    const local = composer.getByTestId("dictation-local");
+    await expect(local).toHaveText(
+      "Speech becomes text on this Mac. Nothing is sent until you send it.",
+    );
+    await expect(bar).toHaveAccessibleDescription(
+      "Speech becomes text on this Mac. Nothing is sent until you send it.",
+    );
+    // The bar stands in for the row: Call can't be pressed during a dictation.
+    await expect(composer.getByTestId("call")).toBeHidden();
+    expect(await sayOnPage(page, "Move the review to Thursday")).toBe(true);
+    await expect(composer.getByTestId("dictation-words")).toHaveText("Move the review to Thursday");
+    await bar.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(field).toHaveValue("Move the review to Thursday");
+    await expect(local).toHaveCount(0);
+    expect(await microphoneOn(page)).toBe(false);
+    // The words are the person's to edit; only Send sends them, once, as typed words.
+    await field.press("End");
+    await field.pressSequentially(" at noon");
+    expect(engine.given).toEqual([]);
+    await composer.getByTestId("send").click();
+    await expect.poll(() => engine.given.length, { timeout: 20_000 }).toBe(1);
+    expect(engine.given[0]).toMatchObject({ text: "Move the review to Thursday at noon" });
+    expect(engine.given[0]!.context).not.toContain(SPOKEN_NOTE);
+    await expect(field).toHaveValue("");
+    expect(today.calls()).toEqual([]);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3878: a call is muted, unmuted and ended at once; a phrase cut off by Mute or by Hang up is never sent", async ({
+  page,
+}) => {
+  const engine = await callEngine();
+  try {
+    const bot = "Ostrander";
+    const today = await openToday(engine, page, bot);
+    const composer = page.getByTestId("composer");
+    await composer.getByTestId("call").click();
+    const strip = page.getByTestId("call-strip");
+    const state = page.getByTestId("call-state");
+    const hears = page.getByTestId("call-hears");
+    await expect(state).toContainText("Listening", { timeout: 20_000 });
+    // While the call has the microphone, Dictate is not offered, and typing still is.
+    await expect(composer.getByTestId("dictate")).toHaveCount(0);
+    await expect(composer.getByTestId("composer-input")).toBeEditable();
+    await strip.getByRole("button", { name: "Transcript" }).click();
+    const hearing = page.getByTestId("call-sheet").getByTestId("call-hearing");
+
+    // Muted part-way through a phrase: the microphone is off and the strip says so at once, and
+    // the words heard so far are dropped.
+    expect(await sayOnPage(page, "Book the small room for the design review")).toBe(true);
+    await expect(hearing).toContainText("Book the");
+    const mute = strip.getByRole("button", { name: "Mute" });
+    await mute.click();
+    expect(await microphoneOn(page)).toBe(false);
+    await expect(state).toContainText("Muted");
+    await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+    await expect(mute).toHaveAttribute("aria-pressed", "true");
+    await expect(hearing).toHaveCount(0);
+    expect(await sayOnPage(page, "Not heard")).toBe(false);
+
+    // Unmuted: it listens again, and what is said now is sent, alone.
+    await mute.click();
+    await expect(state).toContainText("Listening");
+    await expect(hears).toHaveText(`Mic on · only ${bot} hears you`);
+    // The listener says it is ready a moment after it is asked again.
+    await expect.poll(() => microphoneOn(page)).toBe(true);
+    expect(await sayOnPage(page, ASKED)).toBe(true);
+    await expect.poll(() => engine.given.length, { timeout: 20_000 }).toBe(1);
+    expect(engine.given[0]).toMatchObject({ text: ASKED });
+    await expect(state).toContainText("Speaking", { timeout: 20_000 });
+    await expect(state).toContainText("Listening", { timeout: 20_000 });
+
+    // Hung up part-way through a phrase: the microphone is off and the call is over at once.
+    expect(await sayOnPage(page, "Cancel the dentist on Friday morning")).toBe(true);
+    await expect(hearing).toContainText("Cancel the");
+    await strip.getByRole("button", { name: "Hang up" }).click();
+    expect(await microphoneOn(page)).toBe(false);
+    await expect(strip).toHaveCount(0);
+    await expect(composer.getByTestId("call-line")).toHaveText(
+      "Call ended. The microphone is off.",
+    );
+    await expect(composer.getByTestId("dictate")).toBeVisible();
+    await expect.poll(() => today.calls()[0]?.ended ?? null, { timeout: 20_000 }).toBe("hung-up");
+    expect(today.calls()[0]!.incomplete).toBe(true);
+
+    // A typed message after it is the next thing the bot gets: neither cut phrase was ever sent.
+    await composer.getByTestId("composer-input").fill("Thanks, that's all");
+    await composer.getByTestId("send").click();
+    await expect.poll(() => engine.given.length, { timeout: 20_000 }).toBe(2);
+    expect(engine.given.map((turn) => turn.text)).toEqual([ASKED, "Thanks, that's all"]);
+
+    // The finished call is one row in the chat, which opens its transcript.
+    const row = page.getByTestId("transcript").getByTestId("call-row");
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(`Call with ${bot}`, { timeout: 20_000 });
+    await row.locator(".call-row-toggle").click();
+    const lines = row.locator(".call-line");
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toContainText(ASKED);
+    await expect(lines.nth(1)).toContainText(REPLY);
+    await expect(row).not.toContainText("Book the");
+    await expect(row).not.toContainText("Cancel the");
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3878: with the microphone refused, Dictate and Call say so, start nothing, and typing works", async ({
+  page,
+}) => {
+  const engine = await callEngine();
+  try {
+    const bot = "Wickham";
+    const today = await openToday(engine, page, bot, "refused");
+    const composer = page.getByTestId("composer");
+    const field = composer.getByTestId("composer-input");
+    const line = composer.getByTestId("dictation-line");
+    await expect(composer.getByTestId("call")).toHaveAttribute("title", `Call ${bot}`, {
+      timeout: 20_000,
+    });
+    await composer.getByRole("button", { name: "Dictate", exact: true }).click();
+    await expect(line).toHaveText("Clawtrate can’t use the microphone.");
+    await expect(composer.getByRole("group", { name: "Dictation" })).toHaveCount(0);
+    await expect(field).toBeFocused();
+    await composer.getByTestId("call").click();
+    await expect(line).toHaveText("Clawtrate can’t use the microphone.");
+    await expect(page.getByTestId("call-strip")).toHaveCount(0);
+    await expect(page.getByTestId("call-calling")).toHaveCount(0);
+    expect(await microphoneOn(page)).toBe(false);
+    // Typing is untouched: typed words go as an ordinary message.
+    await field.fill("Typing instead");
+    await composer.getByTestId("send").click();
+    await expect.poll(() => engine.given.length, { timeout: 20_000 }).toBe(1);
+    expect(engine.given[0]).toMatchObject({ text: "Typing instead" });
+    expect(engine.given[0]!.context).not.toContain(SPOKEN_NOTE);
+    expect(today.calls()).toEqual([]);
+  } finally {
     await engine.remove();
   }
 });
