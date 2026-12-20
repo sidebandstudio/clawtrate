@@ -188,6 +188,8 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. A standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices.
 
+The [standalone engine](../packages/engine/src/mac/packaged.ts) no longer looks for a driver in the engine package. The staged connection requires a Mac build with the matching engine, release team, version and feed. Starting the service leaves the app closed. A request can check the installation without opening it.
+
 The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Neither the engine nor the app starts it. Its tests use a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
 
 The [engine side](../packages/engine/src/mac/connection.ts) checks the connection program’s signature and file identity. Inspecting the Mac returns one status. A ready result permits one handoff. Only the same live request that found the app missing can pass the verified archive to the installer after Allow. The installer discards a cancelled request. The private stream lasts until Stop or disconnect, even after the program that delivered it exits.
