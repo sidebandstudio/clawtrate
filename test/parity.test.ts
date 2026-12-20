@@ -10,7 +10,7 @@ const SCANNED_DIRS = ["e2e-engine", "e2e-updates", "visual", "test", "packages",
 
 const scannedFiles = () =>
   SCANNED_DIRS.flatMap((dir) => testFiles(join(ROOT, dir))).filter(
-    (file) => relative(ROOT, file) !== "test/parity.test.ts",
+    (file) => relative(ROOT, file) !== join("test", "parity.test.ts"),
   );
 
 describe("behaviour-titled tests", () => {
@@ -30,6 +30,12 @@ describe("behaviour-titled tests", () => {
 });
 
 describe("the behaviour-title guards", () => {
+  it("#2110: the scan leaves out its own malformed examples and includes other tests", () => {
+    const files = scannedFiles();
+    expect(files).not.toContain(join(ROOT, "test", "parity.test.ts"));
+    expect(files).toContain(join(ROOT, "test", "ci-plan.test.ts"));
+  });
+
   it("catches skip, fixme, todo and only in files that name F-NNN or #NNN ids", () => {
     expect(
       skipProblems(
