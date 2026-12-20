@@ -264,19 +264,17 @@ export function NewBot({
     now.gatewayId !== null &&
     now.gatewayId === openedOn;
   const canSubmitHere = !focus && onHome(state) && matchesOpening(connection);
+  // A successful Create can outlive a reconnect to the same machine. Sending still needs the
+  // connection that showed the subscription.
+  const sameDraft = (now: ClawtrateState) =>
+    open.current &&
+    latest.current === draft &&
+    matchesOpening(now.connection) &&
+    onHome(now) &&
+    (!homeId || (now.connection.canAdmin && now.connection.canWrite && !now.connection.saved));
   const stands = () => {
     const now = bridge.getState();
-    return (
-      open.current &&
-      latest.current === draft &&
-      matchesOpening(now.connection) &&
-      onHome(now) &&
-      (!homeId ||
-        (now.connection.canAdmin &&
-          now.connection.canWrite &&
-          !now.connection.saved &&
-          sameShown(now.connection, connection)))
-    );
+    return sameDraft(now) && (!homeId || sameShown(now.connection, connection));
   };
   const shown = draft.picture ?? STARTER;
   const previewRef = useRef<HTMLSpanElement>(null);
@@ -425,6 +423,7 @@ export function NewBot({
   const showAccounts = noHomes || (readAccounts && ready);
   if (
     draft.chosenOn &&
+    (!preparing || homeId !== botHomeId) &&
     (!showAccounts ||
       !sameShown(draft.chosenOn, connection) ||
       !accounts.accounts.some((each) => each.id === draft.account))
@@ -632,9 +631,7 @@ export function NewBot({
         stamp: { gatewayId: openedOn, target },
       });
       const { botId } = made;
-      // An answer for an opening that has gone, from a connection since replaced, or for a draft
-      // changed since, closes, clears and selects nothing.
-      if (!stands()) return null;
+      if (!sameDraft(bridge.getState())) return null;
       remember(first ? FIRST_KEPT : KEPT, null);
       announce(`Created ${name}`);
       // The first message goes on the connection this dialog was read on, or not at all. The job

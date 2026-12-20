@@ -21,6 +21,7 @@ import {
   SIZES,
   type Theme,
 } from "./fixture.ts";
+import { reconnect } from "./link-chips-helpers.ts";
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
@@ -398,6 +399,7 @@ type HomesFixture = {
     sent: BridgeCommand[];
   };
   answerFocus: (accepted: boolean) => void;
+  releaseCreate: () => void;
   releasePicture: () => Promise<void>;
 };
 
@@ -412,7 +414,7 @@ async function chooseMachine(
 ) {
   await openFixture(
     page,
-    `scene=main&${OTTO_DISK}&access=admin${refuseSetup ? "&firstmsg=refused" : ""}`,
+    `scene=main&${OTTO_DISK}&access=admin&create=release${refuseSetup ? "&firstmsg=refused" : ""}`,
   );
   await onEngine(page, true);
   await page.evaluate(() => {
@@ -519,7 +521,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`New bot across machines at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("#3721: choosing a machine keeps the draft and creates only on its confirmed subscription", async ({
+    test("#3721: choosing a machine keeps the draft and opens the new bot after a reconnect", async ({
       page,
     }) => {
       await chooseMachine(page);
@@ -549,6 +551,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByTestId("model-select")).toHaveCount(0);
       await picture(dialog, `new-bot-studio-dark-${size.name}.png`);
       await dialog.getByTestId("create").click();
+      await reconnect(page, "dropped");
+      await reconnect(page, "greeted");
+      await reconnect(page, "read");
+      await page.evaluate(() => (window as unknown as HomesFixture).releaseCreate());
       await expect(dialog).toHaveCount(0);
       await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Wren/);
       await expect
@@ -760,6 +766,7 @@ test("#3721: a setup message that failed on one machine is never offered to a ma
   await chooseMachine(page, { refuseSetup: true });
   await page.keyboard.press("Escape");
   await newBot(page).getByTestId("create").click();
+  await page.evaluate(() => (window as unknown as HomesFixture).releaseCreate());
   const ask = page.getByRole("button", { name: "Ask Wren to set up" });
   await expect(ask).toBeVisible();
   await page.evaluate(() => {
