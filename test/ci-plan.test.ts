@@ -19,6 +19,7 @@ import {
   plan,
   siteOnly,
   SWITCHES,
+  TESTED_DOCS,
   unitJobs,
   verdict,
   visualLight,
@@ -27,6 +28,7 @@ import {
   type Run,
 } from "../.github/scripts/ci-plan.ts";
 import { testProjects } from "../tools/typecheck.ts";
+import { unitTestFile } from "./parity.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -341,6 +343,8 @@ describe("the plan", () => {
 });
 
 describe("what the skipped jobs run", () => {
+  const tests = repoFiles.filter(unitTestFile);
+
   it("#2761: a phone edit checks the phone, repository rules and other readers", () => {
     const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
     expect(phone.shards).toEqual([1, 2, 3]);
@@ -356,14 +360,54 @@ describe("what the skipped jobs run", () => {
     ])
       expect(selected(file), file).toBe(true);
 
-    const tests = repoFiles.filter((file) =>
-      /^(?:(?:apps|packages|tools)\/[^/]+\/)?test\/.*\.test\.ts$/.test(file),
-    );
     for (const match of matches) expect(tests.some(match)).toBe(true);
     const omitted = tests.filter((file) => !selected(file));
     expect(omitted).toContain("packages/engine/test/built.test.ts");
     const imports = reached(omitted, { packages: true });
     expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+  });
+
+  it("#2761: client edits keep their browser jobs and every unit test that reads either app", () => {
+    const files = [
+      "packages/ui/src/Composer.tsx",
+      "packages/ui/src/styles/app.css",
+      "packages/ui/test/chat-blocks.test.ts",
+      "e2e-engine/tasks.spec.ts",
+      "visual/messages.visual.spec.ts",
+      "visual/baselines/linux/messages-thread-dark-1440.aria.yml",
+      "docs/development/releases.md",
+    ];
+    const run = { event: "pull_request" as const, files };
+    const units = unitJobs(run);
+    expect(units.shards).toEqual([1, 2, 3, 4, 5]);
+    const host = "apps/desktop/src/host/google.ts";
+    expect(unitJobs({ ...run, files: [host] })).toEqual(units);
+    expect(unitJobs({ ...run, files: [host, "apps/mobile/src/App.tsx"] })).toEqual(units);
+    expect(unitJobs({ event: "merge_group", files })).toEqual(units);
+    expect(plan(run).plan).toMatchObject({ typecheck: true, visual: true, "e2e-engine": true });
+    const matches = units.paths.map(globMatcher);
+    const selected = (file: string) => matches.some((match) => match(file));
+    for (const match of matches) expect(tests.some(match)).toBe(true);
+    // Some checks read styles, docs or the source tree from disk without an import.
+    for (const file of [
+      "apps/mobile/test/design.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "packages/ui/test/colour-literals.test.ts",
+      "packages/engine/test/google.test.ts",
+      "packages/engine/test/google-tools.test.ts",
+      "tools/dev-gateway/test/e2e-record.test.ts",
+      "test/parity.test.ts",
+      ...TESTED_DOCS.values(),
+    ])
+      expect(selected(file), file).toBe(true);
+    const omitted = tests.filter((file) => !selected(file));
+    expect(omitted).toContain("packages/engine/test/built.test.ts");
+    const inputs = reached(omitted, { packages: true });
+    expect(
+      [...inputs].filter((file) =>
+        /^(?:apps\/(?:desktop|mobile)|packages\/ui|visual|e2e-engine)\//.test(file),
+      ),
+    ).toEqual([]);
   });
 
   it("#2761: guide changes share a single job and keep their readers in a phone change", () => {
@@ -389,6 +433,12 @@ describe("what the skipped jobs run", () => {
     for (const files of [
       null,
       [phone, "packages/core/src/state.ts"],
+      ["packages/ui/src/Composer.tsx", "packages/core/src/state.ts"],
+      ["packages/ui/src/Composer.tsx", "visual/fixture.ts"],
+      ["packages/ui/tsconfig.test.json"],
+      ["packages/ui/src/app.css", "apps/desktop/package.json"],
+      ["apps/desktop/src/main/index.ts", "packages/engine/src/start.ts"],
+      ["apps/desktop/test/main.test.ts", "apps/mobile/package.json"],
       ["apps/mobile/package.json"],
       ["apps/mobile/src/config.json"],
       ["apps/mobile/new.ts"],
@@ -396,7 +446,8 @@ describe("what the skipped jobs run", () => {
     ])
       expect(unitJobs({ event: "pull_request", files })).toEqual(all);
     for (const event of ["push", "schedule", "workflow_dispatch"])
-      expect(unitJobs({ event, files: [phone] })).toEqual(all);
+      for (const file of [phone, "packages/ui/src/Composer.tsx"])
+        expect(unitJobs({ event, files: [file] })).toEqual(all);
   });
 
   it("#2761: every input of the released-client checks schedules the compatibility job", () => {
@@ -519,6 +570,51 @@ describe("ci.yml", () => {
       const output = SWITCHES[job as keyof typeof SWITCHES];
       expect(workflow.jobs[job]!.if, job).toBe(`needs.changes.outputs.${output} == 'true'`);
     }
+  });
+
+  it("#2761: lint checks the whole tree on both a cache hit and a clean install", () => {
+    const scripts = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
+    const steps = workflow.jobs.lint!.steps;
+    const lint = steps.findIndex((step) => step.run === scripts.lint);
+    expect(steps[lint]).toEqual({ run: "node tools/lint.ts" });
+    const miss = "steps.tools.outputs.cache-hit != 'true'";
+    expect(steps[lint - 1]).toEqual({
+      if: miss,
+      run: "pnpm install --filter . --frozen-lockfile --ignore-scripts",
+    });
+    expect(steps[lint - 2]).toMatchObject({ if: miss, uses: expect.stringMatching(/^pnpm\//) });
+    expect(steps[lint - 3]).toMatchObject({
+      id: "tools",
+      uses: expect.stringMatching(/^actions\/cache\/restore@/),
+      with: { path: "node_modules", key: expect.stringContaining("pnpm-lock.yaml") },
+    });
+    expect(steps[lint + 1]).toMatchObject({
+      if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && " + miss,
+      uses: expect.stringMatching(/^actions\/cache\/save@/),
+      with: { path: "node_modules", key: "${{ steps.tools.outputs.cache-primary-key }}" },
+    });
+  });
+
+  it("#2761: only pull requests reuse compiler work, and every run checks every project", () => {
+    const steps = workflow.jobs.typecheck!.steps;
+    const check = steps.findIndex((step) => step.run === "pnpm typecheck");
+    expect(steps[check]).toEqual({ run: "pnpm typecheck" });
+    const path = "node_modules/.cache/tsgo";
+    const prefix = "tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-";
+    expect(steps[check - 1]).toMatchObject({
+      uses: expect.stringMatching(/^actions\/cache\/restore@/),
+      if: "github.event_name == 'pull_request'",
+      with: {
+        path,
+        key: prefix + "${{ github.event.pull_request.base.sha }}",
+        "restore-keys": prefix,
+      },
+    });
+    expect(steps[check + 1]).toMatchObject({
+      uses: expect.stringMatching(/^actions\/cache\/save@/),
+      if: "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+      with: { path, key: prefix + "${{ github.sha }}" },
+    });
   });
 
   it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {

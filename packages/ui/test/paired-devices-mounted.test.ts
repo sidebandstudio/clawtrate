@@ -26,8 +26,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** The bridge the component is given, set by each test. */
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));

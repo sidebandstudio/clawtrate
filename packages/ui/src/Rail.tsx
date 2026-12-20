@@ -54,7 +54,7 @@ import {
   type ShownStamp,
 } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
-import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
+import { computerLabel, engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
@@ -158,6 +158,8 @@ import { isUnread } from "./unread.ts";
 import { footWords, loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { dropQuotes } from "./quotes.ts";
 import { dragThread } from "./thread-links.ts";
+import { NeedsYou } from "./needs-you/NeedsYou.tsx";
+import { railTaskTitle } from "./rail-task-title.ts";
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -582,8 +584,7 @@ function TaskRows({
         const settling = local?.settling.has(task.key) === true;
         // Something runs, is queued or waits: the circle settles nothing, and says why.
         const busy = isActive(task);
-        // The bot's own conversation reads "Main", whatever the engine or gateway titled it.
-        const title = task.isMain ? "Main" : task.title;
+        const title = railTaskTitle(task);
         const spoken =
           title +
           (task.pinned ? ", pinned" : "") +
@@ -1045,7 +1046,7 @@ export const Rail = memo(function Rail({
   // address, which is only this window's way to it. A paired app is told the computer's name.
   const engineAt = connection.engine
     ? {
-        computer: (connection.computer ?? "this computer").replace(/^this /, "This "),
+        computer: computerLabel(connection.computer),
         state:
           loading ??
           (connection.status === "connected"
@@ -3072,6 +3073,14 @@ export const Rail = memo(function Rail({
           hidden={settings}
           aria-busy={discovery.status === "loading" && !hasBots ? true : undefined}
         >
+          {query === null && !pictures && !allBots.open && (
+            <NeedsYou
+              bots={bots}
+              tasksByBot={tasksByBot}
+              place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
+              onOpen={openTask}
+            />
+          )}
           {!pinnedFirst && botsHead}
           {!hasBots &&
             offlineHomes.length === 0 &&

@@ -571,6 +571,7 @@ describe("migration 35", () => {
       heard_up_to: null,
       brief_json: null,
       progress: null,
+      missed_run_json: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,

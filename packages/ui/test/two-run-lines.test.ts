@@ -1117,7 +1117,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "end",
         "line-run-x",
-        "Failed · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line Copy run id",
+        "Couldn&#x27;t finish · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line Copy run id",
       ],
     ],
     incomplete: [],
@@ -1137,7 +1137,7 @@ const BEFORE: Record<string, Drawing> = {
       [
         "foot",
         "line-run-x",
-        "Failed · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line Copy run id",
+        "Couldn&#x27;t finish · 2 actions Read 2 times a file Read a file 1 line Read a file 1 line Copy run id",
       ],
     ],
     incomplete: [],

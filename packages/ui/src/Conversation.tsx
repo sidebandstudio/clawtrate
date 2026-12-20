@@ -157,7 +157,7 @@ import { contextWords, daysAgo, fullDate, machineName, stampTime } from "./forma
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
-import { EngineLine } from "./EngineLine.tsx";
+import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -176,6 +176,8 @@ import { ReplyFiles } from "./ReplyFiles.tsx";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
 import { ChatDocuments } from "./BotFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
+import { FollowingContext } from "./brief/Repeat.tsx";
+import { drawnBrief } from "./brief/words.ts";
 import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
@@ -201,6 +203,14 @@ const draftsPerEngineSince = () => {
   return perEngine;
 };
 
+function scrolledAway(element: HTMLElement, pinned: number | null): boolean {
+  return (
+    pinned !== null &&
+    pinned - element.scrollTop >= 1 &&
+    element.scrollHeight - element.scrollTop - element.clientHeight >= 1
+  );
+}
+
 /**
  * One transcript item. Your message is a bubble; the bot's item is its
  * bubbles, action cards and "Thought" lines in their order (section 7).
@@ -208,11 +218,13 @@ const draftsPerEngineSince = () => {
 const Turn = memo(function Turn({
   taskKey,
   item,
+  live = false,
   incomplete = false,
   starter = null,
 }: {
   taskKey: string;
   item: TranscriptItem;
+  live?: boolean;
   incomplete?: boolean;
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
@@ -231,7 +243,7 @@ const Turn = memo(function Turn({
         item.blocks.some((block) => block.kind === "text" && block.text !== "") ||
         undefined
       }
-      data-testid="transcript-turn"
+      data-testid={live ? "live-turn" : "transcript-turn"}
     >
       {item.replyTo && <ReplyQuote item={item} />}
       {item.answers && <QuestionQuote item={item} />}
@@ -871,6 +883,10 @@ const TranscriptView = memo(function TranscriptView({
     element.addEventListener("toggle", onToggle, true);
     return () => element.removeEventListener("toggle", onToggle, true);
   }, []);
+  const followsEnd = useCallback(() => {
+    const element = scroller.current;
+    return following.current && !!element && !scrolledAway(element, followTop.current);
+  }, []);
   const follow = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
@@ -878,11 +894,7 @@ const TranscriptView = memo(function TranscriptView({
     // moved up from where the end was put was scrolled away by the reader, and onScroll will
     // stop following it: so does this, instead of pulling it back (#3402).
     // A hidden transcript measures zero, so it counts as at the end and keeps following.
-    if (
-      followTop.current !== null &&
-      followTop.current - element.scrollTop >= 1 &&
-      element.scrollHeight - element.scrollTop - element.clientHeight >= 1
-    ) {
+    if (scrolledAway(element, followTop.current)) {
       pinAt(null);
       following.current = false;
       setAtEnd(false);
@@ -1255,7 +1267,9 @@ const TranscriptView = memo(function TranscriptView({
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
       rows.push(
         <CardSlot key={item.id} item={item}>
-          {item.engineLine ? (
+          {item.missedRun ? (
+            <MissedRunLine line={item.missedRun} />
+          ) : item.engineLine ? (
             <EngineLine line={item.engineLine} bot={bot.name} />
           ) : updateLine ? (
             <UpdateLine
@@ -1270,6 +1284,7 @@ const TranscriptView = memo(function TranscriptView({
             <Turn
               taskKey={task.key}
               item={item}
+              live={live.briefItem === item.id}
               incomplete={live.incomplete.has(item.id)}
               starter={starter}
             />
@@ -1349,18 +1364,20 @@ const TranscriptView = memo(function TranscriptView({
               <TaskContext task={task} />
               {note}
               <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
-              <QuoteNavigation
-                transcript={transcript}
-                loadingEarlier={loadingEarlier}
-                askEarlier={askEarlier}
-                onOpen={drawWhole}
-                jumps={jumps}
-              >
-                {visible}
-                <BudgetLine bot={bot} />
-                <TrailingCards except={live.drawsCards} />
-                {live.foot}
-              </QuoteNavigation>
+              <FollowingContext.Provider value={followsEnd}>
+                <QuoteNavigation
+                  transcript={transcript}
+                  loadingEarlier={loadingEarlier}
+                  askEarlier={askEarlier}
+                  onOpen={drawWhole}
+                  jumps={jumps}
+                >
+                  {visible}
+                  <BudgetLine bot={bot} />
+                  <TrailingCards except={live.drawsCards} />
+                  {live.foot}
+                </QuoteNavigation>
+              </FollowingContext.Provider>
               {/* Where this view is in the task's transcript: never drawn, never read. */}
               <span hidden ref={mark} />
             </MessageProvider>
@@ -1568,6 +1585,8 @@ type LiveParts = {
    * attempt's first reply, where that work begins, by that row's id.
    */
   resumedBefore: Map<string, ReactNode>;
+  /** The active run's published brief, already drawn in its message row. */
+  briefItem: string | null;
   /** History items that end a reply cut off by a stop or a failure. */
   incomplete: Set<string>;
   /** History items that only repeat a failed run's error, which its card already says. */
@@ -1755,13 +1774,25 @@ export function buildLive(
   const liveRun = active ?? options.leaving?.run;
   const nextAt = liveRun ? nextRunRow(liveRun, transcript) : null;
   const liveBlock: ReactNode[] = [];
+  let briefItem: string | null = null;
 
   for (const run of footRuns) {
     // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
     const start = foot.length;
     const bubbles = placed.size;
     if (run.messageId) bubble(run.messageId);
-    const held = run === active || heldByEngine(run, transcript);
+    // Once the published brief has its own row, draw it there through the end of the run.
+    // Moving it from the live reply to history would replace a button mid-press.
+    if (
+      run === active &&
+      run.textComplete &&
+      run.textItemId &&
+      transcript.items.some(
+        (item) => item.id === run.textItemId && item.runId === run.id && drawnBrief(item),
+      )
+    )
+      briefItem = run.textItemId;
+    const held = (run === active && !briefItem) || heldByEngine(run, transcript);
     // The live run a restart put back says so, once its agent took it, before its reply.
     if (run.recovery?.outcome === "resumed" && !resumedAtReply(run))
       foot.push(<ResumedNote key={`resumed-${run.id}`} run={run} bot={bot} />);
@@ -1891,6 +1922,7 @@ export function buildLive(
     foot,
     endingsBefore,
     resumedBefore,
+    briefItem,
     incomplete,
     echoes,
     folded,

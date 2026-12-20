@@ -8,7 +8,7 @@
 //     no routines, a failed read, still loading, Morning digest running now,
 //     the gateway's scheduler off, Morning digest with 27 recorded runs, or
 //     more routines than the client keeps, one of them a bot's it does not hold,
-//     and one of Pip's that only Pip's own read or a search finds
+//     and one of Pip's found by id, by Pip's own read or by a search
 //   routinehold=<id>   a routine's read, runs and conversations wait for releaseRoutineReads()
 //   routinefail=<id>   a routine's read, runs and conversations fail
 //   olderruns=fail     a routine's first read of older runs fails; reading it again answers
@@ -201,7 +201,7 @@ function nextAt(now: number, tz: string, hour: number, minute = 0): number {
 
 export const DIGEST = "routine-digest";
 
-/** Routines past those the client keeps (`routines=truncated`), found only by their bot's read or a search. */
+/** Routines past those the client keeps (`routines=truncated`), found by id, by their bot or in search. */
 export function unkeptRoutines(now: number): Routine[] {
   return [
     base({
@@ -509,8 +509,20 @@ const applied = (routine: Routine, original: RoutineFields, edit: RoutineFields)
 
 const createdId = (key: string) => `routine-${key}`;
 
+/** One bridge's routines outside the shared list, including creates awaiting a refresh. */
+export function outsideList(now: number, params: RoutineParams) {
+  return {
+    samples: params.state === "truncated" ? unkeptRoutines(now) : [],
+    pending: [] as Routine[],
+  };
+}
+
 /** One fixture bridge's answers to the routine commands, or undefined for any other command. */
-export function routineCommands(now: number, params: RoutineParams) {
+export function routineCommands(
+  now: number,
+  params: RoutineParams,
+  outside = outsideList(now, params),
+) {
   /** Creates in doubt whose write has not landed yet, by draft key. */
   const drafts = new Map<string, Routine>();
   /**
@@ -671,7 +683,12 @@ export function routineCommands(now: number, params: RoutineParams) {
           .then(() => {
             if (command.stamp !== undefined && !bound(command.stamp))
               throw new Error("Another gateway is connected now.");
-            return kept(command.id) ?? null;
+            return (
+              kept(command.id) ??
+              outside.pending.find((row) => row.id === command.id) ??
+              outside.samples.find((row) => row.id === command.id) ??
+              null
+            );
           });
       case "updateRoutine": {
         if (!admin()) return Promise.resolve({ status: "not-sent", reason: "admin" });
@@ -851,10 +868,9 @@ export function routineCommands(now: number, params: RoutineParams) {
         return Promise.resolve();
       case "readBotRoutines":
         return answer(command.botId, () => ({
-          routines: [
-            ...fixtureRoutineList(now, params),
-            ...(params.state === "truncated" ? unkeptRoutines(now) : []),
-          ].filter((each) => each.botId === command.botId),
+          routines: [...fixtureRoutineList(now, params), ...outside.samples].filter(
+            (each) => each.botId === command.botId,
+          ),
           omitted: params.botOmitted ?? 0,
         }));
       case "readRoutineRuns": {

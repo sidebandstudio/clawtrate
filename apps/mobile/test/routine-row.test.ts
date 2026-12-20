@@ -198,3 +198,24 @@ describe("a routine's message on the engine, on iPhone (#2474)", () => {
     expect(failed("daily")?.tryAgain ?? null).toBeNull();
   });
 });
+
+it("#3612: a missed routine stays in iPhone chat with its recorded words", () => {
+  const text = 'The routine "A_B" was missed at 2026-12-07 07:30 (America/New_York).';
+  const missedRun = {
+    kind: "routine-missed",
+    name: "A_B",
+    dueAt: Date.UTC(2026, 11, 7, 12, 30),
+    wallAt: Date.UTC(2026, 11, 7, 7, 30),
+    timeZone: "America/New_York",
+  };
+  const row = event("message.sent", {
+    messageId: "miss",
+    role: "system",
+    status: "whole",
+    text,
+    ordinal: 1,
+    checkInId: "daily",
+    missedRun,
+  });
+  expect(rowsOf(folded([row]))).toEqual([{ kind: "event", id: "miss", text }]);
+});

@@ -428,3 +428,17 @@ describe("a record's title as a tool row shows it", () => {
     expect(engineRowTitle(`${"x".repeat(58)}🌊🌊`)).toBe(`${"x".repeat(58)}�…`);
   });
 });
+
+it("#3612: retaining a missed run keeps an 80-character name with multi-code-point emoji", () => {
+  const name = "👍🏽".repeat(80);
+  const missedRun = {
+    kind: "routine-missed",
+    routineId: "morning",
+    name,
+    timeZone: "UTC",
+    dueAt: 0,
+    wallAt: 0,
+  };
+  const kept = enforce(TRANSCRIPT, { items: [{ missedRun }] });
+  expect(kept.items[0]?.missedRun.name).toBe(name);
+});
