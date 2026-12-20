@@ -822,6 +822,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
                 botsRoot,
                 importFrom,
                 engineHome: folder,
+                profile,
                 now: clock.now,
               })),
         },

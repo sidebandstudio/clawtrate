@@ -307,8 +307,8 @@ const unreadGroup = (product: ImportProduct) => ({
   line: `They stay as they are in ${PRODUCT_NAMES[product]}.`,
 });
 
-/** Codes that are a person's own changes here, kept: never counted as left behind. */
-const KEPT = new Set(["filesKept", "schedulesRemoved"]);
+/** Codes that are changes made here, kept, a correction among them: never counted as left behind. */
+const KEPT = new Set(["filesKept", "schedulesRemoved", "memoryCorrected"]);
 
 /** The groups with a count, in order, zeros left out, each with the codes it holds; then the total. */
 export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
