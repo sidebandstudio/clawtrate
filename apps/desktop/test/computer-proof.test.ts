@@ -1,12 +1,23 @@
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createPackage } from "@electron/asar";
 import { expect, it } from "vitest";
-import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  computerDefines,
+  requireOrdinaryBuild,
+} from "../../../packages/engine/scripts/computer-build.ts";
+import { builderConfig } from "../packaging/config.ts";
+import { checkDesktopArtifact, trialEntries, trialOutput } from "../packaging/computer-desktop.ts";
+import { linkDefinitions } from "../packaging/computer-link.ts";
+import type { Run } from "../packaging/release-beta.ts";
 import {
   checkComputerProof,
   checkComputerDesktopFeed,
   MAC_TARGETS,
+  trialCommit,
   TRIAL_ZIP_LIMIT,
 } from "../packaging/computer-proof.ts";
 import { MAX_DOWNLOAD_BYTES, MAX_FEED_BYTES } from "../src/main/update/engine.ts";
@@ -71,6 +82,133 @@ const files: Written[] = MAC_TARGETS.map((target, i) => ({
 }));
 const now = new Date("2026-12-19T00:00:00Z");
 
+it("#3348: a private build must start and finish on its clean selected commit", () => {
+  function checkout(head: string, changes: string, failed?: string): Run {
+    return (_, [cmd]) => ({
+      status: cmd === failed ? 1 : 0,
+      stdout: cmd === "status" ? changes : head,
+      stderr: "",
+    });
+  }
+  expect(trialCommit(checkout(commit + "\n", ""), "tree")).toBe(commit);
+  for (const run of [
+    checkout(commit, "", "status"),
+    checkout(commit, "", "rev-parse"),
+    checkout(commit, " M changed"),
+    checkout("b".repeat(40), ""),
+    checkout("", ""),
+  ])
+    expect(() => trialCommit(run, "tree", commit)).toThrow("does not match");
+});
+
+it("#3348: the private desktop never falls back to dist or writes into the checkout", () => {
+  const root = tempDir("source-");
+  const output = tempDir("private-output-");
+  const folder = (path: string) => trialOutput(root, { CLAWTRATE_PACKAGE_OUTPUT: path });
+  expect(() => trialOutput(root, {})).toThrow();
+  for (const bad of ["", " ", "dist", root, tempDir("under-root-", root), join(output, "missing")])
+    expect(() => folder(bad)).toThrow();
+  expect(folder(output)).not.toThrow();
+  writeFileSync(join(output, "existing"), "");
+  expect(() => folder(output)).toThrow();
+});
+
+it("#3348: a private desktop build keeps the same empty output across bundling", () => {
+  const root = tempDir("app-tree-");
+  const parent = tempDir("worker-");
+  const output = join(parent, "desktop");
+  mkdirSync(output, { mode: 0o700 });
+  const env = { CLAWTRATE_PACKAGE_OUTPUT: output };
+  const check = trialOutput(root, env);
+  env.CLAWTRATE_PACKAGE_OUTPUT = tempDir("different-");
+  expect(check).toThrow();
+  env.CLAWTRATE_PACKAGE_OUTPUT = output;
+  renameSync(output, join(parent, "old"));
+  mkdirSync(output, { mode: 0o700 });
+  expect(check).toThrow();
+  const alias = join(parent, "alias");
+  symlinkSync(root, alias, "junction");
+  mkdirSync(join(root, "dist"));
+  expect(() => trialOutput(root, { CLAWTRATE_PACKAGE_OUTPUT: join(alias, "dist") })).toThrow();
+});
+
+it("#3348: the private version and enabled peer appear only in the selected Mac build", async () => {
+  const proof = checkComputerProof(desktop, app, appLine);
+  const client = checkComputerProof(engine, common, engineLine);
+  const feed = feedText(makeFeed(version, now, files, client));
+  const [main, preload, renderer] = await trialEntries(
+    proof,
+    app,
+    join(import.meta.dirname, ".."),
+    () => feed,
+  );
+  for (const entry of [main, preload, renderer]) {
+    expect(entry).toMatchObject({ mode: "production", configFile: false, envFile: false });
+  }
+  for (const other of [preload, renderer]) {
+    expect(other.define ?? {}).not.toHaveProperty("__CLAWTRATE_MAC_COMPUTER_LINK__");
+    expect(JSON.stringify(other.define ?? {})).not.toContain(origin);
+  }
+  const defs = main.define!;
+  expect(defs.__CLAWTRATE_MAC_COMPUTER_LINK__).toBe("true");
+  expect(defs.__CLAWTRATE_ENGINE_FEED__).toBe(JSON.stringify(common.CLAWTRATE_ENGINE_FEED_URL));
+  expect(defs.__CLAWTRATE_OFFER_UNRELEASED__).toBe("false");
+  expect(JSON.stringify(defs)).not.toMatch(/github|clawtrate\.dev|computer-use-proof|fixture/);
+  expect(computerDefines().__CLAWTRATE_MAC_COMPUTER_LINK__).toBe("false");
+  const config = builderConfig(app, "45.7.0", proof);
+  expect(config.extraMetadata).toEqual({ version });
+  expect(config.mac?.target).toEqual([{ target: "zip", arch: ["arm64", "x64"] }]);
+  expect(config.mac?.extendInfo).toMatchObject({ ClawtrateComputerLink: "1" });
+  expect(config.mac?.notarize).toBe(true);
+  expect(builderConfig({}, "45.7.0").mac?.extendInfo).not.toHaveProperty("ClawtrateComputerLink");
+  expect(linkDefinitions(team, "desktop", proof)).toContain("-DLINK_ENABLED=1");
+  expect(linkDefinitions(team, "engine-darwin", client)).toEqual(
+    expect.arrayContaining([
+      "-DLINK_ENABLED=1",
+      "-DINSTALL_VERSION=" + JSON.stringify(version),
+      "-larchive.2",
+    ]),
+  );
+  expect(linkDefinitions(team, "engine-darwin")).toContain("-DLINK_ENABLED=0");
+  expect(linkDefinitions(null, "desktop")).toContain("-DLINK_ENABLED=0");
+  expect(() => linkDefinitions(null, "desktop", proof)).toThrow();
+  expect(() => linkDefinitions(team, "desktop", client)).toThrow();
+  expect(() => builderConfig({ ...app, CSC_NAME: "" }, "45.7.0", proof)).toThrow();
+});
+
+it("#3348: both Mac packages must agree on the native and Electron versions", async () => {
+  const proof = checkComputerProof(desktop, app, appLine);
+  const out = tempDir("app-versions-");
+  const src = tempDir("app-contents-");
+  for (const folder of ["mac", "mac-arm64"] as const) {
+    const bundle = join(out, folder, "Clawtrate.app");
+    const resources = join(bundle, "Contents", "Resources");
+    mkdirSync(resources, { recursive: true });
+    const pack = async (value: string) => {
+      writeFileSync(join(src, "package.json"), JSON.stringify({ version: value }));
+      await createPackage(src, join(resources, "app.asar"));
+    };
+    const verify = (value: string, protocol = "1") =>
+      checkDesktopArtifact(proof, bundle, folder, out, (command, args) => {
+        expect(command).toBe("/usr/bin/plutil");
+        expect(args.at(-1)).toBe(join(bundle, "Contents", "Info.plist"));
+        return {
+          status: 0,
+          stdout: args[1] === "ClawtrateComputerLink" ? protocol : value,
+          stderr: "",
+        };
+      });
+    await pack(version);
+    expect(() => verify(version)).toThrow();
+    writeFileSync(join(out, basename(proof.desktop[folder === "mac" ? "mac-x64" : folder])), "zip");
+    expect(() => verify(version)).not.toThrow();
+    expect(() => verify(version, "0")).toThrow();
+    expect(() => verify("0.1.0")).toThrow();
+    await pack("0.1.0");
+    expect(() => verify(version)).toThrow();
+  }
+});
+
 it("#3348: a trial checks both installer URLs and the updater's size limit before handoff", () => {
   expect(TRIAL_ZIP_LIMIT).toBe(MAX_DOWNLOAD_BYTES);
   const proof = checkComputerProof(desktop, app, appLine);
@@ -134,6 +272,19 @@ it("#3348: the candidate wrapper refuses trial settings before it creates a stag
   expect(result.stderr).toContain("cannot inherit");
 });
 
+it("#3348: the public desktop command refuses an inherited trial before parsing a target", () => {
+  const result = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "../packaging/build.ts"), "invalid"],
+    {
+      env: { CLAWTRATE_MAC_COMPUTER_PROOF: "1" },
+      encoding: "utf8",
+    },
+  );
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("cannot inherit");
+});
+
 it("#3348: ordinary builds refuse even an empty or otherwise complete inherited trial", () => {
   for (const env of [
     { CLAWTRATE_MAC_COMPUTER_PROOF: "" },
@@ -142,6 +293,7 @@ it("#3348: ordinary builds refuse even an empty or otherwise complete inherited 
   ]) {
     expect(() => requireOrdinaryBuild(env)).toThrow("cannot inherit");
     expect(() => requireUnsignedEnvironment(env)).toThrow("cannot inherit");
+    expect(() => builderConfig(env, "45.7.0")).toThrow("cannot inherit");
     expect(() => engineDefines(env, () => expect.unreachable())).toThrow("cannot inherit");
     expect(() => updateDefines(env, now)).toThrow("cannot inherit");
   }

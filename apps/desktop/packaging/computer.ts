@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { linkDefinitions } from "./computer-link.ts";
+import type { ComputerProof } from "./computer-proof.ts";
 
 import credits from "../../../tools/credits/manual.json" with { type: "json" };
 
@@ -53,7 +55,7 @@ function stageDriver(helpers: string) {
   }
 }
 
-export function stageComputer(helpers: string) {
+export function stageComputer(helpers: string, proof?: ComputerProof) {
   stageDriver(helpers);
   execFileSync("/usr/bin/xcrun", [
     "clang",
@@ -66,6 +68,18 @@ export function stageComputer(helpers: string) {
     "-arch",
     "x86_64",
     "-mmacosx-version-min=12.0",
+    ...(proof
+      ? [
+          ...linkDefinitions(proof.team, "desktop", proof),
+          "-framework",
+          "Security",
+          "-framework",
+          "ApplicationServices",
+          "-framework",
+          "AppKit",
+          "-lbsm",
+        ]
+      : []),
     "-framework",
     "Foundation",
     "-framework",

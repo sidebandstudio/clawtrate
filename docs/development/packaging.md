@@ -91,6 +91,8 @@ Ordinary builds reject `CLAWTRATE_MAC_COMPUTER_PROOF` and `CLAWTRATE_MAC_PROOF_O
 
 The [trial checks](../../apps/desktop/packaging/computer-proof.ts) require a separate one-use pipe for the engine and the desktop. Each request names the exact checkout, dated beta version and HTTPS origin. The signing session stays with the build worker. Both feeds must use that origin for both Mac architectures. Each desktop ZIP must fit the updater’s 512 MiB limit and each engine archive its 256 MiB limit. Public releases still require all four engine archives.
 
+The isolated worker calls [`packageComputerEngine`](../../apps/desktop/packaging/engine-package.ts) in the process that holds the signing session. It calls [`packageComputerDesktop`](../../apps/desktop/packaging/build.ts) in a fresh process in `apps/desktop`. Each process reads one request on descriptor 3 through end of file. The desktop needs the verified engine feed and an absolute `CLAWTRATE_PACKAGE_OUTPUT` naming an empty folder outside the checkout. The versions in each app’s property list and packaged manifest must match the request. Both builds check the clean commit again before accepting their output. Neither entry publishes anything.
+
 ## Opening an unsigned build
 
 An app you built yourself opens normally. One downloaded from elsewhere is quarantined, and macOS says it cannot verify it. Either open it once, then choose **Open Anyway** in System Settings → Privacy & Security, or remove the quarantine flag:

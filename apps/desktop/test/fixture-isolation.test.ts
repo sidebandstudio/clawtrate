@@ -19,6 +19,8 @@ describe("fixture mode isolation", () => {
       files(join(APP, "src", dir)),
     ),
     join(APP, "electron.vite.config.ts"),
+    join(APP, "packaging/desktop-vite.ts"),
+    join(APP, "packaging/computer-desktop.ts"),
     join(APP, "vite.web.config.ts"),
   ].filter((path) => /\.(ts|tsx|html)$/.test(path));
 

@@ -186,17 +186,17 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 ### On a standalone Mac
 
-The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. A standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices.
+The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. In ordinary builds, a standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices.
 
-The [standalone engine](../packages/engine/src/mac/packaged.ts) no longer looks for a driver in the engine package. The staged connection requires a Mac build with the matching engine, release team, version and feed. Starting the service leaves the app closed. A request can check the installation without opening it.
+Only a [private Mac trial](development/packaging.md#private-mac-computer-use-trials) connects the [standalone engine](../packages/engine/src/mac/packaged.ts) to the installed app. The engine checks the release team, version and feed before offering computer use. Starting the service leaves the app closed. A request can check the installation without opening it.
 
-The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Neither the engine nor the app starts it. Its tests use a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
+The [Mac connection](../apps/desktop/packaging/computer-link.ts) uses a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
 
 The [engine side](../packages/engine/src/mac/connection.ts) checks the connection program’s signature and file identity. Inspecting the Mac returns one status. A ready result permits one handoff. Only the same live request that found the app missing can pass the verified archive to the installer after Allow. The installer discards a cancelled request. The private stream lasts until Stop or disconnect, even after the program that delivered it exits.
 
 The [upgrade check](../apps/desktop/packaging/mac/retire-host.h) stays out of ordinary builds. Engine releases 0.2.95 through 0.2.112 carried a dormant background app. For an installed engine, the check includes the release kept for rollback. It verifies the old package, signatures and exact bundle contents before renaming the app folder and its identity file. It preserves the engine, the files and both update links. If interrupted, it checks the signed copy again before the second rename. A mismatch stops the connection.
 
-The following behavior applies to tests with a Mac host attached.
+The following behavior applies to the trial and to tests with a Mac host attached.
 
 Before opening the app, the engine checks whether this Mac has one trusted installation. Only an absent app can offer installation. The consent card then carries `installClawtrate` and explains what Allow will install. The answer must acknowledge installation on that same open request in the running turn. A saved grant, an older app’s Allow, a viewer and a retry cannot install anything. After Allow the engine checks the installed app again. It records the grant and the confirmation on the same request together. A failed check closes the request without granting access. The bot needs a fresh screenshot before it can send input.
 
@@ -216,7 +216,7 @@ After the person grants a bot access and allows Screen Recording, the helper tak
 
 The driver keeps a private temporary home and lets macOS handle confirmation. If the driver cannot capture the screen, the engine closes it and stops computer use for that turn. The bot gets a plain reason and instructions to stop without retrying or using a script.
 
-The [private session](../packages/engine/src/mac/linked.ts) is disabled outside tests. It uses one verified connection per session. The app signals when it has the connection. Until then the engine sends nothing. A gesture keeps its original deadline as it travels to the app and through the last Mac check. Losing either end cancels pending work. Only a new session can open a new connection.
+Each [private session](../packages/engine/src/mac/linked.ts) uses one verified connection. The app signals when it has the connection. Until then the engine sends nothing. A gesture keeps its original deadline as it travels to the app and through the last Mac check. Losing either end cancels pending work. Only a new session can open a new connection.
 
 When the standalone engine has an active Mac host, it sends `macComputer` in the welcome to a paired device with `manage`. That device can answer a bot’s request for Mac access, change its access, open the waiting privacy pane, watch the display and pause the bot. Only the Mac can confirm a privacy grant. Frames go straight to the requesting view and stay out of the record. The device keeps its existing scopes. The app checks the offer again on every connection.
 
@@ -224,7 +224,7 @@ Take control pauses bot input across the Mac. When a second device takes control
 
 A host with a local Stop action tracks the controlling device, the working bot or the watcher, in that order. Device names come from the pairing. A local Stop closes the driver and preview on that Mac first. The engine drops pending pictures and input, ends control and refuses further computer use for that turn. Refreshing a view or reconnecting cannot restart it. The bot’s access setting stays the same.
 
-Only tests connect a Mac session to the menu bar so far. With no visible window, the menu shows who is using the Mac and offers “Stop computer use” between screenshots. It keeps the usual actions and work count. When the window appears or the session ends, the extra lines go away. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
+When the app has no visible window, the menu bar shows who is using the Mac and offers “Stop computer use” between screenshots. It keeps the usual actions and work count. When the window appears or the session ends, the extra lines go away. If the app cannot show Stop, it ends the session immediately. If the usual menu fails to return, the app retries once.
 
 In the staged desktop connection, only one engine can use the Mac at a time. The app accepts a single verified invitation while idle. It discards competing invitations and those left over from before Stop, lock or sleep. A late Stop from a previous connection cannot end a new session.
 
