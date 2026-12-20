@@ -173,6 +173,8 @@ import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from 
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
+import { CitedOpen } from "./CitedOpen.tsx";
+import { citedPlace } from "./work/cited-place.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
 import { ChatDocuments } from "./BotFiles.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
@@ -1174,8 +1176,16 @@ const TranscriptView = memo(function TranscriptView({
     // Each call's first row: a message folded under it starts where its call's row does, so a
     // window of drawn rows, or a section, never begins inside a call and leaves its row out.
     const callStarts = new Map<string, number>();
+    // The person's last message so far, and the files handed over here, for an answer that names
+    // a row or a page of a file asked about (#3864).
+    let asked: string | null = null;
+    const handed = items.flatMap((each) =>
+      (each.files ?? []).map((file) => ({ file, sentAt: each.timestamp })),
+    );
+    const handedNames = handed.map((each) => each.file.name);
     for (const [index, item] of items.entries()) {
       const start = rows.length;
+      if (item.role === "user") asked = itemText(item);
       starts.set(item.id, start);
       if (exchanges.length) addExchanges(index);
       const callId = calls.folded.get(item.id);
@@ -1291,6 +1301,21 @@ const TranscriptView = memo(function TranscriptView({
           )}
         </CardSlot>,
       );
+      // An answer's last message, once its run has ended, offers the row or page it names.
+      const cited =
+        item.role === "assistant" &&
+        !item.progress &&
+        item.runId &&
+        finished.has(item.runId) &&
+        !live.echoes.has(item.id) &&
+        !live.incomplete.has(item.id) &&
+        items[index + 1]?.runId !== item.runId
+          ? citedPlace(itemText(item), asked, handedNames)
+          : null;
+      if (cited)
+        rows.push(
+          <CitedOpen key={`cited-${item.id}`} taskKey={task.key} cited={cited} handed={handed} />,
+        );
     }
     const trailing = endingsBefore.get(null);
     if (trailing) rows.push(...trailing);

@@ -582,3 +582,20 @@
     height: var(--tap-min);
   }
 }
+
+/* Under an answer that names a row or a page of a file asked about: one quiet button that opens
+   the file there, or the line that says the file is no longer here (#3864). */
+.cited-place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 640px;
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.cited-place .button svg {
+  width: 14px;
+  height: 14px;
+}

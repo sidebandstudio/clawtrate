@@ -8,6 +8,7 @@
 
 import { MAX_READ_PLACE_FILES, MAX_READ_PLACE_TASKS } from "@clawtrate/core";
 import type { ArtifactRequest } from "./ArtifactReader.tsx";
+import type { CellRange } from "./table-copy.ts";
 
 /** The gateway a memory is kept for: the host's target and the gateway's identity. */
 export type PlaceGateway = { target: number; gatewayId: string | null };
@@ -36,7 +37,12 @@ export type KeptPlace = {
   zoom?: KeptZoom;
   /** Where a recording or video was paused or closed, in seconds from its start. */
   played?: number;
+  /** The table's selected cells, and the sheet they are on in a spreadsheet (#3864). */
+  cells?: KeptCells;
 };
+
+/** A table's selected cells, as its rows are shown in the file's order, and whether they were quoted. */
+export type KeptCells = { sheet: string | null; range: CellRange; quoted?: true };
 
 /** The zoom a file was read at: one small field, two numbers' worth at most. */
 export type KeptZoom =
@@ -157,19 +163,47 @@ export function keepPlayed(where: PlaceWhere, version: string, played: number) {
   files.set(where.fileKey, { ...place, played });
 }
 
+/** The table's selected cells kept for this content, or null; read without making it the newest. */
+export function keptCells(where: PlaceWhere, version: string): KeptCells | null {
+  const place = taskOf(where.gateway, where.taskKey, false)?.files.get(where.fileKey);
+  return place?.version === version ? (place.cells ?? null) : null;
+}
+
 /**
- * The reader's own place kept again, its view and top: the page, the zoom and the position kept
- * with it stay, for the same content only; another content's place starts without them.
+ * Keep the table's selected cells with the file's place, for the content the place was kept for
+ * only; null forgets them. Kept through expanding and closing the viewer, so the file opens again
+ * with the same cells selected.
  */
-export function keepRead(where: PlaceWhere, place: Omit<KeptPlace, "page" | "zoom" | "played">) {
+export function keepCells(where: PlaceWhere, version: string, cells: KeptCells | null) {
+  if (!sameGateway(keptOn, where.gateway)) return;
+  const files = taskOf(where.gateway, where.taskKey, false)?.files;
+  const place = files?.get(where.fileKey);
+  if (!files || place?.version !== version) return;
+  const next: KeptPlace = { ...place };
+  if (cells) next.cells = cells;
+  else delete next.cells;
+  files.set(where.fileKey, next);
+}
+
+/**
+ * The reader's own place kept again, its view and top: the page, the zoom, the position and the
+ * selected cells kept with it stay, for the same content only; another content's place starts
+ * without them.
+ */
+export function keepRead(
+  where: PlaceWhere,
+  place: Omit<KeptPlace, "page" | "zoom" | "played" | "cells">,
+) {
   const page = keptPage(where, place.version);
   const zoom = keptZoom(where, place.version);
   const played = keptPlayed(where, place.version);
+  const cells = keptCells(where, place.version);
   keepPlace(where, {
     ...place,
     ...(page ? { page } : {}),
     ...(zoom ? { zoom } : {}),
     ...(played !== null ? { played } : {}),
+    ...(cells ? { cells } : {}),
   });
 }
 

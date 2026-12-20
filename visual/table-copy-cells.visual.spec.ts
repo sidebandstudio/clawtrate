@@ -146,8 +146,12 @@ for (const size of [WIDE, PHONE]) {
       await expect(chips(page).first().getByRole("button")).toHaveAccessibleName(
         "Remove the quote of rows 5–7 from trail-log.csv",
       );
-      // The range is quoted and gone; the field has focus.
-      await expect(selected(page)).toHaveCount(0);
+      // The range is quoted and stays selected, saying so (#3864); the field has focus. On a phone
+      // the pane's sheet gives way to the field, and the file opened again has the range.
+      if (!size.phone) {
+        await expect(selected(page)).toHaveCount(6);
+        await expect(pill(page).getByTestId("cells-quoted")).toHaveText("Quoted");
+      }
       await expect(field(page)).toBeFocused();
       await still(page);
       await expect(page).toHaveScreenshot(`table-ask-chip-dark-${size.name}.png`);
@@ -814,8 +818,9 @@ test.describe("ask about cells behaviour", () => {
     );
     // The window's Cmd or Ctrl+L, which pastes selected text into the field, did nothing more.
     await expect(field(page)).toHaveValue("");
-    // Quoted, the range is cleared.
-    await expect(selected(page)).toHaveCount(0);
+    // Quoted, the range stays selected and says so (#3864).
+    await expect(selected(page)).toHaveCount(4);
+    await expect(pill(page).getByTestId("cells-quoted")).toHaveText("Quoted");
   });
 
   test("#1370, F-636: filtered or sorted, a range says how many rows, as shown, never the file's rows", async ({

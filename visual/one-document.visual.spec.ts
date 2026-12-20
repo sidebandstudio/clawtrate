@@ -33,7 +33,7 @@ const chip = (page: Page, name: string) =>
 /** The scene with the report's cover drawn from its PDF's first page. */
 async function open(page: Page, theme: Theme = "dark") {
   await openFixture(page, SCENE, theme);
-  await expect(page.getByRole("searchbox", { name: "Search library" })).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Search file names" })).toBeVisible();
   await expect(report(page).locator(".file-jacket img.file-thumb")).toBeVisible();
   await expect
     .poll(() =>
@@ -218,7 +218,7 @@ test.describe("one document behaviour", () => {
 
   test("search finds the document by its name and by each format's file name", async ({ page }) => {
     await open(page);
-    const search = page.getByRole("searchbox", { name: "Search library" });
+    const search = page.getByRole("searchbox", { name: "Search file names" });
     await search.fill("trail report");
     await expect(report(page).locator(".file-format-word")).toHaveText(["PDF", "Word"]);
     await search.fill("report.docx");
@@ -251,7 +251,7 @@ test.describe("one document behaviour", () => {
       { key, pin: `sent:${TASK}:id:${REPORT_WORD}` },
     );
     await page.reload();
-    await expect(page.getByRole("searchbox", { name: "Search library" })).toBeVisible();
+    await expect(page.getByRole("searchbox", { name: "Search file names" })).toBeVisible();
     await expect(pinned(page).locator(".file-document-name")).toHaveText(["Trail report"]);
     const unpin = library(page).getByRole("button", { name: "Unpin Trail report", exact: true });
     await expect(unpin).toHaveAttribute("aria-pressed", "true");

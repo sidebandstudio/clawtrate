@@ -19,9 +19,10 @@ import {
 } from "react";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { htmlTable } from "../rich-copy.ts";
-import { ArrowDownIcon, ArrowUpIcon, CopyIcon, SearchIcon } from "../icons.tsx";
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CopyIcon, SearchIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import type { Table } from "./table.ts";
+import type { KeptCells } from "./read-places.ts";
 import {
   copyIsPart,
   inRange,
@@ -37,7 +38,7 @@ import {
 import { filterRows, nextSort, NO_ROWS, rowCount, sortRows, type Sort } from "./table-order.ts";
 import { columnKinds, firstChoice, type ChartChoice } from "./chart.ts";
 import { TableChart } from "./TableChart.tsx";
-import { AskCells, cellsQuote } from "./cells-quote.ts";
+import { AskCells, cellsQuote, KeptRange } from "./cells-quote.ts";
 import { ASK_WORDS } from "./ask-about-this.tsx";
 import "./table-view.css";
 
@@ -46,6 +47,29 @@ export const PART_SHOWN_WORDS = "in the part shown";
 
 /** The room kept under the table for a range's row ("3 rows, 2 columns", Copy cells). */
 const RANGE_ROOM = 48;
+/**
+ * The range a table opens with (#3864): the file's row it was opened at, as the file numbers its
+ * rows (the heading is row 1), whole; else the cells kept for it when it was last open, on the same
+ * sheet and still within its rows; else none.
+ */
+export function openingRange(
+  kept: { kept: KeptCells | null; at: number | null } | null,
+  sheet: string | null,
+  rows: number,
+  columns: number,
+): CellRange | null {
+  if (!kept || rows === 0 || columns === 0) return null;
+  if (kept.at !== null && sheet === null) {
+    const row = kept.at - 2;
+    if (row < 0 || row >= rows) return null;
+    return { anchor: { row, column: 0 }, focus: { row, column: columns - 1 } };
+  }
+  const cells = kept.kept;
+  if (!cells || cells.sheet !== sheet) return null;
+  const { bottom, right } = rectOf(cells.range);
+  return bottom < rows && right < columns ? cells.range : null;
+}
+
 /** The shortest the table's own scroll is made to fit the pane. */
 const SHORTEST_TABLE = 200;
 
@@ -86,7 +110,15 @@ export function TableView({
   const [query, setQuery] = useState("");
   /** The cell that holds the table's one tab stop; row -1 is the heading's. */
   const [active, setActive] = useState<CellAt>({ row: -1, column: 0 });
-  const [range, setRange] = useState<CellRange | null>(null);
+  // The cells selected when the file was last open, or the row it was opened at (#3864).
+  const kept = useContext(KeptRange);
+  const [range, setRange] = useState<CellRange | null>(() =>
+    openingRange(kept, sheet, body.length, width),
+  );
+  /** The range just quoted, or kept as quoted: asking again about the same cells adds nothing. */
+  const [asked, setAsked] = useState<CellRange | null>(() =>
+    range !== null && kept?.at === null && kept.kept?.quoted ? range : null,
+  );
   /** The latest thing said about the selection or a copy, politely. */
   const [said, setSaid] = useState("");
   const [menu, setMenu] = useState<HTMLButtonElement | null>(null);
@@ -126,11 +158,15 @@ export function TableView({
     fieldRef.current?.focus();
   };
 
-  // A press outside the table and its "Copy cells" ends the range; a drag ends wherever it is let go.
+  // A press outside the table and its "Copy cells", in the file's body, ends the range; a drag ends
+  // wherever it is let go. A press in the conversation beside it, its message field among them,
+  // keeps the range while a message is written about it.
   useEffect(() => {
     if (range === null) return;
     const press = (event: globalThis.PointerEvent) => {
-      if (!gridRef.current?.contains(event.target as Node)) setRange(null);
+      const target = event.target as Node;
+      const body = gridRef.current?.closest(".reader-body") ?? gridRef.current;
+      if (!gridRef.current?.contains(target) && body?.contains(target)) setRange(null);
     };
     document.addEventListener("pointerdown", press, true);
     return () => document.removeEventListener("pointerdown", press, true);
@@ -235,6 +271,25 @@ export function TableView({
       }
     }
   }, [range]);
+  // The selection is kept with the file's place as it changes, so expanding the viewer, closing it
+  // and opening the file again finds the same cells selected.
+  const keep = kept?.keep;
+  useEffect(() => {
+    keep?.(range ? { sheet, range, ...(asked === range ? { quoted: true as const } : {}) } : null);
+  }, [keep, range, sheet, asked]);
+  // A range the file opened with is brought into sight; opened at a row an answer named, its first
+  // cell is the table's tab stop too. Cells kept from before leave the tab stop where it starts.
+  const opened = useRef({ range, atRow: kept?.at != null });
+  useLayoutEffect(() => {
+    const { range: at, atRow } = opened.current;
+    opened.current = { range: null, atRow: false };
+    if (!at) return;
+    const { top, left } = rectOf(at);
+    if (atRow) setActive({ row: top, column: left });
+    elementAt({ row: top, column: left })?.scrollIntoView({ block: "center", inline: "nearest" });
+    // Only once, as the table is first drawn.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const select = (next: CellRange | null) => {
     setRange(next);
     setSaid(next ? `${rangeWords(next)} selected` : "");
@@ -288,9 +343,16 @@ export function TableView({
       sorted: sort !== null,
     });
     if (!quote) return false;
+    // The same cells just quoted are quoted once; the key goes no further.
+    if (asked === range) return true;
     const result = askCells.ask(quote);
     if (result === "full") setAskNote({ range, words: ASK_WORDS.full });
-    else if (result === "added") select(null);
+    // Quoted, the cells stay selected beside the message about them (#3864), kept as quoted at
+    // once: a narrow window's pane gives way to the message field before the table draws again.
+    else if (result === "added") {
+      setAsked(range);
+      keep?.({ sheet, range, quoted: true });
+    }
     return true;
   };
   const copyMarkdown = () => {
@@ -629,18 +691,24 @@ export function TableView({
             >
               <CopyFace copied={cellsCopy.copied}>Copy cells</CopyFace>
             </button>
-            {askCells && (
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                data-testid="ask-about-cells"
-                title={ASK_WORDS.title}
-                onClick={askRange}
-              >
-                {ASK_WORDS.action}
-              </button>
-            )}
+            {askCells &&
+              (asked === range ? (
+                <span className="table-quoted" data-testid="cells-quoted">
+                  <CheckIcon aria-hidden="true" />
+                  {ASK_WORDS.quoted}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  data-testid="ask-about-cells"
+                  title={ASK_WORDS.title}
+                  onClick={askRange}
+                >
+                  {ASK_WORDS.action}
+                </button>
+              ))}
             {askNote?.range === range && (
               // Said aloud by the reader's own action; here it stays in sight.
               <span data-testid="ask-cells-note">{askNote.words}</span>

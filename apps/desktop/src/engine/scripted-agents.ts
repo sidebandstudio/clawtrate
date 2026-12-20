@@ -43,6 +43,9 @@ export const SCRIPTED_TOOLS = [
   "mcp__mail__send",
 ];
 
+/** What a bot says when asked which row: an answer that names a row of a table asked about. */
+export const CITED_ROW = "Row 4 is the cheese, the dearest item.";
+
 /** What a bot says once it has forgotten something about the person. */
 export const FORGOTTEN = "I've let that go.";
 /** What a bot says once a call of `replace_memory` has ended, whatever it changed. */
@@ -176,6 +179,8 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
       },
       ...(/\band wait\b/i.test(text) ? [{ type: "pause" as const, ms: WAIT_MS }] : []),
     ];
+  // "which row …": an answer naming a row of the table the message asked about (#3864).
+  if (/\bwhich row\b/i.test(text)) return [{ type: "say", pieces: [CITED_ROW] }];
   if (/\bquestion\b/i.test(text))
     return [
       {

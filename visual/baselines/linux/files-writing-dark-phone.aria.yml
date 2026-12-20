@@ -91,7 +91,7 @@
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search library"
+    - searchbox "Search file names"
     - button "Filter and sort"
     - heading "Changed in this task" [level=3]
     - list "Changed in this task":

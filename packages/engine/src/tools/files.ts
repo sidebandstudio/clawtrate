@@ -17,6 +17,7 @@ import {
 import { join } from "node:path";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
+import { FILE_GONE } from "../wire/frames.ts";
 import { servedType } from "./send-file.ts";
 
 /** A `task.file` read answers at most this many bytes of the file. */
@@ -201,7 +202,14 @@ export function taskFileReader(record: EngineRecord, store: FileStore): DirectRe
     if (row === null) return { refused: "That file is not in the task." };
     const size = Number(row.size);
     const from = Math.min(offset as number, size);
-    const bytes = store.read(String(row.hash), from, Math.min(TASK_FILE_CHUNK_BYTES, size - from));
+    let bytes: Uint8Array;
+    try {
+      bytes = store.read(String(row.hash), from, Math.min(TASK_FILE_CHUNK_BYTES, size - from));
+    } catch (error) {
+      // Its bytes are no longer in the store: the file is gone, and says so (#3864).
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { refused: FILE_GONE };
+      throw error;
+    }
     return {
       value: {
         name: row.name,

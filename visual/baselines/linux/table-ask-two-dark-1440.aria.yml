@@ -223,7 +223,7 @@
             - gridcell
           - row "L7 Long descent 13.8 -300 Path https://maps.example/descent":
             - gridcell "L7"
-            - gridcell "Long descent"
+            - gridcell "Long descent" [selected]
             - gridcell "13.8"
             - gridcell "-300"
             - gridcell "Path"
@@ -256,6 +256,9 @@
             - gridcell "10"
             - gridcell "path"
             - gridcell "Lake again"
-      - status
+      - text: 1 row, 1 column
+      - button "Copy cells"
+      - text: Quoted
+      - status: 1 row, 1 column selected
   - status: Quoted trail-log.csv in your message
 - status

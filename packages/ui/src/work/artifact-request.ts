@@ -18,6 +18,11 @@ export type ArtifactRequest = {
   nonce: number;
   /** Opened from "Sent in chat" in Files (F-635): Previous and Next follow that list. */
   list?: "files";
+  /**
+   * Opened at the place an answer named (#3864): a table's row as the file numbers its rows, the
+   * heading row 1, selected whole; or a PDF's page, from 1.
+   */
+  at?: { row: number } | { page: number };
 };
 
 /**

@@ -23,6 +23,8 @@ import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
   action: "Ask about this",
+  /** Said where the action was, once the selected cells are quoted. */
+  quoted: "Quoted",
   title: "Ask about this (⌘L)",
   added: (title: string) => `Quoted ${title} in your message`,
   full: `One message can quote ${MAX_QUOTES} passages. Send it, or remove one, to quote more.`,
@@ -148,7 +150,8 @@ export function inSight(
 /**
  * The action for a selection in `bodyRef`'s reader: the button by the selection, or the sentence
  * that says one message holds no more, to be drawn right after the reader's body (so Tab reaches
- * it from there), in an element that is positioned. `onAsked` runs once a passage is added.
+ * it from there), in an element that is positioned. A passage added moves nothing: the person
+ * stays with the file, and the message field takes focus where it can be reached (#3864).
  * Offered only where the conversation has a message field: on a connection that can send. `ask`
  * adds a passage made elsewhere in the reader (a table's selected cells) the same way, or is null
  * where nothing is offered.
@@ -159,14 +162,12 @@ export function useAskAboutThis({
   title,
   place,
   announce,
-  onAsked,
 }: {
   bridge: ClawtrateBridge;
   bodyRef: RefObject<HTMLElement | null>;
   title: string;
   place: QuotePlace;
   announce: (text: string) => void;
-  onAsked: () => void;
 }): { action: ReactNode; ask: ((quote: Quote) => "added" | "full" | "nowhere") | null } {
   const [found, setFound] = useState<Found | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -249,10 +250,9 @@ export function useAskAboutThis({
       globalThis.getSelection?.()?.removeAllRanges();
       setFound(null);
       announce(ASK_WORDS.added(quote.title));
-      onAsked();
       return result;
     },
-    [bridge, place, announce, onAsked],
+    [bridge, place, announce],
   );
 
   // ⌘L with the selection in the reader: here it quotes, before the window's ⌘L would paste it.
