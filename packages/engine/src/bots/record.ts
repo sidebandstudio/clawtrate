@@ -73,7 +73,7 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
-import { nameInLine } from "./make.ts";
+import { madeLine, nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -603,11 +603,13 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   const failed = ok ? null : (failure ?? "unavailable");
   if (work === "create") {
     if (row.status !== "creating") return NOTHING;
-    return settled(
-      ok
-        ? { botId, status: "ready", bot, ...pictured(row, bot) }
-        : { botId, status: "failed", failure: failed },
-    );
+    const payload = ok
+      ? { botId, status: "ready", bot, ...pictured(row, bot) }
+      : { botId, status: "failed", failure: failed };
+    return {
+      events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok)],
+      effects: [],
+    };
   }
   if (work === "purge" && ok) {
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
@@ -1130,6 +1132,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           kind: "bot.settled",
           payload: { botId: row.id, done: row.pending, ...patch },
         });
+      }
+      if (row.status === "creating") {
+        events.push(...madeLine(state, row.id, patch.status === "ready", events));
       }
     }
     for (const bot of unknown.values()) {
