@@ -85,7 +85,9 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
-  // The job comes next after the name; the picture after it.
+  // The job picker and its editable text come between the name and the picture.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: "Choose a job" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("textbox", { name: "What is it for?" })).toBeFocused();
   await page.keyboard.type("Keeps my notes in order.");

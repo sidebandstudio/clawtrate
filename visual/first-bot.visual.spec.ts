@@ -200,3 +200,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+for (const size of SIZES.filter((size) => size.name === "1440" || size.name === "phone")) {
+  test.describe(`first job, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("#3631: switching jobs in setup preserves the name and sends only the chosen job", async ({
+      page,
+    }) => {
+      const dialog = await setup(page);
+      const jobs = dialog.getByRole("combobox", { name: "Choose a job" });
+      const field = dialog.getByRole("textbox", { name: "What is it for?" });
+      await jobs.selectOption("Research");
+      await expect(field).toHaveValue(/original sources/);
+      await jobs.selectOption("Daily brief");
+      const job = await field.inputValue();
+      expect(job).toContain("Ask before setting up a recurring brief");
+      expect(await madeAndAsked(page)).toEqual([]);
+      await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Juniper");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-job-daily-brief-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Create and set up" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect
+        .poll(() => madeAndAsked(page))
+        .toEqual([
+          { made: "Juniper", job },
+          { asked: "Set yourself up for the job you were made for." },
+        ]);
+    });
+  });
+}

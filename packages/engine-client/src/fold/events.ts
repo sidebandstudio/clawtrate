@@ -595,7 +595,11 @@ export const PROJECT: Record<string, Projector> = {
     const { payload } = event;
     const id = text(payload, "messageId");
     const known = record.messages.find((message) => message.id === id);
-    if (known?.status === "whole") return record;
+    if (
+      known !== undefined &&
+      (known.status !== "streaming" || known.role !== "bot" || known.turnId !== payload.turnId)
+    )
+      return record;
     const begun = begin(record, id, text(payload, "turnId"));
     const message: Message = {
       id,
@@ -616,7 +620,7 @@ export const PROJECT: Record<string, Projector> = {
       ordinal: known?.ordinal ?? Number(payload.ordinal),
       ...callsBeforeOf(payload.callsBefore ?? known?.callsBefore),
       // A reply's call is fixed by its first piece, and what was heard of it stays as told.
-      ...(known?.call === undefined ? callOf(payload.call) : { call: known.call }),
+      ...callOf(known === undefined ? payload.call : known.call),
       ...(known?.heardUpTo === undefined ? {} : { heardUpTo: known.heardUpTo }),
       // As the engine's projector keeps it: a brief comes with the reply's first row, and stays.
       ...briefOf(known === undefined ? payload.brief : known.brief),
