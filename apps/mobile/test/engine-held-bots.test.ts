@@ -6,7 +6,7 @@
 // engine-home-arrangement.test.ts. Every name and text is invented.
 
 import { scrollOffset, splash } from "./row-gestures.ts";
-import type { ClawtrateState } from "@clawtrate/core";
+import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { impactAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -15,6 +15,7 @@ import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
 import { homeWork } from "../src/lists.ts";
+import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { FONTS, S, themeFor } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
@@ -241,6 +242,83 @@ async function settle(check: () => boolean) {
   }
 }
 describe("Home on the engine", () => {
+  it("#3721: at large type a narrow Home names both copies of a bot, including in VoiceOver", async () => {
+    const before = native.window;
+    native.window = { ...before, width: 320, fontScale: 2 };
+    try {
+      const machines = createStore<readonly Runtime[]>([]);
+      const pair = async (generation: number) => {
+        const chat = await engineChat([]);
+        const runtime = chat.runtime({
+          generation,
+          machines,
+          arrangements: createArrangements(settings()),
+          redactExcerpt: (text) => text,
+          engineSession: {
+            host: `machine-${generation}.example`,
+            computer: "Garden Mac",
+            name: "iPhone",
+            forget: vi.fn(),
+          },
+        });
+        return { chat, runtime };
+      };
+      const one = await pair(1);
+      const two = await pair(2);
+      machines.set([one.runtime, two.runtime]);
+      const props = {
+        seen: {},
+        now: Date.now(),
+        kept: null,
+        onOpenBot: vi.fn(),
+        onDuplicate: vi.fn(),
+        onProfile: vi.fn(),
+        onNewTask: vi.fn(),
+        onOpenChat: vi.fn(),
+        onSettings: vi.fn(),
+        onSearch: vi.fn(),
+      };
+      const open = vi.fn();
+      const renderer = await drawOver(
+        one.chat,
+        (state) =>
+          createElement(Home, {
+            ...props,
+            state,
+            otherMachines: createElement(
+              RuntimeContext.Provider,
+              { value: two.runtime },
+              createElement(Home, {
+                ...props,
+                state: two.chat.me.client.state,
+                onOpenBot: open,
+                embedded: true,
+              }),
+            ),
+          }),
+        { runtime: one.runtime, dark: true },
+      );
+      const rows = renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-otto",
+      );
+      const toggles = renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "chats-toggle-otto",
+      );
+      expect(rows).toHaveLength(2);
+      for (const [index, row] of rows.entries()) {
+        const label = `Garden Mac ${index + 1}`;
+        expect(textOf(row)).toContain(label);
+        expect(row.props.accessibilityLabel).toContain(label);
+        expect(toggles[index]!.props.accessibilityLabel).toContain(label);
+      }
+      await act(async () => rows[1]!.props.onPress());
+      expect(open).toHaveBeenCalledWith("otto");
+      expect(props.onOpenBot).not.toHaveBeenCalled();
+    } finally {
+      native.window = before;
+    }
+  });
+
   it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {
     const drawn = await home();
     const control = () => one(drawn, "home").props.refreshControl.props;

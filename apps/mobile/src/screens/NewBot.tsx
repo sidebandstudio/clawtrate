@@ -61,6 +61,7 @@ import {
   type NewBotDraft,
   type useNewBotDraft,
 } from "../presentation/new-bot.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, FONTS, stacked, useTheme } from "../theme/index.ts";
 
@@ -150,7 +151,9 @@ function NewBot({
   const wide = width > height;
   const keyboard = useKeyboardHeight(wide);
   const largeText = stacked(fontScale);
-  const { send, client, redact, engine, simulator } = useRuntime();
+  const runtime = useRuntime();
+  const { send, client, redact, engine, simulator } = runtime;
+  const machine = sharedMachineLabel(runtime);
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
@@ -424,6 +427,7 @@ function NewBot({
           scrollEventThrottle={16}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
         >
+          {machine && <Txt color="text-muted">{machine}</Txt>}
           {onAccount ? (
             <View style={{ alignItems: "center" }}>
               <PictureForCapture choice={picture} size={56} svg={svg} />

@@ -78,7 +78,8 @@ import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-l
 import { Cleartext, ForgetComputer } from "./Connect.tsx";
 import { dotColor, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
-import { useRuntime } from "../runtime.ts";
+import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
+import { RuntimeContext, useRuntime } from "../runtime.ts";
 import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
@@ -482,10 +483,13 @@ function GatewayDetails({
   look: ModifierConfig[];
 }) {
   const { c } = useTheme();
-  const { send, redact, engine, engineSession } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, engine, engineSession } = runtime;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   // On the engine this is the machine's own page, under Machines.
-  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
+  const machine = engine
+    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    : undefined;
   const problem = gatewayProblem(connection, machine);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
@@ -630,6 +634,7 @@ export function Settings({
   visible,
   onClose,
   onOpenBot,
+  onAddMachine,
   layout,
   fullScreen = false,
   onStack = false,
@@ -653,13 +658,20 @@ export function Settings({
   onStack?: boolean;
   visible: boolean;
   onClose: () => void;
+  onAddMachine?: (() => void) | undefined;
   /** A bot tapped on Providers: Settings closes on it. */
   onOpenBot: (botId: string) => void;
 }) {
   const { connection } = state;
-  const { redact, send, sample, engine, engineSession, push } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, send, sample, engine, engineSession, push } = runtime;
+  const machines = useMachines(runtime);
   const { c, scheme } = useTheme();
-  const [page, setPage] = useState<Page | null>(null);
+  const [pathEnd, setPage] = useState<string | null>(null);
+  const detail = machines.find((each) => pathEnd === `machine-${each.generation}`);
+  const machinePage = pathEnd?.startsWith("machine-");
+  const page = machinePage ? "gateway" : (pathEnd as Page | null);
+  if (machinePage && !detail) setPage("gateways");
   const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
   const [recentSaveFailed, setRecentSaveFailed] = useState(false);
   const [usage, setUsage] = useState<{
@@ -683,7 +695,9 @@ export function Settings({
   const manage = engine === true && !sample && connection.canAdmin;
   const asked = updateAsked(update);
   const result = updateEnded(update);
-  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
+  const machine = engine
+    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    : undefined;
   const updateWords =
     manage && machine !== undefined && update && (phase !== "failed" || asked)
       ? updateView(update, {
@@ -730,10 +744,10 @@ export function Settings({
   // `follow`. On the open Duo, Usage sits in the pane beside Settings instead.
   const usagePages = usage ? ["usage", ...(usage.botId ? ["usage-bot"] : [])] : [];
   const usagePath = splitLayout ? [] : usagePages;
-  const path = [...(page ? [...(under ? [under] : []), page] : []), ...usagePath];
+  const path = [...(page ? [...(under ? [under] : []), pathEnd!] : []), ...usagePath];
   const follow = (next: string[]) => {
     const pages = next.filter((value) => value !== "usage" && value !== "usage-bot");
-    setPage((pages.at(-1) as Page | undefined) ?? null);
+    setPage(pages.at(-1) ?? null);
     if (!next.includes("usage")) {
       if (usagePath.length) setUsage(null);
     } else if (!next.includes("usage-bot"))
@@ -896,17 +910,53 @@ export function Settings({
         M.machines,
         <Form testID="machines" modifiers={look}>
           <Group>
-            <LinkRow
-              to="gateway"
-              label={machine ?? ""}
-              line={reachWords(connection.gatewayUrl)}
-              testID="machine-open"
-            />
+            {machines.length > 1 ? (
+              machines.map((each) => {
+                const link = each.client.state.connection;
+                const { label, dot } = GATEWAY_APPEARANCE[gatewayState(link)];
+                return (
+                  <LinkRow
+                    key={each.generation}
+                    to={`machine-${each.generation}`}
+                    label={machineLabel(each)}
+                    line={reachWords(link.gatewayUrl)}
+                    value={label}
+                    dot={dot === "disconnected" ? "off" : dot}
+                    testID={`machine-open-${each.generation}`}
+                  />
+                );
+              })
+            ) : (
+              <LinkRow
+                to="gateway"
+                label={machine ?? ""}
+                line={reachWords(connection.gatewayUrl)}
+                testID="machine-open"
+              />
+            )}
+            {onAddMachine && (
+              <UIButton
+                testID="add-machine"
+                label="Add machine"
+                onPress={() => {
+                  close();
+                  onAddMachine();
+                }}
+              />
+            )}
           </Group>
         </Form>,
       ),
     gateway: () =>
-      titled(machine ?? W.gateway, <GatewayDetails connection={connection} look={look} />),
+      detail
+        ? titled(
+            machineLabel(detail),
+            <RuntimeContext.Provider value={detail} key={detail.generation}>
+              <GatewayDetails connection={detail.client.state.connection} look={look} />
+            </RuntimeContext.Provider>,
+          )
+        : !machinePage &&
+          titled(machine ?? W.gateway, <GatewayDetails connection={connection} look={look} />),
     messages: () =>
       titled(
         MESSAGES,
@@ -1030,7 +1080,7 @@ export function Settings({
         {root}
         {shown.map((value) => (
           <NavigationDestination key={value} value={value}>
-            {pages[value]!()}
+            {pages[value.startsWith("machine-") ? "gateway" : value]!()}
           </NavigationDestination>
         ))}
       </NavigationStack>

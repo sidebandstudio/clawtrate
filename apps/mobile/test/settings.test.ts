@@ -174,6 +174,7 @@ function settings(
   more: Partial<Runtime> = {},
   extra: Partial<ClawtrateState> = {},
   onOpenBot: (botId: string) => void = () => {},
+  onAddMachine?: () => void,
 ) {
   const redact = (text: string) => text;
   const runtime = {
@@ -199,6 +200,7 @@ function settings(
           fullScreen: shape?.hasHinge === true,
           onClose,
           onOpenBot,
+          onAddMachine,
         }),
       ),
     );
@@ -594,6 +596,57 @@ describe("Settings' device switches on iPhone", () => {
         disabled: false,
       });
     });
+});
+
+it("#3721: Machines reconnects only the chosen computer and can add another pairing", () => {
+  const machines = createStore<readonly Runtime[]>([]);
+  const add = vi.fn();
+  const session = {
+    computer: "Garden Mac",
+    host: "garden.example",
+    name: "iPhone",
+    forget: vi.fn(),
+  };
+  const connection = {
+    ...initialState.connection,
+    computer: session.computer,
+    status: "disconnected" as const,
+    gatewayUrl: "wss://garden.example/ws",
+  };
+  const row = (generation: number) =>
+    ({
+      generation,
+      engine: true,
+      engineSession: session,
+      machines,
+      client: { state: { connection } },
+      send: vi.fn(async () => {}),
+      redact: (s: string) => s,
+    }) as unknown as Runtime;
+  const one = row(1),
+    two = row(2);
+  machines.set([one, two]);
+  const { renderer } = settings(
+    vi.fn(),
+    connection,
+    null,
+    () => {},
+    undefined,
+    true,
+    one,
+    {},
+    undefined,
+    add,
+  );
+  press(renderer, "gateway-details-open");
+  press(renderer, "machine-open-2");
+  expect(titles(renderer)).toEqual(["Garden Mac 2"]);
+  press(renderer, "reconnect");
+  expect(two.send).toHaveBeenCalledWith(expect.objectContaining({ type: "retry" }));
+  expect(one.send).not.toHaveBeenCalled();
+  back(renderer);
+  press(renderer, "add-machine");
+  expect(add).toHaveBeenCalledOnce();
 });
 
 it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machines leads to the machine's connection state, details, actual access and Forget (Simulator: the engine's F-002 join and F-003 F-009 Machines checks)", async () => {
