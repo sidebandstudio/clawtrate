@@ -5,7 +5,8 @@ import { serveComputer, type ComputerReply } from "./computer.ts";
 import { FILE_NOT_REMOVED_LINE, type ComputerHost } from "@clawtrate/engine";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
-import { startHostRuntime, type EngineHostRuntime } from "../host/runtime.ts";
+import { startEngineRuntime } from "../host/engine-runtime.ts";
+import type { EngineHostRuntime } from "../host/runtime.ts";
 import type { EngineAgents } from "./mode.ts";
 import type {
   EngineFileNotRemoved,
@@ -388,7 +389,7 @@ export function startDesktopEngine<Port>(
   const started = (async () => {
     try {
       const listening = await engine.ready;
-      const made = await startHostRuntime({
+      const made = await startEngineRuntime({
         kind: "desktop",
         displayName: "Clawtrate Desktop",
         version,
