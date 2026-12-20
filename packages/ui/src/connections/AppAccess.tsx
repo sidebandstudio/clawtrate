@@ -1,0 +1,547 @@
+// Settings › App access, the engine's owner alone: for each Google account, every bot and what it
+// may do there, read Gmail, save drafts and read the calendar, each Off or Allow and all off at
+// first. An account whose identity isn't confirmed offers nothing. Turning access off, for one
+// ability or all of a bot's, and disconnecting the account each ask first, naming who loses
+// access, from the state as it is now. Today's tab lists the account's attempts, allowed and
+// refused, without anything a bot read or wrote.
+
+import type {
+  Bot,
+  GoogleAbility,
+  GoogleAccount,
+  GoogleActivity,
+  HelloStamp,
+} from "@clawtrate/core";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Avatar } from "../Avatar.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { clockTime } from "../format.ts";
+import { CalendarIcon, EditIcon, LinkIcon, MailIcon, SendIcon } from "../icons.tsx";
+import type { SectionView } from "../bots/AccountsSection.tsx";
+import {
+  ABILITY_ORDER,
+  ABILITY_WORDS,
+  ACCESS_WORDS,
+  accountLine,
+  allowedFor,
+  renewFor,
+  botLine,
+  disconnectWords,
+  outcomeWord,
+  removeWords,
+  todays,
+  todayTab,
+  turnOffWords,
+} from "./words.ts";
+import "./app-access.css";
+
+const ICONS: Record<GoogleAbility, ReactNode> = {
+  read: <MailIcon />,
+  draft: <EditIcon />,
+  "calendar-read": <CalendarIcon />,
+};
+
+type Asking = { kind: "off"; ability: GoogleAbility } | { kind: "remove" } | { kind: "disconnect" };
+type Activity =
+  | { status: "reading" }
+  | { status: "failed" }
+  | { status: "read"; rows: GoogleActivity[]; at: number };
+
+/** The accounts Settings shows: only to the owner, and only once there is one. */
+export const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
+  accounts && accounts.length > 0 ? accounts : null;
+
+/** The bots with any access to the account, by name, in the bots' order. */
+const losingNames = (account: GoogleAccount, bots: readonly Bot[]) =>
+  bots.filter((bot) => account.allowed.some((each) => each.botId === bot.id));
+
+export function useAppAccessSection({
+  bots,
+  back,
+  announce,
+  shown,
+}: {
+  bots: readonly Bot[];
+  back: ReactNode;
+  announce: (text: string) => void;
+  shown: boolean;
+}): SectionView {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const accounts = state.connections?.accounts ?? [];
+  const reviewed = state.connections?.reviewed ?? 0;
+  const { gatewayId, target, hello } = state.connection;
+  const stamp: HelloStamp = { gatewayId, target, hello };
+  const id = useId();
+
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const account =
+    accounts.find((each) => each.id === accountId) ??
+    accounts.find((each) => each.state === "connected" && each.confirmed) ??
+    accounts[0];
+  // The account shown stays shown: disconnecting it never moves the section to another.
+  if (account && accountId === null) setAccountId(account.id);
+  const [botId, setBotId] = useState<string | null>(null);
+  const bot = bots.find((each) => each.id === botId) ?? bots[0];
+  const [tab, setTab] = useState<"access" | "today">("access");
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [why, setWhy] = useState(false);
+  const [activity, setActivity] = useState<{ of: string; read: Activity } | null>(null);
+  const [reads, setReads] = useState(0);
+  const askRef = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+
+  const allowed = account && bot ? allowedFor(account, bot.id) : [];
+  // Allowed before the bot last changed: shown off, with a line, until the owner allows it again.
+  const renew = account && bot ? renewFor(account, bot.id) : [];
+  const canGrant = !!account && account.state === "connected" && account.confirmed;
+  const losing = account ? losingNames(account, bots) : [];
+
+  // A question stays only while it is still true: an ability turned off elsewhere, or an account
+  // gone, takes it away.
+  const stillAsking =
+    asking !== null &&
+    !!account &&
+    (asking.kind === "disconnect"
+      ? account.state !== "disconnected"
+      : asking.kind === "remove"
+        ? allowed.length > 0
+        : allowed.includes(asking.ability));
+  useEffect(() => {
+    if (asking && !stillAsking) setAsking(null);
+  }, [asking, stillAsking]);
+  useEffect(() => {
+    if (stillAsking) askRef.current?.querySelector<HTMLElement>("button")?.focus();
+  }, [stillAsking, asking?.kind]);
+
+  // Today's attempts: read for the account shown, again each time Today opens.
+  const accountShown = shown ? account?.id : undefined;
+  useEffect(() => {
+    if (!accountShown) return;
+    let current = true;
+    setActivity({ of: accountShown, read: { status: "reading" } });
+    bridge
+      .invoke({
+        type: "readGoogleActivity",
+        connectionId: accountShown,
+        since: Date.now() - 86_400_000,
+        stamp: { gatewayId, target, hello },
+      })
+      .then(
+        (rows) =>
+          current &&
+          setActivity({ of: accountShown, read: { status: "read", rows, at: Date.now() } }),
+        () => current && setActivity({ of: accountShown, read: { status: "failed" } }),
+      );
+    return () => {
+      current = false;
+    };
+  }, [bridge, accountShown, gatewayId, target, hello, reads]);
+  const read = activity?.of === account?.id ? activity?.read : undefined;
+  const today = read?.status === "read" ? todays(read.rows, read.at) : null;
+
+  const close = () => {
+    setAsking(null);
+    requestAnimationFrame(() => opener.current?.focus());
+  };
+  const ask = (next: Asking, from: HTMLElement) => {
+    opener.current = from;
+    setError(null);
+    setAsking(next);
+  };
+  const run = async (work: () => Promise<unknown>, said: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      announce(said);
+      setAsking(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setAccess = (abilities: GoogleAbility[], mode: "off" | "allow") =>
+    bridge.invoke({
+      type: "setGoogleAccess",
+      connectionId: account!.id,
+      botId: bot!.id,
+      abilities,
+      mode,
+      reviewed,
+      stamp,
+    });
+
+  const head = account && (
+    <div className="facts settings-card aa-pick">
+      <div className="b-row">
+        <span className="aa-mark" aria-hidden="true">
+          <LinkIcon />
+        </span>
+        <span className="b-row-main">
+          <span id={`${id}-account`}>{ACCESS_WORDS.google}</span>
+          <small data-testid="access-account-state">{accountLine(account)}</small>
+        </span>
+        <select
+          className="input aa-choose"
+          aria-label={ACCESS_WORDS.account}
+          value={account.id}
+          onChange={(event) => {
+            setAccountId(event.target.value);
+            setAsking(null);
+            setError(null);
+          }}
+        >
+          {accounts.map((each) => (
+            <option key={each.id} value={each.id}>
+              {each.address}
+            </option>
+          ))}
+        </select>
+      </div>
+      {bot && (
+        <div className="b-row">
+          <Avatar bot={bot} className="aa-avatar" />
+          <span className="b-row-main">
+            <span>{ACCESS_WORDS.bot}</span>
+            <small data-testid="access-bot-line">{botLine(account, bot.id)}</small>
+          </span>
+          <select
+            className="input aa-choose"
+            aria-label={ACCESS_WORDS.bot}
+            value={bot.id}
+            onChange={(event) => {
+              setBotId(event.target.value);
+              setAsking(null);
+              setError(null);
+            }}
+          >
+            {bots.map((each) => (
+              <option key={each.id} value={each.id}>
+                {each.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+    </div>
+  );
+
+  const tabs = account && (
+    <div className="seg aa-tabs" role="tablist" aria-label={ACCESS_WORDS.section}>
+      {(["access", "today"] as const).map((each) => (
+        <button
+          key={each}
+          type="button"
+          role="tab"
+          aria-selected={tab === each}
+          tabIndex={tab === each ? 0 : -1}
+          onClick={() => {
+            setTab(each);
+            if (each === "today") setReads((n) => n + 1);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            const next = tab === "access" ? "today" : "access";
+            setTab(next);
+            if (next === "today") setReads((n) => n + 1);
+            requestAnimationFrame(() =>
+              event.currentTarget.parentElement
+                ?.querySelector<HTMLElement>('[aria-selected="true"]')
+                ?.focus(),
+            );
+          }}
+        >
+          {each === "access" ? ACCESS_WORDS.access : todayTab(today?.length ?? null)}
+        </button>
+      ))}
+    </div>
+  );
+
+  const question = (title: string, body: string, act: string, onAct: () => void) => (
+    <div
+      className="facts settings-card aa-ask"
+      role="group"
+      aria-labelledby={`${id}-ask`}
+      ref={askRef}
+      data-testid="access-confirm"
+    >
+      <h4 id={`${id}-ask`}>{title}</h4>
+      <p>{body}</p>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="b-actions">
+        <button type="button" className="button" data-variant="quiet" onClick={close}>
+          {ACCESS_WORDS.cancel}
+        </button>
+        <button
+          type="button"
+          className="button"
+          data-tone="danger"
+          disabled={busy}
+          aria-busy={busy || undefined}
+          onClick={onAct}
+        >
+          {act}
+        </button>
+      </div>
+    </div>
+  );
+
+  const disconnectQuestion =
+    account &&
+    asking?.kind === "disconnect" &&
+    stillAsking &&
+    (() => {
+      const words = disconnectWords(
+        account.address,
+        losing.map((each) => each.name),
+      );
+      return question(words.title, words.body, ACCESS_WORDS.disconnectNow, () =>
+        run(
+          () =>
+            bridge.invoke({
+              type: "disconnectGoogle",
+              connectionId: account.id,
+              losing: losing.map((each) => each.id),
+              stamp,
+            }),
+          `${account.address} disconnected`,
+        ),
+      );
+    })();
+
+  const disconnectLink = account && account.state !== "disconnected" && (
+    <div className="aa-bar">
+      <span />
+      <button
+        type="button"
+        className="link-button aa-quiet"
+        onClick={(event) => ask({ kind: "disconnect" }, event.currentTarget)}
+      >
+        {ACCESS_WORDS.disconnect}
+      </button>
+    </div>
+  );
+
+  const notice = (title: string, line: string) => (
+    <div className="facts settings-card aa-notice" data-testid="access-notice">
+      <h4>{title}</h4>
+      <p>{line}</p>
+    </div>
+  );
+
+  let accessBody: ReactNode = null;
+  if (account && account.state === "disconnected")
+    accessBody = notice(ACCESS_WORDS.disconnected, ACCESS_WORDS.disconnectedLine(account.address));
+  else if (account && !account.confirmed)
+    accessBody = (
+      <>
+        {notice(ACCESS_WORDS.waiting, ACCESS_WORDS.waitingLine(account.address))}
+        {disconnectLink}
+        {disconnectQuestion}
+      </>
+    );
+  else if (account && account.state === "needs-reconnect")
+    accessBody = (
+      <>
+        {notice(ACCESS_WORDS.signInAgain, ACCESS_WORDS.signInAgainLine(account.address))}
+        {disconnectLink}
+        {disconnectQuestion}
+      </>
+    );
+  else if (account && !bot)
+    accessBody = (
+      <>
+        <p className="aa-line">{ACCESS_WORDS.noBots}</p>
+        {disconnectLink}
+        {disconnectQuestion}
+      </>
+    );
+  else if (account && bot) {
+    const offQuestion =
+      asking?.kind === "off" &&
+      stillAsking &&
+      (() => {
+        const words = turnOffWords(bot.name, asking.ability, account.address);
+        return question(words.title, words.body, ACCESS_WORDS.turnOff, () =>
+          run(
+            () => setAccess([asking.ability], "off"),
+            `${ABILITY_WORDS[asking.ability].name} off for ${bot.name}`,
+          ),
+        );
+      })();
+    const removeQuestion =
+      asking?.kind === "remove" &&
+      stillAsking &&
+      (() => {
+        const words = removeWords(bot.name, allowed, account.address);
+        return question(words.title, words.body, ACCESS_WORDS.removeAccess, () =>
+          run(() => setAccess(allowed, "off"), `${bot.name}'s access removed`),
+        );
+      })();
+    accessBody = (
+      <>
+        <h4 className="b-group">{ACCESS_WORDS.allowTo(bot.name)}</h4>
+        <div className="facts settings-card aa-abilities">
+          {ABILITY_ORDER.map((ability) => {
+            const words = ABILITY_WORDS[ability];
+            const held = account.offered.includes(ability);
+            const on = allowed.includes(ability);
+            return (
+              <div className="b-row" key={ability}>
+                <span className="aa-icon">{ICONS[ability]}</span>
+                <span className="b-row-main">
+                  <span id={`${id}-${ability}`}>{words.name}</span>
+                  <small data-renew={renew.includes(ability) || undefined}>
+                    {!held
+                      ? ACCESS_WORDS.notHeld
+                      : renew.includes(ability)
+                        ? ACCESS_WORDS.renew(bot.name)
+                        : words.line}
+                  </small>
+                </span>
+                <button
+                  type="button"
+                  className="b-switch"
+                  role="switch"
+                  aria-checked={on}
+                  aria-labelledby={`${id}-${ability}`}
+                  data-testid={`access-${ability}`}
+                  disabled={!canGrant || (!held && !on) || busy}
+                  aria-busy={busy || undefined}
+                  onClick={(event) => {
+                    if (on) return ask({ kind: "off", ability }, event.currentTarget);
+                    setAsking(null);
+                    void run(
+                      () => setAccess([ability], "allow"),
+                      `${words.name} allowed for ${bot.name}`,
+                    );
+                  }}
+                />
+              </div>
+            );
+          })}
+          <div className="b-row">
+            <span className="aa-icon">
+              <SendIcon />
+            </span>
+            <span className="b-row-main">
+              <span>{ACCESS_WORDS.send}</span>
+              <small>{ACCESS_WORDS.sendLine}</small>
+            </span>
+            <span className="settings-state">
+              <span className="status-dot" aria-hidden="true" />
+              {ACCESS_WORDS.off}
+            </span>
+          </div>
+        </div>
+        {error && asking === null && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="aa-bar">
+          <span className="aa-line">{why ? ACCESS_WORDS.whyNote : ACCESS_WORDS.whyLine}</span>
+          <button
+            type="button"
+            className="link-button"
+            aria-expanded={why}
+            onClick={() => setWhy(!why)}
+          >
+            {why ? ACCESS_WORDS.close : ACCESS_WORDS.why}
+          </button>
+        </div>
+        {offQuestion}
+        <div className="aa-bar">
+          <button
+            type="button"
+            className="button"
+            data-tone="danger"
+            disabled={allowed.length === 0 || busy}
+            onClick={(event) => ask({ kind: "remove" }, event.currentTarget)}
+          >
+            {ACCESS_WORDS.remove(bot.name)}
+          </button>
+          <button
+            type="button"
+            className="link-button aa-quiet"
+            onClick={(event) => ask({ kind: "disconnect" }, event.currentTarget)}
+          >
+            {ACCESS_WORDS.disconnect}
+          </button>
+        </div>
+        {removeQuestion}
+        {disconnectQuestion}
+      </>
+    );
+  }
+
+  const todayBody =
+    read === undefined || read.status === "reading" ? (
+      <p className="aa-line" aria-busy="true">
+        {ACCESS_WORDS.loading}
+      </p>
+    ) : read.status === "failed" ? (
+      <div className="aa-bar">
+        <span className="aa-line">{ACCESS_WORDS.readFailed}</span>
+        <button type="button" className="link-button" onClick={() => setReads((n) => n + 1)}>
+          {ACCESS_WORDS.tryAgain}
+        </button>
+      </div>
+    ) : today!.length === 0 ? (
+      notice(ACCESS_WORDS.noAttempts, ACCESS_WORDS.noAttemptsLine)
+    ) : (
+      <ul className="facts settings-card aa-today" data-testid="access-today">
+        {today!.map((row) => {
+          const who = bots.find((each) => each.id === row.botId);
+          const named = row.botName !== null && who ? who : null;
+          const outcome = outcomeWord(row.outcome);
+          return (
+            <li className="b-row" key={row.id}>
+              {named ? (
+                <Avatar bot={named} className="aa-avatar" />
+              ) : (
+                <span className="aa-icon">{ICONS[row.ability]}</span>
+              )}
+              <span className="b-row-main">
+                <span>{ABILITY_WORDS[row.ability].name}</span>
+                <small>
+                  {row.botName ?? ACCESS_WORDS.removedBot} · {clockTime(row.at)}
+                </small>
+              </span>
+              <span className="settings-state" data-tone={outcome.tone}>
+                <span className="status-dot" aria-hidden="true" data-tone={outcome.tone} />
+                {outcome.word}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    );
+
+  return {
+    title: ACCESS_WORDS.section,
+    back,
+    body: (
+      <div className="settings-cards app-access" data-testid="app-access">
+        {head}
+        {tabs}
+        <div
+          role="tabpanel"
+          aria-label={tab === "access" ? ACCESS_WORDS.access : ACCESS_WORDS.today}
+        >
+          {tab === "access" ? accessBody : todayBody}
+        </div>
+        <p className="aa-note">{ACCESS_WORDS.ownerOnly}</p>
+      </div>
+    ),
+    foot: null,
+  };
+}

@@ -1,0 +1,44 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "App access"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "App access":
+  - heading "App access" [level=3]
+  - text: Google Disconnected
+  - combobox "Account":
+    - option "desk@example.com" [selected]
+    - option "club@example.com"
+  - text: Bot Account disconnected
+  - combobox "Bot":
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto" [selected]
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - tablist "App access":
+    - tab "Access" [selected]
+    - tab "Today · 2"
+  - tabpanel "Access":
+    - heading "Account disconnected" [level=4]
+    - paragraph: No bot has access to desk@example.com. Other accounts are unchanged.
+  - paragraph: Only the owner sees this. It never shows mail, events or drafts.
+  - status: desk@example.com disconnected
+- status

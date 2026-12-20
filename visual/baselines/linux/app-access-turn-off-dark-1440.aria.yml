@@ -1,0 +1,58 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "App access"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "App access":
+  - heading "App access" [level=3]
+  - text: Google Connected
+  - combobox "Account":
+    - option "desk@example.com" [selected]
+    - option "club@example.com"
+  - text: Bot 1 allowed · Sending off
+  - combobox "Bot":
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto" [selected]
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - tablist "App access":
+    - tab "Access" [selected]
+    - tab "Today · 2"
+  - tabpanel "Access":
+    - heading "Allow Otto to" [level=4]
+    - text: Read Gmail Find and read email.
+    - switch "Read Gmail"
+    - text: Save drafts Write a draft in Gmail. It is never sent.
+    - switch "Save drafts"
+    - text: Read calendar See events and their times.
+    - switch "Read calendar" [checked]
+    - text: Send email Not offered here. Off Google's draft permission can mention sending.
+    - button "Why?"
+    - group "Turn off Read calendar for Otto?":
+      - heading "Turn off Read calendar for Otto?" [level=4]
+      - paragraph: Otto loses access to reading the calendar on desk@example.com. Other bots keep theirs.
+      - button "Cancel"
+      - button "Turn off"
+    - button "Remove Otto's access"
+    - button "Disconnect account"
+  - paragraph: Only the owner sees this. It never shows mail, events or drafts.
+  - status
+- status

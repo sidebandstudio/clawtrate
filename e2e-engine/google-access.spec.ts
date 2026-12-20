@@ -1,0 +1,285 @@
+// Settings › App access on an engine of the check's own (#3635), with Google played by a stand-in
+// on this computer: two accounts and two bots. Every bot starts off; Wren is allowed to read the
+// calendar on one account and Moss is not; both try, and today's attempts show one allowed and one
+// refused. Turning Wren's access off names Wren first, and Wren is refused after. Disconnecting
+// names the bot that loses access. The other account, whose identity was never confirmed, offers
+// no access at all. No real account is used and nothing leaves this computer.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { randomBytes, randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { signInGoogle } from "../apps/desktop/src/host/google.ts";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "../packages/agents/src/index.ts";
+import { createEngineClient, type EngineSocket } from "../packages/engine-client/src/index.ts";
+import { startEngine } from "../packages/engine/src/index.ts";
+import type { ConnectionAccess } from "../packages/engine/src/wire/frames.ts";
+import { googleServer } from "../packages/engine/test/google-server.ts";
+import { settingsPage } from "./settings-page.ts";
+
+const DESK = "desk@example.com";
+const CLUB = "club@example.com";
+
+/** A bot told to read the desk calendar tries to, by the engine's own tool. */
+function readsCalendar(): AgentAdapter {
+  const probe = new ScriptedAgent({ turns: [] });
+  return {
+    kind: "scripted",
+    capabilities: () => probe.capabilities(),
+    async openSession(input) {
+      const script: ScriptStep[][] = [];
+      const session = await new ScriptedAgent({ turns: script }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn(turn) {
+          script.push([
+            { type: "tool", id: "calendar", tool: "read_calendar", input: { account: DESK } },
+            { type: "say", pieces: ["I looked."] },
+          ]);
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+}
+
+test("#3635: the owner allows one bot one ability, sees today's attempts, turns it off and disconnects, each naming who loses access", async ({
+  page,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "google-access-"));
+  const home = join(dir, "engine");
+  const remote = await googleServer();
+  const ownerSecret = randomBytes(48).toString("base64url");
+  let owner = createEngineClient({
+    credential: ownerSecret,
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+  });
+  let engine: Awaited<ReturnType<typeof startEngine>> | undefined;
+  let runtime: EngineHostRuntime | undefined;
+  let web: ReturnType<typeof startWebHost> | undefined;
+  /** The engine on this home, the stand-in's keychain kept, and the owner connected to it. */
+  const open = async () => {
+    engine = await startEngine({
+      home,
+      ownerSecret,
+      env: {},
+      google: remote.google,
+      agents: new Map([
+        ["codex", readsCalendar()],
+        ["claude", readsCalendar()],
+      ]),
+    });
+    await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+    await expect.poll(() => owner.state.connection.status).toBe("connected");
+  };
+  try {
+    await open();
+
+    // Two accounts signed in on the stand-in, each its own Google identity. Desk goes last: the
+    // stand-in answers only the latest sign-in's token.
+    for (const address of [CLUB, DESK]) {
+      remote.fake.address = address;
+      remote.fake.subject = randomUUID();
+      const signedIn = await signInGoogle(
+        owner,
+        { kind: "connection.connect", groups: ["mail", "calendar"] },
+        { remote: false },
+        new AbortController().signal,
+        remote.browser,
+      );
+      expect(signedIn.kind).toBe("connected");
+    }
+    // Club stands for an account the engine never confirmed, as one connected before it checked:
+    // the engine is closed, its identity taken off the record, and the engine started again.
+    owner.stop();
+    await engine!.close();
+    const record = new DatabaseSync(join(home, "record.sqlite"));
+    try {
+      record.prepare("UPDATE connections SET subject_key = NULL WHERE address = ?").run(CLUB);
+    } finally {
+      record.close();
+    }
+    owner = createEngineClient({
+      credential: ownerSecret,
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    await open();
+    await expect
+      .poll(() =>
+        Object.fromEntries(
+          owner.state.connections?.accounts.map(({ address, confirmed }) => [address, confirmed]) ??
+            [],
+        ),
+      )
+      .toEqual({ [CLUB]: false, [DESK]: true });
+    const made: string[] = [];
+    for (const name of ["Wren", "Moss"]) {
+      const { made: ids } = await owner.command("bot.create", {
+        name,
+        job: "Keeps the week in order.",
+        agent: "codex",
+      });
+      made.push(ids[0]!);
+    }
+    const [wren, moss] = made as [string, string];
+    for (const id of made) await expect.poll(() => owner.bot(id)?.status === "ready").toBe(true);
+    const desk = owner.state.connections!.accounts.find((each) => each.address === DESK)!.id;
+
+    runtime = (await startHostRuntime({
+      kind: "web",
+      displayName: "Clawtrate Web",
+      version: "0.2.0",
+      engine: { port: engine!.port, ownerSecret, engineId: engine!.engineId, dropped() {} },
+    })) as EngineHostRuntime;
+    const token = createAccessToken();
+    web = startWebHost({
+      runtime,
+      staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+      host: "127.0.0.1",
+      port: 0,
+      accessToken: token,
+    });
+    await new Promise((listening) => web!.server.once("listening", listening));
+    const { port } = web.server.address() as AddressInfo;
+    await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+    await expect(
+      page.getByTestId("bot-list").getByRole("button", { name: "Wren", exact: true }),
+    ).toBeVisible();
+
+    const settings = settingsPage(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    await settings.getByRole("button", { name: "App access", exact: true }).click();
+    const access = page.getByTestId("app-access");
+    await expect(access.getByRole("combobox", { name: "Account" })).toHaveValue(desk);
+    const pick = (name: string) =>
+      access.getByRole("combobox", { name: "Bot" }).selectOption({ label: name });
+    const ability = (name: string) => access.getByRole("switch", { name, exact: true });
+    const abilities = ["Read Gmail", "Save drafts", "Read calendar"];
+
+    // Every bot starts off on both accounts: a sign-in alone gives nothing.
+    for (const name of ["Wren", "Moss"]) {
+      await pick(name);
+      for (const each of abilities)
+        await expect(ability(each)).toHaveAttribute("aria-checked", "false");
+      await expect(access.getByTestId("access-bot-line")).toHaveText("All access off");
+    }
+
+    // Wren may read the calendar; Moss and the other abilities stay off.
+    await pick("Wren");
+    await ability("Read calendar").click();
+    await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "true");
+    await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
+    for (const each of ["Read Gmail", "Save drafts"])
+      await expect(ability(each)).toHaveAttribute("aria-checked", "false");
+    await pick("Moss");
+    for (const each of abilities)
+      await expect(ability(each)).toHaveAttribute("aria-checked", "false");
+
+    // Each bot tries to read the calendar.
+    const attempts = async () =>
+      (
+        (await owner.read("connection.log", { connectionId: desk })) as {
+          entries: ConnectionAccess[];
+        }
+      ).entries;
+    const tries = async (botId: string, count: number) => {
+      const { made: task } = await owner.command("task.create", { botId, title: "This week" });
+      await owner.command("message.send", { taskId: task[0]!, text: "What is on this week?" });
+      await expect
+        .poll(async () => (await attempts()).filter((e) => e.outcome !== "pending").length)
+        .toBe(count);
+    };
+    await tries(wren, 1);
+    await tries(moss, 2);
+    expect((await attempts()).map(({ botId, outcome }) => [botId, outcome])).toEqual([
+      [moss, "blocked"],
+      [wren, "ok"],
+    ]);
+
+    // Today's attempts, newest first, by bot and ability, with no content.
+    await access.getByRole("tab", { name: /^Today/ }).click();
+    const today = access.getByTestId("access-today").getByRole("listitem");
+    await expect(today).toHaveCount(2);
+    await expect(today.nth(0)).toContainText("Read calendar");
+    await expect(today.nth(0)).toContainText("Moss");
+    await expect(today.nth(0)).toContainText("Refused");
+    await expect(today.nth(1)).toContainText("Wren");
+    await expect(today.nth(1)).toContainText("Allowed");
+    await expect(access.getByRole("tab", { name: "Today · 2" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    // Turning Wren's access off asks first, naming Wren, then Wren is refused.
+    await access.getByRole("tab", { name: "Access" }).click();
+    await pick("Wren");
+    await ability("Read calendar").click();
+    const ask = access.getByTestId("access-confirm");
+    await expect(ask.getByRole("heading")).toHaveText("Turn off Read calendar for Wren?");
+    await expect(ask).toContainText(`Wren loses access to reading the calendar on ${DESK}.`);
+    await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "true");
+    await ask.getByRole("button", { name: "Turn off" }).click();
+    await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "false");
+    await expect(ask).toHaveCount(0);
+    await tries(wren, 3);
+    expect((await attempts())[0]).toMatchObject({ botId: wren, outcome: "blocked" });
+
+    // An Allow set before the bot changed is refused at use: it shows off, asking for a fresh one,
+    // and allowing it again makes it current.
+    await pick("Moss");
+    await ability("Read Gmail").click();
+    await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "true");
+    await owner.command("bot.update", { botId: moss, agent: "claude" });
+    await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "false");
+    await expect(access.getByTestId("access-bot-line")).toHaveText("Needs a fresh Allow");
+    await expect(
+      access.getByText("Allowed before Moss changed. Allow it again to use it."),
+    ).toBeVisible();
+    const grant = () => owner.state.connections!.accounts.find((each) => each.id === desk)!;
+    expect(grant().renew).toEqual([{ botId: moss, ability: "read" }]);
+    // The bot's settings are written after the change; until then the engine takes no new Allow.
+    await expect(async () => {
+      if ((await ability("Read Gmail").getAttribute("aria-checked")) === "false")
+        await ability("Read Gmail").click();
+      await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "true", {
+        timeout: 1000,
+      });
+    }).toPass();
+    await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
+    expect(grant()).toMatchObject({ allowed: [{ botId: moss, ability: "read" }], renew: [] });
+
+    // Disconnecting names who loses access: Moss.
+    await access.getByRole("button", { name: "Disconnect account" }).click();
+    await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${DESK}?`);
+    await expect(ask).toContainText("Moss loses access.");
+    await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
+    await expect(access.getByRole("switch")).toHaveCount(0);
+    expect(remote.fake.revocations).toBe(1);
+
+    // The account never confirmed offers no access at all.
+    await access.getByRole("combobox", { name: "Account" }).selectOption({ label: CLUB });
+    await expect(access.getByTestId("access-notice")).toContainText(
+      "Waiting to confirm this account",
+    );
+    await expect(access.getByTestId("access-account-state")).toHaveText("Waiting to confirm");
+    await expect(access.getByRole("switch")).toHaveCount(0);
+    await expect(access.getByRole("button", { name: "Disconnect account" })).toBeVisible();
+  } finally {
+    owner.stop();
+    await web?.close().catch(() => {});
+    await runtime?.stop().catch(() => {});
+    await engine?.close();
+    await remote.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
