@@ -109,6 +109,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.workspace.search": "operate",
   // What the bot's agent offers to run by name: names and the program's words for them.
   "bot.commands": "read",
+  "skills.inventory": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
   // What became of a removed subscription's folder, and where it is on the engine's computer.
