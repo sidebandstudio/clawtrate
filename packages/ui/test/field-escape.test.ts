@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { fieldEscape, holdsContent } from "../src/Composer.tsx";
 
 const press = { repeat: false, isComposing: false, keyCode: 27 };
-const field = { menu: false, otherMenu: false, draft: false };
+const field = { menu: false, sheet: false, draft: false };
 const nothing = { text: "", files: [], tokens: [], quotes: [], linked: [] };
 
 describe("Escape in the message field", () => {
@@ -20,7 +20,11 @@ describe("Escape in the message field", () => {
     expect(fieldEscape(press, { ...field, draft: true, menu: true })).toBe("menu");
     // The menu closed, the next Escape leaves the run alone too.
     expect(fieldEscape(press, { ...field, draft: true })).toBeNull();
-    expect(fieldEscape(press, { ...field, draft: true, otherMenu: true })).toBeNull();
+  });
+
+  it("F-097: a menu in sight closes before the run stops, and the call's sheet keeps the run", () => {
+    expect(fieldEscape(press, { ...field, menu: true, sheet: true })).toBe("menu");
+    expect(fieldEscape(press, { ...field, sheet: true })).toBeNull();
   });
 
   it("F-097: with only a file attached leaves the run alone, as a draft", () => {

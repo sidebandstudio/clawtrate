@@ -83,7 +83,7 @@ import {
   type SendMode,
 } from "./live.ts";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
-import { Menu, type MenuEntry } from "./Menu.tsx";
+import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
 import {
   chipTag,
   chosenText,
@@ -247,19 +247,19 @@ export const holdsContent = (draft: {
   draft.linked.length > 0;
 
 /**
- * What Escape in the message field does while a run can be stopped. A menu left open as focus came
- * back to the field (⌘I) takes it first: the composer's own closes, and with another open the run
- * goes on. Then it stops the run, as ⌘. does, but only from an empty field: Escape also dismisses
- * a mistake, and a draft, files included, keeps the run. A held key's repeats stop nothing, nor
- * does an Escape an input method took (229, as for Enter).
+ * What Escape in the message field does while a run can be stopped. A menu in sight as focus came
+ * back to the field (⌘I) takes it first and closes, the composer's own or one left open elsewhere;
+ * with the call's sheet open the sheet takes it. Then it stops the run, as ⌘. does, but only from an
+ * empty field: Escape also dismisses a mistake, and a draft, files included, keeps the run. A held
+ * key's repeats stop nothing, nor does an Escape an input method took (229, as for Enter).
  */
 export function fieldEscape(
   event: { repeat: boolean; isComposing: boolean; keyCode: number },
-  field: { menu: boolean; otherMenu: boolean; draft: boolean },
+  field: { menu: boolean; sheet: boolean; draft: boolean },
 ): "menu" | "stop" | null {
   if (event.repeat || event.isComposing || event.keyCode === 229) return null;
   if (field.menu) return "menu";
-  return field.otherMenu || field.draft ? null : "stop";
+  return field.sheet || field.draft ? null : "stop";
 }
 
 export type Notice = {
@@ -1701,18 +1701,19 @@ export function Composer({
       }
     }
     // An open picker took Escape first (above).
+    const closeShown = event.key === "Escape" ? menuInSight() : undefined;
     const escape =
       event.key === "Escape" &&
       view.stoppable &&
       fieldEscape(event.nativeEvent, {
-        menu: menu !== null,
-        otherMenu: call?.sheet || document.querySelector('[role="menu"]') !== null,
+        menu: closeShown !== undefined,
+        sheet: call?.sheet === true,
         draft: hasContent,
       });
     if (escape) {
       event.preventDefault();
       event.stopPropagation();
-      if (escape === "menu") setMenuState(null);
+      if (escape === "menu") closeShown!();
       else stop(view.stoppable!);
       return;
     }
