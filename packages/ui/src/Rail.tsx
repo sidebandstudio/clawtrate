@@ -54,7 +54,7 @@ import {
   type ShownStamp,
 } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
-import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
+import { computerLabel, engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
@@ -1046,7 +1046,7 @@ export const Rail = memo(function Rail({
   // address, which is only this window's way to it. A paired app is told the computer's name.
   const engineAt = connection.engine
     ? {
-        computer: (connection.computer ?? "this computer").replace(/^this /, "This "),
+        computer: computerLabel(connection.computer),
         state:
           loading ??
           (connection.status === "connected"

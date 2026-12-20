@@ -223,7 +223,14 @@ async function drive(page: Page, pid: number): Promise<Verdict> {
       .evaluate<boolean>(`typeof window.clawtrateHost?.desktopUpdates?.get === "function"`)
       .then((ok) => (ok ? true : null)),
   );
-  const first = await snapshot();
+  // The app checked is an older release, whose bridge can exist before its handler is registered:
+  // ask again until it answers. Anything else it says is an answer, and stops the check.
+  const first = await until("the update handler", 120_000, () =>
+    snapshot().catch((error: unknown) => {
+      if (/No handler registered/.test(String(error))) return null;
+      throw error;
+    }),
+  );
   result.initial = first;
   log(`initial ${JSON.stringify(first.state)} track ${first.selectedTrack}`);
   await page.evaluate(

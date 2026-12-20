@@ -23,8 +23,6 @@ vi.mock("react-native-svg", () => ({
   Rect: "Rect",
   Stop: "Stop",
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const fiddler: AvatarChoice = {
   family: "clawling",
   body: "dome",
@@ -52,7 +50,7 @@ async function drawn(centred?: boolean) {
   const svg = { width, height, viewBox, style };
   const box = (found.parent?.type as unknown) === "View" ? found.parent!.props.style : undefined;
   const fitted = renderer.root.find((node) => (node.type as unknown) === "G").props.transform;
-  renderer.unmount();
+  await act(() => renderer.unmount());
   return { svg, box, fitted };
 }
 
@@ -96,5 +94,5 @@ it("F-020: puts the laptop away as working ends, and draws none once the bot mov
   expect(gradients().map((id: string) => id.replace(/^.*-/, ""))).toEqual(["case"]);
   await act(async () => renderer.update(at("idle")));
   expect(gradients()).toEqual([]);
-  renderer.unmount();
+  await act(() => renderer.unmount());
 });

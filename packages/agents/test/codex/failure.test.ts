@@ -17,6 +17,12 @@ const exhausted = (resetsAt: number) =>
     secondary: { usedPercent: 41, windowDurationMins: 10080, resetsAt: 1790900000 },
   }) as RateLimitSnapshot;
 
+it("#3828: Codex reports busy only for the serverOverloaded code", () => {
+  const error = { ...limit, message: "Server overloaded", codexErrorInfo: "serverOverloaded" };
+  expect(turnFailure(error, null)).toEqual({ kind: "busy", message: error.message });
+  expect(turnFailure({ ...error, codexErrorInfo: "internalServerError" }, null).kind).toBe("other");
+});
+
 describe("a Codex turn that failed on a usage limit", () => {
   it("gives an ordinary reset time as a date", () => {
     expect(turnFailure(limit, exhausted(1790310000))).toEqual({

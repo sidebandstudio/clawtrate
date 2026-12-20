@@ -51,8 +51,14 @@ describe("a sheet on iPhone", () => {
     expect(await shown(true)).toEqual({ before: "fade", after: "fade" });
   });
 
-  it("slides with Reduce Motion off, once iOS has said so", async () => {
-    expect(await shown(false)).toEqual({ before: "fade", after: "slide" });
+  it("#3778: with Reduce Motion off, a fade becomes a slide without an untracked React update", async () => {
+    const errors = vi.spyOn(console, "error");
+    try {
+      expect(await shown(false)).toEqual({ before: "fade", after: "slide" });
+      expect(errors.mock.calls.flat().filter((line) => /\bact\(/.test(String(line)))).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it("knows as it appears once the app listens from its start", async () => {

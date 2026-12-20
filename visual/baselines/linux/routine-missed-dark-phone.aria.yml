@@ -1,0 +1,7 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 2:00 AM
+  - paragraph: The routine "Earlier" was missed at 2026-12-18 07:30 (America/New_York).
+  - paragraph: "“Check the overnight backups and send the list of files that need another copy” didn't run yesterday: Garden studio was away at 7:30 AM."
+  - status
