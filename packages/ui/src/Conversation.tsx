@@ -85,6 +85,7 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
+import { requestNotSentWords, sendRequestWords } from "./bots/first-request.ts";
 import { spokenReply, useAnnouncer } from "./announcer.ts";
 import { shallowEqual, useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
@@ -2080,6 +2081,8 @@ export function Conversation({
     ask: () => void;
     refused?: string | undefined;
     job?: string;
+    /** New bot's first request (#3734), as it is sent: its line says so and shows it. */
+    request?: string;
   } | null;
   transcript: Transcript | undefined;
   /** Why the host refused to open this task, while this view doesn't hold it. */
@@ -2760,8 +2763,10 @@ export function Conversation({
       <EmptyState
         under
         bot={bot}
-        title={notAskedWords(bot.name)}
-        body={null}
+        title={
+          setupAsk.request === undefined ? notAskedWords(bot.name) : requestNotSentWords(bot.name)
+        }
+        body={setupAsk.request ?? null}
         job={connection.engine ? setupAsk.job : undefined}
         note={connection.engine ? setupAsk.refused : undefined}
       >
@@ -2772,7 +2777,7 @@ export function Conversation({
           disabled={!interactive}
           onClick={setupAsk.ask}
         >
-          {askWords(bot.name)}
+          {setupAsk.request === undefined ? askWords(bot.name) : sendRequestWords(bot.name)}
         </button>
       </EmptyState>
     );

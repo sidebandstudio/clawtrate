@@ -1,0 +1,259 @@
+// New bot's optional first request (#3734): kept apart from the job and the subscription, sent
+// only by Create and ask, exactly as written, once; and a Create whose answer was lost tried
+// again under the same id, with what it sent kept as it was shown.
+import {
+  CHANGED_WHILE_CHOOSING,
+  HostReplyLost,
+  initialAccountsState,
+  initialState,
+  type AccountsState,
+  type ClawtrateBridge,
+  type ConnectionState,
+  type GatewayAccount,
+} from "@clawtrate/core";
+import type * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import {
+  attemptAfter,
+  attemptDone,
+  attemptFor,
+  CREATE,
+  CREATE_AND_ASK,
+  createOutcome,
+  FILL_EXAMPLE,
+  FIRST_REQUEST_EXAMPLE,
+  firstRequestAsk,
+  keptAttempt,
+  requestLine,
+  unconfirmedWords,
+} from "../src/bots/first-request.ts";
+import { remember } from "../src/bots/memory.ts";
+import { NewBot } from "../src/bots/NewBot.tsx";
+
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof React>();
+  return {
+    ...react,
+    useSyncExternalStore: <T>(
+      subscribe: (listener: () => void) => () => void,
+      get: () => T,
+      server?: () => T,
+    ) => react.useSyncExternalStore(subscribe, get, server ?? get),
+  };
+});
+
+const STAMP = { gatewayId: "engine", target: 1 };
+const READ = { ...STAMP, connectedAt: 9 };
+const ELECTRON = "Error invoking remote method 'clawtrate:command': ";
+
+const CODEX: GatewayAccount = {
+  id: "codex:codex",
+  provider: "codex",
+  label: "Default",
+  type: null,
+  status: "ok",
+  expiresAt: null,
+  kind: "subscription",
+  made: null,
+  keptBy: null,
+  logoutSupported: false,
+  title: "Your ChatGPT plan",
+  detail: "Through Codex on this Mac.",
+};
+
+const accounts: AccountsState = {
+  ...initialAccountsState,
+  status: "ready",
+  modelsStatus: "ready",
+  readOn: READ,
+  labels: true,
+  accounts: [CODEX],
+  models: [
+    {
+      provider: "codex",
+      id: "default",
+      name: "Codex's default",
+      available: true,
+      levels: [],
+      defaultLevel: null,
+    },
+  ],
+};
+
+const connection: ConnectionState = {
+  ...initialState.connection,
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:1/ws",
+  gatewayId: READ.gatewayId,
+  target: READ.target,
+  connectedAt: READ.connectedAt,
+  canWrite: true,
+  canAdmin: true,
+  engine: true,
+  computer: "this Mac",
+};
+
+/** New bot drawn on its Runs on step, with Ada's job, the plan chosen and `request` typed. */
+function draw(request: string | undefined) {
+  remember("new-bot", {
+    draft: {
+      name: "Ada",
+      job: "Keeps my reading list.",
+      picture: null,
+      account: CODEX.id,
+      model: "default",
+      effort: null,
+      ...(request === undefined ? {} : { request }),
+    },
+    step: "account",
+  });
+  const bridge = {
+    send: () => Promise.resolve(),
+    invoke: () => new Promise(() => {}),
+    getState: () => ({ ...initialState, accounts, connection }),
+    subscribe: () => () => {},
+  } as unknown as ClawtrateBridge;
+  return renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(NewBot, {
+        accounts,
+        bots: [],
+        connection,
+        onClose: () => {},
+        onCreated: () => {},
+      }),
+    }),
+  );
+}
+
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replaceAll("&#x27;", "'")
+    .replace(/\s+/g, " ");
+const button = (html: string, testId: string) =>
+  new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>([^<]*)</button>`).exec(html);
+
+beforeAll(() => {
+  vi.stubGlobal("document", { activeElement: null });
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+});
+afterEach(() => {
+  remember("new-bot", null);
+  attemptDone();
+});
+
+describe("New bot's first request", () => {
+  it("#3734: with no request, Create is the one button, and it says nothing is sent", () => {
+    for (const request of [undefined, "", "  \n "]) {
+      const html = draw(request);
+      expect(button(html, "create")?.[1]).toBe(CREATE);
+      expect(button(html, "create-only")).toBeNull();
+      expect(text(html)).toContain(requestLine("Ada", ""));
+      expect(text(html)).toContain(
+        "Optional. With nothing here, Create opens Ada's chat and sends nothing.",
+      );
+      // The example is one press away; there is no ask to set up.
+      expect(text(html)).toContain(FILL_EXAMPLE);
+      expect(text(html)).not.toContain("Create and set up");
+    }
+  });
+
+  it("#3734: with a request, Create and ask sends it and Create beside it sends nothing", () => {
+    const html = draw(FIRST_REQUEST_EXAMPLE);
+    expect(button(html, "create")?.[1]).toBe(CREATE_AND_ASK);
+    expect(button(html, "create-only")?.[1]).toBe(CREATE);
+    expect(html).toContain(`>${FIRST_REQUEST_EXAMPLE.replaceAll("'", "&#x27;")}</textarea>`);
+    expect(text(html)).toContain(
+      "Create and ask sends exactly this to Ada, once. Create sends nothing.",
+    );
+    // A filled field offers no example over what was written.
+    expect(text(html)).not.toContain(FILL_EXAMPLE);
+    // The job and the subscription are their own: the request is neither.
+    expect(html).not.toContain("Keeps my reading list.</textarea>");
+    expect(html).toMatch(/role="radio"[^>]*aria-checked="true"/);
+  });
+
+  it("#3734: the request is sent as shown, once per Create, and a blank one sends nothing", () => {
+    expect(firstRequestAsk("ada", " \n", STAMP, { id: "c1" })).toBeUndefined();
+    const ask = firstRequestAsk("ada", "\n  Plan my week.\nThen ask me.  \n", STAMP, { id: "c1" });
+    expect(ask).toEqual({
+      botId: "ada",
+      text: "Plan my week.\nThen ask me.",
+      stamp: STAMP,
+      state: "send",
+      id: "c1:ask",
+      request: true,
+    });
+    // The same Create's ask is the same message: a second one is never sent.
+    expect(firstRequestAsk("ada", "Plan my week.", STAMP, { id: "c1" })?.id).toBe(ask?.id);
+    expect(firstRequestAsk("ada", "Plan my week.", STAMP, { id: "c2" })?.id).not.toBe(ask?.id);
+  });
+
+  it("#3734: a lost answer, or a Create still waiting, leaves the bot unconfirmed", () => {
+    const lost = Object.assign(new Error("The engine didn't confirm it."), {
+      name: "OutcomeUnknownError",
+    });
+    expect(createOutcome(lost)).toBe("unconfirmed");
+    expect(
+      createOutcome(new Error(`${ELECTRON}OutcomeUnknownError: The engine didn't confirm it.`)),
+    ).toBe("unconfirmed");
+    expect(createOutcome(new Error("The engine didn't confirm it."))).toBe("unconfirmed");
+    expect(createOutcome(new HostReplyLost())).toBe("unconfirmed");
+    expect(
+      createOutcome(
+        new Error(`${ELECTRON}Error: That is already waiting for the engine's answer.`),
+      ),
+    ).toBe("unconfirmed");
+    expect(createOutcome(new Error(`${ELECTRON}Error: Not connected to the engine.`))).toBe(
+      "not-sent",
+    );
+    expect(createOutcome(new Error("Not connected to the preview host"))).toBe("not-sent");
+    expect(createOutcome(new Error(CHANGED_WHILE_CHOOSING))).toBe("not-sent");
+    expect(createOutcome(new Error("A bot is already called Ada."))).toBe("refused");
+    expect(createOutcome(new Error("The bot was not made (no folder)."))).toBe("refused");
+  });
+
+  it("#3734: every try of a Create goes under its id until the engine answers it", () => {
+    const first = attemptFor(null);
+    expect(first.unconfirmed).toBe(false);
+    expect(keptAttempt()).toEqual(first);
+    // Its answer was lost: the next try is the same Create.
+    const lost = attemptAfter(first, new Error("The engine didn't confirm it."));
+    expect(lost).toEqual({ id: first.id, unconfirmed: true });
+    expect(attemptFor(lost).id).toBe(first.id);
+    // A try that never went says nothing new of the first: still the same Create, unconfirmed.
+    const unsent = attemptAfter(lost!, new Error("Not connected to the engine."));
+    expect(unsent).toEqual({ id: first.id, unconfirmed: true });
+    expect(keptAttempt()).toEqual(unsent);
+    // The engine answered: refused, the next press is a new Create.
+    expect(attemptAfter(unsent!, new Error("A bot is already called Ada."))).toBeNull();
+    expect(keptAttempt()).toBeNull();
+    expect(attemptFor(null).id).not.toBe(first.id);
+    // Made: the next New bot is a new Create.
+    attemptDone();
+    expect(keptAttempt()).toBeNull();
+  });
+
+  it("#3734: a Create found waiting on opening is shown unconfirmed, with what it sent held", () => {
+    const kept = attemptFor(null);
+    const html = draw("Plan my week.");
+    expect(keptAttempt()).toEqual(kept);
+    expect(text(html)).toContain(unconfirmedWords("Ada"));
+    expect(text(html)).toContain(
+      "Clawtrate couldn't confirm that Ada was made. Try again: if it was, it opens, and no second one is made.",
+    );
+    expect(html).toContain('data-testid="create-unconfirmed"');
+    // What the Create sent stays as shown: no way back to the name and job, the plan held.
+    expect(html).not.toContain('aria-label="Back to the picture"');
+    for (const [radio] of html.matchAll(/<button[^>]*role="radio"[^>]*>/g))
+      expect(radio).toMatch(/disabled=""|aria-disabled="true"/);
+    // The request is not part of the Create: it can still be changed, and is still offered.
+    expect(html).not.toMatch(/<textarea[^>]*id="b-request"[^>]*disabled/);
+    expect(button(html, "create")?.[1]).toBe(CREATE_AND_ASK);
+  });
+});

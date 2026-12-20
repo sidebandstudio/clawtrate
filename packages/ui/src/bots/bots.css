@@ -115,6 +115,16 @@
   margin: 0;
 }
 
+/* New bot's Create, and Create and ask beside it once there is a request to send (#3734). */
+.b-create-pair {
+  display: flex;
+  gap: 10px;
+}
+
+.b-create-pair > .button {
+  flex: 1;
+}
+
 /* A sentence under a title, or between blocks. */
 .b-lead {
   margin: 0 0 var(--space-4);

@@ -62,6 +62,18 @@ import {
   type SetupAsk,
 } from "./setup-ask.ts";
 import {
+  attemptAfter,
+  attemptDone,
+  attemptFor,
+  CREATE,
+  CREATE_AND_ASK,
+  firstRequestAsk,
+  keptAttempt,
+  requestGiven,
+  unconfirmedWords,
+} from "./first-request.ts";
+import { FirstRequestField } from "./FirstRequestField.tsx";
+import {
   ASK_FIRST_CHOICES,
   ASK_FIRST_LABEL,
   effortFor,
@@ -92,6 +104,8 @@ type Draft = {
   effort: string | null;
   /** Unset: it asks before changes. */
   permissions?: "full" | "ask";
+  /** New bot's optional first request, kept as typed: sent only by Create and ask. */
+  request?: string;
 };
 
 /** What New bot shows before the picture is changed: an example, not what is sent. */
@@ -193,6 +207,12 @@ export function NewBot({
     () => (first ? firstDraftFor(connection)?.account : null) ?? null,
   );
   const [firstRequestFailed, setFirstRequestFailed] = useState(false);
+  // New bot's Create from its first press until its answer is known (#3734). One found on opening
+  // may have made its bot while the dialog was closed: it is tried again as it was sent.
+  const [attempt, setAttempt] = useState(() => {
+    const kept = first || !connection.engine ? null : keptAttempt();
+    return kept && { ...kept, unconfirmed: true };
+  });
   // This opening of the dialog: whether it still stands, the connection it was opened on, the
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
@@ -554,10 +574,16 @@ export function NewBot({
     model: firstChoice?.model ?? null,
     effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
   });
-  const create = async () => {
+  /** `ask`: New bot's Create and ask, which sends its first request; Create sends none. */
+  const create = async (ask = false) => {
     const sent = first
       ? firstSent()
-      : { ...draft, name: draft.name.trim() || suggestedName, effort: shownEffort };
+      : {
+          ...draft,
+          name: draft.name.trim() || suggestedName,
+          effort: shownEffort,
+          request: ask ? (draft.request ?? "") : "",
+        };
     if (!sent.account || !(first || listedChoice) || !provider || !sent.model) return;
     if (!first && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the connection it was opened on.
@@ -613,6 +639,10 @@ export function NewBot({
     opens = true,
   ): Promise<CreatedBot | null> => {
     if (!sent.account || !provider || !sent.model || !stands()) return null;
+    // On the engine, New bot's Create goes under its own id, the same for every try until it is
+    // answered. A gateway takes no such id.
+    const tried = first || !bridge.getState().connection.engine ? null : attemptFor(attempt);
+    if (tried) setAttempt(tried);
     try {
       if (homeId) {
         const now = bridge.getState();
@@ -639,19 +669,41 @@ export function NewBot({
         permissions: canAskFirst ? (sent.permissions ?? "ask") : "full",
         // The host refuses it unless this is still the connection, and the target, it names.
         stamp: { gatewayId: openedOn, target },
+        ...(tried ? { commandId: tried.id } : {}),
       });
       const { botId } = made;
+      // The Create is answered: the next press is a new one, whatever the dialog shows by then.
+      if (tried) {
+        attemptDone();
+        if (open.current) setAttempt(null);
+      }
       if (!sameDraft(bridge.getState())) return null;
       remember(first ? FIRST_KEPT : KEPT, null);
       announce(`Created ${name}`);
-      // The first message goes on the connection this dialog was read on, or not at all. The job
-      // is the bot's own instructions already: the ask doesn't repeat it. A first bot made
-      // without a job has none.
-      const ask = setupFor(botId, sent.job, { gatewayId: openedOn, target });
-      madeSetup.current = ask && { ...ask, text: MADE_SETUP_ASK };
+      // The first message goes on the connection this dialog was read on, or not at all. New
+      // bot's is the person's own request, if Create and ask sent one; nothing else is sent. First
+      // setup's asks a bot made with a job to set itself up: the job is the bot's own
+      // instructions already, so the ask doesn't repeat it.
+      const stamp = { gatewayId: openedOn, target };
+      const setup = first ? setupFor(botId, sent.job, stamp) : undefined;
+      madeSetup.current = first
+        ? setup && { ...setup, text: MADE_SETUP_ASK }
+        : firstRequestAsk(botId, sent.request ?? "", stamp, tried);
       if (opens) onCreated(botId, undefined, madeSetup.current);
       return made;
     } catch (error) {
+      // A Create whose answer was lost keeps its id for the next try, and says so above Create.
+      // The dialog shows what it sent, the first request as it is now, on the step with Create.
+      const next = tried && attemptAfter(tried, error);
+      if (tried && open.current) setAttempt(next);
+      if (next?.unconfirmed) {
+        if (open.current && matchesOpening(bridge.getState().connection)) {
+          if (recall<Kept>(KEPT)?.step !== "account") setStep("account");
+          setDraft((was) => ({ ...sent, request: was.request ?? "" }));
+          announce(unconfirmedWords(name));
+        }
+        return null;
+      }
       if (stands()) {
         if (first) setFirstRequestFailed(true);
         else {
@@ -1083,9 +1135,13 @@ export function NewBot({
       </button>
     );
   } else {
+    // On the engine, a Create whose answer was lost may have made the bot: what it sent is held
+    // as shown until a try of it is answered (#3734).
+    const held = attempt?.unconfirmed === true;
     head = (
       <header className="b-head">
-        {back("Back to the picture", () => setStep("look"))}
+        {/* Not while a Create may have made the bot: what it sent stays as it is shown. */}
+        {!held && back("Back to the picture", () => setStep("look"))}
         <h2 id="create-title" tabIndex={-1}>
           Runs on
         </h2>
@@ -1199,7 +1255,7 @@ export function NewBot({
           bots={bots}
           chosen={draft.account}
           onChoose={choose}
-          disabled={!admin}
+          disabled={!admin || held}
           gatewayLine=""
           now={now}
           engine={{ computer }}
@@ -1223,7 +1279,7 @@ export function NewBot({
               model={draft.model}
               list={list}
               effort={shownEffort}
-              disabled={!admin}
+              disabled={!admin || held}
               onModel={(model, row) =>
                 setDraft((was) => ({ ...was, model, effort: effortFor(row, was.effort) }))
               }
@@ -1242,6 +1298,14 @@ export function NewBot({
               onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
             />
           </>
+        )}
+        {admin && !loading && accounts.accounts.length > 0 && (
+          <FirstRequestField
+            bot={name}
+            request={draft.request ?? ""}
+            disabled={preparing}
+            onChange={(request) => setDraft((was) => ({ ...was, request }))}
+          />
         )}
       </>
     );
@@ -1310,6 +1374,15 @@ export function NewBot({
         </>
       );
     };
+    // Create and ask while there is a request to send; Create beside it sends none.
+    const asking = requestGiven(draft.request ?? "");
+    const createOff =
+      preparing ||
+      !draft.account ||
+      !listedChoice ||
+      !draft.model ||
+      !jobGiven(draft.job) ||
+      !canSubmitHere;
     foot = !showAccounts ? (
       waitingForHome()
     ) : !admin ? (
@@ -1323,24 +1396,37 @@ export function NewBot({
             </p>
           </Note>
         )}
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          data-size="lg"
-          disabled={
-            preparing ||
-            !draft.account ||
-            !listedChoice ||
-            !draft.model ||
-            !jobGiven(draft.job) ||
-            !canSubmitHere
-          }
-          onClick={() => void create()}
-          data-testid="create"
-        >
-          {preparing ? "Creating…" : CREATE_AND_SET_UP}
-        </button>
+        {attempt?.unconfirmed && !preparing && (
+          <Note tone="warn" testId="create-unconfirmed">
+            <p>{unconfirmedWords(name)}</p>
+          </Note>
+        )}
+        {/* One row, so a typed request moves nothing above it: Create beside Create and ask. */}
+        <div className="b-create-pair">
+          {asking && !preparing && (
+            <button
+              type="button"
+              className="button"
+              data-size="lg"
+              disabled={createOff}
+              onClick={() => void create(false)}
+              data-testid="create-only"
+            >
+              {CREATE}
+            </button>
+          )}
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-size="lg"
+            disabled={createOff}
+            onClick={() => void create(asking)}
+            data-testid="create"
+          >
+            {preparing ? "Creating…" : asking ? CREATE_AND_ASK : CREATE}
+          </button>
+        </div>
         {line && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
             {line}

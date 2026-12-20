@@ -2099,6 +2099,7 @@ export function Shell({
                                 ...(state.connection.engine && setupAsk.job !== undefined
                                   ? { job: setupAsk.job }
                                   : {}),
+                                ...(setupAsk.request ? { request: setupAsk.text } : {}),
                               }
                             : null
                         }
