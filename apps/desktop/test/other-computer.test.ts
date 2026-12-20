@@ -15,7 +15,7 @@ import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import { readFileSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
@@ -607,7 +607,8 @@ describe("bots on another computer", () => {
     const other = await otherComputer();
     const path = join(tempDir("kept-"), "other");
     const box = fakeBox();
-    const first = await app(local, sealedComputerStore(path, box));
+    const store = sealedComputerStore(path, box);
+    const first = await app(local, store);
     expect(await first.runtime.connect(await other.link())).toEqual({ kind: "connected" });
     await connectedTo(first.runtime, "studio");
     first.runtime.client.stop();
@@ -623,7 +624,8 @@ describe("bots on another computer", () => {
       (state) =>
         state.connection.status === "error" && state.connection.error?.code === "MALFORMED",
     );
-    await rm(path);
+    // Queue removal behind the first connection's write of the computer's name.
+    await store.save(null);
     await goneSession.apply({ type: "retry" });
     expect(gone.dialled).toHaveLength(1);
     expect(gone.runtime.client.state.connection.wait?.stopped).toBe(true);
