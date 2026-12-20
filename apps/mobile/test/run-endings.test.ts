@@ -907,6 +907,22 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     ]);
   });
 
+  it("#3828: iPhone names the busy agent and offers Try again before Details", async () => {
+    const made = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "busy", message: "Overloaded" } }],
+    ]);
+    await made.send();
+    await until(() => made.t().runs[0]?.state === "failed");
+    const drawn = await drawEngine(made);
+    expect(textOf(one(drawn, "turn-error-title"))).toBe("Codex is busy right now");
+    const buttons = one(drawn, "turn-error").findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "button",
+    );
+    expect(buttons.map(textOf).filter(Boolean)).toEqual(["Try again", "Details"]);
+    await press(one(drawn, "turn-error-raw-toggle"));
+    expect(textOf(one(drawn, "turn-error-raw"))).toContain("Overloaded");
+  });
+
   it("#3774: Try again is the card's main button, filled as the main one, and Details is beside it; a card that asks for another model first keeps it grey", async () => {
     const { c } = themeFor("light");
     const fill = (drawn: Drawn) =>
