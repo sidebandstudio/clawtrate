@@ -846,8 +846,8 @@ describe("the desktop host's notifications", () => {
     });
   });
 
-  it("F-204 keeps at most MAX_NOTICES_SHOWN for their choice, closing the oldest", async () => {
-    const run = await host();
+  it("F-204 off macOS keeps at most MAX_NOTICES_SHOWN for their choice, closing the oldest", async () => {
+    const run = await host({ platform: "linux" });
     const keys = Array.from({ length: MAX_NOTICES_SHOWN + 2 }, (_, at) => `agent:marlow:${at}`);
     run.notifications.update(state(keys.map((key) => task(key))), true);
     run.notifications.update(state(keys.map((key) => asking(key))), true);
@@ -1028,14 +1028,16 @@ describe("the desktop host's notifications", () => {
     run.shown[0]!.events.closed();
     run.notifications.update(state(keys.map((key) => asking(key))), true);
     expect(run.shown.filter((each) => each.closed)).toEqual([]);
-    // Past the bound the oldest is closed at once, though the system never said it was shown.
+    // Past MAX_NOTICES_SHOWN none is closed for room: on macOS a close before delivery misses it,
+    // and each kept is about a request still asking, so they are only as many as those.
     const more = [...keys, "agent:marlow:x"];
     run.notifications.update(
       state(more.map((key, at) => (at < keys.length ? asking(key) : task(key)))),
       true,
     );
     run.notifications.update(state(more.map((key) => asking(key))), true);
-    expect(run.shown.filter((each) => each.closed)).toEqual([run.shown[1]]);
+    expect(run.shown.filter((each) => each.closed)).toEqual([]);
+    expect(run.shown).toHaveLength(more.length);
   });
 
   it("F-204 only a person's own packaged app reaches the system; a development build or a test never does", () => {
@@ -1787,4 +1789,69 @@ describe("notifications on this Mac (F-788)", () => {
     expect((await run.notifications.get()).enabled).toBe(true);
     expect(run.changes).toEqual([]);
   });
+});
+
+it("review probe: a settled Mac notification awaiting delivery survives capacity pressure", async () => {
+  const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, i) => `agent:marlow:${i}`);
+  const deliveries: { deliver(): void; visible: boolean; closeCount: number }[] = [];
+  const system: SystemNotifier = {
+    show(_text, events) {
+      let heard = true;
+      const entry = {
+        visible: false,
+        closeCount: 0,
+        deliver() {
+          entry.visible = true;
+          if (heard) events.shown();
+        },
+      };
+      deliveries.push(entry);
+      return {
+        close() {
+          entry.closeCount += 1;
+          entry.visible = false;
+          heard = false;
+        },
+      };
+    },
+  };
+  const app = await host({ system, platform: "darwin" });
+  const first = keys[0]!;
+  const rest = keys.slice(1);
+  app.notifications.update(state(keys.map((key) => task(key))), false);
+  app.notifications.update(
+    state([askingFor(first, "first"), ...rest.map((key) => task(key))]),
+    true,
+  );
+  expect(deliveries).toHaveLength(1);
+  app.notifications.update(state([ended(first), ...rest.map((key) => task(key))]), true);
+  expect(deliveries[0]!.closeCount).toBe(0);
+  app.notifications.update(state([ended(first), ...rest.map((key) => askingFor(key, key))]), true);
+  deliveries[0]!.deliver();
+  expect(deliveries[0]!.closeCount).toBe(1);
+  expect(deliveries[0]!.visible).toBe(false);
+});
+
+it("review probe: relaunch closes all settled Mac history when prior launches left more than 16 notifications", async () => {
+  const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, i) => `agent:marlow:${i}`);
+  const first = keys.slice(0, MAX_NOTICES_SHOWN);
+  const last = keys[MAX_NOTICES_SHOWN]!;
+  const waiting = (key: string) => askingFor(key, key);
+  const center = notificationCenter();
+  center.release();
+  const launch1 = await host({ system: center.system, platform: "darwin" });
+  launch1.notifications.update(state(keys.map((key) => task(key))), false);
+  launch1.notifications.update(state([...first.map(waiting), task(last)]), true);
+  expect(center.listed.filter((entry) => entry.visible)).toHaveLength(MAX_NOTICES_SHOWN);
+
+  const launch2 = await host({ system: center.system, platform: "darwin" });
+  launch2.notifications.update(state([...first.map(waiting), task(last)]), false);
+  await flush();
+  launch2.notifications.update(state(keys.map(waiting)), true);
+  expect(center.listed.filter((entry) => entry.visible)).toHaveLength(MAX_NOTICES_SHOWN + 1);
+
+  const launch3 = await host({ system: center.system, platform: "darwin" });
+  launch3.notifications.update(state(keys.map(ended)), false);
+  await flush();
+  expect(center.listed.filter((entry) => entry.visible)).toEqual([]);
 });

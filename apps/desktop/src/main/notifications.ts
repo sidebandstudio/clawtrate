@@ -312,9 +312,10 @@ export function startNotifications(options: {
   let calling: string | null = null;
   let pending: { target: NoticeTarget; homeId: string | undefined } | null = null;
   let loaded = false;
-  // The notifications shown and not yet chosen, closed or failed, the oldest first: at most
-  // `MAX_NOTICES_SHOWN`, the oldest that is up closed first. Kept so each stays alive for its
-  // choice.
+  // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
+  // stays alive for its choice. One is kept per request still asking, so they are as many as that.
+  // Elsewhere at most `MAX_NOTICES_SHOWN`, the oldest that is up closed first; on macOS none is
+  // closed for room, since a close before delivery misses it there.
   //
   // On Windows (Electron 45) the toast is made after `show` returns, and a close before then
   // misses it: it still comes up. So one is up only once `shown` says so, and while every one
@@ -322,21 +323,23 @@ export function startNotifications(options: {
   // out or dismissed, leaves its toast in Action Center, so on Windows a closed one stays here
   // until it is chosen or closed in its turn.
   const shown: Kept[] = [];
-  // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
-  // that many notices and that many handles, no more.
+  // Off macOS, at most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers
+  // holds that many notices and that many handles, no more.
   const waiting: HomeNotice[] = [];
   // The requests that no longer wait while a notification kept about one isn't made yet. On macOS
   // (Electron 45) a close before the system has delivered a notification misses it, and it comes
   // up after all, so one is closed the moment it is made (`shown`). Each goes once nothing kept is
-  // about it: at most `MAX_NOTICES_SHOWN`.
+  // about it, so there are never more than the notifications kept.
   const settledRequests = new Set<string>();
   // An earlier launch's notifications still in the system's list, each about a request: closed
   // once a state here says that request no longer waits, never while it may still wait. Read
-  // once, at most `MAX_NOTICES_SHOWN`; dropped when closed or the host stops.
+  // once, all of them; dropped when closed or the host stops.
   const left: { request: RequestOf; close(): void }[] = [];
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
+  // On macOS a close before delivery is missed, so no notification there is closed to make room.
+  const mac = platform === "darwin";
   // Older switches apply to every home until the person changes one.
   const offFor = (homeId: string | undefined) =>
     off.flatMap((id) => {
@@ -365,8 +368,9 @@ export function startNotifications(options: {
       settledRequests.delete(id);
   };
   // A new one fits once one kept is up: that one is closed for it.
-  const room = () => shown.length < MAX_NOTICES_SHOWN || shown.some((each) => each.up);
+  const room = () => mac || shown.length < MAX_NOTICES_SHOWN || shown.some((each) => each.up);
   const trim = () => {
+    if (mac) return;
     while (shown.length > MAX_NOTICES_SHOWN) {
       const at = shown.findIndex((each) => each.up);
       if (at === -1) return;
@@ -517,7 +521,7 @@ export function startNotifications(options: {
         if (stopped) return;
         for (const each of found) {
           const request = requestOfId(each.id);
-          if (request === null || left.length >= MAX_NOTICES_SHOWN) continue;
+          if (request === null) continue;
           left.push({ request, close: () => each.close() });
         }
         for (const [id, { state }] of notifiers) withdraw(id, state);
