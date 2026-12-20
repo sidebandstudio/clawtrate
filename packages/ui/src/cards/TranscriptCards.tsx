@@ -26,6 +26,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { holdsText, isMac, localBackKey } from "../history.ts";
 import { scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
@@ -276,11 +277,13 @@ export function CardScope({
   // ⌘[ goes back to where "Open in <bot>" was chosen.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // Back through the places opened (F-625) may have taken the key first.
-      if (event.defaultPrevented) return;
-      if ((event.metaKey || event.ctrlKey) && event.key === "[" && openTask) {
-        if (goBack(taskKey, openTask)) event.preventDefault();
-      }
+      if (
+        openTask &&
+        event.key === "[" &&
+        localBackKey(event, isMac(), holdsText(document.activeElement)) &&
+        goBack(taskKey, openTask)
+      )
+        event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

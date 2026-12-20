@@ -4,6 +4,7 @@
 // the page count, Find, the zoom, Download and Close. Its words are not text to select (rule 7).
 
 import { useRef, useState, type ReactNode } from "react";
+import { isMac } from "../history.ts";
 import { CloseIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import type { ReaderPlace } from "./reader-steps.ts";
@@ -11,8 +12,12 @@ import type { Step } from "./ReaderSteps.tsx";
 
 /** The keys that step to the previous and next file in the reading view, as the menu shows them. */
 export const STEP_KEYS: Record<Step, string> = { previous: "⌥⌘←", next: "⌥⌘→" };
+const CTRL_STEP_KEYS: Record<Step, string> = {
+  previous: "Ctrl+Alt+Left",
+  next: "Ctrl+Alt+Right",
+};
 
-/** The step a key asks for in the reading view: ⌥⌘← and ⌥⌘→; null for any other key. */
+/** Option+Command or Ctrl+Alt with Left or Right steps between files in the reading view. */
 export function stepKey(event: {
   key: string;
   altKey: boolean;
@@ -33,10 +38,12 @@ export function pillMenu({
   facts,
   onShowInChat,
   steps,
+  stepKeys = STEP_KEYS,
 }: {
   title: string;
   facts: ReadonlyArray<[string, string]>;
   onShowInChat: () => void;
+  stepKeys?: Record<Step, string>;
   steps: { place: ReaderPlace; onStep: (step: Step) => void } | null;
 }): MenuEntry[] {
   return [
@@ -53,7 +60,7 @@ export function pillMenu({
       ? (["previous", "next"] as const).map((step): MenuEntry => ({
           kind: "item",
           label: step === "previous" ? "Previous file" : "Next file",
-          hint: STEP_KEYS[step],
+          hint: stepKeys[step],
           disabled: (step === "previous" ? steps.place.previous : steps.place.next) === null,
           onSelect: () => steps.onStep(step),
         }))
@@ -101,6 +108,7 @@ export function ReadingBar({
       setMenu(null);
       onShowInChat();
     },
+    stepKeys: isMac() ? STEP_KEYS : CTRL_STEP_KEYS,
     steps: steps && {
       place: steps.place,
       onStep: (step) => {

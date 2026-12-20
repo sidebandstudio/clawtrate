@@ -17,6 +17,7 @@ import {
 } from "react";
 import { selectContents } from "../clipboard.ts";
 import { COPIED_MS, CopyFace, useCopied } from "../copied.tsx";
+import { shortcutAvailable } from "../history.ts";
 import { useShowCommands } from "../preferences.ts";
 import type { Row } from "./model.ts";
 import type { RawContent } from "./raw.ts";
@@ -31,6 +32,19 @@ import {
   truncatedWords,
 } from "./raw-format.ts";
 import { useEngineMachine } from "../bridge.tsx";
+
+/** A card owns Ctrl/Command+Enter. Extra modifiers must not activate a focused decision button. */
+export function takeCardSubmit(event: KeyboardEvent): boolean {
+  if (event.key !== "Enter" || (!event.metaKey && !event.ctrlKey)) return false;
+  const submit =
+    shortcutAvailable(event.nativeEvent) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.metaKey !== event.ctrlKey;
+  event.preventDefault();
+  event.stopPropagation();
+  return submit;
+}
 
 export type { RawContent };
 export { timeOf, tookOf } from "./raw-format.ts";

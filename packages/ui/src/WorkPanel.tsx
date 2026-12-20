@@ -22,6 +22,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { holdsText, isMac, localBackKey } from "./history.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
@@ -319,6 +320,7 @@ export const WorkPanel = memo(function WorkPanel({
     if (target === "title") titleRef.current?.focus({ preventScroll: true });
     else if (target === "gear") gearRef.current?.focus({ preventScroll: true });
   }, [onSettings]);
+  const filesBack = useRef<(() => void) | null>(null);
   const close = (
     <button
       type="button"
@@ -327,7 +329,7 @@ export const WorkPanel = memo(function WorkPanel({
       ref={closeRef}
       onClick={onClose}
       aria-label="Close work panel"
-      title="Close (Esc)"
+      title={drawer ? "Close (Esc)" : isMac() ? "Close (⌘\\)" : "Close (Ctrl+\\)"}
     >
       <CloseIcon />
     </button>
@@ -342,6 +344,18 @@ export const WorkPanel = memo(function WorkPanel({
       data-wide={wide || undefined}
       data-editor-wide={widened || undefined}
       ref={panelRef}
+      onKeyDown={(event) => {
+        if (
+          tab !== "files" ||
+          !filesBack.current ||
+          !(event.target instanceof Element) ||
+          !event.currentTarget.contains(event.target) ||
+          !localBackKey(event.nativeEvent, isMac(), holdsText(event.target))
+        )
+          return;
+        event.preventDefault();
+        filesBack.current();
+      }}
       role={drawer ? "dialog" : undefined}
       aria-modal={drawer ? true : undefined}
     >
@@ -530,6 +544,7 @@ export const WorkPanel = memo(function WorkPanel({
               onShowInChat={onShowInChat}
               onShowArtifact={onShowArtifact}
               onPathChange={onFilePath}
+              backRef={filesBack}
               wide={wide}
               onWide={onWide}
               creature={<Avatar bot={bot} />}

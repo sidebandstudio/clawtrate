@@ -15,6 +15,7 @@ import {
   type InstructionRead,
 } from "@clawtrate/core";
 import { useRef, useState } from "react";
+import { isMac } from "../history.ts";
 import {
   BackIcon,
   CheckIcon,
@@ -451,7 +452,7 @@ function Sheet({
             type="button"
             className="button"
             data-variant="primary"
-            title="Save changes (⌘S or Ctrl+S)"
+            title={isMac() ? "Save changes (⌘S)" : "Save changes (Ctrl+S)"}
             disabled={!unsaved || saving || tooLongError !== null}
             onClick={save}
           >

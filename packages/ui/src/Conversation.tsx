@@ -149,6 +149,7 @@ import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
 import { contextWords, daysAgo, fullDate, machineName, stampTime } from "./format.ts";
+import { isMac } from "./history.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
@@ -2841,7 +2842,7 @@ export function Conversation({
               className="icon-button"
               aria-pressed={panelOpen}
               aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
-              title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
+              title={`${panelOpen ? "Hide" : "Show"} work panel (${isMac() ? "⌘" : "Ctrl+"}\\)`}
               onClick={onTogglePanel}
             >
               <PanelIcon />

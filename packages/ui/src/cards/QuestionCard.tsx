@@ -11,6 +11,7 @@ import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
 import {
   ArrowUpIcon,
   CardFoot,
+  takeCardSubmit,
   CloseIcon,
   focusField,
   Glyph,
@@ -342,9 +343,7 @@ function PendingQuestion({
   // Escape clears a typed draft first, and dismisses on the next press; answered only, it is left
   // to what holds the card.
   const onCardKey = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      event.stopPropagation();
+    if (takeCardSubmit(event)) {
       if (ready && !readOnly) submit();
       return;
     }

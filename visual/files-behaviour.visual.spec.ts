@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 import { FILES, filesPanel, listed, openRow, row } from "./files-helpers.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
@@ -805,6 +806,199 @@ test.describe("from a step to its file, and back", () => {
     }
     await page.keyboard.press("Escape");
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+  });
+});
+
+test.describe("file navigation shortcuts", () => {
+  test.use(contextFor(WIDE, "light"));
+  const keyboard = (page: Page, platform = "Win32") =>
+    page.addInitScript(
+      (value) => Object.defineProperty(navigator, "platform", { value }),
+      platform,
+    );
+
+  test("#312: AltGr and composition keep focus in the composer while plain Ctrl shortcuts still work", async ({
+    page,
+  }) => {
+    await keyboard(page);
+    await openFixture(page, "scene=messaged-return&commands=show&panel=closed", "light");
+    const card = page.getByTestId("messaged-card");
+    await card.locator("summary").click();
+    const open = card.getByRole("button", { name: "Open this message in Marlow's task" });
+    await open.click();
+    await expect(page.getByTestId("received-card").locator("summary")).toBeFocused();
+    const composer = page.locator(".composer-input");
+    await composer.focus();
+    // An empty composer would allow Back. Check the keydown itself, before text insertion.
+    const cancelled = await composer.evaluate((field) => {
+      const taken: string[] = [];
+      for (const key of ["\\", "/", "["]) {
+        for (const input of [{ altKey: true }, { modifierAltGraph: true }, { isComposing: true }]) {
+          const press = new KeyboardEvent("keydown", {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            key,
+            ...input,
+          });
+          if (!field.dispatchEvent(press)) taken.push(key);
+        }
+      }
+      return taken;
+    });
+    expect(cancelled).toEqual([]);
+    await expect(composer).toBeFocused();
+    await expect(page.locator(".title-pill-task")).toHaveText("House log");
+    const panel = page.getByTestId("work-panel");
+    const shortcuts = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+    await expect(panel).toBeHidden();
+    await expect(shortcuts).toBeHidden();
+
+    await page.keyboard.press("Control+Slash");
+    await expect(shortcuts).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(shortcuts).toBeHidden();
+    await page.keyboard.press("Control+Backslash");
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Control+BracketLeft");
+    await expect(open).toBeFocused();
+  });
+
+  const disk = "Disk almost full on the media box";
+  const previous = "Weekly backup check";
+  async function filesWithHistory(page: Page, platform?: string) {
+    await keyboard(page, platform);
+    await openFixture(
+      page,
+      "scene=main&bot=otto&task=agent:otto:backup-check&panel=closed&tab=files&files=loaded&commands=show&access=admin",
+      "light",
+    );
+    await expect(page.locator(".title-pill-task")).toHaveText(previous);
+    await page.getByTestId("task").filter({ hasText: disk }).click();
+    await expect(page.locator(".title-pill-task")).toHaveText(disk);
+    await page.getByRole("button", { name: "Show work panel" }).click();
+    await listed(page);
+  }
+
+  test("#312: Alt+Left after Show in chat reopens the drawer before history and backs out from the drawer’s Close button", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
+    await filesWithHistory(page);
+    const name = "disk-2026-11-16.md";
+    await openRow(page, name);
+    await page.locator(".reader-source").getByRole("button", { name: "Show in chat" }).click();
+    const step = page.locator('.transcript [data-call="c6"]');
+    await expect(step.locator(":scope > summary")).toBeFocused();
+    await page.keyboard.press("Control+Alt+BracketLeft");
+    await expect(step.locator(":scope > summary")).toBeFocused();
+    await step.getByRole("tab", { name: "Readable" }).focus();
+    await page.keyboard.press("Alt+ArrowLeft");
+    const panel = page.getByTestId("work-panel");
+    await expect(panel.getByRole("button", { name: "Close work panel" })).toBeFocused();
+    await expect(page.getByTestId("file-reader")).toContainText(name);
+    await expect(page.locator(".title-pill-task")).toHaveText(disk);
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(row(page, name)).toBeFocused();
+    await expect(page.locator(".title-pill-task")).toHaveText(disk);
+  });
+
+  test("#312: leaving a file clears its return link so Back in the chat can change tasks", async ({
+    page,
+  }) => {
+    await filesWithHistory(page);
+    const name = "disk-2026-11-16.md";
+    await openRow(page, name);
+    await page.locator(".reader-source").getByRole("button", { name: "Show in chat" }).click();
+    const step = page.locator('.transcript [data-call="c6"]');
+    await expect(step.locator(":scope > summary")).toBeFocused();
+    const panel = page.getByTestId("work-panel");
+    await panel.getByRole("tab", { name: "Preview" }).focus();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(row(page, name)).toBeFocused();
+    await expect(step.getByRole("button", { name: "Back to " + name })).toHaveCount(0);
+    await page.locator(".composer-input").focus();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(page.locator(".title-pill-task")).toHaveText(previous);
+  });
+
+  test("#312: Command+[ returns to the linked file from the sidebar on Mac", async ({ page }) => {
+    await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
+    await filesWithHistory(page, "MacIntel");
+    const name = "disk-2026-11-16.md";
+    await openRow(page, name);
+    await page.locator(".reader-source").getByRole("button", { name: "Show in chat" }).click();
+    const step = page.locator('.transcript [data-call="c6"]');
+    await expect(step.getByRole("button", { name: "Back to " + name })).toBeVisible();
+    await page.getByTestId("task").filter({ hasText: disk }).focus();
+    await page.keyboard.press("Meta+BracketLeft");
+    await expect(page.getByTestId("file-reader")).toContainText(name);
+    await expect(page.locator(".title-pill-task")).toHaveText(disk);
+  });
+
+  test("#312: Back stays inside a reply preview while a file return link is available", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
+    await filesWithHistory(page);
+    await openRow(page, "disk-2026-11-16.md");
+    await page.locator(".reader-source").getByRole("button", { name: "Show in chat" }).click();
+    const step = page.locator('.transcript [data-call="c6"]');
+    await expect(step.getByRole("button", { name: "Back to disk-2026-11-16.md" })).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const key = "agent:otto:disk-space";
+        const transcript = state.transcripts[key]!;
+        const last = transcript.items.findLast((item) => item.role === "assistant");
+        const text = [
+          "```html preview",
+          "<!doctype html><html><body>Disk use</body></html>",
+          "```",
+        ].join("\n");
+        const items = transcript.items.map((item) =>
+          item === last ? { ...item, blocks: [{ kind: "text" as const, text }] } : item,
+        );
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, items } } };
+      });
+    });
+    await page.getByRole("button", { name: "Expand preview" }).click();
+    const close = page.getByRole("button", { name: "Close preview" });
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(close).toBeFocused();
+    await expect(page.getByTestId("work-panel")).toBeHidden();
+    await expect(page.locator(".title-pill-task")).toHaveText(disk);
+  });
+
+  test("#312: Alt+Left restores each folder row before changing tasks and leaves filter text alone", async ({
+    page,
+  }) => {
+    await filesWithHistory(page);
+    const files = filesPanel(page);
+    const workspace = files.locator('[data-row="workspace"]');
+    const logs = files.locator('[data-row="folder:logs"]');
+    await workspace.click();
+    await logs.click();
+    const filter = files.getByRole("searchbox", { name: "Filter this folder by name" });
+    await filter.fill("log");
+    await filter.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+    await expect(filter).toHaveValue("log");
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(filter).toBeFocused();
+    await expect(filter).toHaveValue("log");
+    await filter.fill("");
+    await page.keyboard.press("Control+Alt+BracketLeft");
+    await expect(filter).toBeFocused();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(logs).toBeFocused();
+    await expect(page.locator(".title-pill-task")).toHaveText(disk);
+    await page.getByTestId("work-tabs").getByRole("tab", { name: "Library" }).focus();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(workspace).toBeFocused();
+    await expect(page.locator(".title-pill-task")).toHaveText(disk);
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(page.locator(".title-pill-task")).toHaveText(previous);
   });
 });
 

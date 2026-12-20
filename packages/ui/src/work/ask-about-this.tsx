@@ -1,7 +1,7 @@
 // "Ask about this" (#1370): text selected in an item open in the Work pane, in rendered Markdown,
 // in the code view or in a PDF's text, becomes a passage above the message field of the task the
-// item belongs to, with one press. The action shows by the selection while there is one, and ⌘L
-// with the selection in the reader does the same. What is taken is the selection's plain text:
+// item belongs to, with one press. The action shows by the selection while there is one. Pressing
+// ⌘L or Ctrl+L in the reader does the same. What is taken is the selection's plain text:
 // never the item's markup, and never the code view's line numbers, which name its lines instead;
 // a PDF's passage names its page or pages.
 
@@ -17,13 +17,14 @@ import {
 } from "react";
 import { canWrite } from "../access.ts";
 import { command } from "../Composer.tsx";
+import { isMac } from "../history.ts";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
 import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
   action: "Ask about this",
-  title: "Ask about this (⌘L)",
+  title: isMac() ? "Ask about this (⌘L)" : "Ask about this (Ctrl+L)",
   added: (title: string) => `Quoted ${title} in your message`,
   full: `One message can quote ${MAX_QUOTES} passages. Send it, or remove one, to quote more.`,
 } as const;

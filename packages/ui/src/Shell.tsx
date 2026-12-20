@@ -64,7 +64,10 @@ import {
   emptyVisits,
   historyKeyStep,
   holdsText,
+  isMac,
+  localBackKey,
   onGateway,
+  shortcutAvailable,
   scrollsSideways,
   stepped,
   swipeStep,
@@ -162,9 +165,6 @@ export function reloadCommand(
     ? { type: "reloadSession", key, failed: transcript.error }
     : { type: "reloadSession", key };
 }
-
-/** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
 /** A control that can take focus now: in the page, shown, and not behind the drawer. */
 function canFocus(element: HTMLElement | null): element is HTMLElement {
@@ -375,7 +375,7 @@ export function Shell({
     const mac = isMac();
     const onKey = (event: KeyboardEvent) => {
       const keys = foldKeys.current;
-      if (keys.inert || !isFoldKey(event, mac)) return;
+      if (keys.inert || !isFoldKey(event, mac) || !shortcutAvailable(event)) return;
       event.preventDefault();
       if (!event.repeat) keys.fold();
     };
@@ -475,13 +475,12 @@ export function Shell({
   // Its nonce only grows, across a file open that clears the request: a mounted Files tab skips
   // a nonce it has handled, so a reused one would never open.
   const artifactNonce = useRef(0);
-  const [openFilePath, setOpenFilePath] = useState<string | null>(null);
-  const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
+  const [backTo, setBackTo] = useState<{ taskKey: string; path: string; stepId: string } | null>(
+    null,
+  );
   const [chatNote, setChatNote] = useState("");
   /** Set while "Show in chat" closes the drawer: focus goes to the step, not back to the opener. */
   const keepFocus = useRef(false);
-  /** "Back to <file>" while a step offers it, for ⌘[ in the conversation. */
-  const backLinkRef = useRef<(() => void) | null>(null);
 
   const [shortcuts, setShortcuts] = useState(false);
   // The search palette (search.md): ⌘K or Ctrl+K anywhere, unless another dialog is open.
@@ -512,6 +511,7 @@ export function Shell({
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
   const stillOnMachine = useMachineChange(lastVerified, () => {
     setChatNote("");
+    setBackTo(null);
     setReveal(null);
   });
   // New bot, from the "+" menu and ⌘N, where the connection may write (bots.md section 3).
@@ -728,12 +728,7 @@ export function Shell({
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.
     if (inert || dialogShown) return;
     const onKey = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.altKey ||
-        !(mac ? event.metaKey : event.ctrlKey)
-      )
+      if (!shortcutAvailable(event) || event.altKey || !(mac ? event.metaKey : event.ctrlKey))
         return;
       const key = event.key.toLowerCase();
       if (event.shiftKey && key === "e") {
@@ -760,6 +755,7 @@ export function Shell({
         (event.metaKey || event.ctrlKey) &&
         !event.shiftKey &&
         !event.altKey &&
+        shortcutAvailable(event) &&
         event.key.toLowerCase() === "n"
       ) {
         event.preventDefault();
@@ -771,21 +767,15 @@ export function Shell({
   }, [interactive, inert, shellDialogOpen, openNewBot]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "/") {
+      if (!shortcutAvailable(event)) return;
+      // Windows also reports AltGr characters as Ctrl+Alt, including / and \.
+      const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+      if (command && event.key === "/") {
         event.preventDefault();
         setShortcuts((open) => !open);
-      } else if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+      } else if (command && event.key === "\\") {
         event.preventDefault();
         togglePanel();
-      } else if (
-        (event.metaKey || event.ctrlKey) &&
-        event.key === "[" &&
-        backLinkRef.current &&
-        !panelRef.current?.contains(document.activeElement)
-      ) {
-        // ⌘[ in the conversation goes back to the file while "Back to <file>" is offered.
-        event.preventDefault();
-        backLinkRef.current();
       } else if (event.key === "Escape" && drawerKeys && !deletingOpen) {
         setPanel(false);
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
@@ -1154,28 +1144,43 @@ export function Shell({
     openDetail();
     return true;
   };
-  const historyKeys = useRef({ go: goThrough, blocked: false });
+  // The pane remembers its file when closed. Leaving that file ends the return link.
+  const onFilePath = useCallback((path: string | null) => {
+    setBackTo((link) => (link?.path === path ? link : null));
+  }, []);
+  const goBackToFile = useCallback(() => {
+    setPanel(true);
+    setWorkTab("files");
+  }, [setPanel, setWorkTab]);
+  const backShown =
+    backTo?.taskKey === taskKey && !(panelOpen && workTab === "files") ? backTo : null;
+  const fileBack = backShown && !settingsShown && !routinesOpen ? goBackToFile : null;
+  const historyKeys = useRef({ go: goThrough, blocked: false, fileBack });
   useLayoutEffect(() => {
-    historyKeys.current = { go: goThrough, blocked: inert || shellDialogOpen };
+    historyKeys.current = { go: goThrough, blocked: inert || shellDialogOpen, fileBack };
   });
   useEffect(() => {
     const mac = isMac();
     // ⌘[ ⌘] on a Mac, Alt+Left Alt+Right elsewhere. What takes the key first keeps it: Back in
     // Files, Back to a file, the way back from "Open in <bot>".
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || historyKeys.current.blocked) return;
-      const step = historyKeyStep(event, mac, holdsText(document.activeElement));
-      if (step === 0) return;
-      // ⌘[ goes back to the file first while "Back to <file>" is offered (the handler above).
+      const keys = historyKeys.current;
+      if (keys.blocked) return;
+      const active = document.activeElement;
+      const typing = holdsText(active);
       if (
-        mac &&
-        step === -1 &&
-        backLinkRef.current &&
-        !panelRef.current?.contains(document.activeElement)
-      )
+        keys.fileBack &&
+        !panelRef.current?.contains(active) &&
+        localBackKey(event, mac, typing)
+      ) {
+        event.preventDefault();
+        keys.fileBack();
         return;
+      }
+      const step = historyKeyStep(event, mac, typing);
+      if (step === 0) return;
       event.preventDefault();
-      historyKeys.current.go(step);
+      keys.go(step);
     };
     // A two-finger swipe sideways on a trackpad reaches the page as horizontal wheel events.
     let swipe: Swipe | null = null;
@@ -1514,7 +1519,7 @@ export function Shell({
         requestAnimationFrame(() => {
           if (still()) setChatNote(found ? "Showing the step in the chat" : notInChat(callId));
         });
-        if (found) setBackTo({ path: from.path, stepId });
+        if (found) setBackTo({ taskKey, path: from.path, stepId });
       };
       if (drawerOpen) {
         // As a drawer the pane closes so the step can be seen; it keeps its place.
@@ -1643,15 +1648,6 @@ export function Shell({
     setWorkTab("computer");
     requestAnimationFrame(() => document.getElementById("work-tab-computer")?.focus());
   }, [setPanel, setWorkTab]);
-  const goBackToFile = useCallback(() => {
-    setPanel(true);
-    setWorkTab("files");
-  }, [setPanel, setWorkTab]);
-  const backShown =
-    backTo && !(panelOpen && workTab === "files" && openFilePath === backTo.path) ? backTo : null;
-  useEffect(() => {
-    backLinkRef.current = backShown ? goBackToFile : null;
-  }, [backShown, goBackToFile]);
   // A thread's link opens it as its row does, from the list as the rail shows it: only the
   // tasks of the bots the sidebar lists, each with its bot's face.
   const tasksRead = state.discovery.tasksRead;
@@ -1937,7 +1933,6 @@ export function Shell({
           onOpen={openDetail}
           onShowList={showList}
           onFold={() => foldKeys.current.fold()}
-          foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
@@ -1957,7 +1952,6 @@ export function Shell({
           onOpenSettings={onOpenSettings}
           updating={updating}
           engineRestarting={state.engineUpdate?.phase === "restarting"}
-          settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
@@ -1978,11 +1972,9 @@ export function Shell({
             openRoutines({ ...ROUTINES_HOME, routine: id, run: runAt === null ? null : { runAt } })
           }
           onOpenPalette={() => openPalette()}
-          paletteKeys={mac ? "⌘K" : "Ctrl+K"}
           inert={drawerOpen || inert || searchOpen || wideShown}
           interactive={interactive}
           sidebar={state.sidebar}
-          newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
         />
@@ -2153,7 +2145,7 @@ export function Shell({
                   onShowArtifact={showArtifact}
                   wide={wideShown}
                   onWide={onWorkWide}
-                  onFilePath={setOpenFilePath}
+                  onFilePath={onFilePath}
                   computer={state.computer}
                   connection={state.connection}
                   interactive={interactive}
@@ -2214,7 +2206,13 @@ export function Shell({
             onOpenChange={setDeviceSheetOpen}
           />
         )}
-        {shortcuts && <ShortcutList onClose={() => setShortcuts(false)} />}
+        {shortcuts && (
+          <ShortcutList
+            mac={mac}
+            desktop={info.kind === "desktop"}
+            onClose={() => setShortcuts(false)}
+          />
+        )}
         {/* Above every screen, so an edit survives moving between them. */}
         <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (

@@ -52,6 +52,54 @@ const transcript = (page: Page, key = "agent:otto:transcode-cache") =>
 const approvalCard = (page: Page) => page.getByTestId("approval-card");
 const questionCard = (page: Page) => page.getByTestId("question-card");
 
+test.describe("approval and question shortcuts", () => {
+  test.use(contextFor(WIDE, "light"));
+
+  for (const card of ["Allow once", "Allow and save", "Answer"] as const)
+    test(`#312: extra modifiers and composition never trigger ${card} from a focused card`, async ({
+      page,
+    }) => {
+      const question = card === "Answer";
+      await openFixture(
+        page,
+        `scene=${question ? "question-multi" : "approval-pending"}&panel=closed`,
+        "light",
+      );
+      const current = question ? questionCard(page) : approvalCard(page);
+      await recordCommands(page);
+      if (question) await current.getByRole("checkbox").first().click();
+      else if (card === "Allow and save") {
+        await current.getByRole("button", { name: "Always allow…" }).click();
+        await expect(current.getByRole("button", { name: card })).toBeFocused();
+      } else await current.getByRole("button", { name: "Deny" }).focus();
+
+      expect(await sent(page)).toEqual([]);
+      for (const chord of [
+        "Control+Shift+Enter",
+        "Control+Alt+Enter",
+        "Meta+Shift+Enter",
+        "Meta+Control+Enter",
+      ]) {
+        await page.keyboard.press(chord);
+        expect(await sent(page), chord).toEqual([]);
+      }
+      await current.locator(":focus").dispatchEvent("keydown", {
+        key: "Enter",
+        ctrlKey: true,
+        isComposing: true,
+      });
+      expect(await sent(page)).toEqual([]);
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await expect
+        .poll(async () => (await sent(page)).map((c) => c.type))
+        .toEqual([question ? "answerQuestion" : "resolveApproval"]);
+      if (!question)
+        expect((await sent(page))[0]?.decision).toBe(
+          card === "Allow once" ? "allow-once" : "allow-always",
+        );
+    });
+});
+
 test.describe("approval cards", () => {
   test.use(contextFor(WIDE, "light"));
 

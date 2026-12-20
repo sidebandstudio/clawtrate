@@ -79,57 +79,58 @@
   - status
 - dialog "Keyboard shortcuts":
   - heading "Keyboard shortcuts" [level=2]
-  - term: ↵
-  - definition: Send, steer or hold, as the mode word says
-  - term: ⇧↵
+  - term: Enter
+  - definition: Send, steer, queue or hold in the selected mode
+  - term: Shift+Enter
   - definition: New line
-  - term: ⌥↵
+  - term: Alt+Enter
   - definition: Queue after this turn
-  - term: ⇧⌘↵
+  - term: Ctrl+Shift+Enter
   - definition: Start as new task
-  - term: ⌘↵
+  - term: Ctrl+Enter
   - definition: Send from anywhere in the window
-  - term: ⌘.
+  - term: Ctrl+.
   - definition: Stop
   - term: Esc
-  - definition: Stop, from the message field
-  - term: ⌘J
+  - definition: Stop when the message field is empty and focused
+  - term: Ctrl+J
   - definition: Go to what needs you
-  - term: ⌘I
+  - term: Ctrl+I
   - definition: Focus the message field
-  - term: ⌘L
+  - term: Ctrl+L
   - definition: Add the selected text to the message
-  - term: ⌘F
+  - term: Ctrl+F
   - definition: Find in this conversation
-  - term: ⌘K
+  - term: Ctrl+K
   - definition: Search bots, tasks, messages and more
-  - term: ⇧⌘Y
+  - term: Ctrl+Shift+Y
   - definition: Change theme
-  - term: ⇧⌘F
+  - term: Ctrl+Shift+F
   - definition: Search bots in the sidebar
-  - term: ⌘T
-  - definition: New task for the open bot; ⌥T in a browser
-  - term: ⌘1–9
+  - term: Alt+T
+  - definition: New task for the open bot
+  - term: Ctrl+1–9
   - definition: Open the bot in that place
-  - term: ⌥↑ ⌥↓
+  - term: Alt+Up Alt+Down
   - definition: Switch bots outside text fields
-  - term: ⌃Tab
-  - definition: The next bot; ⇧⌃Tab, the one before
+  - term: Ctrl+Tab
+  - definition: Next bot
+  - term: Ctrl+Shift+Tab
+  - definition: Previous bot
   - term: Shift+F10
   - definition: Open the menu for a bot or task
-  - term: ⌘[ ⌘]
-  - definition: Back and forward, or swipe with two fingers; Alt+← Alt+→ on Windows and Linux
-  - term: ⌘B
+  - term: Alt+Left Alt+Right
+  - definition: Back and forward, or swipe with two fingers
+  - term: Ctrl+B
   - definition: Fold the sidebar to its pictures, and back
-  - term: ⌘\
+  - term: Ctrl+\
   - definition: Show or hide the work panel
-  - term: ⌘N
+  - term: Ctrl+N
   - definition: New bot
-  - term: ⌘,
+  - term: Ctrl+,
   - definition: Settings
-  - term: ⇧⌘E
+  - term: Ctrl+Shift+E
   - definition: Edit the theme in use
-  - term: ⌘/
+  - term: Ctrl+/
   - definition: Show these shortcuts
-  - paragraph: On Windows and Linux, Ctrl stands for ⌘ and Alt for ⌥.
 - status

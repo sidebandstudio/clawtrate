@@ -1,0 +1,28 @@
+/* Size the keys together, from the longest shortcut on this keyboard. */
+.shortcuts {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.shortcuts .shortcut-list {
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--space-3);
+}
+
+.shortcuts .shortcut-list > div {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 0;
+}
+
+/* When two columns leave little room to read, keep each description under its keys. */
+@container (inline-size < 32ch) {
+  .shortcuts .shortcut-list {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-3);
+  }
+
+  .shortcuts .shortcut-list kbd {
+    font-weight: var(--weight-strong);
+  }
+}

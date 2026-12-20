@@ -747,7 +747,10 @@ test.describe("theme panel behaviour", () => {
     await page.keyboard.press("ControlOrMeta+/");
     const list = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(list.getByText("Edit the theme in use")).toBeVisible();
-    await expect(list.locator("kbd", { hasText: "⇧⌘E" })).toBeVisible();
+    const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+    await expect(
+      list.locator("kbd", { hasText: mac ? /^⇧⌘E$/ : /^Ctrl\+Shift\+E$/ }),
+    ).toBeVisible();
   });
 });
 

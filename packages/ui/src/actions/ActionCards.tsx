@@ -3,6 +3,7 @@
 // says is the engine's reading (`@clawtrate/core`, `actions.ts`); these
 // components only draw it and keep what the reader opened (`view-state.ts`).
 
+import { plainTabKey } from "../history.ts";
 import { StepFileLinks, WorkLinksContext } from "../work/links.tsx";
 import {
   actionsLineOf,
@@ -572,6 +573,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
     if (focus) requestAnimationFrame(() => document.getElementById(`${id}-tab-${next}`)?.focus());
   };
   const onKey = (event: KeyboardEvent) => {
+    if (!plainTabKey(event.nativeEvent)) return;
     const order = ["readable", "raw"];
     const at = order.indexOf(view);
     const next =
