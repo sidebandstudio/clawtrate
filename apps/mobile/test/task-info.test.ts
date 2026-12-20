@@ -15,6 +15,7 @@ import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import type { Attachment } from "../src/task-files.ts";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 
+const appChanges = vi.hoisted(() => new Set<(state: string) => void>());
 const sheets = vi.hoisted(
   () => [] as Array<{ options: string[]; choose: (index: number) => void }>,
 );
@@ -24,6 +25,7 @@ vi.mock("react-native", async () => ({
   View: "View",
   Text: "Text",
   Image: "Image",
+  Modal: "Modal",
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   TextInput: "TextInput",
@@ -41,7 +43,13 @@ vi.mock("react-native", async () => ({
     metrics: () => undefined,
   },
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  AppState: {
+    currentState: "active",
+    addEventListener: (_event: string, changed: (state: string) => void) => {
+      appChanges.add(changed);
+      return { remove: () => appChanges.delete(changed) };
+    },
+  },
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -62,8 +70,6 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/host/index.ts", () => ({}));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const stamp = { gatewayId: "computer", target: 1 };
 const BOT = { id: "ada", name: "Ada" } as Bot;
@@ -146,7 +152,7 @@ async function draw(
     shown = now;
     return act(async () => renderer.update(tree()));
   };
-  return Object.assign(renderer, { redraw, open });
+  return Object.assign(renderer, { redraw, open, send });
 }
 
 const textOf = (node: ReactTestInstance | string): string =>
@@ -173,6 +179,55 @@ describe("Task details", () => {
     renderer.root.find(
       (node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "Preview",
     );
+
+  it("#3764: Watch screen requests only live pictures while this task is open in front", async () => {
+    const machine: ClawtrateState = {
+      ...state,
+      connection: {
+        ...state.connection,
+        engine: true,
+        virtualScreen: true,
+        scopes: ["manage"],
+        computer: "Garden",
+        hello: 7,
+      },
+    };
+    const screen = await draw(TASK, listed([]), true, machine);
+    const shots = () => byId(screen, "virtual-screen-picture");
+    const open = () => byId(screen, "virtual-screen-open");
+    expect(open()[0]?.props.accessibilityLabel).toBe("Watch screen, Garden, view only");
+    expect(screen.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "viewMac" }));
+    screen.send.mockClear().mockResolvedValueOnce({ status: "frame", jpeg: "picture" });
+    await act(async () => open()[0]!.props.onPress({ nativeEvent: {} }));
+    expect(screen.send).toHaveBeenCalledExactlyOnceWith({
+      type: "viewMac",
+      key: TASK.key,
+      full: true,
+      stamp: { ...stamp, hello: 7 },
+    });
+    expect(shots()[0]?.props.source.uri).toBe("data:image/jpeg;base64,picture");
+    expect(buttons(screen)).not.toContain("Take control");
+    await act(async () => appChanges.forEach((change) => change("background")));
+    expect(shots()).toHaveLength(0);
+    const late = Promise.withResolvers<unknown>();
+    screen.send.mockReturnValueOnce(late.promise);
+    await act(async () => appChanges.forEach((change) => change("active")));
+    expect(screen.send).toHaveBeenCalledTimes(2);
+    expect(shots()).toHaveLength(0);
+    await screen.redraw({ ...machine, connection: { ...machine.connection, hello: 8 } });
+    await act(async () => late.resolve({ status: "frame", jpeg: "late" }));
+    expect(shots()).toHaveLength(0);
+    expect(byId(screen, "virtual-screen-close")).toHaveLength(0);
+    await screen.redraw({ ...machine, connection: { ...machine.connection, scopes: ["read"] } });
+    expect(open()).toHaveLength(0);
+    await screen.redraw({
+      ...machine,
+      connection: { ...machine.connection, status: "disconnected" },
+    });
+    expect(open()).toHaveLength(0);
+    await screen.redraw(state);
+    expect(open()).toHaveLength(0);
+  });
 
   it("F-115: the pane and native preview show when a bot sent a file", async () => {
     const sentAt = 42;

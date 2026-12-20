@@ -604,7 +604,8 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
       model: checkSetting(input.model ?? null, "model"),
       effort: checkSetting(input.effort ?? null, "effort"),
       fast: checkFast(input.fast ?? false),
-      permissions: checkOneOf(PERMISSIONS, input.permissions ?? "full", "permissions"),
+      // A new bot asks first unless told otherwise; a `bot.json` without one still reads "full".
+      permissions: checkOneOf(PERMISSIONS, input.permissions ?? "ask", "permissions"),
       createdAt,
     };
     // Read whole before anything is made, so a copy that cannot be read leaves nothing.

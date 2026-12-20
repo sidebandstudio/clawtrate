@@ -1855,6 +1855,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
     async "turn.steer"(effect) {
       const { messageId, text } = effect.payload as { messageId: string; text: string };
+      // Given to the program before this steer was sent (`queued.send-now`).
+      const givenBefore = effect.payload.given === true;
       const turn = runningFor(effect.payload);
       if (turn !== undefined) {
         await turn.whenStarted;
@@ -1873,8 +1875,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               ...(links.length > 0 && { links }),
             };
             // Written before the program is given the words: from then on the message is given,
-            // whatever follows.
-            mustCommit(turn.taskId, `${messageId}:handed`, "message.hand", { messageId });
+            // whatever follows. Under this steer's own id, as the requeue below is: a message sent
+            // now after a refusal is steered again, and each attempt writes its own events.
+            mustCommit(turn.taskId, `${effect.effectId}:handed`, "message.hand", { messageId });
             await turn.session.session.steerTurn(input);
             return undefined;
           }
@@ -1882,8 +1885,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           // The agent would not take it: the message gets a turn of its own.
         }
       }
-      mustCommit(String(effect.payload.taskId), `${messageId}:requeue`, "message.requeue", {
+      mustCommit(String(effect.payload.taskId), `${effect.effectId}:requeue`, "message.requeue", {
         messageId,
+        ...(givenBefore && { given: true }),
       });
       return undefined;
     },

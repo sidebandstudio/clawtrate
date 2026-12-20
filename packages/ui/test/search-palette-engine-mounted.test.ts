@@ -27,8 +27,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** The bridge the palette is given, set by each test. */
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
@@ -309,7 +307,7 @@ describe("the palette over the engine client's queue: its connection ends and co
     at.me.clock.advance(WAIT);
     await settle();
     await at.refresh();
-    expect(at.lines()).toContain("Clover: your machine didn't answer in 8 seconds.");
+    expect(at.lines()).toContain("Clover: your computer didn't answer in 8 seconds.");
     await PAUSE();
     held.free();
     await settle();

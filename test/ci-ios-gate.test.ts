@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ENGINE_JOBS, JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
+import { ENGINE_JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -70,8 +70,7 @@ const APP_ENTRY = `apps/mobile/${JSON.parse(readFileSync(join(ROOT, "apps/mobile
 
 /**
  * Files a reached file starts by path rather than imports: `new URL("./x.ts", import.meta.url)`,
- * or a string that is a tracked TypeScript file's path from the repository root (as in
- * `join(REPO, "tools/dev-gateway/src/cli.ts")`).
+ * or a string that is a tracked TypeScript file's path from the repository root.
  */
 function startedBy(file: string): string[] {
   const text = readFileSync(join(ROOT, file), "utf8");
@@ -90,7 +89,7 @@ function importedByChecks(): Set<string> {
 
 /**
  * Every file the scheduled jobs' checks reach outside packages/, following imports and files
- * started by path (the development gateway and the scripts it starts).
+ * started by path.
  */
 function reachedByChecks(): Set<string> {
   let entries = [...new Set([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)])];
@@ -131,15 +130,17 @@ describe("the iOS workflow's gate", () => {
     expect(SCRIPTS["mobile:check"]).toBe("node apps/mobile/scripts/check.ts");
   });
 
-  it("follows the development gateway and the scripts it starts", () => {
+  it("#2337: the phone's engine fixture builds its files without loading the development gateway", () => {
+    const files = reached(["apps/mobile/simulator/engine-fixture.ts"]);
+    expect([...files].filter((file) => file.startsWith("tools/dev-gateway/"))).toEqual([]);
+    expect(files.has("tools/scripted-files.ts")).toBe(true);
+  });
+
+  it("#3707: Simulator checks and their CI triggers are independent of the development gateway", () => {
     const files = reachedByChecks();
-    for (const file of [
-      "tools/dev-gateway/src/cli.ts",
-      "tools/dev-gateway/src/seed-data.ts",
-      "tools/dev-gateway/src/provider-main.ts",
-      "tools/dev-gateway/src/coding-agent-mcp.ts",
-    ])
-      expect(files.has(file), file).toBe(true);
+    expect(files.has("apps/mobile/simulator/engine-fixture.ts")).toBe(true);
+    for (const paths of [files, covered])
+      expect([...paths].filter((file) => file.startsWith("tools/dev-gateway/"))).toEqual([]);
   });
 
   it("lists every file a pull request's checks import outside apps/mobile/ and packages/", () => {
@@ -153,15 +154,17 @@ describe("the iOS workflow's gate", () => {
       expect(covered.has(file), file).toBe(true);
   });
 
-  it("#2761: Simulator runs exclude only standalone tests in the engine packages", () => {
-    expect(PATHS.indexOf("!packages/engine*/test/**/*.test.ts")).toBeGreaterThan(
-      PATHS.indexOf("packages/engine*/**"),
-    );
-    const tests = tracked(":(glob)packages/engine*/test/**/*.test.ts");
-    expect(tests.length).toBeGreaterThan(0);
-    expect(tests.filter((file) => covered.has(file))).toEqual([]);
+  it("#2761: the Simulator skips standalone unit tests but keeps fixtures and its own tests", () => {
     const imports = reached([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)], { packages: true });
-    expect(tests.filter((file) => imports.has(file))).toEqual([]);
+    for (const root of ["apps/mobile", "packages/engine*"]) {
+      const pattern = `${root}/test/**/*.test.ts`;
+      expect(PATHS.indexOf(`!${pattern}`)).toBeGreaterThan(PATHS.indexOf(`${root}/**`));
+      const tests = tracked(`:(glob)${pattern}`);
+      expect(tests.length).toBeGreaterThan(0);
+      expect(tests.filter((file) => covered.has(file) || imports.has(file))).toEqual([]);
+    }
+    expect(covered.has("apps/mobile/test/fixtures/waits.ts")).toBe(true);
+    expect(covered.has("apps/mobile/simulator/ios.test.ts")).toBe(true);
   });
 
   it("lists nothing else that a pull request's checks don't import", () => {
@@ -222,11 +225,10 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       );
     expect(matrix, "the matrix checks for a pull request before the full suite").not.toBeNull();
     const [, named, pullRequest, otherwise] = matrix!;
-    const numbered = JOBS.map((_, i) => i + 1);
     const engine = ENGINE_JOBS.map((_, i) => `engine-${i + 1}`);
     expect(JSON.parse(named!)).toEqual(["check"]);
     expect(JSON.parse(pullRequest!)).toEqual(["pr"]);
-    expect(JSON.parse(otherwise!)).toEqual([...numbered, ...engine, "duo"]);
+    expect(JSON.parse(otherwise!)).toEqual([...engine, "duo"]);
     expect(PR_CHECKS.length).toBeGreaterThan(0);
     // The pull request's job within two hours; every other within three.
     expect(simulator["timeout-minutes"]).toBe("${{ matrix.job == 'pr' && 120 || 180 }}");
@@ -266,7 +268,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(check.run!.trimEnd().split("\n").at(-1)).toBe('echo "check=$CHECK" >> "$GITHUB_OUTPUT"');
     // The starts the job lists use pass; what a shell, or a line of output, would read doesn't.
     const form = new RegExp(/form="([^"]+)"/.exec(check.run!)![1]!);
-    for (const entry of JOBS.flat()) expect(form.test(entry), entry).toBe(true);
+    for (const entry of ENGINE_JOBS.flat()) expect(form.test(entry), entry).toBe(true);
     // New checks start with their issue number.
     expect(form.test("on the engine: #3222: on iPhone")).toBe(true);
     for (const bad of [
@@ -369,7 +371,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(body).toContain("if (picture) copyFileSync(picture, file);\n    else screenshot(file);");
   });
 
-  it("keeps the Maestro screenshots, hierarchies and development logs for 3 days on failure", () => {
+  it("keeps the Maestro screenshots and hierarchies for 3 days on failure", () => {
     expect(steps.filter((step) => String(step.with?.path).includes("build/maestro"))).toEqual([
       {
         if: "failure()",
@@ -379,12 +381,6 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
           path: [
             "apps/mobile/build/maestro/**/screenshots/*.png",
             "apps/mobile/build/maestro/**/screen-hierarchy/*.json",
-            "apps/mobile/build/maestro/logs/gateway.log",
-            "apps/mobile/build/maestro/logs/provider.log",
-            "apps/mobile/build/maestro/logs/ordinary/gateway.log",
-            "apps/mobile/build/maestro/logs/ordinary/provider.log",
-            "apps/mobile/build/maestro/logs/profile/gateway.log",
-            "apps/mobile/build/maestro/logs/profile/provider.log",
             "",
           ].join("\n"),
           "include-hidden-files": true,

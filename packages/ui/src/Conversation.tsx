@@ -154,7 +154,7 @@ import { contextWords, daysAgo, fullDate, machineName, stampTime } from "./forma
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
-import { EngineLine } from "./EngineLine.tsx";
+import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -296,6 +296,13 @@ const Turn = memo(function Turn({
             )}
           </SentFiles>
         </MessageUnit>
+      )}
+      {/* On the engine, a steer its turn's agent has not been given yet is not part of the reply:
+          it says so until the engine records that it was given. */}
+      {item.steerWaiting && (
+        <div className="msg-caption" data-testid="steer-waiting">
+          <span>Telling it now…</span>
+        </div>
       )}
       {incomplete && <IncompleteCaption />}
     </div>
@@ -1245,7 +1252,9 @@ const TranscriptView = memo(function TranscriptView({
       const updateLine = updateNoticeLine(item, task.key, noticeScope);
       rows.push(
         <CardSlot key={item.id} item={item}>
-          {item.engineLine ? (
+          {item.missedRun ? (
+            <MissedRunLine line={item.missedRun} />
+          ) : item.engineLine ? (
             <EngineLine line={item.engineLine} bot={bot.name} />
           ) : updateLine ? (
             <UpdateLine
@@ -2266,17 +2275,24 @@ export function Conversation({
       // Storage may be unavailable: nothing old is read, and nothing is lost.
     }
   }
+  const homeName = useClawtrateSelector(
+    (state) => state.botHomes?.find((home) => home.current)?.name,
+  );
   const [measureName, nameClipped] = useClippedText(bot?.name);
+  const who = homeName ? `${bot?.name}, ${homeName}` : bot?.name;
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
-        ? `${bot.name}. Show details.`
-        : `${bot.name}, ${task.title}. Show details.`
-      : `${bot.name}, no task selected. Show details.`
+        ? `${who}. Show details.`
+        : `${who}, ${task.title}. Show details.`
+      : `${who}, no task selected. Show details.`
     : "";
 
-  const pillTitle =
-    task && !firstRun && task.isMain !== true
+  const pillTitle = homeName
+    ? [bot?.name, homeName, task && !task.isMain && !firstRun ? task.title : null]
+        .filter(Boolean)
+        .join(" · ")
+    : task && !firstRun && task.isMain !== true
       ? nameClipped && bot
         ? `${bot.name} · ${task.title}`
         : task.title
@@ -2836,9 +2852,16 @@ export function Conversation({
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
-            <bdi ref={measureName} className="title-pill-name">
-              {bot.name}
-            </bdi>
+            {homeName ? (
+              <span className="title-pill-home">
+                <bdi className="title-pill-name">{bot.name}</bdi>
+                <bdi className="title-pill-machine">{homeName}</bdi>
+              </span>
+            ) : (
+              <bdi ref={measureName} className="title-pill-name">
+                {bot.name}
+              </bdi>
+            )}
             {task && !firstRun && task.isMain !== true && (
               <span className="title-pill-task">{task.title}</span>
             )}
@@ -2910,6 +2933,7 @@ export function Conversation({
               // Writable only when connected and not held: while Send waits, every write control is
               // offline too, and the held Send says why itself (`holding`).
               connected={online && held === null}
+              canAnswer={connection.canAnswer}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({

@@ -97,6 +97,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
+  // How many runs started since a time, by bot, routine and source: counts, never a share.
+  "work.counts": "read",
   "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",
@@ -132,6 +134,14 @@ const MAC_CALLS = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
+  "connection.connect": "owner",
+  "connection.reconnect": "owner",
+  "connection.scope.add": "owner",
+  "connection.scope.remove": "owner",
+  "connection.finish": "owner",
+  "connection.cancel": "owner",
+  "connection.disconnect": "owner",
+  "connection.refresh": "owner",
   ...MAC_CALLS,
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.
@@ -212,7 +222,12 @@ export function readScope(kind: string): Scope | undefined {
   return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
 }
 
-export function callScope(kind: string, macComputer = false): Scope | undefined {
+export function callScope(
+  kind: string,
+  macComputer = false,
+  virtualScreen = false,
+): Scope | undefined {
+  if (virtualScreen && kind === "computer.view") return "manage";
   if (macComputer && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }

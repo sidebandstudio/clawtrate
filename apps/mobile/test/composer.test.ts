@@ -17,12 +17,13 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { mount, stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   grantingGateway,
   KEY,
-  openTask,
+  openTask as open,
   sentTexts,
 } from "../../../packages/core/test/client-harness.ts";
 import {
@@ -127,8 +128,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A credential the gateway echoes back: it is never shown. */
 const SECRET = "device-token-7f3a9c2e";
 const BOT = {
@@ -155,10 +154,8 @@ beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.focused = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 /** The app's runtime over a client: its bridge session, its scrubbing, and drafts. */
 function runtimeOf(
@@ -224,6 +221,12 @@ type Screen = {
   live?: string;
 };
 
+async function openTask(...args: Parameters<typeof open>) {
+  const task = await open(...args);
+  onTestFinished(() => task.client.stop());
+  return task;
+}
+
 /** The chat of a task (or a new task's), drawn from the client's state as it changes. */
 async function draw(
   client: ClawtrateClient,
@@ -287,10 +290,7 @@ async function draw(
         ),
       ),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(tree(screen), { createNodeMock });
-  });
+  const renderer = await mount(tree(screen), { createNodeMock });
   return {
     renderer,
     commands,
@@ -383,7 +383,6 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     answer.resolve({ runId: "run-1", status: "started" });
     await settle(() => transcript().outbox[0]?.status === "sent");
     expect(native.announced).toEqual(["Otto is working", "Sending", "Sent"]);
-    client.stop();
   });
 
   it("opens at the end and keeps a reader there as what comes in grows the chat; one who moved up stays where they are", async () => {
@@ -400,7 +399,6 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     scroll.scrollToEnd.mockClear();
     await sendText(drawn, "Check the disk");
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
-    client.stop();
   });
 });
 
@@ -412,39 +410,34 @@ describe("sending (F-075, F-106, F-287)", () => {
     const answer = deferred<unknown>();
     gateway.handlers["chat.send"] = () => answer.promise;
     const drawn = await draw(client, { bubbles: "neutral" });
-    try {
-      const colors = (id: string, fill: string, ink: string) => {
-        const bubble = one(drawn, id);
-        // A held bubble's look is its menu's, which lifts it whole as the menu's preview.
-        const held = bubble.parent!.props.testID === "held-menu";
-        expect((held ? bubble.parent! : bubble).props.style).toMatchObject({
-          backgroundColor: fill,
-          borderRadius: S["radius-lg"],
-          maxWidth: "78%",
-        });
-        expect(bubble.find((node) => (node.type as string) === "Text").props.style[0].color).toBe(
-          ink,
-        );
-      };
-      await sendText(drawn, "Another note");
-      colors("outgoing-waiting", LIGHT["bg-bubble"], LIGHT.text);
-      answer.resolve({ runId: "run-bubbles", status: "started" });
-      await settle(() => transcript().outbox[0]?.status === "sent");
-      for (const dark of [false, true]) {
-        const c = dark ? DARK : LIGHT;
-        for (const bubbles of ["neutral", "accent"] as const) {
-          await drawn.update({ dark, bubbles });
-          const fill = c[bubbles === "neutral" ? "bg-inverse" : "bubble-user"];
-          const ink = c[bubbles === "neutral" ? "text-inverse" : "bubble-user-text"];
-          colors("outgoing-accepted", fill, ink);
-          colors("turn-user", fill, ink);
-          expect(one(drawn, "outgoing").props.style.alignItems).toBe("flex-end");
-          expect(one(drawn, "turn-user").parent!.props.style.alignSelf).toBe("flex-end");
-        }
+    const colors = (id: string, fill: string, ink: string) => {
+      const bubble = one(drawn, id);
+      // A held bubble's look is its menu's, which lifts it whole as the menu's preview.
+      const held = bubble.parent!.props.testID === "held-menu";
+      expect((held ? bubble.parent! : bubble).props.style).toMatchObject({
+        backgroundColor: fill,
+        borderRadius: S["radius-lg"],
+        maxWidth: "78%",
+      });
+      expect(bubble.find((node) => (node.type as string) === "Text").props.style[0].color).toBe(
+        ink,
+      );
+    };
+    await sendText(drawn, "Another note");
+    colors("outgoing-waiting", LIGHT["bg-bubble"], LIGHT.text);
+    answer.resolve({ runId: "run-bubbles", status: "started" });
+    await settle(() => transcript().outbox[0]?.status === "sent");
+    for (const dark of [false, true]) {
+      const c = dark ? DARK : LIGHT;
+      for (const bubbles of ["neutral", "accent"] as const) {
+        await drawn.update({ dark, bubbles });
+        const fill = c[bubbles === "neutral" ? "bg-inverse" : "bubble-user"];
+        const ink = c[bubbles === "neutral" ? "text-inverse" : "bubble-user-text"];
+        colors("outgoing-accepted", fill, ink);
+        colors("turn-user", fill, ink);
+        expect(one(drawn, "outgoing").props.style.alignItems).toBe("flex-end");
+        expect(one(drawn, "turn-user").parent!.props.style.alignSelf).toBe("flex-end");
       }
-    } finally {
-      await act(async () => drawn.renderer.unmount());
-      client.stop();
     }
   });
 
@@ -453,7 +446,7 @@ describe("sending (F-075, F-106, F-287)", () => {
     keepsWhatItTook(gateway);
     const drawn = await draw(client);
     gateway.refuseConnections = true;
-    gateway.dropAll();
+    await act(async () => gateway.dropAll());
     await settle(() => client.state.connection.status !== "connected");
     await sendText(drawn, "While you were away");
     native.announced = native.announced.filter((words) => words !== "Otto is working");
@@ -494,7 +487,6 @@ describe("sending (F-075, F-106, F-287)", () => {
     expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
       "Try this, Failed to send",
     );
-    client.stop();
   });
 
   it("F-106: several quick sends all go, once each, in the order sent", async () => {
@@ -511,7 +503,6 @@ describe("sending (F-075, F-106, F-287)", () => {
       .calls("chat.send")
       .map((p) => (p as { idempotencyKey: string }).idempotencyKey);
     expect(new Set(keys).size).toBe(3);
-    client.stop();
   });
 
   it("F-287: written offline, it is marked to send after reconnect and sent exactly once when the connection returns", async () => {
@@ -519,7 +510,7 @@ describe("sending (F-075, F-106, F-287)", () => {
     keepsWhatItTook(gateway);
     const drawn = await draw(client);
     gateway.refuseConnections = true;
-    gateway.dropAll();
+    await act(async () => gateway.dropAll());
     await settle(() => client.state.connection.status !== "connected");
     // The composer keeps its place, in its offline form.
     expect(field(drawn).props.placeholder).toBe("Offline. Messages send when you reconnect.");
@@ -533,7 +524,6 @@ describe("sending (F-075, F-106, F-287)", () => {
     expect(yours(drawn)).toEqual(["turn-user: While you were away"]);
     expect(texts(drawn, "outgoing-caption")).toEqual([]);
     expect(field(drawn).props.placeholder).toBe("Ask Otto");
-    client.stop();
   });
 
   it("words core refuses to send come back to the field, ahead of anything typed since, with why", async () => {
@@ -547,7 +537,6 @@ describe("sending (F-075, F-106, F-287)", () => {
     ]);
     expect(gateway.calls("chat.send")).toEqual([]);
     expect(yours(drawn)).toEqual([]);
-    client.stop();
   });
 
   it("a message sent while the bot works goes into the run as a steer, and says so", async () => {
@@ -560,8 +549,7 @@ describe("sending (F-075, F-106, F-287)", () => {
     await settle(() => transcript().outbox[0]?.status === "sent");
     await sendText(drawn, "Also check the logs");
     await settle(() => transcript().outbox[1]?.status === "sent");
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Steer requested"]);
-    client.stop();
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Telling it now…"]);
   });
 });
 
@@ -579,21 +567,17 @@ describe("a message in the outbox, to VoiceOver", () => {
       error: null,
       attachments: [],
     };
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor("light") },
-          createElement(Outgoing, { row: outgoingRow(unconfirmed, true), onAction: () => {} }),
-        ),
-      );
-    });
+    const renderer = await mount(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("light") },
+        createElement(Outgoing, { row: outgoingRow(unconfirmed, true), onAction: () => {} }),
+      ),
+    );
     const bubble = renderer.root.find((node) => node.props.testID === "outgoing-accepted");
     expect(bubble.props.accessibilityLabel).toBe(
       `Check the disk, Sent. ${OUTBOX_WORDS.unconfirmed}`,
     );
-    renderer.unmount();
   });
 
   it("says Sent of a steer of files alone, with what its caption adds", async () => {
@@ -609,22 +593,18 @@ describe("a message in the outbox, to VoiceOver", () => {
       error: null,
       attachments: [],
     };
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor("light") },
-          createElement(Outgoing, { row: outgoingRow(steer, true), onAction: () => {} }),
-        ),
-      );
-    });
+    const renderer = await mount(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("light") },
+        createElement(Outgoing, { row: outgoingRow(steer, true), onAction: () => {} }),
+      ),
+    );
     const caption = renderer.root.find(
       (node) => typeof node.type === "string" && node.props.testID === "outgoing-caption",
     );
     expect(caption.props.accessibilityElementsHidden).toBe(false);
     expect(caption.children.join("")).toBe(`Sent. ${OUTBOX_WORDS.steerAsked}`);
-    renderer.unmount();
   });
 });
 
@@ -660,13 +640,14 @@ describe("Stop (F-097)", () => {
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
     running = false;
-    gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });
+    await act(async () =>
+      gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" }),
+    );
     await settle(() => transcript().runs.at(-1)?.state === "stopped");
     expect(all(drawn, "stopping")).toHaveLength(0);
     expect(texts(drawn, "stop-note")).toEqual([
       expect.stringMatching(/^Stopped( after .+)?\. Completed actions are not undone\.$/),
     ]);
-    client.stop();
   });
 
   it("typed as Stop now during a run, it stops and is not sent as words", async () => {
@@ -684,7 +665,6 @@ describe("Stop (F-097)", () => {
     expect(texts(drawn, "stopping")).toEqual(["Stopping…"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     expect(sentTexts(gateway)).toEqual(["Take your time"]);
-    client.stop();
   });
 });
 
@@ -700,7 +680,6 @@ describe("a new task (F-282)", () => {
     answer.resolve({ runId: "run-1", status: "started" });
     await settle(() => transcript().outbox[0]?.status === "sent");
     expect(native.announced).toEqual(["Sent"]);
-    client.stop();
   });
 });
 
@@ -888,19 +867,19 @@ describe("drafts on the engine (F-073)", () => {
     let drafts = createDrafts(storage, client.store);
     let drawn = await drawOn(chat, {}, drafts);
     await type(drawn, "Half a thought");
-    drawn.renderer.unmount();
+    await act(async () => drawn.renderer.unmount());
     // Another task has its own.
     drawn = await drawOn(chat, { live: other }, drafts);
     expect(field(drawn).props.value).toBe("");
     await type(drawn, "About the backups");
-    drawn.renderer.unmount();
+    await act(async () => drawn.renderer.unmount());
     // The same task on another engine has none.
     drawn = await drawOn(chat, { state: named("another-engine") }, drafts);
     expect(field(drawn).props.value).toBe("");
-    drawn.renderer.unmount();
+    await act(async () => drawn.renderer.unmount());
     drawn = await drawOn(chat, {}, drafts);
     expect(field(drawn).props.value).toBe("Half a thought");
-    drawn.renderer.unmount();
+    await act(async () => drawn.renderer.unmount());
     // A launch: a new app over the same store, which answers after the chat is drawn.
     await sleep(10);
     const read = deferred<void>();
@@ -977,7 +956,7 @@ describe("drafts on the engine (F-073)", () => {
     await act(() => sleep(20));
     // iOS ends the app: nothing of it runs after, and the next launch reads what the store kept.
     const kept = memoryStorage(Object.fromEntries(storage.data));
-    drawn.renderer.unmount();
+    await act(async () => drawn.renderer.unmount());
     // The next launch: another client of the engine and app over that store.
     const next = await peer(chat.address);
     await connected(next.client);
@@ -1150,16 +1129,13 @@ describe("a chat under the system's navigation bar", () => {
     // Back is the system's, titled with the page beneath; the chat's name is Back's above it.
     expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "" });
     expect(held).toBeNull();
-    let title!: ReactTestRenderer;
-    await act(async () => {
-      title = create(
-        createElement(
-          RuntimeContext.Provider,
-          { value: runtimeOf(client, createDrafts(memoryStorage(), client.store)).runtime },
-          createElement(ThemeContext.Provider, { value: themeFor("light") }, bar().headerTitle()),
-        ),
-      );
-    });
+    const title = await mount(
+      createElement(
+        RuntimeContext.Provider,
+        { value: runtimeOf(client, createDrafts(memoryStorage(), client.store)).runtime },
+        createElement(ThemeContext.Provider, { value: themeFor("light") }, bar().headerTitle()),
+      ),
+    );
     const pill = title.root.find(
       (node) => typeof node.type === "string" && node.props.testID === "title-pill",
     );
@@ -1188,7 +1164,6 @@ describe("a chat under the system's navigation bar", () => {
     expect(held).toBeNull();
     expect(bar()).toMatchObject({ title: "Disk space", headerBackTitle: "" });
     expect(typeof bar().headerTitle).toBe("function");
-    client.stop();
   });
 
   it("#3490: under the system's navigation bar an empty chat keeps its large face and its task line in the page, below the bar", async () => {
@@ -1202,6 +1177,5 @@ describe("a chat under the system's navigation bar", () => {
     );
     expect(face.findByType(Avatar).props.size).toBe(76);
     expect(texts(drawn, "task-line")).toEqual(["Disk space"]);
-    client.stop();
   });
 });

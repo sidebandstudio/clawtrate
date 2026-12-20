@@ -8,6 +8,8 @@ pnpm check:packaged   # builds and launches a disposable macOS app, or launches 
 
 The output goes to `apps/desktop/dist`, which git ignores. Each command packages only on its own operating system. The icons come from `assets/brand/logo.png` through `pnpm brand:icons`; packaging refuses icons older than the logo. The owner publishes releases separately. Enabled macOS notarization submits the build to Apple. A packaged app does not offer the development gateway.
 
+Mac builds ship with [Google sign-in](../engine-v2.md#google-sign-in) off by default. To enable it, supply `CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID` and `CLAWTRATE_RELEASE_GOOGLE_GROUPS` to the Mac app and standalone Mac engine packaging commands. The first is a public desktop client id. The second is a comma-separated list of permitted groups, `calendar` or `mail` or both. Packaging embeds these settings in the native module before signing. The engine ignores runtime environment variables. An empty id or no recognized group leaves sign-in off.
+
 The Mac app carries the computer driver and a universal `ClawtrateLink.node` module in `Contents/Helpers`. Packaging verifies the module and loads it without starting a connection. The app leaves it unloaded at startup.
 
 On a Mac, `pnpm engine:package` builds a bare `lib/ClawtrateLink` beside Node for each Mac target. A missing or changed executable stops the build. An unsigned build on another operating system keeps the command-line package for Mac targets and needs no Apple tools. Linux packages keep their existing files. The connection stays disabled in all builds.
@@ -62,6 +64,16 @@ Before electron-builder starts, Clawtrate prints the signing plan. On macOS it c
 For one reply, the app starts `ClawtrateSpeech --speak` and writes one line of JSON containing `text`, `voice` (a name or null for the system voice) and `pace` (0.5 to 2). Keep the pipe open until the helper reports `done` or `failed`. Close it to interrupt the reply. Each `spoken` position counts UTF-16 units in the original text through the last word known to have finished. The text stays off the command line.
 
 Run `pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts` on a Mac to check both architectures and the conversation with a stand-in voice. The check records and plays no audio.
+
+### Checking call listening
+
+`ClawtrateSpeech --call-probe` makes the same permission-free check as `--probe`. A helper without call support refuses the new mode.
+
+In `--call-listen`, `words` revises a caption. A pause requests a final result from the on-device recognizer. Only a nonempty `utterance` can start a bot turn. An empty one clears the caption. The next phrase starts fresh. Closing the input pipe stops capture and drops unfinished words. A stalled reader cannot keep the microphone on by filling the queue.
+
+Before reading a reply aloud, send `pause` and wait for `paused`. The helper drops the current phrase and stops passing audio to recognition. After playback, `resume` creates a fresh request and reports `resumed`. Mute and Hang up close the listening helper entirely.
+
+The Mac speech tests feed the session a clock and sample recognition events through a separate pipe. They never run the listening mode of the actual helper.
 
 ## The update feed
 

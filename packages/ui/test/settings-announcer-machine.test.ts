@@ -29,8 +29,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 // A plain stand-in for the modal: what it holds, under its test id.
 vi.mock("../src/bots/Dialog.tsx", async () => {
   const react = await import("react");
@@ -186,7 +184,7 @@ const frame = async () => {
   }
   note();
 };
-const said = (minutes: number) => `Turn time limit set to ${minutes} minutes`;
+const said = (minutes: number) => `Replies stop after ${minutes} minutes`;
 
 beforeEach(() => {
   frames = [];

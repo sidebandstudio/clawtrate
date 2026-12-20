@@ -90,8 +90,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const ASK = "Plan Saturday";
 const BOT_TEXT = "Saturday looks dry.";
 const ROUTE = "Which route should I plan for Saturday?";
@@ -675,13 +673,13 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(pickers.asked).toEqual(["files"]);
     await press(one(renderer, "send"));
     // The engine has the message and its file at once, and keeps it queued behind the turn
-    // that asks: the row says Queued, with its file under it and Cancel.
+    // that asks: the row says Sends when it's done, with its file under it and Cancel.
     await settle(() => transcript().outbox[0]?.status === "queued");
     expect(chat.sent("message.send")).toHaveLength(3);
     expect(chat.sent("message.send")[2]).toMatchObject({ text: "Take these too" });
     expect((chat.sent("message.send")[2] as { files?: unknown[] }).files).toHaveLength(1);
     expect(one(renderer, "outgoing-waiting").props.accessibilityLabel).toBe(
-      "Take these too, Queued",
+      "Take these too, Sends when it's done",
     );
     expect(
       one(renderer, "outgoing").findAll((node) => node.type === ("SentFiles" as never)),
@@ -776,7 +774,9 @@ describe("a reply in a thread while a question is open, on the engine", () => {
     expect(all(renderer, "outgoing-takeBackMessage")).toHaveLength(0);
     expect(all(renderer, "outgoing-cancelQueued")).toHaveLength(0);
     await act(() => chat.held.release());
-    await act(() => going);
+    await act(async () => {
+      await going;
+    });
     expect(chat.sent("message.send").at(-1)).toMatchObject({ replyTo: parent });
     // The engine's own row: a reply's words can't come back without the message it answers.
     await settle(() => transcript().outbox[0]?.status === "queued");

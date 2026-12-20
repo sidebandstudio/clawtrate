@@ -16,8 +16,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const loads = vi.hoisted(() => ({ failing: 1, count: 0 }));
 vi.mock("../src/work/page-runtime.ts", () => {
   loads.count += 1;

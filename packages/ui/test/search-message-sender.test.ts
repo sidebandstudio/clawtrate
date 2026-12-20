@@ -28,7 +28,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // No page here: the palette finds no row to scroll to, and the avatars' keyframes are in already.
 (globalThis as { document?: unknown }).document ??= Object.assign(new EventTarget(), {
   getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),

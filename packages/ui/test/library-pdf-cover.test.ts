@@ -27,8 +27,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 vi.stubGlobal("document", {
   createElement: () => ({ width: 0, height: 0, toDataURL: () => "data:image/png;base64,cGFnZQ==" }),
 });
@@ -215,6 +213,6 @@ describe("F-771: a PDF row", () => {
     await settle();
     expect(images()).toHaveLength(0);
     expect(icons()).toHaveLength(1);
-    tree!.unmount();
+    await act(() => tree!.unmount());
   });
 });

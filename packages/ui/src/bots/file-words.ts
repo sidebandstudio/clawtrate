@@ -14,6 +14,7 @@ import {
   type SaveResult,
 } from "@clawtrate/core";
 import { accountName, type CopyOffer } from "./copy-words.ts";
+import { EFFORT_LABEL } from "./words.ts";
 
 export const EXPORT_INTRO =
   "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it.";
@@ -76,7 +77,7 @@ export function exportFacts(
           ? `${read.model} · its account, ${accountName(read.account, accounts)}, left out`
           : read.model,
     ],
-    ["Effort", read.effort ?? "None"],
+    [EFFORT_LABEL, read.effort ?? "None"],
   ];
 }
 
@@ -253,8 +254,9 @@ export function settingsRow(
       });
       after =
         engine && check.defaultModel !== null
-          ? `With its model left out, ${file.name} uses ${check.defaultModel}${check.today ? ` (${check.today} today)` : ""} until you choose one, and its effort is left out with it.`
-          : `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and its effort is left out with it.`;
+          ? // The engine's default goes by "Codex picks", which reads on into the bot's model.
+            `With its model left out, ${check.defaultModel} ${file.name}'s model${check.today ? ` (${check.today} today)` : ""} until you choose one, and how hard it thinks is left out with it.`
+          : `With its model left out, ${file.name} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and how hard it thinks is left out with it.`;
     }
   }
   if (file.effort !== null) {
@@ -267,10 +269,10 @@ export function settingsRow(
             ? "Will be written"
             : check.effort === "refused"
               ? engine
-                ? `${model} doesn't offer that effort here, so it's left out.`
-                : `This gateway does not list that effort for ${model}. Left out.`
-              : "Couldn't check this effort. Left out.";
-    out.push({ what: `Effort: ${file.effort}`, word });
+                ? `${model} doesn't offer that level here, so it's left out.`
+                : `This gateway does not list that level for ${model}. Left out.`
+              : "Couldn't check this level. Left out.";
+    out.push({ what: `${EFFORT_LABEL}: ${file.effort}`, word });
   }
   if (model !== null && check?.model === "listed")
     out.push({ what: "Fallback list: none", word: "Will be written" });

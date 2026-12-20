@@ -140,6 +140,8 @@ export type ConnectionState = {
   routineGuards?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
+  /** A read-only virtual display, available to a paired manager. */
+  virtualScreen?: boolean;
   /**
    * The engine keeps calls (its welcome's `calls`): a call can be started, said in and ended. False
    * on a gateway and on an engine from before calls, which is sent nothing of one.
@@ -428,12 +430,32 @@ export type TaskStatus =
   /** A run waits its turn on the gateway (`queued`) and nothing runs yet. */
   | "queued";
 
+/** What an approval asks to do, as the task list carries it: each part cut, many files as none. */
+export type TaskAskingAction = {
+  kind: "command" | "file_change" | "tool" | "access";
+  computer?: "consent" | "accessibility" | "recording";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+};
+
+/** The request a waiting task waits on: a question or an approval, its words, and when it came. */
+export type TaskAsking = {
+  requestId: string;
+  kind: "approval" | "question";
+  prompt: string;
+  createdAt: number;
+  action?: TaskAskingAction;
+};
+
 export type Task = {
   key: string;
   botId: string;
   sessionId: string | null;
   title: string;
   preview: string | null;
+  /** The missed run described by this preview, when its message carried the fields. */
+  missedRun?: MissedRun;
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
@@ -456,6 +478,12 @@ export type Task = {
   /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
+  /**
+   * On the engine, while it waits: the request it waits on, as the engine's task list carries it,
+   * so the list of what needs the person shows it without opening the task. Gone on every app once
+   * the request is answered or closed.
+   */
+  asking?: TaskAsking;
   /**
    * The gateway's explicit unread marker (`markedUnreadAt`), or null when it has
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
@@ -667,6 +695,17 @@ export type SentThreadLink = {
   state: "open" | "archived" | "gone" | "unlinked";
 };
 
+/** The due time of a routine, alongside the original text for readers that use it. */
+export type MissedRun = {
+  kind: "routine-missed";
+  routineId: string;
+  name: string;
+  dueAt: number | null;
+  timeZone: string;
+  /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
+  wallAt: number | null;
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -763,6 +802,12 @@ export type TranscriptItem = {
    */
   steered?: boolean;
   /**
+   * On the engine, a person's steer of a running turn that its agent's program has not been given
+   * yet (`Message.handed` false): it is not part of the reply until it is. Present and true only
+   * then.
+   */
+  steerWaiting?: true;
+  /**
    * A system item for the gateway's own user row whose text is the event it woke the task with
    * (`mapHistory`'s `gatewayEvents`): its first block is the line, its second the event's text,
    * cleaned and bounded (`eventText`). Present and true only then.
@@ -791,6 +836,8 @@ export type TranscriptItem = {
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /** A missed run keeps its system text in blocks for readers that don't format it. */
+  missedRun?: MissedRun;
   /**
    * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
    * its call id. History draws the calls up to it before the message, where the engine's record

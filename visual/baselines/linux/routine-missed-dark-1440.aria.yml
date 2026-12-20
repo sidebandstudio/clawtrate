@@ -1,0 +1,12 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 2:00 AM
+  - paragraph: The routine "Earlier" was missed at 2026-12-18 07:30 (America/New_York).
+  - paragraph: "“Weekly report” didn't run Dec 11: This computer was away at 7:30 AM."
+  - paragraph: "“Last week” didn't run Saturday: This computer was away at 7:30 AM."
+  - paragraph: "“Garden” didn't run Wednesday: This computer was away at 7:30 AM."
+  - paragraph: "“A_B” didn't run Dec 17: This computer was away at 7:30 AM."
+  - paragraph: "“Morning brief” didn't run yesterday: This computer was away at 7:30 AM."
+  - paragraph: "“Backups” didn't run today: This computer was away at 7:30 AM."
+  - status

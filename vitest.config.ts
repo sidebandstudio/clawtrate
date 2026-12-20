@@ -5,14 +5,21 @@ const extraExclude = (process.env.CLAWTRATE_TEST_EXCLUDE ?? "")
   .map((entry) => entry.trim())
   .filter(Boolean);
 
+// Only the CI unit job supplies these globs. An empty selection runs the full suite.
+const unitFiles = process.env.GITHUB_ACTIONS === "true" && process.env.CLAWTRATE_UNIT_FILES;
+
 export default defineConfig({
+  // React checks this before reporting updates that escaped act() in a renderer test.
+  define: { IS_REACT_ACT_ENVIRONMENT: true },
   test: {
-    include: [
-      "packages/*/test/**/*.test.ts",
-      "tools/*/test/**/*.test.ts",
-      "apps/*/test/**/*.test.ts",
-      "test/**/*.test.ts",
-    ],
+    include: unitFiles
+      ? unitFiles.split(",")
+      : [
+          "packages/*/test/**/*.test.ts",
+          "tools/*/test/**/*.test.ts",
+          "apps/*/test/**/*.test.ts",
+          "test/**/*.test.ts",
+        ],
     exclude: [...configDefaults.exclude, ...extraExclude],
     // The run's own temporary folder, removed when it ends; tests that pass leave it empty.
     globalSetup: ["test/run-temp.ts"],

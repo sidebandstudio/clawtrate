@@ -286,9 +286,9 @@ describe("the composer during a run", () => {
   it("F-097 F-096: while a run is running, Stop is offered beside Send and plain Enter steers", () => {
     const active = run();
     const view = composerFor(transcript([active]), otto);
-    expect(view).toMatchObject({ placeholder: "Message Otto", mode: "steer", modeWord: "Steer" });
+    expect(view).toMatchObject({ placeholder: "Message Otto", mode: "steer", modeWord: "Now" });
     expect(view.stoppable?.id).toBe("run-1");
-    expect(sendName(view.mode)).toBe("Request a steer");
+    expect(sendName(view.mode)).toBe("Tell it now");
   });
 
   it("F-097: a held steer released as a run of its own is offered Stop before its first event", () => {
@@ -301,10 +301,25 @@ describe("the composer during a run", () => {
     expect(view.stoppable?.id).toBe("steer-1");
   });
 
-  it("F-061: Queue after this turn, once chosen, is what plain Enter does for the rest of the run", () => {
+  it("F-061: Send when it's done, once chosen, is what plain Enter does for the rest of the run", () => {
     const view = composerFor(transcript([run()]), { ...otto, chosen: "queue" });
-    expect(view).toMatchObject({ mode: "queue", modeWord: "Queue" });
-    expect(sendName(view.mode)).toBe("Queue after this turn");
+    expect(view).toMatchObject({ mode: "queue", modeWord: "After" });
+    expect(sendName(view.mode)).toBe("Send when it's done");
+  });
+
+  it("#3774: the mode word and the menu say when the bot reads the message: Now, After or Wait", () => {
+    const working = composerFor(transcript([run()]), otto);
+    const after = composerFor(transcript([run()]), { ...otto, chosen: "queue" });
+    const asking = run({
+      state: "waiting",
+      pendingCards: [{ id: "q-1", kind: "question", since: NOW }],
+    });
+    const waiting = composerFor(transcript([asking], { questions: [question()] }), otto);
+    expect([working, after, waiting].map((view) => [view.modeWord, sendName(view.mode)])).toEqual([
+      ["Now", "Tell it now"],
+      ["After", "Send when it's done"],
+      ["Wait", "Wait for my answer"],
+    ]);
   });
 
   it("F-468: a steer while only an approval is pending joins the run; a question holds every message", () => {
@@ -324,8 +339,107 @@ describe("the composer during a run", () => {
       ...otto,
       chosen: "queue",
     });
-    expect(held).toMatchObject({ mode: "hold", modeWord: "Hold", menu: "hold" });
-    expect(sendName(held.mode)).toBe("Hold until you answer");
+    expect(held).toMatchObject({ mode: "hold", modeWord: "Wait", menu: "hold" });
+    expect(sendName(held.mode)).toBe("Wait for my answer");
+  });
+
+  it("#3735: only an explicit Queue for this question overrides Send answer", () => {
+    const typed = {
+      ...question(),
+      questions: [
+        {
+          id: "trail",
+          header: "",
+          question: "Which trail?",
+          options: [],
+          optionsOmitted: 0,
+          multiSelect: false,
+          allowsOther: true,
+        },
+      ],
+    };
+    const asking = (steerable: boolean) =>
+      transcript(
+        [
+          run({
+            state: "waiting",
+            steerable,
+            pendingCards: [{ id: typed.id, kind: "question", since: NOW }],
+          }),
+        ],
+        { questions: [typed] },
+      );
+    const engine = { ...otto, engine: true, canAnswer: true, chosen: "queue" as const };
+    const selected = { ...engine, queueFor: typed.id };
+    const answer = { mode: "hold", modeWord: "Answer", answers: typed };
+    expect(composerFor(asking(false), engine)).toMatchObject(answer);
+    expect(composerFor(asking(false), selected)).toMatchObject({
+      placeholder: "Queue a message for Otto",
+      mode: "queue",
+      modeWord: "After",
+      menu: "hold",
+    });
+    expect(composerFor(asking(false), { ...engine, wordsOnly: false })).toMatchObject({
+      mode: "hold",
+      answers: null,
+      queueQuestion: typed.id,
+    });
+    expect(composerFor(asking(false), { ...selected, wordsOnly: false })).toMatchObject({
+      mode: "queue",
+      modeWord: "After",
+      answers: null,
+    });
+    expect(composerFor(asking(false), { ...engine, queueFor: "previous" })).toMatchObject(answer);
+    expect(composerFor(asking(true), { ...selected, chosen: "steer" })).toMatchObject(answer);
+  });
+
+  it("#3746: an open question that takes typed text is answered from the box; one that takes none says to pick", () => {
+    const engine = { ...otto, engine: true, canAnswer: true };
+    const asking = run({
+      state: "waiting",
+      pendingCards: [{ id: "q-1", kind: "question", since: NOW }],
+    });
+    const item = (allowsOther: boolean) => ({
+      id: "trail",
+      header: "",
+      question: "Which trail?",
+      options: [{ index: 0, label: "Lake loop", description: null, value: null }],
+      optionsOmitted: 0,
+      multiSelect: false,
+      allowsOther,
+    });
+    const typed = { ...question(), questions: [item(true)] };
+    const view = composerFor(transcript([asking], { questions: [typed] }), engine);
+    expect(view).toMatchObject({
+      placeholder: "Type your answer, or pick one above",
+      mode: "hold",
+      modeWord: "Answer",
+      answers: typed,
+    });
+    // With a file, a quote or a chip it is a message, held as before.
+    expect(
+      composerFor(transcript([asking], { questions: [typed] }), { ...engine, wordsOnly: false }),
+    ).toMatchObject({
+      placeholder: "Type your answer, or pick one above",
+      modeWord: "Wait",
+      answers: null,
+    });
+    const picked = { ...question(), questions: [item(false)] };
+    expect(composerFor(transcript([asking], { questions: [picked] }), engine)).toMatchObject({
+      placeholder: "Pick an answer above",
+      mode: "hold",
+      modeWord: "Wait",
+      answers: null,
+    });
+    const readOnly = composerFor(transcript([asking], { questions: [typed] }), {
+      ...engine,
+      canAnswer: false,
+    });
+    expect(readOnly).toMatchObject({
+      placeholder: "Answer above, or message Otto",
+      modeWord: "Wait",
+      answers: null,
+    });
   });
 
   it("F-468: an engine question left open after its run ends never holds a later message", () => {
@@ -431,10 +545,22 @@ describe("how a run ends", () => {
     });
     expect([engine.title, engine.reason]).toEqual([
       "Otto's turn reached the time limit",
-      "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off.",
+      "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.",
     ]);
     const gateway = turnErrorOf(stopped, ending, transcript([stopped]), "task", "Otto");
     expect(gateway.title).toBe("Otto's turn reached its 10 minute limit");
+  });
+
+  it("#3774: Try again leads a failed card unless its kind asks for a change first", () => {
+    const leads = (kind: string) => {
+      const failed = run({ state: "failed", error: { message: "It failed.", kind } });
+      const ending = { kind: "failed", reason: "It failed." } as const;
+      return turnErrorOf(failed, ending, transcript([failed]), "task", "Otto", { engine: true })
+        .retryLeads;
+    };
+    expect(
+      ["other", "process-ended", "model-refused", "not-signed-in", "choice-needed"].map(leads),
+    ).toEqual([true, true, false, false, false]);
   });
 
   it("F-102: a failed run carries the gateway's reason", () => {
@@ -559,7 +685,7 @@ describe("F-468: what the transition tables leave on screen", () => {
         run({ state: "waiting", pendingCards: [{ id: "a-1", kind: "approval", since: NOW }] }),
       ]),
       (t) => {
-        expect(composerFor(t, otto)).toMatchObject({ mode: "steer", modeWord: "Steer" });
+        expect(composerFor(t, otto)).toMatchObject({ mode: "steer", modeWord: "Now" });
         expect(statusLineFor(currentRun(t)!, t, live)).toMatchObject({
           phrase: "Waiting for you",
         });
@@ -575,7 +701,7 @@ describe("F-468: what the transition tables leave on screen", () => {
         },
       ),
       (t) => {
-        expect(composerFor(t, otto)).toMatchObject({ mode: "hold", modeWord: "Hold" });
+        expect(composerFor(t, otto)).toMatchObject({ mode: "hold", modeWord: "Wait" });
         expect(shelfMessages(t).map((m) => [m.text, m.status])).toEqual([
           ["first", "held"],
           ["second", "held"],

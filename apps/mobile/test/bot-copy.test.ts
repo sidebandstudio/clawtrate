@@ -6,6 +6,7 @@ import "./row-gestures.ts";
 import { readBotFile, writeBotFile, type Bot, type BotFile } from "@clawtrate/core";
 import { createElement, Fragment, useState, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
@@ -13,13 +14,13 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements } from "../src/arrangements.ts";
 import { DuplicateSheet, ImportSheet } from "../src/components/BotCopy.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
 import type { Pickers } from "../src/host/pickers.ts";
 import type { ShareFile, Viewer } from "../src/host/share.ts";
 import { homeWork } from "../src/lists.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { themeFor } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
-import { sleep } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -101,8 +102,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 beforeEach(() => {
   native.sheets = [];
 });
@@ -124,12 +123,6 @@ const one = (renderer: ReactTestRenderer, id: string) => {
 };
 function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
-}
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
 }
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const type = (node: ReactTestInstance, text: string) =>
@@ -186,6 +179,7 @@ async function home(extra: object = {}, shown = { active: true }) {
         kept: null,
         active: shown.active,
         onOpenBot: (botId: string) => void opened.push(botId),
+        onOpenChat: () => {},
         onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
@@ -367,7 +361,7 @@ function rowOf(node: ReactTestInstance): ReactTestInstance {
 it("F-048: on the folded Duo, Duplicate's title takes its own row under Cancel and Duplicate, whole, clear of the clock", async () => {
   const chat = await engineChat([]);
   // Folded, the clock and the connection mark take a column on the right.
-  const shape = {
+  const shape: WindowShape = {
     width: 466,
     height: 678,
     hasHinge: true,
@@ -376,7 +370,7 @@ it("F-048: on the folded Duo, Duplicate's title takes its own row under Cancel a
     nativeBar: true,
     safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
     regions: [],
-  } as const;
+  };
   const renderer = await drawOver(chat, (state) =>
     createElement(
       VerticalBarHost.Provider,
@@ -441,8 +435,8 @@ describe("a Clawtrate bot file added on iPhone", () => {
     await press(one(renderer, "import-settings-toggle"));
     expect(all(renderer, "import-settings-line").map(textOf)).toEqual([
       "Model: codex/gpt-z · Not available here, left out",
-      "Effort: high · Left out with the model",
-      expect.stringContaining("With its model left out, Wren uses"),
+      "How hard it thinks: high · Left out with the model",
+      expect.stringContaining("With its model left out, Codex picks Wren's model"),
     ]);
     await press(one(renderer, "import-never-toggle"));
     expect(all(renderer, "import-never-line").map(textOf)).toContain("Routines");

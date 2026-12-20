@@ -29,8 +29,6 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
 }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const bot: Bot = {
   id: "ada",
   name: "Ada",
@@ -46,7 +44,7 @@ const MODELS: CatalogModel[] = [
   {
     provider: "codex",
     id: "default",
-    name: "Codex's default",
+    name: "Codex picks",
     available: true,
     ...efforts,
     supportsFast: true,
@@ -152,17 +150,14 @@ const checked = (node: ReactTestInstance) =>
   );
 const choices = () => byId("task-model-choice").map(label);
 
-it("lists the agent's models by name, its default first with what it runs today", async () => {
+it("#3775: lists the agent's models by name, Codex picks first with what it runs today, and How hard it thinks", async () => {
   await picker(own);
-  expect(choices()).toEqual([
-    "Codex's default, Garden Large today",
-    "Garden Large",
-    "Garden Small",
-  ]);
+  expect(sections()).toContain("How hard it thinks");
+  expect(choices()).toEqual(["Codex picks, Garden Large today", "Garden Large", "Garden Small"]);
   expect(words()).not.toContain("garden-");
-  // The default row is checked, and no other row says "default".
+  // The default row is checked, and no other row says "picks".
   expect(byId("task-model-choice").map(checked)).toEqual([true, false, false]);
-  expect(words().match(/default/g)).toHaveLength(1);
+  expect(words().match(/ picks/g)).toHaveLength(1);
   // Its efforts, and the button back to the bot's own by the bot's name.
   expect(byId("task-effort-choice").map((each) => textOf(each))).toEqual(["Low", "Medium", "High"]);
   expect(byId("task-model-inherit")[0]!.props.label).toBe("Use Ada's own");
@@ -192,20 +187,20 @@ it("shows no Effort and no fast switch for a model that reports neither", async 
   await picker(small);
   expect(byId("task-model-choice").map(checked)).toEqual([false, false, true]);
   expect(byId("task-effort-choice")).toHaveLength(0);
-  expect(words()).not.toContain("Effort");
-  expect(sections()).not.toContain("Effort");
+  expect(words()).not.toContain("How hard it thinks");
+  expect(sections()).not.toContain("How hard it thinks");
   expect(byId("task-fast-mode")).toHaveLength(0);
 });
 
 it("keeps a gateway's words: its ids, its provider and Not offered", async () => {
   await picker(small, false);
   expect(choices()).toEqual(["default", "garden-large", "garden-small"]);
-  expect(sections()).toEqual(["Codex", "Effort", undefined]);
+  expect(sections()).toEqual(["Codex", "How hard it thinks", undefined]);
   expect(words()).toContain("Not offered");
 });
 
 it("names the Model row's model on the engine, with the task's own effort", () => {
-  expect(taskModelSummary(own, "Ada", undefined, MODELS)).toBe("Codex's default");
+  expect(taskModelSummary(own, "Ada", undefined, MODELS)).toBe("Codex picks");
   expect(taskModelSummary({ ...small, effort: "medium" }, "Ada", undefined, MODELS)).toBe(
     "Garden Small · Medium",
   );
@@ -221,7 +216,7 @@ it("#3451: a task's models and efforts are rows of the system's grouped list, th
   expect(modifierOf(list.props, "tint")).toBe(themeFor("dark").c.accent);
   expect(modifierOf(list.props, "background")).toBe(themeFor("dark").c.bg);
   expect(choices()).toEqual([
-    "Codex's default, Garden Large today",
+    "Codex picks, Garden Large today",
     "Garden Large",
     "Garden Small",
     "Garden Tiny, Not available",
@@ -229,7 +224,7 @@ it("#3451: a task's models and efforts are rows of the system's grouped list, th
   const marks = (id: string) =>
     byId(id).map((row) => row.findAllByType("Image" as never).map((each) => each.props.systemName));
   expect(marks("task-model-choice")).toEqual([["checkmark"], [], [], []]);
-  expect(sections()).toEqual([undefined, "Effort", undefined, undefined]);
+  expect(sections()).toEqual([undefined, "How hard it thinks", undefined, undefined]);
   expect(byId("task-effort-choice").map(label)).toEqual(["Low", "Medium", "High"]);
   expect(byId("task-effort-choice").map(checked)).toEqual([true, false, false]);
   expect(marks("task-effort-choice")).toEqual([["checkmark"], [], []]);

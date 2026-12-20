@@ -72,8 +72,6 @@ vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
 const runtime = vi.hoisted(() => vi.fn());
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A row a person presses: React Native's, or the form's system button. */
 const pressable = (node: ReactTestInstance) =>
   node.type === ("Pressable" as never) || node.type === ("Button" as never);
@@ -823,14 +821,14 @@ async function checkProfileEffort(available: boolean) {
       // #3451: it is the system's menu, with the system's chevrons.
       expect(change()).toHaveLength(1);
       expect(change()[0]!.type).toBe("Menu");
-      expect(modifierOf(change()[0]!.props, "accessibilityLabel")).toBe("Effort, Low");
+      expect(modifierOf(change()[0]!.props, "accessibilityLabel")).toBe("How hard it thinks, Low");
       expect(
         change()[0]!
           .findAllByType("Image" as never)
           .map((each) => each.props.systemName),
       ).toEqual(["chevron.up.chevron.down"]);
       expect(view!.root.findAll((n) => n.props.accessibilityLabel === "Change effort")).toEqual([]);
-      // "Effort" stays a heading of its own, outside any button, so VoiceOver's Headings rotor
+      // The name stays a heading of its own, outside any button, so VoiceOver's Headings rotor
       // still stops on it (#1947): a button reads its contents as one element.
       const effortHeading = view!.root.find(
         (n) =>
@@ -838,7 +836,7 @@ async function checkProfileEffort(available: boolean) {
           ((modifierOf(n.props, "accessibilityAddTraits") ?? []) as string[]).includes(
             "isHeader",
           ) &&
-          n.children.join("") === "Effort",
+          n.children.join("") === "How hard it thinks",
       );
       for (let up = effortHeading.parent; up; up = up.parent)
         expect(["Button", "Menu"]).not.toContain(up.type);
@@ -1433,12 +1431,12 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
     expect(byId("bot-fast-mode")).toHaveLength(0);
     const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
     expect(refusal()).toBe(
-      "This model doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
+      "This model: no fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
     );
     await act(async () => named.resolve());
     await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
     expect(refusal()).toBe(
-      "Garden Small doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
+      "Garden Small: no fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
     );
     // A reconnect reads the profile again, and what it read before the refusal no longer holds.
     await act(async () =>
@@ -1535,11 +1533,11 @@ it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, hold
     // While the refused model's details load the line names no model, never the one it replaced.
     await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "two")));
     expect(byId("bot-fast-mode")).toHaveLength(0);
-    expect(refusal()).toMatch(/^This model doesn't offer fast mode\./);
+    expect(refusal()).toMatch(/^This model: no fast mode\./);
     await act(async () => named.resolve());
     await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
     await change({ name: "Otto Two", avatarUrl: "https://example.invalid/otto.png" });
-    expect(refusal()).toMatch(/^Garden Small doesn't offer fast mode\./);
+    expect(refusal()).toMatch(/^Garden Small: no fast mode\./);
     expect(byId("bot-fast-mode")).toHaveLength(0);
     // Another change of model ends it, though that model's read fails.
     await change({ model: "demo/three" });

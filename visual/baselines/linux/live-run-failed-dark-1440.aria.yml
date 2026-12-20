@@ -137,7 +137,6 @@
       - paragraph: The model provider is overloaded.
       - button "Try again"
       - button "Get help"
-      - button "Copy request ID"
       - button "Details"
     - status
   - button "Attach files"

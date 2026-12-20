@@ -15,7 +15,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 
-const AWAY = "Can't reach this bot's machine right now.";
+const AWAY = "Can't reach this bot's computer right now.";
 const HOLD = "You can send when this chat finishes syncing.";
 const DRAFT = "Can you check the disk again tonight";
 const READ_ONLY = /Read-only/;
@@ -284,11 +284,11 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
 
   const row = (page: Page) => page.getByTestId("shelf-row");
 
-  test("F-287: a queued message's Send now, Edit and Cancel write nothing while held", async ({
+  test("F-287: a queued message's Tell it now, Edit and Cancel write nothing while held", async ({
     page,
   }) => {
     const sent = await heldPress(page, "run-queued", async () => {
-      for (const name of ["Send now", "Edit", "Cancel"]) {
+      for (const name of ["Tell it now", "Edit", "Cancel"]) {
         const button = row(page).getByRole("button", { name });
         await expect(button).toHaveCount(1);
         await expect(button).toHaveAttribute("aria-disabled", "true");

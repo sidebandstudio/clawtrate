@@ -347,6 +347,24 @@
   position: relative;
 }
 
+.mh-iphone a {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-base);
+  line-height: 1.4;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.mh-iphone-code {
+  padding-bottom: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-align: center;
+}
+
 .mh-open {
   display: grid;
   flex: 1;

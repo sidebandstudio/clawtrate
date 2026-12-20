@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
 const TSGO = join(ROOT, "node_modules/@typescript/native-preview/bin/tsgo");
@@ -35,10 +35,10 @@ const PRIORITY: Record<string, number> = {
   "apps/mobile/tsconfig.json": 11,
 };
 
-export function discoverConfigs(filters: string[]): string[] {
+export function discoverConfigs(filters: string[], root = ROOT): string[] {
   const configs: string[] = ["tsconfig.json"];
   for (const group of ["packages", "apps", "tools"]) {
-    const groupDir = join(ROOT, group);
+    const groupDir = join(root, group);
     if (!existsSync(groupDir)) continue;
     for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
@@ -72,6 +72,35 @@ export function discoverConfigs(filters: string[]): string[] {
     const pb = PRIORITY[b] ?? 100;
     return pa !== pb ? pa - pb : a.localeCompare(b);
   });
+}
+
+// Test entry points have no callers. Let TypeScript resolve includes, exclusions
+// and inherited settings so the local check and the coverage guard agree.
+export async function testProjects(root: string, tests: string[], filters: string[] = []) {
+  const { default: ts } = await import("typescript");
+  const entries = new Set(tests.map((file) => resolve(root, file)));
+  const missing = new Set(entries);
+  const projects = discoverConfigs(filters, root).filter((config) => {
+    const path = join(root, config);
+    const source = ts.readConfigFile(path, ts.sys.readFile);
+    if (source.error) throw new Error(`Cannot read ${config}`);
+    const project = ts.parseJsonConfigFileContent(source.config, ts.sys, dirname(path));
+    if (project.errors.length) throw new Error(`Invalid project ${config}`);
+    let used = false;
+    for (const file of project.fileNames) {
+      const name = resolve(file);
+      if (entries.has(name)) {
+        missing.delete(name);
+        used = true;
+      }
+    }
+    return used;
+  });
+  if (missing.size) {
+    const files = [...missing].map((file) => relative(root, file));
+    throw new Error(`No typecheck project includes ${files.join(", ")}`);
+  }
+  return projects;
 }
 
 function runConfig(config: string): Promise<{ config: string; code: number; output: string }> {

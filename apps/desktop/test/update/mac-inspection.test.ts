@@ -1,5 +1,16 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
+import {
+  mkdirSync,
+  openSync,
+  closeSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  readlinkSync,
+  symlinkSync,
+  unlinkSync,
+} from "node:fs";
 import { arch } from "node:os";
 import { join, resolve } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
@@ -572,4 +583,115 @@ int main(int argc, char **argv) {
       closeSync(fd);
     }
   });
+});
+
+// This reader only writes in the test's MockApplications folder. It cannot launch an app.
+describe.runIf(process.platform === "darwin")("First Mac app installation", () => {
+  let dir: ReturnType<typeof tempDir>, reader: string, bytes: Buffer;
+  const version = "1.2.0-beta.20261104.10";
+  beforeAll(() => {
+    dir = tempDir();
+    reader = join(dir.path, "first");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      "-mmacosx-version-min=12.0",
+      "-I",
+      resolve(import.meta.dirname, "../../packaging/mac"),
+      "-framework",
+      "Foundation",
+      "-larchive.2",
+      resolve(import.meta.dirname, "../mac/first-app.m"),
+      "-o",
+      reader,
+    ]);
+    const app = join(dir.path, "Clawtrate.app", "Contents");
+    mkdirSync(join(app, "MacOS"), { recursive: true });
+    writeFileSync(
+      join(app, "Info.plist"),
+      execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", "-", "--", "-"], {
+        input: JSON.stringify({
+          CFBundlePackageType: "APPL",
+          CFBundleIdentifier: "dev.fixture.desktop",
+          CFBundleExecutable: "Clawtrate",
+          CFBundleShortVersionString: version,
+        }),
+      }),
+    );
+    writeFileSync(join(app, "MacOS", "Clawtrate"), readFileSync(reader), { mode: 0o700 });
+    execFileSync("/usr/bin/zip", ["-qr", "fixture.zip", "Clawtrate.app"], { cwd: dir.path });
+    bytes = readFileSync(join(dir.path, "fixture.zip"));
+  }, 30_000);
+  afterAll(() => dir.remove());
+
+  it.each([
+    ["ok", "installed 2 1"],
+    ["existing", "refused 1 0"],
+    ["link", "refused 1 0"],
+    ["folder-link", "refused 1 0"],
+    ["named", "refused 1 0"],
+    ["writable", "refused 1 0"],
+    ["truncated", "refused 1 0"],
+    ["version", "refused 1 0"],
+    ["architecture", "refused 1 0"],
+    ["stop-unpacking", "refused 1 0"],
+    ["untrusted", "refused 1 1"],
+    ["locked", "refused 2 1"],
+    ["lock-during-scan", "refused 2 1"],
+    ["sleep-during-scan", "refused 2 1"],
+    ["stop-during-scan", "refused 2 1"],
+    ["stop-checked", "refused 2 1"],
+    ["competing", "refused 2 1"],
+    ["replaced", "refused 2 1"],
+  ] as const)(
+    "#3348: only an approved, checked Mac app can take an empty destination (%s)",
+    (mode, expected) => {
+      const root = join(realpathSync(dir.path), mode);
+      const folder = join(root, "MockApplications");
+      const target = join(folder, "Clawtrate.app");
+      const file = join(root, "archive");
+      if (mode === "folder-link") {
+        mkdirSync(join(root, "elsewhere"), { recursive: true });
+        symlinkSync("elsewhere", folder);
+      } else mkdirSync(folder, { recursive: true });
+      if (mode === "existing") mkdirSync(target);
+      if (mode === "link") symlinkSync("elsewhere", target);
+      writeFileSync(file, mode === "truncated" ? bytes.subarray(0, -1) : bytes, { mode: 0o600 });
+      const fd = openSync(file, mode === "writable" ? "r+" : "r");
+      try {
+        if (mode !== "named") unlinkSync(file);
+        const cpu = mode === "architecture" ? (arch() === "arm64" ? "x64" : "arm64") : arch();
+        const output = execFileSync(
+          reader,
+          [folder, mode, mode === "version" ? "1.0.0" : version, cpu],
+          {
+            stdio: ["ignore", "pipe", "pipe", fd],
+            encoding: "utf8",
+          },
+        );
+        expect(output.trim()).toBe(expected);
+      } finally {
+        closeSync(fd);
+      }
+      if (mode === "replaced") {
+        const remaining = readdirSync(folder);
+        expect(remaining).toEqual([expect.stringMatching(/^\.clawtrate-.*\.noindex$/)]);
+        expect(readdirSync(join(folder, remaining[0]!)).sort()).toEqual([
+          "candidate.noindex",
+          "candidate.noindex.old",
+        ]);
+        return;
+      }
+      const kept = ["ok", "existing", "link", "competing"].includes(mode);
+      expect(readdirSync(folder)).toEqual(kept ? ["Clawtrate.app"] : []);
+      if (mode === "ok")
+        expect(readFileSync(join(target, "Contents", "MacOS", "Clawtrate"))).toEqual(
+          readFileSync(reader),
+        );
+      if (mode === "existing" || mode === "competing") expect(readdirSync(target)).toEqual([]);
+      if (mode === "link") expect(readlinkSync(target)).toBe("elsewhere");
+    },
+  );
 });

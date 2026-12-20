@@ -43,8 +43,6 @@ vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({ send, redact: secrets.redact, engine: true }),
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const secrets = createSecrets();
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
 const onClose = vi.fn();

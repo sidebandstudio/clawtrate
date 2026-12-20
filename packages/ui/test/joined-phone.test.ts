@@ -16,8 +16,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 type Notice = { codeId: string; deviceId: string; name: string } | undefined;
 type At = { joined: Notice; codeId: string | undefined };
 

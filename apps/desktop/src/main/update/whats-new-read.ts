@@ -1,6 +1,6 @@
 // Reads whats-new.json (F-554) as the feed is read: one bounded GET, no redirect.
 
-import { open, readAll, Transfer } from "./fetch.ts";
+import { open, readAll, Transfer } from "@clawtrate/engine/desktop-transfer";
 import {
   MAX_WHATS_NEW_BYTES,
   parseWhatsNew,

@@ -674,6 +674,53 @@ describe("F-721: an approval's action and when it was answered", () => {
   });
 });
 
+it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
+  const ids = { turnId: "u1", requestId: "mac" };
+  const action = {
+    kind: "access",
+    computer: "consent",
+    installClawtrate: true,
+    reinstallFor: "Ada",
+    macAccess: "checking",
+  };
+  const opened = applyEvents(empty, [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Write a note",
+      ordinal: 1,
+      startsTurn: ids.turnId,
+    }),
+    event("turn.began", { turnId: ids.turnId, canSteer: false }),
+    event("request.changed", {
+      ...ids,
+      kind: "approval",
+      prompt: "Ada wants to use this Mac",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Stop" },
+      ],
+      status: "open",
+      action,
+    }),
+  ]);
+  const answered = event("request.answered", { ...ids, answer: { optionId: "allow_once" } });
+  const record = applyEvents(opened, [answered]);
+  const closed = event("request.closed", ids);
+  const result = event("request.changed", {
+    ...ids,
+    status: "answered",
+    action: { ...action, macAccess: "granted" },
+  });
+  expect(transcriptOf("t1", record, 5).approvals[0]?.action).toEqual(action);
+  const installed = applyEvents(record, [result]);
+  expect(installed.requests[0]?.answeredAt).toBe(answered.occurredAt);
+  expect(transcriptOf("t1", installed, 5).approvals[0]?.action?.macAccess).toBe("granted");
+  const stopped = applyEvents(record, [closed, result]);
+  expect(transcriptOf("t1", stopped, 5).approvals[0]?.action?.macAccess).toBe("checking");
+  expect(applyEvents(empty, [result]).requests).toEqual([]);
+});
+
 describe("steps", () => {
   const item = (kind: string, title: string, status: string, detail?: string): WorkItem => ({
     id: "i1",
@@ -748,6 +795,16 @@ describe("approvals", () => {
       "allow-once",
       "deny",
     ]);
+  });
+
+  it("#3705: a connector approval from an older engine offers only Allow once and Deny", () => {
+    const request = ask(o("allow_once", "always_allow", "decline"), {
+      action: { kind: "tool", tool: "mcp__mail__send", exact: true },
+    });
+    expect(approvalCard(request, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(optionFor(request, "allow-always")).toBeUndefined();
+    expect(optionFor(request, "allow-once")).toBe("allow_once");
+    expect(optionFor(request, "deny")).toBe("decline");
   });
 
   it("#3705: offers Always allow, the engine's own, only for an exact action, sent as the option that allows once", () => {
@@ -860,6 +917,29 @@ describe("the shell and the connection", () => {
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
   });
 
+  it("#3612: the shell leaves a missed routine's literal preview out of Markdown cleanup", () => {
+    const preview = 'The routine "A_B" was missed at 2026-12-07 07:30 (America/New_York).';
+    const frame = shell("Garden");
+    const missedRun = {
+      kind: "routine-missed" as const,
+      routineId: "c1",
+      name: "A_B",
+      timeZone: "America/New_York",
+      dueAt: Date.UTC(2026, 11, 7, 12, 30),
+      wallAt: Date.UTC(2026, 11, 7, 7, 30),
+    };
+    const state = foldShell(
+      initialState,
+      {
+        ...frame,
+        tasks: frame.tasks.map((task) => ({ ...task, preview, previewPlain: true, missedRun })),
+      },
+      read,
+    );
+    expect(state.tasksByBot.ada?.[0]?.preview).toBe(preview);
+    expect(state.tasksByBot.ada?.[0]?.missedRun).toEqual(missedRun);
+  });
+
   it("F-017 lists a task's preview as plain text, without its Markdown marks", () => {
     const markdown = "Done. Here's where things stand:\n- **Groceries:** $412\n- Run `pnpm test`";
     const frame = shell("Garden");
@@ -929,6 +1009,16 @@ describe("the shell and the connection", () => {
     });
     const manager = welcomed(connection, { ...welcome, scopes: ["manage"], macComputer: true }, 10);
     expect(manager.macComputer).toBe(true);
+    const screen = welcomed(
+      connection,
+      { ...welcome, scopes: ["manage"], virtualScreen: true },
+      10,
+    );
+    expect(screen.virtualScreen).toBe(true);
+    expect(welcomed(screen, { ...welcome, scopes: ["manage"] }, 11).virtualScreen).toBe(false);
+    expect(
+      welcomed(screen, { ...welcome, scopes: ["read"], virtualScreen: true }, 11).virtualScreen,
+    ).toBe(false);
     expect(welcomed(manager, { ...welcome, scopes: ["manage"] }, 11).macComputer).toBe(false);
     expect(
       welcomed(manager, { ...welcome, scopes: ["read"], macComputer: true }, 11).macComputer,
@@ -2327,6 +2417,58 @@ describe("a routine's message", () => {
       null,
       { kind: "text", text: "m3 words", replyToId: null },
     ]);
+  });
+
+  it("#3612: a missed run remains structured even when the reader cannot use its zone or instant", () => {
+    const wallAt = Date.UTC(2026, 11, 7, 7, 30);
+    const events = [
+      { timeZone: "Unknown/Zone", dueAt: Date.UTC(2026, 11, 7, 12, 30) },
+      { timeZone: "UTC", dueAt: -1 },
+      { timeZone: "UTC" },
+    ].map((fields, i) =>
+      event("message.sent", {
+        messageId: `s${i}`,
+        ordinal: i + 1,
+        role: "system",
+        checkInId: "c1",
+        status: "whole",
+        text: "Earlier words",
+        missedRun: { kind: "routine-missed", name: "A_B", wallAt, ...fields },
+      }),
+    );
+    const items = transcriptOf("t1", applyEvents(empty, events), 5).items;
+    expect(items.map((item) => item.missedRun)).toEqual(
+      events.map(() => expect.objectContaining({ name: "A_B", wallAt })),
+    );
+  });
+
+  it("#3612: a missed run uses its recorded fields alone and an older row keeps its words", () => {
+    const missedRun = {
+      kind: "routine-missed",
+      name: "Daily check",
+      dueAt: Date.UTC(2026, 11, 7, 12, 30),
+      timeZone: "America/New_York",
+      wallAt: Date.UTC(2026, 11, 7, 7, 30),
+    };
+    const row = { role: "system", checkInId: "c1", status: "whole", text: "Earlier words" };
+    const record = applyEvents(empty, [
+      event("message.sent", { ...row, messageId: "s1", ordinal: 1, missedRun }),
+      event("message.sent", { ...row, messageId: "s2", ordinal: 2 }),
+    ]);
+    const [current, old] = transcriptOf("t1", record, 5).items;
+    expect(current).toMatchObject({
+      role: "system",
+      blocks: [{ kind: "text", text: row.text }],
+      missedRun: { ...missedRun, routineId: "c1" },
+    });
+    expect(old?.blocks).toEqual([{ kind: "text", text: row.text }]);
+    expect(current?.engineLine).toBeUndefined();
+    expect(old?.missedRun).toBeUndefined();
+    const shown = shownRecord(record, (text) => text.replace("Daily", "Morning"));
+    expect(transcriptOf("t1", shown, 5).items[0]?.missedRun).toMatchObject({
+      name: "Daily check",
+    });
+    expect(record.messages[0]?.missedRun?.name).toBe("Daily check");
   });
 
   it("leaves a missed run's line as it was", () => {

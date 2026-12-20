@@ -14,6 +14,7 @@ import {
   isDrawnPictureSize,
   isTerminal,
   type MessageReaction,
+  type MissedRun,
   MAX_HISTORY_ITEMS,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
@@ -366,6 +367,23 @@ export function routineBriefOf(brief: Brief): RoutineBrief {
   };
 }
 
+/** Older missed runs have just checkInId and text. Leave those words alone. */
+function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
+  if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
+  const { kind, name, dueAt, timeZone, wallAt } = missedRun;
+  if (!isId(name)) return null;
+  const date = (at: unknown) =>
+    isCount(at) && Number.isFinite(new Date(at).getTime()) ? at : null;
+  return {
+    kind,
+    routineId: checkInId,
+    name,
+    dueAt: dueAt >= 0 ? date(dueAt) : null,
+    timeZone: words(timeZone),
+    wallAt: date(wallAt),
+  };
+}
+
 /**
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`).
@@ -387,6 +405,7 @@ function itemOf(
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line);
+  const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
   const item: TranscriptItem = {
     id: message.id,
@@ -401,6 +420,7 @@ function itemOf(
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
     ...(brief ? { brief: true as const } : {}),
@@ -410,6 +430,7 @@ function itemOf(
     ...(message.quotes && message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
+    ...(missedRun === null ? {} : { missedRun }),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),

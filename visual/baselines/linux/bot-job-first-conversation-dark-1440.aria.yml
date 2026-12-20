@@ -57,6 +57,6 @@
   - button "Attach files"
   - textbox "Message Wren"
   - button "Stop Wren"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status: Wren is working
 - status

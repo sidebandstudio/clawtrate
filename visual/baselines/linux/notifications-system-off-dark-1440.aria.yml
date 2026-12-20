@@ -143,7 +143,7 @@
     - region "Model":
       - heading "Model" [level=3]
       - button "Runs on, Your ChatGPT plan. Open.": Runs on Your ChatGPT plan
-      - 'button "Model: Codex''s default" [disabled]': Codex's default
+      - 'button "Model: Codex picks" [disabled]': Codex picks
     - region "Notifications":
       - text: Notifications
       - button "About Notifications" [expanded]
