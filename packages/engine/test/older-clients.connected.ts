@@ -115,6 +115,7 @@ function release(tag: string, commit: string): string {
 }
 
 type Look = {
+  status: string;
   history: string[];
   outbox: string[];
   runs: { id: string; state: string; anchor: string | null; restarted: boolean }[];
@@ -1729,6 +1730,50 @@ describe.each(PINNED)(
           ],
         }),
       );
+    });
+  },
+);
+
+describe.each(PINNED)(
+  "$tag, following the chat of a routine while its computer was away",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3612: shows the original system text when a routine misses a run and on reopening", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const made = e.ok("checkin.create", {
+        botId: "ada",
+        name: "A_B",
+        text: "Write my brief.",
+        schedule: { kind: "cron", expression: "30 7 * * *", timeZone: "America/New_York" },
+        purpose: "brief",
+        reads: [{ kind: "overnight" }],
+        deliver: { chat: true, phone: false },
+        target: "one-task",
+        taskId,
+      }).events[0]?.payload.checkIn as { id: string; nextRunAt: number };
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      const initial = await older.look((seen) => seen.status === "ready");
+      expect(initial.history).toEqual([]);
+      const { id: checkInId, nextRunAt: slot } = made;
+      e.ok("checkin.fire", { checkInId, slot }, slot + 3_600_000);
+      const [missed] = e.record().snapshot(taskId).messages;
+      expect(missed?.missedRun).toMatchObject({
+        dueAt: slot,
+        name: "A_B",
+        wallAt: expect.any(Number),
+      });
+      const check = async (reader: typeof older) => {
+        await reader.look((seen) => seen.history.includes(missed!.id));
+        expect(await reader.ask("words")).toEqual({
+          words: [{ role: "system", text: missed!.text }],
+          thrown: [],
+        });
+      };
+      await check(older);
+      await check(await app(dir, port, taskId));
     });
   },
 );

@@ -133,8 +133,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A credential the gateway echoes back: never shown, spoken nor copied. */
 const SECRET = "device-token-5d1e8a3c";
 const redact = (text: string) => text.replaceAll(SECRET, REDACTED);

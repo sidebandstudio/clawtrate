@@ -40,8 +40,7 @@ import {
   type EngineSocket,
   type HostClient,
 } from "@clawtrate/engine-client";
-import { COMPUTER_USE } from "@clawtrate/engine/computer";
-import { appComputer } from "@clawtrate/engine/mac";
+import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -88,6 +87,8 @@ import {
 import { OpenedPictures } from "./open-picture.ts";
 import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
+import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
+import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
   isOtherComputerCommand,
@@ -325,6 +326,11 @@ const KEYCHAIN_CHECK = keychainCheckName(
 );
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
+const macMode = computerMode(process.platform, app.isPackaged, SETUP.kind);
+const invitation = process.platform === "darwin" ? computerInvitation(process.argv) : null;
+const background = invitation !== null;
+if (background) app.setActivationPolicy("accessory");
+
 function createWindow(hostReady?: Promise<void>): BrowserWindow {
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   const win = new BrowserWindow({
@@ -538,18 +544,24 @@ async function saveHanded(
   }
 }
 
+function localComputer(stopped?: () => void) {
+  return appComputer(
+    APP_ID,
+    join(process.resourcesPath, "..", "Helpers"),
+    () => systemPreferences.isTrustedAccessibilityClient(false),
+    (url) => shell.openExternal(url),
+    stopped,
+  );
+}
+
 /** The engine in its own process, in the app's own folder; false when the app is leaving. */
 async function startOnEngine(): Promise<boolean> {
   // A person's own launch, their real agents; any other the scripted one, or the one kind a run names.
   const agents = engineAgents(SETUP.kind, process.env);
-  const computerHost =
-    COMPUTER_USE && process.platform === "darwin" && SETUP.kind === "production" && app.isPackaged
-      ? appComputer(
-          APP_ID,
-          join(process.resourcesPath, "..", "Helpers"),
-          () => systemPreferences.isTrustedAccessibilityClient(false),
-          (url) => shell.openExternal(url),
-        )
+  const computerHost = computer
+    ? computer.embedded(localComputer)
+    : macMode === "local"
+      ? localComputer()
       : undefined;
   if (computerHost) {
     powerMonitor.on("lock-screen", computerHost.close);
@@ -637,18 +649,39 @@ async function startOnEngine(): Promise<boolean> {
 
 async function main(): Promise<void> {
   await app.whenReady();
-  lockDownSession();
+  if (quitting) return;
   if (process.platform === "darwin") {
     // Electron receives macOS's will-power-off notification for logout too.
     powerMonitor.on("shutdown", () => {
       endingSession = true;
+      computer?.close();
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
       quitting = true;
+      computer?.close();
       menuItem.quit();
     });
   }
+  if (computer) {
+    powerMonitor.on("lock-screen", () => computer.lock(true));
+    powerMonitor.on("unlock-screen", () => computer.lock(false));
+    powerMonitor.on("suspend", () => computer.sleep(true));
+    powerMonitor.on("resume", () => computer.sleep(false));
+    if (computer.hidden) Menu.setApplicationMenu(null);
+    computer.listen(installedOffers(process.resourcesPath));
+    if (quitting) return;
+    if (computer.hidden) {
+      waitingForWindow = true;
+      return;
+    }
+  }
+  await startInterface();
+}
+
+/** A background launch starts none of the renderer, updater or local engine. */
+async function startInterface(): Promise<void> {
+  lockDownSession();
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,
@@ -701,6 +734,37 @@ async function main(): Promise<void> {
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
   }
   if (quitting) return;
+  // The update handlers are in place before the page loads, as hello is: an ask that comes before
+  // the updater has started (an automated check can ask as soon as the bridge exists) waits for it.
+  const updater = Promise.withResolvers<Awaited<ReturnType<typeof startDesktopUpdates>>>();
+  const withUpdates =
+    <A extends unknown[], R>(use: (updates: Awaited<typeof updater.promise>, ...args: A) => R) =>
+    async (_event: unknown, ...args: A) =>
+      use(await updater.promise, ...args);
+  ipcMain.handle(
+    "clawtrate:update:restart",
+    withUpdates((updates, id: unknown) => updates.restart(id, confirmQuit)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:get",
+    withUpdates((updates) => updates.get()),
+  );
+  ipcMain.handle(
+    "clawtrate:update:check",
+    withUpdates((updates, track: unknown, revision: unknown) => updates.check(track, revision)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:track",
+    withUpdates((updates, track: unknown) => updates.chooseTrack(track)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:download",
+    withUpdates((updates, id: unknown) => updates.download(id)),
+  );
+  ipcMain.handle(
+    "clawtrate:update:background",
+    withUpdates((updates, on: unknown) => updates.setBackgroundDownload(on)),
+  );
   const starting = startOnEngine();
   const firstWindow = createWindow(ready.promise);
   if (!(await starting)) return;
@@ -722,18 +786,7 @@ async function main(): Promise<void> {
   if (runningTrack) info.runningTrack = runningTrack;
   app.on("will-quit", () => updates.quitting());
   app.on("quit", () => updates.shutdown());
-  ipcMain.handle("clawtrate:update:restart", (_event, id: unknown) =>
-    updates.restart(id, confirmQuit),
-  );
-  ipcMain.handle("clawtrate:update:get", () => updates.get());
-  ipcMain.handle("clawtrate:update:check", (_event, track: unknown, revision: unknown) =>
-    updates.check(track, revision),
-  );
-  ipcMain.handle("clawtrate:update:track", (_event, track: unknown) => updates.chooseTrack(track));
-  ipcMain.handle("clawtrate:update:download", (_event, id: unknown) => updates.download(id));
-  ipcMain.handle("clawtrate:update:background", (_event, on: unknown) =>
-    updates.setBackgroundDownload(on),
-  );
+  updater.resolve(updates);
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
   // The platform, for This Mac in Machines.
@@ -1096,6 +1149,35 @@ const menuItem = createMenuBarItem(
   },
 );
 
+const computer =
+  macMode === "installed"
+    ? computerLaunch(
+        invitation,
+        (socket, ended) =>
+          acceptComputer(
+            socket,
+            (stop) => installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+            menuItem.activity,
+            ended,
+          ),
+        menuItem.activity,
+        () => app.quit(),
+      )
+    : undefined;
+
+// A normal launch can arrive before ready, while awaiting an invitation or
+// during a session. Only the first one can start the ordinary app.
+let waitingForWindow = false;
+function promote() {
+  if (quitting || !computer?.open()) return false;
+  app.setActivationPolicy("regular");
+  if (waitingForWindow) {
+    waitingForWindow = false;
+    void startInterface();
+  }
+  return true;
+}
+
 app.on("window-all-closed", () => {
   const stays = staysOnLastClose(process.platform, menuState(), menuItem.active);
   if (stays && !process.env.CLAWTRATE_SCREENSHOT) app.dock?.hide();
@@ -1145,6 +1227,7 @@ app.on("before-quit", (event) => {
       return;
     }
     quitting = true;
+    computer?.close();
     menuItem.quit();
   }
   speechShutdown.abort();
@@ -1185,15 +1268,33 @@ function openLink(raw: string): void {
 // One app per data folder: a second launch focuses the running window and exits,
 // handing over the link it was started with, if any. Once the app is quitting, a
 // link or a second launch is let go and nothing comes forward.
-if (app.requestSingleInstanceLock()) {
+if (background && !computer) {
+  app.quit();
+} else if (app.requestSingleInstanceLock(background ? { computerLink: true } : undefined)) {
+  if (background) {
+    app.on("activate", promote);
+    app.on("open-file", promote);
+  }
   // macOS: a link opened while the app runs, or the one that launched it, which
   // can come before the window exists.
   app.on("open-url", (event, url) => {
     event.preventDefault();
-    if (!quitting) openLink(url);
-  });
-  app.on("second-instance", (_event, argv) => {
     if (quitting) return;
+    promote();
+    openLink(url);
+  });
+  app.on("second-instance", (_event, argv, _cwd, data) => {
+    if (quitting) return;
+    // Electron may add or reorder arguments on the way to the first process.
+    if (
+      computer &&
+      data &&
+      typeof data === "object" &&
+      "computerLink" in data &&
+      data.computerLink === true
+    )
+      return;
+    promote();
     const link = linkArgument(argv);
     // With only the menu bar item up there is no window to bring forward: one opens.
     if (link === null) openWindow();

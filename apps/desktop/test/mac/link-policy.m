@@ -50,15 +50,31 @@ int main(int argc, char **argv) {
         NSString *app = [root stringByAppendingPathComponent:@"Clawtrate.app"];
         NSString *duplicate = [lib stringByAppendingPathComponent:@"Clawtrate.app"];
         NSArray *folders = @[root, lib];
-        assert(!onlyDesktop(folders));
+        BOOL missing = NO;
+        NSURL *one = [NSURL fileURLWithPath:app isDirectory:YES];
+        NSURL *two = [NSURL fileURLWithPath:duplicate isDirectory:YES];
+        assert(!onlyDesktop(folders, &missing) && missing);
+        assert(noOtherDesktop(nil, @[one], @[]));
+        assert(!noOtherDesktop(nil, @[], @[one]));
         assert(!mkdir(app.fileSystemRepresentation, 0700));
-        assert([onlyDesktop(folders) isEqual:app]);
+        assert([onlyDesktop(folders, &missing) isEqual:app] && !missing);
+        assert(noOtherDesktop(app, @[one], @[one]));
+        assert(!noOtherDesktop(app, @[one], @[two]));
+        assert(!noOtherDesktop(app, @[one], (@[one, one])));
+        assert(!noOtherDesktop(nil, @[one], @[]));
+        assert(!noOtherDesktop(app, nil, @[]));
         assert(!mkdir(duplicate.fileSystemRepresentation, 0700));
-        assert(!onlyDesktop(folders));
+        assert(!onlyDesktop(folders, &missing) && !missing);
+        assert(!noOtherDesktop(app, (@[one, two]), @[]));
         assert(!rmdir(app.fileSystemRepresentation));
-        assert([onlyDesktop(folders) isEqual:duplicate]);
+        assert([onlyDesktop(folders, &missing) isEqual:duplicate] && !missing);
+        assert(noOtherDesktop(duplicate, (@[one, two]), @[]));
         assert(!symlink(duplicate.fileSystemRepresentation, app.fileSystemRepresentation));
-        assert(!onlyDesktop(@[root]));
+        assert(!onlyDesktop(@[root], &missing) && !missing);
+        assert(!noOtherDesktop(duplicate, @[one], @[]));
+        assert(!unlink(app.fileSystemRepresentation));
+        assert([@"invalid" writeToFile:app atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        assert(!onlyDesktop(@[root], &missing) && !missing);
         NSMutableDictionary *info = [@{@"CFBundleIdentifier":@"example.desktop",
                                        @"CFBundleExecutable":@"Clawtrate"} mutableCopy];
         assert(!supportsLink(info, @"example.desktop")); // an older app

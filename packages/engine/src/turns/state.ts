@@ -852,6 +852,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "request.changed"(db, event) {
     const key = [value(event, "turnId"), value(event, "requestId")];
+    const action = event.payload.action as RequestAction | undefined;
+    if (event.payload.status === "answered" && action?.macAccess === "granted") {
+      db.prepare(
+        "UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ? AND status = 'answered'",
+      ).run(JSON.stringify(action), ...key);
+      return;
+    }
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
     db.prepare(
       `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at,

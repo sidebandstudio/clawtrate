@@ -18,6 +18,7 @@ import { MAX_PICTURE_CHARS } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 import {
   MAX_MEMORY_BYTES,
+  type MemoryChange,
   type MemoryDocument,
   type MemoryItems,
   type MemoryList,
@@ -148,6 +149,7 @@ import type {
   GatewayStamp,
   PhoneStamp,
   HelloStamp,
+  ImportStamp,
   ReadStamp,
   TranscriptItem,
 } from "./types.ts";
@@ -218,6 +220,7 @@ import {
   type BudgetChange,
   type BudgetRoutine,
   type ProviderLimits,
+  type WorkCounts,
   type UsagePeriod,
 } from "./usage.ts";
 import {
@@ -555,6 +558,8 @@ export type BridgeCommand =
       type: "resolveApproval";
       key: string;
       approvalId: string;
+      /** Sent only by the Mac consent card that explains the installation. */
+      installClawtrate?: true;
       decision: "allow-once" | "allow-always" | "deny";
       expiresInDays: number | null;
       shownDigest?: string | null;
@@ -835,6 +840,8 @@ export type BridgeCommand =
   | { type: "importPreview"; home: string; path?: string }
   | {
       type: "importStart";
+      /** Chosen before sending so the window can still check if the host's reply is lost. */
+      ref?: string;
       home: string;
       path?: string;
       bots: string[];
@@ -849,12 +856,12 @@ export type BridgeCommand =
    * What became of a start whose answer never came (`importStart`'s `ref`), read once on the
    * connection `stamp` names, on the engine it went to.
    */
-  | { type: "importStarted"; ref: string; stamp: HelloStamp }
+  | { type: "importStarted"; ref: string; stamp: ImportStamp }
   /**
    * Keeps that start from starting later, on the connection `stamp` names. Only a read after it
    * says what became of the start.
    */
-  | { type: "importSettle"; ref: string; stamp: HelloStamp }
+  | { type: "importSettle"; ref: string; stamp: ImportStamp }
   /** The window is done with that start's `ref`: the host forgets it. */
   | { type: "importRelease"; ref: string }
   | { type: "importResult"; importId: string }
@@ -1177,6 +1184,23 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /**
+   * On the engine: the item a bot replaced in its turn `turnId` (`replace_memory`) in the call of
+   * work item `itemId`, `text` being what it replaced it with, or its start, as its row has it.
+   */
+  | { type: "readMemoryChange"; botId: string; turnId: string; itemId: string; text: string }
+  /**
+   * On the engine: Undo of that replacement, which puts back what the item was only while the very
+   * item the bot wrote is there. Refused, saying what it reads now, once it changed since.
+   */
+  | {
+      type: "undoMemoryChange";
+      botId: string;
+      turnId: string;
+      itemId: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /**
    * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
    * rename path with its record and Undo, and a label (empty takes it away). `seen` is what the
    * field started from: nothing is sent once the gateway holds another.
@@ -1328,6 +1352,8 @@ export type BridgeCommand =
       stamp?: GatewayStamp;
     }
   | { type: "readUsageLimits"; stamp: GatewayStamp }
+  /** On the engine, the runs it started since `since`, by bot, routine and source; read now. */
+  | { type: "readWorkCounts"; stamp: GatewayStamp; since: number }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -1722,6 +1748,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoModelAllowed: void;
   undoBotName: void;
   undoForgottenMemory: void;
+  readMemoryChange: MemoryChange;
+  undoMemoryChange: void;
   undoLearnedSkill: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
@@ -1786,6 +1814,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   readUsageLimits: ProviderLimits;
+  readWorkCounts: WorkCounts;
   changeBudget: void;
   refreshUsage: void;
   listRoutines: BudgetRoutine[];
@@ -3364,6 +3393,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return {
         type: "importStart",
+        ...(command.ref === undefined ? {} : { ref: startRefOf(command.ref) }),
         home: importHome(command.home),
         ...importPath(command.path),
         bots,
@@ -3383,7 +3413,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         ref: startRefOf(command.ref),
-        stamp: phoneStampOf(command.stamp),
+        stamp: {
+          ...phoneStampOf(command.stamp),
+          clientId: id(record(command.stamp, "gateway stamp").clientId, "client"),
+        },
       };
     case "importRelease":
       return { type: command.type, ref: startRefOf(command.ref) };
@@ -3568,6 +3601,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoForgottenMemory",
         botId: botId(command.botId),
         turnId: id(command.turnId, "turn"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readMemoryChange":
+      return {
+        type: "readMemoryChange",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+      };
+    case "undoMemoryChange":
+      return {
+        type: "undoMemoryChange",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -4255,6 +4305,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (decision !== "allow-once" && decision !== "allow-always" && decision !== "deny") {
         throw new Error("invalid decision");
       }
+      if (
+        command.installClawtrate !== undefined &&
+        (command.installClawtrate !== true || decision === "deny")
+      )
+        throw new Error("invalid installation decision");
       const days = command.expiresInDays;
       if (
         days !== undefined &&
@@ -4275,6 +4330,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "resolveApproval",
         key: sessionKey(command.key),
         approvalId: id(command.approvalId, "approval id"),
+        ...(command.installClawtrate === true && { installClawtrate: true as const }),
         decision,
         expiresInDays: days ?? null,
         shownDigest: shown ?? null,
@@ -4717,6 +4773,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "readUsageLimits":
       return { type: "readUsageLimits", stamp: gatewayStampOf(command.stamp) };
+    case "readWorkCounts":
+      return {
+        type: "readWorkCounts",
+        stamp: gatewayStampOf(command.stamp),
+        since: count(command.since, Number.MAX_SAFE_INTEGER, "time"),
+      };
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };
     case "refreshUsage":
@@ -5310,6 +5372,7 @@ class ViewerSession implements BridgeSession {
       case "updateEngine":
       case "dismissEngineUpdate":
       case "askAgent":
+      case "readWorkCounts":
       case "stopAskingAgent":
       case "listAskableSubscriptions":
       case "importHomes":
@@ -5485,6 +5548,8 @@ class ViewerSession implements BridgeSession {
       case "readTurnContext":
       case "changeMemoryItem":
       case "undoForgottenMemory":
+      case "readMemoryChange":
+      case "undoMemoryChange":
       case "addMemoryItem":
       case "undoLearnedSkill":
       case "listBotSkills":

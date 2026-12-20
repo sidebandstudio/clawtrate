@@ -393,6 +393,16 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
   const given = command.payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
   const { optionId, text: said } = given as Record<string, unknown>;
+  // An older app can show the two Allow buttons without disclosing the installation.
+  // Require the acknowledgement on this answer, never on the bot's stored permission.
+  if (request.action?.installClawtrate) {
+    if (
+      request.action.computer !== "consent" ||
+      command.payload.installClawtrate !== true ||
+      (optionId !== "allow_once" && optionId !== "always_allow")
+    )
+      return undefined;
+  } else if (command.payload.installClawtrate !== undefined) return undefined;
   if (typeof optionId === "string" && request.options.some((option) => option.id === optionId)) {
     return { optionId };
   }
@@ -772,12 +782,14 @@ function writerOf(state: StateView, task: Task, message: Message): string | null
 
 /**
  * The message of `task` a reply answers, as the reply keeps it: undefined when it answers none,
- * null when `id` names no message of that task.
+ * null when `id` names no message of that task that can take a reply.
  */
 function repliedTo(state: StateView, task: Task, id: unknown): MessageReply | null | undefined {
   if (id === undefined) return undefined;
   const message = typeof id === "string" ? state.message(id) : undefined;
   if (message === undefined || message.taskId !== task.id) return null;
+  // A missed run is a system notice. Quoting its fallback would put the engine's date in chat.
+  if (message.missedRun !== undefined) return null;
   const files = message.file === null ? message.files : [message.file];
   const words = message.text.trim() || files.map((file) => file.name).join(", ");
   const by = writerOf(state, task, message);
@@ -1060,6 +1072,11 @@ const PERSON: Record<string, Decider> = {
     const request = requestOf(state, command);
     if (request === undefined) return { refused: "That question does not exist." };
     if (request.status !== "open") return { refused: "That question is no longer open." };
+    if (request.action?.installClawtrate) {
+      const turn = state.turn(request.turnId);
+      if (turn?.status !== "running" || turn.stopRequested)
+        return { refused: "That question is no longer open." };
+    }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
@@ -1295,7 +1312,10 @@ const RUNNER: Record<string, Decider> = {
       if (events) return { events, effects: [] };
     }
     const detail =
-      failureKind === "model-refused" && typeof failureDetail === "string" ? { failureDetail } : {};
+      (failureKind === "model-refused" || failureKind === "busy") &&
+      typeof failureDetail === "string"
+        ? { failureDetail }
+        : {};
     // The choice an authentication was asked for, or the model refused, on those failures alone.
     const choice =
       (failureKind === "auth-required" || failureKind === "model-refused") &&

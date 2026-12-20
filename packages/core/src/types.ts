@@ -187,10 +187,9 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
-  /**
-   * Hellos this client has had, raised at every one and never a clock value: the identity of
-   * the connection, which two connections never share. 0 before the first.
-   */
+  /** The target and hello counters start over when the host replaces its engine client. */
+  clientId?: string;
+  /** Hellos this client has had. 0 before the first. */
   hello: number;
   /**
    * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
@@ -320,6 +319,7 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -430,12 +430,32 @@ export type TaskStatus =
   /** A run waits its turn on the gateway (`queued`) and nothing runs yet. */
   | "queued";
 
+/** What an approval asks to do, as the task list carries it: each part cut, many files as none. */
+export type TaskAskingAction = {
+  kind: "command" | "file_change" | "tool" | "access";
+  computer?: "consent" | "accessibility" | "recording";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+};
+
+/** The request a waiting task waits on: a question or an approval, its words, and when it came. */
+export type TaskAsking = {
+  requestId: string;
+  kind: "approval" | "question";
+  prompt: string;
+  createdAt: number;
+  action?: TaskAskingAction;
+};
+
 export type Task = {
   key: string;
   botId: string;
   sessionId: string | null;
   title: string;
   preview: string | null;
+  /** The missed run described by this preview, when its message carried the fields. */
+  missedRun?: MissedRun;
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
@@ -458,6 +478,12 @@ export type Task = {
   /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
+  /**
+   * On the engine, while it waits: the request it waits on, as the engine's task list carries it,
+   * so the list of what needs the person shows it without opening the task. Gone on every app once
+   * the request is answered or closed.
+   */
+  asking?: TaskAsking;
   /**
    * The gateway's explicit unread marker (`markedUnreadAt`), or null when it has
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
@@ -669,6 +695,17 @@ export type SentThreadLink = {
   state: "open" | "archived" | "gone" | "unlinked";
 };
 
+/** The due time of a routine, alongside the original text for readers that use it. */
+export type MissedRun = {
+  kind: "routine-missed";
+  routineId: string;
+  name: string;
+  dueAt: number | null;
+  timeZone: string;
+  /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
+  wallAt: number | null;
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -799,6 +836,8 @@ export type TranscriptItem = {
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /** A missed run keeps its system text in blocks for readers that don't format it. */
+  missedRun?: MissedRun;
   /**
    * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
    * its call id. History draws the calls up to it before the message, where the engine's record

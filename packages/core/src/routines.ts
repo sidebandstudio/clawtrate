@@ -86,6 +86,7 @@ export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
  * sentence; any other, how the turn it started failed, as the engine names the turn's failure.
  */
 export const ROUTINE_FAILURES = [
+  "busy",
   "not-started",
   "usage-limit",
   "not-found",

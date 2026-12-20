@@ -31,7 +31,8 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { settlingRaw } from "./raw.ts";
-import { availableMac, engineMachine } from "../format.ts";
+import { availableMac, engineMachine, machineName } from "../format.ts";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
@@ -195,6 +196,22 @@ function FullRequest({
   );
 }
 
+function macResult(card: Approval, machine: string): string | null {
+  if (card.action?.computer !== "consent") return null;
+  const { macAccess, reinstallFor } = card.action;
+  // Allow can precede installation or the final Mac check. Neither has succeeded yet.
+  if (card.status === "allowed" && macAccess === "checking") return null;
+  if (reinstallFor !== undefined) {
+    if (card.status === "denied") return "Computer use stopped.";
+    if (card.status !== "allowed" || macAccess !== "granted") return null;
+    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still use it in every task.`;
+  }
+  if (card.status !== "allowed") return "Mac access closed";
+  return card.decision === "allow-always"
+    ? "Mac access allowed"
+    : "Mac access allowed for this task";
+}
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
@@ -238,8 +255,12 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const mac = availableMac(env.connection);
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
     const consent = card.action.computer === "consent";
+    const install = consent && card.action.installClawtrate === true && mac !== undefined;
+    const reinstallFor = card.action.reinstallFor;
+    const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
-      if (card.action.computer !== "consent") return null;
+      const result = macResult(card, machine);
+      if (!result) return null;
       return (
         <p
           className="request-ended"
@@ -250,11 +271,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             resolvedLine.current = node;
           }}
         >
-          {card.status !== "allowed"
-            ? "Mac access closed"
-            : card.decision === "allow-always"
-              ? "Mac access allowed"
-              : "Mac access allowed for this task"}
+          {result}
         </p>
       );
     }
@@ -275,13 +292,24 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
               ? card.plugin?.title?.replace(/this Mac$/, () => remote)
               : card.plugin?.title}
           </h2>
+          {install && <InfoTip id={`${domId}-install`} about="installing Clawtrate" />}
         </header>
+        {install && (
+          <InfoCard id={`${domId}-install`}>
+            Allowing access also installs Clawtrate on {mac}. It runs without opening a window.
+          </InfoCard>
+        )}
+        {reinstallFor !== undefined && (
+          <p className="request-summary mac-away">
+            {reinstallFor} can already use {machine}. Allow installs Clawtrate on it again.
+          </p>
+        )}
         {remote && !consent && (
           <p className="request-summary mac-away">
             Use Screen Sharing if you’re away from {remote}.
           </p>
         )}
-        {mac && <ComputerActions card={card} remote={remote} />}
+        {mac && <ComputerActions card={card} remote={remote} install={install} />}
       </section>
     );
   }
@@ -368,7 +396,15 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   );
 }
 
-function ComputerActions({ card, remote }: { card: Approval; remote: string | undefined }) {
+function ComputerActions({
+  card,
+  remote,
+  install,
+}: {
+  card: Approval;
+  remote: string | undefined;
+  install: boolean;
+}) {
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -381,6 +417,7 @@ function ComputerActions({ card, remote }: { card: Approval; remote: string | un
         type: "resolveApproval",
         key: env.taskKey,
         approvalId: card.id,
+        ...(install && decision !== "deny" && { installClawtrate: true as const }),
         decision,
         expiresInDays: null,
         shownDigest: null,
@@ -392,6 +429,7 @@ function ComputerActions({ card, remote }: { card: Approval; remote: string | un
     }
   };
   const consent = card.action?.computer === "consent";
+  const reinstall = install && card.action?.reinstallFor !== undefined;
   return (
     <>
       <div className="request-actions">
@@ -402,20 +440,22 @@ function ComputerActions({ card, remote }: { card: Approval; remote: string | un
           disabled={disabled}
           onClick={() => void send("allow-once")}
         >
-          {consent
-            ? "Allow for this task"
-            : remote
-              ? `Open Settings on ${remote}`
-              : "Open System Settings"}
+          {reinstall
+            ? "Allow"
+            : consent
+              ? "Allow for this task"
+              : remote
+                ? `Open Settings on ${remote}`
+                : "Open System Settings"}
         </button>
         {consent && (
           <button
             type="button"
             className="button"
             disabled={disabled}
-            onClick={() => void send("allow-always")}
+            onClick={() => void send(reinstall ? "deny" : "allow-always")}
           >
-            Always allow
+            {reinstall ? "Stop" : "Always allow"}
           </button>
         )}
       </div>

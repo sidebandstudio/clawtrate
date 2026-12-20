@@ -14,8 +14,6 @@ vi.mock("react-native", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const item = (id: string, scope: MemoryEntry["scope"]): MemoryEntry => ({
   id,
   scope,

@@ -216,6 +216,57 @@ const CHAIN_FULL =
 const NONE = { events: [], effects: [] };
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
+  // A person can answer before an installation or a final Mac check fails.
+  // Use the recorded choice to grant access and confirm that same card atomically.
+  "computer.confirm"(state, { payload }) {
+    const { turnId, requestId, verified } = payload;
+    if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
+    const request = state.request(turnId, requestId);
+    const action = request?.action;
+    if (
+      request?.status !== "answered" ||
+      action?.computer !== "consent" ||
+      action.macAccess !== "checking"
+    )
+      return NONE;
+    const { taskId } = request;
+    const turn = state.turn(turnId);
+    const task = state.task(taskId);
+    const bot = task && state.bot(task.botId);
+    const option = (request.answer as { optionId?: unknown } | null)?.optionId;
+    const reinstall = action.reinstallFor !== undefined;
+    if (
+      verified !== true ||
+      turn?.status !== "running" ||
+      turn.stopRequested ||
+      bot?.status !== "ready" ||
+      bot.worksOn !== null ||
+      (option !== "allow_once" && option !== "always_allow") ||
+      (reinstall && !bot.canUseMac)
+    )
+      return {
+        events: [{ kind: "request.closed", taskId, payload: { turnId, requestId } }],
+        effects: [],
+      };
+    const events: NewEvent[] = [];
+    if (!reinstall)
+      events.push({
+        kind: "computer.changed",
+        payload: { botId: bot.id, on: true, ...(option === "allow_once" && { taskId }) },
+      });
+    events.push({
+      kind: "request.changed",
+      taskId,
+      payload: {
+        turnId,
+        requestId,
+        status: "answered",
+        action: { ...action, macAccess: "granted" },
+      },
+    });
+    return { events, effects: [] };
+  },
+
   "computer.permission"(state, { payload }) {
     const { botId, taskId, on } = payload;
     const bot = typeof botId === "string" ? state.bot(botId) : undefined;

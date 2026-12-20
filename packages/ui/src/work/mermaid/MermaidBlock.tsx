@@ -303,7 +303,9 @@ export default function MermaidBlock({ source, index }: { source: string; index:
           onClick={() => open("picture")}
           {...inspect.button}
         >
-          <img src={result.url} alt={result.label} />
+          {/* Its drawn size before it decodes: a picture growing then would move what is under it
+              between frames, where a press lands on the picture instead (#3144). */}
+          <img src={result.url} alt={result.label} width={result.width} height={result.height} />
           {inspect.mark}
         </button>
         {inspect.values}
