@@ -28,12 +28,8 @@ if (PICTURES !== undefined && PICTURES !== "capture")
  */
 export const SYSTEM_RECORDS = ["visual/picture-zoom.visual.spec.ts"];
 
-/**
- * Light scenes. Unset: every test runs. `twinless`, as CI's pull request runs set it: a test whose
- * title says light, and whose title with dark in its place is also a test, is left out. With
- * pictures off it checks the same words as its dark twin. A light test with no dark twin still
- * runs, and a push runs every one.
- */
+// The CI plan requests twinless only when it can omit light scenes with a dark twin.
+// Without a filter every scene runs, including both sides of an edited record pair.
 const LIGHT = process.env.CLAWTRATE_VISUAL_LIGHT || undefined;
 if (LIGHT !== undefined && LIGHT !== "twinless")
   throw new Error(`CLAWTRATE_VISUAL_LIGHT is "${LIGHT}": leave it unset, or twinless`);
