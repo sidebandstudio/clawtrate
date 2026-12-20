@@ -1,0 +1,6 @@
+- region "Otto wants to use this Mac":
+  - heading "Otto wants to use this Mac" [level=2]
+  - button "About installing Clawtrate"
+  - paragraph: Otto can already use this Mac. Allow installs Clawtrate on it again.
+  - button "Allow"
+  - button "Stop"

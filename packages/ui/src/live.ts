@@ -625,12 +625,11 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Steer" | "Queue" | "Hold" | "Answer" | null;
-  /**
-   * The open question that Send answers with the box's words, as "Type your own answer" does:
-   * one question that takes typed text, while this connection may answer it.
-   */
+  modeWord: "Now" | "After" | "Wait" | "Answer" | null;
+  /** The open question eligible for Send answer, even while Queue is selected. */
   answers: QuestionCard | null;
+  /** The question that offers Queue, even when a chip prevents a typed answer. */
+  queueQuestion: string | null;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
@@ -646,6 +645,8 @@ export function composerFor(
     bot: string;
     connected: boolean;
     chosen: "steer" | "queue" | null;
+    /** The question for which the person chose to queue this message instead of answering. */
+    queueFor?: string | null;
     engine?: boolean;
     /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
     holding?: boolean;
@@ -661,9 +662,10 @@ export function composerFor(
   const away = offline && options.holding !== true;
   // The engine keeps a question answerable after its run ends. The gateway can still
   // take an ordinary message as an answer even when no run is shown.
-  const held = options.engine
-    ? run?.pendingCards.some((card) => card.kind === "question")
-    : !!transcript && questionPending(transcript, run);
+  const pending = options.engine
+    ? run?.pendingCards.find((card) => card.kind === "question")
+    : undefined;
+  const held = options.engine ? !!pending : !!transcript && questionPending(transcript, run);
   // Offline, a held message still waits for the reconnect, as before.
   const open =
     held && options.canAnswer && !offline
@@ -676,7 +678,7 @@ export function composerFor(
       ? "Type your answer, or pick one above"
       : "Pick an answer above"
     : `Answer above, or message ${options.bot}`;
-  const holdWord = answers ? "Answer" : "Hold";
+  const holdWord = answers ? "Answer" : "Wait";
   if (!run || !transcript) {
     return {
       placeholder: away
@@ -691,6 +693,7 @@ export function composerFor(
       menu: held ? "hold" : "idle",
       offline,
       answers,
+      queueQuestion: null,
     };
   }
   if (run.state === "stopping") {
@@ -705,15 +708,20 @@ export function composerFor(
       menu: "run",
       offline,
       answers: null,
+      queueQuestion: null,
     };
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
-  const mode: SendMode = held ? "hold" : options.chosen === "queue" ? "queue" : "steer";
+  // A turn that queues messages by default still takes answers. Only the menu pick overrides it.
+  const queueQuestion = pending && !run.steerable ? (open?.id ?? pending.id) : null;
+  const queueInstead = queueQuestion !== null && queueQuestion === options.queueFor;
+  const mode: SendMode = held ? (queueInstead ? "queue" : "hold") : (options.chosen ?? "steer");
+  const prompt = queueInstead ? `Queue a message for ${options.bot}` : asking;
   return {
     placeholder: away
       ? "Offline. Messages send when you reconnect."
       : waiting
-        ? asking
+        ? prompt
         : `Message ${options.bot}`,
     mode,
     // Offline the composer is its offline form: Send alone.
@@ -721,10 +729,11 @@ export function composerFor(
     stoppable:
       isActive(run.state) && !offline && runningRunId(transcript, run.id) === run.id ? run : null,
     stopping: false,
-    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "Queue" : "Steer",
+    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "After" : "Now",
     menu: held ? "hold" : "run",
     offline,
     answers,
+    queueQuestion,
   };
 }
 
@@ -734,11 +743,11 @@ export function sendName(mode: SendMode): string {
     case "send":
       return "Send";
     case "steer":
-      return "Request a steer";
+      return "Tell it now";
     case "queue":
-      return "Queue after this turn";
+      return "Send when it's done";
     case "hold":
-      return "Hold until you answer";
+      return "Wait for my answer";
   }
 }
 
@@ -1314,6 +1323,16 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   return "The model's provider refused the request.";
 }
 
+/** Engine failure kinds whose card says to change something first: the same send fails again. */
+const CHANGE_FIRST = new Set([
+  "model-refused",
+  "not-found",
+  "not-signed-in",
+  "auth-required",
+  "choice-needed",
+  "home-changed",
+]);
+
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
 
@@ -1388,6 +1407,11 @@ export function turnErrorOf(
   const resentAway = sentAgain?.away === true;
   // A not-run retry that left and has not settled as a failure.
   const sending = sentAgain?.sending === true;
+  // Try again leads only where sending the same again can work (#3774).
+  const retryLeads =
+    !repeated &&
+    reason !== "Choose another model for this bot." &&
+    !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
   return {
     earlier,
     notRun,
@@ -1400,6 +1424,7 @@ export function turnErrorOf(
     reason,
     details,
     resentAway,
+    retryLeads,
   };
 }
 

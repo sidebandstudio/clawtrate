@@ -145,15 +145,27 @@ const DESKTOP_PATHS = [
   ...ENGINE_PACKAGE_PATHS,
 ];
 
+// The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
+export const IPHONE_SWIFT_INPUTS = [
+  "apps/mobile/config/briefs/Brief.swift",
+  "apps/mobile/modules/clawtrate-layout/ios/VerticalBarInstallation.swift",
+  "apps/mobile/modules/clawtrate-preview/ios/PictureBudget.swift",
+  "apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift",
+  "apps/mobile/test/fixtures/brief-open.swift",
+  "apps/mobile/test/fixtures/brief-vector.json",
+  "apps/mobile/test/fixtures/pdf-form.swift",
+  "apps/mobile/test/fixtures/picture-budget.swift",
+  "apps/mobile/test/fixtures/vertical-bar.swift",
+];
+
 // The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
 // job's steps use (#392). test/ci-macos-gate.test.ts checks the list against the job's steps.
 export const MACOS_PATHS = [
   ...DESKTOP_PATHS,
   "apps/desktop/test/computer-link.test.ts",
   "apps/desktop/test/mac/**",
-  "apps/mobile/config/briefs/Brief.swift",
-  "apps/mobile/test/brief-open.test.ts",
-  "apps/mobile/test/fixtures/brief-*",
+  "apps/mobile/test/swift.test.ts",
+  ...IPHONE_SWIFT_INPUTS,
   "tools/dev-gateway/src/instance.ts",
   "tools/dev-gateway/src/state-guard.ts",
   "tools/dev-gateway/src/endpoint.ts",

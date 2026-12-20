@@ -78,6 +78,13 @@ export interface Message {
   status: string;
   /** A bot's reply's turn, or the running turn a person's message steered. */
   turnId: string | null;
+  /**
+   * On a steered message: whether the agent's program has been given it in that turn, its handover
+   * mark (`message.handed`). Until then it is not part of the reply, and a turn that ends first
+   * gives it a turn of its own. Absent on every other message, and from an engine before it said
+   * so, which a client takes as given.
+   */
+  handed?: boolean;
   /** The bot whose agent sent it with `message_bot`; null for anyone else's. */
   fromBot: string | null;
   /**
@@ -1022,6 +1029,12 @@ export interface WorkItem {
  */
 export interface RequestAction {
   computer?: "consent" | "accessibility" | "recording";
+  /** Only this consent card also asks to install the app on the engine's Mac. */
+  installClawtrate?: true;
+  /** An answer alone does not establish that access was granted. */
+  macAccess?: "checking" | "granted";
+  /** A saved grant remains in effect. Only the installation needs approval. */
+  reinstallFor?: string;
   kind: "command" | "file_change" | "tool" | "access";
   command?: string;
   paths?: string[];

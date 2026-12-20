@@ -6,6 +6,29 @@ import { KEY, openTask } from "./client-harness.ts";
 import { deferred, GatewayError, until } from "./fake-gateway.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#3348: only an explicit Allow can carry the Mac installation choice", () => {
+    const command = {
+      type: "resolveApproval",
+      key: "agent:otto:notes",
+      approvalId: "turn:access",
+      decision: "allow-once",
+      expiresInDays: null,
+      shownDigest: null,
+    };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    for (const decision of ["allow-once", "allow-always"]) {
+      const given = { ...command, decision, installClawtrate: true };
+      expect(parseBridgeCommand(given)).toEqual(given);
+    }
+    for (const installClawtrate of [false, 1, "true", null])
+      expect(() => parseBridgeCommand({ ...command, installClawtrate })).toThrow(
+        "invalid installation decision",
+      );
+    expect(() =>
+      parseBridgeCommand({ ...command, decision: "deny", installClawtrate: true }),
+    ).toThrow("invalid installation decision");
+  });
+
   it("#3348: Mac input carries only a bounded gesture with a task, a view and a frame", () => {
     const key = "agent:otto:disk-space";
     const stamp = { gatewayId: "engine", target: 1, hello: 2 };

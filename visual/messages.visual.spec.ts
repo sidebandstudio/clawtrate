@@ -904,7 +904,7 @@ test.describe("message actions", () => {
     const row = thread.getByTestId("shelf-row");
     await expect(row).toContainText("Held until you answer");
     await expect(row).toContainText("And the backups?");
-    await expect(row.getByRole("button", { name: "Send now" })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
     await expect(thread.getByTestId("thread-count")).toHaveText("1 reply");
     await expect(page.getByTestId("replies-link")).toHaveText("1 reply");
     await expect(page.getByTestId("announcer")).not.toHaveText("Reply sent");
