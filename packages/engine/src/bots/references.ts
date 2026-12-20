@@ -153,12 +153,17 @@ export function addReferenceFile(
   return { hash: hashText(text), size };
 }
 
-/** Whether something is at `name` in `folders` that this engine can't open to read. */
+/**
+ * Whether a plain file is at `name` in `folders` that this engine can't open to read. Anything
+ * else there, a pipe or a link among them, is refused before it is opened, so nothing can block.
+ */
 function unreadable(folders: Folder[], name: string): boolean {
   const path = join(folders.at(-1)!.path, name);
-  if (entryAt(path) === undefined) return false;
+  const entry = entryAt(path);
+  if (entry === undefined) return false;
+  if (!entry.isFile()) throw new BotError("invalid", "not a plain file");
   try {
-    closeSync(openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW));
+    closeSync(openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
     return false;
   } catch {
     return true;

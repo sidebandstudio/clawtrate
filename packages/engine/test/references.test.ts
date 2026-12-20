@@ -1,3 +1,4 @@
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -49,6 +50,21 @@ function setUp() {
 }
 
 const TRIP = "Harbour Line departs at 9:15 AM from platform 4.\n";
+
+/**
+ * A named pipe at `path` that no one writes to. A writer opens it 10 s on, so a call that blocks
+ * on it still ends; `waited()` says whether one had to wait that long.
+ */
+function pipeAt(path: string) {
+  execFileSync("mkfifo", [path]);
+  const writer = spawn("sh", ["-c", 'sleep 10; : > "$0.writing"; : > "$0"', path], {
+    stdio: "ignore",
+  });
+  onTestFinished(() => {
+    writer.kill();
+  });
+  return { waited: () => existsSync(`${path}.writing`) };
+}
 const FILE = { kind: "file", name: "trip.txt" } as const;
 
 describe("references a person gives a bot", () => {
@@ -456,5 +472,30 @@ describe("references a person gives a bot", () => {
     rmSync(join(folder, "references"), { recursive: true });
     writeFileSync(join(folder, "references"), "Not a folder.\n");
     expect(read("bot.reference", { name: "trip.txt" })).toEqual({ refused: REFERENCE_GONE });
+  });
+
+  it("#3868 review: a named pipe under a file's name never stalls giving, reading, the list or a turn", async () => {
+    const { folder, call, read, turn } = setUp();
+    call("bot.reference.add", { name: "trip.txt", text: TRIP });
+    call("bot.reference.add", { name: "notes.txt", text: "Bring the passport.\n" });
+    const at = join(folder, "references", "trip.txt");
+    rmSync(at);
+    const pipe = pipeAt(at);
+    expect(read("bot.reference", { name: "trip.txt" })).toEqual({ refused: REFERENCE_GONE });
+    const listed = read("bot.references") as {
+      value: { files: { name: string; missing?: true }[] };
+    };
+    expect(listed.value.files).toEqual([
+      expect.objectContaining({ name: "trip.txt", missing: true }),
+      expect.objectContaining({ name: "notes.txt" }),
+    ]);
+    const given = await turn();
+    expect(given).toContain("- references/notes.txt");
+    expect(given).not.toContain("- references/trip.txt");
+    // Giving a file under its name is refused before anything opens the pipe.
+    expect(call("bot.reference.add", { name: "trip.txt", text: TRIP })).toEqual({
+      refused: "Not a plain file.",
+    });
+    expect(pipe.waited()).toBe(false);
   });
 });
