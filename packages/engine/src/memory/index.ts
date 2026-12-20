@@ -41,6 +41,7 @@ import {
   type MemoryScope,
   type MemorySource,
   type MemoryUnread,
+  type ReferenceOrigin,
 } from "../wire/frames.ts";
 
 /** The folder of the engine's home that holds the person's profile. */
@@ -206,7 +207,8 @@ function fileFor(scope: MemoryScope, taskId: string): MemoryFile {
 
 /**
  * Adds `text` to the scope's file as `source`: the item's text as saved, and `existed` when the
- * same item was already there, which then stays as it was.
+ * same item was already there, which then stays as it was. The person saving it again from a
+ * reference (`from`) makes it theirs, from that reference: its words stay as they were.
  */
 export function remember(
   place: MemoryPlace,
@@ -252,6 +254,9 @@ export function remember(
     source,
     at,
   );
+  if (saved.existed && source.by === "person" && source.from !== undefined) {
+    place.record.memoryRows().label(keyOf(botId, file), saved.text, source, at);
+  }
   return saved;
 }
 
@@ -1265,7 +1270,7 @@ export function listMemory(
 
 /**
  * Adds the person's `text` to the scope's file as `remember` does: the profile, `MEMORY.md`, or the
- * notes of `taskId`, which has to be one of the bot's tasks.
+ * notes of `taskId`, which has to be one of the bot's tasks. `from`: the reference it came from.
  */
 export function addItem(
   place: MemoryPlace,
@@ -1274,12 +1279,14 @@ export function addItem(
   text: string,
   taskId: string | undefined,
   at: number,
+  from?: ReferenceOrigin,
 ): void {
   const own = (id: string) => place.record.view((state) => state.task(id)?.botId === botId);
   if (scope === "task" && (taskId === undefined || !own(taskId))) {
     throw new BotError("not-found", "that conversation is gone");
   }
-  remember(place, botId, taskId ?? "", scope, text, PERSON, at);
+  const source: MemorySource = from === undefined ? PERSON : { by: "person", from };
+  remember(place, botId, taskId ?? "", scope, text, source, at);
 }
 
 /**

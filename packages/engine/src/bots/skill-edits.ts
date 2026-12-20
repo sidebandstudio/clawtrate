@@ -6,11 +6,16 @@
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { addSkillFile, linkBotSkills, ownSkillFiles, readBotFile } from "./index.ts";
-import { asMessage, BotError, entryAt, walk } from "./files.ts";
+import { asMessage, BotError, entryAt, isNewPlainName, walk } from "./files.ts";
 import { undoLearned } from "./learned.ts";
 import { joinSkill } from "./skill-file.ts";
 import { agentSkillFiles, folded, isSkillName } from "./skills.ts";
-import { BOT_FILE_MAX_BYTES, hasForbiddenControlCharacter } from "../wire/frames.ts";
+import { withSkillFrom } from "./references.ts";
+import {
+  BOT_FILE_MAX_BYTES,
+  hasForbiddenControlCharacter,
+  type ReferenceOrigin,
+} from "../wire/frames.ts";
 
 /** The longest description a new skill takes: what the agents' programs read of one. */
 export const SKILL_DESCRIPTION_MAX_CHARS = 1024;
@@ -40,16 +45,20 @@ function namesOf(folder: string): Set<string> {
  * Makes `skills/<name>/SKILL.md`. Refused for a name that is not plain, a description that is not
  * one line, text past `BOT_FILE_MAX_BYTES`, or a name in `taken` or already in the bot's folder, in
  * any case or Unicode form. Links it where the agents' programs look at once, so a session already
- * open can load it.
+ * open can load it. `from`: the reference its steps came from, kept in its front matter.
  */
 export function addSkill(
   root: string,
   id: string,
   skill: { name: string; description: string; text: string },
   taken: readonly string[],
+  from?: ReferenceOrigin,
 ): void {
   const { name, description, text } = skill;
-  if (!isSkillName(name)) throw new BotError("invalid", asMessage(SKILL_NAME_REFUSED));
+  // A new skill's folder is made under its name: one short enough to be made.
+  if (!isSkillName(name) || !isNewPlainName(name)) {
+    throw new BotError("invalid", asMessage(SKILL_NAME_REFUSED));
+  }
   const chars = [...description.trim()].length;
   if (chars < 1 || chars > SKILL_DESCRIPTION_MAX_CHARS || /[\r\n]/.test(description)) {
     throw new BotError("invalid", asMessage(SKILL_DESCRIPTION_REFUSED));
@@ -57,7 +66,9 @@ export function addSkill(
   if (hasForbiddenControlCharacter(description) || hasForbiddenControlCharacter(text)) {
     throw new BotError("invalid", "a skill's text has no control characters");
   }
-  const file = joinSkill("", name, { description, body: text });
+  const made = joinSkill("", name, { description, body: text });
+  // Where its steps came from, when a person made it from a reference (#3857).
+  const file = from === undefined ? made : withSkillFrom(made, from);
   if (Buffer.byteLength(file) > BOT_FILE_MAX_BYTES) {
     throw new BotError("too-large", "the skill is too large");
   }

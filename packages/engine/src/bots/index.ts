@@ -89,6 +89,7 @@ import {
   type MemoryScope,
 } from "../wire/frames.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
+import { referencesText, type ReferenceFile } from "./references.ts";
 
 export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
@@ -1343,7 +1344,16 @@ export const joinParts = (parts: readonly ContextPart[]): string =>
 export function turnParts(
   root: string,
   id: string,
-  options: { agentsMd?: boolean; taskId?: string; profile?: string } = {},
+  options: {
+    agentsMd?: boolean;
+    taskId?: string;
+    profile?: string;
+    /**
+     * The files the person gave it (#3857), each saying whether it still has it, and whether it
+     * was ever given one; none named without them.
+     */
+    references?: { files: readonly ReferenceFile[]; ever: boolean };
+  } = {},
 ): ContextPart[] {
   return guard(label(id), () => {
     // The resolver already checked the folder's identity. Settings come from the record.
@@ -1453,6 +1463,13 @@ export function turnParts(
         { kind: "frame", text: "End of your memory." },
       );
     }
+    // The files the person gave it, as they are now (#3857): one taken out or changed is no
+    // longer named, and nothing else in its references/ is named at all.
+    const given =
+      options.references === undefined
+        ? undefined
+        : referencesText(options.references.files, options.references.ever);
+    if (given !== undefined) parts.push({ kind: "frame", text: given });
     // A blank line between parts, and a line break after the last.
     return parts.map((part, index) => ({
       ...part,

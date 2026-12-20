@@ -18,6 +18,7 @@ import {
   type InstructionFile,
   type InstructionRead,
   type MemoryChange,
+  type BotReferences,
   type MemoryEntry,
   type MemoryUnread,
   type MemoryFile,
@@ -334,13 +335,33 @@ export const BOT_COMMANDS = {
   },
   async addMemoryItem(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, scope, taskId, text } = command;
+    const { botId, scope, taskId, text, from } = command;
     await client.call("bot.memory.add", {
       botId,
       scope,
       text,
       ...(taskId === undefined ? {} : { taskId }),
+      ...(from === undefined ? {} : { from }),
     });
+  },
+  // What a person gave the bot (#3857): its `references/` files, and what it remembers or follows
+  // from one.
+  async listBotReferences(command, { client }) {
+    return (await client.read("bot.references", { botId: command.botId })) as BotReferences;
+  },
+  async readBotReference(command, { client }) {
+    const { botId, name } = command;
+    return (await client.read("bot.reference", { botId, name })) as { name: string; text: string };
+  },
+  async addBotReference(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name, text } = command;
+    await client.call("bot.reference.add", { botId, name, text });
+  },
+  async removeBotReference(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name } = command;
+    await client.call("bot.reference.remove", { botId, name });
   },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
@@ -373,8 +394,14 @@ export const BOT_COMMANDS = {
   },
   async addBotSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name, description, text } = command;
-    await client.call("bot.skill.add", { botId, name, description, text });
+    const { botId, name, description, text, from } = command;
+    await client.call("bot.skill.add", {
+      botId,
+      name,
+      description,
+      text,
+      ...(from === undefined ? {} : { from }),
+    });
   },
   async saveBotSkill(command, { client }) {
     heldTo(client, command.stamp);
