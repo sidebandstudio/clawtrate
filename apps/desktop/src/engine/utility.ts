@@ -35,6 +35,8 @@ export interface EngineStart {
   /** Whether it reaches the person's own home, as the main process decided (`engineReachesHome`). */
   reachesHome: boolean;
   useComputer?: true;
+  /** Only a desktop host that owns the session can answer its local Stop. */
+  computerActivity?: true;
 }
 
 /** Where it listens, sent back once the engine has started. */
@@ -112,9 +114,8 @@ function readAgents(agents: unknown): EngineAgents {
 }
 
 function readStart(data: unknown): EngineStart | null {
-  const { home, secret, port, agents, reachesHome, useComputer } = (data ?? {}) as Partial<
-    Record<keyof EngineStart, unknown>
-  >;
+  const { home, secret, port, agents, reachesHome, useComputer, computerActivity } = (data ??
+    {}) as Partial<Record<keyof EngineStart, unknown>>;
   if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
   if (port !== undefined && !(Number.isInteger(port) && (port as number) > 0)) return null;
   return {
@@ -123,6 +124,7 @@ function readStart(data: unknown): EngineStart | null {
     ...(port === undefined ? {} : { port: port as number }),
     agents: readAgents(agents),
     ...(useComputer === true && { useComputer: true as const }),
+    ...(useComputer === true && computerActivity === true && { computerActivity: true as const }),
     reachesHome: reachesHome === true,
   };
 }
@@ -262,7 +264,7 @@ export function serveEngine(
         programs,
         {
           ...machine(start.reachesHome, programs),
-          ...(start.useComputer && { computerHost: computerOnPort(main) }),
+          ...(start.useComputer && { computerHost: computerOnPort(main, start.computerActivity) }),
         },
         fileNotRemovedTo(main),
       );

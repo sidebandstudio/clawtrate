@@ -1,8 +1,10 @@
+import { requireOrdinaryBuild } from "../../packages/engine/scripts/computer-build.ts";
 import react from "@vitejs/plugin-react";
 import { pageDefines } from "../../packages/engine/pages/build.ts";
 import { defineConfig } from "electron-vite";
 import { engineDefines, updateDefines, withCommit } from "./packaging/update-defines.ts";
 
+requireOrdinaryBuild(process.env);
 const buildEnv = withCommit(process.env, process.cwd());
 
 // OpenCode and any other agent a released build doesn't offer yet, offered by the engine of a
