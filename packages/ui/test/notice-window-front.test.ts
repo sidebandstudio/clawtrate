@@ -25,8 +25,6 @@ const create = (element: unknown) => {
   trees.push(tree);
   return tree;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 type Node = {
   props: Record<string, unknown>;
   findAll(test: (node: Node) => boolean): Node[];

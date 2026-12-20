@@ -156,6 +156,20 @@ async function verify(input: FileHandle, zip: Zip, signal: AbortSignal) {
     return unavailable();
 }
 
+/** The engine and the first app come from the same selected Mac build. */
+export function isMacSource({ origin, version, arch }: Source): boolean {
+  try {
+    return (
+      (arch === "arm64" || arch === "x64") &&
+      /^https:\/\/[a-z0-9.-]{1,253}$/.test(origin) &&
+      new URL(origin).origin === origin &&
+      /^\d{1,6}\.\d{1,6}\.\d{1,6}-beta\.\d{8}\.\d{1,12}$/.test(version)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Called after a fresh Allow. The signed installer must separately check the app inside. */
 export async function withMacArchive(
   { origin, version, arch }: Source,
@@ -163,13 +177,7 @@ export async function withMacArchive(
   install: (descriptor: number, signal: AbortSignal) => Promise<void>,
 ): Promise<void> {
   try {
-    if (
-      (arch !== "arm64" && arch !== "x64") ||
-      !/^https:\/\/[a-z0-9.-]{1,253}$/.test(origin) ||
-      new URL(origin).origin !== origin ||
-      !/^\d{1,6}\.\d{1,6}\.\d{1,6}-beta\.\d{8}\.\d{1,12}$/.test(version)
-    )
-      return unavailable();
+    if (!isMacSource({ origin, version, arch })) return unavailable();
     const feed = await transfer(signal, FEED_TIMEOUT_MS, async (request) => {
       const response = await get(
         new URL(origin + "/mac/feed.json"),

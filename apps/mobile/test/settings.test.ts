@@ -161,8 +161,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const FLOW: Record<DeviceSwitch["id"], string> = {
   "channel-chats": "F-519",
   "gateway-bot": "F-562",

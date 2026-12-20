@@ -14,8 +14,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** What the region says, and its write, as of each render. */
 type Seen = { words: string; say: (words: string) => void };
 let seen: Seen[] = [];
