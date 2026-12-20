@@ -20,8 +20,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): { update(element: unknown): void; unmount(): void };
   act(work: () => void): void;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A stand-in for the element the key was pressed on: inside what it names, or nothing. */
 const on = (inside: string | null) =>
   ({

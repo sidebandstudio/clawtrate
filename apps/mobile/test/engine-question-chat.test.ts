@@ -90,8 +90,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const ASK = "Plan Saturday";
 const BOT_TEXT = "Saturday looks dry.";
 const ROUTE = "Which route should I plan for Saturday?";

@@ -428,3 +428,53 @@ test.describe("diagram redraw focus in a docked pane that widens", () => {
     await expect(picture(md, first)).not.toBeFocused();
   });
 });
+
+test.describe("rows under a diagram drawn again at the end", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#3144: a file's row under a message's diagram stays put in the task that draws the picture and when it loads", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
+    const message = page.locator(".msg-unit").filter({ has: page.getByTestId("bot-file") });
+    await expect(message.locator(".md-diagram img")).toBeVisible();
+    await holdAnswers(page);
+    await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+    await expect(message.getByText(DRAWING, { exact: true })).toBeVisible();
+    await expect.poll(() => heldAnswers(page)).toBe(1);
+    await settle(page);
+    // The answer is let through and the row is measured where a press would meet it: in the task
+    // that puts the picture in, after the transcript's own observers, and when the picture loads.
+    // Neither waits for a frame, so the transcript's resize observer can't have run yet.
+    const { before, seen } = await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".transcript")!;
+      const top = () => {
+        const rows = scroller.querySelectorAll('[data-testid="bot-file"]');
+        return (
+          rows[rows.length - 1]!.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        );
+      };
+      const before = top();
+      const seen: Array<[string, number]> = [];
+      const watch = new MutationObserver(() => {
+        if (scroller.querySelector(".md-diagram img")) seen.push(["drawn", top()]);
+      });
+      watch.observe(scroller, { childList: true, subtree: true });
+      return new Promise<{ before: number; seen: Array<[string, number]> }>((resolve) => {
+        const loaded = (event: Event) => {
+          if (!(event.target as Element).matches(".md-diagram img")) return;
+          seen.push(["loaded", top()]);
+          watch.disconnect();
+          scroller.removeEventListener("load", loaded, true);
+          resolve({ before, seen });
+        };
+        scroller.addEventListener("load", loaded, true);
+        const { held } = window as unknown as { held: Held };
+        held.holding = false;
+        for (const deliver of held.answers.splice(0)) deliver();
+      });
+    });
+    expect(seen.map(([when]) => when)).toContain("drawn");
+    for (const [when, at] of seen) expect.soft(Math.abs(at - before), when).toBeLessThan(1);
+  });
+});

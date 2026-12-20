@@ -17,7 +17,7 @@
 // A message the engine cut or the gateway truncated, and
 // earlier messages not loaded, are said. How a run ended goes under its last steer, before the next
 // turn, once history holds the run and its steers (presentation/endings.ts). A failed run's row
-// that only repeats its error is left to its card. A reply a failure cut off says "Incomplete"; one
+// that only repeats its error is left to its card. A reply a failure cut off says "Couldn't finish"; one
 // a stop cut off is left to the stop's note. Each
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
@@ -297,17 +297,11 @@ export function runningWords(
           transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
-    // Text that streams with no tool running is the bot writing, not thinking.
-    const writing =
-      link.connected &&
-      view.callId === null &&
-      run.text.trim() !== "" &&
-      view.phrase === actionWords.PHRASES.thinking;
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
       : view.phrase;
     return {
-      text: writing ? actionWords.PHRASES.writing : phrase,
+      text: phrase,
       name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),

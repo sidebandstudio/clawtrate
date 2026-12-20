@@ -1,5 +1,5 @@
 // How a run ended, on iPhone (#55, #56; conversation.md, sections 7.7, 16 and 17): the failed
-// turn's card, "Incomplete", the run line and Stop's note. The rows are the chat's own (`chatRows`,
+// turn's card, "Couldn't finish", the run line and Stop's note. The rows are the chat's own (`chatRows`,
 // `withOutgoing`) over a real engine in this process (fixtures/engine-chat.ts) whose agent plays the
 // test's script, or over plain runs; the presses are the real chat's, drawn over the engine's
 // client and session. The streaming reply stays on core's in-memory gateway: the engine's scripted
@@ -148,8 +148,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** A credential this device holds, and core doesn't know. */
 const SECRET = "host-secret-4b8e1d07a9c3";
@@ -523,20 +521,23 @@ describe("the iPhone streaming reply", () => {
           expect(marker()).toHaveLength(1);
         }
         const text = ending === "final" ? PARTIAL + " has 12 GB." : PARTIAL;
-        await emit(4, ending, ending === "final" ? text : undefined);
-        expect(bubbles().map(textOf)).toEqual([old, text]);
-        expect(marker()).toHaveLength(0);
-        // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
-        expect(all(drawn, "incomplete").map(textOf)).toEqual(
-          ending === "error" ? ["Incomplete"] : [],
-        );
-        expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
+        // Once the run ends, the reply is history's: the client reads it 150 ms after the end, and
+        // on a busy machine that read can come before the checks below (#3309). So history holds
+        // the reply's row from the end on; one without it would take the bubble away.
         gateway.handlers["chat.history"] = () => ({
           messages: [
             ...history,
             reply("a-4", 4, "run-1", [words(text)], ending === "final" ? "stop" : ending),
           ],
         });
+        await emit(4, ending, ending === "final" ? text : undefined);
+        expect(bubbles().map(textOf)).toEqual([old, text]);
+        expect(marker()).toHaveLength(0);
+        // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
+        expect(all(drawn, "incomplete").map(textOf)).toEqual(
+          ending === "error" ? ["Couldn't finish"] : [],
+        );
+        expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
         await act(async () => {
           gateway.emit("session.message", { sessionKey: KEY });
           await until(() => transcript().items.some((item) => item.id.startsWith("a-4:")));
@@ -545,7 +546,7 @@ describe("the iPhone streaming reply", () => {
         expect(marker()).toHaveLength(0);
         // A stop's note says it was cut off, so only a failure's reply is captioned (#2430).
         expect(all(drawn, "incomplete").map(textOf)).toEqual(
-          ending === "error" ? ["Incomplete"] : [],
+          ending === "error" ? ["Couldn't finish"] : [],
         );
         expect(all(drawn, "stop-note")).toHaveLength(ending === "aborted" ? 1 : 0);
       } finally {
@@ -799,7 +800,7 @@ async function drawEngine(
 }
 
 describe("how a run ended on the engine, in the chat's rows (#55)", () => {
-  it("F-102 F-090 F-092 F-433: a failed turn keeps its reply, marked Incomplete, then ends in its card in the desktop's words, then its run line with the failed count", async () => {
+  it("F-102 F-090 F-092 F-433: a failed turn keeps its reply, marked Couldn't finish, then ends in its card in the desktop's words, then its run line with the failed count", async () => {
     const { t } = await failedOnEngine();
     expect(kinds(t()).filter((kind) => kind !== "stamp")).toEqual([
       "user",
@@ -808,7 +809,9 @@ describe("how a run ended on the engine, in the chat's rows (#55)", () => {
       "turn-error",
       "run-line",
     ]);
-    expect(shown(t()).find((row) => row.kind === "note")).toMatchObject({ text: "Incomplete" });
+    expect(shown(t()).find((row) => row.kind === "note")).toMatchObject({
+      text: "Couldn't finish",
+    });
     expect(rowOf(t(), "turn-error")).toMatchObject({
       runId: t().runs[0]!.id,
       title: "Otto couldn't finish this turn",
@@ -816,13 +819,13 @@ describe("how a run ended on the engine, in the chat's rows (#55)", () => {
       tryAgain: "offered",
     });
     expect(rowOf(t(), "run-line")).toMatchObject({
-      head: "Failed · 1 action",
+      head: "Couldn't finish · 1 action",
       failed: "1 failed",
-      text: "Failed · 1 action · 1 failed",
+      text: "Couldn't finish · 1 action · 1 failed",
     });
   });
 
-  it("F-433: a reply a stop cut off ends in its stop's note alone, with no Incomplete over it (#2430); a complete one has no note", async () => {
+  it("F-433: a reply a stop cut off ends in its stop's note alone, with no Couldn't finish over it (#2430); a complete one has no note", async () => {
     const pace = paced();
     const made = await onEngine([[{ type: "say", pieces: [PARTIAL] }, PAUSE]], pace);
     await made.send();
@@ -907,6 +910,22 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
       { taskId: made.chat.key, text: ASK },
       expect.objectContaining({ taskId: made.chat.key, text: ASK }),
     ]);
+  });
+
+  it("#3828: iPhone names the busy agent and offers Try again before Details", async () => {
+    const made = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "busy", message: "Overloaded" } }],
+    ]);
+    await made.send();
+    await until(() => made.t().runs[0]?.state === "failed");
+    const drawn = await drawEngine(made);
+    expect(textOf(one(drawn, "turn-error-title"))).toBe("Codex is busy right now");
+    const buttons = one(drawn, "turn-error").findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "button",
+    );
+    expect(buttons.map(textOf).filter(Boolean)).toEqual(["Try again", "Details"]);
+    await press(one(drawn, "turn-error-raw-toggle"));
+    expect(textOf(one(drawn, "turn-error-raw"))).toContain("Overloaded");
   });
 
   it("#3774: Try again is the card's main button, filled as the main one, and Details is beside it; a card that asks for another model first keeps it grey", async () => {
