@@ -56,6 +56,7 @@ import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
 import { followComputerKeys } from "../renderer/computer-keys.ts";
+import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
 import { menuKeys } from "../window-keys.ts";
 
 const params = new URLSearchParams(location.search);
@@ -308,6 +309,7 @@ Object.assign(window, {
   clawtrateCallSpeech: callSpeech?.speech ?? null,
   clawtrateVoice: callSpeech?.voice ?? null,
   windowMenus,
+  windowMenuShortcut: dispatchMenuShortcut,
   windowFullScreen,
 });
 

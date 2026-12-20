@@ -284,8 +284,10 @@ function WindowMenuButton({ menu }: { menu: WindowMenu }) {
       aria-haspopup="menu"
       title="Menu (Alt)"
       onPointerDown={(event) => {
-        // Keep the editor and its selection for the native Edit menu. A click still opens Menu.
-        if (event.button === 0 && keyKept(document.activeElement, false)) event.preventDefault();
+        // Keep the editor's selection and the reader's Find target for the Edit menu.
+        const active = document.activeElement;
+        if (event.button === 0 && (keyKept(active, false) || active?.closest(".reader")))
+          event.preventDefault();
       }}
       onKeyDown={(event) => {
         // Windows owns Alt+Space. Chromium can still click the focused button on Space up,

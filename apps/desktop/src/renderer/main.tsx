@@ -12,6 +12,7 @@ import { createDesktopBridge } from "./bridge-desktop.ts";
 import { createWebBridge } from "./bridge-web.ts";
 import { keepCaptionColor } from "./caption-color.ts";
 import { followComputerKeys } from "./computer-keys.ts";
+import { dispatchMenuShortcut } from "./menu-shortcut.ts";
 
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
@@ -24,9 +25,7 @@ async function boot() {
       document.documentElement.style.setProperty("--window-zoom", String(api.zoomFactor()));
     keepZoom();
     window.addEventListener("resize", keepZoom);
-    api.onMenuShortcut((shortcut) => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, cancelable: true }));
-    });
+    api.onMenuShortcut(dispatchMenuShortcut);
     // Cmd/Ctrl+Z comes as Edit › Undo: the Undo on offer, or else the page's own text undo.
     leaveUndoKeyToMenu();
     api.onMenuUndo(() => {
