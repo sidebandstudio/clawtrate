@@ -1,9 +1,7 @@
 // Opening a task reads it on the engine (F-022), as the chat does it (`useGatewayRead` in
 // `Chat.tsx`), against a real engine in this process: a task another device marked unread is read
 // once its chat is open with the app in the foreground, never while the app is away, and for a
-// task that isn't unread the engine's client sends the engine nothing. Out of tsconfig.node.json,
-// as engine.test.ts is: the chat's read brings React Native's globals, which the engine's Node
-// sources don't type-check under. Every name and text is invented.
+// task that isn't unread the engine's client sends the engine nothing.
 
 import type { Task } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
