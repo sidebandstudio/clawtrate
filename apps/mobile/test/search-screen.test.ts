@@ -713,6 +713,19 @@ describe("#3483: Search under the system navigation bar", () => {
     ]);
   });
 
+  it("#3820: a result covering Search before the push ends keeps the keyboard down through Back", async () => {
+    const frame = vi.fn<(run: () => void) => void>();
+    vi.stubGlobal("requestAnimationFrame", frame);
+    const { cover, systemField, pushEnds } = await barred();
+    await cover(true);
+    await act(async () => frame.mock.calls[0]![0]());
+    await pushEnds();
+    expect(systemField.focus).not.toHaveBeenCalled();
+    await cover(false);
+    await pushEnds();
+    expect(systemField.focus).not.toHaveBeenCalled();
+  });
+
   it("#3483: typing in the bar asks the engine once typing pauses", async () => {
     const { renderer, commands, typeInBar } = await barred();
     await typeInBar("cache");

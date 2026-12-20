@@ -291,17 +291,18 @@ export function useTaskActions({
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
   useEffect(() => {
+    const list = owner.current;
     const lists = listsByClient.get(client) ?? new Map<string, object[]>();
     listsByClient.set(client, lists);
-    lists.set(bot.id, [...(lists.get(bot.id) ?? []), owner.current]);
+    lists.set(bot.id, [...(lists.get(bot.id) ?? []), list]);
     const waiting = sheets.get().get(bot.id);
     if (waiting && !waiting.owner && Date.now() - waiting.left < RENAME_HANDOFF_MS)
-      putRename(sheets, bot.id, { ...waiting, owner: owner.current });
+      putRename(sheets, bot.id, { ...waiting, owner: list });
     return () => {
-      const rest = (lists.get(bot.id) ?? []).filter((each) => each !== owner.current);
+      const rest = (lists.get(bot.id) ?? []).filter((each) => each !== list);
       lists.set(bot.id, rest);
       const held = sheets.get().get(bot.id);
-      if (held?.owner === owner.current)
+      if (held?.owner === list)
         putRename(sheets, bot.id, { ...held, owner: rest.at(-1) ?? null, left: Date.now() });
     };
   }, [client, bot.id, sheets]);
