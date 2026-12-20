@@ -5,6 +5,7 @@ import { isAbsolute } from "node:path";
 import type { RequestAction, RequestAnswer, RequestOption } from "../adapter.ts";
 import { engineCard, type EngineServer } from "../engine-tools.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
+import { isPathInside } from "../paths.ts";
 import { shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
@@ -63,12 +64,24 @@ const approval = (prompt: string, options: RequestOption[], action?: RequestActi
   freeText: false,
   ...(action === undefined ? {} : { action }),
 });
-const command = (text: string | null | undefined): RequestAction =>
-  text ? { kind: "command", command: text } : { kind: "command" };
-/** Each path as an approval names one (`shownPath`), a path it cannot show left out. */
-function fileChange(paths: readonly string[] = []): RequestAction {
+/** `exact` when `text` is the command as Codex runs it, not argv joined back into one. */
+const command = (text: string | null | undefined, exact = false): RequestAction =>
+  text ? { kind: "command", command: text, ...(exact && { exact }) } : { kind: "command" };
+/**
+ * Each path as an approval names one (`shownPath`), a path it cannot show left out; `exact` for
+ * one path, uncut, in the bot's `folder` (known when asking).
+ */
+function fileChange(paths: readonly string[] = [], folder?: string): RequestAction {
   const shown = paths.flatMap((path) => shownPath(path) ?? []);
-  return shown.length > 0 ? { kind: "file_change", paths: shown } : { kind: "file_change" };
+  if (shown.length === 0) return { kind: "file_change" };
+  const [one] = paths;
+  const exact =
+    paths.length === 1 &&
+    one !== undefined &&
+    shown[0] === one &&
+    folder !== undefined &&
+    isPathInside(folder, one);
+  return { kind: "file_change", paths: shown, ...(exact && { exact }) };
 }
 /** The action with the reason Codex gave for it, when it gave one. */
 const because = (action: RequestAction, reason: string | null | undefined): RequestAction =>
@@ -253,7 +266,7 @@ export function describeAsk(
         ? APPROVAL_OPTIONS.filter(notForSession)
         : APPROVAL_OPTIONS;
       const action = because(
-        files ? fileChange(changed?.(p.itemId)) : command(p.command),
+        files ? fileChange(changed?.(p.itemId), own?.folder) : command(p.command, true),
         p.reason,
       );
       return {

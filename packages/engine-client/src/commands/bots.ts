@@ -233,6 +233,16 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("bot.update", { botId: command.botId, rules: command.rules });
   },
+  async removeAllowedAction(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, action } = command;
+    const bot = client.bot(botId);
+    if (bot === undefined) throw new Error("This bot no longer exists.");
+    const allowed = (bot.allowed ?? []).filter(
+      (each) => JSON.stringify(each) !== JSON.stringify(action),
+    );
+    await client.command("bot.update", { botId, allowed });
+  },
   async setBotPermissions(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, permissions } = command;
