@@ -2192,6 +2192,9 @@ async function hideActions(unit: Locator) {
  * its byline's row, with nothing in the message moved from where it was with them hidden.
  */
 async function clearOfByline(page: Page, ways: ("hover" | "focus" | "hold")[]) {
+  // The schedule enters under the brief on the browser's animation clock.
+  // Take both measurements with the whole message in its resting place.
+  await finishAnimations(page);
   const unit = mondayUnit(page);
   await unit
     .locator("[data-byline]")
@@ -2310,13 +2313,11 @@ test.describe("#3587: a brief's message actions", () => {
     await answerButton(card(page, 0)).click();
     await expect(questionCard(card(page, 0))).toBeVisible();
     await run(page, 1000);
-    await finishAnimations(page);
     await clearOfByline(page, ["hover", "focus"]);
     const sources = await openHeatRow(page);
     await sources.getByRole("button", { name: /^Juniper in / }).click();
     await expect(quotes(page)).toContainText("rating at your coldest week");
     await run(page, 1000);
-    await finishAnimations(page);
     await clearOfByline(page, ["hover", "focus"]);
   });
 
