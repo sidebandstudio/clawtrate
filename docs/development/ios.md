@@ -24,6 +24,8 @@ pnpm mobile:dev --device "iPhone 17"   # a Simulator device's name, or its UDID
 
 ## How the build works
 
+On a hosted runner, `pod install` retries an interrupted React Native or Hermes archive download up to twice. A stalled transfer stops after 30 seconds below 4 KiB/s. If the download still fails, the build stops before the Simulator checks.
+
 `apps/mobile/ios` is written by `expo prebuild` from `app.json` and is not committed. The build bundles the JavaScript into the app, so no Metro server runs. `pnpm mobile:check` creates a Simulator device of its own ("Clawtrate checks <run>"), boots it without opening the Simulator window, and installs the build. The checks and the device run in UTC and `en_US`, whatever your shell's `TZ`, `LANG` or `LC_ALL` say, so the times a check expects are the ones the app shows; the run stops before the install if the device doesn't take them.
 
 The runner starts a temporary [scripted engine](../../apps/mobile/simulator/engine-fixture.ts) and passes your filters straight to Vitest. It drives the app through Maestro, including over SSH. To see how long each Maestro flow takes as it finishes, run `pnpm mobile:check --reporter=verbose`. After success, failure or Ctrl-C it stops the driver, closes the engine and deletes its device. A later run can recover an interrupted one. The runner records a unique device name before creation and adds the Simulator identifier once it has one. Cleanup checks both.

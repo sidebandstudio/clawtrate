@@ -39,7 +39,7 @@ for (const size of SHOWN) {
         test("F-061: the send sheet", async ({ page }) => {
           await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed`, theme);
           await page.getByTestId("composer-input").fill("Then look at the photos");
-          await page.getByRole("button", { name: "How to send: Steer" }).tap();
+          await page.getByRole("button", { name: "How to send: Now" }).tap();
           await expect(page.getByTestId("send-sheet")).toBeVisible();
           await settle(page);
           await expect(page).toHaveScreenshot(`live-send-sheet-${theme}-${size.name}.png`);

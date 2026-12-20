@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
-import { TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
+import { IPHONE_SWIFT_INPUTS, TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
 import { checkedTest, checkTitles } from "../test/parity.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -71,6 +71,12 @@ const STYLE_TESTS = new Map([
 ]);
 
 function readers(file: string): string[] {
+  if (IPHONE_SWIFT_INPUTS.includes(file))
+    return file === "apps/mobile/test/fixtures/brief-vector.json"
+      ? ["apps/mobile/test/swift.test.ts", "apps/mobile/test/briefs.test.ts"]
+      : ["apps/mobile/test/swift.test.ts"];
+  if (file === "apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift")
+    return ["apps/mobile/test/document-previews.test.ts"];
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))

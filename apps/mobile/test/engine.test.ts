@@ -1,6 +1,5 @@
 // The app's runtime on an engine instead of a gateway: the real engine in this process, its agent
-// scripted, reached over a socket as the phone reaches it. Out of tsconfig.node.json: the runtime
-// brings React Native's globals, which the engine's Node sources don't type-check under.
+// scripted, reached over a socket as the phone reaches it.
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

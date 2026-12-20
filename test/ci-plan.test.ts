@@ -4,7 +4,8 @@
 // fixture, the engine's suite and the Windows job import.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import {
   E2E_ENGINE_TEST_PATHS,
@@ -26,6 +27,7 @@ import {
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
+import { discoverConfigs } from "../tools/typecheck.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -457,6 +459,19 @@ describe("what the skipped jobs run", () => {
     expect(
       inside(NO_E2E_ENGINE_PATHS, e2eEngine).filter((file) => !allowed.some((test) => test(file))),
     ).toEqual([]);
+  });
+
+  it("#3776: pnpm typecheck covers tests, iPhone fixtures and browser specs", () => {
+    const checked = new Set<string>();
+    for (const config of discoverConfigs([])) {
+      const file = join(ROOT, config);
+      const project = ts.readConfigFile(file, ts.sys.readFile);
+      expect(project.error, config).toBeUndefined();
+      const parsed = ts.parseJsonConfigFileContent(project.config, ts.sys, dirname(file));
+      for (const source of parsed.fileNames) checked.add(resolve(source));
+    }
+    const tests = tracked("*.test.ts", "*.spec.ts", "apps/mobile/test/*.ts");
+    expect(tests.filter((file) => !checked.has(join(ROOT, file)))).toEqual([]);
   });
 
   it("NO_TYPECHECK_PATHS matches no tracked TypeScript file", () => {

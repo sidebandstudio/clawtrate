@@ -369,7 +369,9 @@ describe("your message on its way to the engine", () => {
     expect(order(renderer).at(-1)).toBe("outgoing");
     expect(textOf(one(renderer, "running-text"))).not.toBe("Sending");
     await act(() => chat.held.release());
-    await act(() => going);
+    await act(async () => {
+      await going;
+    });
     await settle(() =>
       chat.me.client.record(chat.key)!.messages.some((message) => message.text === NEXT),
     );

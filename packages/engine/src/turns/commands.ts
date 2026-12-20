@@ -1023,12 +1023,22 @@ const PERSON: Record<string, Decider> = {
         turnId: running.id,
         callsBefore: state.callCount(running.id),
       };
+      // The steer clears the message's handover mark: it is set again when the program is given
+      // this steer. Given before (in a turn of its own, or a steer the program refused), it stays
+      // given if this steer is requeued without being tried.
+      const given = state.given(message.id);
       return {
         events: [{ kind: "message.steered", taskId, payload }],
         effects: [
           {
             kind: "turn.steer",
-            payload: { taskId, turnId: running.id, messageId: message.id, text: message.text },
+            payload: {
+              taskId,
+              turnId: running.id,
+              messageId: message.id,
+              text: message.text,
+              ...(given && { given }),
+            },
           },
         ],
       };
@@ -1590,7 +1600,9 @@ const RUNNER: Record<string, Decider> = {
     // For a bot that can't run now, its turn is written ended, with why, and nothing starts: the
     // message shows as not run rather than staying steered.
     const unrunnable = whyTaskNotRunnable(state, message);
-    const queued = queueTurn(message.taskId, message.id, newId, state.given(message.id));
+    // Given before it was sent now into this turn, it stays given (`queued.send-now`).
+    const given = state.given(message.id) || command.payload.given === true;
+    const queued = queueTurn(message.taskId, message.id, newId, given);
     if (unrunnable === undefined) return queued;
     const turnId = queued.events[0]?.payload.turnId;
     const ended = {
@@ -1601,7 +1613,7 @@ const RUNNER: Record<string, Decider> = {
         status: "failed",
         failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
         failureMessage: unrunnable,
-        handed: state.given(message.id),
+        handed: given,
       },
     };
     return { events: [...queued.events, ended], effects: [] };

@@ -209,7 +209,7 @@ SCENES.push({
   query: `scene=run-working&${OTTO_DISK}&panel=closed`,
   prepare: async (page) => {
     await page.getByTestId("composer-input").fill("Also check the photos folder");
-    await page.getByRole("button", { name: "How to send: Steer" }).click();
+    await page.getByRole("button", { name: "How to send: Now" }).click();
     await expect(page.getByRole("menu", { name: "How to send" })).toBeVisible();
   },
 });
