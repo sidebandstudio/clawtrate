@@ -12,6 +12,7 @@ export {
 } from "./fold/connection.ts";
 export {
   PING_AFTER_MS,
+  RESTART_RETRY_MS,
   RESUME_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,

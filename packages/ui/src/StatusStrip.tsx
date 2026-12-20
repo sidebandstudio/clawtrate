@@ -155,19 +155,19 @@ export function stripFor(
           countdown: false,
         };
       // On the engine, one calm wait through every try: its bot at work, no countdown, and
-      // Retry now as before. The restart of its own update is said as such.
-      if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped")
+      // Retry now as before. The restart of its own update is said as such, with nothing to
+      // press: the client tries again every second until the engine is back.
+      if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
+        const restarting = state.engineUpdate?.phase === "restarting";
         return {
           tone: "busy",
-          text:
-            state.engineUpdate?.phase === "restarting"
-              ? ENGINE_RESTARTING
-              : waitLine(stage, machineName(connection)),
+          text: restarting ? ENGINE_RESTARTING : waitLine(stage, machineName(connection)),
           more: null,
-          action: "retry",
+          action: restarting ? null : "retry",
           countdown: false,
           scene: true,
         };
+      }
       return {
         tone: "warn",
         text: "Reconnecting",

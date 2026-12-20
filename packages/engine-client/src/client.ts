@@ -35,6 +35,7 @@ import {
 import {
   monotonic,
   PING_AFTER_MS,
+  RESTART_RETRY_MS,
   RESUME_MS,
   retryWait,
   SILENT_MS,
@@ -649,7 +650,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (how === "silent" && wasWelcomed) requests.silenced();
     else requests.dropped();
     if (!reconnect) return connection({ status: "reconnecting", retryAt: null });
-    const wait = retryWait(attempt);
+    // The engine's own update restarts it: tried again on an even, short wait until its welcome or
+    // the restart's wait ends. Each try still counts, so the backoff after goes on from them.
+    const wait =
+      store.get().engineUpdate?.phase === "restarting" ? RESTART_RETRY_MS : retryWait(attempt);
     attempt += 1;
     connection({ status: "reconnecting", retryAt: clock.now() + wait });
     cancelRetry = clock.after(wait, () => {
