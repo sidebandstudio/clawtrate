@@ -34,7 +34,7 @@ import {
   ATTACH_PDF_PATH,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
-} from "../../../tools/dev-gateway/src/scripted-files.ts";
+} from "../../../tools/scripted-files.ts";
 
 /** The name the test engine gives its computer, as the phone shows it. */
 export const ENGINE_COMPUTER = "Garden Mac";

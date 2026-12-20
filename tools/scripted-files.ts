@@ -1,8 +1,5 @@
-// The files the `#attach` scenario writes into a bot's workspace and hands over
-// with `MEDIA:` lines at the end of its answer: a small two-page PDF and a text
-// note; and those of `#attach-page`: a page with a script and an outside link,
-// and the loop's legs as JSON (OpenClaw 2026.10.6 hands over no `.py`: only the document
-// types its managed media allows, JSON, YAML, CSV, Markdown, HTML and plain text among them). Everything is made here; nothing is copied from anywhere.
+// Sample attachments shared by the desktop fixture, the iPhone Simulator,
+// the visual checks and the scripted scenarios. Build them without starting a host.
 
 /** Where the scenario writes them, relative to the bot's workspace. */
 export const ATTACH_PDF_PATH = "reports/reviews-draft.pdf";

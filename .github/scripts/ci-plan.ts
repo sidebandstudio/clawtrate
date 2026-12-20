@@ -169,6 +169,7 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
   "tools/dev-gateway/src/**",
+  "tools/scripted-files.ts",
   "e2e/global-setup.ts",
   "e2e/run-record.ts",
   "e2e/setup-sandbox.ts",
