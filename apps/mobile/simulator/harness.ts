@@ -480,10 +480,15 @@ let maestroRunning = 0;
  */
 export const maestroRun: MaestroRun = (file, args, options) => {
   const temp = need("CLAWTRATE_IOS_MAESTRO_TEMP");
+  const path = options.env?.PATH ?? process.env.PATH;
   maestroRunning += 1;
   const running = run(file, args, {
     ...options,
-    env: { ...process.env, PATH: `${join(import.meta.dirname, "maestro")}:${process.env.PATH}` },
+    env: {
+      ...process.env,
+      ...options.env,
+      PATH: [join(import.meta.dirname, "maestro"), path].filter(Boolean).join(":"),
+    },
   });
   running
     .finally(() => {
