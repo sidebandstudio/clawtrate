@@ -1,0 +1,24 @@
+- status
+- region "homelab Your bots":
+  - button "Back to Machines"
+  - heading "homelab Your bots" [level=3]
+  - text: Connected · over SSH
+  - button "What your bots run on"
+  - button "Bring your bots over None found on homelab yet"
+  - heading "Phones and other apps" [level=4]
+  - text: Connect a phone Makes a setup code for homelab.
+  - button "Make a code"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: iPhone Connected
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - button "Remove Clawtrate from homelab…"
+  - alertdialog "Remove homelab from this Mac?":
+    - heading "Remove homelab from this Mac?" [level=2]
+    - button "Close"
+    - alert: Couldn't remove the connection on this Mac.
+    - button "Try again"
+  - status
+- status

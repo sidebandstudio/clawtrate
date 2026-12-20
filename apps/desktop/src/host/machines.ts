@@ -53,7 +53,7 @@ import {
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { sealedPairing } from "./sealed-pairing.ts";
 import { windowSession } from "./engine-runtime.ts";
 import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
@@ -123,52 +123,11 @@ const isKept = (value: unknown): value is KeptMachine => {
  * the app runs.
  */
 export function sealedMachineStore(path: string, box: SecretBox | null): MachineStore {
-  let held: KeptMachine | null = null;
-  let writes: Promise<void> = Promise.resolve();
-  const sealed = async () => box !== null && (await box.available().catch(() => false));
-  return {
-    async load() {
-      // With no secure storage there is nothing to unseal: kept only while the app runs.
-      if (box === null) return held;
-      // Nothing held and no file saved: nothing to unseal, so secure storage is not asked, as it
-      // can wait on the person. A file there, or one that cannot be looked at, is read as before.
-      if (held === null) {
-        // Only "not found" says no file is there; any other error is no answer, and is read on.
-        const missing = await stat(path).then(
-          () => false,
-          (error: NodeJS.ErrnoException) => error.code === "ENOENT",
-        );
-        if (missing) return null;
-      }
-      if (!(await sealed())) return held;
-      try {
-        const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
-        return isKept(kept) ? kept : null;
-      } catch {
-        return null;
-      }
-    },
-    // One write at a time, in the order asked; only the three fields, whatever else came along.
-    save(kept) {
-      held = kept;
-      const write = async () => {
-        if (!(await sealed())) return;
-        if (kept === null) return rm(path, { force: true });
-        const { name, device, current } = kept;
-        const text = JSON.stringify({
-          name,
-          device: { id: device.id, token: device.token },
-          current,
-        });
-        const next = `${path}.next`;
-        await writeFile(next, await box!.encrypt(text), { mode: 0o600 });
-        await rename(next, path);
-      };
-      const written = writes.then(write);
-      writes = written.catch(() => {});
-      return written;
-    },
-  };
+  return sealedPairing(path, box, isKept, ({ name, device, current }) => ({
+    name,
+    device: { id: device.id, token: device.token },
+    current,
+  }));
 }
 
 export type MachinesOptions = {
@@ -317,6 +276,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let revoked = false;
   /** The latest removal's result, while the machine stays kept. */
   let removal: MachineResult | null = null;
+  /** An uninstall that succeeded, or a Forget that disconnected, pending local deletion. */
+  let removedThere: MachineResult | null = null;
+  let retryForget = false;
   let closed = false;
   /**
    * The fence: one thing at a time holds the machine's forward and writes `kept` (a run, a
@@ -365,8 +327,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let selected: string | null = null;
   /** Where the reader is in each task a window opened, as the windows said. */
   const places = new Map<string, ReadingPlace | null>();
-  let pairedMachine: string | null = null;
-  let pairedComputer: string | null = null;
+  // A setup-code engine may already have refused this device before our
+  // first refresh. The view it saved on the previous launch must go too.
+  let pairedMachine = kept?.device.id ?? null;
+  let pairedComputer = views ? (computers.paired()?.device ?? null) : null;
 
   const using = () => kept?.current === true && client !== null;
   const free = () => !busy && !closed && removing === null;
@@ -443,10 +407,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
   /** This device's session on the machine or computer in use, while one is. */
   const pairingNow = (): Pairing | null => {
-    if (using()) return { kind: "machine", device: kept!.device.id };
+    if (using()) return revoked ? null : { kind: "machine", device: kept!.device.id };
     // The computer only while the windows are on it and its own client is the one in use.
     const other = computers.paired();
-    return other?.current && computers.client.state.connection.otherComputer?.current === true
+    return other?.current &&
+      other.state?.connection.error?.code !== DEVICE_SESSION_ENDED &&
+      computers.client.state.connection.otherComputer?.current === true
       ? { kind: "computer", device: other.device }
       : null;
   };
@@ -477,23 +443,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * what was kept of its view with it; the live view of the one in use is kept, now and then.
    */
   const keepViews = (opened: string | null = null) => {
-    // After a quit, nothing more is kept.
-    if (views === null || closed) return;
+    if (views === null) return;
     const machineNow = kept?.device.id ?? null;
     if (pairedMachine !== null && (machineNow !== pairedMachine || revoked))
       void views.forget({ kind: "machine", device: pairedMachine }).catch(() => {});
     pairedMachine = revoked ? null : machineNow;
     const other = computers.paired();
-    const otherEnded =
-      other?.current === true &&
-      !using() &&
-      computers.client.state.connection.error?.code === DEVICE_SESSION_ENDED;
+    const otherEnded = other?.state?.connection.error?.code === DEVICE_SESSION_ENDED;
     const computerNow = other?.device ?? null;
     if (pairedComputer !== null && (computerNow !== pairedComputer || otherEnded))
       void views.forget({ kind: "computer", device: pairedComputer }).catch(() => {});
     pairedComputer = otherEnded ? null : computerNow;
+    // A revocation already in flight still discards its view during quit.
+    if (closed) return;
     const pairing = pairingNow();
-    if (pairing === null || (using() && revoked)) return;
+    if (pairing === null) return;
     // Only the pairing's own client's state is kept as its view, never another's shown meanwhile,
     // and never this computer's own engine's.
     const live = using() ? client!.state : other?.state;
@@ -517,6 +481,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const follow = () => {
     unfollow();
     const followed = client;
+    // The engine can end the session after welcome while the pairing is still being saved.
+    if (followed?.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
     const unsubscribe =
       followed?.store.subscribe(() => {
         if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) revoked = true;
@@ -571,9 +537,17 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     follow();
   };
 
-  const keep = async (next: KeptMachine | null) => {
-    kept = next;
+  const keep = async (next: KeptMachine) => {
     await kept$.save(next);
+    if (next.current && !kept?.current) {
+      try {
+        await computers.use("this");
+      } catch (error) {
+        await kept$.save(kept);
+        throw error;
+      }
+    }
+    kept = next;
   };
   const note = (call: MachineCall, result: MachineResult) => {
     if (run !== null) run = { ...run, results: { ...run.results, [call]: { ...result } } };
@@ -679,7 +653,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     was.stop();
     await held?.close();
-    return taken;
+    // The engine can end this session before the call's answer arrives.
+    return taken || was.state.connection.error?.code === DEVICE_SESSION_ENDED;
   };
 
   /**
@@ -738,7 +713,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const held: Held = { close: made.close };
     const url = engineUrl(`127.0.0.1:${made.enginePort}`);
     const pairsOnPress = why === "add" || why === "again";
-    let device = kept?.name === name ? kept.device : null;
+    let device = kept?.name === name && !revoked ? kept.device : null;
     let next: EngineClient | null = null;
     let pairs = device === null && pairsOnPress;
     if (device !== null) {
@@ -770,14 +745,34 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         pairing.stop();
       }
     }
+    const refused: ConnectResult = { state: "connect-failed", at: "pair" };
     if (next === null || device === null || signal.aborted || closed) {
       next?.stop();
       await held.close();
       // A session that engine ended is said at once.
       refresh();
-      // The package's own words for a connection that didn't let this device in.
-      const failed: ConnectResult = { state: "connect-failed", at: "pair" };
-      return failed;
+      return refused;
+    }
+    const before = { client, forward, kept };
+    // A temporary connection for removal leaves the pairing alone. Otherwise the windows
+    // and the old forward stay together until their replacement has been saved.
+    if (why !== "remove") {
+      try {
+        await keep({ name, device, current: pairsOnPress || (kept?.current ?? false) });
+      } catch {
+        // A reconnect used the previous device. Only a new pairing is ours to revoke.
+        if (pairs) await letGo(next, device.id, held);
+        else {
+          // A refused write cannot undo a revocation the engine already sent.
+          if (next.state.connection.error?.code === DEVICE_SESSION_ENDED) {
+            revoked = true;
+            refresh();
+          }
+          next.stop();
+          await held.close();
+        }
+        return refused;
+      }
     }
     // A forward that drops by itself is closed, and the machine in use reconnects by itself, in a
     // wait of its own. The app's own close takes it out of `forward` first.
@@ -790,7 +785,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       reconnect();
     };
     void ended.then(dropped, dropped);
-    const before = { client, forward, kept };
     // The same machine again: what its last client read stays shown until this one reads it.
     // Never from another engine, such as one installed there afresh.
     const last = before.kept?.name === name ? before.client?.state : undefined;
@@ -805,6 +799,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     forward = held;
     revoked = false;
     removal = null;
+    removedThere = null;
+    retryForget = false;
     // One machine: a new one takes the last one's place, which is let go there.
     if (before.client !== null && before.kept !== null && before.kept.name !== name)
       void letGo(before.client, before.kept.device.id, before.forward);
@@ -812,9 +808,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       before.client?.stop();
       void before.forward?.close();
     }
-    const current = pairsOnPress || (kept?.current ?? false);
-    if (current && kept?.current !== true) await computers.use("this");
-    await keep({ name, device, current });
+    if (why === "remove") return null;
     // The same machine's engine again, the one its last client or its kept view had (read now: the
     // view may have been read meanwhile).
     switched(
@@ -1010,83 +1004,101 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       : { kind: "refused", state: made.state };
   };
 
-  /** Back to the other runtime's bots: the machine kept, its client and forward let go. */
+  /** Switch the windows and release the connection before any write can fail. */
+  const disconnect = async (revoke: boolean) => {
+    const [was, held, device] = [client, forward, kept?.device];
+    client = null;
+    forward = null;
+    carried = null;
+    mismatch = null;
+    check = null;
+    attempt = 0;
+    gaveUp = null;
+    if (kept?.current) kept = { ...kept, current: false };
+    switched();
+    if (revoke && !revoked && was !== null && device !== undefined) {
+      revoked = await letGo(was, device.id, held);
+      refresh();
+    } else {
+      was?.stop();
+      await held?.close();
+    }
+  };
+
+  /** Back to the other runtime's bots, keeping the machine here. */
   const leave = async () => {
     if (removing !== null || closed) return;
     await endRun();
     await fenced(async () => {
-      const [was, held] = [client, forward];
-      client = null;
-      forward = null;
-      carried = null;
-      mismatch = null;
-      check = null;
-      attempt = 0;
-      gaveUp = null;
-      if (kept?.current) await keep({ ...kept, current: false });
-      was?.stop();
-      switched();
-      await held?.close();
+      const current = kept?.current;
+      await disconnect(false);
+      if (current) await kept$.save(kept);
     });
+  };
+
+  /** Keep the inactive row until the saved connection is actually gone. */
+  const forgetLocal = async () => {
+    await kept$.save(null);
+    kept = null;
+    revoked = false;
+    removal = null;
+    removedThere = null;
+    retryForget = false;
+    run = null;
+    refresh();
   };
 
   /** Forgets the machine here, revoking this device there first when `revoke` and it can. */
   const forgetMachine = async (revoke: boolean) => {
-    if (removing !== null || closed) return;
+    if (removing !== null || closed) throw new Error("Machine unavailable.");
     await endRun();
-    await fenced(async () => {
-      const [was, held, device] = [client, forward, kept?.device];
-      client = null;
-      forward = null;
-      carried = null;
-      check = null;
-      revoked = false;
-      removal = null;
-      run = null;
-      await keep(null);
-      switched();
-      if (revoke && was !== null && device !== undefined) await letGo(was, device.id, held);
-      else {
-        was?.stop();
-        await held?.close();
-      }
+    const forgotten = fenced(async () => {
+      if (revoke) retryForget = true;
+      await disconnect(revoke);
+      await forgetLocal();
     });
+    if (forgotten === null) throw new Error("Machine unavailable.");
+    await forgotten;
   };
 
   /** The removal, in the fence from its start. */
   const removeMachine = async (): Promise<MachineResult> => {
     await endRun();
     const removed = fenced(async (signal) => {
-      const { name } = kept!;
-      // Revoking needs this device let in there, with no pairing: skipped once it was let go.
-      let unreached: MachineResult | null = null;
-      if (!revoked && client?.state.connection.status !== "connected")
-        unreached = await link(name, signal, "remove");
-      // This device first, so a reinstall there doesn't bring its pairing back.
-      const [was, held, device] = [client, forward, kept!.device];
-      client = null;
-      forward = null;
-      carried = null;
-      switched();
-      if (was !== null && (await letGo(was, device.id, held))) revoked = true;
-      else await held?.close();
-      const result = await remove(transport, name, { signal });
-      if (result.state === "removed") {
-        revoked = false;
-        removal = null;
-        run = null;
-        await keep(null);
+      if (kept === null) return { state: "removed" };
+      if (removedThere === null) {
+        const { name } = kept;
+        // Revoke first, so a reinstall there doesn't bring this pairing back.
+        let unreached: MachineResult | null = null;
+        if (!revoked && client?.state.connection.status !== "connected")
+          unreached = await link(name, signal, "remove");
+        await disconnect(true);
+        const result = await remove(transport, name, { signal });
+        if (result.state !== "removed") {
+          // A box `ssh` couldn't reach to revoke and then to remove is said as that.
+          const at = (unreached as { at?: unknown } | null)?.at;
+          const unreachable =
+            unreached?.state === "connect-failed" && (at === "status" || at === "forward");
+          removal = unreachable ? UNREACHED : { ...result };
+          refresh();
+          await kept$.save(kept);
+          return removal;
+        }
+        removedThere = { ...result };
+        revoked = true;
         refresh();
-        return { ...result };
       }
-      // It stays here. A box `ssh` couldn't reach to revoke and then to remove is said as that.
-      const at = (unreached as { at?: unknown } | null)?.at;
-      const unreachable =
-        unreached?.state === "connect-failed" && (at === "status" || at === "forward");
-      removal = unreachable ? UNREACHED : { ...result };
-      await keep({ ...kept!, current: false });
-      refresh();
-      return removal;
+      // Never uninstall twice. Keep the original result, including any lingering command.
+      const result = removedThere;
+      try {
+        await forgetLocal();
+        return result;
+      } catch {
+        const failed = { state: "remove-failed", at: "local" };
+        removal = failed;
+        refresh();
+        return failed;
+      }
     });
     // A quit took the fence first: nothing was removed.
     return (await removed) ?? NO_ANSWER;
@@ -1200,7 +1212,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       await computers.use(computer);
     },
     async forget() {
-      if (!using()) return computers.forget();
+      refuseClosed();
+      if (removing !== null) throw new Error("Machine unavailable.");
+      // A retry still belongs to the machine unless a setup-code computer is now in use.
+      if (!using() && (!retryForget || computers.paired()?.current)) return computers.forget();
       await forgetMachine(true);
     },
     async phoneCode(retry = false) {
@@ -1246,10 +1261,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     async useMachine(computer) {
       refuseClosed();
       if (computer === "this") return leave();
-      if (!free()) return;
+      if (!free() || removedThere !== null || retryForget) return;
       const on = await fenced(async () => {
         if (kept === null || kept.current) return false;
-        await computers.use("this");
         await keep({ ...kept, current: true });
         // A wait of its own, from now, before anything shows it.
         attempt = 0;
@@ -1272,10 +1286,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     devicesOn: () => (using() ? { client: client!, self: kept!.device.id } : computers.devicesOn()),
     async close() {
       closed = true;
-      // The last view is written beside the machine's own ending, never before it: a slow disk
-      // keeps neither the forward open nor the quit waiting for it.
-      const written = views?.flush().catch(() => {});
+      // Drain the last view alongside shutdown, including any revocation heard by a
+      // connection whose save was still pending.
       await endRun();
+      const written = views?.flush().catch(() => {});
       client?.stop();
       client = null;
       const held = forward;

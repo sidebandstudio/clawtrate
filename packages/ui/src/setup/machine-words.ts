@@ -332,6 +332,9 @@ export const MACHINES_WORDS = {
   remove: "Remove",
   removing: "Removing…",
   cancel: "Cancel",
+  connectionNotRemoved: (here: string, uninstalled: string | null) =>
+    (uninstalled ? `Clawtrate was removed from ${uninstalled}. ` : "") +
+    `Couldn't remove the connection on ${here}.`,
   removedSsh: (name: string) =>
     `Removed Clawtrate from ${name}. Your bots and their files stay there.`,
   lingering: "Lingering stays on. Other programs may use it. To turn it off: ",

@@ -1,5 +1,5 @@
 // A machine reached over SSH, made up in this process: a real engine with the scripted agent stands
-// in for the one on the box, a Unix socket the test makes in front of it stands in for the forward,
+// in for the one on the box, a local socket the test makes in front of it stands in for the forward,
 // and a fake transport answers the package's commands as the box would. Nothing runs `ssh`, and
 // nothing dials anything but that engine's loopback port.
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -28,6 +28,7 @@ import {
   type ReleasePackage,
   type Transport,
 } from "@clawtrate/machines";
+import { randomUUID } from "node:crypto";
 import { connect as dial, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { onTestFinished } from "vitest";
@@ -60,9 +61,15 @@ export const stampOf = ({ connection: { gatewayId, target } }: ClawtrateState) =
   target,
 });
 
-/** A Unix socket in front of `port` on loopback, as `ssh -L` holds one; `close` ends it and every connection. */
+/** A socket in front of `port` on loopback, as `ssh -L` holds one; `close` ends it and every connection. */
 export async function socketInFront(port: number) {
-  const socketPath = join(tempDir("f-"), "e.sock");
+  // On Windows use a real named pipe. Windows accepts '/' for its first
+  // separator, keeping the path absolute in the ws+unix URL and leaving
+  // the pipe name intact when URL parses it. No production SSH runs here.
+  const socketPath =
+    process.platform === "win32"
+      ? "/\\.\\pipe\\clawtrate-test-" + randomUUID()
+      : join(tempDir("f-"), "e.sock");
   const open = new Set<Socket>();
   const server = createServer((local) => {
     const remote = dial(port, "127.0.0.1");
@@ -79,7 +86,13 @@ export async function socketInFront(port: number) {
     }
     local.pipe(remote).pipe(local);
   });
-  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
   let closed: Promise<void> | null = null;
   const close = () =>
     (closed ??= new Promise<void>((resolve) => {

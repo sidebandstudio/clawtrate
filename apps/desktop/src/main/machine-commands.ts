@@ -56,11 +56,11 @@ export async function answerMachineCommand<C extends MachineCommand>(
       ? []
       : command.type === "machineRemove"
         ? { state: "remove-failed", at: "no-answer" }
-        : command.type === "machinePhoneRemove"
+        : command.type === "machinePhoneRemove" || command.type === "machineForget"
           ? { kind: "failed" }
           : undefined) as Answer;
-  if (machines === null || machines.closed || !caller()) return refused();
   try {
+    if (machines === null || machines.closed || !caller()) return refused();
     switch (command.type) {
       case "machinesFound":
         return (await machines.found()).map((found) => ({
@@ -74,7 +74,8 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machineRemove":
         return (await machines.remove()) as Answer;
       case "machineForget":
-        return (await machines.forgetHere()) as Answer;
+        await machines.forgetHere();
+        return { kind: "removed" } as Answer;
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
       case "machineVerify": {

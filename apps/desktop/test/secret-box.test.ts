@@ -6,7 +6,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { mustSandbox } from "../src/setup/world.ts";
+import { resolveSetupLaunch } from "../src/setup/sandbox.ts";
+import { mustSandbox, SANDBOX_MARKERS, SANDBOX_SWITCHES } from "../src/setup/world.ts";
 import {
   keychainCheckName,
   KEYCHAIN_CHECK_SIGNALS,
@@ -54,7 +55,6 @@ describe("the Keychain through safeStorage", () => {
     const production = { kind: "production" };
     const sandbox = { kind: "sandbox" };
     expect(usesSecureStorage(production, "darwin", null)).toBe(true);
-    expect(usesSecureStorage(production, "win32", null)).toBe(false);
     expect(usesSecureStorage(sandbox, "darwin", null)).toBe(false);
     expect(usesSecureStorage({ kind: "refused" }, "darwin", null)).toBe(false);
 
@@ -67,6 +67,29 @@ describe("the Keychain through safeStorage", () => {
     expect(keychainCheckName(sandbox, true, "win32", hex)).toBe(null);
     for (const value of ["", "0123456789ABCDEF", `${hex}0`, "Clawtrate", "../x"])
       expect(keychainCheckName(sandbox, true, "darwin", value), value).toBe(null);
+  });
+
+  it("#654: only a production Windows launch can keep engine pairings between starts", () => {
+    const allowed = (packaged: boolean, env: NodeJS.ProcessEnv, flag = "") => {
+      const launch = resolveSetupLaunch({
+        packaged,
+        env,
+        switches: (name) => name === flag,
+        switchValue: () => "",
+        context: { platform: "win32", home: null, uid: null },
+      });
+      return usesSecureStorage(launch, "win32", null);
+    };
+    expect(allowed(true, {})).toBe(true);
+    expect(allowed(false, {})).toBe(false);
+    for (const marker of SANDBOX_MARKERS)
+      expect(allowed(true, { [marker]: "" }), marker).toBe(false);
+    for (const flag of SANDBOX_SWITCHES) expect(allowed(true, {}, flag), flag).toBe(false);
+    for (const kind of ["sandbox", "windows", "refused"])
+      expect(usesSecureStorage({ kind }, "win32", null), kind).toBe(false);
+    expect(usesSecureStorage({ kind: "production" }, "win32", null, true)).toBe(false);
+    expect(usesSecureStorage({ kind: "production" }, "win32", "check")).toBe(false);
+    expect(usesSecureStorage({ kind: "production" }, "linux", null)).toBe(false);
   });
 
   it("a packaged launch check writes one constant line at each availability ask, and changes no answer", async () => {

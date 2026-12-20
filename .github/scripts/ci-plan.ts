@@ -120,6 +120,7 @@ const DESKTOP_PATHS = [
   "apps/desktop/src/host/other-computer.ts",
   "apps/desktop/src/host/machines.ts",
   "apps/desktop/src/host/saved-view.ts",
+  "apps/desktop/src/host/sealed-pairing.ts",
   "apps/desktop/src/host/machine-socket.ts",
   "apps/desktop/src/host/phone-wifi.ts",
   "apps/desktop/src/host/paired-devices.ts",

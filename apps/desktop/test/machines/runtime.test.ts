@@ -18,6 +18,7 @@ import {
 } from "../../src/host/machines.ts";
 import { withOtherComputer, sealedComputerStore } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
+import { savedViews, type SavedViews } from "../../src/host/saved-view.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
 import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
@@ -91,6 +92,7 @@ async function app(
   store: MachineStore,
   retryFirstMs = 60_000,
   open?: (socketPath: string, url: string) => EngineSocket,
+  views?: SavedViews,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -107,7 +109,8 @@ async function app(
     revokeWaitMs: 2_000,
     retryFirstMs,
     quietRetryMs: QUIET_MS,
-    ...(open ? { open } : {}),
+    ...(open && { open }),
+    ...(views ? { views } : {}),
   });
   onTestFinished(() => runtime.close());
   return runtime;
@@ -185,12 +188,12 @@ function gatedStore() {
 }
 
 /** This Mac, a box with Ada, and the app with `store` and `open`, in use on the box. */
-async function onBoxWith(store: MachineStore, open: Holds) {
+async function onBoxWith(store: MachineStore, open: Holds, views?: SavedViews) {
   const local = await thisMac();
   const box = await engineBox();
   await seedBox(box.owner);
   const fake = boxTransport(box, {});
-  const runtime = await app(local, fake.transport, store, 20, heldSockets(open));
+  const runtime = await app(local, fake.transport, store, 20, heldSockets(open), views);
   runtime.add("box");
   expect((await ended(runtime)).status).toBe("done");
   await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
@@ -859,7 +862,7 @@ describe("a machine reached over SSH", () => {
     let closing: () => Promise<void> = () => close.promise;
     const gated = gatedStore();
     const { fake, runtime } = await onBoxWith(gated.store, { close: () => closing() });
-    // Later sockets close at once; the save after the swap waits.
+    // Later sockets close at once. The new client's save waits.
     closing = () => Promise.resolve();
     const gate = Promise.withResolvers<void>();
     gated.gate = gate.promise;
@@ -868,7 +871,7 @@ describe("a machine reached over SSH", () => {
     runtime.client.store.subscribe(() => seen.push(runtime.client.state));
     await fake.drop();
     await gated.saving.promise;
-    // The new client is in, its save waits: the replaced client's socket only closes now.
+    // The new client is in and its save waits. The previous client's socket only closes now.
     close.resolve();
     await pause(100);
     gate.resolve();
@@ -1185,6 +1188,224 @@ describe("a machine reached over SSH", () => {
     expect(await sealedMachineStore(path, fakeBox()).load()).toBeNull();
     expect(keptOf(runtime)).toBeNull();
     await until(runtime.client.store, (state) => botNames(state).join() === "Mia");
+  });
+
+  it("#654: an unsaved first machine leaves this computer in use and retires the new device", async () => {
+    const gated = gatedStore();
+    const local = await thisMac();
+    const box = await engineBox();
+    const fake = boxTransport(box);
+    const runtime = await app(local, fake.transport, gated.store);
+    gated.fail = true;
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("stopped");
+    expect(keptOf(runtime)).toBeNull();
+    expect(await gated.store.load()).toBeNull();
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    expect(await box.devices()).toEqual([]);
+    expect(fake.calls.at(-1)).toBe("close");
+  });
+
+  it("#654: a failed replacement keeps the previous machine and closes only the new forward", async () => {
+    const gated = gatedStore();
+    const { runtime, box, fake } = await onBoxWith(gated.store, {});
+    const original = runtime.devicesOn()!;
+    const before = await gated.store.load();
+    gated.fail = true;
+    runtime.add("other");
+    expect((await ended(runtime)).status).toBe("stopped");
+    expect(keptOf(runtime)).toMatchObject({ name: "box", current: true });
+    expect(await gated.store.load()).toEqual(before);
+    expect(runtime.devicesOn()?.client).toBe(original.client);
+    expect(fake.forwards).toHaveLength(2);
+    expect(fake.calls.filter((call) => call === "close")).toHaveLength(1);
+    expect((await box.devices()).map((device) => device.id)).toEqual([original.self]);
+    await seedBox(box.owner, "Bess");
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada,Bess");
+  });
+
+  it.each(["succeeds", "fails"])(
+    "#654: revocation before the startup save %s discards the view before the next launch",
+    async (outcome) => {
+      const gated = gatedStore();
+      const dir = tempDir("views-");
+      const { local, box, runtime, fake } = await onBoxWith(
+        gated.store,
+        {},
+        savedViews(dir, fakeBox()),
+      );
+      const pairing = { kind: "machine", device: runtime.devicesOn()!.self! } as const;
+      await runtime.close();
+      const views = savedViews(dir, fakeBox());
+      expect((await views.load(pairing))?.bots.map((bot) => bot.name)).toEqual(["Ada"]);
+      const gate = Promise.withResolvers<void>();
+      gated.gate = gate.promise;
+      let socket: EngineSocket | undefined;
+      const next = await app(
+        local,
+        fake.transport,
+        gated.store,
+        60_000,
+        (path, url) => (socket = throughSocket(path, url)),
+        views,
+      );
+      try {
+        await gated.saving.promise;
+        await box.owner.call("device.revoke", { deviceId: pairing.device });
+        await expect.poll(() => socket?.readyState).toBe(WebSocket.CLOSED);
+      } finally {
+        if (outcome === "fails") gate.reject(new Error("Write failed"));
+        else gate.resolve();
+      }
+      await expect.poll(() => keptOf(next)?.revoked).toBe(true);
+      await views.flush();
+      expect(await savedViews(dir, fakeBox()).load(pairing)).toBeNull();
+      await next.close();
+      fake.say.down = true;
+      const offline = await app(
+        local,
+        fake.transport,
+        gated.store,
+        60_000,
+        undefined,
+        savedViews(dir, fakeBox()),
+      );
+      expect(offline.client.state.connection.saved).toBeUndefined();
+      expect(botNames(offline.client.state)).toEqual([]);
+    },
+  );
+
+  it("#654: a failed local forget releases the machine and leaves its connection listed for retry", async () => {
+    const gated = gatedStore();
+    const { runtime, fake, box } = await onBoxWith(gated.store, {});
+    const stop = vi.spyOn(runtime.devicesOn()!.client, "stop");
+    const forget = () =>
+      answerMachineCommand({ type: "machineForget" }, runtime, () => true, noOpen);
+    gated.fail = true;
+    expect(await forget()).toEqual({ kind: "failed" });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(fake.calls.at(-1)).toBe("close");
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    expect(keptOf(runtime)).toMatchObject({ name: "box", current: false, revoked: false });
+    expect(await gated.store.load()).not.toBeNull();
+    const calls = fake.calls.length;
+    expect(await forget()).toEqual({ kind: "removed" });
+    expect(fake.calls).toHaveLength(calls);
+    expect(await box.devices()).toHaveLength(1);
+    expect(await gated.store.load()).toBeNull();
+    expect(keptOf(runtime)).toBeNull();
+  });
+
+  it("#654: Forget revokes the session and discards its view even when deleting the pairing fails", async () => {
+    const gated = gatedStore();
+    const dir = tempDir("views-");
+    const views = savedViews(dir, fakeBox());
+    const { runtime, fake, box } = await onBoxWith(gated.store, {}, views);
+    const pairing = { kind: "machine", device: runtime.devicesOn()!.self! } as const;
+    await views.flush();
+    expect((await views.load(pairing))?.bots.map((bot) => bot.name)).toEqual(["Ada"]);
+    const forget = () =>
+      answerOtherComputerCommand({ type: "otherComputerForget" }, runtime, () => true);
+    gated.fail = true;
+    expect(await forget()).toEqual({ kind: "failed" });
+    expect(await box.devices()).toEqual([]);
+    await views.flush();
+    expect(await savedViews(dir, fakeBox()).load(pairing)).toBeNull();
+    expect(fake.calls.at(-1)).toBe("close");
+    expect(keptOf(runtime)).toMatchObject({ name: "box", current: false, revoked: true });
+    const calls = fake.calls.length;
+    await runtime.useMachine("machine");
+    runtime.connectAgain();
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    expect(runtime.client.state.connection.saved).toBeUndefined();
+    expect(await forget()).toEqual({ kind: "removed" });
+    expect(keptOf(runtime)).toBeNull();
+    expect(await gated.store.load()).toBeNull();
+    expect(fake.calls).toHaveLength(calls);
+  });
+
+  it("#654: Try again after a successful uninstall retries only local deletion and preserves the result", async () => {
+    const gated = gatedStore();
+    const { runtime, fake } = await onBoxWith(gated.store, {});
+    fake.say.remove = { result: "removed", linger: "on", user: "sam" };
+    const remove = () =>
+      answerMachineCommand({ type: "machineRemove" }, runtime, () => true, noOpen);
+    const local = { state: "remove-failed", at: "local" };
+    gated.fail = true;
+    expect(await remove()).toEqual(local);
+    expect(fake.devicesAtRemoval).toEqual([[]]);
+    expect(fake.calls.slice(-5)).toEqual(["close", "tunnel-off", "uninstall", "status", "remove"]);
+    expect(keptOf(runtime)).toEqual({ name: "box", current: false, revoked: true, removal: local });
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    const calls = fake.calls.length;
+    await runtime.useMachine("machine");
+    runtime.connectAgain();
+    expect(keptOf(runtime)?.current).toBe(false);
+    gated.fail = true;
+    expect(await remove()).toEqual(local);
+    expect(await remove()).toEqual({
+      state: "removed",
+      lingering: "on",
+      lingerOffCommand: "loginctl disable-linger sam",
+    });
+    expect(fake.calls).toHaveLength(calls);
+    expect(keptOf(runtime)).toBeNull();
+    expect(await gated.store.load()).toBeNull();
+  });
+
+  it("#654: removal of an inactive machine can revoke it without first writing its credentials", async () => {
+    const gated = gatedStore();
+    const { runtime, fake } = await onBoxWith(gated.store, {});
+    await runtime.useMachine("this");
+    gated.fail = true;
+    expect(await runtime.remove()).toEqual({ state: "remove-failed", at: "local" });
+    expect(fake.devicesAtRemoval).toEqual([[]]);
+    const calls = fake.calls.length;
+    expect(
+      await answerMachineCommand({ type: "machineForget" }, runtime, () => true, noOpen),
+    ).toEqual({ kind: "removed" });
+    expect(keptOf(runtime)).toBeNull();
+    expect(fake.calls).toHaveLength(calls);
+  });
+
+  it("#654: Forget cannot claim success while removal holds the machine or after quit", async () => {
+    const gated = gatedStore();
+    const { runtime, fake } = await onBoxWith(gated.store, {});
+    const gate = Promise.withResolvers<void>();
+    gated.gate = gate.promise;
+    const removing = runtime.remove();
+    const forget = () =>
+      answerMachineCommand({ type: "machineForget" }, runtime, () => true, noOpen);
+    await gated.saving.promise;
+    try {
+      expect(await forget()).toEqual({ kind: "failed" });
+      expect(
+        await answerOtherComputerCommand({ type: "otherComputerForget" }, runtime, () => true),
+      ).toEqual({ kind: "failed" });
+      expect(runtime.remove()).toBe(removing);
+      expect(keptOf(runtime)?.name).toBe("box");
+    } finally {
+      gate.resolve();
+      await removing;
+    }
+    expect(fake.devicesAtRemoval).toEqual([[]]);
+    await runtime.close();
+    expect(await forget()).toEqual({ kind: "failed" });
+  });
+
+  it("#654: a switch away closes the client and forward even when saving the switch fails", async () => {
+    const gated = gatedStore();
+    const { runtime, fake, box } = await onBoxWith(gated.store, {});
+    const stop = vi.spyOn(runtime.devicesOn()!.client, "stop");
+    gated.fail = true;
+    await expect(runtime.useMachine("this")).rejects.toThrow("The disk is full.");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(fake.calls.at(-1)).toBe("close");
+    expect(botNames(runtime.client.state)).toEqual(["Mia"]);
+    expect(keptOf(runtime)?.current).toBe(false);
+    expect(await box.devices()).toHaveLength(1);
+    await runtime.useMachine("machine");
+    await onMachine(runtime);
   });
 
   it("leaves the machine as it is when Use is pressed during a removal", async () => {

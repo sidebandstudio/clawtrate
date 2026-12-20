@@ -4,7 +4,12 @@
 // setup code; a made-up sealing stands in for secure storage. Times are measured and printed.
 import { isTerminal, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
+import {
+  createEngineClient,
+  DEVICE_SESSION_ENDED,
+  engineLink,
+  type EngineSocket,
+} from "@clawtrate/engine-client";
 import { startEngine } from "@clawtrate/engine";
 import type { Transport } from "@clawtrate/machines";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
@@ -761,6 +766,64 @@ describe("the app started again on a machine it was using", () => {
       expect(again.client.state.bots).toEqual([]);
       expect(Object.keys(again.client.state.transcripts)).toEqual([]);
     }
+  });
+
+  it("#654: a computer that revoked this session before the first view check leaves no saved chat on restart", async () => {
+    const kept = profile();
+    const source = await computerWith("Alder");
+    const first = await host(await thisMac(), kept, nowhere);
+    expect(await first.connect(await source.link())).toEqual({ kind: "connected" });
+    const key = await chatIn(first, "Alder");
+    await first.close();
+    await first.stop();
+    const device = await computerDevice(kept);
+    const pairing = { kind: "computer", device } as const;
+    expect((await savedViews(kept.views, kept.box).load(pairing))?.selected).toBe(key);
+    await source.owner.call("device.revoke", { deviceId: device });
+
+    // The setup-code socket can finish before the SSH store is ready.
+    const computers = await withOtherComputer({
+      local: await thisMac(),
+      store: sealedComputerStore(kept.computer, kept.box),
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      deviceName: "Studio",
+    });
+    onTestFinished(() => computers.stop());
+    await until(
+      computers.client.store,
+      (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+    );
+    const views = savedViews(kept.views, kept.box);
+    const load = vi.spyOn(views, "load");
+    const refused = await withMachines({
+      computers,
+      transport: nowhere,
+      store: sealedMachineStore(kept.machine, kept.box),
+      views,
+      pkg: PKG,
+      deviceName: "Studio",
+    });
+    hosts.push(refused);
+    expect(refused.client.state.connection.saved).toBeUndefined();
+    expect(refused.client.state.transcripts[key]).toBeUndefined();
+    await refused.close();
+    await views.flush();
+    expect(await savedViews(kept.views, kept.box).load(pairing)).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+
+    // This launch has no response from the remote engine yet.
+    const again = await host(await thisMac(), kept, nowhere, (socket) => ({
+      readyState: 0,
+      send: () => {},
+      close: () => socket.close(),
+      onopen: null,
+      onclose: null,
+      onerror: null,
+      onmessage: null,
+    }));
+    expect(again.client.state.connection.saved).toBeUndefined();
+    expect(again.client.state.transcripts[key]).toBeUndefined();
+    expect(again.client.state.bots).toEqual([]);
   });
 
   it("F-150 shows no kept view without secure storage, or after Forget", async () => {
