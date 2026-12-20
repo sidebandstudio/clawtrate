@@ -1273,7 +1273,7 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
     await page.keyboard.press("Enter");
     const steer = page.getByTestId("outgoing").filter({ hasText: "Skip the photos folder" });
-    await expect(steer.locator(".msg-caption")).toHaveText("Steer requested");
+    await expect(steer.locator(".msg-caption")).toHaveText("Telling it now…");
     // No caption once the gateway's record says the run took it in.
     await setOutbox(page, (message) =>
       message.text === "Skip the photos folder" ? { ...message, steer: "joined" } : message,
@@ -1511,10 +1511,10 @@ test.describe("steering, queueing and holding", () => {
     await field(page).focus();
     await page.keyboard.press("Enter");
     const row = page.getByTestId("shelf-row");
-    await expect(row).toContainText("Queued");
+    await expect(row).toContainText("Sends when it's done");
     await expect(row).toContainText("Then send me a summary");
     await expect(page.getByTestId("outgoing").filter({ hasText: "Then send me" })).toHaveCount(0);
-    await expect(announcer(page)).toHaveText("Queued");
+    await expect(announcer(page)).toHaveText("Sends when it's done");
   });
 
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
@@ -1531,10 +1531,10 @@ test.describe("steering, queueing and holding", () => {
   }) => {
     await open(page, "run-queued");
     const row = page.getByTestId("shelf-row");
-    await row.getByRole("button", { name: "Send now" }).click();
+    await row.getByRole("button", { name: "Tell it now" }).click();
     await expect(row).toHaveCount(0);
     const sent = page.getByTestId("outgoing").filter({ hasText: "Then send me a summary." });
-    await expect(sent.locator(".msg-caption")).toHaveText("Steer requested");
+    await expect(sent.locator(".msg-caption")).toHaveText("Telling it now…");
 
     await open(page, "run-queued");
     await page.getByTestId("shelf-row").getByRole("button", { name: "Cancel" }).click();
@@ -1548,7 +1548,7 @@ test.describe("steering, queueing and holding", () => {
     await open(page, "run-working");
     await field(page).fill("Then send me a summary.");
     await page.keyboard.press("Alt+Enter");
-    await expect(page.getByTestId("shelf-row")).toContainText("Queued");
+    await expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done");
     await page.getByRole("button", { name: "Stop Otto" }).click();
     await expect(page.getByTestId("stop-note")).toBeVisible();
     // Nothing starts by itself.
@@ -1595,7 +1595,7 @@ test.describe("steering, queueing and holding", () => {
     const rows = page.getByTestId("shelf-row");
     await expect(rows).toHaveCount(2);
     await expect(rows.last()).toContainText("Try again afterwards");
-    await expect(page.getByRole("button", { name: "Send now" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
   });
 
   test("F-468: while a question is pending every message is held, never offered Send now, and Edit takes it back without losing the draft", async ({
@@ -1617,7 +1617,7 @@ test.describe("steering, queueing and holding", () => {
     await page.keyboard.press("Enter");
     const held = page.getByTestId("shelf-row").filter({ hasText: "Held until you answer" });
     await expect(held).toHaveCount(2);
-    await expect(page.getByRole("button", { name: "Send now" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
     await expect(page.getByTestId("outgoing").filter({ hasText: "yearly" })).toHaveCount(0);
 
     await field(page).fill("A draft in progress");
@@ -1636,7 +1636,7 @@ test.describe("steering, queueing and holding", () => {
     await page.keyboard.press("Alt+Enter");
     const held = page.getByTestId("shelf-row").filter({ hasText: "Queue this after the turn" });
     await expect(held).toContainText("Held until you answer");
-    await expect(held.getByRole("button", { name: "Send now" })).toHaveCount(0);
+    await expect(held.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
     await expect(announcer(page)).toHaveText("Held until you answer");
   });
 

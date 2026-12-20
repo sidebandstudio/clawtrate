@@ -626,11 +626,10 @@ export type ComposerView = {
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
   modeWord: "Now" | "After" | "Wait" | "Answer" | null;
-  /**
-   * The open question that Send answers with the box's words, as "Type your own answer" does:
-   * one question that takes typed text, while this connection may answer it.
-   */
+  /** The open question eligible for Send answer, even while Queue is selected. */
   answers: QuestionCard | null;
+  /** The question that offers Queue, even when a chip prevents a typed answer. */
+  queueQuestion: string | null;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
@@ -646,6 +645,8 @@ export function composerFor(
     bot: string;
     connected: boolean;
     chosen: "steer" | "queue" | null;
+    /** The question for which the person chose to queue this message instead of answering. */
+    queueFor?: string | null;
     engine?: boolean;
     /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
     holding?: boolean;
@@ -661,9 +662,10 @@ export function composerFor(
   const away = offline && options.holding !== true;
   // The engine keeps a question answerable after its run ends. The gateway can still
   // take an ordinary message as an answer even when no run is shown.
-  const held = options.engine
-    ? run?.pendingCards.some((card) => card.kind === "question")
-    : !!transcript && questionPending(transcript, run);
+  const pending = options.engine
+    ? run?.pendingCards.find((card) => card.kind === "question")
+    : undefined;
+  const held = options.engine ? !!pending : !!transcript && questionPending(transcript, run);
   // Offline, a held message still waits for the reconnect, as before.
   const open =
     held && options.canAnswer && !offline
@@ -691,6 +693,7 @@ export function composerFor(
       menu: held ? "hold" : "idle",
       offline,
       answers,
+      queueQuestion: null,
     };
   }
   if (run.state === "stopping") {
@@ -705,15 +708,20 @@ export function composerFor(
       menu: "run",
       offline,
       answers: null,
+      queueQuestion: null,
     };
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
-  const mode: SendMode = held ? "hold" : options.chosen === "queue" ? "queue" : "steer";
+  // A turn that queues messages by default still takes answers. Only the menu pick overrides it.
+  const queueQuestion = pending && !run.steerable ? (open?.id ?? pending.id) : null;
+  const queueInstead = queueQuestion !== null && queueQuestion === options.queueFor;
+  const mode: SendMode = held ? (queueInstead ? "queue" : "hold") : (options.chosen ?? "steer");
+  const prompt = queueInstead ? `Queue a message for ${options.bot}` : asking;
   return {
     placeholder: away
       ? "Offline. Messages send when you reconnect."
       : waiting
-        ? asking
+        ? prompt
         : `Message ${options.bot}`,
     mode,
     // Offline the composer is its offline form: Send alone.
@@ -725,6 +733,7 @@ export function composerFor(
     menu: held ? "hold" : "run",
     offline,
     answers,
+    queueQuestion,
   };
 }
 

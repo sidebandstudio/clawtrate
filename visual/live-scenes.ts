@@ -140,7 +140,7 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "run-queued",
     rows: "F-061 F-096 F-280 F-281",
-    ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Queued"),
+    ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done"),
   },
   {
     scene: "run-stopping",

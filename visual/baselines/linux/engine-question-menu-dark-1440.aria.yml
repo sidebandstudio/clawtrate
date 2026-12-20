@@ -121,7 +121,6 @@
   - button "Send answer"
   - menu "How to send":
     - menuitemradio "Send answer" [checked]
-    - menuitemradio "Send when it's done"
     - menuitem "Start as new task"
   - status: "Otto asks: Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."
 - status

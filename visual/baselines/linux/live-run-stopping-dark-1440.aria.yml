@@ -130,7 +130,7 @@
       - paragraph: Can you check the backup log from last night too?
     - 'group "Otto, idle: Stopping…."': Stopping…
     - status
-  - text: Queued Then send me a summary.
+  - text: Sends when it's done Then send me a summary.
   - button "Cancel"
   - button "Attach files"
   - textbox "Queue a message for Otto"

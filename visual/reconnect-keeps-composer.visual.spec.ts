@@ -288,7 +288,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     page,
   }) => {
     const sent = await heldPress(page, "run-queued", async () => {
-      for (const name of ["Send now", "Edit", "Cancel"]) {
+      for (const name of ["Tell it now", "Edit", "Cancel"]) {
         const button = row(page).getByRole("button", { name });
         await expect(button).toHaveCount(1);
         await expect(button).toHaveAttribute("aria-disabled", "true");
