@@ -132,12 +132,16 @@ function removeIfMade(path: string, made: Stats | undefined, remove: (path: stri
 }
 
 /**
- * Flushes a folder's list of names, so a rename into it survives a power cut. Only a folder is
- * opened, and without waiting: a pipe or anything else put in its place fails at once.
+ * Flushes a folder's list of names, so a rename into it survives a power cut. Only the folder
+ * itself is opened, never through a link, and without waiting: a link (to a folder or anything
+ * else), a pipe, a file or anything else put in its place fails at once, unopened.
  */
 export function flushFolder(path: string): void {
   if (process.platform === "win32") return;
-  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NONBLOCK);
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
   try {
     fsyncSync(fd);
   } finally {
