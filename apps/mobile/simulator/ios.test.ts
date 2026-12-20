@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { connect as connectTcp, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8051,7 +8052,7 @@ describe("the iOS app", () => {
           ...fromScan,
           ...enter(`clawtrate://pair?host=${host}&code=ABCDEFGHIJKLMNOPQRST`),
           scrollTo({ id: "setup-code-back" }, "UP"),
-          see(lit(SETUP_CODE_WORDS.connectTo(host))),
+          see(lit(SETUP_CODE_WORDS.connectTo)),
         ]);
         await shoot("engine-not-yet-long-host-ax5", "dark");
         await steps("engine-not-yet-refused", [
@@ -9490,7 +9491,7 @@ describe("the iOS app", () => {
               scrollTo({ id: "paste-setup-code" }, "UP"),
               tap({ id: "paste-setup-code" }),
               ...enter(tag, link),
-              see(lit(SETUP_CODE_WORDS.connectTo(host))),
+              see(lit(SETUP_CODE_WORDS.connectTo)),
               // At the largest text size the lines are under the fold.
               scrollTo(
                 { id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) },
@@ -9647,6 +9648,82 @@ describe("the iOS app", () => {
         }
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "#3748: on the engine: joining names your computer: the review asks Connect to your computer? with the address under it, Can't reach says your computer until a name is kept, and a reinstall starts at the welcome",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // Lets the join's socket through to the engine and drops every later one, so the phone has
+      // joined but never been told the machine's name.
+      let upgrades = 0;
+      const relay = createTcpServer((client) => {
+        client.once("data", (head) => {
+          if (/\r\nupgrade:[ \t]*websocket/i.test(head.toString("latin1")) && upgrades++ > 0)
+            return void client.destroy();
+          const upstream = connectTcp(Number(new URL(engine.url).port), "127.0.0.1");
+          upstream.write(head);
+          client.pipe(upstream).pipe(client);
+          for (const socket of [client, upstream])
+            socket.on("error", () => {
+              client.destroy();
+              upstream.destroy();
+            });
+        });
+      });
+      await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+      onTestFinished(() => new Promise<void>((resolve) => relay.close(() => resolve())));
+      const host = `127.0.0.1:${(relay.address() as { port: number }).port}`;
+      const computer = ENGINE_CONNECT_WORDS.cantReach("your computer");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: "joined" });
+        await steps("join-words-paste", [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "paste-setup-code" }, "DOWN"),
+          tap({ id: "paste-setup-code" }),
+          waitFor({ id: "setup-code-field" }),
+        ]);
+        const { link } = await engineLinkExpiring(engine.url, engine.credential, host);
+        await withSetupCode("join-words-review", link, () =>
+          steps("join-words-review", [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            see(lit(SETUP_CODE_WORDS.connectTo)),
+            see({ id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) }),
+          ]),
+        );
+        await shoot("join-words-review", "dark");
+        await steps("join-words-cant-reach", [
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: "cant-reach-title", text: lit(computer) }, 180_000),
+          see(lit(ENGINE_CONNECT_WORDS.cantReachLine)),
+          scrollTo(
+            {
+              id: "cant-reach-check",
+              text: lit(ENGINE_CONNECT_WORDS.check("your computer", false)),
+            },
+            "DOWN",
+          ),
+          notSee({ text: `.*${host.replaceAll(".", "\\.")}.*` }),
+        ]);
+        await shoot("join-words-cant-reach", "dark");
+        // iOS keeps the joined session in the Keychain after the app is deleted.
+        reinstall();
+        launch({ engine: "joined" });
+        await steps("join-words-reinstalled", [
+          waitFor({ id: "welcome" }, 120_000),
+          notSee({ id: "engine-cant-reach" }),
+        ]);
+        await shoot("join-words-reinstalled", "dark");
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },

@@ -2266,17 +2266,24 @@ export function Conversation({
       // Storage may be unavailable: nothing old is read, and nothing is lost.
     }
   }
+  const homeName = useClawtrateSelector(
+    (state) => state.botHomes?.find((home) => home.current)?.name,
+  );
   const [measureName, nameClipped] = useClippedText(bot?.name);
+  const who = homeName ? `${bot?.name}, ${homeName}` : bot?.name;
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
-        ? `${bot.name}. Show details.`
-        : `${bot.name}, ${task.title}. Show details.`
-      : `${bot.name}, no task selected. Show details.`
+        ? `${who}. Show details.`
+        : `${who}, ${task.title}. Show details.`
+      : `${who}, no task selected. Show details.`
     : "";
 
-  const pillTitle =
-    task && !firstRun && task.isMain !== true
+  const pillTitle = homeName
+    ? [bot?.name, homeName, task && !task.isMain && !firstRun ? task.title : null]
+        .filter(Boolean)
+        .join(" · ")
+    : task && !firstRun && task.isMain !== true
       ? nameClipped && bot
         ? `${bot.name} · ${task.title}`
         : task.title
@@ -2836,9 +2843,16 @@ export function Conversation({
             onClick={onOpenPanel}
           >
             <Avatar bot={bot} />
-            <bdi ref={measureName} className="title-pill-name">
-              {bot.name}
-            </bdi>
+            {homeName ? (
+              <span className="title-pill-home">
+                <bdi className="title-pill-name">{bot.name}</bdi>
+                <bdi className="title-pill-machine">{homeName}</bdi>
+              </span>
+            ) : (
+              <bdi ref={measureName} className="title-pill-name">
+                {bot.name}
+              </bdi>
+            )}
             {task && !firstRun && task.isMain !== true && (
               <span className="title-pill-task">{task.title}</span>
             )}

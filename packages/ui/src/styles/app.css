@@ -977,6 +977,23 @@ textarea {
   white-space: nowrap;
 }
 
+.title-pill-home {
+  display: grid;
+  min-width: 0;
+  text-align: start;
+  line-height: 1.1;
+}
+
+.title-pill-machine {
+  max-width: 22ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .conversation-header .title-pill-task {
   flex: 1 1 0;
 }
@@ -5062,6 +5079,44 @@ button.settings-card-open:hover {
 
 .rail .bot .bot-line {
   max-width: 100%;
+}
+
+.rail .bot:has(.bot-machine) {
+  row-gap: 0;
+}
+
+.rail .bot:has(.bot-machine) > .presence {
+  grid-row: 1 / 3;
+}
+
+.bot-machine {
+  display: flex;
+  gap: 0.3em;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.bot-machine bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-offline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.rail-offline .button {
+  flex: none;
 }
 
 .rail .bot[aria-current="true"] .bot-name {
