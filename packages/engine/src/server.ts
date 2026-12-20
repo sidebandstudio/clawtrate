@@ -506,6 +506,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     try {
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;
+        // "Always allow" changes what the bot does from now on, as its settings do.
+        const always = (payload.answer as { always?: unknown } | null)?.always === true;
+        if (always && !scopes.includes("manage"))
+          return { t: "result", id, ok: false, reason: "not allowed" };
         if (typeof turnId === "string" && typeof requestId === "string") {
           const permission = record.view(
             (state) => state.request(turnId, requestId)?.action?.computer,

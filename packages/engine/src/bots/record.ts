@@ -7,7 +7,9 @@
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  type AllowedAction,
   type BotRules,
+  checkAllowed,
   checkRules,
   isRulePattern,
   RULES_ENFORCED,
@@ -99,6 +101,8 @@ export interface BotRow {
   closedTo: BotClosedTo | null;
   /** What the engine stops it from doing; null when it has no rules. */
   rules: BotRules | null;
+  /** What it does without asking, as a person answered "Always allow"; the rules still win. */
+  allowed: AllowedAction[];
   /** The tools a session of its agent last said it has, under that agent; null before any said. */
   tools: BotTools | null;
   /** The subscription it runs on; its agent's default unless one is named. */
@@ -171,6 +175,8 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   closedTo:
     row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
+  allowed:
+    row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
   tools: row.tools_json == null ? null : (JSON.parse(String(row.tools_json)) as BotTools),
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
@@ -189,7 +195,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
-  uses_profile, closed_to_json, rules_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  uses_profile, closed_to_json, rules_json, allowed_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
 /** A tool report, as `tools_json` keeps it. */
@@ -252,6 +258,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     ...(row.rules === null
       ? {}
       : { rules: row.rules, ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? []) }),
+    ...(row.allowed.length === 0 ? {} : { allowed: row.allowed }),
     // Another agent's report is not this program's.
     ...(row.tools?.agent === agent ? { tools: row.tools.tools } : {}),
     subscription,
@@ -928,6 +935,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const ruled = { kind: "bot.ruled", payload: { botId: botIdOf(command), rules } };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
+      // Only Remove: an action is added to the list by "Always allow" alone (`request.answer`).
+      const allowing = "allowed" in payload;
+      const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
+      if ("refused" in allowed) return { refused: allowed.refused };
+      const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
+      const recordOnly = [...(ruling ? [ruled] : []), ...(allowing ? [kept] : [])];
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
       if ("labelWas" in payload && payload.labelWas !== row.label) {
         return { refused: BOT_LABEL_CHANGED };
@@ -950,8 +963,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         if (starting !== null) change.model = starting;
       }
       // Rules live in the record alone: nothing of the bot's files changes with them.
-      if (Object.keys(change).length === 0 && !closing && subscription === undefined && ruling) {
-        return { events: [ruled], effects: [] };
+      if (
+        Object.keys(change).length === 0 &&
+        !closing &&
+        subscription === undefined &&
+        recordOnly.length > 0
+      ) {
+        return { events: recordOnly, effects: [] };
       }
       if (Object.keys(change).length === 0 && !closing) {
         if (subscription === undefined) return { refused: "Nothing to change." };
@@ -990,7 +1008,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         });
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
-      if (ruling) events.push(ruled);
+      events.push(...recordOnly);
       return { ...decided, events };
     }),
 
@@ -1293,6 +1311,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(
       rules == null ? null : JSON.stringify(rules),
       String(botId),
+    );
+  },
+  /** "Always allow" adding an action, or a person's `bot.update` naming `allowed`. */
+  "bot.allowed"(db, event) {
+    const { botId, allowed } = event.payload as { botId: string; allowed: unknown[] };
+    db.prepare("UPDATE bots SET allowed_json = ? WHERE id = ?").run(
+      allowed.length === 0 ? null : JSON.stringify(allowed),
+      botId,
     );
   },
   /** A person's `bot.update` naming `closedTo`, or an id taken off a list: the only writes of it. */
