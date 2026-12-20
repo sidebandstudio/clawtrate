@@ -110,6 +110,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     ...remote,
     record,
     accounts,
+    engine,
     connect,
     idOf,
     grant,
@@ -751,4 +752,163 @@ it("#3634: the tools are offered only while sign-in is configured, for its group
   const text = (result.content as { text: string }[])[0]!.text;
   expect(text).toContain("Harbour lunch");
   expect(text).not.toContain(NOTE_OPEN);
+});
+
+it("#3668: a grant removed or an account disconnected while Google answers gives the bot nothing", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.messages = [{ id: "m1", snippet: "Quarterly figures", payload: { headers: [] } }];
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  s.fake.beforeApi = async () => {
+    expect(s.grant(desk, "bot-1", "read", "off")).toBe("accepted");
+  };
+  expect(await s.call("bot-1", "read_gmail", { account: DESK, message_id: "m1" })).toEqual({
+    refused: true,
+    text: `You may not read Gmail on ${DESK}. Only the owner can allow it.`,
+  });
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    await s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+  };
+  expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
+    refused: true,
+    text: `${DESK} is not connected. The owner needs to reconnect it.`,
+  });
+  expect(s.fake.api).toHaveLength(2);
+  expect(s.history(desk)).toEqual([
+    { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },
+    { botId: "bot-1", capability: "calendar-read", outcome: "blocked", count: 0 },
+  ]);
+  const stored = s.everything();
+  for (const words of SECRET_WORDS) expect(stored).not.toContain(words);
+});
+
+it("#3668: a refresh answered after a newer connection never replaces it", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  s.fake.expires = 3600;
+  const newer = {
+    ...(await s.google.keychain.get(desk))!,
+    access: "access-newer",
+    refresh: "offline-newer",
+    expires: Date.now() + 3_600_000,
+  };
+  // The owner's reconnect lands while the older refresh is still out.
+  s.fake.beforeRefresh = async () => {
+    const { address, scopes } = s.record.shell().connections!.find((c) => c.id === desk)!;
+    const ifChange = s.record.view((state) => state.connectionReport(desk));
+    const payload = { provider: "google", address, state: "connected", scopes, connectedAt: 900 };
+    const { receipt } = s.record.commit({
+      id: randomUUID(),
+      kind: "connection.record",
+      at: 900,
+      payload: { ...payload, id: desk, ifChange },
+    });
+    expect(receipt.status).toBe("accepted");
+    await s.google.keychain.set(desk, newer);
+  };
+  const signal = new AbortController().signal;
+  await expect(s.accounts.use!.access(desk, signal)).rejects.toThrow();
+  expect(s.fake.refreshes).toBe(1);
+  expect(await s.google.keychain.get(desk)).toEqual(newer);
+  expect(await s.accounts.use!.access(desk, signal)).toBe("access-newer");
+  expect(s.fake.refreshes).toBe(1);
+});
+
+it("#3668: when Google revokes access, the owner is asked to reconnect and the account isn't usable", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  // The held token is still current, so Google's refusal comes from the request itself.
+  s.fake.apiStatus = 401;
+  s.fake.refreshStatus = 400;
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
+    refused: true,
+    text: `${DESK} needs the owner to reconnect it before you can use it.`,
+  });
+  expect(s.fake.refreshes).toBe(1);
+  expect(s.record.shell().connections![0]).toMatchObject({ state: "needs-reconnect", grants: [] });
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
+    refused: true,
+    text: `${DESK} is not connected. The owner needs to reconnect it.`,
+  });
+  expect(s.fake.api).toHaveLength(1);
+  expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "blocked"]);
+});
+
+it("#3668: a network failure while refreshing leaves the account usable for the next attempt", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  s.fake.expires = 3600;
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  s.fake.refreshStatus = 0;
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
+    refused: true,
+    text: `Google could not be reached for ${DESK}. Try again later.`,
+  });
+  expect(s.record.shell().connections![0]!.state).toBe("connected");
+  s.fake.refreshStatus = 200;
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toMatchObject({ refused: false });
+  expect(s.fake.refreshes).toBe(2);
+  // After a request Google refused, a network failure on the check leaves it usable too.
+  s.fake.apiStatus = 401;
+  s.fake.refreshStatus = 0;
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
+    refused: true,
+    text: `Google refused the request on ${DESK}.`,
+  });
+  expect(s.fake.refreshes).toBe(3);
+  s.fake.apiStatus = 200;
+  s.fake.refreshStatus = 200;
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toMatchObject({ refused: false });
+  expect(s.record.shell().connections![0]!.state).toBe("connected");
+  expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "ok", "failed", "ok"]);
+});
+
+it("#3668: a draft Google refuses is never sent again, even after a successful refresh", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const draft = { account: DESK, to: ["ferry@example.com"], subject: "Hi", body: "lighthouse-key" };
+  s.fake.apiStatus = 401;
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual({
+    refused: true,
+    text: `Google refused the request on ${DESK}.`,
+  });
+  // The account was checked with a refresh that succeeded, and the draft went once.
+  expect(s.fake.refreshes).toBe(1);
+  expect(s.fake.api).toEqual(["POST /gmail/v1/users/me/drafts"]);
+  expect(s.record.shell().connections![0]!.state).toBe("connected");
+  s.fake.apiStatus = 500;
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toMatchObject({ refused: true });
+  expect(s.fake.api).toEqual(Array(2).fill("POST /gmail/v1/users/me/drafts"));
+  expect(s.fake.refreshes).toBe(1);
+  expect(s.fake.drafts).toEqual([]);
+  expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "failed"]);
+});
+
+it("#3668: an unavailable Keychain is refused plainly, with nothing sent to Google", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const get = s.google.keychain.get;
+  s.google.keychain.get = async () => {
+    throw new Error("locked");
+  };
+  expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
+    refused: true,
+    text: `The sign-in for ${DESK} can't be read from the Keychain right now. Try again later.`,
+  });
+  expect(s.fake.api).toEqual([]);
+  expect(s.fake.refreshes).toBe(0);
+  s.google.keychain.get = get;
+  expect(await s.call("bot-1", "read_calendar", { account: DESK })).toMatchObject({
+    refused: false,
+  });
+  expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "ok"]);
 });

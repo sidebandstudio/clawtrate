@@ -3,7 +3,7 @@
 // Every attempt on a known account, allowed or refused, goes in its access history, which keeps
 // no content. Nothing here can send mail.
 import { z } from "zod";
-import type { GoogleUse } from "../connections/accounts.ts";
+import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import type { GrantUse } from "../connections/record.ts";
 import {
   draftMessage,
@@ -100,8 +100,8 @@ async function using(
   // it runs short partway through a call.
   const access = async () => {
     check();
-    const token = await use.access(connectionId, signal).catch(() => {
-      throw new GoogleRefused(-1);
+    const token = await use.access(connectionId, signal).catch((error: unknown) => {
+      throw error instanceof KeychainUnavailable ? error : new GoogleRefused(-1);
     });
     check();
     return token;
@@ -109,15 +109,24 @@ async function using(
   try {
     check();
     const { text, count } = await work(access, named);
+    // A grant removed or an account disconnected while Google answered: the bot gets nothing of it.
+    check();
     finish({ outcome: "ok", count, itemIds: [] });
     return text;
   } catch (error) {
     const blocked = error instanceof Blocked;
     finish({ outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] });
     if (blocked) return refuse(refusal(error.why, ability, named));
+    if (error instanceof KeychainUnavailable)
+      return refuse(
+        `The sign-in for ${named} can't be read from the Keychain right now. Try again later.`,
+      );
     const status = error instanceof GoogleRefused ? error.status : 0;
+    // Google refused a current token: renew it, so a revoked account asks the owner to reconnect.
+    // The request itself is never sent again.
+    if (status === 401) await use.recheck(connectionId, signal).catch(() => {});
     const lost = record.view((state) => state.grantUse(connectionId, botId, ability));
-    if (status === -1 && lost === "disconnected")
+    if ((status === -1 || status === 401) && lost === "disconnected")
       return refuse(`${named} needs the owner to reconnect it before you can use it.`);
     if (status === 404) return refuse(`Nothing with that ID is on ${named}.`);
     if (status === 401 || status === 403) return refuse(`Google refused the request on ${named}.`);

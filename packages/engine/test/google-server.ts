@@ -23,6 +23,7 @@ export async function googleServer() {
     granted: undefined as GoogleScope[] | undefined,
     consent: true,
     expires: 3600,
+    /** 0 drops the connection, as a network failure does. */
     refreshStatus: 200,
     revokeStatus: 200,
     authorizations: [] as URLSearchParams[],
@@ -31,6 +32,9 @@ export async function googleServer() {
     revocations: 0,
     secrets: [] as string[],
     beforeRevoke: async () => {},
+    /** Runs before a refresh is answered, and before a Calendar or Gmail request is answered. */
+    beforeRefresh: async () => {},
+    beforeApi: async () => {},
     /** Calendar and Gmail stand-ins. A list is answered whole, whatever its request asks. */
     events: [] as Record<string, unknown>[],
     messages: [] as Record<string, unknown>[],
@@ -82,6 +86,7 @@ export async function googleServer() {
     if (url.pathname.startsWith("/calendar/") || url.pathname.startsWith("/gmail/")) {
       fake.api.push(`${req.method} ${url.pathname}`);
       if (!access || req.headers.authorization !== `Bearer ${access}`) return send(401, {});
+      await fake.beforeApi();
       if (fake.apiStatus !== 200) return send(fake.apiStatus, { error: fake.secrets.join(" ") });
       const tail = url.pathname.split("/").at(-1)!;
       const find = (items: Record<string, unknown>[]) => {
@@ -128,6 +133,8 @@ export async function googleServer() {
     if (renewing) {
       if (!offline.has(form.get("refresh_token") ?? "")) return bad();
       fake.refreshes++;
+      await fake.beforeRefresh();
+      if (fake.refreshStatus === 0) return void req.socket.destroy();
       if (fake.refreshStatus !== 200)
         return send(fake.refreshStatus, {
           error: fake.refreshStatus === 401 ? "invalid_token" : "invalid_grant",

@@ -41,7 +41,12 @@ export interface GoogleUse {
   readonly api: GoogleApi;
   /** A current access token for the account, refreshed as `connection.refresh` does; else throws. */
   access(connectionId: string, signal: AbortSignal): Promise<string>;
+  /** After Google refuses a current token: renews it, so a revoked account needs reconnecting. */
+  recheck(connectionId: string, signal: AbortSignal): Promise<void>;
 }
+
+/** The keychain could not be read: nothing reached Google. */
+export class KeychainUnavailable extends Error {}
 type Attempt = {
   id: string;
   socket: AbortSignal;
@@ -120,7 +125,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     requested: GoogleScope[],
     signal: AbortSignal,
     subjectKey?: string,
-    refreshing = false,
+    refreshing?: GoogleToken,
   ) {
     const created = previous ? undefined : new NewConnection();
     const id = previous?.id ?? created!.connectionId;
@@ -134,6 +139,12 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     }
     const old = previous && (await store!.get(id));
     signal.throwIfAborted();
+    // A refresh answer that comes after a newer connection never replaces it.
+    if (
+      refreshing &&
+      (old?.refresh !== refreshing.refresh || account(id).reported !== previous!.reported)
+    )
+      throw new Error();
     await store!.set(id, value);
     try {
       signal.throwIfAborted();
@@ -303,7 +314,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     }
   };
 
-  async function update(payload: Payload, disconnect: boolean) {
+  async function update(payload: Payload, disconnect: boolean, force = false) {
     const previous = account(payload.connectionId);
     if (!store || (!disconnect && (!clientId || !allowed.length))) return { refused: unavailable };
     if (
@@ -343,7 +354,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     }
     const value = await read();
     if (value && value.clientId === clientId) {
-      if (value.expires > Date.now() + 60_000) return { value: { connectionId: id } };
+      if (!force && value.expires > Date.now() + 60_000) return { value: { connectionId: id } };
       try {
         const next = await provider.refresh(value, previous.scopes, signal);
         if (!next.scopes.length) {
@@ -365,7 +376,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
           previous.scopes.filter(isGoogleScope),
           signal,
           undefined,
-          true,
+          value,
         );
       } catch (error) {
         if (!(error instanceof Revoked)) throw error;
@@ -416,12 +427,12 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   // One refresh per account, shared by every use of it that needs one; never while the owner's own
   // change runs. It goes on for the others when one caller gives up, and gives none of them more
   // than its own grant: each checks that again before the token is used.
-  function renew(id: string): Promise<boolean> {
+  function renew(id: string, force = false): Promise<boolean> {
     let going = renewing.get(id);
     if (going === undefined) {
       if (busy || closing.signal.aborted) return Promise.resolve(false);
       going = Promise.resolve()
-        .then(() => update({ connectionId: id }, false))
+        .then(() => update({ connectionId: id }, false, force))
         .then(
           (answer) => !("refused" in answer),
           () => false,
@@ -434,7 +445,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   async function access(id: string, signal: AbortSignal): Promise<string> {
     const { address } = account(id);
     const read = async () => {
-      const value = await store!.get(id);
+      const value = await store!.get(id).catch(() => {
+        throw new KeychainUnavailable();
+      });
       signal.throwIfAborted();
       if (!value || !validToken(value) || value.address !== address || value.clientId !== clientId)
         throw new Error();
@@ -449,7 +462,12 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   }
   const use: GoogleUse | undefined =
     store && clientId && allowed.length
-      ? { groups: allowed, api: googleApi(options?.testOrigin), access }
+      ? {
+          groups: allowed,
+          api: googleApi(options?.testOrigin),
+          access,
+          recheck: async (id, signal) => void (await waitFor(renew(id, true), signal)),
+        }
       : undefined;
   return {
     callers,
