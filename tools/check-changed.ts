@@ -4,7 +4,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { checkMachinesBoxGuard } from "./lint.ts";
+import { checkMachinesBoxGuard, lintBins } from "./lint.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -22,30 +22,32 @@ function defaultBase(): string {
 
 const base = defaultBase();
 
-function gitLines(args: string[]): string[] {
-  const out = execFileSync("git", args, { cwd: ROOT, encoding: "utf8" });
-  return out.split("\n").filter(Boolean);
+function gitPaths(command: string, ...args: string[]): string[] {
+  const out = execFileSync("git", [command, "-z", ...args], { cwd: ROOT, encoding: "utf8" });
+  return out.split("\0").filter(Boolean);
 }
 
-function binPath(name: string): string {
-  return join(ROOT, "node_modules/.bin", process.platform === "win32" ? `${name}.cmd` : name);
+// Keep Git's root-relative names for matching. A leading dash is safe after ./ on the command line.
+function fileArg(file: string): string {
+  return `./${file}`;
 }
 
-function runStep(label: string, command: string, args: string[], shell = false): void {
+function runStep(label: string, args: string[]): void {
   const started = performance.now();
-  const result = spawnSync(command, args, { cwd: ROOT, stdio: "inherit", shell });
+  const result = spawnSync(process.execPath, args, { cwd: ROOT, stdio: "inherit" });
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (result.status !== 0) {
+    if (result.error) process.stderr.write(`${result.error.message}\n`);
     process.stderr.write(`\n[check:changed] ${label} failed after ${seconds}s.\n`);
     process.exit(result.status ?? 1);
   }
   process.stdout.write(`[check:changed] ${label} passed (${seconds}s)\n`);
 }
 
-const committed = gitLines(["diff", "--name-only", "--diff-filter=ACMR", `${base}...HEAD`]);
-const working = gitLines(["diff", "--name-only", "--diff-filter=ACMR"]);
-const staged = gitLines(["diff", "--cached", "--name-only", "--diff-filter=ACMR"]);
-const untracked = gitLines(["ls-files", "--others", "--exclude-standard"]);
+const committed = gitPaths("diff", "--name-only", "--diff-filter=ACMR", `${base}...HEAD`);
+const working = gitPaths("diff", "--name-only", "--diff-filter=ACMR");
+const staged = gitPaths("diff", "--cached", "--name-only", "--diff-filter=ACMR");
+const untracked = gitPaths("ls-files", "--others", "--exclude-standard");
 
 const changed = [...new Set([...committed, ...working, ...staged, ...untracked])]
   .filter((file) => existsSync(join(ROOT, file)))
@@ -60,7 +62,7 @@ process.stdout.write(`[check:changed] Checking ${changed.length} changed files a
 
 const lintable = changed.filter((file) => /\.(ts|tsx|js|mjs|cjs)$/.test(file));
 if (lintable.length > 0) {
-  runStep("oxlint", binPath("oxlint"), lintable, process.platform === "win32");
+  runStep("oxlint", [lintBins.oxlint, ...lintable.map(fileArg)]);
   if (lintable.some((file) => file.startsWith("packages/machines/src/"))) {
     const failures = checkMachinesBoxGuard();
     if (failures.length > 0) {
@@ -70,12 +72,12 @@ if (lintable.length > 0) {
   }
 }
 
-runStep(
-  "oxfmt",
-  binPath("oxfmt"),
-  ["--check", "--no-error-on-unmatched-pattern", ...changed],
-  process.platform === "win32",
-);
+runStep("oxfmt", [
+  lintBins.oxfmt,
+  "--check",
+  "--no-error-on-unmatched-pattern",
+  ...changed.map(fileArg),
+]);
 
 const tsChanged = changed.filter((file) => /\.(ts|tsx)$/.test(file));
 if (tsChanged.length > 0) {
@@ -93,16 +95,13 @@ if (tsChanged.length > 0) {
   }
   // Workspace package edits can affect downstream apps, so run the full tsgo workspace graph.
   const broad = [...filters].some((f) => f.startsWith("packages/"));
-  runStep("typecheck", process.execPath, [
-    join(ROOT, "tools/typecheck.ts"),
-    ...(broad ? [] : [...filters]),
-  ]);
+  runStep("typecheck", [join(ROOT, "tools/typecheck.ts"), ...(broad ? [] : [...filters])]);
 
-  runStep("vitest related", process.execPath, [
+  runStep("vitest related", [
     join(ROOT, "node_modules/vitest/vitest.mjs"),
     "related",
     "--run",
     "--passWithNoTests",
-    ...tsChanged,
+    ...tsChanged.map(fileArg),
   ]);
 }

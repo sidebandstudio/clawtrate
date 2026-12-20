@@ -37,8 +37,12 @@ const io = vi.hoisted(() => {
       close: engineClose,
     })),
     engineClose,
-    execFileSync: vi.fn((_command: string, args: string[]) => {
-      if (args[0] === "list") {
+    execFileSync: vi.fn((command: string, args: string[]) => {
+      if (
+        command === process.execPath &&
+        args[0] === join(import.meta.dirname, "../../../node_modules/vitest/vitest.mjs") &&
+        args[1] === "list"
+      ) {
         const pattern = args
           .find((arg) => arg.startsWith("--testNamePattern="))
           ?.slice("--testNamePattern=".length);
@@ -328,7 +332,7 @@ describe("the Simulator check stopped early", () => {
       gatewayCommand("reset"),
     ]);
     expect(io.rmSync.mock.calls.map(([path]) => path)).toEqual([
-      "/check-signal/build/check-run.json",
+      join("/check-signal/build", "check-run.json"),
       join(tmpdir(), "clawtrate-maestro-check-signal"),
     ]);
   });

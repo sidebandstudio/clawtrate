@@ -4,10 +4,13 @@
 // Usage: node tools/e2e-engine-shard.ts <shard> <total> [extra playwright args...]
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { specPattern } from "./spec-pattern.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+const PLAYWRIGHT = createRequire(import.meta.url).resolve("@playwright/test/cli");
 
 function collectSpecs(dir: string, prefix = "e2e-engine"): string[] {
   const specs: string[] = [];
@@ -33,7 +36,7 @@ export function recordedDurations(root = ROOT): Map<string, number> {
   const map = new Map<string, number>();
   for (const [file, seconds] of Object.entries(parsed)) {
     if (typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0) {
-      map.set(file, seconds);
+      map.set(file.replaceAll("\\", "/"), seconds);
     }
   }
   return map;
@@ -83,15 +86,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   const files = e2eEngineShards(total, ROOT)[shard - 1]!;
   if (files.length === 0) process.exit(0);
-  const bin = join(
-    ROOT,
-    "node_modules/.bin",
-    process.platform === "win32" ? "playwright.cmd" : "playwright",
+  const result = spawnSync(
+    process.execPath,
+    [PLAYWRIGHT, "test", "-c", "playwright.engine.config.ts", ...extra, specPattern(ROOT, files)],
+    { cwd: ROOT, stdio: "inherit" },
   );
-  const result = spawnSync(bin, ["test", "-c", "playwright.engine.config.ts", ...extra, ...files], {
-    cwd: ROOT,
-    stdio: "inherit",
-    shell: process.platform === "win32",
-  });
   process.exit(result.status ?? 1);
 }

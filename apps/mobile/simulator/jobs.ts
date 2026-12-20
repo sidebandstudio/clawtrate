@@ -492,8 +492,16 @@ export function checkPattern(start: string, titles: readonly string[], follows =
 /** The checks' titles as Vitest collects them here for this device form, running none of them. */
 export function selectedTitles(args: readonly string[] = [], env = process.env): string[] {
   const listing = execFileSync(
-    join(import.meta.dirname, "../../../node_modules/.bin/vitest"),
-    ["list", "--root", import.meta.dirname, ...args, "--json", "--staticParse=false"],
+    process.execPath,
+    [
+      join(import.meta.dirname, "../../../node_modules/vitest/vitest.mjs"),
+      "list",
+      "--root",
+      import.meta.dirname,
+      ...args,
+      "--json",
+      "--staticParse=false",
+    ],
     {
       cwd: join(import.meta.dirname, "../../.."),
       env,
