@@ -863,6 +863,31 @@ describe.runIf(process.platform === "darwin")("listening between turns on this M
     }
   });
 
+  it("#3662: unread pause and resume replies cannot keep a call open without a reader", async () => {
+    const run = session({ call: true, stalled: true });
+    try {
+      run.event("ready");
+      // Fill the pipe with complete turns while leaving room in the helper's queue.
+      run.event("turns 12 30000");
+      await marked(run);
+      expect(capture(run)).toBeUndefined();
+      run.child.stdin!.write("pause\nresume\n".repeat(64));
+      await until(
+        () =>
+          run.err.includes('"capture"') || (run.err.match(/"recognizing"/g)?.length ?? 0) === 128,
+        "a bounded stop or all the playback switches",
+      );
+      expect(capture(run)).toBeDefined();
+      // One ready line, twelve turns and at most sixteen unread replies.
+      expect(capture(run)?.queued).toBeLessThanOrEqual(1 + 12 + 16);
+      expect(await run.exit).toBe(0);
+    } finally {
+      run.child.stdin!.end();
+      await run.exit;
+      await run.drain();
+    }
+  });
+
   it("#3662: a reader that stops taking settled phrases cannot leave the microphone on or grow the queue forever", async () => {
     const run = session({ call: true, stalled: true });
     run.event("ready");

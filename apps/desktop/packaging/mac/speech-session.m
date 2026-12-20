@@ -69,9 +69,9 @@ static const float SPEAKING_LEVEL = 0.30f;
     [self flush];
 }
 
-- (BOOL)utterance:(NSString *)text {
+- (BOOL)callEvent:(NSDictionary *)line {
     if (_ending || _lines.count >= 16) return NO;
-    [self send:@{@"utterance": text}];
+    [self send:line];
     return YES;
 }
 
@@ -169,7 +169,9 @@ static const float SPEAKING_LEVEL = 0.30f;
     _settling = NO;
     _turn++;
     _recognize(!paused);
-    if (!_over) [_output send:paused ? @{@"paused": @YES} : @{@"resumed": @YES}];
+    if (_over) return;
+    NSDictionary *reply = paused ? @{@"paused": @YES} : @{@"resumed": @YES};
+    if (![_output callEvent:reply]) [self fail:@"Speech recognition ran into a problem."];
 }
 
 - (void)readCommands:(int)descriptor {
@@ -259,7 +261,7 @@ static const float SPEAKING_LEVEL = 0.30f;
         return;
     }
     if (silence || !phrase.length) phrase = @"";
-    if ((phrase.length || _partial) && ![_output utterance:phrase])
+    if ((phrase.length || _partial) && ![_output callEvent:@{@"utterance": phrase}])
         return [self fail:@"Speech recognition ran into a problem."];
     _partial = nil;
     _settling = NO;

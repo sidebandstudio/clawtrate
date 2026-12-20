@@ -15,8 +15,8 @@
 /** How many lines were queued so far. */
 @property(nonatomic, readonly) NSUInteger queued;
 - (void)send:(NSDictionary *)line;
-/** A settled call turn must never replace an earlier turn. Refuse an overflowing queue. */
-- (BOOL)utterance:(NSString *)text;
+/** Preserve every settled phrase and playback acknowledgement, or refuse a full queue. */
+- (BOOL)callEvent:(NSDictionary *)line;
 /** Queue the last line, then exit once everything is written, or after `seconds` regardless. */
 - (void)sendLast:(NSDictionary *)line within:(double)seconds;
 @end
