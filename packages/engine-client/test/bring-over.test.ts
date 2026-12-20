@@ -693,10 +693,14 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
       stamp: stampOf(me.client.state),
     });
     await until(me.client, (state) => state.connection.status === "reconnecting");
+    const replacement = await engine([], { importFrom });
     await old.close();
-    await engine([], { port: old.port, importFrom });
+    me.routeTo(replacement);
     me.clock.advance(2 * RETRY_FIRST_MS);
     expect(await starting).toMatchObject({ importId: null, unconfirmed: true });
+    await until(me.client, (state) => state.connection.status === "connected");
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
+    expect(me.client.state.connection.gatewayId).toBe(replacement.engineId);
     expect(me.sockets.at(-1)!.sent.some((frame) => frame.kind === "import.start")).toBe(false);
   });
 
