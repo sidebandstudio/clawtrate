@@ -706,6 +706,68 @@ describe("bringing bots over", () => {
       return { made, e, atlas, place, taskId, memory, nextTurn };
     }
 
+    for (const undo of [false, true]) {
+      it(
+        "#3736: a correction that restores the originally imported bytes stays put when the source sends back the superseded words (Undo " +
+          undo +
+          ")",
+        async () => {
+          const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+          const turn = { by: "bot" as const, botId: atlas, taskId, turnId: "turn-tea" };
+          replace(place, atlas, taskId, "bot", "Likes tea.", "Likes coffee.", turn, T0);
+          if (undo) revert(place, atlas, { turnId: "turn-tea", title: "Likes coffee." }, T0 + 1);
+          else replace(place, atlas, taskId, "bot", "Likes coffee.", "Likes tea.", PERSON, T0 + 1);
+          expect(memory("MEMORY.md")).toBe("Likes tea.\n");
+          const f = join(made.dir, "memories/MEMORY.md");
+          write(f, "Likes coffee.\n\nWalks at dawn.\n");
+          await importAll(e);
+          const now = memory("MEMORY.md"),
+            given = await nextTurn();
+          expect.soft(now).toContain("Likes tea.");
+          expect.soft(now).not.toContain("Likes coffee.");
+          expect.soft(given).toContain("Likes tea.");
+          expect.soft(given).not.toContain("Likes coffee.");
+        },
+      );
+    }
+
+    it("#3736: repeated same-name corrections keep both superseded links out but allow a genuinely different one", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      const link = (k: string) => "[Route](https://example.com/" + k + ")";
+      remember(place, atlas, taskId, "personal", link("one"), PERSON, T0);
+      replace(place, atlas, taskId, "personal", "Route", link("two"), PERSON, T0 + 1);
+      replace(place, atlas, taskId, "personal", "Route", link("three"), PERSON, T0 + 2);
+      write(
+        join(made.dir, "memories/MEMORY.md"),
+        "Likes tea.\n\n" + [link("one"), link("two"), link("separate")].join("\n\n") + "\n",
+      );
+      await importAll(e);
+      const now = memory("MEMORY.md"),
+        given = await nextTurn();
+      expect.soft(now).toContain("example.com/separate");
+      expect.soft(now).not.toContain("example.com/one");
+      expect.soft(now).not.toContain("example.com/two");
+      expect.soft(given).toContain("example.com/three");
+      expect.soft(given).not.toContain("example.com/one");
+      expect.soft(given).not.toContain("example.com/two");
+    });
+    it("#3736: Undoing a same-label correction leaves the restored source standing against a later import", async () => {
+      const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
+      const first = "[Route](https://example.com/one)";
+      const second = "[Route](https://example.com/two)";
+      const turn = { by: "bot" as const, botId: atlas, taskId, turnId: "turn-route-undo" };
+      remember(place, atlas, taskId, "personal", first, PERSON, T0);
+      replace(place, atlas, taskId, "personal", "Route", second, turn, T0 + 1);
+      revert(place, atlas, { turnId: "turn-route-undo", title: "Route" }, T0 + 2);
+      write(join(made.dir, "memories/MEMORY.md"), "Likes tea.\n\n" + second + "\n");
+      await importAll(e);
+      const now = memory("MEMORY.md"),
+        given = await nextTurn();
+      expect.soft(given).toContain("example.com/one");
+      expect.soft(now).not.toContain("example.com/two");
+      expect.soft(given).not.toContain("example.com/two");
+    });
+
     it("leaves out an older line a correction of the profile replaced, and nothing else", async () => {
       const { made, e, atlas, place, taskId, memory, nextTurn } = await broughtOver();
       remember(place, atlas, taskId, "personal", "Takes the bus to work.", PERSON, T0);

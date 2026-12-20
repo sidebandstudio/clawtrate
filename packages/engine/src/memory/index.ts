@@ -375,9 +375,9 @@ const heldKey = (source: string): string => oneLine(source.replace(LIST_MARK, ""
 
 /**
  * A file's items and the replacements recorded for it, read once: each item's text by its one-line
- * text, the latest replacement of each text, whether a correction stands in the file (what it left is
- * there and was not undone), and the sources, as `heldKey` reads them, of the items a standing
- * correction replaced that the file no longer holds.
+ * text, the latest replacement of each text, whether a correction stands in the file (what it left,
+ * or what an Undo put back, is there), and the sources, as `heldKey` reads them, of every item a
+ * chain of corrections that ends in the file superseded, which the file no longer holds.
  */
 interface Corrections {
   there: Map<string, string>;
@@ -391,23 +391,42 @@ function correctionsIn(content: string, replaced: readonly Archived[]): Correcti
   const there = new Map(items.map((item) => [oneLine(item.text), item.text]));
   const sources = new Set(items.map((item) => heldKey(memoryItemSource(content, item))));
   const latest = new Map<string, Archived>();
-  const older = new Set<string>();
+  // For each source a correction left, the sources it took over from: what the item was, or, once
+  // the correction was undone, what it had left, which the Undo took over from in turn.
+  const from = new Map<string, string[]>();
   let stands = false;
   for (const entry of replaced) {
     const key = oneLine(entry.text);
     const last = latest.get(key);
     if (last === undefined || entry.forgotAt >= last.forgotAt) latest.set(key, entry);
-    if (entry.undone !== undefined || entry.replacedBy === undefined) continue;
+    if (entry.replacedBy === undefined) continue;
     const { held } = entry;
     if (held === undefined) {
-      if (key !== oneLine(entry.replacedBy) && there.has(oneLine(entry.replacedBy))) stands = true;
+      const now = oneLine(entry.replacedBy);
+      if (entry.undone === undefined && key !== now && there.has(now)) stands = true;
       continue;
     }
-    const was = heldKey(held.was);
-    const now = heldKey(held.now);
-    if (was === now || !sources.has(now)) continue;
-    stands = true;
-    if (!sources.has(was)) older.add(was);
+    const undone = entry.undone !== undefined;
+    const was = heldKey(undone ? held.now : held.was);
+    const now = heldKey(undone ? held.was : held.now);
+    if (was === now) continue;
+    if (sources.has(now)) stands = true;
+    const earlier = from.get(now);
+    if (earlier === undefined) from.set(now, [was]);
+    else earlier.push(was);
+  }
+  // Back along those from each source the file holds: every one passed is superseded, unless the
+  // file holds it too. Each source is passed once.
+  const older = new Set<string>();
+  const seen = new Set(sources);
+  const next = [...sources];
+  for (let at = next.pop(); at !== undefined; at = next.pop()) {
+    for (const was of from.get(at) ?? []) {
+      if (seen.has(was)) continue;
+      seen.add(was);
+      older.add(was);
+      next.push(was);
+    }
   }
   return { there, latest, stands, older };
 }
@@ -519,8 +538,8 @@ export function withoutCorrected(
 
 /**
  * Whether a correction stands in the bot's file `path` as it holds `bytes`: what a replacement there
- * left is in it, not undone. An import that finds the source the same as such a file leaves it as
- * the bot's own, so a later import never writes over it.
+ * left, or what an Undo put back, is in it. An import takes such a file as changed here, even when
+ * it reads as copied or as the source does, so it never writes over the correction.
  */
 export function holdsCorrection(
   place: MemoryPlace,

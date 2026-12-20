@@ -717,16 +717,16 @@ export function importEffectHandlers(options: {
           // Bytes against bytes: the file here, as copied, and in the source.
           const bytesHere = here.bytes === null ? null : hashText(here.bytes);
           const expected = file.copySha256 ?? file.sha256;
+          // A correction that stands here, an Undo among them, is a change here: never taken as
+          // copied, even when the file reads as it was copied or as the source reads now.
+          const own = holdsCorrection(place, botId, file.name, here.bytes);
           if (bytesHere === expected) {
-            // A correction here the source happens to hold too stays the bot's own: taken as
-            // copied, a later import of an older source would write over it.
-            const own = holdsCorrection(place, botId, file.name, here.bytes);
             if (before !== expected && !own) hashes[file.name] = expected;
             continue;
           }
           // Untouched: the empty file a new bot starts with, or the file as it was copied.
           const untouched =
-            before === undefined ? (here.bytes?.length ?? 0) === 0 : bytesHere === before;
+            !own && (before === undefined ? (here.bytes?.length ?? 0) === 0 : bytesHere === before);
           if (!untouched) {
             left("filesKept");
             continue;
