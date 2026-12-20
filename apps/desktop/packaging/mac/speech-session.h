@@ -7,8 +7,8 @@
 
 /**
  * The helper's lines, one JSON object each, written without ever blocking: whole lines in order,
- * a line begun finished before the next, and an unsent `level` or `words` line replaced by a newer
- * one of its kind, so at most a few lines wait however slowly they are read.
+ * a line begun finished before the next. Only the latest unsent level, words and playback position
+ * wait for a slow reader.
  */
 @interface SpeechOutput : NSObject
 - (instancetype)initWithDescriptor:(int)descriptor;
