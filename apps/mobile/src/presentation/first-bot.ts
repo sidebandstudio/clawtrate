@@ -268,7 +268,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   else if (!name) disabled = "Enter a name.";
   else if (failed) disabled = `Couldn't load the accounts on ${machine}.`;
   else if (!ready) disabled = "Loading accounts…";
-  else if (!choices.length) disabled = noAccountsOn(machine);
+  else if (!choices.length) disabled = noAccountsOn(machine, accounts);
   else if (!choice) disabled = engineCreateLine(null, true, machine);
   else if (!plan) disabled = "Loading accounts…";
   const submit = async (text: string, capture: () => Promise<string>) => {

@@ -49,7 +49,7 @@ describe("models on the engine", () => {
       {
         provider: "codex",
         id: "default",
-        name: "Codex's default",
+        name: "Codex picks",
         available: true,
         levels: ["low", "high"],
         defaultLevel: "high",
@@ -86,7 +86,7 @@ describe("models on the engine", () => {
     expect(codexModels(me.client.state)[0]).toEqual({
       provider: "codex",
       id: "default",
-      name: "Codex's default",
+      name: "Codex picks",
       available: true,
       levels: [],
       defaultLevel: null,
@@ -102,7 +102,7 @@ describe("models on the engine", () => {
       {
         provider: "codex",
         id: "default",
-        name: "Codex's default",
+        name: "Codex picks",
         available: true,
         levels: [],
         defaultLevel: null,

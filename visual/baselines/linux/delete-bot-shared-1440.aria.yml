@@ -91,7 +91,7 @@
       - heading "Model" [level=3]
       - button "Runs on, openai · Home. Open.": Runs on openai · Home
       - 'button "Model: gpt-5.5-mini"': gpt-5.5-mini
-      - 'button "Effort: Low"': Effort Low
+      - 'button "How hard it thinks: Low"': How hard it thinks Low
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]

@@ -356,7 +356,7 @@ describe("a bot's profile on the engine", () => {
       (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
     );
     expect(value.findByType("Text" as never).children).toEqual(["Garden Small"]);
-    expect(tree(view)).not.toContain('"Effort"');
+    expect(tree(view)).not.toContain('"How hard it thinks"');
     expect(tree(view)).not.toContain("bot-fast-mode");
     const press = (match: (node: ReactTestInstance) => boolean) =>
       act(async () => view.root.find(match).props.onPress({ nativeEvent: {} }));

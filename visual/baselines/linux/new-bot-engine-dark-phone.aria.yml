@@ -94,7 +94,7 @@
       - listitem:
         - radio "Your ChatGPT plan · Work, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Work Through Codex on this Mac. Not signed in
   - heading "Model" [level=4]
-  - paragraph: Codex's default
+  - paragraph: Codex picks
   - heading "Ask before changes" [level=4]
   - radiogroup "Ask before changes":
     - radio "Ask me first" [checked]

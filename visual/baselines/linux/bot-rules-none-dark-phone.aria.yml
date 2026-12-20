@@ -94,8 +94,8 @@
     - heading "Add a rule" [level=4]
     - combobox "Rule to add":
       - option "Choose…" [selected]
-      - option "No shell — Can't run commands."
-      - option "No web — Can't search or open web pages."
+      - option "Can't run programs on this computer — Blocks commands and scripts."
+      - option "Can't browse the web — Blocks web searches and opening pages."
     - button "Add" [disabled]
     - paragraph: Otto's tool servers show here after its next run.
     - heading "Only these files" [level=4]
