@@ -4,14 +4,13 @@
 // or anyone else put there, under any name, is no reference, and is neither listed nor named to the
 // bot as one. A given file taken out of the folder, or changed, is one the bot no longer has. Nothing here grants anything: what a file says is information, and the bot is told so. What a person asks a bot to remember or to follow
 // from a reference goes to its memory and its skills, each with where it came from.
-import { closeSync, constants, openSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   asMessage,
   BotError,
   codeOf,
   confirmFolders,
-  entryAt,
   hashText,
   isDeviceName,
   isNewPlainName,
@@ -148,25 +147,25 @@ export function addReferenceFile(
   if (had.length >= REFERENCE_FILES_MAX)
     throw new BotError("invalid", asMessage(REFERENCE_TOO_MANY));
   const folders = folderOf(folder, true)!;
-  if (unreadable(folders, name)) throw new BotError("exists", asMessage(referenceTaken(name)));
+  keepWhatMayBeTheirs(folders, name);
   writeFile(folders, name, text);
   return { hash: hashText(text), size };
 }
 
 /**
- * Whether a plain file is at `name` in `folders` that this engine can't open to read. Anything
- * else there, a pipe or a link among them, is refused before it is opened, so nothing can block.
+ * Refuses giving a file under `name` while what is there may still be the person's, by the test a
+ * read makes (`readSteadyBytes`), so giving and reading always agree. Anything a read would not
+ * take as a plain file, a pipe, a link or a file with a second name, is refused as not one; a
+ * plain file that can't be read whole is refused as a name taken. One read whole, or one too large
+ * to be a file the person gave, is replaced.
  */
-function unreadable(folders: Folder[], name: string): boolean {
-  const path = join(folders.at(-1)!.path, name);
-  const entry = entryAt(path);
-  if (entry === undefined) return false;
-  if (!entry.isFile()) throw new BotError("invalid", "not a plain file");
+function keepWhatMayBeTheirs(folders: Folder[], name: string): void {
   try {
-    closeSync(openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
-    return false;
-  } catch {
-    return true;
+    readSteadyBytes(folders, name, BOT_FILE_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof BotError && error.code === "too-large") return;
+    if (error instanceof BotError && error.code === "invalid") throw error;
+    throw new BotError("exists", asMessage(referenceTaken(name)));
   }
 }
 
