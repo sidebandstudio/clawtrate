@@ -113,10 +113,12 @@ function textPart(part: Record<string, unknown>, html: boolean): TextPart {
     typeof type === "string" ? /charset\s*=\s*"?([A-Za-z0-9_.:-]{1,40})/i.exec(type) : null;
   const body = record(part.body);
   const stored = body.attachmentId;
+  // Text in the message itself, else text Gmail stores apart: an empty `data` beside an
+  // attachment id is the stored kind, and a part with neither has no text to give.
   return {
     html,
     charset: named?.[1] ?? "utf-8",
-    ...(typeof body.data === "string"
+    ...(typeof body.data === "string" && body.data !== ""
       ? { data: body.data }
       : typeof stored === "string" && googleId(stored)
         ? { stored }
@@ -162,7 +164,9 @@ const ENTITIES: Record<string, string> = {
  * and a script or style dropped with what it holds. An unclosed tag, script or style ends the text.
  */
 function htmlText(html: string): string {
-  const lower = html.toLowerCase();
+  // Only A to Z folded, so every offset in `lower` is the same in `html`: a full lowercasing can
+  // lengthen the text (İ becomes two characters) and move a tag out from under its index.
+  const lower = html.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
   let text = "";
   let at = 0;
   while (at < html.length) {
@@ -179,7 +183,10 @@ function htmlText(html: string): string {
     const name = /^\/?\s*([a-z0-9]*)/.exec(inside)?.[1] ?? "";
     at = close + 1;
     if (!closing && (name === "script" || name === "style")) {
-      const end = lower.indexOf(`</${name}`, at);
+      // Its end: the next "<" followed by "/" and its name, found without spelling out a tag.
+      let end = lower.indexOf("<", at);
+      while (end !== -1 && !(lower[end + 1] === "/" && lower.startsWith(name, end + 2)))
+        end = lower.indexOf("<", end + 1);
       if (end === -1) break;
       const after = html.indexOf(">", end);
       at = after === -1 ? html.length : after + 1;

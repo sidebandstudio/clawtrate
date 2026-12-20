@@ -581,6 +581,71 @@ it("#3634: HTML is read in one pass, a script or style dropped, an unclosed one 
   expect((await read("m3")).trim()).toBe("Before");
 });
 
+it("#3634: an empty inline body beside a stored one is read as the stored text, and an empty part hides nothing", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const data = (text: string) => Buffer.from(text).toString("base64url");
+  s.fake.stored = { body2: data("Tide table attached below") };
+  s.fake.messages = [
+    {
+      id: "m1",
+      payload: {
+        mimeType: "text/plain",
+        headers: [],
+        filename: "",
+        body: { data: "", attachmentId: "body2", size: 25 },
+      },
+    },
+    {
+      id: "m2",
+      payload: {
+        mimeType: "multipart/alternative",
+        headers: [],
+        parts: [
+          { mimeType: "text/plain", headers: [], filename: "", body: { data: "", size: 0 } },
+          {
+            mimeType: "text/html",
+            headers: [],
+            filename: "",
+            body: { data: data("<p>Pier closed</p>") },
+          },
+        ],
+      },
+    },
+  ];
+  const read = async (id: string) =>
+    (
+      JSON.parse((await s.call("bot-1", "read_gmail", { account: DESK, message_id: id })).text) as {
+        message: { body: string };
+      }
+    ).message.body;
+  expect(await read("m1")).toBe("Tide table attached below");
+  expect(await read("m2")).toBe("Pier closed");
+});
+
+it("#3634: a character that lengthens when lowercased never moves a style out of its place", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const data = (text: string) => Buffer.from(text).toString("base64url");
+  s.fake.messages = [
+    {
+      id: "m1",
+      payload: {
+        mimeType: "text/html",
+        headers: [],
+        filename: "",
+        body: { data: data(`${"İ".repeat(40)}<STYLE>hidden-rule</STYLE><p>Open</p>`) },
+      },
+    },
+  ];
+  const result = await s.call("bot-1", "read_gmail", { account: DESK, message_id: "m1" });
+  const body = (JSON.parse(result.text) as { message: { body: string } }).message.body;
+  expect(body).not.toContain("hidden-rule");
+  expect(body).toContain("Open");
+});
+
 it("#3634: a huge calendar or mailbox returns at most the cap, each field cut", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);
