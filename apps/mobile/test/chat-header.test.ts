@@ -45,8 +45,6 @@ vi.mock("../src/components/Top.tsx", () => ({
   BackButton: "BackButton",
   HEADER_FONT_SCALE_LIMIT: 2,
 }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const bot: Bot = {
   id: "pip",
   name: "Pip",

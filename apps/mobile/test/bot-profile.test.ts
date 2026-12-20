@@ -72,8 +72,6 @@ vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
 const runtime = vi.hoisted(() => vi.fn());
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A row a person presses: React Native's, or the form's system button. */
 const pressable = (node: ReactTestInstance) =>
   node.type === ("Pressable" as never) || node.type === ("Button" as never);

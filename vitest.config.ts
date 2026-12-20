@@ -9,6 +9,8 @@ const extraExclude = (process.env.CLAWTRATE_TEST_EXCLUDE ?? "")
 const unitFiles = process.env.GITHUB_ACTIONS === "true" && process.env.CLAWTRATE_UNIT_FILES;
 
 export default defineConfig({
+  // React checks this before reporting updates that escaped act() in a renderer test.
+  define: { IS_REACT_ACT_ENVIRONMENT: true },
   test: {
     include: unitFiles
       ? unitFiles.split(",")
