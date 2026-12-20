@@ -159,10 +159,8 @@ test("F-106: under Queue, three quick messages each start a turn of their own, i
     const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
     await newBot(page, "Chervil", host.url);
     const card = await approvalTurn(page);
-    // The mode menu sets Queue for the rest of this run; Enter then queues.
+    // The agent can't steer, so the engine queues: the mode is Queue, and Enter queues.
     await field(page).fill(quick[0]!);
-    await page.getByRole("button", { name: "How to send: Steer" }).click();
-    await page.getByRole("menuitemradio", { name: /Queue after this turn/ }).click();
     await expect(page.getByRole("button", { name: "How to send: Queue" })).toBeVisible();
     for (const text of quick) {
       await field(page).fill(text);
