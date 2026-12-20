@@ -340,6 +340,8 @@ describe("what a message_bot call asked, and the answer it was given (#3844)", (
       e.commit("turn.message", { turnId, messageId: randomUUID(), text, whole: true });
     e.commit("turn.end", { turnId, status: "finished" });
   };
+  /** A call's kept input that asked to wait for the reply. */
+  const WAITED = { bot: "bo", message: "Help", wait: true };
   /** Ada's call, as the runner reports it: the engine's own `message_bot`. */
   const call = (e: ReturnType<typeof handoffs>, turnId: string, fields: Record<string, unknown>) =>
     e
@@ -394,7 +396,11 @@ describe("what a message_bot call asked, and the answer it was given (#3844)", (
     const bo = e.sent(ada, "bo");
     answers(e, bo.turnId, "  The gate code is 4471.  ", "", "Ask again if it fails.");
     const reply = "The gate code is 4471.\n\nAsk again if it fails.";
-    const live = call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+    const live = call(e, ada.turnId, {
+      status: "completed",
+      startedTaskId: bo.taskId,
+      input: WAITED,
+    });
     expect(live).toMatchObject({ asked: "Help", answer: reply });
     for (const items of reads(e, ada.taskId))
       expect(items).toEqual([expect.objectContaining({ asked: "Help", answer: reply })]);
@@ -437,8 +443,26 @@ describe("what a message_bot call asked, and the answer it was given (#3844)", (
     const e = handoffs();
     const ada = e.source();
     const bo = e.sent(ada, "bo");
-    call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+    call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId, input: WAITED });
     answers(e, bo.turnId, "Too late for the call.");
+    for (const items of reads(e, ada.taskId)) expect(items[0]).not.toHaveProperty("answer");
+  });
+
+  it("#3871 review: a call that did not wait carries no answer, though its reply stays in the other task", () => {
+    const e = handoffs();
+    const ada = e.source();
+    // Made by a turn that answers a reply: no reply comes back, and the call didn't wait either.
+    const bo = e.sent(ada, "bo");
+    answers(e, bo.turnId, "43");
+    const live = call(e, ada.turnId, {
+      status: "completed",
+      startedTaskId: bo.taskId,
+      input: { bot: "bo", message: "Help" },
+    });
+    expect(live).toMatchObject({ asked: "Help" });
+    expect(live).not.toHaveProperty("answer");
+    for (const items of reads(e, ada.taskId)) expect(items[0]).not.toHaveProperty("answer");
+    e.restart();
     for (const items of reads(e, ada.taskId)) expect(items[0]).not.toHaveProperty("answer");
   });
 

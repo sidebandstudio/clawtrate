@@ -110,6 +110,8 @@ async function engine(
     /** The agent takes the engine's receipts on its calls (`engineReceipts`). */
     receipts?: boolean;
     canSteer?: boolean;
+    /** The scripted turns, in the order turns start; by default each holds until `release`. */
+    turns?: readonly (readonly ScriptStep[])[];
   } = {},
 ) {
   const path = recordPath();
@@ -120,7 +122,7 @@ async function engine(
   let released = false;
   const held: (() => void)[] = [];
   const agent = new ScriptedAgent({
-    turns: Array.from({ length: 10 }, () => HOLD),
+    turns: options.turns ?? Array.from({ length: 10 }, () => HOLD),
     capabilities: { canSteer: options.canSteer ?? false },
     clock: {
       sleep: () =>
@@ -2745,6 +2747,22 @@ if (process.argv[2] === "serve") {
     });
     expect((await call("message_bot", { bot: "Bo", message: "Once more" })).error).toBe(false);
     expect(boTasks()).toHaveLength(3);
+  });
+
+  it("#3871 review: a waited call returns every message of its reply, as its item's answer does", async () => {
+    const lines = Array.from({ length: 21 }, (_, at) => `Line ${at + 1}.`);
+    // Each session's turn holds until released, then says 21 messages: Ada's while it calls, and
+    // Bo's, the reply.
+    const counting: ScriptStep[] = [
+      { type: "pause", ms: 1 },
+      ...lines.map((line): ScriptStep => ({ type: "say", pieces: [line] })),
+    ];
+    const e = await engine({ turns: Array.from({ length: 10 }, () => counting) });
+    const { call } = await e.client((await e.working("ada")).token);
+    const reply = call("message_bot", { bot: "Bo", message: "Count to 21", wait: true });
+    await vi.waitFor(() => expect(e.opening.length).toBe(2));
+    e.release();
+    expect(await reply).toEqual({ text: lines.join("\n\n"), error: false });
   });
 
   it("never refuses a person's task, a routine's run or a bot's own task, and a started task replies", async () => {

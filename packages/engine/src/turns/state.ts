@@ -69,7 +69,8 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
  */
 const ASKED = `(SELECT json_object('text', m.text, 'answer', CASE
       WHEN items.status = 'completed' AND h.reply_back = 0 AND ft.status = 'finished'
-        AND ft.ended_at <= items.ended_at
+        AND ft.ended_at <= items.ended_at AND json_valid(items.input_json)
+        AND json_extract(items.input_json, '$.wait') = 1
       THEN (SELECT json_group_array(text) FROM (SELECT r.text FROM messages r
         WHERE r.task_id = h.task_id AND r.turn_id = ft.id AND r.role = 'bot' ORDER BY r.ordinal))
     END)

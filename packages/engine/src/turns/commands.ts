@@ -16,14 +16,13 @@ import { taskResult } from "./task-result.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
-  cutAtWord,
   NAME_FROM_MESSAGES,
   ownMessages,
   TITLE_MAX_CHARS,
   titleEvents,
   UNTITLED,
 } from "../tasks/commands.ts";
-import { MAX_REPLY_CHARS } from "../tools/message-bot.ts";
+import { replyOf } from "../tools/message-bot.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
   AGENT_NAMES,
@@ -668,14 +667,8 @@ function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[
   return [handoffStop(handoff, stop)];
 }
 
-/** A first turn's reply from the texts of its bot's messages, in order: their words, cut; "" for none. */
-export function replyOf(texts: readonly string[]): string {
-  const reply = texts
-    .map((text) => text.trim())
-    .filter((text) => text !== "")
-    .join("\n\n");
-  return reply === "" ? "" : cutAtWord(reply, MAX_REPLY_CHARS);
-}
+/** A first turn's reply, as the call that waited for it returned it. */
+export { replyOf };
 
 /** A first turn's reply, as one that comes back carries it: its own words, cut; "" for none. */
 function replyWords(state: StateView, turn: Turn): string {
@@ -707,7 +700,13 @@ export function askedOf(
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     const text = first === undefined ? undefined : state.message(first.messageId)?.text;
     if (first === undefined || text === undefined) return {};
+    // A call that asked to wait. One that didn't may also bring no reply back (made by a turn that
+    // answers a reply), and carries no answer either: it was handed none.
+    const given = item.input();
+    const askedToWait =
+      typeof given === "object" && given !== null && (given as { wait?: unknown }).wait === true;
     const waited =
+      askedToWait &&
       item.status === "completed" &&
       !handoff.replyBack &&
       !handoff.replyLate &&

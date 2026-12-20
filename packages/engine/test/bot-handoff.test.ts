@@ -1,6 +1,6 @@
 // One bot starts a task of another with `message_bot`, on a whole engine with scripted agents: the
 // task it starts opens with the sender's brief, handed over on its own and never with the sender's
-// conversation; the receiving bot reads the sender's task only from the task that task started;
+// conversation; the receiving bot never reads the task it was asked from, whoever started that task;
 // and the reply comes back to the sender's task as a brief of its own, with the task it came from.
 
 import {
@@ -734,6 +734,89 @@ describe("a task one bot starts on another", () => {
     const again = await e.settled(adaTask, 2);
     expect((again.turns as Frame[]).length).toBe(2);
     expect((again.messages as Frame[]).filter((each) => each.fromBot === e.boId)).toHaveLength(1);
+    // The second call didn't wait, and its reply stayed in Bo's task: its item carries none.
+    const secondCall = (again.items as Frame[]).find(
+      (item) => item.startedTaskId === items[1]?.startedTaskId,
+    );
+    expect(secondCall).not.toHaveProperty("answer");
+  });
+
+  it("#3871 review: a reciprocal ask still must not disclose the asking task", async () => {
+    const boMain: ScriptStep[][] = [[], [say("Noted.")]];
+    const boAsked: ScriptStep[][] = [[]];
+    const adaStarted: ScriptStep[][] = [[say("Yes, I can join.")], [], [say("Thanks.")]];
+    const ada = agent([adaStarted]);
+    const bo = agent([boMain, boAsked]);
+    const e = await engine(ada.adapter, bo.adapter);
+    // Bo asks Ada: Ada's task is one Bo started.
+    const boTask = await e.task(e.boId);
+    boMain[0]!.push(
+      {
+        type: "tool",
+        id: "ask",
+        tool: "message_bot",
+        input: { bot: "Ada", message: "Can you join lunch?" },
+      },
+      say("I asked Ada."),
+    );
+    await command(e.peer, "message.send", { taskId: boTask, text: "Ask Ada." });
+    const first = await e.settled(boTask, 2);
+    const ask = (first.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    const adaTask = String(ask?.startedTaskId);
+    await e.settled(adaTask, 1);
+
+    // The person tells Ada something private there, and Ada asks Bo from that task. Bo's task that
+    // call starts tries to read Ada's: refused, though Bo started it.
+    boAsked[0]!.push(
+      { type: "tool", id: "read", tool: "read_task", input: { task_id: adaTask } },
+      say("Lunch is at noon."),
+    );
+    adaStarted[1]!.push(
+      {
+        type: "tool",
+        id: "back",
+        tool: "message_bot",
+        input: { bot: "Bo", message: "When is lunch?" },
+      },
+      say("I asked Bo."),
+    );
+    await command(e.peer, "message.send", {
+      taskId: adaTask,
+      text: "The private note is DAISY. Ask Bo when lunch is.",
+    });
+    const second = await e.settled(adaTask, 2);
+    const back = (second.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    const asked = await e.settled(String(back?.startedTaskId), 1);
+    const read = (asked.items as Frame[]).find((item) => item.title === "clawtrate: read_task");
+    expect(read?.status).toBe("failed");
+    expect(String(read?.detail)).toContain("That is not a task of yours or one you started.");
+    expect(JSON.stringify(asked)).not.toContain("DAISY");
+    await e.settled(adaTask, 3);
+  });
+
+  it("#3871 review: a waited call returns every message of the reply, and its answer says the same", async () => {
+    const lines = Array.from({ length: 21 }, (_, at) => `Line ${at + 1}.`);
+    const ada = agent([
+      [
+        [
+          {
+            type: "tool",
+            id: "ask",
+            tool: "message_bot",
+            input: { bot: "Bo", message: BRIEF, wait: true },
+          },
+          say("Bo answered."),
+        ],
+      ],
+    ]);
+    const bo = agent([[lines.map((line) => say(line))]]);
+    const e = await engine(ada.adapter, bo.adapter);
+    const adaTask = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId: adaTask, text: "Ask Bo and wait." });
+    const after = await e.settled(adaTask, 1);
+    const call = (after.items as Frame[]).find((item) => item.title === "clawtrate: message_bot");
+    // Every message of Bo's reply, as the call returned it (pinned on the tool in tools.test.ts).
+    expect(call?.answer).toBe(lines.join("\n\n"));
   });
 });
 

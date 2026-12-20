@@ -69,7 +69,12 @@ export const readTask = defineTool({
     const { botId, taskId } = context;
     const id = asked ?? taskId;
     const task = context.record.view((state) => state.task(id));
-    // Its own, or one it started. Never the task another bot asked it from: only the brief travels.
+    // Never the task another bot asked this one from, whoever started that task or linked it: only
+    // the brief travels.
+    const askedFrom = context.record.view((state) => state.task(taskId)?.startedBy);
+    if (id !== taskId && askedFrom?.taskId === id && askedFrom.botId !== botId)
+      return refuse(NOT_YOURS);
+    // Its own, or one it started.
     const mine = task?.botId === botId || task?.startedBy?.botId === botId;
     // Read from the record at each call, never from what the agent was told.
     if (!mine) {

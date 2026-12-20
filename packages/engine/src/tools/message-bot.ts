@@ -7,6 +7,18 @@ import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted } from "./tool.ts"
 
 /** The other bot's reply that `message_bot` returns is cut to this many characters. */
 export const MAX_REPLY_CHARS = MAX_ANSWER_CHARS;
+
+/**
+ * A first turn's reply from the texts of its bot's messages, in order: their words, cut; "" for
+ * none. What the waiting call returns and what its item's `answer` says are this, so they match.
+ */
+export function replyOf(texts: readonly string[]): string {
+  const reply = texts
+    .map((text) => text.trim())
+    .filter((text) => text !== "")
+    .join("\n\n");
+  return reply === "" ? "" : cutAtWord(reply, MAX_REPLY_CHARS);
+}
 /**
  * At most this many `message_bot` calls wait for a reply at once, across the engine. Each holds
  * the lane of the turn that made it while the task it waits on needs a lane of its own, so this
@@ -94,15 +106,17 @@ export const messageBot = defineTool({
     if (ended.kind === "turn.cancelled") {
       return naming(`${started} Its turn was cancelled before it started, so there is no reply.`);
     }
-    const reply = context.record
-      .snapshot(taskId, 20)
-      .messages.filter((each) => each.role === "bot" && each.turnId === turnId)
-      .map((each) => each.text)
-      .join("\n\n");
+    // Every message of that turn, as its item's `answer` reads them: never only the latest few.
+    const reply = replyOf(
+      context.record
+        .view((state) => state.messages(taskId))
+        .filter((each) => each.role === "bot" && each.turnId === turnId)
+        .map((each) => each.text),
+    );
     if (ended.payload.status !== "finished") {
       // The task was started, so the call still names it: said, not refused.
       return naming(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
     }
-    return naming(cutAtWord(reply, MAX_REPLY_CHARS));
+    return naming(reply);
   },
 });
