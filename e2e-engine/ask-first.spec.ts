@@ -73,14 +73,19 @@ test("#3747: a bot made in New bot as it opens asks before its first change, on 
     await dialog.getByTestId("create").click();
     await expect(dialog).toHaveCount(0);
 
+    // Create and set up sends the bot its first message: its reply comes before ours is sent.
+    const transcript = page.getByTestId("transcript");
+    await expect(
+      transcript.getByText("Hello from the scripted bot.", { exact: true }),
+    ).toBeVisible();
     const field = page.getByTestId("composer-input");
     await field.fill("Tidy the plan.");
     await field.press("Enter");
     const approval = page.getByTestId("approval-card");
     await expect(approval).toContainText("plan.md");
-    await expect(page.getByTestId("transcript").getByText(SAID.tidied)).toHaveCount(0);
+    await expect(transcript.getByText(SAID.tidied)).toHaveCount(0);
     await approval.getByRole("button", { name: "Allow", exact: true }).click();
-    await expect(page.getByTestId("transcript").getByText(SAID.tidied)).toBeVisible();
+    await expect(transcript.getByText(SAID.tidied)).toBeVisible();
   } finally {
     await own.stop();
   }
