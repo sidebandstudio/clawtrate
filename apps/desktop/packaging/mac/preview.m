@@ -2,8 +2,9 @@
 #import <CoreImage/CoreImage.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <unistd.h>
+#import "paired-frame.h"
 
-extern const char *unavailable(CGDirectDisplayID display);
+extern const char *previewBlocked(CGDirectDisplayID display, BOOL includeApp);
 
 API_AVAILABLE(macos(13.0))
 @interface Preview : NSObject <SCStreamOutput, SCStreamDelegate>
@@ -11,6 +12,7 @@ API_AVAILABLE(macos(13.0))
 @property(nonatomic, strong) dispatch_semaphore_t ready;
 @property(nonatomic) BOOL started;
 @property(atomic, copy) NSString *frame;
+@property(nonatomic, strong) PairedFrame *paired;
 @end
 
 @implementation Preview
@@ -26,9 +28,15 @@ API_AVAILABLE(macos(13.0))
     @autoreleasepool {
         NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
         NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
-        if (status && status.integerValue == SCFrameStatusIdle) return;
+        NSNumber *time = attachments.firstObject[SCStreamFrameInfoDisplayTime];
+        uint64_t sampled = [time isKindOfClass:NSNumber.class] ? time.unsignedLongLongValue : 0;
+        if (status && status.integerValue == SCFrameStatusIdle) {
+            [self.paired receive:nil idle:YES sampled:sampled];
+            return;
+        }
         CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
         if (!buffer || !status || status.integerValue != SCFrameStatusComplete) {
+            [self.paired receive:nil idle:NO sampled:sampled];
             self.frame = nil;
             return;
         }
@@ -37,7 +45,12 @@ API_AVAILABLE(macos(13.0))
         NSData *jpeg = [self.context JPEGRepresentationOfImage:image colorSpace:space options:@{}];
         CGColorSpaceRelease(space);
         if (!jpeg.length || jpeg.length > 2 * 1024 * 1024) exit(1);
-        self.frame = [jpeg base64EncodedStringWithOptions:0];
+        NSString *frame = [jpeg base64EncodedStringWithOptions:0];
+        if (self.paired) {
+            [self.paired receive:frame idle:NO sampled:sampled];
+            return;
+        }
+        self.frame = frame;
         if (!self.started) {
             self.started = YES;
             dispatch_semaphore_signal(self.ready);
@@ -48,11 +61,10 @@ API_AVAILABLE(macos(13.0))
 
 // One byte from the app asks for the latest frame. Closing its pipe ends capture.
 API_AVAILABLE(macos(13.0))
-int watchDisplay(CGDirectDisplayID display, BOOL full) {
-#ifndef ENGINE_HOST
+int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) {
     pid_t parent = getppid();
-#endif
     Preview *output = [Preview new];
+    if (includeApp && full) output.paired = [PairedFrame new];
     output.ready = dispatch_semaphore_create(0);
     output.context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
     __block SCStream *stream = nil;
@@ -60,14 +72,14 @@ int watchDisplay(CGDirectDisplayID display, BOOL full) {
         completionHandler:^(SCShareableContent *content, NSError *error) {
         SCDisplay *screen = nil;
         for (SCDisplay *item in content.displays) if (item.displayID == display) screen = item;
-        if (!screen || !screen.width || !screen.height || unavailable(display)) exit(1);
+        if (!screen || !screen.width || !screen.height || previewBlocked(display, includeApp)) exit(1);
         // Only the embedded viewer sits on this display. A paired viewer must see every
         // window that can receive its click, including the desktop app if it is open.
         NSMutableArray *excluded = [NSMutableArray array];
-#ifndef ENGINE_HOST
-        for (SCRunningApplication *app in content.applications)
-            if (app.processID == parent) [excluded addObject:app];
-#endif
+        if (!includeApp) {
+            for (SCRunningApplication *app in content.applications)
+                if (app.processID == parent) [excluded addObject:app];
+        }
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:screen
             excludingApplications:excluded exceptingWindows:@[]];
         SCStreamConfiguration *config = [SCStreamConfiguration new];
@@ -83,11 +95,16 @@ int watchDisplay(CGDirectDisplayID display, BOOL full) {
                  sampleHandlerQueue:queue error:nil]) exit(1);
         [stream startCaptureWithCompletionHandler:^(NSError *failure) { if (failure) exit(1); }];
     }];
-    if (dispatch_semaphore_wait(output.ready, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) return 1;
+    if (!output.paired &&
+        dispatch_semaphore_wait(output.ready, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) return 1;
+    int64_t wait = 3 * NSEC_PER_SEC;
     while (getchar() != EOF) {
         @autoreleasepool {
-            NSString *frame = output.frame;
-            const char *blocked = unavailable(display);
+            NSString *frame = output.paired
+                ? [output.paired after:mach_absolute_time() until:dispatch_time(DISPATCH_TIME_NOW, wait)]
+                : output.frame;
+            wait = NSEC_PER_SEC;
+            const char *blocked = previewBlocked(display, includeApp);
             puts(blocked ?: (frame.UTF8String ?: "failed"));
             fflush(stdout);
             if (blocked || !frame) break;

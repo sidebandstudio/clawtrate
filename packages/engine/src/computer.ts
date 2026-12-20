@@ -1,6 +1,11 @@
 /** Keep Mac packaging, the desktop host and the standalone engine in sync. */
 export const COMPUTER_USE: boolean = true;
 
+// Local processes share the Mac's monotonic clock. A wall-clock adjustment or a
+// delayed delivery to the app must never extend a frame's lifetime.
+export const FRAME_MS = 1200;
+export const macTime = () => Number(process.hrtime.bigint() / 1_000_000n);
+
 export type Point = { x: number; y: number };
 
 /** A Mac host accepts only these operations on its own primary display. */
@@ -27,7 +32,7 @@ export type ComputerPreview =
 
 /** Ending a run discards its picture and stops its driver. */
 export interface ComputerSession {
-  perform(action: ComputerAction, signal: AbortSignal): Promise<ComputerResult>;
+  perform(action: ComputerAction, signal: AbortSignal, until?: number): Promise<ComputerResult>;
   close(): void;
 }
 

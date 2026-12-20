@@ -4,7 +4,7 @@
 // Save and Remove; and Remove's Undo. The fixture's engine keeps the skills in memory
 // (apps/desktop/src/fixture/skills.ts); its agent program's skills are added here, as reported.
 import { test, type Page } from "@playwright/test";
-import { onEngine } from "./bots-helpers.ts";
+import { holdFrames, onEngine, releaseFrames } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`;
@@ -27,7 +27,9 @@ async function agentReports(page: Page, agent: { name: string; description: stri
 
 const skillsOf = (page: Page) => page.getByTestId("bot-skills");
 
-for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+const skillSizes = SIZES.filter((each) => each.name === "1440" || each.phone);
+
+for (const size of skillSizes)
   for (const theme of THEMES)
     test.describe(`bot skills ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
@@ -49,6 +51,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
 
         await skillsOf(page).getByRole("button", { name: "Add skill" }).click();
         const add = page.getByTestId("skill-add");
+        await expect(add.getByRole("textbox", { name: "Name" })).toBeFocused();
         await add.getByRole("textbox", { name: "Name" }).fill("tide-table");
         await add
           .getByRole("textbox", { name: "Description" })
@@ -126,3 +129,27 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await expect(removed).toHaveCount(0);
       });
     });
+
+for (const size of skillSizes)
+  test.describe(`new skill at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#3702: a late frame leaves typing in the chosen skill field", async ({ page }) => {
+      await openFixture(page, PANE, "dark");
+      await onEngine(page);
+      await holdFrames(page);
+      await skillsOf(page).getByRole("button", { name: "Add skill" }).click();
+      const add = page.getByTestId("skill-add");
+      const name = add.getByRole("textbox", { name: "Name" });
+      const description = add.getByRole("textbox", { name: "Description" });
+      await expect(name).toBeFocused();
+      await name.fill("tide-table");
+      await description.focus();
+      await releaseFrames(page);
+      await page.keyboard.type("Read the tides");
+      await expect(description).toBeFocused();
+      await expect(description).toHaveValue("Read the tides");
+      await expect(name).toHaveValue("tide-table");
+      await expect(add).toHaveScreenshot(`bot-skills-typing-${size.name}.png`);
+    });
+  });

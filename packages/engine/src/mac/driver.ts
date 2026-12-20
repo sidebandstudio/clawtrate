@@ -57,7 +57,7 @@ async function socketReady(path: string): Promise<boolean> {
 export async function startDriver(
   binary: string,
   signal: AbortSignal,
-  host: { appId: string } | { helper: string },
+  host: { appId: string; paired?: true } | { helper: string },
 ): Promise<Driver> {
   signal.throwIfAborted();
   const home = mkdtempSync(join(tmpdir(), "ct-"));
@@ -92,7 +92,12 @@ export async function startDriver(
           ],
           {
             stdio: ["pipe", "ignore", "ignore"],
-            env: { ...env, CUA_DRIVER_EMBEDDED_HOST_PID: String(process.pid) },
+            env: {
+              ...env,
+              CUA_DRIVER_EMBEDDED_HOST_PID: String(process.pid),
+              // Only the checked app child may surface Apple's direct-capture confirmation.
+              ...(host.paired && { CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT: "1" }),
+            },
           },
         );
   const client = new Client({ name: "clawtrate", version: "1" });
@@ -120,7 +125,7 @@ export async function startDriver(
       timeout: 15000,
     });
     if (
-      "helper" in host &&
+      ("helper" in host || host.paired) &&
       name === "get_desktop_state" &&
       result.isError === true &&
       Array.isArray(result.content) &&
