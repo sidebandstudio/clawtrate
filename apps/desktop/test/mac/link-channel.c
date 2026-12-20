@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +16,7 @@
 enum Scenario {
     Success, PreCancelled, NotASocket, BadParent, DifferentRelease, MissingApp, WrongApp,
     LaunchFailure, BadDesktopPeer, BadLinkPeer, ParentChanged, Stop, EngineExited, AppExited,
-    ChannelClosed, EarlyData, Timeout, Last
+    ChannelClosed, EarlyData, NoReceipt, Timeout, Last
 };
 static enum Scenario scenario;
 static int wakePipe[2], parent[2];
@@ -30,10 +31,11 @@ static bool installed(void *unused) {
     assert(parentChecks == 1);
     return scenario != MissingApp && scenario != WrongApp;
 }
-static bool wake(void *unused) {
+static bool wake(void *unused, const char *offer) {
     assert(parentChecks == 1);
     if (scenario == LaunchFailure) return false;
-    assert(write(wakePipe[1], "!", 1) == 1);
+    assert(strlen(offer) == 7 && offer[0] == 'r');
+    assert(write(wakePipe[1], offer, 7) == 7);
     return true;
 }
 static bool desktop(int fd, void *unused) {
@@ -42,6 +44,14 @@ static bool desktop(int fd, void *unused) {
 static bool linkPeer(int fd, void *unused) {
     if (scenario == Stop) assert(write(parent[1], "!", 1) == 1);
     if (scenario == AppExited) assert(!shutdown(fd, SHUT_RDWR));
+    if (scenario == NoReceipt) {
+        // Request the stream, discard the descriptor, and exit without confirming receipt.
+        char byte = 1;
+        assert(write(fd, &byte, 1) == 1);
+        struct pollfd pending = {fd, POLLIN, 0};
+        assert(poll(&pending, 1, 2000) == 1 && (pending.revents & POLLIN));
+        return false;
+    }
     return scenario != BadLinkPeer;
 }
 
@@ -82,15 +92,16 @@ static void exercise(const char *root) {
     close(parent[0]);
     close(wakePipe[1]);
     close(streams[1]);
-    char byte, name[8] = {0};
+    char byte, name[8] = {0}, offered[8] = {0};
     int received = -1;
-    if (read(wakePipe[0], &byte, 1) == 1) {
+    if (read(wakePipe[0], offered, 7) == 7) {
         assert(scenario == Success || scenario > LaunchFailure);
         if (scenario == EngineExited) close(parent[1]);
         else if (scenario == ChannelClosed) close(streams[0]);
         else if (scenario == EarlyData) assert(write(streams[0], "!", 1) == 1);
         else if (scenario != Timeout) {
             assert(marker(root, name));
+            assert(!strcmp(name, offered));
             assert(takeLink(root, "r../bad", 1, linkPeer) < 0);
             received = takeLink(root, name, 2000, linkPeer);
         }

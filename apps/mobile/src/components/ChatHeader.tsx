@@ -11,6 +11,7 @@ import {
 import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native";
 import type { AvatarState } from "../../../../packages/ui/src/live.ts";
 import { replyMotion } from "../presentation/avatar-motion.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -148,12 +149,14 @@ export function TitlePill({
   ...face
 }: FaceProps & { compact: boolean; onProfile?: (() => void) | undefined }) {
   const { c, scheme } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
+  const machine = sharedMachineLabel(runtime);
   return (
     <Pressable
       testID="title-pill"
       accessibilityRole="button"
-      accessibilityLabel={redact(face.bot.name)}
+      accessibilityLabel={[redact(face.bot.name), machine].filter(Boolean).join(", ")}
       accessibilityHint="Opens bot profile"
       disabled={!onProfile}
       // The compact tile is shorter than a 44pt touch target.
@@ -184,10 +187,12 @@ export function TitlePill({
         size={S["text-md"]}
         weight="medium"
         numberOfLines={1}
+        ellipsizeMode={machine ? "middle" : "tail"}
         maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
         style={{ flexShrink: 1 }}
       >
         {redact(face.bot.name)}
+        {machine && <Txt size={S["text-xs"]} color="text-muted">{` · ${machine}`}</Txt>}
       </Txt>
     </Pressable>
   );

@@ -6,9 +6,10 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
@@ -17,12 +18,12 @@
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Providers":
-  - heading "Providers" [level=3]
+- region "Subscriptions":
+  - heading "Subscriptions" [level=3]
   - list:
     - listitem:
-      - button "Claude Code · Max, 1 bot. Open.": Claude Code · Max 1 bot
+      - button "Your Claude plan, Claude Code · Max · 1 bot, Signed in. Open.": Your Claude plan Claude Code · Max · 1 bot Signed in
     - listitem:
-      - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
+      - button "Your ChatGPT plan, Codex · Plus · 1 bot, Signed in. Open.": Your ChatGPT plan Codex · Plus · 1 bot Signed in
   - status
 - status

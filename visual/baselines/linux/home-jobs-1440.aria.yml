@@ -1,21 +1,17 @@
-- region "Pick a job":
-  - heading "Pick a job" [level=2]
-  - paragraph: Copy a sample prompt into any bot’s chat, or download a bot with the job already written.
-  - tablist "Pick a job":
-    - tab "Inbox triage" [selected]
-    - tab "Meeting prep"
-    - tab "Research"
-    - tab "Daily brief"
-  - tabpanel "Inbox triage":
-    - code: Which email needs a reply first? Draft it here. The printer needs a final count by noon. The venue wants a seating plan by Friday. We have 86 guests and need four spare menus.
+- heading "Give each bot a job" [level=2]
+- paragraph: Start with a prompt, or download a bot with its instructions already written.
+- tablist "Starter jobs":
+  - tab "Inbox triage" [selected]
+  - tab "Meeting prep"
+  - tab "Research"
+  - tab "Daily brief"
+- tabpanel "Inbox triage":
+  - article:
+    - code: Read the catering emails I shared. Which orders need an answer before we mix tomorrow’s dough?
     - button "Copy prompt"
-    - paragraph: Example reply
-    - paragraph:
-      - strong: Reply to the printer first.
-      - text: “Please print 90 menus for us. That covers 86 guests plus four spares. Could you confirm the pickup time?” The seating plan can wait until Friday.
+    - text: Example reply
+    - paragraph: The office breakfast moved from 24 to 36 people. The host needs a new price by 4 pm. I drafted a reply and left the final price for you.
     - link "Download Inbox triage bot":
       - /url: bots/inbox-triage.clawtrate-bot.json
-  - paragraph:
-    - text: To add a download, open the machine menu in the Mac app’s sidebar and choose
-    - link "Import a bot file…":
-      - /url: docs/#import-bot-file
+- link "How to import a bot":
+  - /url: docs/#import-bot-file

@@ -38,7 +38,6 @@
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
     - text: Keeps my reading list and tells me what to read next.
   - radiogroup "Subscription":
-    - heading "Subscriptions" [level=4]
     - list:
       - listitem:
         - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
@@ -57,8 +56,8 @@
         - checkbox "Patch Ask it to explain code and write or review changes"
         - text: Patch Ask it to explain code and write or review changes
       - listitem:
-        - checkbox "Keeper Ask it about its machine’s disks, logs and backups"
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - checkbox "Keeper Ask it about its computer’s disks, logs and backups"
+        - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
     - button "Create and set up"
   - status

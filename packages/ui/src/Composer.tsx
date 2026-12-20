@@ -46,6 +46,9 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { answersOf, typedDraft } from "./cards/question-draft.ts";
+import { pressQuestion } from "./cards/question-press.ts";
+import { shownStamp } from "./stamp.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -442,6 +445,16 @@ function NoticeShelf({ notesHost, children }: { notesHost: HTMLElement; children
   );
 }
 
+// Kept in this window: a send from another window of the app reaches the same outbox, and must
+// not move a reader here.
+const sentListeners = new Set<(taskKey: string) => void>();
+
+/** Called with the conversation's key each time this window's composer sends to it. */
+export function onComposerSent(listener: (taskKey: string) => void): () => void {
+  sentListeners.add(listener);
+  return () => sentListeners.delete(listener);
+}
+
 export function Composer({
   bot,
   gateway,
@@ -463,6 +476,7 @@ export function Composer({
   attachFiles,
   limits,
   holding = null,
+  canAnswer,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -493,6 +507,8 @@ export function Composer({
    * by Send and the field. Nothing is sent, and the draft stays, until then.
    */
   holding?: string | null;
+  /** This connection may answer a bot's question: an open one is answered from the box. */
+  canAnswer: boolean;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
@@ -767,8 +783,8 @@ export function Composer({
   }, [dictation, draftKey]);
   const listening = dictating.phase !== "off";
   // A window hidden or closed does the same, into the box; one only behind another keeps listening.
-  useEffect(() => {
-    if (!listening || !dictation) return;
+  useLayoutEffect(() => {
+    if (!dictation) return;
     const closed = () => {
       const words = dictation.leave();
       if (words) putWords(words);
@@ -776,13 +792,15 @@ export function Composer({
     const hidden = () => {
       if (document.visibilityState === "hidden") closed();
     };
-    document.addEventListener("visibilitychange", hidden);
+    const unsubscribe = speech?.onWindowHidden?.(closed);
+    if (!unsubscribe) document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pagehide", closed);
     return () => {
+      unsubscribe?.();
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("pagehide", closed);
     };
-  }, [listening, dictation, putWords]);
+  }, [speech, dictation, putWords]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
@@ -824,6 +842,13 @@ export function Composer({
     connected,
     holding: holding !== null,
     engine,
+    canAnswer,
+    wordsOnly:
+      files.length === 0 &&
+      tokens.length === 0 &&
+      quotes.length === 0 &&
+      linked.length === 0 &&
+      reading === null,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -959,6 +984,34 @@ export function Composer({
           reason:
             "The composer is still handing off the previous message. Send this draft again when it finishes.",
         });
+        return;
+      }
+      // Words alone, while a question that takes typed text is open, answer it as its own
+      // "Type your own answer" does: no message waits behind the question to run after it.
+      const question = view.answers;
+      if (how === "hold" && question !== null) {
+        submitting.current = true;
+        const words = text;
+        setText("");
+        const failed = await pressQuestion(
+          bridge,
+          bridge.invoke,
+          shownStamp(bridge.getState().connection),
+          {
+            type: "answerQuestion",
+            key: taskKey,
+            questionId: question.id,
+            answers: answersOf(question.questions, {
+              [question.questions[0]!.id]: typedDraft(words),
+            }),
+          },
+        );
+        submitting.current = false;
+        if (failed === null) onAnnounce("Answer sent");
+        else {
+          restoreWords(words, "failed send");
+          onNotice({ title: "Couldn't send this answer.", reason: failed });
+        }
         return;
       }
       if (how === "new-task" && files.length > 0) {
@@ -1128,6 +1181,7 @@ export function Composer({
           onAnnounce("Started as a new task");
           return;
         }
+        for (const listener of [...sentListeners]) listener(taskKey);
         await bridge.invoke({
           type: "sendMessage",
           key: taskKey,
@@ -1840,7 +1894,7 @@ export function Composer({
   // Rows on the shelf, oldest first, newest at the bottom.
   const rows: ReactNode[] = [];
   const asking = view.mode === "hold";
-  const sendLabel = engine && asking ? "Hold" : sendName(view.mode);
+  const sendLabel = view.answers ? "Send answer" : engine && asking ? "Hold" : sendName(view.mode);
   const shelf = shelfMessages(transcript);
   for (const message of shelf) {
     rows.push(
@@ -1892,11 +1946,12 @@ export function Composer({
   if (needsYou) {
     let notice = needsYou.text;
     if (needsYou.kind === "question" && asking) {
-      if (
-        engine &&
-        (hasContent ||
-          shelf.some((message) => message.status === "queued" || message.status === "held"))
-      )
+      const waiting = shelf.some(
+        (message) => message.status === "queued" || message.status === "held",
+      );
+      if (view.answers && text.trim() && !waiting)
+        notice = `${bot.name} asked a question. What you type here answers it.`;
+      else if (engine && (hasContent || waiting))
         notice = `${bot.name} asked a question. Queued messages still run if you stop.`;
       else if (!engine && text.trim())
         notice = `${bot.name} asked a question. A message sent now is held until you answer.`;

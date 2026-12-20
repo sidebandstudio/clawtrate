@@ -3,6 +3,7 @@
 import type {
   AgentEvent,
   AgentSession,
+  LimitWindow,
   OpenSessionInput,
   RequestAnswer,
   SessionEvent,
@@ -10,7 +11,7 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
-import { UNHEARD_NOTICES } from "../adapter.ts";
+import { MAX_SUBSCRIPTION_WINDOWS, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
 import { OpenWork } from "../settle.ts";
@@ -52,7 +53,10 @@ export class CodexSession implements AgentSession {
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #turn: Turn | null = null;
+  /** The program's snapshot for a refused turn, independent of the readings shown in Usage. */
   #limits: RateLimitSnapshot | null = null;
+  /** A session can report several different quotas before anyone subscribes. */
+  readonly #windows = new Map<string, LimitWindow>();
   /** The limits last reported, so an update that changes nothing reports nothing. */
   #shownLimits = "";
   readonly #toolServers = new Set<string>();
@@ -101,8 +105,11 @@ export class CodexSession implements AgentSession {
     this.#listeners.add(listener);
     listener(this.#state);
     // What Codex has said of its limits so far, sent before anyone was listening included.
-    const known = this.#limits && codexLimits(this.#limits);
-    if (known) listener({ type: "limits", limits: known });
+    const plan = this.#limits?.planType;
+    if (this.#windows.size > 0 || plan != null) {
+      const windows = [...this.#windows.values()];
+      listener({ type: "limits", limits: plan == null ? { windows } : { windows, plan } });
+    }
     for (const notice of this.#unheard.splice(0)) listener(notice);
     // Codex names its tool servers as the conversation starts, before anyone listens.
     if (this.#toolServers.size > 0) listener(this.#toolsEvent());
@@ -237,6 +244,11 @@ export class CodexSession implements AgentSession {
       const shown = JSON.stringify(limits);
       if (limits && shown !== this.#shownLimits) {
         this.#shownLimits = shown;
+        for (const window of limits.windows) {
+          if (this.#windows.size < MAX_SUBSCRIPTION_WINDOWS || this.#windows.has(window.id)) {
+            this.#windows.set(window.id, window);
+          }
+        }
         this.#emit({ type: "limits", limits });
       }
     }

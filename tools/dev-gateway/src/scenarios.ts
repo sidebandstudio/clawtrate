@@ -34,7 +34,7 @@ import {
   ATTACH_TEXT,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
-} from "./scripted-files.ts";
+} from "../../scripted-files.ts";
 
 /** What a scenario may look at: who is answering, and what its tools returned so far. */
 export type PlanContext = {

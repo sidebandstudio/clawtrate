@@ -16,6 +16,15 @@ int main(int argc, char **argv) {
         assert(argc == 3);
         NSString *root = [NSString stringWithUTF8String:argv[1]].stringByResolvingSymlinksInPath;
         NSString *digest = [NSString stringWithUTF8String:argv[2]];
+        NSString *desktop = @"/Applications/Clawtrate.app/Contents/MacOS/Clawtrate";
+        NSUUID *first = NSUUID.UUID;
+        NSUUID *same = [[NSUUID alloc] initWithUUIDString:first.UUIDString];
+        assert(matchingDesktop(desktop, desktop, nil, nil));
+        assert(matchingDesktop(desktop, desktop, first, same));
+        assert(!matchingDesktop(desktop, desktop, first, NSUUID.UUID));
+        assert(!matchingDesktop(desktop, desktop, first, nil));
+        assert(!matchingDesktop(desktop, nil, first, same));
+        assert(!matchingDesktop(desktop, @"a different app", first, same));
         NSString *lib = [root stringByAppendingPathComponent:@"lib"];
         NSString *node = [lib stringByAppendingPathComponent:@"node"];
         NSString *link = [lib stringByAppendingPathComponent:@"ClawtrateLink"];

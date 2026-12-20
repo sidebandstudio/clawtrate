@@ -622,11 +622,22 @@ export const PROJECT: Record<string, Projector> = {
       // A reply's call is fixed by its first piece, and what was heard of it stays as told.
       ...callOf(known === undefined ? payload.call : known.call),
       ...(known?.heardUpTo === undefined ? {} : { heardUpTo: known.heardUpTo }),
+      ...(known?.progress && { progress: true }),
       // As the engine's projector keeps it: a brief comes with the reply's first row, and stays.
       ...briefOf(known === undefined ? payload.brief : known.brief),
     };
     const others = record.messages.filter((each) => each.id !== id);
     return { ...begun, messages: [...others, message].sort(byOrdinal) };
+  },
+  "message.progress"(record, event) {
+    const ids = new Set(event.payload.messageIds as string[]);
+    const messages = change(
+      record.messages,
+      (message) => ids.has(message.id),
+      ({ progress: _, ...message }) =>
+        event.payload.progress === true ? { ...message, progress: true as const } : message,
+    );
+    return messages === record.messages ? record : { ...record, messages };
   },
   "item.changed"(record, event) {
     const { payload } = event;

@@ -151,7 +151,7 @@ for (const size of SHOWN) {
       await agents.getByRole("button", { name: "Show" }).click();
       await expect(rows).toContainText("Water on Tuesdays.");
       await rows.getByText("Settings · 3 to write").click();
-      await expect(rows).toContainText("Effort: low · Will be written");
+      await expect(rows).toContainText("How hard it thinks: low · Will be written");
       await expect(rows).toContainText(
         "Personality · Not in the file. Nothing is written; the new bot keeps what it starts with.",
       );

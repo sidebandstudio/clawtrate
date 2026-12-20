@@ -20,8 +20,8 @@ for (const width of [390, 1440]) {
     });
     await page.goto(new URL("../site/index.html", import.meta.url).href);
     await page.evaluate(() => document.fonts.ready);
-    await expect(page.locator(".intro")).toHaveScreenshot(`home-intro-${width}.png`);
-    await page.getByRole("link", { name: "Try a job" }).click();
+    await expect(page.locator(".cover")).toHaveScreenshot(`home-intro-${width}.png`);
+    await page.getByRole("link", { name: "Starter bots" }).click();
     const section = page.locator("#jobs");
     await expect(section).toBeInViewport();
     const tabs = section.getByRole("tab");
@@ -53,12 +53,12 @@ for (const width of [390, 1440]) {
     }
     await page.keyboard.press("Home");
     await expect(tabs.first()).toBeFocused();
-    await expect(page.locator("#tour").getByRole("tab", { name: "Research" })).toHaveAttribute(
+    await expect(page.locator("#tour").getByRole("tab", { name: "Monday" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
 
-    const help = section.getByRole("link", { name: "Import a bot file…" });
+    const help = section.getByRole("link", { name: "How to import a bot" });
     await expect(help).toHaveAttribute("href", "docs/#import-bot-file");
     // file: URLs need the directory's index file spelled out.
     await page.goto(new URL("../site/docs/index.html#import-bot-file", import.meta.url).href);

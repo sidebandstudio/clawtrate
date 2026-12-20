@@ -13,7 +13,9 @@ import {
   type BudgetPeriod,
   type DateRange,
   type EngineAgent,
+  type GatewayAccount,
   type LimitWindow,
+  type ProviderLimits,
   type TaskContext,
   type UsageCost,
   type UsageFigure,
@@ -22,7 +24,8 @@ import {
   type UsageSources,
   type UsageState,
 } from "@clawtrate/core";
-import { clock, ENGINE_AGENT_NAMES } from "../bots/words.ts";
+import { subscriptionGroups, subscriptionName } from "../bots/runs-on-words.ts";
+import { clock, ENGINE_AGENT_NAMES, PLAN_SERVICES } from "../bots/words.ts";
 
 /** A count in full: 1,640,000. */
 export const full = (n: number): string => n.toLocaleString("en-US");
@@ -56,16 +59,27 @@ export function asOf(at: number | null): string {
   return at === null ? "at a time the gateway didn't give" : `as of ${clock(at)}`;
 }
 
+/** When a limit resets: "today at 3:40 PM" or "tomorrow at 9:00 AM" within a day, else "Dec 19". */
+export function resetWhen(resetAt: number, now: number): string {
+  const at = new Date(resetAt);
+  if (resetAt - now < 86_400_000)
+    return `${at.toDateString() === new Date(now).toDateString() ? "today" : "tomorrow"} at ${clock(resetAt)}`;
+  return at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
 /** The text and bar for one provider window. Colour follows the rounded number on screen. */
-export function limitWords(provider: string, window: LimitWindow, updatedAt: number | null) {
+export function limitWords(
+  provider: string,
+  window: LimitWindow,
+  updatedAt: number | null,
+  now: number,
+) {
   const percent = Math.round(window.usedPercent);
   const when = updatedAt === null ? "" : asOf(updatedAt);
   // In the app's words, never the gateway's label ("168h" is weekly).
   const name = limitName(window.label);
   const share = `${percent}% used`;
-  const day = window.resetAt
-    ? new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
-    : null;
+  const day = window.resetAt ? resetWhen(window.resetAt, now) : null;
   return {
     // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
     heading: `${provider} · ${name.title}`,
@@ -98,6 +112,62 @@ export function limitNoteWords(
     ? `${provider} reports ${limit} reached, ${at}.${resetDay ? ` It resets ${resetDay}.` : ""}`
     : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used, ${at}. It doesn't say which of your ${provider} accounts.`;
 }
+
+/**
+ * On the engine, the plans Your plan shows: each subscription of an agent that reports limits, by
+ * its one name, with the windows the engine reported for it.
+ */
+export function plansOf(accounts: readonly GatewayAccount[], limits: ProviderLimits | undefined) {
+  return subscriptionGroups(accounts)
+    .flatMap((group) => group.accounts)
+    .filter((account) => !NO_LIMITS.includes(account.provider))
+    .map((account) => ({
+      account,
+      name: subscriptionName(account, accounts),
+      windows: limits?.providers.find((each) => each.account === account.id)?.windows ?? [],
+    }));
+}
+
+/**
+ * A plan's card, from the windows the engine reported for it: the share of the one with the least
+ * left, large, with its bar; when that resets and each other window's share in the grey line. A
+ * window whose reset has passed is left out. Null with none: `noPlanLimits` says so instead.
+ */
+export function planCard(name: string, windows: readonly LimitWindow[], now: number) {
+  const live = windows.filter((each) => each.resetAt === null || each.resetAt > now);
+  if (live.length === 0) return null;
+  const most = live.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+  const percent = Math.round(most.usedPercent);
+  const parts = [
+    ...(most.resetAt === null ? [] : [`resets ${resetWhen(most.resetAt, now)}`]),
+    ...live
+      .filter((each) => each !== most)
+      .map(
+        (each) =>
+          `${limitName(each.label).word ?? "another"} limit ${Math.round(each.usedPercent)}% used`,
+      ),
+  ];
+  const line = parts.join(" · ");
+  return {
+    percent: `${percent}%`,
+    line: line ? line.charAt(0).toUpperCase() + line.slice(1) : null,
+    width: Math.min(100, most.usedPercent),
+    tone: meterTone(percent, 100),
+    /** The share first, then the rest, as one line where there is no room for a bar. */
+    summary: [`${percent}% used`, ...parts].join(" · "),
+    spoken: `${name}: ${[`${percent}% used`, ...parts].join(", ")}.`,
+  };
+}
+
+/** A plan the engine has no limits for: "Claude hasn't shared this plan's limits yet." */
+export const noPlanLimits = (provider: string): string =>
+  `${PLAN_SERVICES[provider] ?? ENGINE_AGENT_NAMES[provider] ?? provider} hasn't shared this plan's limits yet.`;
+
+/** On the engine, the section Usage stands as: the plans. */
+export const PLAN_SECTION = "Your plan";
+
+/** Under the plans: what else draws on them. */
+export const ROUTINES_SHARE = "Routines run on these plans too, and use the same limits.";
 
 export const LIMITS_LOADING = "Reading the providers' limits…";
 export const LIMITS_ERROR = "Couldn't read the providers' limits from the gateway.";

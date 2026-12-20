@@ -47,14 +47,15 @@
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - radiogroup "Subscription":
-    - heading "Subscriptions" [level=4]
     - list:
       - listitem:
-        - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
+        - radio "Your ChatGPT plan · Default, Through Codex on this Mac" [checked]: Your ChatGPT plan · Default Through Codex on this Mac.
+    - heading "Other" [level=4]
+    - list:
       - listitem:
-        - radio "Your Claude Max plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude Max plan Through Claude Code. Not on this Mac
+        - radio "Your Claude plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude plan Through Claude Code. Not on this Mac
       - listitem:
-        - radio "Work, Through Codex on this Mac, Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
+        - radio "Your ChatGPT plan · Work, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Work Through Codex on this Mac. Not signed in
   - group "Add starter bots too":
     - heading "Add starter bots too" [level=3]
     - list:
@@ -68,8 +69,8 @@
         - checkbox "Patch Ask it to explain code and write or review changes"
         - text: Patch Ask it to explain code and write or review changes
       - listitem:
-        - checkbox "Keeper Ask it about its machine’s disks, logs and backups"
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - checkbox "Keeper Ask it about its computer’s disks, logs and backups"
+        - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
     - button "Create bot"
   - status

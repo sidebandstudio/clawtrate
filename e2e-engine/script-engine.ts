@@ -43,6 +43,7 @@ export const SAID = {
   planned: "I wrote the plan.",
   readThenPlanned: "I read this task, then wrote the plan.",
   revised: "I revised the plan.",
+  tidied: "I tidied the plan.",
 } as const;
 
 /** The file the plan's scripts change, at its path in the bot's folder. */
@@ -83,9 +84,35 @@ const work = (
   more: Partial<Extract<ScriptStep, { type: "work" }>> = {},
 ): ScriptStep => ({ type: "work", id, kind, title, ...more });
 
-/** The script a turn plays, by a phrase in its message; undefined for the web host's own. */
-function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
+/**
+ * The script a turn plays, by a phrase in its message; undefined for the web host's own. `asks`:
+ * its session was opened to ask first, so a change waits on the person, as an agent's does.
+ */
+function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
+  if (/\btidy the plan\b/i.test(text))
+    return [
+      ...(asks
+        ? ([
+            {
+              type: "ask",
+              id: "tidy",
+              kind: "approval",
+              prompt: `Change ${PLAN}?`,
+              options: [
+                { id: "accept", label: "Allow" },
+                { id: "decline", label: "Deny" },
+              ],
+              action: { kind: "file_change", paths: [PLAN] },
+            },
+          ] satisfies ScriptStep[])
+        : []),
+      work("tidy", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "changed" }],
+      }),
+      { type: "say", pieces: [SAID.tidied] },
+    ];
   if (text === "Start a task for the survey and put the full report here.")
     return [
       { type: "say", pieces: [REPORT.ack] },
@@ -301,11 +328,12 @@ export async function startScriptEngine(options: ScriptEngineOptions = {}): Prom
       const script: ScriptStep[][] = [];
       const agent = new ScriptedAgent({ turns: script, clock, ...capabilities });
       const session = await agent.openSession(input);
+      const asks = input?.permissionMode === "ask";
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          script.push(scriptOf(turn) ?? scriptFor(turn.text));
+          script.push(scriptOf(turn, asks) ?? scriptFor(turn.text));
           return session.startTurn(turn);
         },
         async steerTurn(steer) {

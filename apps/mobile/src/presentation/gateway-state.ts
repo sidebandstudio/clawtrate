@@ -4,6 +4,7 @@
 import type { ConnectionState } from "@clawtrate/core";
 import { machineName } from "../../../../packages/ui/src/format.ts";
 import { tailscaleAddress } from "../../../../packages/ui/src/tailscale.ts";
+import { computerOf } from "../engine-link.ts";
 import { ENGINE_CONNECT_WORDS, failureTitle } from "./connect-words.ts";
 
 export const GATEWAY_APPEARANCE = {
@@ -100,24 +101,24 @@ export const SETTINGS_WORDS = {
   gatewayBot: "Show the gateway's own bot",
 } as const;
 
-/** Settings › Machines on the engine, in the Mac's names. */
+/** Settings › Computers on the engine, in the Mac's names. */
 export const MACHINE_WORDS = {
-  machines: "Machines",
+  machines: "Computers",
   line: (name: string, connected: boolean) =>
     `${name} · ${connected ? "Connected" : "Can't reach right now"}`,
   backToSettings: "Back to Settings",
-  backToMachines: "Back to Machines",
+  backToMachines: "Back to Computers",
   forget: (name: string) => `Forget ${name}`,
   forgetTitle: (name: string) => `Forget ${name}?`,
   forgetMessage: (name: string) =>
     `This iPhone disconnects from ${name}. Your bots keep running there. To connect again, scan a new code from Clawtrate on your computer.`,
   loading: "Loading",
-  loadFailed: "Couldn't load your machines. Press Try again.",
+  loadFailed: "Couldn't load your computers. Press Try again.",
 } as const;
 
 /**
  * On the engine, the machine's name (`machineName`): its own once it let this phone in, else the
- * session's (the last hello's, or its code's host); "your machine" only with neither.
+ * session's (the last hello's, or its code's host); "your computer" only with neither.
  */
 export function phoneMachine(
   connection: Pick<ConnectionState, "computer">,
@@ -125,6 +126,18 @@ export function phoneMachine(
 ): string {
   const told = connection.computer === "this computer" ? undefined : connection.computer;
   return machineName({ computer: told ?? session?.computer });
+}
+
+/**
+ * The connection screens' name for the machine: as `phoneMachine` names it, but "your computer"
+ * where that would be the address its session was joined at.
+ */
+export function connectingMachine(
+  connection: Pick<ConnectionState, "computer">,
+  session?: { computer: string; host: string },
+): string {
+  const name = phoneMachine(connection, session);
+  return session && name === computerOf(session.host) ? "your computer" : name;
 }
 
 /** This phone reaches the machine at `url` over Tailscale, else on the same Wi-Fi. */

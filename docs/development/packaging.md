@@ -8,6 +8,8 @@ pnpm check:packaged   # builds and launches a disposable macOS app, or launches 
 
 The output goes to `apps/desktop/dist`, which git ignores. Each command packages only on its own operating system. The icons come from `assets/brand/logo.png` through `pnpm brand:icons`; packaging refuses icons older than the logo. The owner publishes releases separately. Enabled macOS notarization submits the build to Apple. A packaged app does not offer the development gateway.
 
+Mac builds ship with [Google sign-in](../engine-v2.md#google-sign-in) off by default. To enable it, supply `CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID` and `CLAWTRATE_RELEASE_GOOGLE_GROUPS` to the Mac app and standalone Mac engine packaging commands. The first is a public desktop client id. The second is a comma-separated list of permitted groups, `calendar` or `mail` or both. Packaging embeds these settings in the native module before signing. The engine ignores runtime environment variables. An empty id or no recognized group leaves sign-in off.
+
 The Mac app carries the computer driver and a universal `ClawtrateLink.node` module in `Contents/Helpers`. Packaging verifies the module and loads it without starting a connection. The app leaves it unloaded at startup.
 
 On a Mac, `pnpm engine:package` builds a bare `lib/ClawtrateLink` beside Node for each Mac target. A missing or changed executable stops the build. An unsigned build on another operating system keeps the command-line package for Mac targets and needs no Apple tools. Linux packages keep their existing files. The connection stays disabled in all builds.
@@ -82,6 +84,12 @@ The build fixes the update sources in the Electron main process. Check fetches t
 - `SOURCE_DATE_EPOCH`: the build's own release date, in seconds; the time of the build without it. The engine’s age helper uses this date for a later required-update feature.
 
 After packaging, `node packaging/feed.ts <https address of the folder>` in `apps/desktop` writes `dist/update-feed.json`, naming each artifact of this version in `dist` with its size and SHA-512. The generator sets the feed track from the package version, `X.Y.Z` for stable or `X.Y.Z-beta.YYYYMMDD.N` for beta, with a calendar year from 1000 to 9999 and a numeric run number N. Run it with the build's `SOURCE_DATE_EPOCH`. It uploads nothing. Before offering either track, follow the [owner procedure](releases.md#owner-procedure) and its in-place installation gate. The feed itself must be served directly over HTTPS, since the app follows no redirect for it. Each file must be on the feed's origin, including its port, with no redirect, or at this repository's GitHub release downloads, from which the app follows one redirect to GitHub's asset host and no other. `pnpm release:beta` makes a Mac beta's feed with this generator ([Beta for macOS](releases.md#beta-for-macos)). [docs/decisions.md](../decisions.md#updates-and-release-signing) has the format and what is checked before an install.
+
+## Private Mac computer use trials
+
+Ordinary builds reject `CLAWTRATE_MAC_COMPUTER_PROOF` and `CLAWTRATE_MAC_PROOF_ORIGIN` even when empty. Leave both unset. They cannot enable computer use at runtime.
+
+The [trial checks](../../apps/desktop/packaging/computer-proof.ts) require a separate one-use pipe for the engine and the desktop. Each request names the exact checkout, dated beta version and HTTPS origin. The signing session stays with the build worker. Both feeds must use that origin for both Mac architectures. Each desktop ZIP must fit the updater’s 512 MiB limit and each engine archive its 256 MiB limit. Public releases still require all four engine archives.
 
 ## Opening an unsigned build
 

@@ -1,12 +1,13 @@
 // Settings, opened with the rail's gear or Cmd/Ctrl+, (bots.md section 7). A page, not a window:
 // the rail's list of bots gives way to "Back to chats" and the list of sections, and the chosen
 // section stands where the chat was. A section is rows; a row that holds more opens a page one
-// level down, with a way back. It opens on Providers (Accounts on a gateway). Escape, or Back to
+// level down, with a way back. It opens on Your plan (Accounts on a gateway). Escape, or Back to
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
 import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
 import {
+  Fragment,
   useContext,
   useEffect,
   useId,
@@ -28,6 +29,7 @@ import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
+import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -50,6 +52,7 @@ import {
   LinkIcon,
   MachineIcon,
   PaletteIcon,
+  PhoneIcon,
   RefreshIcon,
   SettingsIcon,
   ShieldIcon,
@@ -73,6 +76,7 @@ function useNarrow(): boolean {
 
 import {
   sectionNameOn,
+  sectionsOn,
   SETTINGS_SECTIONS,
   SettingsSlotsContext,
   type SettingsSection,
@@ -316,14 +320,14 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
     if (draft === null) return;
     const next = Number(draft);
     if (!Number.isInteger(next) || next < 1 || next > 1440) {
-      setError("A turn time limit is a whole number of minutes from 1 to 1440.");
+      setError("Use a whole number of minutes from 1 to 1440.");
       return;
     }
     setError(null);
     setDraft(null);
     if (next === minutes) return;
     void send({ type: "setTurnLimit", minutes: next }).then(
-      () => announce(`Turn time limit set to ${next} minutes`),
+      () => announce(`Replies stop after ${next} minutes`),
       (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
     );
   };
@@ -333,14 +337,14 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
         <span className="b-row-main">
           <span>
             <label htmlFor="turn-limit-input" id="turn-limit-label">
-              Turn time limit
+              Stop a reply that runs longer than
             </label>
-            <InfoTip id="turn-limit-note" about="Turn time limit" />
+            <InfoTip id="turn-limit-note" about="stopping a long reply" />
           </span>
           <small>
             {engine
-              ? "Stops any bot's turn that runs this long, whichever device started it."
-              : "Stops a turn started on this device when it runs this long."}
+              ? "For every bot, whichever device started the reply."
+              : "For replies started on this device."}
           </small>
         </span>
         <span className="turn-limit-field">
@@ -377,8 +381,8 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
       </div>
       <InfoCard id="turn-limit-note">
         {engine
-          ? `At the limit Clawtrate stops the turn so it doesn't hang. The turn ends with a note naming the limit; send a message to pick up where it left off. It applies to every turn on ${machineName(state.connection)}, whichever device started it.`
-          : "At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts."}
+          ? `At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on ${machineName(state.connection)}, whichever device started it.`
+          : "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts."}
       </InfoCard>
       {error && (
         <div className="form-error" role="alert">
@@ -408,7 +412,7 @@ export function Settings({
   accounts: AccountsState;
   bots: readonly Bot[];
   waitingMessages: string;
-  /** The section to open on; otherwise Providers (Accounts on a gateway). */
+  /** The section to open on; otherwise Your plan (Accounts on a gateway). */
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
   initialAccount?: string | null;
@@ -434,7 +438,9 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  const [section, setSectionState] = useState<Section>(() => initialSection ?? "accounts");
+  const [section, setSectionState] = useState<Section>(
+    () => initialSection ?? (engine ? "usage" : "accounts"),
+  );
   const sectionName = (id: Section, name: string) => sectionNameOn(engine, id, name);
   const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
@@ -453,12 +459,15 @@ export function Settings({
   const announce = (text: string) => {
     if (stillOn()) announceHere(text, stillOn);
   };
-  const setSection = (next: Section) => {
+  // Your iPhone's presses: each opens Computers at the bots' computer and presses its Make a code.
+  const [phoneAsk, setPhoneAsk] = useState(0);
+  const setSection = (next: Section, phone = false) => {
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
       setPageState(null);
       setPane("section");
+      if (phone) setPhoneAsk((n) => n + 1);
     });
     find("#b-section-title")?.focus();
   };
@@ -645,9 +654,11 @@ export function Settings({
   );
 
   const accountsSection = useAccountsSection({
-    // On the engine, Providers stands in this section's place and looks at the agents itself, once
-    // each time it is opened: this section's own look on opening and its finder ask nothing more.
-    refreshOnOpen: section !== "updates" && !(engine && section === "accounts"),
+    // On the engine, Subscriptions stands in this section's place and looks at the agents itself,
+    // once each time it is opened: this section's own look on opening and its finder ask nothing
+    // more, nor does Your plan, where Settings opens.
+    refreshOnOpen:
+      section !== "updates" && !(engine && (section === "accounts" || section === "usage")),
     shown: section === "accounts" && !engine,
     accounts,
     bots,
@@ -719,6 +730,7 @@ export function Settings({
     onClose,
     announce,
     initialMachine,
+    phoneAsk,
   });
 
   const sectionView = (): SectionView => {
@@ -763,10 +775,13 @@ export function Settings({
             <div className="settings-cards settings-general">
               <h4 className="b-group">Conversation</h4>
               <div className="facts settings-card">
-                <ShownSwitches announce={announce} />
                 <TurnLimitRow announce={announce} />
               </div>
               <QuietHoursRow announce={announce} />
+              <h4 className="b-group">For experts</h4>
+              <div className="facts settings-card">
+                <ShownSwitches announce={announce} />
+              </div>
             </div>
           ),
           foot: null,
@@ -852,18 +867,31 @@ export function Settings({
     <nav className="b-nav" aria-label="Settings" ref={navRef}>
       {backToChats}
       <h2 id="settings-title">Settings</h2>
-      {SETTINGS_SECTIONS.map(([id, label]) => (
-        <button
-          key={id}
-          type="button"
-          className="b-nav-item"
-          aria-current={id === section ? "page" : undefined}
-          onClick={() => setSection(id)}
-        >
-          <SectionIcon id={id} engine={engine} />
-          <span>{sectionName(id, label)}</span>
-          <ChevronIcon className="b-nav-chevron" />
-        </button>
+      {sectionsOn(engine).map(([id, label]) => (
+        <Fragment key={id}>
+          <button
+            type="button"
+            className="b-nav-item"
+            aria-current={id === section ? "page" : undefined}
+            onClick={() => setSection(id)}
+          >
+            <SectionIcon id={id} engine={engine} />
+            <span>{sectionName(id, label)}</span>
+            <ChevronIcon className="b-nav-chevron" />
+          </button>
+          {engine && id === "gateway" && (
+            <button
+              type="button"
+              className="b-nav-item"
+              data-testid="settings-your-phone"
+              onClick={() => setSection("gateway", true)}
+            >
+              <PhoneIcon />
+              <span>{MACHINES_WORDS.yourPhone}</span>
+              <ChevronIcon className="b-nav-chevron" />
+            </button>
+          )}
+        </Fragment>
       ))}
       <p className="b-nav-foot" data-testid="settings-version">
         Clawtrate {footVersion}

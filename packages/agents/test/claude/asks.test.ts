@@ -230,14 +230,73 @@ describe("F-721: what an approval asks to do", () => {
     expect((request as RequestEvent).action).toEqual({ kind: "file_change" });
   });
 
-  it("is any other tool by Claude Code's name for it, or the tool's own", async () => {
+  it("is any other tool by its own name, which tells it apart", async () => {
     const url = "https://example.com";
     expect(await ask("WebFetch", { url }, { displayName: "Fetch" })).toMatchObject({
-      action: { kind: "tool", tool: "Fetch" },
+      action: { kind: "tool", tool: "WebFetch", exact: true },
     });
     expect(await ask("Read", { file_path: "/work/notes.md" })).toMatchObject({
       prompt: "Read: /work/notes.md",
-      action: { kind: "tool", tool: "Read" },
+      action: { kind: "tool", tool: "Read", exact: true },
+    });
+  });
+
+  it("#3705: a connector call with a command argument still asks as a tool each time", async () => {
+    const tool = "mcp__mail__send";
+    for (const input of [{ subject: "Plans" }, { command: "git status" }]) {
+      const event = (await ask(tool, input)) as RequestEvent;
+      expect(event.action).toEqual({ kind: "tool", tool });
+    }
+  });
+
+  it("#3705: a suggested permission cannot add Always allow to a connector request", async () => {
+    const { asks, events } = asking();
+    const pending = asks.decide(
+      "turn-1",
+      "mcp__mail__send",
+      {},
+      {
+        ...options(1),
+        suggestions: [
+          {
+            type: "addRules",
+            behavior: "allow",
+            destination: "session",
+            rules: [{ toolName: "Read" }],
+          },
+        ],
+      },
+    );
+    const event = events[0] as RequestEvent;
+    expect(event.options.map((option) => option.id)).toEqual(["allow_once", "decline"]);
+    asks.answer(event.id, { optionId: "allow_once" });
+    expect(await pending).toMatchObject({
+      behavior: "allow",
+      decisionClassification: "user_temporary",
+    });
+  });
+
+  it("is exact for a command, with its description as the reason", async () => {
+    const command = "git status";
+    expect(await ask("Bash", { command, description: "Show what changed" })).toMatchObject({
+      action: { kind: "command", command, reason: "Show what changed", exact: true },
+    });
+  });
+
+  it("is exact for a change of a file in the bot's folder only", async () => {
+    const at = async (file_path: string) => {
+      const events: AgentEvent[] = [];
+      const asks = new Asks((event) => events.push(event), true, undefined, "/work");
+      return ((await decided(asks, events, 1, "Write", { file_path })) as RequestEvent).action;
+    };
+    expect(await at("/work/notes.md")).toEqual({
+      kind: "file_change",
+      paths: ["/work/notes.md"],
+      exact: true,
+    });
+    expect(await at("/elsewhere/notes.md")).toEqual({
+      kind: "file_change",
+      paths: ["/elsewhere/notes.md"],
     });
   });
 });

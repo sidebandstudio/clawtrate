@@ -53,7 +53,7 @@
   - button "Routines"
   - button "This Mac, running." [expanded]
   - button "Settings"
-  - menu "Machine and settings":
+  - menu "Computer and settings":
     - strong: This Mac
     - text: Running
     - separator

@@ -49,6 +49,8 @@ import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
   accountName,
+  EFFORT_LABEL,
+  EFFORT_SAVED,
   effortFor,
   firstModel,
   kindWord,
@@ -258,7 +260,7 @@ export function BotSettings({
     setPickEffort(null);
     setChoicesRead(accounts.readOn ?? shownStamp(connection));
   }
-  const go = (next: View, focus = "[data-bs-focus]", pick: string | null = null) => {
+  const go = (next: View, focus: string | null = "[data-bs-focus]", pick: string | null = null) => {
     // From an answer, `bot` is the bot it was asked for (#781): once another is drawn, its page stays.
     if (drawnBot.current !== bot.id) return;
     setView(next);
@@ -268,7 +270,7 @@ export function BotSettings({
     setPick(pick);
     setPickModel(null);
     setPickEffort(null);
-    focusIn(focus);
+    if (focus) focusIn(focus);
   };
 
   // "Change model" or "Change account" under a message the bot couldn't run (#663), or "Set what
@@ -284,7 +286,13 @@ export function BotSettings({
   }
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
-    setView(request.part === "model" || request.part === "job" ? "main" : "account");
+    setView(
+      request.part === "model" || request.part === "job"
+        ? "main"
+        : request.part === "rules"
+          ? "rules"
+          : "account",
+    );
     setError(null);
     setPick(null);
   }
@@ -529,7 +537,7 @@ export function BotSettings({
         setSkill(opened);
         go("skill");
       }}
-      onAdd={() => go("skill-add", "[data-testid='skill-add'] input")}
+      onAdd={() => go("skill-add", null)}
       onUndone={() => setRemovedSkill(null)}
       announce={announce}
     />
@@ -581,6 +589,15 @@ export function BotSettings({
             });
             announce(said);
           }}
+          remove={async (action) => {
+            await bridge.invoke({
+              type: "removeAllowedAction",
+              botId: bot.id,
+              action,
+              stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+            });
+            announce(`${name} asks again next time`);
+          }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
       </div>
@@ -619,7 +636,7 @@ export function BotSettings({
           effort: nextEffort,
           stamp: await screenStamp(bridge, shownOn),
         });
-        announce(nextModel !== model ? "Model saved" : "Effort saved");
+        announce(nextModel !== model ? "Model saved" : EFFORT_SAVED);
       } catch (failure) {
         setError(
           `Couldn't save the model: ${failure instanceof Error ? failure.message : String(failure)}`,
@@ -638,7 +655,7 @@ export function BotSettings({
           effort: nextEffort,
           stamp: await screenStamp(bridge, shownOn),
         });
-        announce("Effort saved");
+        announce(EFFORT_SAVED);
       } catch (failure) {
         setError(
           `Couldn't save the effort: ${failure instanceof Error ? failure.message : String(failure)}`,
@@ -731,10 +748,8 @@ export function BotSettings({
                     const was = binding.effort;
                     const effort = effortFor(row, was);
                     if (was && levels.length > 0 && !levels.includes(was) && effort) {
-                      // A model goes by its name (rule 18).
-                      const named = row?.name || next;
                       setEffortNote(
-                        `Effort is now ${levelWord(effort)}: ${named} doesn't offer ${levelWord(was)}.`,
+                        `${EFFORT_LABEL} is now ${levelWord(effort)}: this model doesn't offer ${levelWord(was)}.`,
                       );
                       setTimeout(() => setEffortNote(null), 4000);
                     }

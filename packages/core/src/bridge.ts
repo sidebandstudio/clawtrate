@@ -139,6 +139,7 @@ import type {
   BotClosedTo,
   AgentInstallEnd,
   AgentSignInStart,
+  AllowedAction,
   EngineAgentKind,
   ImportHome,
   ImportPreview,
@@ -303,7 +304,9 @@ export type BridgeCommand =
   | { type: "otherComputerRead"; text: string }
   | { type: "otherComputerConnect"; text: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
-  | { type: "otherComputerForget" }
+  | { type: "otherComputerForget"; homeId?: string }
+  | { type: "useBotHome"; homeId: string }
+  | { type: "retryBotHome"; homeId: string }
   | { type: "otherComputerPhoneCode"; retry?: boolean }
   /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
@@ -984,6 +987,8 @@ export type BridgeCommand =
       verifyAccountModel?: boolean;
       /** What the person said the bot is for: kept in its instructions (`bot-job.ts`). */
       job?: string;
+      /** Whether it asks before changes; none is the engine's default, which asks. */
+      permissions?: "full" | "ask";
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
     }
@@ -1101,6 +1106,8 @@ export type BridgeCommand =
    * change), as a whole; null clears them.
    */
   | { type: "setBotRules"; botId: string; rules: BotRulesChange | null; stamp: GatewayStamp }
+  /** Takes one action off the bot's list: it asks again next time. */
+  | { type: "removeAllowedAction"; botId: string; action: AllowedAction; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
   /** On the engine: which other bots may not message the bot; null opens it to every bot. */
@@ -1495,6 +1502,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerConnect: OtherComputerAnswer;
   otherComputerUse: void;
   otherComputerForget: void;
+  useBotHome: boolean;
+  retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
@@ -1705,6 +1714,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotComputer: void;
   setBotUsesProfile: void;
   setBotRules: void;
+  removeAllowedAction: void;
   setBotFastMode: void;
   setBotPermissions: void;
   setBotClosedTo: void;
@@ -2403,6 +2413,19 @@ function botRules(value: unknown): BotRulesChange {
   };
   if (Object.keys(rest).length > 0) throw new Error("invalid rules");
   return { deny: names(deny), ...(writeOnly === undefined ? {} : { writeOnly: names(writeOnly) }) };
+}
+
+/** One allowed action, as long as the engine keeps one (`ALLOWED_MAX_CHARS`). */
+function allowedAction(value: unknown): AllowedAction {
+  const { kind, ...rest } = record(value, "action");
+  const [key, ...more] = Object.keys(rest);
+  const fits =
+    more.length === 0 &&
+    ((kind === "command" && key === "command") ||
+      (kind === "file_change" && key === "path") ||
+      (kind === "tool" && key === "tool"));
+  if (!fits) throw new Error("invalid action");
+  return { kind, [key!]: shortText(rest[key!], 4096, "action") } as AllowedAction;
 }
 
 function botId(value: unknown): string {
@@ -3503,6 +3526,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         on: command.on,
         stamp: gatewayStampOf(command.stamp),
       };
+    case "removeAllowedAction":
+      return {
+        type: "removeAllowedAction",
+        botId: botId(command.botId),
+        action: allowedAction(command.action),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "setBotRules":
       return {
         type: "setBotRules",
@@ -3726,6 +3756,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.job === undefined
           ? {}
           : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
+        ...(command.permissions === undefined
+          ? {}
+          : { permissions: oneOf(command.permissions, ["full", "ask"], "permissions") }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "sendSetupMessage":
@@ -3891,6 +3924,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         computer: oneOf(command.computer, ["this", "other"] as const, "computer"),
       };
     case "otherComputerForget":
+      if (command.homeId === undefined) return { type: command.type };
+      return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "useBotHome":
+    case "retryBotHome":
+      return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "phoneWifiCode":
     case "phoneWifiOn":
     case "sharingOff":
@@ -5236,6 +5274,8 @@ class ViewerSession implements BridgeSession {
       case "otherComputerConnect":
       case "otherComputerUse":
       case "otherComputerForget":
+      case "useBotHome":
+      case "retryBotHome":
       case "otherComputerPhoneCode":
       case "phoneWifiCode":
       case "phoneWifiOn":
@@ -5440,6 +5480,7 @@ class ViewerSession implements BridgeSession {
       case "setBotClosedTo":
       case "setBotUsesProfile":
       case "setBotRules":
+      case "removeAllowedAction":
       case "listMemoryItems":
       case "readTurnContext":
       case "changeMemoryItem":

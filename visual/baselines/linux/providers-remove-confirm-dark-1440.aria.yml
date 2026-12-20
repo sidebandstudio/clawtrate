@@ -6,9 +6,10 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
@@ -17,9 +18,9 @@
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Claude Code · Work":
-  - button "Back to Providers"
-  - heading "Claude Code · Work" [level=3]
+- region "Your Claude plan · Work":
+  - button "Back to Subscriptions"
+  - heading "Your Claude plan · Work" [level=3]
   - button "Name Work"
   - term: Plan
   - definition: Team
@@ -28,11 +29,11 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
-  - text: Marlow moves to Claude Code · Max.
+  - text: Marlow moves to Your Claude plan · Max.
   - button "Remove…"
-  - alertdialog "Remove Claude Code · Work?":
-    - heading "Remove Claude Code · Work?" [level=2]
-    - paragraph: Marlow moves to Claude Code · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.
+  - alertdialog "Remove Your Claude plan · Work?":
+    - heading "Remove Your Claude plan · Work?" [level=2]
+    - paragraph: Marlow moves to Your Claude plan · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.
     - button "Cancel"
     - button "Remove"
   - status
