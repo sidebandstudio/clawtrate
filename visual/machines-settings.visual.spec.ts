@@ -332,6 +332,28 @@ for (const theme of ["dark", "light"] as const) {
         await expect(settings.getByText(/Can't reach/)).toHaveCount(0);
       });
 
+      test("#3744: the SSH machine's page while its engine restarts on its own update: said so, with nothing to press", async ({
+        page,
+      }) => {
+        const wait = { since: NOW.getTime() - 20_000, failed: 1 };
+        const settings = await open(page, theme, onBox({ status: "reconnecting", wait }));
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            }
+          ).clawtrateFixture;
+          fixture.setState((state) => ({ ...state, engineUpdate: { phase: "restarting" } }));
+        });
+        await machinePage(page, settings, "ssh");
+        const card = settings.getByTestId("other-waiting");
+        await expect(card.getByRole("status")).toHaveText("Engine restarting…");
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await picture(page, name("ssh-restarting"));
+      });
+
       test("F-150: the SSH machine's page once the host gave up: what to check, and Try again", async ({
         page,
       }) => {

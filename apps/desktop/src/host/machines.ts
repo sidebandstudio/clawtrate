@@ -31,6 +31,7 @@ import {
   ENGINE_SEND_LIMITS,
   engineLink,
   engineUrl,
+  RESTART_RETRY_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   handedForSave,
@@ -196,6 +197,8 @@ export type MachinesOptions = {
   giveUpMs?: number;
   /** How often it tries quietly once it gave up; `QUIET_RETRY_MS` unless a test shortens it. */
   quietRetryMs?: number;
+  /** The wait between dials while that engine restarts on its own update; `RESTART_RETRY_MS` unless a test shortens it. */
+  restartRetryMs?: number;
   /** Where the last view of the machine or computer in use is kept, to reopen on it at once. */
   views?: SavedViews;
 };
@@ -314,6 +317,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
   const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
   const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
+  const restartRetryMs = options.restartRetryMs ?? RESTART_RETRY_MS;
   let pairedComputers = computers.pairings();
   let kept = await kept$.load();
   let run: MachineRun | null = null;
@@ -608,12 +612,34 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const follow = () => {
     unfollow();
     const followed = client;
+    // The engine's own update restarts it and the forward stays up, so nothing else dials: its
+    // client is dialled again through that forward on an even, short wait, until the engine's
+    // welcome or the restart's wait ends. Any other drop waits as before.
+    let restartDial: ReturnType<typeof setTimeout> | undefined;
+    /** `on` is still the client in use, waiting for its engine's restart through the forward held. */
+    const restarting = (on: EngineClient) =>
+      on === client &&
+      !closed &&
+      forward !== null &&
+      on.state.connection.status === "reconnecting" &&
+      on.state.engineUpdate?.phase === "restarting";
+    const dialAgain = (on: EngineClient) => {
+      if (restartDial !== undefined || !restarting(on)) return;
+      restartDial = setTimeout(() => {
+        restartDial = undefined;
+        // Read again when it is due: the restart's wait may have ended meanwhile.
+        if (restarting(on) && !dialing) on.retry();
+      }, restartRetryMs);
+    };
+    // Following again (a switch) clears the wait: the client's state now says whether one is due.
+    if (followed) dialAgain(followed);
     const unsubscribe =
       followed?.store.subscribe(() => {
         if (followed !== client) return;
         if (followed.state.connection.error?.code === DEVICE_SESSION_ENDED) endPairing();
         // Only the client in use: the one it replaced may still say something after the swap.
         if (followed.state.discovery.botsRead) carried = null;
+        dialAgain(followed);
         refresh();
       }) ?? (() => {});
     // A phone that joined with a code made here, as that engine says it, by the code's id.
@@ -625,6 +651,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         refresh();
       }) ?? (() => {});
     unfollow = () => {
+      clearTimeout(restartDial);
       unsubscribe();
       unpaired();
     };
