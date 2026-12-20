@@ -418,6 +418,19 @@ describe("make_bot", () => {
     },
   );
 
+  it("gives the new bot no profile when the person turned its maker's off", async () => {
+    const e = await engine();
+    e.commit("bot.update", { botId: "ada", usesProfile: false });
+    await e.finish();
+    const main = e.mainOf("ada");
+    await e.say(main);
+    expect((await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).error).toBe(
+      false,
+    );
+    expect(e.bot("scout")?.usesProfile).toBe(false);
+    await e.finish();
+  });
+
   it("copies a subscription changed in the same write, which never waits", async () => {
     const e = await engine();
     const added = e.commit("subscription.add", {

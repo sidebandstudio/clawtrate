@@ -182,11 +182,13 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
       events: [
         {
           ...reserved,
-          // Its rules are the maker's: a bot can't make one that may do more than it may.
+          // Its rules and its use of the profile are the maker's: a bot can't make one that may do
+          // more than it may.
           payload: {
             ...reserved.payload,
             modelSubscription: maker.modelSubscription,
             ...(maker.rules === null ? {} : { rules: maker.rules }),
+            ...(maker.usesProfile ? {} : { usesProfile: false }),
           },
         },
         ...others,
