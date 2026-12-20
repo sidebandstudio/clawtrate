@@ -1265,7 +1265,9 @@ What a turn runs on is the task's choice over the bot's, field by field (`choice
 
 Fast is off unless a client turned it on, with `bot.create`, `bot.update` or `task.model.set`; no tool of a bot's agent sets it. Even then it goes to the agent only when the kept list says the model can run fast; when it can't, the task's `fastUnavailable` says so.
 
-A program that will not run the turn's model, effort or speed fails the turn with `failureKind` `model-refused` and `failureMessage` `MODEL_REFUSED_LINE`, the line a person reads. When the program gave its own words, the turn also has `failureDetail`: those words on one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS` (300), so a wrong reading of them can be seen (schema 26). No other failure has it. Such a turn also has `failureChoice`: the model the turn asked its program for, when it named one, so an app can name it.
+A program that will not run the turn's model, effort or speed fails the turn with `failureKind` `model-refused` and `failureMessage` `MODEL_REFUSED_LINE`, the line a person reads. When the program gave its own words, the turn also has `failureDetail`: those words on one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS` (300), so a wrong reading of them can be seen (schema 26). Such a turn also has `failureChoice`: the model the turn asked its program for, when it named one, so an app can name it.
+
+From schema 71, a failed turn has `failureKind` `busy` when Claude Code reports the assistant error `overloaded` or [status 529](https://platform.claude.com/docs/en/api/errors) on its result, or Codex reports `serverOverloaded` in `codexErrorInfo`. The engine names the agent that ran the turn in `failureMessage` and keeps the program's words in `failureDetail` as for a refused model. The words never decide the kind. A busy service leaves the subscription's usage limits alone.
 
 ### Subscriptions
 
