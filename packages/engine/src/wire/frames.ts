@@ -135,6 +135,12 @@ export interface Message {
    */
   heardUpTo?: number;
   /**
+   * On a bot's whole message in a turn: words on the way to its answer, the program's commentary
+   * or words a later action of the turn followed (`TaskAnswer`). Absent on the answer, on every
+   * other message, and on every message from before the engine marked them (schema 67).
+   */
+  progress?: true;
+  /**
    * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
    * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other
    * message. An app from before briefs reads only `text`.
