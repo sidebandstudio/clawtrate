@@ -1,0 +1,67 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats, This Mac"
+          - button "Otto, working, 14 tasks, unread, home server operations, This Mac": Otto home server operations This Mac
+          - button "New task with Otto, This Mac"
+        - listitem:
+          - button "Pip's chats, This Mac"
+          - button "Pip, a run failed, 4 tasks, unread, planning, This Mac": Pip planning This Mac
+          - button "New task with Pip, This Mac"
+        - listitem:
+          - button "Otto's chats, Studio" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations, Studio": Otto home server operations Studio
+          - button "New task with Otto, Studio"
+          - list "Otto's tasks, Studio":
+            - listitem:
+              - button "Main, Studio": Main
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working, Studio": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again, Studio" [disabled]
+            - listitem:
+              - button "Studio storage, Studio": Studio storage
+              - button "Settle Studio storage, Studio"
+            - listitem:
+              - button "Weekly backup check, unread, Studio": Weekly backup check
+              - button "Settle Weekly backup check, Studio"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Pip's chats, Studio"
+          - button "Pip, a run failed, 4 tasks, unread, planning, Studio": Pip planning Studio
+          - button "New task with Pip, Studio"
+        - listitem:
+          - button "Otto's chats, Office"
+          - button "Otto, working, 14 tasks, unread, home server operations, Office": Otto home server operations Office
+          - button "New task with Otto, Office"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "Studio, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Studio. Show details.": Otto Studio
+  - button "Show work panel"
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

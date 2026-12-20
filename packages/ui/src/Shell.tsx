@@ -222,7 +222,9 @@ export function Shell({
    */
   cover?: ReactNode;
 }) {
+  const bridge = useBridge();
   const send = useCommand();
+  const { botHomeId, botHomes } = state;
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
   const interactive = canWrite(state.connection, info) && state.connection.saved === undefined;
   // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
@@ -327,6 +329,7 @@ export function Shell({
   const [workWide, setWorkWide] = useState(false);
   // In the one-pane layout the rail and the conversation take turns.
   const [view, setView] = useState<"list" | "detail">("detail");
+  if (botHomes && !bot && view === "detail" && !routines) setView("list");
   const shellRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -850,7 +853,10 @@ export function Shell({
   // (every task slot taken, say) leaves this view without the task, and says why.
   // Only the latest open of a task decides its refusal: a late answer to an earlier
   // one says nothing about now.
-  const taskKey = task?.key ?? null;
+  // The host can publish focus before it answers the press. Never open or mark the
+  // remembered chat while the exact destination is still being verified.
+  const opening = selection.openingHome === botHomeId;
+  const taskKey = opening ? null : (task?.key ?? null);
   const panelShows = `${bot?.id ?? ""}\n${taskKey ?? ""}`;
   useEffect(() => {
     const wanted = focusCreatedComposer.current;
@@ -873,6 +879,11 @@ export function Shell({
     return () => cancelAnimationFrame(frame);
   }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [openedHome, setOpenedHome] = useState(botHomeId);
+  if (openedHome !== botHomeId) {
+    setOpenedHome(botHomeId);
+    setRefusals(new Map());
+  }
   const opens = useRef({ count: 0, latest: new Map<string, number>() });
   const setRefusal = useCallback((key: string, error: string | null) => {
     setRefusals((now) => {
@@ -888,7 +899,8 @@ export function Shell({
       const asked = (opens.current.count += 1);
       opens.current.latest.set(key, asked);
       const settle = (error: string | null) => {
-        if (opens.current.latest.get(key) !== asked) return;
+        if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
+          return;
         // Settled: any answer still to come is to an earlier open, and is ignored without it.
         opens.current.latest.delete(key);
         setRefusal(key, error);
@@ -902,7 +914,7 @@ export function Shell({
         (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
       );
     },
-    [send, setRefusal],
+    [send, setRefusal, bridge, botHomeId],
   );
   const shown = useRef<string | null>(null);
   useEffect(() => {
@@ -911,9 +923,10 @@ export function Shell({
     void open(taskKey);
     return () => {
       shown.current = null;
-      void send({ type: "closeSession", key: taskKey });
+      if (bridge.getState().botHomeId === botHomeId)
+        void send({ type: "closeSession", key: taskKey });
     };
-  }, [taskKey, send, open]);
+  }, [taskKey, send, open, bridge, botHomeId]);
   // File cards can read only an open task. Preview keeps the run's task open
   // without replacing the chat this window remembers.
   const runKey = routines?.run && "sessionKey" in routines.run ? routines.run.sessionKey : null;
@@ -921,12 +934,11 @@ export function Shell({
   useEffect(() => {
     if (!previewKey) return;
     void open(previewKey, true);
-    return () => void send({ type: "closeSession", key: previewKey });
-  }, [previewKey, open, send]);
-  // The web bridge opens this view's tasks again after it reconnects to the host. One the host
-  // refuses then is no longer held here, and the task shown says why, as for a refused open,
-  // unless an open of it the Shell asked for since is still to answer.
-  const bridge = useBridge();
+    return () => {
+      if (bridge.getState().botHomeId === botHomeId)
+        void send({ type: "closeSession", key: previewKey });
+    };
+  }, [previewKey, open, send, bridge, botHomeId]);
   // What the engine found to bring over, read when the first run opens, and again on each engine
   // the app connects to (a machine set up from here is another); the run itself is held here, so it
   // carries on after its sheet is closed.
@@ -997,6 +1009,7 @@ export function Shell({
     gatewaySeen();
     onOpenSettings("accounts");
   }, [signedInBacks, gatewaySeen, onOpenSettings]);
+  // A refused reopen belongs to the task on screen only until a newer open.
   useEffect(
     () =>
       bridge.onReopenRefused?.((key, error) => {
@@ -1032,6 +1045,7 @@ export function Shell({
   const readTask = useCallback(
     (key: string, explicitToo: boolean) => {
       if (
+        bridge.getState().botHomeId !== botHomeId ||
         savedRef.current ||
         keptRef.current.has(key) ||
         (!explicitToo && (markersRef.current[key] ?? null) !== null)
@@ -1041,7 +1055,7 @@ export function Shell({
         forgetRead(key),
       );
     },
-    [send, forgetRead],
+    [send, forgetRead, bridge, botHomeId],
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
@@ -1353,7 +1367,7 @@ export function Shell({
     }
     // Re-shown from under Routines, the conversation is the destination even though
     // view and taskKey did not change.
-  }, [view, taskKey, routinesOpen]);
+  }, [view, taskKey, routinesOpen, botHomeId]);
 
   // One connection state drives the strip, the footer and the composer.
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
@@ -1926,6 +1940,8 @@ export function Shell({
         <Rail
           id="bots-rail"
           pictures={railWidth === RAIL_PICTURES && !settingsWide}
+          botHomes={botHomes}
+          botHomeId={botHomeId}
           bots={selection.listed}
           knownBotIds={state.bots.map((bot) => bot.id)}
           tasksByBot={state.tasksByBot}
@@ -2031,7 +2047,7 @@ export function Shell({
             </PanelBoundary>
           ) : (
             <PanelBoundary
-              key="conversation"
+              key={`conversation:${botHomeId ?? ""}`}
               shows={panelShows}
               onFailed={onConversationFailed}
               {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
@@ -2081,7 +2097,7 @@ export function Shell({
                         online={online}
                         current={current}
                         toggleRef={toggleRef}
-                        inert={drawerOpen || inert || wideShown}
+                        inert={drawerOpen || inert || wideShown || opening}
                         {...(state.connection.engine ? {} : { onShowComputer: showComputer })}
                         updatingWords={updating ? updatingStripWords(updating).text : null}
                         onFirstBot={
@@ -2123,7 +2139,7 @@ export function Shell({
           />
           {panelOpen && !routines && (
             <PanelBoundary
-              key="work"
+              key={`work:${botHomeId ?? ""}`}
               className="work-panel"
               rootRef={panelRef}
               shows={panelShows}
