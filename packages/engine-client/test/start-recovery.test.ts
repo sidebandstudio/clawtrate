@@ -331,10 +331,13 @@ describe("F-782: a start whose answer never came, on a real engine", () => {
     me.cut.after = (frame) => frame.kind === "import.start";
     const starting = start();
     await until(me.client, (state) => state.connection.status === "reconnecting");
+    const replacement = await engine([], { importFrom });
     await on.close();
-    await engine([], { port: on.port, importFrom });
+    me.routeTo(replacement);
     me.clock.advance(2 * RETRY_FIRST_MS);
     await until(me.client, (state) => state.connection.status === "connected");
+    expect(me.sockets.at(-1)!.requested).toBe(on.address);
+    expect(me.client.state.connection.gatewayId).toBe(replacement.engineId);
     const { ref } = (await starting) as { ref: string };
     expect(sent("import.start", me)).toHaveLength(1);
     expect(me.sockets.at(-1)!.sent.some((frame) => frame.kind === "import.start")).toBe(false);

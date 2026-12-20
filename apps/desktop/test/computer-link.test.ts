@@ -81,7 +81,7 @@ it("#3348: the connection can import only code verification from Security", () =
 });
 
 it.skipIf(process.platform === "win32")(
-  "#3348: a private invitation passes a stream once, after both checks, and closes on Stop, timeout or either exit",
+  "#3348: a private invitation needs a receipt and closes on Stop, timeout or either exit",
   () => {
     // Keep the Unix socket address short even when the runner's temporary path is long.
     const dir = tempDir("ct-link-", "/tmp");

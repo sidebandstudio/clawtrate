@@ -472,8 +472,11 @@ export function ArchivedGroup({
 // The actions ----------------------------------------------------------------------
 
 /** The rail's notice for one action: a refusal, or what an action did beyond its name, with a way back. */
-/** A notice's button. `undo`: it puts back what was just done, and Cmd/Ctrl+Z runs it (#3355). */
-type NoticeAction = { label: string; onSelect: () => void; undo?: boolean };
+/**
+ * A notice's button. `undo`: it puts back what was just done, and Cmd/Ctrl+Z runs it (#3355).
+ * `disabled`: shown but not usable, and Cmd/Ctrl+Z doesn't run it.
+ */
+type NoticeAction = { label: string; onSelect: () => void; undo?: boolean; disabled?: boolean };
 
 export type RailNotice = {
   text: string;
@@ -536,7 +539,7 @@ export function RailNoticeLine({
       });
   };
   // Its Undo, which Cmd/Ctrl+Z runs while the notice is shown, as a press of it does (#3355).
-  const undo = [notice.action, notice.second].find((action) => action?.undo);
+  const undo = [notice.action, notice.second].find((action) => action?.undo && !action.disabled);
   useUndoOffer(
     undo
       ? () =>
@@ -574,6 +577,7 @@ export function RailNoticeLine({
               type="button"
               className="button"
               data-size="sm"
+              disabled={action.disabled}
               onClick={() =>
                 leave(() => {
                   action.onSelect();
