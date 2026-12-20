@@ -12,6 +12,10 @@ pnpm visual         # the fixture mode's screens: their words, rule checks and b
 pnpm mobile:check   # on a Mac, after pnpm mobile:build: the iOS app in the Simulator (see ios.md)
 ```
 
+Run `pnpm check:changed` while you work. It checks the branch against its merge base with `origin/main` and includes staged, unstaged and new files. Pass a different base as the first argument. A change confined to unit test files runs those tests and checks their projects. Moving or removing a TypeScript file, or changing project or dependency settings, runs all unit tests and typechecks.
+
+An unchanged local run reuses the last successful result. If you edit only the contents of tests in that result, it rechecks those files and their projects. The checker saves input digests in `node_modules/.cache/check-changed` and checks the inputs again before saving it. Use `pnpm check:changed --fresh` to run the checks again. CI, runs with test exclusions and real-agent runs always run fresh.
+
 None of these checks require OpenClaw or a real agent program. `test/no-machine-openclaw.test.ts` fails if a test or tool starts reaching a machine-wide OpenClaw install.
 
 Each `pnpm test` run has a temporary folder of its own, `ctu-<pid>-<random>` in the system's temporary folder, which the tests and the programs they start get as `TMPDIR`, `TMP` and `TEMP` ([`test/run-temp.ts`](../../test/run-temp.ts)). The run removes it when it ends, and a run removes the folder a killed run left once it is a day old. When every test passed, anything left in it fails the run, with each entry's name and the files that name its prefix; jiti's and Node's caches are allowed. A run with a name filter (`-t`) that left a whole file unrun is not judged: that file's hooks never ran, so what it made while it was collected is still there. A test that needs a temporary folder can make it with `tempDir` from [`test/temp-dir.ts`](../../test/temp-dir.ts), which removes it when the test ends, pass or fail, or, for a folder made outside a test, when its file ends.
