@@ -10996,6 +10996,24 @@ describe("the iOS app", () => {
       try {
         await steps("choices-3824-largest", [still]);
         await shoot("choices-3824-largest");
+        // The answer bar, composer and keyboard leave a strip of the chat, and a drag from it down
+        // into the keyboard puts the keyboard away, as for a person.
+        const strip = await waitForLayout("a strip of the chat above the answer bar", (at) => {
+          const { x, top, bottom } = shown(at);
+          const composer = at.get("composer")?.[0];
+          return composer && bottom - top >= TOUCH.taskRow ? { x, top, bottom, composer } : null;
+        });
+        await steps("choices-3824-largest-keyboard-away", [
+          {
+            swipe: {
+              start: `${strip.x}, ${Math.round((strip.top + strip.bottom) / 2)}`,
+              end: `${strip.x}, ${strip.composer.y2 + 120}`,
+              duration: 800,
+            },
+          },
+          waitGone({ id: "answer-bar" }),
+          still,
+        ]);
         expect(await read("choices-3824-largest")).toEqual(sent);
         await steps("choices-3824-largest-draft", [see(draft)]);
       } finally {
