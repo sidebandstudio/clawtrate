@@ -436,7 +436,7 @@ export function retentionAccount(
 // The run line ------------------------------------------------------------------------
 
 export type RunLine = {
-  /** "Worked for 1m 12s", "Stopped after 40s", "Failed after 12s". */
+  /** "Worked for 1m 12s", "Stopped after 40s", "Couldn't finish after 12s". */
   label: string;
   /** The actions the run reported: those shown and those not kept. */
   actions: number;

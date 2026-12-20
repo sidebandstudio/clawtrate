@@ -19,6 +19,17 @@ export type CheckRecord = {
   deviceName?: string;
 };
 
+export type DeviceChoice = { runtime: string; type: string; label: string };
+
+/** An early boot's choice and result for the run that will use it. */
+export type EarlyBoot = {
+  run: string;
+  state: "booting" | "booted" | "failed";
+  choice?: DeviceChoice;
+  requestedType?: string;
+  message?: string;
+};
+
 export function newRun(): string {
   return randomBytes(24).toString("hex");
 }
@@ -52,7 +63,7 @@ export function readRecord(path: string): CheckRecord | null {
 }
 
 /** Written whole to a temporary file and renamed into place, so a reader never sees half a record. */
-export function writeRecord(path: string, record: CheckRecord): void {
+export function writeRecord(path: string, record: CheckRecord | EarlyBoot): void {
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
   renameSync(temp, path);

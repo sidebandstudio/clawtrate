@@ -230,6 +230,7 @@ test("#2761: editing a workflow checks its readers even when no TypeScript chang
   const calls = await run();
   expect(calls.vitest).toContain("./test/ci-plan.test.ts");
   expect(calls.vitest).toContain("./packages/engine/test/older-releases.test.ts");
+  expect(calls.vitest).toContain("./test/ci-keychain.test.ts");
   expect(calls.vitest).toContain("./test/ci-windows-gate.test.ts");
   expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
   expect(calls.vitest).not.toContain("./test/ci-ios-gate.test.ts");
@@ -370,6 +371,45 @@ test("#2761: previewing local checks neither runs tools nor saves or revokes a p
     expect(await run()).toEqual({});
   } finally {
     log.mockRestore();
+  }
+});
+
+test("#2761: a misplaced check fails before the test runner can report a pass", async () => {
+  const { put, run } = repository();
+  const missed = [
+    "packages/sample/src/stray.test.ts",
+    "apps/mobile/test/stray.test.tsx",
+    "test/stray.test.mts",
+    "test/stray.test.jsx",
+    "test/stray.test.cjs",
+    "test/stray.spec.ts",
+    "visual/stray.test.ts",
+    "e2e-engine/linux/stray.spec.ts",
+    "apps/mobile/simulator/nested/launch.test.ts",
+    "apps/mobile/simulator/device.spec.ts",
+  ];
+  for (const file of missed) put(file);
+  const started = vi.fn();
+  const checks = run([], started);
+  for (const file of missed) await expect(checks).rejects.toThrow(file);
+  expect(started).not.toHaveBeenCalled();
+});
+
+test("#2761: the Simulator, nested unit tests and browser specs keep their own names", async () => {
+  const { put, run } = repository();
+  put("apps/mobile/simulator/ios.test.ts");
+  put("e2e-updates/nested/launch.test.ts");
+  put("packages/sample/test/nested/tasks.test.ts");
+  put("e2e-engine/tasks.spec.ts");
+  put("visual/message.visual.spec.ts");
+  expect((await run()).oxlint).toHaveLength(5);
+});
+
+test("#2761: changing a spec or its setup checks the names used to recover an interrupted run", async () => {
+  for (const file of ["e2e-engine/tasks.spec.ts", "e2e/ports.ts"]) {
+    const { put, run } = repository();
+    put(file);
+    expect((await run()).vitest).toContain("./tools/dev-gateway/test/e2e-record.test.ts");
   }
 });
 

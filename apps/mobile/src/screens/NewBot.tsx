@@ -64,6 +64,7 @@ import {
   type NewBotDraft,
   type useNewBotDraft,
 } from "../presentation/new-bot.ts";
+import { modelName } from "../presentation/task-model.ts";
 import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, FONTS, stacked, useTheme } from "../theme/index.ts";
@@ -548,7 +549,13 @@ function NewBot({
                     <Txt size={13} color="text-muted">
                       Model
                     </Txt>
-                    <Txt>{redact(plan.model)}</Txt>
+                    <Txt>
+                      {redact(
+                        engine
+                          ? modelName(accounts.models, `${plan.provider}/${plan.model}`)
+                          : plan.model,
+                      )}
+                    </Txt>
                   </View>
                   <View style={{ flex: 1 }}>
                     <Txt size={13} color="text-muted">

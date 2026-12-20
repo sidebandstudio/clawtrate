@@ -119,8 +119,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const SECRET = "device-token-7f3a9c2e";
 const DISK = "agent:otto:disk";
 const PLAN = "agent:pip:plan";

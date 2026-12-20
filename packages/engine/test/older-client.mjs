@@ -102,6 +102,7 @@ const look = () => {
   const transcript = client.state.transcripts[taskId];
   if (transcript === undefined) return null;
   return {
+    status: transcript.status,
     history: transcript.items.map((item) => item.id),
     outbox: transcript.outbox.map((message) => message.id),
     runs: transcript.runs.map((run) => ({

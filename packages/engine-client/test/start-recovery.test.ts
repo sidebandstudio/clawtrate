@@ -131,6 +131,7 @@ const hello = (state: ClawtrateState) => ({
   gatewayId: state.connection.gatewayId,
   target: state.connection.target,
   hello: state.connection.hello,
+  clientId: state.connection.clientId!,
 });
 const readStamp = (state: ClawtrateState) => ({
   gatewayId: state.connection.gatewayId,
@@ -155,13 +156,14 @@ async function ready(
   const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
     (bot) => bot.source,
   );
-  const start = (who: Peer = me) =>
+  const start = (who: Peer = me, ref?: string) =>
     who.apply({
       type: "importStart",
       home: home!.id,
       bots,
       agent: "codex",
       stamp: readStamp(who.client.state),
+      ...(ref === undefined ? {} : { ref }),
     });
   const sent = (kind: string, who: Peer = me) =>
     who.sockets.flatMap(({ sent }) => sent).filter((frame) => frame.kind === kind);
@@ -296,6 +298,50 @@ describe("F-782: a start whose answer never came, on a real engine", () => {
     expect(
       await next.apply({ type: "importStarted", ref, stamp: hello(next.client.state) }),
     ).toMatchObject({ state: "started" });
+  });
+
+  it("#3114: losing the host reply after installation leaves all three later starts readable", async () => {
+    const { me, start, sent, recovery } = await ready({ withhold: true });
+    const refs = ["a", "b", "c", "d"].map((letter) => letter.repeat(32));
+    for (const [index, ref] of refs.entries()) {
+      const starting = start(me, ref);
+      await poll(() => sent("import.start").length === index + 1);
+      await cutAndBack(me);
+      await starting;
+      expect(recovery.held(ref)?.startId).toBe(sent("import.start")[index]!.id);
+    }
+    expect(recovery.held(refs[0]!)).toBeUndefined();
+    for (const ref of refs.slice(1))
+      expect(await me.apply({ type: "importStarted", ref, stamp: hello(me.client.state) })).toEqual(
+        {
+          state: "no-receipt",
+        },
+      );
+  });
+
+  it("#3135: a replacement client rejects reads and settles stamped by the first client with matching counters", async () => {
+    const { on, me, recovery, sent } = await ready();
+    const stamp = hello(me.client.state);
+    const ref = recovery.install(
+      recovery.attempt(stamp.gatewayId!, stamp.target),
+      `import-start:${"1".repeat(32)}`,
+    )!;
+    expect(await me.apply({ type: "importStarted", ref, stamp })).toEqual({ state: "no-receipt" });
+    const next = await peer(on.address, { recovery });
+    await until(next.client, (state) => state.connection.status === "connected");
+    const current = hello(next.client.state);
+    expect(current).toMatchObject({
+      gatewayId: stamp.gatewayId,
+      target: stamp.target,
+      hello: stamp.hello,
+    });
+    for (const type of ["importStarted", "importSettle"] as const)
+      await expect(next.apply({ type, ref, stamp })).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    expect(sent("import.started", next)).toHaveLength(0);
+    expect(sent("import.settle", next)).toHaveLength(0);
+    expect(await next.apply({ type: "importStarted", ref, stamp: current })).toEqual({
+      state: "no-receipt",
+    });
   });
 
   it("is read only on the very connection the window drew, a same-millisecond one too", async () => {

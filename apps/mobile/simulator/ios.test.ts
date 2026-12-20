@@ -36,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -92,11 +92,9 @@ import {
   countAttempts,
   displays,
   env,
-  expectNoLogTokens,
   frame,
   holdUntilShown,
   homeRow,
-  keepAppWarnings,
   launch,
   layout,
   lookWords,
@@ -147,6 +145,7 @@ import {
   typeInto,
   until,
   waitFor,
+  watchForLogTokens,
   waitForLayout,
   waitGone,
   whereAre,
@@ -490,7 +489,7 @@ function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
   if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
-let started = 0;
+const started = Date.now();
 const LATER_NOTE = "A later note from the check.";
 const FAR_CELL = "Far corner";
 const WIDE_TABLE = [
@@ -549,11 +548,6 @@ const browser = createServer((req, res) => {
   }
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
-});
-
-beforeAll(() => {
-  keepAppWarnings();
-  started = Date.now();
 });
 
 afterAll(async () => {
@@ -1259,7 +1253,7 @@ describe("the iOS app", () => {
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
       ]);
-      const since = Date.now();
+      const checkLog = watchForLogTokens();
       launchThrough();
       await steps("picture-engine", [
         waitFor({ id: "home" }, 120_000),
@@ -1268,8 +1262,8 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
         waitFor(lit(words), 60_000),
-        // The message's picture under it, read back from the engine and named once drawn.
-        scrollTo({ id: "sent-picture", text: lit(alt) }, "DOWN"),
+        // The message's picture above its words, read back from the engine and named once drawn.
+        scrollTo({ id: "sent-picture", text: lit(alt) }, "UP"),
       ]);
       // The exact picture sent, drawn from the bytes the engine gave. The picture is named as
       // soon as its bytes are in, before the image draws them and its frame takes their shape
@@ -1299,6 +1293,15 @@ describe("the iOS app", () => {
         20_000,
       );
       await shoot("sent-picture-engine");
+      // #3822: one message on its side: the picture first, the words directly beneath it.
+      const drawn = await layout();
+      const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
+      const bubble = drawn.get("turn-user")?.find((each) => each.text.includes(words));
+      expect(picture && bubble, "the sent picture and its words on screen").toBeTruthy();
+      expect(picture!.y2, "the picture's bottom against the words' top").toBeLessThanOrEqual(
+        bubble!.y1,
+      );
+      expect(Math.abs(picture!.x2 - bubble!.x2), "their right edges apart").toBeLessThanOrEqual(2);
 
       // Each connection the app made was its engine socket: one request, upgraded at once, that
       // names no credential and carries no cookie or Authorization. The picture was read on that
@@ -1338,10 +1341,7 @@ describe("the iOS app", () => {
       ]);
       // The credential is nowhere on screen, nor in the app's log since it launched.
       expect((await screenText()).includes(engine.credential)).toBe(false);
-      expectNoLogTokens(
-        appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS),
-        engine.credential,
-      );
+      checkLog(engine.credential);
     },
   );
 

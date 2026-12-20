@@ -12,6 +12,7 @@ import type {
   Command,
   Decider,
   Decision,
+  Message,
   NewEffect,
   NewEvent,
   Payload,
@@ -94,10 +95,8 @@ const changed = (checkIn: CheckIn, fields: Payload): NewEvent => ({
 export const lineZone = (schedule: Schedule): string =>
   schedule.kind === "cron" ? schedule.timeZone : "UTC";
 
-/** `at` as a line gives it: `2026-12-24 09:00 (UTC)`. */
-export function clockTime(at: number, timeZone: string): string {
-  if (Number.isNaN(new Date(at).getTime())) return "a time past what a date holds";
-  const parts = Object.fromEntries(
+function clockParts(at: number, timeZone: string) {
+  return Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", {
       timeZone,
       year: "numeric",
@@ -110,6 +109,12 @@ export function clockTime(at: number, timeZone: string): string {
       .formatToParts(new Date(at))
       .map((part) => [part.type, part.value]),
   );
+}
+
+/** `at` as a line gives it: `2026-12-24 09:00 (UTC)`. */
+export function clockTime(at: number, timeZone: string): string {
+  if (Number.isNaN(new Date(at).getTime())) return "a time past what a date holds";
+  const parts = clockParts(at, timeZone);
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} (${timeZone})`;
 }
 
@@ -117,6 +122,25 @@ export function clockTime(at: number, timeZone: string): string {
 export function missedLine(checkIn: CheckIn, slot: number): string {
   const when = clockTime(slot, lineZone(checkIn.schedule));
   return `The routine "${checkIn.name}" was missed at ${when}.`;
+}
+
+function missedFields(checkIn: CheckIn, dueAt: number) {
+  const timeZone = lineZone(checkIn.schedule);
+  const parts = clockParts(dueAt, timeZone);
+  const wallAt = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+  );
+  return {
+    kind: "routine-missed",
+    name: checkIn.name,
+    dueAt,
+    timeZone,
+    wallAt,
+  } satisfies Message["missedRun"];
 }
 
 /**
@@ -172,9 +196,16 @@ function run(
     // One line for a run of misses.
     if (checkIn.lastStatus !== "skipped-missed") {
       const at = task();
-      const line = { role: "system", text: missedLine(checkIn, due), status: "whole" };
       const ordinal = (state.messages(at).at(-1)?.ordinal ?? 0) + 1;
-      const payload = { messageId: newId(), ...line, ordinal, checkInId: checkIn.id };
+      const payload = {
+        messageId: newId(),
+        role: "system",
+        status: "whole",
+        ordinal,
+        checkInId: checkIn.id,
+        text: missedLine(checkIn, due),
+        missedRun: missedFields(checkIn, due),
+      };
       events.push({ kind: "message.sent", taskId: at, payload });
     }
   } else if (tooSoon) {

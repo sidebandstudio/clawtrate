@@ -2538,3 +2538,52 @@ if (OUT)
         await video?.saveAs(join(OUT!, `${name}.webm`));
       });
   });
+
+test("#3612: an expanded task source uses the missed run's chat wording and keeps earlier plain text", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await open(page, "dark");
+  const text = 'The routine "A_B" was missed at 2026-11-15 07:30 (America/New_York).';
+  const update = async (recorded: boolean) =>
+    page.evaluate(
+      ({ text, recorded }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, computer: "Garden studio" },
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((task) =>
+              task.key !== "agent:otto:dns-blocklist"
+                ? task
+                : {
+                    ...task,
+                    preview: text,
+                    ...(recorded && {
+                      missedRun: {
+                        kind: "routine-missed" as const,
+                        routineId: "c1",
+                        name: "A_B",
+                        dueAt: Date.UTC(2026, 10, 15, 12, 30),
+                        wallAt: Date.UTC(2026, 10, 15, 7, 30),
+                        timeZone: "America/New_York",
+                      },
+                    }),
+                  },
+            ),
+          },
+        }));
+      },
+      { text, recorded },
+    );
+  await update(false);
+  const dns = card(page, 1);
+  await dns.getByRole("button", { name: "1 source" }).click();
+  await dns.locator(".rbrief-source").click();
+  const words = quotes(page).locator(".rbrief-quote-words");
+  await expect(words).toHaveText(text);
+  await update(true);
+  await expect(words).toHaveText("“A_B” didn't run yesterday: Garden studio was away at 7:30 AM.");
+  await expect(quotes(page)).not.toContainText("was missed at");
+});
