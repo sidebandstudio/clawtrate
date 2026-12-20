@@ -159,7 +159,7 @@
       - button "Rules None"
     - region "Model":
       - heading "Model" [level=3]
-      - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
+      - button "Runs on, Your ChatGPT plan · Default. Open.": Runs on Your ChatGPT plan · Default
       - 'button "Model: Codex''s default"': Codex's default
     - region "Routines":
       - button "Routines"
