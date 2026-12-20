@@ -7,16 +7,13 @@ import {
   BRIEF_READS,
   gatewayStamp,
   type BriefRead,
-  type ClawtrateBridge,
-  type EngineLine,
   type Routine,
   type RoutineWrite,
 } from "@clawtrate/core";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
-import { RepeatIcon } from "../icons.tsx";
-import { zoneCity } from "../routines/schedule.ts";
+import { viewerZone, zoneCity } from "../routines/schedule.ts";
 import {
   briefHere,
   chatCreates,
@@ -26,7 +23,6 @@ import {
   errorText,
   newRoutine,
   OnLine,
-  pausedLine,
   RepeatCard,
   repeats,
   useHourClock,
@@ -35,9 +31,14 @@ import {
   type CreateAnswer,
   type Creation,
 } from "./Repeat.tsx";
+import {
+  cancelProposal,
+  newestProposal,
+  proposalKey,
+  useCancelled,
+  type Proposed,
+} from "./proposals.ts";
 import "./brief.css";
-
-type Proposed = Extract<EngineLine, { kind: "brief-proposed" }>;
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -58,8 +59,12 @@ export function readsWords(reads: readonly BriefRead["kind"][]): string {
   return `${text[0]!.toUpperCase()}${text.slice(1)}.`;
 }
 
-/** "weekdays at 8:00 AM New York", from the proposal as the bot gave it. */
-export function proposedWords({ days, time, timeZone }: Proposed): string {
+/** "weekdays at 8:00 AM New York": a proposal as the bot gave it, or a routine's days and time. */
+export function proposedWords({
+  days,
+  time,
+  timeZone,
+}: Pick<Proposed, "days" | "time" | "timeZone">): string {
   const [hour, minute] = time.split(":").map(Number) as [number, number];
   const clock = new Intl.DateTimeFormat("en-US", {
     timeZone: "UTC",
@@ -82,23 +87,15 @@ export function proposedWords({ days, time, timeZone }: Proposed): string {
 /** What is said on a day with nothing new, and on a day the brief can't be written. */
 export const QUIET_WORDS = "A short brief says so. If it can't run, this chat says why instead.";
 
-// Cancel leaves nothing in the record. Each app keeps the proposals it cancelled while it runs, by
-// engine, so the card stays closed when the chat is opened again; a new proposal comes open.
-const MAX_CANCELLED = 256;
-const cancelled = new WeakMap<ClawtrateBridge, Set<string>>();
-
-function cancelledHere(bridge: ClawtrateBridge, key: string): boolean {
-  return cancelled.get(bridge)?.has(key) ?? false;
+/** A routine's schedule in a proposal's words, or null for one the card can't hold. */
+function routineWords(routine: Routine, now: number): string | null {
+  const choice = choiceOf(routine, now);
+  if (choice === null) return null;
+  const timeZone = choice.tz === "auto" ? viewerZone() : choice.tz;
+  return proposedWords({ days: choice.days, time: choice.time, timeZone });
 }
 
-function cancel(bridge: ClawtrateBridge, key: string) {
-  const kept = cancelled.get(bridge) ?? new Set<string>();
-  cancelled.set(bridge, kept);
-  kept.add(key);
-  if (kept.size > MAX_CANCELLED) kept.delete(kept.values().next().value!);
-}
-
-/** A line under the card's place: a proposal settled, cancelled or one this app can't turn on. */
+/** A line in the card's place: a receipt of what was done, or why there is nothing to do here. */
 function Said({ id, children }: { id: string; children: string }) {
   return (
     <p className="rproposal-said" data-testid={id}>
@@ -111,9 +108,7 @@ function Said({ id, children }: { id: string; children: string }) {
 export function BriefProposal({ line, bot }: { line: Proposed; bot: string }) {
   const env = useContext(CardEnvContext);
   if (!env) return null;
-  const newest = env.transcript.items.findLast(
-    (item) => item.engineLine?.kind === "brief-proposed",
-  )?.engineLine;
+  const newest = newestProposal(env.transcript.items);
   const name = env.bots.find((each) => each.id === line.botId)?.name ?? bot;
   if (newest !== line)
     return (
@@ -128,8 +123,8 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
   const state = useClawtrateState();
   const bridge = useBridge();
   const now = useHourClock();
-  const key = JSON.stringify([env.connection.gatewayId, line.proposalId]);
-  const [closed, setClosed] = useState(() => cancelledHere(bridge, key));
+  const key = proposalKey(env.connection.gatewayId, line);
+  const closed = useCancelled(bridge, key);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   // What a press made or saved, until the list shows it.
@@ -164,14 +159,16 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
     routine.change === line.change &&
     Object.keys(changesFrom(routine, proposedChoice, now)).length > 0;
   const settled = routine !== null && !open;
+  // A receipt of what was done, in one line: what the brief does now is said under its brief.
   if (settled) {
-    if (!routine.enabled) return wrap(<Said id="proposal-paused">{pausedLine(name)}</Said>);
     if (!repeats(routine)) return null;
+    const when = routineWords(routine, now) ?? proposedWords(line);
     return wrap(
-      <div className="rrepeat-on" data-testid="proposal-on">
-        <RepeatIcon className="rrepeat-on-icon" />
-        <OnLine routine={routine} bot={name} now={now} />
-      </div>,
+      change ? (
+        <Said id="proposal-changed">{`Changed to ${when}.`}</Said>
+      ) : (
+        <Said id="proposal-turned-on">{`Turned on for ${when}.`}</Said>
+      ),
     );
   }
   if (closed)
@@ -223,7 +220,18 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
       chat.bots.set(line.botId, entry);
       const owns = () => chat.bots.get(line.botId) === entry;
       const input = newRoutine(choice, name, env.taskKey, Date.now());
-      const attempt = createBrief(env, entry, owns, line.routineId, choice, input, name, () => {})
+      // What a read shows of this chat's routines is the record's to say here: nothing is kept.
+      const attempt = createBrief(
+        env,
+        entry,
+        owns,
+        line.routineId,
+        choice,
+        input,
+        name,
+        () => {},
+        () => 0,
+      )
         // The rest of what is said comes from the record.
         .catch((error): CreateAnswer => ({
           error: `Couldn't turn it on: ${errorText(error)}`,
@@ -313,10 +321,7 @@ function ProposalHere({ env, line, name }: { env: CardEnv; line: Proposed; name:
             }
           : {}),
         rows,
-        onCancel: () => {
-          cancel(bridge, key);
-          setClosed(true);
-        },
+        onCancel: () => cancelProposal(bridge, key),
       }}
     />,
   );

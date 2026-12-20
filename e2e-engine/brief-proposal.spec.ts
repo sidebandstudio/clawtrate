@@ -6,6 +6,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import {
+  ASKED_BRIEF_TITLE,
   MY_BRIEF_TITLE,
   PROPOSE_AGAIN,
   PROPOSE_ASK,
@@ -61,6 +62,13 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
   const chat = await seedTask(url(), botId, "Mornings");
   await openTask(page, url(), "Fenwick", "Mornings");
   const transcript = page.getByTestId("transcript");
+  // A brief asked for first, under it the offer to repeat it.
+  await send(page, "Write me a brief");
+  await expect(transcript.getByRole("article", { name: ASKED_BRIEF_TITLE })).toBeVisible();
+  const offer = transcript.getByTestId("repeat-offer");
+  await expect(offer).toContainText("Repeat this brief");
+  /** The live line of the brief routine: only ever under the brief. */
+  const live = transcript.getByText(/ sends this brief /);
 
   // The preview: the bot, the days, the time, the next run, what it reads, a quiet day and where.
   await send(page, PROPOSE_ASK);
@@ -84,8 +92,9 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
   await expect(card.getByTestId("repeat-first")).toContainText(
     /^First brief .+ at 8:00 AM New York, from Fenwick to this chat and your phone\.$/,
   );
-  // It never takes the keys from the composer.
+  // It never takes the keys from the composer, and the offer under the brief stands aside for it.
   await expect(page.getByTestId("composer-input")).toBeFocused();
+  await expect(offer).toHaveCount(0);
 
   // Change the time, then cancel: nothing is scheduled.
   await card.getByLabel("Time", { exact: true }).fill("07:45");
@@ -95,15 +104,23 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
     "Cancelled. Nothing was set up.",
   );
   expect(await routinesOf(botId)).toHaveLength(0);
+  await expect(offer).toContainText("Repeat this brief");
 
   // Asked again, the earlier one says what it proposed, and Turn on sets up one brief routine.
   await send(page, PROPOSE_ASK);
   await expect(transcript.getByTestId("proposal-earlier")).toHaveText(
     "Fenwick proposed weekdays at 8:00 AM New York.",
   );
+  await expect(offer).toHaveCount(0);
   await transcript.getByTestId("repeat-card").getByRole("button", { name: "Turn on" }).click();
-  const on = transcript.getByTestId("proposal-on");
-  await expect(on).toContainText("Fenwick sends this brief weekdays at 8:00 AM New York.");
+  // A receipt in the card's place; the live line only under the brief.
+  await expect(transcript.getByTestId("proposal-turned-on")).toHaveText(
+    "Turned on for weekdays at 8:00 AM New York.",
+  );
+  await expect(live).toHaveCount(1);
+  await expect(transcript.getByTestId("repeat-on")).toContainText(
+    "Fenwick sends this brief weekdays at 8:00 AM New York.",
+  );
   const [made, ...more] = await routinesOf(botId);
   expect(more).toHaveLength(0);
   expect(made).toMatchObject({
@@ -119,9 +136,10 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
   const second = await browser.newContext({ timezoneId: NY, locale: "en-US" });
   const other = await second.newPage();
   await openTask(other, url(), "Fenwick", "Mornings");
-  await expect(other.getByTestId("transcript").getByTestId("proposal-on")).toContainText(
-    "Fenwick sends this brief weekdays at 8:00 AM New York.",
+  await expect(other.getByTestId("transcript").getByTestId("proposal-turned-on")).toHaveText(
+    "Turned on for weekdays at 8:00 AM New York.",
   );
+  await expect(other.getByTestId("transcript").getByText(/ sends this brief /)).toHaveCount(1);
   await expect(other.getByTestId("repeat-card")).toHaveCount(0);
   await second.close();
 
@@ -135,7 +153,13 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
   await expect(change.getByLabel("Time", { exact: true })).toHaveValue("08:30");
   await expect(change.getByTestId("repeat-first")).toContainText("at 8:30 AM New York");
   await change.getByRole("button", { name: "Save change" }).click();
-  await expect(on).toContainText("Fenwick sends this brief weekdays at 8:30 AM New York.");
+  await expect(transcript.getByTestId("proposal-changed")).toHaveText(
+    "Changed to weekdays at 8:30 AM New York.",
+  );
+  await expect(live).toHaveCount(1);
+  await expect(transcript.getByTestId("repeat-on")).toContainText(
+    "Fenwick sends this brief weekdays at 8:30 AM New York.",
+  );
   const saved = await routinesOf(botId);
   expect(saved).toMatchObject([{ id: made!.id, schedule: { expr: "30 8 * * 1-5", tz: NY } }]);
 
@@ -163,7 +187,8 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
     transcript.locator(".exchange-note").filter({ hasText: "This run failed:" }),
   ).toHaveText(/^This run failed: The brief's source couldn't be r/);
   await expect(transcript.getByRole("article", { name: MY_BRIEF_TITLE })).toHaveCount(1);
-  await expect(transcript.getByTestId("brief-read")).toHaveCount(1);
+  // The asked brief and the quiet day's: nothing more.
+  await expect(transcript.getByTestId("brief-read")).toHaveCount(2);
   expect(await routinesOf(botId)).toHaveLength(1);
 
   // Paused from under the delivered brief: still the one routine, now off.
@@ -171,7 +196,9 @@ test("#3807: a brief proposed in chat is set up only from its card, and one sche
   await repeat.getByTestId("repeat-on").getByRole("button", { name: "Edit" }).click();
   await repeat.getByTestId("repeat-card").getByRole("button", { name: "Turn off" }).click();
   await expect(repeat.getByTestId("repeat-paused")).toHaveText("Fenwick's brief is paused.Turn on");
-  await expect(transcript.getByTestId("proposal-paused")).toHaveText("Fenwick's brief is paused.");
+  await expect(transcript.getByTestId("proposal-changed")).toHaveText(
+    "Changed to weekdays at 8:30 AM New York.",
+  );
   const paused = await routinesOf(botId);
   expect(paused).toMatchObject([{ id: made!.id, enabled: false }]);
 });
@@ -222,8 +249,8 @@ test("#3807: Turn on again after a lost answer makes no second schedule", async 
   );
   expect(await routinesOf(botId)).toHaveLength(0);
   await card.getByRole("button", { name: "Turn on" }).click();
-  await expect(page.getByTestId("proposal-on")).toContainText(
-    "Pipit sends this brief weekdays at 8:00 AM New York.",
+  await expect(page.getByTestId("proposal-turned-on")).toHaveText(
+    "Turned on for weekdays at 8:00 AM New York.",
   );
   expect(ids).toEqual([ids[0], ids[0]]);
   expect(await routinesOf(botId)).toHaveLength(1);

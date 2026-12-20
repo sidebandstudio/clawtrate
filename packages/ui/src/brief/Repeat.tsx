@@ -51,6 +51,7 @@ import { notSentNote } from "../routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../routines/words.ts";
 import { botZones, ZoneSelect } from "../routines/ZoneSelect.tsx";
 import { itemIdentity } from "../hold-place.ts";
+import { useNewProposalStands } from "./proposals.ts";
 import { dayWords } from "./words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 
@@ -990,6 +991,8 @@ function RepeatHere({
   const shown = useRef(open);
   const bridge = useBridge();
   const [box, keepRoom, hold, marker] = useKeptRoom(env.transcript);
+  // A bot's proposal of a new brief offers the same: while it stands, this offers nothing.
+  const proposed = useNewProposalStands(bridge, env.connection.gatewayId, env.transcript.items);
   const setOpen = (next: OpenCard) => {
     shown.current = next;
     setOpenState(next);
@@ -1417,7 +1420,17 @@ function RepeatHere({
       const name = env.bots.find((each) => each.id === choice.botId)?.name ?? bot.name;
       const task = choice.botId === bot.id && ownChat ? env.taskKey : null;
       const input = newRoutine(choice, name, task, Date.now());
-      entry.running = createBrief(env, entry, owns, brief.routineId, choice, input, name, seen, mark)
+      entry.running = createBrief(
+        env,
+        entry,
+        owns,
+        brief.routineId,
+        choice,
+        input,
+        name,
+        seen,
+        mark,
+      )
         .catch((error): CreateAnswer => ({
           error: `Couldn't turn it on: ${errorText(error)}`,
           retry: true,
@@ -1678,7 +1691,7 @@ function RepeatHere({
             )}
           </div>
         )
-      ) : admin && offered && (!unverified || press === "down") ? (
+      ) : admin && offered && !proposed && (!unverified || press === "down") ? (
         <div className="rrepeat-offer" data-testid="repeat-offer">
           <p>
             {Number(start.time.slice(0, 2)) < 12

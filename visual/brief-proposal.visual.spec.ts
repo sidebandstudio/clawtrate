@@ -1,8 +1,10 @@
 // A brief on a schedule a bot proposed in chat (#3807), on the fixture's briefs (`briefs=on`): the
-// card that previews it, the card changed, the line once it is on, a change the bot proposed to the
-// brief routine, and the brief's two kinds of day after: one with nothing new, and one whose run
-// couldn't start. Each state is put in Marlow's chat by the fixture's state, after its last brief.
-// The page clock is held before every load.
+// card that previews it, the card changed, the receipt once it is on, a change the bot proposed to
+// the brief routine and its receipt once saved, and the brief's two kinds of day after: one with
+// nothing new, and one whose run couldn't start. Each state is put in Marlow's chat by the fixture's
+// state, after its last brief. While a new brief stands proposed, the offer to repeat the brief
+// above it stands aside. At phone width the card ends above the message box with the gap any last
+// message has, at rest and while editing. The page clock is held before every load.
 //
 // With PROPOSAL_PICTURES naming a folder, each state's still is saved there too.
 import { mkdirSync } from "node:fs";
@@ -21,7 +23,7 @@ const SIZES = [
   { name: "phone", width: 390, height: 844 },
 ] as const;
 
-const STATES = ["preview", "editing", "confirmed", "change", "failed", "quiet"] as const;
+const STATES = ["preview", "editing", "confirmed", "change", "changed", "failed", "quiet"] as const;
 type State = (typeof STATES)[number];
 
 type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -35,20 +37,31 @@ async function run(page: Page, ms: number) {
   for (let left = ms; left > 0; left -= 20) await page.clock.runFor(Math.min(20, left));
 }
 
-/** Marlow's chat with the person's ask and the bot's proposal after its last brief, as `state` has. */
-async function open(page: Page, theme: Theme, state: State) {
+/** Marlow's chat, its history loaded by the page clock. */
+async function load(page: Page, theme: Theme) {
   await holdClock(page);
   await page.goto(`/?${SCENE}&theme=${theme}`);
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await run(page, 400);
   await expect(page.getByTestId("brief")).toHaveCount(3);
+}
+
+/** Marlow's chat with the person's ask and the bot's proposal after its last brief, as `state` has. */
+async function open(page: Page, theme: Theme, state: State) {
+  await load(page, theme);
+  await put(page, state);
+  if (state === "editing") await edit(page);
+}
+
+/** The person's ask and the bot's proposal, after the chat's last brief, as `state` has them. */
+async function put(page: Page, state: State) {
   await page.evaluate(
     ({ state, now }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       const chat = "agent:marlow:main";
       const MINUTE = 60_000;
-      const change = state === "change";
+      const change = state === "change" || state === "changed";
       const ask: TranscriptItem = {
         id: "ask",
         messageId: "ask",
@@ -116,6 +129,15 @@ async function open(page: Page, theme: Theme, state: State) {
           if (state === "preview" || state === "editing") return [];
           const at = { ...each, schedule: { ...each.schedule, expr: "0 8 * * 1-5" } };
           if (state === "change") return [{ ...each, change: "routine-brief" }];
+          // Saved as proposed: changed since the proposal, to its time.
+          if (state === "changed")
+            return [
+              {
+                ...each,
+                schedule: { ...each.schedule, expr: "30 8 * * 1-5" },
+                change: "edit-1",
+              },
+            ];
           // Its last run couldn't start: said under the brief before it.
           if (state === "failed")
             return [
@@ -147,27 +169,49 @@ async function open(page: Page, theme: Theme, state: State) {
     { state, now: NOW.getTime() },
   );
   await run(page, 400);
-  const proposal = page.getByTestId("proposal");
-  await expect(proposal).toBeVisible();
-  if (state === "editing") {
-    const card = proposal.getByTestId("repeat-card");
-    await card.getByLabel("Time", { exact: true }).fill("07:45");
-    await card.getByRole("button", { name: "Saturday" }).click();
-    await expect(card.getByTestId("repeat-first")).toContainText("at 7:45 AM New York");
-  }
+  await expect(page.getByTestId("proposal")).toBeVisible();
 }
 
-/** What the record of a state is: the card or its line, or the brief's day under it. */
+/** The card changed in place: its time, a day more, and a zone with a longer name. */
+async function edit(page: Page) {
+  const card = page.getByTestId("proposal").getByTestId("repeat-card");
+  await card.getByLabel("Time", { exact: true }).fill("07:45");
+  await card.getByRole("button", { name: "Saturday" }).click();
+  await card.getByLabel("Time zone").selectOption("Pacific/Port_Moresby");
+  await expect(card.getByTestId("repeat-first")).toContainText("at 7:45 AM Port Moresby");
+  await run(page, 400);
+}
+
+/**
+ * How far the chat's last drawn row ends above the message box, as the chat draws it at its end:
+ * the box's top less the row's bottom, the row the card when `card` is given.
+ */
+function roomAbove(page: Page, card?: Locator): Promise<number> {
+  const last = card ?? page.getByTestId("transcript");
+  return last.evaluate((element, whole) => {
+    let bottom = element.getBoundingClientRect().bottom;
+    if (whole) {
+      const column = element.firstElementChild;
+      const rows = [...(column?.children ?? [])].filter(
+        (row) => row.getBoundingClientRect().height > 0,
+      );
+      bottom = rows.at(-1)!.getBoundingClientRect().bottom;
+    }
+    const box = document.querySelector('[data-testid="composer"] .composer-box')!;
+    return box.getBoundingClientRect().top - bottom;
+  }, card === undefined);
+}
+
+/** What the record of a state is: the card or its receipt, or the brief's day under it. */
 function recorded(page: Page, state: State): Locator {
   if (state === "failed") return page.getByTestId("repeat-failed");
   if (state === "quiet") return page.getByRole("article", { name: "Evening brief" });
   return page.getByTestId("proposal");
 }
 
-/** A still of the page with what `state` shows in view, saved only when pictures were asked for. */
-async function still(page: Page, state: State, name: string) {
+/** A still of the page at the chat's end, as it rests, saved only when pictures were asked for. */
+async function still(page: Page, name: string) {
   if (!OUT) return;
-  await recorded(page, state).evaluate((element) => element.scrollIntoView({ block: "center" }));
   await page.mouse.move(0, 0);
   await settle(page);
   await page.screenshot({ path: join(OUT, `${name}.png`), animations: "disabled" });
@@ -189,6 +233,82 @@ test.describe("#3807: a brief proposed in chat", () => {
       "First brief tomorrow at 8:00 AM New York, from Marlow to this chat and your phone.",
     );
   });
+
+  test("#3807: while a new brief stands proposed, the offer to repeat the brief above it stands aside, and is back once it is cancelled", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await load(page, "dark");
+    // With no brief routine in the chat, the offer under its last brief.
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((current) => ({
+        ...current,
+        routines: {
+          ...current.routines,
+          routines: current.routines.routines.filter((each) => each.id !== "routine-brief"),
+        },
+      }));
+    });
+    await run(page, 400);
+    const offer = page.getByTestId("repeat-offer");
+    await expect(offer).toHaveText("Want this brief every weekday?Repeat this brief");
+    await put(page, "preview");
+    await expect(offer).toHaveCount(0);
+    await page.getByTestId("proposal").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTestId("proposal-cancelled")).toHaveText(
+      "Cancelled. Nothing was set up.",
+    );
+    await expect(offer).toHaveText("Want this brief every weekday?Repeat this brief");
+  });
+
+  test("#3807: once on or saved, a one-line receipt in the card's place, and the brief's live line only under the brief", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "dark", "confirmed");
+    await expect(page.getByTestId("proposal")).toHaveText(
+      "Turned on for weekdays at 8:00 AM New York.",
+    );
+    const live = page.getByTestId("transcript").getByText(/ sends this brief /);
+    await expect(live).toHaveCount(1);
+    await expect(page.getByTestId("repeat-on")).toContainText(
+      "Marlow sends this brief weekdays at 8:00 AM New York.",
+    );
+    await load(page, "dark");
+    await put(page, "changed");
+    await expect(page.getByTestId("proposal")).toHaveText(
+      "Changed to weekdays at 8:30 AM New York.",
+    );
+    await expect(live).toHaveCount(1);
+  });
+
+  for (const state of ["preview", "change"] as const)
+    test(`#3807: at phone width the ${state} card ends above the message box with a last message's gap, at rest and while editing`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await load(page, "dark");
+      const usual = await roomAbove(page);
+      expect(usual).toBeGreaterThan(0);
+      await put(page, state);
+      const card = page.getByTestId("proposal").getByTestId("repeat-card");
+      expect(await roomAbove(page, card)).toBeGreaterThanOrEqual(usual);
+      await edit(page);
+      expect(await roomAbove(page, card)).toBeGreaterThanOrEqual(usual);
+      // With no day chosen its last line is one sentence; a day chosen again, it grows back to two.
+      const height = () => card.evaluate((element) => element.getBoundingClientRect().height);
+      for (const day of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"])
+        await card.getByRole("button", { name: day }).click();
+      await expect(card.getByTestId("repeat-first")).toHaveText("Choose at least one day.");
+      await run(page, 400);
+      const short = await height();
+      expect(await roomAbove(page, card)).toBeGreaterThanOrEqual(usual);
+      await card.getByRole("button", { name: "Monday" }).click();
+      await run(page, 400);
+      expect(await height()).toBeGreaterThan(short);
+      expect(await roomAbove(page, card)).toBeGreaterThanOrEqual(usual);
+    });
 
   test("#3807: a change the bot proposed says what the brief is now, and saves only from the card", async ({
     page,
@@ -212,7 +332,7 @@ test.describe("#3807: a brief proposed in chat", () => {
         test(`#3807: records of the ${state} state, ${theme} at ${size.name}`, async ({ page }) => {
           await page.setViewportSize({ width: size.width, height: size.height });
           await open(page, theme, state);
-          await still(page, state, `${state}-${size.name}-${theme}`);
+          await still(page, `${state}-${size.name}-${theme}`);
           await picture(recorded(page, state), `brief-proposal-${state}-${theme}-${size.name}.png`);
         });
 });
