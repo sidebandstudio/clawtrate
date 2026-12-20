@@ -34,13 +34,19 @@ import type {
 } from "@clawtrate/core";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { CardEnvContext, OpenTaskContext, type CardEnv } from "../cards/context.tsx";
+import {
+  CardEnvContext,
+  OpenTaskContext,
+  useMinuteClock,
+  type CardEnv,
+} from "../cards/context.tsx";
 import { readsOnly, QUESTION_WORDS } from "../cards/question-draft.ts";
 import { QuestionCardView } from "../cards/QuestionCard.tsx";
-import { clockTime, longDay, rowTime, shortDay } from "../format.ts";
+import { clockTime, computerLabel, longDay, rowTime, shortDay } from "../format.ts";
 import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { itemText } from "../message-words.ts";
+import { missedRunWords } from "../routines/schedule.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
 import { RepeatBrief } from "./Repeat.tsx";
@@ -267,6 +273,7 @@ function quoteOf(
 /** One source's quote, read from the record. */
 function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
   const state = useClawtrateState();
+  const now = useMinuteClock();
   const reads = source.kind === "message" || source.kind === "request" || source.kind === "file";
   const transcript = reads ? state.transcripts[source.taskId] : undefined;
   const error = useHeldTask(reads && !leaving ? source.taskId : null, !transcript);
@@ -277,7 +284,9 @@ function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
       ? {
           head: task.title,
           when: rowTime(task.updatedAt ?? null),
-          words: task.preview,
+          words: task.missedRun
+            ? missedRunWords(task.missedRun, now, computerLabel(state.connection.computer))
+            : task.preview,
           note: task.preview ? null : "Nothing in it yet.",
         }
       : { head: "", when: "", words: null, note: "This task is no longer there." };

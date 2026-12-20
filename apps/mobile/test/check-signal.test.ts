@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const io = vi.hoisted(() => {
   const device = "41D5162E-6110-4853-98C5-0B53076DE619";
   const name = `Clawtrate checks ${"11".repeat(24)}`;
-  const simulator = { interruptCreate: false, duplicate: false };
+  const simulator = {
+    interruptCreate: false,
+    duplicate: false,
+    listFailure: null as "timeout" | "incomplete" | null,
+  };
   const engineClose = vi.fn(async () => {});
   const runtimes = JSON.stringify({
     runtimes: [
@@ -28,11 +32,17 @@ const io = vi.hoisted(() => {
       close: engineClose,
     })),
     engineClose,
-    execFileSync: vi.fn((_command: string, args: string[]) => {
+    execFileSync: vi.fn((_command: string, args: string[], _options?: object) => {
       if (args[0] === "-o") return "Thu Nov 19 08:20:00 2026";
       if (args[1] === "list" && args[2] === "runtimes") return runtimes;
       if (args[1] === "list" && args[2] === "devices") {
-        const own = { udid: device, name, state: "Booted" };
+        if (simulator.listFailure === "timeout")
+          throw Object.assign(new Error("Stopped"), { code: "ETIMEDOUT" });
+        const own = {
+          udid: device,
+          name: simulator.listFailure === "incomplete" ? undefined : name,
+          state: "Booted",
+        };
         const other = { ...own, udid: "2091D612-BBED-47BC-B81C-241416358691" };
         return JSON.stringify({
           devices: {
@@ -150,6 +160,7 @@ describe("the Simulator check stopped early", () => {
     vi.clearAllMocks();
     io.simulator.interruptCreate = false;
     io.simulator.duplicate = false;
+    io.simulator.listFailure = null;
     vi.stubEnv("JAVA_HOME", "/check-signal/java");
     before = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
     exitCode = process.exitCode;
@@ -221,6 +232,42 @@ describe("the Simulator check stopped early", () => {
       printed.mockRestore();
     }
   });
+
+  it("#3810: discovering, creating and finding the device for cleanup each have a hard stop", async () => {
+    expect(await main([])).toBe(130);
+    const steps = io.execFileSync.mock.calls.filter(([command]) => command === "xcrun");
+    expect(steps.map(([, args]) => (args[1] === "list" ? args[2] : args[1]))).toEqual([
+      "runtimes",
+      "create",
+      "devices",
+    ]);
+    for (const [, , options] of steps)
+      expect(options).toMatchObject({ timeout: 6 * 60_000, killSignal: "SIGKILL" });
+  });
+
+  it.each(["timeout", "incomplete"] as const)(
+    "#3810: a device list failure (%s) keeps the original error, the record and every device",
+    async (failure) => {
+      io.simulator.interruptCreate = true;
+      io.simulator.listFailure = failure;
+      const printed = vi.spyOn(console, "error");
+      try {
+        await expect(main([])).rejects.toThrow("Interrupted while creating the device");
+        expect(process.exitCode).toBe(1);
+        expect(printed).toHaveBeenCalledWith(
+          expect.stringContaining("Could not list Simulator devices"),
+        );
+        if (failure === "timeout")
+          expect(printed).toHaveBeenCalledWith(expect.stringContaining("ETIMEDOUT"));
+        expect(calls()).toEqual([]);
+        expect(io.rmSync.mock.calls.map(([path]) => path)).toEqual([
+          join(tmpdir(), "clawtrate-maestro-check-signal"),
+        ]);
+      } finally {
+        printed.mockRestore();
+      }
+    },
+  );
 
   it("recovers the named device when creation was interrupted before recording its identifier", async () => {
     io.simulator.interruptCreate = true;

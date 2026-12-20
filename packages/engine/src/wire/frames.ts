@@ -102,6 +102,15 @@ export interface Message {
   checkInId: string | null;
   /** A system line's kind and fields, which the app draws it from; its text is a plain fallback. */
   line: TaskLine | null;
+  /** A missed run of `checkInId`. Separate from `line` so apps that hide unknown lines show `text`. */
+  missedRun?: {
+    kind: "routine-missed";
+    name: string;
+    dueAt: number;
+    timeZone: string;
+    /** Scheduled local calendar and clock fields encoded with Date.UTC, for readers missing this zone. */
+    wallAt: number;
+  };
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -1785,12 +1794,63 @@ export interface EngineSettings {
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
-  /** Its last message on one line, cut. */
+  /** Its last message on one line, cut unless already a single plain system line. */
   preview: string;
+  /** The complete literal line, including punctuation in the routine's name and zone. */
+  previewPlain?: true;
+  /** When the last message records a missed run, the same facts the chat uses. */
+  missedRun?: NonNullable<Message["missedRun"]> & { routineId: string };
   /** How many files `task.files` lists; absent from an engine before that read. */
   changedFiles?: number;
   /** Goes up whenever that list changes, a file changed again or removed included: read it again. */
   filesRev?: number;
+  /**
+   * While it waits: the open request it waits on, the one its `waitingFor` names. Absent while it
+   * doesn't wait, and from an engine before it.
+   */
+  asking?: ShellAsking;
+}
+
+/** The longest request words a waiting task's `asking` carries, one line, cut at a word. */
+export const ASKING_PROMPT_MAX_CHARS = 240;
+/** The longest command, path or tool name an `asking` carries, one line, cut at a word. */
+export const ASKING_CALL_MAX_CHARS = 200;
+/** An approval to change more files than this carries none of their paths: it changes files. */
+export const ASKING_MAX_PATHS = 4;
+
+/**
+ * The open request a waiting task waits on, as the list shows it, without opening the task: its id
+ * and its turn, which `request.answer` names; its words on one line; and what an approval asks to
+ * do, its command, its files or its tool, each cut. Every client gets it with the shell, so a
+ * request answered on one is no longer here on any.
+ */
+export interface ShellAsking {
+  requestId: string;
+  turnId: string;
+  kind: "question" | "approval";
+  prompt: string;
+  createdAt: number;
+  action?: RequestAction;
+}
+
+/**
+ * The runs the engine started since a time, counted from its record, never estimated: one row for
+ * each bot, routine and source that had any. `source` is what sent the message a run answered:
+ * `person`, a person's message sent from an app; `routine`, a routine's; `bot`, another bot's;
+ * `other`, anything else (a bot's own task, a message the engine wrote). `checkInId` is the
+ * routine's, else null. A client sums the rows for each grouping, so the groupings always agree.
+ */
+export interface WorkCountRow {
+  botId: string;
+  checkInId: string | null;
+  source: "person" | "routine" | "bot" | "other";
+  runs: number;
+}
+
+/** What `work.counts` answers: the rows since `since`, an engine time in milliseconds. */
+export interface WorkCounts {
+  since: number;
+  rows: WorkCountRow[];
 }
 
 export const googleScopes = [

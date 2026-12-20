@@ -1189,6 +1189,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE UNIQUE INDEX connections_by_subject ON connections(subject_key);
     `,
   },
+  {
+    version: 70,
+    // Keep line_json empty for missed runs. A reader that sees an unfamiliar line hides its text.
+    sql: "ALTER TABLE messages ADD COLUMN missed_run_json TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
