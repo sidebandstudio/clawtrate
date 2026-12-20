@@ -6,7 +6,7 @@
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
-import type { MenuItemConstructorOptions, Rectangle } from "electron";
+import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,7 @@ type FakeWindow = {
   bounds: Partial<Rectangle>;
   webContents: FakeContents;
   minimized: boolean;
+  close(): void;
   visible: boolean;
   closed: boolean;
   listeners: Map<string, Listener>;
@@ -66,6 +67,8 @@ const recorded = vi.hoisted(() => ({
   /** How many times the app asked to quit. */
   quits: 0,
   ask: vi.fn<() => number>(),
+  askWindows:
+    vi.fn<(owner: FakeWindow, options: MessageBoxOptions) => Promise<{ response: number }>>(),
   tasks: {} as Record<string, Task[]>,
   store: null as Store<ClawtrateState> | null,
 }));
@@ -122,15 +125,24 @@ vi.mock("electron", () => {
         listener({}, this.webContents);
     }
     on(name: string, listener: Listener) {
-      this.listeners.set(name, listener);
+      // Window bounds and the Windows exit question both listen for close.
+      const previous = this.listeners.get(name);
+      this.listeners.set(
+        name,
+        previous
+          ? (...args) => {
+              previous(...args);
+              return listener(...args);
+            }
+          : listener,
+      );
       return this;
     }
     once(name: string, listener: Listener) {
       return this.on(name, listener);
     }
     close() {
-      close(this);
-      emit("window-all-closed");
+      if (close(this)) emit("window-all-closed");
     }
     isDestroyed() {
       return this.closed;
@@ -144,10 +156,15 @@ vi.mock("electron", () => {
     isMinimized() {
       return this.minimized;
     }
+    minimize() {
+      this.minimized = true;
+      calls.push("minimize");
+    }
     isVisible() {
       return this.visible;
     }
     restore() {
+      this.minimized = false;
       calls.push("restore");
     }
     show() {
@@ -205,6 +222,10 @@ vi.mock("electron", () => {
     },
     quit() {
       recorded.quits += 1;
+      // An explicit Windows quit asks before closing windows, without window-all-closed.
+      if (process.platform === "win32" && !quit()) {
+        for (const win of BrowserWindow.getAllWindows()) close(win);
+      }
     },
     exit: (code: number) => calls.push(`exit ${code}`),
     setBadgeCount() {},
@@ -222,7 +243,11 @@ vi.mock("electron", () => {
         { workArea: { x: -1280, y: 30, width: 1280, height: 720 } },
       ],
     },
-    dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
+    dialog: {
+      showMessageBoxSync: recorded.ask,
+      showMessageBox: recorded.askWindows,
+      showErrorBox() {},
+    },
     powerMonitor: app,
     // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
     systemPreferences: {
@@ -362,6 +387,7 @@ beforeEach(() => {
   recorded.engineStop = null;
   recorded.quits = 0;
   recorded.ask.mockReset().mockReturnValue(0);
+  recorded.askWindows.mockReset().mockResolvedValue({ response: 0 });
   recorded.tasks = {};
   recorded.store = null;
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
@@ -737,7 +763,9 @@ describe("Clawtrate links at startup", () => {
       "focus",
     ]);
     recorded.calls.length = 0;
+    window.minimized = true;
     emit("second-instance", {}, ["C:/app/Clawtrate.exe", "--", link("First")], "C:/");
+    window.minimized = true;
     emit("second-instance", {}, ["C:/app/Clawtrate.exe", "--", link("Second")], "C:/");
     // The window is told a link waits, and nothing more.
     expect(recorded.calls).toEqual([
@@ -839,12 +867,201 @@ function askForWindow(): void {
   emit("activate", {}, false);
 }
 
-/** The window closes and the app stays open, as on macOS. */
-function close(window: FakeWindow): void {
-  window.listeners.get("close")?.();
+/** Electron destroys the window only if none of the close listeners cancelled it. */
+function close(window: FakeWindow): boolean {
+  const preventDefault = vi.fn();
+  window.listeners.get("close")?.({ preventDefault });
+  if (preventDefault.mock.calls.length) return false;
   window.closed = true;
   window.listeners.get("closed")!();
+  return true;
 }
+
+describe("protecting local work on Windows", () => {
+  const running = { botId: "a", key: "one", status: "running" } as Task;
+  const twoTasks = [running, { ...running, key: "two" }];
+
+  async function windows() {
+    const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+    try {
+      const win = await startWith("win32", []);
+      const runtime = await machines.mock.results[0]!.value;
+      const closeMachines = vi.spyOn(runtime, "close");
+      return { win, closeMachines, shown: runtime.client.store as Store<ClawtrateState> };
+    } finally {
+      machines.mockRestore();
+    }
+  }
+
+  function showOtherComputer(shown: Store<ClawtrateState>, tasks: Task[]) {
+    shown.update((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        otherComputer: { name: "Other", host: "other.invalid", current: true, here: "this PC" },
+      },
+      bots: [{ id: "remote", name: "Pip" } as Bot],
+      tasksByBot: { remote: tasks },
+    }));
+  }
+
+  it("#312: Close offers to minimize the same window for a local bot even while viewing another computer", async () => {
+    recorded.tasks = { a: twoTasks };
+    const { win, closeMachines, shown } = await windows();
+    showOtherComputer(shown, []);
+    win.close();
+    expect(win.closed).toBe(false);
+    expect(recorded.askWindows).toHaveBeenCalledExactlyOnceWith(
+      win,
+      expect.objectContaining({
+        message: "Otto is still working on this PC. Exit and stop it?",
+        buttons: ["Minimize and keep working", "Exit and stop", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+      }),
+    );
+    await vi.waitFor(() => expect(win.minimized).toBe(true));
+    expect(recorded.trayCreated).toBe(0);
+    expect(recorded.quits).toBe(0);
+    expect(closeMachines).not.toHaveBeenCalled();
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+    emit("second-instance", {}, ["C:/app/Clawtrate.exe"], "C:/");
+    expect(recorded.calls.slice(-3)).toEqual(["restore", "show", "focus"]);
+    expect(win.minimized).toBe(false);
+    expect(recorded.windows).toEqual([win]);
+  });
+
+  it("#312: Close and Exit share one question and Cancel leaves the window open for a fresh attempt", async () => {
+    recorded.tasks = { a: [running] };
+    const { win, closeMachines } = await windows();
+    const pending = Promise.withResolvers<{ response: number }>();
+    recorded.askWindows.mockReturnValueOnce(pending.promise);
+    win.minimized = true;
+    expect(quit()).toBe(true);
+    win.close();
+    expect(quit()).toBe(true);
+    expect(recorded.askWindows).toHaveBeenCalledOnce();
+    pending.resolve({ response: 2 });
+    await pending.promise;
+    expect(win.closed).toBe(false);
+    expect(win.minimized).toBe(false);
+    expect(recorded.quits).toBe(0);
+    expect(closeMachines).not.toHaveBeenCalled();
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+    win.close();
+    await vi.waitFor(() => expect(win.minimized).toBe(true));
+    expect(recorded.askWindows).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["Close", "Exit"])(
+    "#312: %s and stop counts local bots once, closes machines and waits for the engine once",
+    async (action) => {
+      recorded.tasks = { a: twoTasks, b: [{ ...running, botId: "b" }] };
+      const stopped = Promise.withResolvers<void>();
+      recorded.engineStop = stopped.promise;
+      recorded.askWindows.mockResolvedValue({ response: 1 });
+      const { win, closeMachines } = await windows();
+      if (action === "Close") win.close();
+      else expect(quit()).toBe(true);
+      expect(recorded.askWindows).toHaveBeenCalledExactlyOnceWith(
+        win,
+        expect.objectContaining({
+          message: "2 bots are still working on this PC. Exit and stop them?",
+        }),
+      );
+      await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+      expect(quit()).toBe(true);
+      recorded.calls.length = 0;
+      askForWindow();
+      expect(recorded.calls).toEqual([]);
+      stopped.resolve();
+      await vi.waitFor(() => expect(win.closed).toBe(true));
+      expect(closeMachines).toHaveBeenCalledOnce();
+      expect(recorded.runtimeUse.filter((call) => call === "engine.stop")).toHaveLength(1);
+      expect(recorded.askWindows).toHaveBeenCalledOnce();
+      expect(recorded.windows).toHaveLength(1);
+      expect(quit()).toBe(false);
+    },
+  );
+
+  it.each(["idle", "remote only"])(
+    "#312: closing with %s work exits without asking and cleans up the local engine",
+    async (kind) => {
+      recorded.tasks = { a: [{ ...running, status: "done" }] };
+      const { win, closeMachines, shown } = await windows();
+      if (kind === "remote only") showOtherComputer(shown, [{ ...running, botId: "remote" }]);
+      win.close();
+      expect(win.closed).toBe(true);
+      await vi.waitFor(() => expect(recorded.quits).toBe(2));
+      expect(closeMachines).toHaveBeenCalledOnce();
+      expect(recorded.runtimeUse).toContain("engine.stop");
+      expect(recorded.askWindows).not.toHaveBeenCalled();
+      expect(recorded.ask).not.toHaveBeenCalled();
+      expect(recorded.trayCreated).toBe(0);
+      expect(recorded.windows).toHaveLength(1);
+    },
+  );
+
+  it("#312: a run starting just after the last close still gets a taskbar window", async () => {
+    const { win, closeMachines } = await windows();
+    expect(close(win)).toBe(true);
+    recorded.store!.update((state) => ({ ...state, tasksByBot: { a: [running] } }));
+    emit("window-all-closed");
+    expect(recorded.windows).toHaveLength(2);
+    const replacement = recorded.windows[1]!;
+    await vi.waitFor(() => expect(replacement.minimized).toBe(true));
+    await replacement.listeners.get("ready-to-show")!();
+    expect(recorded.calls.at(-1)).toBe("minimize");
+    expect(closeMachines).not.toHaveBeenCalled();
+    expect(recorded.askWindows).toHaveBeenCalledOnce();
+    expect(recorded.trayCreated).toBe(0);
+  });
+
+  it("#312: a failed question keeps work safe and the next close checks live local state", async () => {
+    recorded.tasks = { a: [running] };
+    const { win, closeMachines } = await windows();
+    recorded.askWindows.mockRejectedValueOnce(new Error("dialog unavailable"));
+    win.close();
+    await Promise.resolve();
+    expect(win.closed).toBe(false);
+    expect(win.minimized).toBe(false);
+    expect(closeMachines).not.toHaveBeenCalled();
+    recorded.store!.update((state) => ({ ...state, tasksByBot: {} }));
+    win.close();
+    expect(win.closed).toBe(true);
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    expect(recorded.askWindows).toHaveBeenCalledOnce();
+  });
+
+  it("#312: a cancelled Windows shutdown leaves local runs protected on the next close", async () => {
+    recorded.tasks = { a: [running] };
+    const { win, closeMachines } = await windows();
+    win.listeners.get("query-session-end")!();
+    win.close();
+    await vi.waitFor(() => expect(win.minimized).toBe(true));
+    expect(recorded.askWindows).toHaveBeenCalledOnce();
+    expect(closeMachines).not.toHaveBeenCalled();
+  });
+
+  it("#312: signing out dismisses a pending question and starts cleanup without waiting for a reply", async () => {
+    recorded.tasks = { a: [running] };
+    const { win, closeMachines } = await windows();
+    const pending = Promise.withResolvers<{ response: number }>();
+    recorded.askWindows.mockReturnValueOnce(pending.promise);
+    win.close();
+    const preventDefault = vi.fn();
+    win.listeners.get("session-end")!({ preventDefault });
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(recorded.askWindows.mock.calls[0]![1].signal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(win.closed).toBe(true));
+    pending.resolve({ response: 0 });
+    await pending.promise;
+    expect(win.minimized).toBe(false);
+    expect(closeMachines).toHaveBeenCalledOnce();
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(recorded.askWindows).toHaveBeenCalledOnce();
+  });
+});
 
 describe("a Mac session in the menu bar", () => {
   // Attach the staged host to the very item the main process owns. No driver or desktop.

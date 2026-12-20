@@ -35,12 +35,18 @@ function workingBotIds(engine: NonNullable<Engine>): string[] {
   );
 }
 
-export function quitQuestion(engine: NonNullable<Engine>): string | null {
+export function quitQuestion(
+  engine: NonNullable<Engine>,
+  platform: "darwin" | "win32" = "darwin",
+): string | null {
   const working = workingBotIds(engine);
   if (!working.length) return null;
-  if (working.length > 1) return `${working.length} bots are still working. Quit and stop them?`;
+  const where = platform === "win32" ? " on this PC" : "";
+  const action = platform === "win32" ? "Exit" : "Quit";
+  if (working.length > 1)
+    return `${working.length} bots are still working${where}. ${action} and stop them?`;
   const bot = engine.bots.find((bot) => bot.id === working[0]);
-  return `${noticeName(bot?.name ?? "") ?? "A bot"} is still working. Quit and stop it?`;
+  return `${noticeName(bot?.name ?? "") ?? "A bot"} is still working${where}. ${action} and stop it?`;
 }
 
 /** The menu bar item while bots live on this Mac; null otherwise. */

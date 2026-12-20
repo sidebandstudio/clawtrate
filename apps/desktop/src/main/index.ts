@@ -373,11 +373,27 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     dictation = undefined;
     menuItem.windowChanged();
   });
+  if (process.platform === "win32") {
+    // X, Alt+F4 and File > Close would otherwise destroy the only window before the app quits.
+    win.on("close", (event) => {
+      if (!quitting && holdWindowsExit(win)) event.preventDefault();
+    });
+    // A shutdown request can still be cancelled. Only the actual end bypasses future prompts.
+    win.on("query-session-end", () => exitDialog?.abort());
+    win.on("session-end", () => {
+      quitting = true;
+      exitDialog?.abort();
+      // Windows need not send before-quit. Start cleanup without delaying sign-out.
+      stopEngine();
+    });
+  }
   // The Dock icon comes back with a window (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   win.once("ready-to-show", async () => {
     if (hostReady) await hostReady;
-    if (!quitting && !win.isDestroyed() && !process.env.CLAWTRATE_SCREENSHOT) win.show();
+    if (quitting || win.isDestroyed() || process.env.CLAWTRATE_SCREENSHOT) return;
+    // A late run can bring back a window that was minimized before its page painted.
+    if (process.platform !== "win32" || !win.isMinimized()) win.show();
   });
 
   void win.loadURL(APP_PAGE);
@@ -1090,6 +1106,51 @@ function openWindow(): void {
   else bringForward();
 }
 
+/** A close and an explicit Exit share one question while the local engine keeps running. */
+let exitDialog: AbortController | null = null;
+function holdWindowsExit(win: BrowserWindow | null): boolean {
+  if (exitDialog) return true;
+  const message = thisMac && quitQuestion(thisMac.state, "win32");
+  if (!message) return false;
+  exitDialog = new AbortController();
+  // If the last window was already destroyed, both safe choices still need a taskbar window.
+  const owner = win ?? BrowserWindow.getAllWindows()[0] ?? (window = createWindow());
+  void askWindowsExit(owner, message, exitDialog.signal);
+  return true;
+}
+
+async function askWindowsExit(
+  win: BrowserWindow,
+  message: string,
+  signal: AbortSignal,
+): Promise<void> {
+  let response: number;
+  try {
+    if (win.isMinimized()) win.restore();
+    const answer = await dialog.showMessageBox(win, {
+      type: "question",
+      title: "Clawtrate",
+      message,
+      buttons: ["Minimize and keep working", "Exit and stop", "Cancel"],
+      defaultId: 0,
+      cancelId: 2,
+      signal,
+    });
+    response = answer.response;
+  } catch {
+    // A failed dialog never gives permission to stop a bot.
+    response = 2;
+  } finally {
+    exitDialog = null;
+  }
+  if (signal.aborted || quitting) return;
+  if (response === 1) {
+    quitting = true;
+    app.quit();
+  } else if (win.isDestroyed()) openWindow();
+  else if (response === 0) win.minimize();
+}
+
 function confirmQuit(): "keep" | "stop" | "cancel" | undefined {
   if (process.platform !== "darwin" || endingSession || !thisMac) return;
   const message = quitQuestion(thisMac.state);
@@ -1107,12 +1168,16 @@ function confirmQuit(): "keep" | "stop" | "cancel" | undefined {
   return "keep";
 }
 
-/** Set once the engine has closed and its process has ended: quitting then goes ahead. */
-let engineStopped = false;
+/** Repeated quit requests wait for the same shutdown. */
+let engineStop: "pending" | "done" | undefined;
 /** The longest a quit waits for a machine's forward to close. */
 const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
   if (!quitting) {
+    if (process.platform === "win32" && holdWindowsExit(window)) {
+      event.preventDefault();
+      return;
+    }
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
@@ -1129,23 +1194,29 @@ app.on("before-quit", (event) => {
   }
   speechShutdown.abort();
   dictation?.hide();
+  if (engineProcess && engineStop !== "done") {
+    event.preventDefault();
+    stopEngine();
+  }
+});
+
+function stopEngine(): void {
+  if (!engineProcess || engineStop) return;
+  engineStop = "pending";
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
   // the transport's own grace before it kills one).
-  if (!engineStopped && engineProcess) {
-    event.preventDefault();
-    const stopping = engineProcess;
-    void Promise.race([
-      Promise.resolve(engine?.close()).catch(() => {}),
-      new Promise<void>((done) => setTimeout(done, MACHINES_CLOSE_MS)),
-    ])
-      .then(() => stopping.stop())
-      .finally(() => {
-        engineStopped = true;
-        app.quit();
-      });
-  }
-});
+  const stopping = engineProcess;
+  void Promise.race([
+    Promise.resolve(engine?.close()).catch(() => {}),
+    new Promise<void>((done) => setTimeout(done, MACHINES_CLOSE_MS)),
+  ])
+    .then(() => stopping.stop())
+    .finally(() => {
+      engineStop = "done";
+      app.quit();
+    });
+}
 
 /** Bring the window forward, for a second launch or a link. */
 function bringForward(): void {

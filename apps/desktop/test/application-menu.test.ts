@@ -19,6 +19,22 @@ function menu(platform = "darwin", packaged = true) {
   return { items, group, labels, click, run, open, undo };
 }
 
+it("#312: only Windows offers File > Exit alongside Close", () => {
+  expect(menu("win32").group("fileMenu").slice(-3)).toEqual([
+    { role: "close" },
+    { type: "separator" },
+    { role: "quit", label: "Exit" },
+  ]);
+  for (const platform of ["darwin", "linux"]) {
+    expect(menu(platform).labels("fileMenu").at(-1)).toBe("close");
+    expect(
+      menu(platform)
+        .group("fileMenu")
+        .some((item) => item.role === "quit"),
+    ).toBe(false);
+  }
+});
+
 it("F-735: the Mac menus offer the window's commands and their shortcuts", () => {
   const { items, group, labels, click, run, open } = menu();
   expect(items.map((item) => item.role)).toEqual([
