@@ -472,10 +472,17 @@ it("#3634: an out-of-line plain part doesn't hide an inline body or read as empt
     },
     { id: "m2", payload: outside },
   ];
-  for (const id of ["m1", "m2"]) {
-    const r = await s.call("bot-1", "read_gmail", { account: DESK, message_id: id });
-    if (!r.refused) expect.soft(JSON.parse(r.text).message.body, id).not.toBe("");
-  }
+  // An inline HTML body is the text, and the part stored apart is never fetched for it.
+  const first = await s.call("bot-1", "read_gmail", { account: DESK, message_id: "m1" });
+  expect(first.refused).toBe(false);
+  expect((JSON.parse(first.text) as { message: { body: string } }).message.body).toBe(
+    "Opens Friday",
+  );
+  expect(s.fake.api.filter((path) => path.includes("/attachments/"))).toEqual([]);
+  // Only a part stored apart, which Gmail doesn't have: the read fails, never an empty success.
+  expect((await s.call("bot-1", "read_gmail", { account: DESK, message_id: "m2" })).refused).toBe(
+    true,
+  );
 });
 it("#3634: search refreshes a token expiring between the list and the last header", async () => {
   const s = await setup();
@@ -857,6 +864,130 @@ it("#3634: a grant changed while Google answers says the result was held back, a
     refused: true,
     text: `The owner changed your permission to save Gmail drafts on ${DESK} while this ran. A draft may already be saved there, so the owner should check Gmail before you try again.`,
   });
+});
+
+for (const fails of [false, true])
+  it(`#3634: the owner disconnects an account while a use's refresh of it is pending${fails ? ", and the refresh then fails" : ""}`, async () => {
+    const s = await setup();
+    s.fake.expires = 1;
+    const desk = await s.connect(DESK);
+    s.fake.expires = 3600;
+    expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+    s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+    let disconnected: unknown;
+    s.fake.beforeRefresh = async () => {
+      s.fake.beforeRefresh = async () => {};
+      // The owner stops access while the refresh is out with Google.
+      disconnected = await s.engine.call("connection.disconnect", {
+        connectionId: desk,
+        confirmed: true,
+      });
+      if (fails) s.fake.refreshStatus = 400;
+    };
+    const read = await s.call("bot-1", "read_calendar", { account: DESK });
+    expect(disconnected).not.toHaveProperty("refused");
+    // The waiting use doesn't go on, and the late answer neither revives nor rewrites anything.
+    expect(read.refused).toBe(true);
+    expect(read.text).not.toContain("Harbour lunch");
+    expect(s.fake.api).toEqual([]);
+    expect(await s.google.keychain.get(desk)).toBeUndefined();
+    expect(s.record.shell().connections?.find((each) => each.id === desk)?.state).toBe(
+      "disconnected",
+    );
+  });
+
+it("#3634: the owner disconnects one account while another's refresh is pending, and that use finishes", async () => {
+  const s = await setup();
+  const club = await s.connect(CLUB);
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  s.fake.expires = 3600;
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  let disconnected: unknown;
+  s.fake.beforeRefresh = async () => {
+    s.fake.beforeRefresh = async () => {};
+    disconnected = await s.engine.call("connection.disconnect", {
+      connectionId: club,
+      confirmed: true,
+    });
+  };
+  const read = await s.call("bot-1", "read_calendar", { account: DESK });
+  expect(disconnected).not.toHaveProperty("refused");
+  expect(s.record.shell().connections?.find((each) => each.id === club)?.state).toBe(
+    "disconnected",
+  );
+  expect(read.refused).toBe(false);
+  expect(read.text).toContain("Harbour lunch");
+});
+
+for (const chosen of ["same", "other"] as const)
+  for (const status of [200, 400, 0] as const) {
+    it(
+      "#3668 review: one confirmed disconnect wins while a token is renewing (" +
+        chosen +
+        ", " +
+        status +
+        ")",
+      async () => {
+        const s = await setup();
+        const club = chosen === "other" ? await s.connect(CLUB) : null;
+        s.fake.expires = 1;
+        const desk = await s.connect(DESK);
+        const target = club ?? desk;
+        s.fake.expires = 3600;
+        s.fake.refreshStatus = status;
+        expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+        if (club) expect(s.grant(club, "bot-1", "read")).toBe("accepted");
+        s.fake.events = [{ id: "evt1", summary: "Harbour lunch" }];
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        s.fake.beforeRefresh = async () => {
+          entered.resolve();
+          await release.promise;
+        };
+        const answer = s.call("bot-1", "read_calendar", { account: DESK });
+        await entered.promise;
+        const stopping = s.accounts.callers["connection.disconnect"]!(
+          { connectionId: target, confirmed: true },
+          new AbortController().signal,
+        );
+        release.resolve();
+        const [reply, stop] = await Promise.all([answer, stopping]);
+        expect.soft("refused" in stop, "owner refused").toBe(false);
+        expect
+          .soft(s.record.shell().connections?.find((c) => c.id === target)?.state, "owner result")
+          .toBe("disconnected");
+        expect.soft((await s.google.keychain.get(target)) == null, "no remaining token").toBe(true);
+        expect.soft(reply.refused, "wrong access result").toBe(chosen === "same" || status !== 200);
+        if (chosen === "same") {
+          expect.soft(s.fake.api.length, "late Google request").toBe(0);
+          expect.soft(reply.text).not.toContain("Harbour lunch");
+        }
+      },
+    );
+  }
+it("#3668 review: a pending revocation cannot start a second bot request", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    entered.resolve();
+    await finish.promise;
+  };
+  const leaving = s.engine.call("connection.disconnect", { connectionId: desk, confirmed: true });
+  await entered.promise;
+  const answer = s.call("bot-1", "read_gmail", { account: DESK });
+  try {
+    await Promise.race([answer, new Promise((resolve) => setTimeout(resolve, 250))]);
+  } finally {
+    finish.resolve();
+  }
+  await leaving;
+  expect.soft((await answer).refused).toBe(true);
+  expect.soft(s.fake.api).toHaveLength(0);
 });
 
 it("#3634: a huge calendar or mailbox returns at most the cap, each field cut", async () => {

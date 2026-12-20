@@ -47,6 +47,8 @@ export interface GoogleUse {
    * a newer sign-in since is never refreshed or invalidated for an older request's refusal.
    */
   recheck(connectionId: string, signal: AbortSignal, refused: string): Promise<void>;
+  /** The owner chose to disconnect it: unusable from that moment, before Google has answered. */
+  stopping(connectionId: string): boolean;
 }
 
 /** The keychain could not be read: nothing reached Google. */
@@ -122,6 +124,21 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     if (receipt.status !== "accepted") throw new Error();
   }
 
+  // Accounts a confirmed disconnect is under way for. No use reads or renews one meanwhile.
+  const stopping = new Set<string>();
+  // One account's Keychain writes and the record they go with, one at a time: a refresh's late
+  // answer and the owner's disconnect or sign-in never interleave, so neither writes over the other.
+  const writing = new Map<string, Promise<unknown>>();
+  function inAccount<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const next = (writing.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
+    const settled = next.catch(() => {});
+    writing.set(id, settled);
+    void settled.then(() => {
+      if (writing.get(id) === settled) writing.delete(id);
+    });
+    return next;
+  }
+
   async function save(
     previous: Account | undefined,
     value: GoogleToken,
@@ -141,41 +158,43 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     for (const scope of requested) {
       if (!scopes.includes(scope)) loss.push({ scope, reason: "not-granted" });
     }
-    const old =
-      previous &&
-      (await store!.get(id).catch(() => {
-        throw new KeychainUnavailable();
-      }));
-    signal.throwIfAborted();
-    // A refresh answer that comes after a newer connection never replaces it.
-    if (
-      refreshing &&
-      (old?.refresh !== refreshing.refresh || account(id).reported !== previous!.reported)
-    )
-      throw new Error();
-    await store!.set(id, value);
-    try {
+    return inAccount(id, async () => {
+      const old =
+        previous &&
+        (await store!.get(id).catch(() => {
+          throw new KeychainUnavailable();
+        }));
       signal.throwIfAborted();
-      if (!refreshing || scopes.length !== previous?.scopes.length) {
-        report(
-          previous,
-          {
-            address: value.address,
-            scopes,
-            state: "connected",
-            scopeLoss: loss,
-            connectedAt: refreshing ? previous!.connectedAt : Date.now(),
-          },
-          created,
-          subjectKey,
-        );
+      // A refresh answer that comes after a newer connection never replaces it.
+      if (
+        refreshing &&
+        (old?.refresh !== refreshing.refresh || account(id).reported !== previous!.reported)
+      )
+        throw new Error();
+      await store!.set(id, value);
+      try {
+        signal.throwIfAborted();
+        if (!refreshing || scopes.length !== previous?.scopes.length) {
+          report(
+            previous,
+            {
+              address: value.address,
+              scopes,
+              state: "connected",
+              scopeLoss: loss,
+              connectedAt: refreshing ? previous!.connectedAt : Date.now(),
+            },
+            created,
+            subjectKey,
+          );
+        }
+      } catch {
+        if (old) await store!.set(id, old);
+        else await store!.delete(id);
+        throw new Error();
       }
-    } catch {
-      if (old) await store!.set(id, old);
-      else await store!.delete(id);
-      throw new Error();
-    }
-    return { value: { connectionId: id } };
+      return { value: { connectionId: id } };
+    });
   }
 
   function stop(attempt: Attempt) {
@@ -344,29 +363,41 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       return value;
     };
     if (disconnect) {
-      // Stop local access even if Google or the keychain is unavailable. Keep the
-      // credential for a retry until revocation has succeeded.
-      try {
-        const value = await read();
-        if (value) await provider.revoke(value, signal);
-        await store.delete(id);
-      } catch {
-        report(previous, { ...previous, state: "needs-reconnect" });
-        throw new Error();
-      }
-      report(previous, {
-        address: previous.address,
-        connectedAt: previous.connectedAt,
-        state: "disconnected",
-        scopes: [],
+      // Unusable from now, before Google answers: no use reads or renews it meanwhile.
+      stopping.add(id);
+      return inAccount(id, async () => {
+        try {
+          // Stop local access even if Google or the keychain is unavailable. Keep the
+          // credential for a retry until revocation has succeeded.
+          try {
+            const value = await read();
+            if (value) await provider.revoke(value, signal);
+            await store.delete(id);
+          } catch {
+            report(previous, { ...previous, state: "needs-reconnect" });
+            throw new Error();
+          }
+          report(previous, {
+            address: previous.address,
+            connectedAt: previous.connectedAt,
+            state: "disconnected",
+            scopes: [],
+          });
+          return { value: {} };
+        } finally {
+          // Disconnected, or needs-reconnect when Google couldn't revoke it: the record keeps it
+          // unusable from here, and a failed revocation can be tried again.
+          stopping.delete(id);
+        }
       });
-      return { value: {} };
     }
     const value = await read();
     if (value && value.clientId === clientId) {
       if (!force && value.expires > Date.now() + 60_000) return { value: { connectionId: id } };
       try {
         const next = await provider.refresh(value, previous.scopes, signal);
+        // The owner's disconnect under way decides what the account becomes, not this answer.
+        if (stopping.has(id)) return { refused: failed };
         if (!next.scopes.length) {
           report(previous, {
             ...previous,
@@ -392,6 +423,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         if (!(error instanceof Revoked)) throw error;
       }
     }
+    if (stopping.has(id)) return { refused: failed };
     report(previous, { ...previous, state: "needs-reconnect" });
     return { refused: "Reconnect this account." };
   }
@@ -399,12 +431,14 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   // A bot's use refreshes an account's token by itself, one refresh per account at a time; a
   // second use of that account waits for it. Accounts refresh side by side.
   const renewing = new Map<string, Promise<boolean | "keychain">>();
-  // Never queue a second mutation behind one for an older version of the account, nor run one
-  // while a use's refresh is still writing.
-  function exclusive(call: DirectCall): DirectCall {
+  // Never queue a second mutation behind one for an older version of the account.
+  function exclusive(call: DirectCall, refreshes = false): DirectCall {
     return async (payload, signal) => {
-      if (busy || renewing.size > 0 || closing.signal.aborted || signal.aborted)
-        return { refused: failed };
+      if (busy || closing.signal.aborted || signal.aborted) return { refused: failed };
+      // A use's refresh in flight holds back only the owner's own refresh of that account. A
+      // disconnect or a sign-in goes ahead: the account's writes are one at a time (`inAccount`),
+      // and the refresh's late answer is refused by the account's revision.
+      if (refreshes && renewing.has(String(payload.connectionId))) return { refused: failed };
       try {
         const work = Promise.resolve().then(() => call(payload, signal));
         busy = work;
@@ -426,7 +460,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       return { value: {} };
     },
     "connection.disconnect": exclusive(async (payload) => update(payload, true)),
-    "connection.refresh": exclusive(async (payload) => update(payload, false)),
+    "connection.refresh": exclusive(async (payload) => update(payload, false), true),
   };
   // No provider response, keychain exception or callback detail reaches the socket or lastError.
   const callers: Record<string, DirectCall> = {};
@@ -441,7 +475,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   function renew(id: string, force = false): Promise<boolean | "keychain"> {
     let going = renewing.get(id);
     if (going === undefined) {
-      if (busy || closing.signal.aborted) return Promise.resolve(false);
+      if (busy || stopping.has(id) || closing.signal.aborted) return Promise.resolve(false);
       going = Promise.resolve()
         .then(() => update({ connectionId: id }, false, force))
         .then(
@@ -455,6 +489,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     return going;
   }
   async function access(id: string, signal: AbortSignal): Promise<string> {
+    if (stopping.has(id)) throw new Error();
     const { address } = account(id);
     const read = async () => {
       const value = await store!.get(id).catch(() => {
@@ -480,6 +515,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
           groups: allowed,
           api: googleApi(options?.testOrigin),
           access,
+          stopping: (id) => stopping.has(id),
           recheck: async (id, signal, refused) => {
             const held = await store.get(id).catch(() => undefined);
             if (held?.access !== refused) return;

@@ -101,6 +101,8 @@ async function using(
   // account was reconnected, while it ran is another grant, and this call gets nothing under it.
   const since = record.view((state) => state.grantSince(connectionId, botId, ability));
   const check = () => {
+    // A confirmed disconnect under way stops the account here, before its record says so.
+    if (use.stopping(connectionId)) throw new Blocked("disconnected");
     const why = record.view((state) => state.grantUse(connectionId, botId, ability));
     if (why !== "allow") throw new Blocked(why);
     if (record.view((state) => state.grantSince(connectionId, botId, ability)) !== since)
