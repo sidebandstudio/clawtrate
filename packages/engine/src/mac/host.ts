@@ -1,7 +1,13 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { ComputerAction, ComputerHost, ComputerResult, Point } from "../computer.ts";
+import {
+  macTime,
+  type ComputerAction,
+  type ComputerHost,
+  type ComputerResult,
+  type Point,
+} from "../computer.ts";
 import { screenPreview } from "./preview.ts";
 import { CaptureConfirmationRequired, startDriver, type Driver } from "./driver.ts";
 
@@ -78,7 +84,7 @@ export function macComputer(
   }
   return {
     close,
-    async perform(action, signal): Promise<ComputerResult> {
+    async perform(action, signal, until): Promise<ComputerResult> {
       if (active || signal.aborted) return { status: "failed" };
       active = new AbortController();
       const stop = AbortSignal.any([signal, active.signal]);
@@ -161,6 +167,8 @@ export function macComputer(
           picture = { width, height, screenWidth, screenHeight, scale };
           return { status: "picture", width, height, png };
         }
+        // A busy event loop can defer the abort timer until after these checks.
+        if (until !== undefined && macTime() >= until) return { status: "stale" };
         const [name, args] = input(action);
         const { details } = await session.call(name, { ...args, target }, stop);
         if (details.effect === "confirmed") return { status: "confirmed" };
