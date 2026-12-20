@@ -351,11 +351,12 @@ export const TitleBar = memo(function TitleBar({
   bare?: boolean;
 }) {
   // A modal page makes everything outside it inert, including the visible Menu button.
-  // Keep the row's space above the shell and draw the active row inside setup's top layer.
+  // Keep the same header mounted for the minimized theme editor's restore button.
+  // Setup draws its own active row inside the dialog's top layer.
   if (windowMenu && setupPage)
     return (
       <>
-        <div className="titlebar" aria-hidden="true" />
+        <header className="titlebar" aria-hidden="true" inert />
         {createPortal(
           <header className="titlebar" data-testid="titlebar">
             <WindowMenuButton menu={windowMenu} />

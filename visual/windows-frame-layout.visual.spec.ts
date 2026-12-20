@@ -1,6 +1,6 @@
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const desktop = SIZES.find((size) => size.name === "1440")!;
 test.use(contextFor(desktop));
@@ -14,7 +14,11 @@ async function firstRun(page: Page, query: string) {
   await page.getByTestId("new-bot").waitFor();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
-  await page.evaluate(() => {
+  await provideAgent(page, "not-signed-in");
+}
+
+async function provideAgent(page: Page, status: "ready" | "not-signed-in") {
+  await page.evaluate((agentState) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: {
         invoke(command: { type: string }): Promise<unknown>;
@@ -35,7 +39,7 @@ async function firstRun(page: Page, query: string) {
       engineAgents: [
         {
           agent: "codex",
-          state: "not-signed-in",
+          state: agentState,
           canInstall: true,
           canSignIn: true,
           installCommand: null,
@@ -46,7 +50,7 @@ async function firstRun(page: Page, query: string) {
         },
       ],
     }));
-  });
+  }, status);
 }
 
 for (const { name, width, height, query, row } of [
@@ -155,4 +159,39 @@ test("#312: minimizing the theme editor leaves the Windows title row draggable u
   await expect(bar).toHaveCSS("-webkit-app-region", "drag");
   await pill.click();
   await expect(editor).toBeVisible();
+});
+
+test("#312: the minimized Windows theme draft can reopen after machine setup closes", async ({
+  page,
+}) => {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&host=windows&panel=closed&access=admin&engine=on&designer=on`,
+  );
+  await provideAgent(page, "ready");
+  const editor = page.getByTestId("theme-panel");
+  const name = editor.getByRole("textbox", { name: "Theme name" });
+  const pill = page.getByTestId("theme-panel-pill");
+  await page.keyboard.press("ControlOrMeta+Shift+E");
+  await name.fill("Winter notebook");
+  await editor.getByRole("button", { name: "Minimize" }).click();
+  await expect(pill).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await expect(settings.getByRole("button", { name: /^Machines/ }).first()).toBeVisible();
+  await settings
+    .getByRole("button", { name: /^Machines/ })
+    .first()
+    .click();
+  await settings.locator('[data-machine="here"] .mh-open').click();
+  await settings.getByRole("button", { name: "What your bots run on" }).click();
+  const setup = page.getByTestId("first-run");
+  await expect(setup.getByRole("button", { name: "Menu", exact: true })).toBeVisible();
+  await setup.getByRole("button", { name: "Done" }).click();
+  await expect(setup).toHaveCount(0);
+
+  await expect(page.getByTestId("titlebar").getByTestId("theme-panel-pill")).toBeVisible();
+  await pill.click();
+  await expect(name).toHaveValue("Winter notebook");
 });
