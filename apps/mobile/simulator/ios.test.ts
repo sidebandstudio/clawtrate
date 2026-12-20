@@ -1262,8 +1262,8 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(key)}` }, 60_000),
         tap({ id: `task-${lit(key)}` }),
         waitFor(lit(words), 60_000),
-        // The message's picture under it, read back from the engine and named once drawn.
-        scrollTo({ id: "sent-picture", text: lit(alt) }, "DOWN"),
+        // The message's picture above its words, read back from the engine and named once drawn.
+        scrollTo({ id: "sent-picture", text: lit(alt) }, "UP"),
       ]);
       // The exact picture sent, drawn from the bytes the engine gave. The picture is named as
       // soon as its bytes are in, before the image draws them and its frame takes their shape
@@ -1293,6 +1293,15 @@ describe("the iOS app", () => {
         20_000,
       );
       await shoot("sent-picture-engine");
+      // #3822: one message on its side: the picture first, the words directly beneath it.
+      const drawn = await layout();
+      const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
+      const bubble = drawn.get("turn-user")?.[0];
+      expect(picture && bubble, "the sent picture and its words on screen").toBeTruthy();
+      expect(picture!.y2, "the picture's bottom against the words' top").toBeLessThanOrEqual(
+        bubble!.y1,
+      );
+      expect(Math.abs(picture!.x2 - bubble!.x2), "their right edges apart").toBeLessThanOrEqual(2);
 
       // Each connection the app made was its engine socket: one request, upgraded at once, that
       // names no credential and carries no cookie or Authorization. The picture was read on that
