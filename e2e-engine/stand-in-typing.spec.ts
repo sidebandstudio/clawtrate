@@ -9,15 +9,18 @@ import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import {
   applyStatePatch,
   diffState,
+  THREAD_DRAG_TYPE,
+  threadLinkMarkdown,
   type BridgeServerMessage,
   type ClawtrateState,
 } from "../packages/core/src/index.ts";
 import { startScriptEngine } from "./script-engine.ts";
-import { seedBot } from "./seed.ts";
+import { seedBot, seedConnection, seedTask } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const field = (page: Page) => page.getByTestId("composer-input");
 const chips = (page: Page) => page.locator(".attachments .chip:not([aria-busy=true])");
+const threadChips = (page: Page) => page.locator(".composer").getByTestId("thread-chip");
 const botRow = (page: Page, bot: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 
@@ -43,6 +46,10 @@ type Socket = { page: WebSocketRoute; real: ClawtrateState | null; shown: Clawtr
 async function holdMain(page: Page) {
   const held = new Set<string>();
   const sent: Array<{ type: string; key?: string }> = [];
+  // While `holdLinks` is on, each link check's answer waits until `releaseLinks`.
+  let linksHeld = false;
+  const linkChecks = new Set<string>();
+  const waiting: Array<() => void> = [];
   /** The page's latest socket: the engine's state as given, and as the page was given it. */
   let socket: Socket | null = null;
   const show = () => {
@@ -57,14 +64,20 @@ async function holdMain(page: Page) {
     socket = own;
     const server = ws.connectToServer();
     ws.onMessage((message) => {
-      const parsed = JSON.parse(String(message)) as { command?: { type: string; key?: string } };
+      const parsed = JSON.parse(String(message)) as {
+        id?: string;
+        command?: { type: string; key?: string };
+      };
       if (parsed.command) sent.push(parsed.command);
+      if (linksHeld && parsed.command?.type === "linkTasks" && parsed.id) linkChecks.add(parsed.id);
       server.send(message);
     });
     server.onMessage((message) => {
       const parsed = JSON.parse(String(message)) as BridgeServerMessage;
       if (parsed.type === "result") {
-        ws.send(message);
+        // A check answered while held waits; one answered after the release goes at once.
+        if (linkChecks.delete(parsed.id) && linksHeld) waiting.push(() => ws.send(message));
+        else ws.send(message);
       } else if (parsed.type === "patch") {
         if (own.real === null) return;
         own.real = applyStatePatch(own.real, parsed.patch);
@@ -85,6 +98,13 @@ async function holdMain(page: Page) {
       return id && state?.tasksByBot[id]?.find((each) => each.isMain === true)?.key;
     },
     hold: (bot: string) => held.add(bot),
+    holdLinks: () => {
+      linksHeld = true;
+    },
+    releaseLinks: () => {
+      linksHeld = false;
+      for (const send of waiting.splice(0)) send();
+    },
     arrive: () => {
       held.clear();
       show();
@@ -288,4 +308,47 @@ test("#3784: an empty stand-in leaves the listed conversation's own draft as it 
   await expect.poll(() => bridge.opened()).toContain(listed);
   await expect(field(page)).toHaveValue(kept);
   expect(bridge.sent.filter((each) => each.type.startsWith("send"))).toEqual([]);
+});
+
+test("#3815 review: a thread dropped on the stand-in, its link check answered after the conversation arrives, stays in the listed draft", async ({
+  page,
+}) => {
+  // Another bot's task, listed, to drop in.
+  const otherId = await seedBot(URL, "Toadflax");
+  const otherKey = await seedTask(URL, otherId, "Seed list");
+  const { gatewayId } = await seedConnection(URL, otherId);
+  const { bridge, standIn } = await openStandIn(page, "Brooklime");
+  await typeWithCaret(page, WORDS, BEFORE);
+
+  // The drop's link check waits; the conversation arrives meanwhile, then the check answers.
+  bridge.holdLinks();
+  const markdown = threadLinkMarkdown({ gateway: gatewayId!, key: otherKey }, "Seed list")!;
+  await field(page).evaluate(
+    (box, [type, data]) => {
+      const transfer = new DataTransfer();
+      transfer.setData(type!, data!);
+      for (const kind of ["dragenter", "dragover", "drop"])
+        box.dispatchEvent(
+          new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer: transfer }),
+        );
+    },
+    [THREAD_DRAG_TYPE, markdown],
+  );
+  await expect.poll(() => bridge.sent.filter((each) => each.type === "linkTasks").length).toBe(1);
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  bridge.releaseLinks();
+  await expect(threadChips(page).filter({ hasText: "Seed list" })).toBeVisible();
+  await expect(field(page)).toHaveValue(WORDS);
+
+  // The listed draft opened again keeps the words and the link, never the stand-in's.
+  await botRow(page, "Toadflax").click();
+  await expect(field(page)).not.toHaveValue(WORDS);
+  await botRow(page, "Brooklime").click();
+  await expect(field(page)).toHaveValue(WORDS);
+  await expect(threadChips(page).filter({ hasText: "Seed list" })).toBeVisible();
+  const kept = await page.evaluate(() =>
+    Object.keys(localStorage).filter((key) => key.startsWith("clawtrate.draft-tasks.")),
+  );
+  expect(kept.some((key) => key.endsWith(`|${standIn}`))).toBe(false);
 });

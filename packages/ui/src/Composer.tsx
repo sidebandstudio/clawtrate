@@ -688,14 +688,21 @@ export function Composer({
   // kept with the draft. Each is drawn from the list as it is now, and sent as its link only while
   // the list holds it.
   const [taskKeys, setTaskKeysState] = useState(() => readDraftTasks(draftKey));
+  // The draft this composer holds now. A stand-in's composer stays as its conversation arrives and
+  // the draft moves to the listed key (`followDraft`), so a link whose check answers after that is
+  // kept where the draft is, never under the stand-in's key.
+  const draftNow = useRef(draftKey);
+  useLayoutEffect(() => {
+    draftNow.current = draftKey;
+  }, [draftKey]);
   const setTaskKeys = useCallback(
     (next: (current: string[]) => string[]) =>
       setTaskKeysState((current) => {
         const keys = next(current);
-        writeDraftTasks(draftKey, keys);
+        writeDraftTasks(draftNow.current, keys);
         return keys;
       }),
-    [draftKey],
+    [],
   );
   // Only names survive a reload. Returning to a task in this window can still recover the files.
   const namesKey = `clawtrate.draft-files.${draftKey}`;
