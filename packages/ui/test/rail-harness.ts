@@ -24,8 +24,6 @@ export const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 export const storage = new Map<string, string>();
 
 /** A window, a document and storage for this file's tests, taken away after them. */

@@ -161,8 +161,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const FLOW: Record<DeviceSwitch["id"], string> = {
   "channel-chats": "F-519",
   "gateway-bot": "F-562",
@@ -3130,6 +3128,69 @@ describe("#3453: Settings as a system grouped list", () => {
     act(() => bar().props.onItemPress({ nativeEvent: { id: "settings-close" } }));
     expect(close).toHaveBeenCalledOnce();
     act(() => renderer.unmount());
+  });
+
+  it("#3823: beside the vertical bar, folded or open, each of Settings' lists drops the bar's inset its frame already keeps, and beside Usage or on an iPhone keeps the system's", async () => {
+    const form = (renderer: ReactTestRenderer, id: string) =>
+      renderer.root.find((node) => node.props.testID === id && (node.type as string) === "Form");
+    for (const verticalBarEdge of ["left", "right"] as const) {
+      const shape: WindowShape = {
+        width: 466,
+        height: 678,
+        hasHinge: true,
+        sizeClass: "compact",
+        verticalBarEdge,
+        nativeBar: true,
+        safeArea: {
+          top: 24,
+          bottom: 34,
+          left: verticalBarEdge === "left" ? 84 : 0,
+          right: verticalBarEdge === "right" ? 84 : 0,
+        },
+        regions: [],
+      };
+      const { renderer } = settings(vi.fn(), connected, shape);
+      const clear = { regions: "container", edges: "horizontal" };
+      expect(modifierOf(form(renderer, "settings").props, "ignoreSafeArea")).toEqual(clear);
+      press(renderer, "bubbles-open");
+      expect(modifierOf(form(renderer, "messages-settings").props, "ignoreSafeArea")).toEqual(
+        clear,
+      );
+      act(() => renderer.unmount());
+    }
+    const { renderer } = settings(vi.fn(), connected);
+    expect(modifierOf(form(renderer, "settings").props, "ignoreSafeArea")).toBeUndefined();
+    act(() => renderer.unmount());
+    const open = await usageSettings(undefined, undefined, () => {}, true);
+    try {
+      await open.render({
+        layout: {
+          kind: "split",
+          list: { x: 0, width: 360 },
+          chat: { x: 360, width: 591 },
+          atFold: false,
+        },
+        shape: {
+          width: 951,
+          height: 669,
+          hasHinge: true,
+          sizeClass: "regular",
+          verticalBarEdge: "right",
+          nativeBar: true,
+          safeArea: { top: 24, bottom: 34, left: 0, right: 84 },
+          regions: [],
+        },
+      });
+      expect(modifierOf(form(open.renderer, "settings").props, "ignoreSafeArea")).toEqual({
+        regions: "container",
+        edges: "horizontal",
+      });
+      // Usage takes the pane by the bar; the list beside it never reaches the bar.
+      await open.button("usage-open");
+      expect(modifierOf(form(open.renderer, "settings").props, "ignoreSafeArea")).toBeUndefined();
+    } finally {
+      open.dispose();
+    }
   });
 
   it("#3453: on the open iPhone Duo, Settings' first page fills the vertical bar with its one working Close, and Back shows only on an inner page", async () => {

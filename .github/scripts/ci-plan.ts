@@ -439,9 +439,37 @@ export function visualLight({ event, files }: Run, exists: (path: string) => boo
 
 const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
 
+// Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
+const phoneSource = (file: string) =>
+  /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file);
+const desktopSource = (file: string) =>
+  /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file);
+const clientInput = (file: string) =>
+  desktopSource(file) ||
+  phoneSource(file) ||
+  /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file) ||
+  /^visual\/baselines\/.+\.aria\.yml$/.test(file);
+
 // Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
 export function unitJobs({ event, files }: Run) {
   if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
+
+  if (files.some(desktopSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
+    return {
+      shards: [1, 2, 3, 4, 5],
+      paths: [
+        "test/**/*.test.ts",
+        "apps/*/test/**/*.test.ts",
+        "packages/ui/test/**/*.test.ts",
+        "packages/engine-client/test/**/*.test.ts",
+        "packages/core/test/gateway-stamp.test.ts",
+        "packages/engine/test/google.test.ts",
+        "packages/engine/test/restart-review.test.ts",
+        "tools/dev-gateway/test/e2e-record.test.ts",
+        "tools/credits/test/**/*.test.ts",
+        "tools/brand/test/**/*.test.ts",
+      ],
+    };
 
   const paths = new Set<string>();
   let phone = false;
@@ -449,8 +477,7 @@ export function unitJobs({ event, files }: Run) {
     const reader = TESTED_DOCS.get(file);
     if (reader) paths.add(reader);
     if (DOCS.test(file)) continue;
-    if (!/^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file))
-      return FULL_UNITS;
+    if (!phoneSource(file)) return FULL_UNITS;
     phone = true;
   }
 

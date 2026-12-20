@@ -5,12 +5,20 @@ export const foldTool = process.env.CLAWTRATE_IOS_FOLDCTL;
 export const duoTouchTool = process.env.CLAWTRATE_IOS_SIM_USE;
 export type DuoPosture = "folded" | "upright" | "wide";
 
-function duoTouch(...args: string[]) {
+function duoTouch(...args: string[]): string {
   if (!duoTouchTool) throw new Error("Set CLAWTRATE_IOS_SIM_USE to drive the inner display.");
-  return execFileSync(duoTouchTool, [...args, "--device", env.device], {
-    encoding: "utf8",
-    timeout: 35_000,
-  });
+  const run = () =>
+    execFileSync(duoTouchTool!, [...args, "--device", env.device], {
+      encoding: "utf8",
+      timeout: 35_000,
+    });
+  try {
+    return run();
+  } catch (error) {
+    // On a loaded machine the tool's first call can give up before its daemon is listening.
+    if (!String((error as { stdout?: unknown }).stdout).includes("DaemonSocketError")) throw error;
+    return run();
+  }
 }
 
 function innerDisplayUI() {
