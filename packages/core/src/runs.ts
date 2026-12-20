@@ -539,7 +539,7 @@ export type RunError = {
    * the model the run asked its agent for, by the agent's id for it.
    */
   choice?: string;
-  /** On the engine, for a `model-refused` run: its program's own words, when it gave any. */
+  /** On the engine, for a `model-refused` or `busy` run: its program's own words, when it gave any. */
   detail?: string;
 };
 

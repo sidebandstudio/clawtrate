@@ -1304,6 +1304,8 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   // On the engine its record's kind says first; the program's words only where it says no more.
   if (engine) {
     switch (run.error?.kind) {
+      case "busy":
+        return "Try again in a moment.";
       case "process-ended":
         return "The agent program stopped before the turn finished.";
       case "usage-limit":
@@ -1370,6 +1372,7 @@ export function turnErrorOf(
     ending.cause?.kind !== "passing-fault" &&
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
+  const busy = engine && ending.kind === "failed" && run.error?.kind === "busy";
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -1422,12 +1425,12 @@ export function turnErrorOf(
     notRun,
     repeated,
     cause,
-    title,
+    title: busy ? ending.reason : title,
     retry,
     resend,
     sending,
     reason,
-    details,
+    details: busy ? (run.error?.detail ?? null) : details,
     resentAway,
     retryLeads,
   };
