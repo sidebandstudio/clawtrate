@@ -374,6 +374,391 @@ describe("tools for agents", () => {
     },
   );
 
+  it.each([
+    { optionId: "allow_once", saved: false },
+    { optionId: "always_allow", saved: false },
+    { optionId: "allow_once", saved: true },
+  ])(
+    "#3348: a fresh $optionId installs once and respects existing Mac access (saved: $saved)",
+    async ({ optionId, saved }) => {
+      let present = false;
+      const install = vi.fn(async () => {
+        present = true;
+      });
+      const inspect = vi.fn(async () => (present ? ("ready" as const) : ("missing" as const)));
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({
+        status: "picture",
+        width: 160,
+        height: 90,
+        png: PNG.toString("base64"),
+      }));
+      const e = await engine({
+        computerHost: {
+          installation: { inspect, install },
+          perform,
+          close: vi.fn(),
+          controller: vi.fn(),
+        },
+      });
+      const { taskId, token } = await e.working();
+      if (saved) e.commit("computer.permission", { botId: "ada", on: true });
+      const { call } = await e.client(token);
+      const ownerPeer = await owner(e.server.port);
+      ownerPeer.send({ t: "call", id: "pair", kind: "device.code.create", payload: {} });
+      const { code } = (await ownerPeer.next()).value as { code: string };
+      const desk = await connect(e.server.port);
+      desk.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Desk" } });
+      expect(await desk.next()).toMatchObject({ t: "welcome", macComputer: true });
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const pending = call("computer", { action: "screenshot" });
+      const { payload } = await asked;
+      const ids = { turnId: payload.turnId, requestId: payload.requestId };
+      expect(payload.action).toEqual({
+        kind: "access",
+        computer: "consent",
+        installClawtrate: true,
+        macAccess: "checking",
+        ...(saved && { reinstallFor: "Ada" }),
+      });
+      if (saved) {
+        expect(payload.options).toEqual([
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Stop" },
+        ]);
+        for (const kind of ["request.answer", "computer.confirm"]) {
+          desk.send({
+            t: "command",
+            id: randomUUID(),
+            kind,
+            payload: {
+              ...ids,
+              installClawtrate: true,
+              answer: { optionId: "always_allow" },
+              verified: true,
+            },
+          });
+          expect(await desk.next()).toMatchObject({ ok: false });
+        }
+      }
+      for (const installClawtrate of [undefined, false, "true"]) {
+        desk.send({
+          t: "command",
+          id: randomUUID(),
+          kind: "request.answer",
+          payload: { ...ids, answer: { optionId }, installClawtrate },
+        });
+        expect(await desk.next()).toMatchObject({ ok: false });
+      }
+      expect(e.record.view((state) => state.openRequests(taskId))).toHaveLength(1);
+      expect(install).not.toHaveBeenCalled();
+      expect(perform).not.toHaveBeenCalled();
+      const answer = { ...ids, answer: { optionId }, installClawtrate: true };
+      desk.send({ t: "command", id: "fresh", kind: "request.answer", payload: answer });
+      expect(await desk.next()).toMatchObject({ ok: true });
+      expect((await pending).error).toBe(false);
+      expect(install).toHaveBeenCalledOnce();
+      expect(inspect).toHaveBeenCalledTimes(3);
+      expect(e.record.view((state) => state.canUseMac("ada", taskId))).toBe(true);
+      const acrossTasks = saved || optionId === "always_allow";
+      expect(e.record.view((state) => state.bot("ada")?.canUseMac)).toBe(acrossTasks);
+      desk.send({ t: "command", id: "late", kind: "request.answer", payload: answer });
+      expect(await desk.next()).toMatchObject({ ok: false });
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+
+      // The answer authorizes this installation. A one-task answer neither grants
+      // access to other tasks nor revokes a previous Always allow.
+      e.commit("turn.stop", { turnId: ids.turnId });
+      const next = await e.working();
+      expect(next.taskId).not.toBe(taskId);
+      expect(e.record.view((state) => state.canUseMac("ada", next.taskId))).toBe(acrossTasks);
+      const other = await e.client(next.token);
+      if (acrossTasks) {
+        const shot = await other.call("computer", { action: "screenshot" });
+        expect(shot.text).toContain("Screenshot");
+      } else {
+        const again = until(e.record, (event) => event.kind === "request.changed");
+        const shot = other.call("computer", { action: "screenshot" });
+        const { action, turnId, requestId } = (await again).payload;
+        expect(action).toEqual({ kind: "access", computer: "consent", macAccess: "checking" });
+        e.commit("request.skip", { turnId, requestId });
+        expect((await shot).error).toBe(true);
+      }
+      expect(install).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    ["missing", "locked"],
+    ["missing", "ready"],
+    ["missing", "failed"],
+    ["ready", "missing"],
+    ["ready", "locked"],
+    ["ready", "display"],
+    ["ready", "failed"],
+    ["ready", "ready"],
+  ] as const)(
+    "#3348: recheck the app and Mac after Allow (%s to %s) without installing",
+    async (before, status) => {
+      const inspect = vi
+        .fn<NonNullable<ComputerHost["installation"]>["inspect"]>(async () => status)
+        .mockResolvedValueOnce(before);
+      const install = vi.fn();
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({
+        status: "picture",
+        width: 160,
+        height: 90,
+        png: PNG.toString("base64"),
+      }));
+      const e = await engine({
+        computerHost: { installation: { inspect, install }, perform, close: vi.fn() },
+      });
+      const { token, taskId } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const pending = call("computer", { action: "screenshot" });
+      const {
+        payload: { turnId, requestId, action },
+      } = await asked;
+      expect(action).toEqual({
+        kind: "access",
+        computer: "consent",
+        macAccess: "checking",
+        ...(before === "missing" && { installClawtrate: true }),
+      });
+      e.commit("request.answer", {
+        turnId,
+        requestId,
+        ...(before === "missing" && { installClawtrate: true }),
+        answer: { optionId: "always_allow" },
+      });
+      const result = await pending;
+      expect(result.error).toBe(status !== "ready");
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(e.record.view((s) => s.bot("ada")?.canUseMac)).toBe(status === "ready");
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(status === "ready");
+      const settled = e.record.view((s) => s.request(String(turnId), String(requestId)));
+      expect(settled?.status).toBe(status === "ready" ? "answered" : "closed");
+      expect(settled?.action?.macAccess).toBe(status === "ready" ? "granted" : "checking");
+      expect(e.commit("computer.confirm", { turnId, requestId, verified: true }).events).toEqual(
+        [],
+      );
+      expect(install).not.toHaveBeenCalled();
+      expect(perform).toHaveBeenCalledTimes(status === "ready" ? 1 : 0);
+    },
+  );
+
+  it.each(["fail", "missing", "stop", "success"] as const)(
+    "#3348: first Allow waits for the verified Mac before confirming access (%s)",
+    async (outcome) => {
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      let present = false;
+      const inspect = async () => (present ? ("ready" as const) : ("missing" as const));
+      const install = async () => {
+        started.resolve();
+        await resume.promise;
+        if (outcome === "fail") throw new Error("Installation failed");
+        present = outcome !== "missing";
+      };
+      const perform = vi.fn<ComputerHost["perform"]>();
+      const e = await engine({
+        computerHost: { installation: { inspect, install }, perform, close: vi.fn() },
+      });
+      const { taskId, token } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const pending = call("computer", { action: "type", text: "held" });
+      const {
+        payload: { turnId, requestId },
+      } = await asked;
+      const state = () => e.record.view((s) => s.request(String(turnId), String(requestId)));
+      e.commit("request.answer", {
+        turnId,
+        requestId,
+        installClawtrate: true,
+        answer: { optionId: "allow_once" },
+      });
+      await started.promise;
+      expect(state()).toMatchObject({ status: "answered", action: { macAccess: "checking" } });
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
+      if (outcome === "stop") e.commit("turn.stop", { turnId });
+      resume.resolve();
+      const result = await pending;
+      expect(perform).not.toHaveBeenCalled();
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(outcome === "success");
+      if (outcome === "success") {
+        expect(result.text).toBe("Take a fresh screenshot before continuing.");
+        expect(state()).toMatchObject({ status: "answered", action: { macAccess: "granted" } });
+      } else {
+        expect(result.error).toBe(true);
+        expect(state()?.status).toBe("closed");
+      }
+    },
+  );
+
+  it.each(["skip", "stop", "fail", "missing", "revoke", "interrupt", "success"] as const)(
+    "#3348: a stored Mac grant cannot install or retry by itself after %s",
+    async (outcome) => {
+      const started = Promise.withResolvers<AbortSignal>();
+      const resume = Promise.withResolvers<void>();
+      let present = false;
+      const inspect = vi.fn(async () => (present ? ("ready" as const) : ("missing" as const)));
+      const install = vi.fn(async (signal: AbortSignal) => {
+        started.resolve(signal);
+        if (outcome === "fail") throw new Error("private installation failure");
+        if (outcome === "revoke" || outcome === "interrupt" || outcome === "success")
+          await resume.promise;
+        present = outcome !== "missing";
+      });
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({
+        status: "picture",
+        width: 160,
+        height: 90,
+        png: PNG.toString("base64"),
+      }));
+      const e = await engine({
+        computerHost: { installation: { inspect, install }, perform, close: vi.fn() },
+      });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const pending = call("computer", { action: "type", text: "held" });
+      const {
+        payload: { turnId, requestId, action },
+      } = await asked;
+      expect(action).toMatchObject({ installClawtrate: true, reinstallFor: "Ada" });
+      const state = () => e.record.view((s) => s.request(String(turnId), String(requestId)));
+      expect(state()?.action).toMatchObject({ macAccess: "checking", reinstallFor: "Ada" });
+      expect(install).not.toHaveBeenCalled();
+      const answer = {
+        turnId,
+        requestId,
+        installClawtrate: true,
+        answer: { optionId: "allow_once" },
+      };
+      if (outcome === "skip" || outcome === "stop") {
+        if (outcome === "skip") e.commit("request.skip", { turnId, requestId });
+        else e.commit("turn.stop", { turnId });
+        // Another device may still show Allow before the runner finishes stopping.
+        expect(e.commit("request.answer", answer)).toMatchObject({
+          receipt: { status: "refused" },
+          events: [],
+        });
+      } else e.commit("request.answer", answer);
+      if (outcome === "revoke" || outcome === "interrupt" || outcome === "success") {
+        const signal = await started.promise;
+        expect(state()?.status).toBe("answered");
+        expect(state()?.action).toMatchObject({ macAccess: "checking", reinstallFor: "Ada" });
+        if (outcome === "revoke") e.commit("computer.permission", { botId: "ada", on: false });
+        if (outcome === "interrupt") e.commit("turn.stop", { turnId });
+        if (outcome !== "success") await vi.waitFor(() => expect(signal.aborted).toBe(true));
+        resume.resolve();
+      }
+      const result = await pending;
+      expect(perform).not.toHaveBeenCalled();
+      expect(state()?.action?.macAccess).toBe(outcome === "success" ? "granted" : "checking");
+      expect(e.record.view((s) => s.bot("ada")?.canUseMac)).toBe(outcome !== "revoke");
+      if (outcome === "success") {
+        expect(result.text).toBe("Take a fresh screenshot before continuing.");
+        expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      } else if (outcome === "fail" || outcome === "missing") {
+        expect(result).toEqual({ error: true, text: "Computer use is unavailable on this Mac." });
+        expect((await call("computer", { action: "screenshot" })).error).toBe(true);
+      } else expect(result.error).toBe(true);
+      if (outcome === "skip") {
+        expect(await call("computer", { action: "screenshot" })).toEqual({
+          error: true,
+          text: "Computer use stopped.",
+        });
+        expect(inspect).toHaveBeenCalledOnce();
+      }
+      expect(install).toHaveBeenCalledTimes(outcome === "skip" || outcome === "stop" ? 0 : 1);
+    },
+  );
+
+  it.each(["failed", "locked", "display"] as const)(
+    "#3348: a %s inspection cannot prompt, install or start a desktop",
+    async (status) => {
+      const inspect = vi.fn(async () => status);
+      const install = vi.fn();
+      const perform = vi.fn<ComputerHost["perform"]>();
+      const e = await engine({
+        computerHost: { installation: { inspect, install }, perform, close: vi.fn() },
+      });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { call } = await e.client((await e.working()).token);
+      expect(await call("computer", { action: "screenshot" })).toEqual({
+        error: true,
+        text:
+          status === "failed"
+            ? "Computer use is unavailable on this Mac."
+            : status === "locked"
+              ? "This Mac is locked."
+              : "This Mac has no available display.",
+      });
+      expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
+      expect(perform).not.toHaveBeenCalled();
+      expect(install).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#3348: a viewer cannot start the missing app or interrupt a pending installation request", async () => {
+    let present = false;
+    const activity = vi.fn();
+    const inspect = vi.fn(async () => (present ? ("ready" as const) : ("missing" as const)));
+    const install = vi.fn(async () => {
+      present = true;
+    });
+    const perform = vi.fn<ComputerHost["perform"]>(async () => ({
+      status: "picture",
+      width: 160,
+      height: 90,
+      png: PNG.toString("base64"),
+    }));
+    const preview = vi.fn<NonNullable<ComputerHost["preview"]>>(async () => ({
+      status: "frame",
+      jpeg: "frame",
+    }));
+    const e = await engine({
+      computerHost: {
+        installation: { inspect, install },
+        activity,
+        perform,
+        preview,
+        close: vi.fn(),
+        controller: vi.fn(),
+      },
+    });
+    const { token, taskId } = await e.working();
+    const desk = await pairViewer(e.server.port, taskId, "Desk");
+    const read = () => desk.call("computer.view", { full: true });
+    expect(await read()).toMatchObject({ status: "failed", control: false });
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const pending = call("computer", { action: "screenshot" });
+    const {
+      payload: { turnId, requestId },
+    } = await asked;
+    expect(await read()).toMatchObject({ status: "failed", control: false });
+    expect(activity).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+    expect(e.record.view((s) => s.openRequests(taskId))).toHaveLength(1);
+    e.commit("request.answer", {
+      turnId,
+      requestId,
+      installClawtrate: true,
+      answer: { optionId: "allow_once" },
+    });
+    expect((await pending).error).toBe(false);
+    inspect.mockClear();
+    expect(await read()).toMatchObject({ status: "frame", jpeg: "frame" });
+    expect(await read()).toMatchObject({ status: "frame", jpeg: "frame" });
+    expect(inspect).not.toHaveBeenCalled();
+    expect(install).toHaveBeenCalledOnce();
+  });
+
   function standaloneMac(screenshotError?: string) {
     const lib = tempDir("packaged-engine-");
     const node = join(lib, "node");
@@ -498,30 +883,56 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     { first: "type", permission: "accessibility", card: "consent" },
     { first: "type", permission: "recording", card: "consent" },
   ] as const;
-  it.each(grantOrders.flatMap((order) => ["direct", "linked"].map((path) => ({ ...order, path }))))(
+  const grantRoutes = [
+    { path: "direct", linked: false, installed: false },
+    { path: "linked", linked: true, installed: false },
+    { path: "installed direct", linked: false, installed: true },
+    { path: "installed linked", linked: true, installed: true },
+    { path: "sleeping app", linked: true, installed: true },
+  ];
+  it.each(
+    grantOrders.flatMap((order) =>
+      grantRoutes
+        .filter(({ installed }) => !installed || order.card === "consent")
+        .map((route) => ({ ...order, ...route })),
+    ),
+  )(
     "#3348: granting $permission last during $card only lets a screenshot continue ($first, $path)",
-    async ({ first, permission, card, path }) => {
+    async ({ first, permission, card, path, linked, installed }) => {
       let granted = false;
       const sent: string[] = [];
+      const install = vi.fn();
+      const activity = vi.fn();
+      const checks: string[] = [];
+      const sleeping = path === "sleeping app";
+      const setups = permission === "recording" && !sleeping ? 1 : 0;
       const prepareCapture = vi.fn<NonNullable<ComputerHost["prepareCapture"]>>(async () => ({
         status: "ready",
       }));
       const host: ComputerHost = {
         async perform({ action }) {
+          if (action === "check") {
+            // Before the app wakes, its passive probe can see only that it is installed.
+            const status = granted || sleeping ? "ready" : permission;
+            checks.push(status);
+            return { status };
+          }
           if (!granted) return { status: permission };
-          if (action === "check") return { status: "ready" };
           sent.push(action);
           if (action === "screenshot")
             return { status: "picture", width: 160, height: 90, png: PNG.toString("base64") };
           return { status: "confirmed" };
         },
         prepareCapture,
+        activity,
         close: vi.fn(),
       };
-      const e = await engine({ computerHost: path === "linked" ? viaMacSession(host) : host });
+      const computerHost = linked ? viaMacSession(host) : host;
+      if (installed) computerHost.installation = { inspect: async () => "ready", install };
+      const e = await engine({ computerHost });
       const { token, taskId } = await e.working();
       if (card !== "consent") e.commit("computer.permission", { botId: "ada", on: true });
-      const { call } = await e.client(token);
+      const { call, mcp } = await e.client(token);
       const request = until(
         e.record,
         (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
@@ -531,6 +942,10 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       const { action, turnId, requestId } = (await request).payload;
       expect(action).toMatchObject({ computer: card });
       expect(prepareCapture).not.toHaveBeenCalled();
+      if (card === "consent") {
+        expect(activity).not.toHaveBeenCalled();
+        expect(checks).toEqual([sleeping ? "ready" : permission]);
+      }
       granted = true;
       if (card === "consent")
         e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
@@ -539,7 +954,13 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
         expect(await pending).toEqual(dropped);
         expect(await call("computer", { action: "key", keys: "enter" })).toEqual(dropped);
         expect(sent).toEqual([]);
-        expect((await call("computer", shot)).text).toContain("Screenshot");
+        expect(prepareCapture).toHaveBeenCalledTimes(setups);
+        const picture = await mcp.callTool({ name: "computer", arguments: shot });
+        expect(picture.content).toContainEqual({
+          type: "image",
+          mimeType: "image/png",
+          data: PNG.toString("base64"),
+        });
       } else {
         expect((await pending).text).toContain("Screenshot");
       }
@@ -548,7 +969,8 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
         text: "Done.",
       });
       expect(sent).toEqual(["screenshot", "type"]);
-      expect(prepareCapture).toHaveBeenCalledTimes(permission === "recording" ? 1 : 0);
+      expect(install).not.toHaveBeenCalled();
+      expect(prepareCapture).toHaveBeenCalledTimes(setups);
       expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
     },
     10000,

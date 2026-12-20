@@ -393,6 +393,16 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
   const given = command.payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
   const { optionId, text: said } = given as Record<string, unknown>;
+  // An older app can show the two Allow buttons without disclosing the installation.
+  // Require the acknowledgement on this answer, never on the bot's stored permission.
+  if (request.action?.installClawtrate) {
+    if (
+      request.action.computer !== "consent" ||
+      command.payload.installClawtrate !== true ||
+      (optionId !== "allow_once" && optionId !== "always_allow")
+    )
+      return undefined;
+  } else if (command.payload.installClawtrate !== undefined) return undefined;
   if (typeof optionId === "string" && request.options.some((option) => option.id === optionId)) {
     return { optionId };
   }
@@ -1025,12 +1035,22 @@ const PERSON: Record<string, Decider> = {
         turnId: running.id,
         callsBefore: state.callCount(running.id),
       };
+      // The steer clears the message's handover mark: it is set again when the program is given
+      // this steer. Given before (in a turn of its own, or a steer the program refused), it stays
+      // given if this steer is requeued without being tried.
+      const given = state.given(message.id);
       return {
         events: [{ kind: "message.steered", taskId, payload }],
         effects: [
           {
             kind: "turn.steer",
-            payload: { taskId, turnId: running.id, messageId: message.id, text: message.text },
+            payload: {
+              taskId,
+              turnId: running.id,
+              messageId: message.id,
+              text: message.text,
+              ...(given && { given }),
+            },
           },
         ],
       };
@@ -1052,6 +1072,11 @@ const PERSON: Record<string, Decider> = {
     const request = requestOf(state, command);
     if (request === undefined) return { refused: "That question does not exist." };
     if (request.status !== "open") return { refused: "That question is no longer open." };
+    if (request.action?.installClawtrate) {
+      const turn = state.turn(request.turnId);
+      if (turn?.status !== "running" || turn.stopRequested)
+        return { refused: "That question is no longer open." };
+    }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
@@ -1592,7 +1617,9 @@ const RUNNER: Record<string, Decider> = {
     // For a bot that can't run now, its turn is written ended, with why, and nothing starts: the
     // message shows as not run rather than staying steered.
     const unrunnable = whyTaskNotRunnable(state, message);
-    const queued = queueTurn(message.taskId, message.id, newId, state.given(message.id));
+    // Given before it was sent now into this turn, it stays given (`queued.send-now`).
+    const given = state.given(message.id) || command.payload.given === true;
+    const queued = queueTurn(message.taskId, message.id, newId, given);
     if (unrunnable === undefined) return queued;
     const turnId = queued.events[0]?.payload.turnId;
     const ended = {
@@ -1603,7 +1630,7 @@ const RUNNER: Record<string, Decider> = {
         status: "failed",
         failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
         failureMessage: unrunnable,
-        handed: state.given(message.id),
+        handed: given,
       },
     };
     return { events: [...queued.events, ended], effects: [] };

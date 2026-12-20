@@ -1145,7 +1145,7 @@ export const GATEWAY_SWITCH_WAITING =
  * How to deliver a message while the task has an active run. Either way a
  * message to an idle task starts a new run, and a message sent while the run is
  * stopping is queued (§5.6). `auto` is the composer's Enter: a steer while the
- * run is running or waiting. `queue` is "Queue after this turn".
+ * run is running or waiting. `queue` is "Send when it's done".
  */
 export type SendMode = "auto" | "queue";
 

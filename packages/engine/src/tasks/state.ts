@@ -10,6 +10,13 @@ import type {
   Task,
   WorkItem,
 } from "../types.ts";
+import {
+  ASKING_CALL_MAX_CHARS,
+  ASKING_MAX_PATHS,
+  ASKING_PROMPT_MAX_CHARS,
+  type RequestAction,
+  type ShellAsking,
+} from "../wire/frames.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 
@@ -71,8 +78,71 @@ const shown = (row: string): string =>
      FROM json_each(COALESCE(${row}.files_json, '[]'))), '') || ' ' ||
      COALESCE(json_extract(${row}.file_json, '$.name'), ''))`;
 
+/** One line of an agent's words, cut at a word: what an `asking` carries of them. */
+const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
+
+/** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
+function askedAction(json: unknown): RequestAction | undefined {
+  if (json == null) return undefined;
+  const action = JSON.parse(String(json)) as RequestAction;
+  const paths = action.paths ?? [];
+  return {
+    kind: action.kind,
+    ...(action.computer === undefined ? {} : { computer: action.computer }),
+    ...(action.command === undefined
+      ? {}
+      : { command: cutLine(action.command, ASKING_CALL_MAX_CHARS) }),
+    ...(paths.length === 0 || paths.length > ASKING_MAX_PATHS
+      ? {}
+      : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
+    ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(action.exact === undefined ? {} : { exact: action.exact }),
+  };
+}
+
+/**
+ * Each task's open request, the one it waits on: as `refreshTask` picks it, the first of its
+ * running turn, else its first.
+ */
+function openRequests(db: DatabaseSync): Map<string, ShellAsking> {
+  const picked = new Map<string, { row: Row; running: boolean }>();
+  // Each change refreshes the shell. Start with the waiting tasks so looking for one open
+  // request never scans the full history of answered requests in row order.
+  const rows = db
+    .prepare(
+      `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
+         requests.action_json, requests.created_at, turns.status AS turn_status
+       FROM tasks
+         CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
+         JOIN turns ON turns.id = requests.turn_id
+       WHERE tasks.status = 'waiting' AND tasks.archived_at IS NULL
+       ORDER BY requests.rowid`,
+    )
+    .all();
+  for (const row of rows) {
+    const taskId = String(row.task_id);
+    const running = row.turn_status === "running";
+    const held = picked.get(taskId);
+    if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
+  }
+  const asks = new Map<string, ShellAsking>();
+  for (const [taskId, { row }] of picked) {
+    const action = askedAction(row.action_json);
+    asks.set(taskId, {
+      requestId: String(row.id),
+      turnId: String(row.turn_id),
+      kind: row.kind === "approval" ? "approval" : "question",
+      prompt: cutLine(row.prompt, ASKING_PROMPT_MAX_CHARS),
+      createdAt: Number(row.created_at),
+      ...(action === undefined ? {} : { action }),
+    });
+  }
+  return asks;
+}
+
 /** The tasks not archived, pinned first, then by their last message (or creation), newest first. */
 export function shellTasks(db: DatabaseSync): ShellTask[] {
+  const asks = openRequests(db);
   return db
     .prepare(
       `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
@@ -105,6 +175,7 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
           }),
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
+      ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
     }));
 }
 

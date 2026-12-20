@@ -38,7 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir, networkInterfaces } from "node:os";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -90,7 +90,6 @@ import {
   devStateDir,
   gatedSpawn,
   instancePaths,
-  mayTrustCheckName,
   parseJsonOutput,
   providerEnv,
   refuseWindows,
@@ -1570,8 +1569,6 @@ export async function start(
     noCodingAgent?: boolean;
     /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
     t3CodeSignIn?: boolean;
-    iosT3ProofCa?: string;
-    iosT3ProofOrigin?: string;
     /** The gateway's own browser without a plugin (`StartOptions.browser`). */
     browser?: boolean;
     /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
@@ -1604,32 +1601,6 @@ export async function start(
   }
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
-  }
-  let iosT3ProofAuthority: string | undefined;
-  if (options.iosT3ProofCa || options.iosT3ProofOrigin) {
-    const origin = URL.parse(options.iosT3ProofOrigin ?? "");
-    const ownAddress = Object.values(networkInterfaces()).some((interfaces) =>
-      interfaces?.some(
-        (address) =>
-          !address.internal && address.family === "IPv4" && address.address === origin?.hostname,
-      ),
-    );
-    // The iPhone check proves its stand-in this way.
-    if (
-      !mayTrustCheckName(inst.name) ||
-      (inst.name?.startsWith("ios-") && !options.t3CodeSignIn) ||
-      !options.iosT3ProofCa ||
-      !origin ||
-      origin.protocol !== "https:" ||
-      origin.origin !== options.iosT3ProofOrigin ||
-      Number(origin.port) < 49152 ||
-      !ownAddress
-    ) {
-      throw new Error(
-        "The T3 Code proof needs a named iPhone instance, its CA and its local HTTPS fixture.",
-      );
-    }
-    iosT3ProofAuthority = origin.host;
   }
   if (options.t3CodeSignIn && inst.name === null)
     throw new Error("the default instance never offers T3 Code's tools; use --instance <name>");
@@ -1782,7 +1753,6 @@ export async function start(
               ...(startOptions.t3CodeSignIn
                 ? { SCRIPTED_T3_CODE_PORT: String(t3CodePort(ports)) }
                 : {}),
-              ...(iosT3ProofAuthority ? { SCRIPTED_T3_HTTPS_AUTHORITY: iosT3ProofAuthority } : {}),
             },
           },
         ),
@@ -1810,7 +1780,6 @@ export async function start(
         runner.spawnGated(
           ["gateway", "run", "--port", String(ports.gatewayPort), "--bind", "loopback"],
           { stdio: ["ignore", gatewayLog, gatewayLog] },
-          options.iosT3ProofCa,
         ),
       );
       closeSync(gatewayLog);
@@ -3905,8 +3874,6 @@ export async function main(
       "with-skill-review": { type: "boolean", default: false },
       "no-coding-agent": { type: "boolean", default: false },
       "with-t3-code-sign-in": { type: "boolean", default: false },
-      "ios-t3-proof-ca": { type: "string" },
-      "ios-t3-proof-origin": { type: "string" },
       "with-npm": { type: "boolean", default: false },
       desktop: { type: "string" },
       agent: { type: "string" },
@@ -3930,8 +3897,6 @@ export async function main(
       "with-skill-review",
       "no-coding-agent",
       "with-t3-code-sign-in",
-      "ios-t3-proof-ca",
-      "ios-t3-proof-origin",
       "with-browser",
       "with-npm",
       "renew-timeout-ms",
@@ -3994,10 +3959,6 @@ export async function main(
         skillReview: values["with-skill-review"],
         noCodingAgent: values["no-coding-agent"],
         t3CodeSignIn: values["with-t3-code-sign-in"],
-        ...(values["ios-t3-proof-ca"] ? { iosT3ProofCa: values["ios-t3-proof-ca"] } : {}),
-        ...(values["ios-t3-proof-origin"]
-          ? { iosT3ProofOrigin: values["ios-t3-proof-origin"] }
-          : {}),
         withNpm: values["with-npm"],
         ...(values.desktop !== undefined ? { desktop: desktopKind(values.desktop) } : {}),
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),

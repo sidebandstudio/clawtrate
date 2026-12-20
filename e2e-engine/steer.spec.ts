@@ -52,7 +52,7 @@ async function newBot(page: Page, bot: string): Promise<void> {
 /** Words typed and sent with Enter, the composer on Steer, once the composer has taken them. */
 async function steer(page: Page, text: string): Promise<void> {
   await field(page).fill(text);
-  await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
 }
@@ -261,7 +261,8 @@ test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a s
   const text = "Only the notes folder.";
   await steer(page, text);
   await expect(mine(page, text)).toHaveCount(1);
-  await expect(caption(page, text)).toHaveCount(0);
+  // Not given to the agent yet: not part of the reply, and it says so (#3735).
+  await expect(caption(page, text)).toHaveText("Telling it now…");
   await stop.click();
   // The engine has the Stop before the agent's program is up: the turn's state on screen is the
   // engine's own, stopping once its record holds the stop.

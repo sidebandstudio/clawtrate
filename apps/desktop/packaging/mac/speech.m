@@ -14,11 +14,17 @@
 //   ClawtrateSpeech --speak   one line with text, voice and pace on standard input. Reports
 //                             spoken positions, then done or failed. Closing the pipe stops it.
 //
+//   ClawtrateSpeech --call-probe    the same check as --probe on helpers with call listening
+//   ClawtrateSpeech --call-listen   listen across pauses until the app stops the call
+//
 // Lines while listening:
 //   {"ready":true}            the system said yes and the microphone is on
 //   {"words":"…"}             all the words heard so far, which may revise earlier ones
 //   {"level":0.42}            how loud the voice is now, from 0 to 1, at most every 50 ms
-//   {"final":"…"}             after "stop" only: the settled words, then the helper exits
+//   {"final":"…"}             Dictate after "stop": the settled words, then the helper exits
+//   {"utterance":"…"}         one settled phrase in a call, empty to clear an abandoned caption
+//   {"paused":true}           after "pause": recognition stopped before reading a reply aloud
+//   {"resumed":true}          after "resume": a fresh recognition request is ready
 //   {"refused":"microphone"}  or "speech": the system refused; nothing was heard
 //   {"failed":"…"}            listening stopped on its own; a sentence says why, and the words
 //                             heard before it stand
@@ -91,6 +97,10 @@ static int probe(void) {
 static SpeechSession *session;
 static AVAudioEngine *engine;
 static SFSpeechRecognizer *recognizer;
+// The main queue finishes one recognition at a time. During a pause the tap can already be
+// appending to the next request while the last callback for the earlier one is on its way.
+static SFSpeechRecognitionTask *task;
+static SFSpeechAudioBufferRecognitionRequest *recognizing;
 static SFSpeechAudioBufferRecognitionRequest *request;
 static os_unfair_lock requestLock = OS_UNFAIR_LOCK_INIT;
 
@@ -107,6 +117,13 @@ static SFSpeechAudioBufferRecognitionRequest *currentRequest(void) {
     return current;
 }
 
+// A request must not receive a late buffer after the main queue has ended its audio.
+static void appendAudio(AVAudioPCMBuffer *buffer) {
+    os_unfair_lock_lock(&requestLock);
+    [request appendAudioPCMBuffer:buffer];
+    os_unfair_lock_unlock(&requestLock);
+}
+
 /** The microphone off at once: no more audio reaches the recognizer. */
 static void endAudio(void) {
     if (!engine) return;
@@ -116,19 +133,32 @@ static void endAudio(void) {
     [currentRequest() endAudio];
 }
 
-/**
- * One piece of the listening, on a request of its own. A recognizer may settle a piece at a pause;
- * that is not the end of the listening, so the words are kept and the next piece goes on.
- */
-static void listenPiece(void) {
+static SFSpeechAudioBufferRecognitionRequest *newPiece(void) {
     SFSpeechAudioBufferRecognitionRequest *piece = [SFSpeechAudioBufferRecognitionRequest new];
     piece.requiresOnDeviceRecognition = YES;
     piece.shouldReportPartialResults = YES;
     if (@available(macOS 13.0, *)) piece.addsPunctuation = YES;
-    setRequest(piece);
-    [recognizer recognitionTaskWithRequest:piece
+    return piece;
+}
+
+static void settleCallPiece(void) {
+    if (!recognizing || recognizing != currentRequest()) return;
+    setRequest(newPiece());
+    [recognizing endAudio];
+    [task finish];
+}
+
+/** Start the next recognition only after the previous piece has settled. */
+static void listenPiece(void) {
+    SFSpeechAudioBufferRecognitionRequest *piece = currentRequest();
+    if (!piece || piece == recognizing) {
+        piece = newPiece();
+        setRequest(piece);
+    }
+    recognizing = piece;
+    task = [recognizer recognitionTaskWithRequest:piece
                              resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
-        if (currentRequest() != piece) return;
+        if (recognizing != piece) return;
         [session recognized:result ? result.bestTranscription.formattedString : nil
                       final:result.isFinal
                       error:error
@@ -170,7 +200,7 @@ static void start(void) {
     }
     listenPiece();
     [input installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-        [currentRequest() appendAudioPCMBuffer:buffer];
+        appendAudio(buffer);
         float value = levelOf(buffer);
         dispatch_async(dispatch_get_main_queue(), ^{ [session level:value]; });
     }];
@@ -214,9 +244,21 @@ static void ask(void) {
     }];
 }
 
-static int listening(void) {
+static int listening(BOOL call) {
     session = [[SpeechSession alloc] initWithOutput:[[SpeechOutput alloc] initWithDescriptor:STDOUT_FILENO]
                                         stopCapture:^{ endAudio(); }];
+    if (call) [session callWithClock:^NSTimeInterval {
+        return NSProcessInfo.processInfo.systemUptime;
+    } settle:^{ settleCallPiece(); } recognize:^(BOOL on) {
+        if (on) {
+            listenPiece();
+            return;
+        }
+        setRequest(nil);
+        recognizing = nil;
+        [task cancel];
+        task = nil;
+    }];
     [session watchParent];
     [session readCommands:STDIN_FILENO];
     ask();
@@ -226,14 +268,15 @@ static int listening(void) {
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
-        if (argc == 2 && !strcmp(argv[1], "--probe")) return probe();
-        if (argc == 2 && !strcmp(argv[1], "--listen")) return listening();
+        if (argc == 2 && (!strcmp(argv[1], "--probe") || !strcmp(argv[1], "--call-probe"))) return probe();
+        if (argc == 2 && !strcmp(argv[1], "--listen")) return listening(NO);
+        if (argc == 2 && !strcmp(argv[1], "--call-listen")) return listening(YES);
         if (argc == 2 && !strcmp(argv[1], "--voice")) {
             say(@{@"available": @(hasLocalVoice())});
             return 0;
         }
         if (argc == 2 && !strcmp(argv[1], "--speak")) return readReply(localVoice());
-        fputs("usage: ClawtrateSpeech --probe | --listen | --voice | --speak\n", stderr);
+        fputs("usage: ClawtrateSpeech --probe | --listen | --call-probe | --call-listen | --voice | --speak\n", stderr);
         return 2;
     }
 }

@@ -420,6 +420,7 @@ function itemOf(
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
+    ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
     ...(brief ? { brief: true as const } : {}),

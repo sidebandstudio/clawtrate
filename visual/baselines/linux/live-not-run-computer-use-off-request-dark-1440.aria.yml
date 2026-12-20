@@ -146,7 +146,6 @@
       - button "Try again"
       - button "Put back"
       - button "Get help"
-      - button "Copy request ID"
       - button "Details"
     - status
   - button "Attach files"

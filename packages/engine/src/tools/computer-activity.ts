@@ -56,6 +56,7 @@ export function computerActivity(host: ComputerHost | null, stop: () => void) {
   }
 
   return {
+    active: () => current !== null,
     bot(name: string | undefined) {
       bot = name;
       update();

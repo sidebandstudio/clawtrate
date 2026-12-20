@@ -265,6 +265,8 @@ import type {
   ScopeUpgradeState,
   SendLimits,
   Task,
+  TaskAsking,
+  TaskAskingAction,
   TaskContext,
   TaskStarter,
   TaskCreation,
@@ -364,6 +366,10 @@ export const MAX_BOT_TOOLS = 256;
 export const MAX_BOT_TOOL_CHARS = 512;
 /** A task's title or preview in the task list. */
 export const MAX_TASK_LINE_CHARS = 1_024;
+/** A waiting task's request, as the list keeps it: its id, its words, and an approval's call. */
+export const MAX_ASKING_ID_CHARS = 256;
+export const MAX_ASKING_PROMPT_CHARS = 512;
+export const MAX_ASKING_CALL_CHARS = 256;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
 
@@ -707,6 +713,7 @@ export const RUN: Bound = flagged<Run>()({
   computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   steers: list(MAX_STEERS_PER_RUN, ID),
+  steerable: FLAG,
   endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -1124,6 +1131,7 @@ const item = flagged<TranscriptItem>()({
   updateNoticeAfter: NUMBER,
   updateNoticeWrittenAt: NUMBER,
   steered: FLAG,
+  steerWaiting: FLAG,
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
@@ -1485,6 +1493,21 @@ const task = flagged<Task>()({
   pinned: FLAG,
   waitingFor: ENUM,
   waitingSince: NUMBER,
+  // The engine sends a prompt of at most 240 characters and each part of an action of at most
+  // 200, four paths at most; a longer id is told apart by its digest.
+  asking: object<TaskAsking>()({
+    requestId: id(MAX_ASKING_ID_CHARS),
+    kind: ENUM,
+    prompt: text(MAX_ASKING_PROMPT_CHARS),
+    createdAt: NUMBER,
+    action: object<TaskAskingAction>()({
+      kind: ENUM,
+      computer: ENUM,
+      command: text(MAX_ASKING_CALL_CHARS),
+      paths: list(4, text(MAX_ASKING_CALL_CHARS)),
+      tool: text(MAX_ASKING_CALL_CHARS),
+    }),
+  }),
   unreadMarker: NUMBER,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
@@ -1551,6 +1574,7 @@ const limitWindow = object<LimitWindow>()({
   label: limitText,
   usedPercent: NUMBER,
   resetAt: NUMBER,
+  readAt: NUMBER,
 });
 const providerLimit = object<ProviderLimit>()({
   provider: usageId,

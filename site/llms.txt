@@ -8,6 +8,7 @@ Clawtrate is a free, open-source Mac app for running a team of bots on your comp
 
 - Use a different provider for each bot. Use Gemini by connecting Google in OpenCode and choosing a Gemini model for the bot.
 - Give a bot its own instructions, memory, skills, tasks, model and schedule. Ask it to check its work with another bot.
+- Pick an editable job for Inbox triage, Meeting prep, Research or Daily brief. [Try the sample prompts and starter files](https://clawtrate.dev/#jobs).
 - Read a PDF, spreadsheet, document, image or source file beside the conversation. Quote a passage and ask about it.
 - Start a task in Slack or Discord and follow it in the original thread, on Mac or on a paired iPhone.
 - Grant a bot access to read your Google Calendar or prepare Gmail drafts. The account holder reviews each send on a paired device.

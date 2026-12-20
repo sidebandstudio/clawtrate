@@ -41,31 +41,34 @@ function partsOf(pattern: string): { server: string; tool: string | null } {
   return { server, tool: at === -1 ? null : rest.slice(at + 2).replaceAll("_", " ") };
 }
 
-/** A rule as a person reads it: "No shell", "No mail", "No mail: send". */
+/**
+ * A rule as a person reads it, by what the bot can't do: "Can't run programs on this computer",
+ * "Can't use mail", "Can't use mail to send".
+ */
 export function ruleTitle(pattern: string): string {
   const kind = kindOf(pattern);
-  if (kind === "shell") return "No shell";
-  if (kind === "web") return "No web";
-  if (kind === "builtin") return `No ${pattern}`;
+  if (kind === "shell") return "Can't run programs on this computer";
+  if (kind === "web") return "Can't browse the web";
+  if (kind === "builtin") return `Can't use ${pattern}`;
   const { server, tool } = partsOf(pattern);
-  return tool === null ? `No ${server}` : `No ${server}: ${tool}`;
+  return tool === null ? `Can't use ${server}` : `Can't use ${server} to ${tool}`;
 }
 
 /** What a rule's pattern stops, as a line under its title. */
 export function ruleDetail(pattern: string): string {
   const kind = kindOf(pattern);
-  if (kind === "shell") return "Can't run commands.";
-  if (kind === "web") return "Can't search or open web pages.";
-  if (kind === "builtin") return `Can't use ${pattern}.`;
+  if (kind === "shell") return "Blocks commands and scripts.";
+  if (kind === "web") return "Blocks web searches and opening pages.";
+  if (kind === "builtin") return `Blocks its ${pattern} tool.`;
   const { server, tool } = partsOf(pattern);
-  return tool === null ? `Can't use any of ${server}'s tools.` : `Can't use ${server}'s ${tool}.`;
+  return tool === null ? `Blocks all of ${server}'s tools.` : `Blocks ${server}'s ${tool} tool.`;
 }
 
-/** What a denied call would have done: "running commands", "using mail's send". */
+/** What a denied call would have done: "running programs", "using mail's send". */
 function usedWords(pattern: string): string {
   const kind = kindOf(pattern);
-  if (kind === "shell") return "running commands";
-  if (kind === "web") return "using the web";
+  if (kind === "shell") return "running programs";
+  if (kind === "web") return "browsing the web";
   if (kind === "builtin") return `using ${pattern}`;
   const { server, tool } = partsOf(pattern);
   return tool === null ? `using ${server}` : `using ${server}'s ${tool}`;
@@ -157,8 +160,8 @@ function hintOf(
   if (!writesHeld)
     return kind === "shell" || shellHeld
       ? `Holds once ${name} has ${ONLY_FILES_LABEL}.`
-      : `Holds once ${name} has ${ONLY_FILES_LABEL} and No shell.`;
-  return shellHeld ? null : `Holds once ${name} has No shell too.`;
+      : `Holds once ${name} has ${ONLY_FILES_LABEL} and can't run programs.`;
+  return shellHeld ? null : `Holds once ${name} can't run programs too.`;
 }
 
 /** The bot's rules as rows, in the order they were set, its files last. */
@@ -198,7 +201,7 @@ export function ruleRows(rules: Rules | undefined, agent: string | null, name: s
 export type RuleChoice = { pattern: string; title: string; detail: string };
 
 /**
- * What a person can add: no shell and no web always, then each tool server the bot's agent said
+ * What a person can add: programs and the web always, then each tool server the bot's agent said
  * it has and each of their tools, servers first; none already set.
  */
 export function ruleChoices(bot: Pick<Bot, "rules" | "tools">): RuleChoice[] {

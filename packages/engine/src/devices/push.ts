@@ -136,8 +136,8 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
 
 /**
  * The approval `event` opens, when a notification may offer to answer it as its card does: one
- * that can be allowed once and asks for no permission of the computer's, which only the Mac's own
- * settings or its owner grant.
+ * that can be allowed once, asks for no permission of the computer's, which only the Mac's own
+ * settings or its owner grant, and is a command or a file change.
  */
 export function answerableApproval(
   event: StoredEvent,
@@ -147,6 +147,10 @@ export function answerableApproval(
   if (typeof turnId !== "string" || typeof requestId !== "string") return undefined;
   const request = state.request(turnId, requestId);
   if (request?.kind !== "approval" || request.action?.computer) return undefined;
+  // Only a command or a file change: a tool can go out as the person, and a Codex connector's name
+  // carries no `mcp__`. Only its card, showing the exact call, answers it.
+  const kind = request.action?.kind;
+  if (kind !== "command" && kind !== "file_change") return undefined;
   return request.options.some((option) => ALLOW_ONCE.has(option.id))
     ? { turnId, requestId }
     : undefined;

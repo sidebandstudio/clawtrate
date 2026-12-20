@@ -49,6 +49,8 @@ import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
   accountName,
+  EFFORT_LABEL,
+  EFFORT_SAVED,
   effortFor,
   firstModel,
   kindWord,
@@ -634,7 +636,7 @@ export function BotSettings({
           effort: nextEffort,
           stamp: await screenStamp(bridge, shownOn),
         });
-        announce(nextModel !== model ? "Model saved" : "Effort saved");
+        announce(nextModel !== model ? "Model saved" : EFFORT_SAVED);
       } catch (failure) {
         setError(
           `Couldn't save the model: ${failure instanceof Error ? failure.message : String(failure)}`,
@@ -653,7 +655,7 @@ export function BotSettings({
           effort: nextEffort,
           stamp: await screenStamp(bridge, shownOn),
         });
-        announce("Effort saved");
+        announce(EFFORT_SAVED);
       } catch (failure) {
         setError(
           `Couldn't save the effort: ${failure instanceof Error ? failure.message : String(failure)}`,
@@ -746,10 +748,8 @@ export function BotSettings({
                     const was = binding.effort;
                     const effort = effortFor(row, was);
                     if (was && levels.length > 0 && !levels.includes(was) && effort) {
-                      // A model goes by its name (rule 18).
-                      const named = row?.name || next;
                       setEffortNote(
-                        `Effort is now ${levelWord(effort)}: ${named} doesn't offer ${levelWord(was)}.`,
+                        `${EFFORT_LABEL} is now ${levelWord(effort)}: this model doesn't offer ${levelWord(was)}.`,
                       );
                       setTimeout(() => setEffortNote(null), 4000);
                     }

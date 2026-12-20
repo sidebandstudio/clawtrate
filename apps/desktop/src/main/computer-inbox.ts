@@ -93,12 +93,21 @@ export function desktopOffers(link: NativeLink): Offers | null {
   };
 }
 
-/** Watch before scanning so a cold launch and an already running app accept the same offer. */
-export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop) {
+/** Watch before scanning. On startup, a pending invitation may be left over from
+ * a different process that stopped using this Mac a moment ago. */
+export function computerInbox(
+  offers: Offers,
+  attach: AttachComputer,
+  idle: Stop,
+  invitation: string | null = null,
+) {
   let closed = false;
   let paused = false;
   let current: { stop: Stop } | undefined;
   let unwatch: Stop | undefined;
+  let retry: NodeJS.Timeout | undefined;
+  let watchId = 0;
+  let first = true;
   let seen: Set<string> | null = new Set();
   let generation = 0;
   let pending = 0;
@@ -133,11 +142,11 @@ export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop
       socket.destroy();
       // The watcher may report a marker created during this session after Stop.
       // Remember it before returning control, even if its event has not arrived.
-      if (!closed) {
+      if (unwatch) {
         try {
           snapshot();
         } catch {
-          close();
+          lost();
           return;
         }
       }
@@ -171,14 +180,19 @@ export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop
   }
 
   function changed() {
-    if (closed) return;
+    if (!unwatch) return;
     try {
+      const startup = first;
+      first = false;
       const before = seen;
       snapshot();
       if (!before || !seen || paused || current) return;
       // Never queue a second session behind a running one. A new turn needs a new marker.
       for (const name of seen) {
         if (before.has(name)) continue;
+        // A launch selects exactly one marker in the first listing, once.
+        // Even an incomplete listing consumes it. Later arrivals stand on their own.
+        if (startup ? name !== invitation : name === invitation) continue;
         if (pending < 2) void claim(name, generation);
         else {
           // Re-read the directory when a lookup finishes. Never retain the
@@ -188,41 +202,77 @@ export function computerInbox(offers: Offers, attach: AttachComputer, idle: Stop
         }
       }
     } catch {
-      close();
+      lost();
     }
   }
 
   function pause() {
+    clearTimeout(retry);
     paused = true;
+    first = false;
     ++generation;
     current?.stop();
+  }
+
+  function detach() {
+    ++watchId;
+    ++generation;
+    first = false;
+    deferred = false;
+    seen = null;
+    const stop = unwatch;
+    unwatch = undefined;
+    stop?.();
+    const wasActive = !!current;
+    current?.stop();
+    if (!wasActive) idle();
   }
 
   function close() {
     if (closed) return;
     closed = true;
-    seen = null;
-    unwatch?.();
-    const wasActive = !!current;
-    pause();
-    if (!wasActive) idle();
+    clearTimeout(retry);
+    detach();
   }
 
-  try {
-    unwatch = offers.watch(changed, close);
-    if (closed) unwatch();
-    else changed();
-  } catch {
-    close();
+  // A visible app may stay open all day without a power event. Re-establish
+  // the watch, never a session. Keep the same two slots for any late claims.
+  function lost() {
+    detach();
+    if (!closed && !paused) retry = setTimeout(recover, 1000).unref();
   }
 
+  function recover(source?: Offers) {
+    if (closed || unwatch) return;
+    if (source) offers = source;
+    if (paused) return;
+    clearTimeout(retry);
+    const id = ++watchId;
+    const failed = () => {
+      if (watchId === id) lost();
+    };
+    try {
+      const stop = offers.watch(() => {
+        if (watchId === id) changed();
+      }, failed);
+      if (watchId !== id) return stop();
+      unwatch = stop;
+      changed();
+    } catch {
+      failed();
+    }
+  }
+
+  recover();
   return {
     pause,
     resume() {
       if (!paused || closed) return;
       changed(); // Discard markers left by an engine while the Mac was inaccessible.
       paused = false;
+      if (!unwatch) recover();
     },
+    recover,
     close,
   };
 }

@@ -34,10 +34,22 @@ function repository() {
     });
   git("init", "-q");
   put(".gitignore", "node_modules/\n");
+  put(
+    "packages/sample/package.json",
+    JSON.stringify({
+      scripts: { typecheck: "tsgo -p tsconfig.json && tsgo -p tsconfig.test.json" },
+    }),
+  );
+  put("packages/sample/tsconfig.json", '{"include":["src/**/*.ts"]}');
+  put(
+    "packages/sample/tsconfig.test.json",
+    '{"include":["src/**/*.ts","test/**/*.ts"],"exclude":["test/missing.test.ts"]}',
+  );
   put("packages/sample/src/index.ts");
   put("packages/sample/src/sample-data.ts", "export const marker = 1;");
   put("test/data.test.ts", 'import "../packages/sample/src/sample-data.ts";');
   put("docs/development/releases.md");
+  put("packages/ui/src/styles/tokens.css");
   put("node_modules/.modules.yaml");
   put("node_modules/.pnpm/lock.yaml");
   git("add", ".");
@@ -114,12 +126,19 @@ test("#2761: a package test stays in its workspace and a shared source checks de
   const { put, run } = repository();
   put("packages/sample/test/edit.test.ts");
   const scoped = await run();
-  expect(scoped.typecheck).toEqual(["packages/sample/"]);
+  expect(scoped.typecheck).toEqual(["packages/sample/tsconfig.test.json"]);
   expect(scoped.vitest?.[0]).toBe("run");
   put("packages/sample/src/index.ts", "export const value = 1;");
   const shared = await run();
   expect(shared.typecheck).toEqual([]);
   expect(shared.vitest?.[0]).toBe("related");
+});
+
+test("#2761: an excluded test cannot pass by typechecking only the app", async () => {
+  const { put, run } = repository();
+  put("packages/sample/test/edit.test.ts");
+  put("packages/sample/test/missing.test.ts");
+  await expect(run()).rejects.toThrow("missing.test.ts");
 });
 
 test("#2761: editing a checked test reruns it without rechecking unchanged sources", async () => {
@@ -159,6 +178,50 @@ test("#2761: project settings check the full graph and test exclusions never see
 
 test("#2761: an unknown typecheck filter cannot pass by running zero projects", () => {
   expect(() => discoverConfigs(["packages/missing/"])).toThrow("No typecheck config");
+});
+
+test("#3786: Swift edits run the iPhone checks without starting a TypeScript build", async () => {
+  const { put, run } = repository();
+  put("apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift");
+  put("apps/mobile/test/fixtures/vertical-bar.swift");
+  const calls = await run();
+  expect(calls.typecheck).toBeUndefined();
+  expect(calls.vitest).toEqual(["run", "./apps/mobile/test/swift.test.ts"]);
+  put("apps/mobile/test/fixtures/brief-vector.json");
+  put("apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift");
+  expect((await run()).vitest).toEqual(
+    expect.arrayContaining([
+      "./apps/mobile/test/swift.test.ts",
+      "./apps/mobile/test/briefs.test.ts",
+      "./apps/mobile/test/document-previews.test.ts",
+    ]),
+  );
+});
+
+test("#2761: editing DOCX styles checks page layout and tables without a TypeScript build", async () => {
+  const { put, run } = repository();
+  put("packages/ui/src/work/docx/docx.css");
+  const checks = await run();
+  expect(checks.typecheck).toBeUndefined();
+  expect(checks.vitest).toEqual([
+    "run",
+    "./packages/ui/test/colour-literals.test.ts",
+    "./packages/ui/test/docx-pages.test.ts",
+    "./packages/ui/test/docx-styles.test.ts",
+  ]);
+});
+
+test("#2761: removed tokens and edited styles run shared readers once, including the phone palette", async () => {
+  const { git, put, run } = repository();
+  git("rm", "packages/ui/src/styles/tokens.css");
+  put("packages/ui/src/styles/app.css");
+  const { vitest } = await run();
+  expect(vitest).toContain("./apps/mobile/test/design.test.ts");
+  expect(vitest).toContain("./packages/ui/test/contrast.test.ts");
+  expect(vitest).toContain("./packages/ui/test/appearance-paint.test.ts");
+  expect(vitest).toContain("./packages/ui/test/edge-widths.test.ts");
+  expect(vitest?.filter((path) => path.includes("secondary-button"))).toHaveLength(1);
+  expect(vitest?.filter((path) => path.includes("colour-literals"))).toHaveLength(1);
 });
 
 test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {
@@ -308,6 +371,37 @@ test("#2761: previewing local checks neither runs tools nor saves or revokes a p
   } finally {
     log.mockRestore();
   }
+});
+
+test("#2761: a misplaced check fails before the test runner can report a pass", async () => {
+  const { put, run } = repository();
+  const missed = [
+    "packages/sample/src/stray.test.ts",
+    "apps/mobile/test/stray.test.tsx",
+    "test/stray.test.mts",
+    "test/stray.test.jsx",
+    "test/stray.test.cjs",
+    "test/stray.spec.ts",
+    "visual/stray.test.ts",
+    "e2e-engine/linux/stray.spec.ts",
+    "apps/mobile/simulator/nested/launch.test.ts",
+    "apps/mobile/simulator/device.spec.ts",
+  ];
+  for (const file of missed) put(file);
+  const started = vi.fn();
+  const checks = run([], started);
+  for (const file of missed) await expect(checks).rejects.toThrow(file);
+  expect(started).not.toHaveBeenCalled();
+});
+
+test("#2761: the Simulator, nested unit tests and browser specs keep their own names", async () => {
+  const { put, run } = repository();
+  put("apps/mobile/simulator/ios.test.ts");
+  put("e2e-updates/nested/launch.test.ts");
+  put("packages/sample/test/nested/tasks.test.ts");
+  put("e2e-engine/tasks.spec.ts");
+  put("visual/message.visual.spec.ts");
+  expect((await run()).oxlint).toHaveLength(5);
 });
 
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {

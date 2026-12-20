@@ -13,6 +13,7 @@ import {
   ENGINE_CODE_WORDS as E,
   ENGINE_CONNECT_WORDS as EC,
   footWords,
+  PRIVACY_POLICY,
   PRODUCT_NAME,
   SETUP_CODE_WORDS as C,
   SLOGAN,
@@ -195,6 +196,21 @@ function Brand() {
         {SLOGAN}
       </Txt>
     </ClockRow>
+  );
+}
+
+function PrivacyLink() {
+  return (
+    <Txt
+      testID="privacy-policy"
+      size={S["text-sm"]}
+      color="accent"
+      accessibilityRole="link"
+      style={{ textAlign: "center", textDecorationLine: "underline" }}
+      onPress={() => void Linking.openURL(PRIVACY_POLICY.url).catch(() => {})}
+    >
+      {PRIVACY_POLICY.label}
+    </Txt>
   );
 }
 
@@ -468,7 +484,10 @@ export function Welcome({
           </Txt>
         </View>
       )}
-      <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
+      <View style={{ gap: S["space-1"] }}>
+        <PrivacyLink />
+        <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
+      </View>
     </Column>
   );
 }
@@ -838,6 +857,13 @@ export function SetupCodeEntry({
           >
             {(here ? C.addressHere : C.address)(breakableAddress(address))}
           </Txt>
+          <View style={{ gap: S["space-2"] }}>
+            <Txt style={{ textAlign: "center" }}>{C.destination}</Txt>
+            <Txt testID="setup-code-sharing" style={{ textAlign: "center" }}>
+              {C.sharing}
+            </Txt>
+            <PrivacyLink />
+          </View>
           <Button
             label={C.connect}
             variant="primary"

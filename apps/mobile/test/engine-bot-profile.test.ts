@@ -2,10 +2,7 @@
 // (`engineClient` in src/engine.ts, as the app makes it) on a real engine in this process whose
 // agent lists its models and reports its skills: no Usage row, what the bot is for under its
 // heading, the model by its name with no Effort it doesn't report, the bot's own skill with its
-// text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts. Out
-// of tsconfig.node.json and tsconfig.render.json, as engine.test.ts is: the profile brings React
-// Native's globals, which the engine's Node sources don't type-check under. Every name and text is
-// invented.
+// text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts.
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -179,7 +176,6 @@ async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
           left: 0,
           reader: createProfileReader(),
           visible: true,
-          preview: null,
           onBack: vi.fn(),
           onRoutines: vi.fn(),
           onUsage: vi.fn(),
@@ -205,6 +201,16 @@ async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
     await act(async () => view.unmount());
   });
   return view;
+}
+
+function pressButton(view: ReactTestRenderer, testID: string) {
+  const button = view.root.find(
+    (node) =>
+      typeof node.type === "string" &&
+      ["Pressable", "Button"].includes(node.type) &&
+      node.props.testID === testID,
+  );
+  return act(async () => button.props.onPress({ nativeEvent: {} }));
 }
 
 const ids = (view: ReactTestRenderer) =>
@@ -236,7 +242,7 @@ describe("a bot's profile on the engine", () => {
       expect(toggle().props.value).toBe(on);
     }
     act(() => {
-      chosen.client.store.update((state) => ({
+      chosen.engine.store.update((state) => ({
         ...state,
         connection: { ...state.connection, canAdmin: false },
       }));
@@ -356,7 +362,7 @@ describe("a bot's profile on the engine", () => {
       (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
     );
     expect(value.findByType("Text" as never).children).toEqual(["Garden Small"]);
-    expect(tree(view)).not.toContain('"Effort"');
+    expect(tree(view)).not.toContain('"How hard it thinks"');
     expect(tree(view)).not.toContain("bot-fast-mode");
     const press = (match: (node: ReactTestInstance) => boolean) =>
       act(async () => view.root.find(match).props.onPress({ nativeEvent: {} }));
@@ -403,21 +409,12 @@ describe("a bot's profile on the engine", () => {
         .filter((id) => id.startsWith("profile-"))
         .at(-1),
     ).toBe("profile-delete");
-    const press = (testID: string) =>
-      act(async () =>
-        view.root
-          .find(
-            (node) =>
-              (node.type === "Pressable" || node.type === "Button") && node.props.testID === testID,
-          )
-          .props.onPress({ nativeEvent: {} }),
-      );
-    await press("profile-delete");
+    await pressButton(view, "profile-delete");
     await waitFor(() => ids(view).includes("bot-delete-type"));
     await act(async () =>
       view.root.findByProps({ testID: "bot-delete-type" }).props.onChangeText("Pip"),
     );
-    await press("bot-delete-confirm");
+    await pressButton(view, "bot-delete-confirm");
     await waitFor(() => !chosen.client.state.bots.some((bot) => bot.id === chosen.botId));
     expect(chosen.sent).toContainEqual(
       expect.objectContaining({ type: "deleteBot", botId: chosen.botId, deleteFiles: false }),
@@ -436,16 +433,7 @@ describe("a bot's profile on the engine", () => {
     );
     const view = await profile(chosen);
     await waitFor(() => ids(view).includes("profile-delete"));
-    const press = (testID: string) =>
-      act(async () =>
-        view.root
-          .find(
-            (node) =>
-              (node.type === "Pressable" || node.type === "Button") && node.props.testID === testID,
-          )
-          .props.onPress({ nativeEvent: {} }),
-      );
-    await press("profile-delete");
+    await pressButton(view, "profile-delete");
     await waitFor(() => ids(view).includes("bot-delete-type"));
     await act(async () =>
       view.root.findByProps({ testID: "bot-delete-folder" }).props.onValueChange(true),
@@ -453,7 +441,7 @@ describe("a bot's profile on the engine", () => {
     await act(async () =>
       view.root.findByProps({ testID: "bot-delete-type" }).props.onChangeText("Pip"),
     );
-    await press("bot-delete-confirm");
+    await pressButton(view, "bot-delete-confirm");
     await waitFor(() => ids(view).includes("bot-delete-result"));
     expect(chosen.sent).toContainEqual(
       expect.objectContaining({ type: "deleteBot", botId: chosen.botId, deleteFiles: true }),

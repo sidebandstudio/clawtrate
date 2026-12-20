@@ -1,6 +1,12 @@
 // A machine reached over SSH, over a made-up transport in front of a real engine in this process,
 // next to this Mac's engine as the app runs it.
-import { GIVE_UP_MS, initialState, type ClawtrateState, type MachineRun } from "@clawtrate/core";
+import {
+  botMainConversation,
+  GIVE_UP_MS,
+  initialState,
+  type ClawtrateState,
+  type MachineRun,
+} from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +29,9 @@ import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
   createEngineClient,
+  createEngineSession,
   createStartRecovery,
+  RESTART_WAIT_MS,
   engineLink,
   parseEngineLink,
   START_ELSEWHERE,
@@ -91,6 +99,7 @@ async function app(
   store: MachineStore,
   retryFirstMs = 60_000,
   open?: (socketPath: string, url: string) => EngineSocket,
+  restartRetryMs?: number,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -108,6 +117,7 @@ async function app(
     retryFirstMs,
     quietRetryMs: QUIET_MS,
     ...(open ? { open } : {}),
+    ...(restartRetryMs === undefined ? {} : { restartRetryMs }),
   });
   onTestFinished(() => runtime.close());
   return runtime;
@@ -1586,5 +1596,172 @@ describe("a machine reached over SSH", () => {
     expect(connection.computer).toBe("box");
     await until(again.client.store, (state) => botNames(state).join() === "Ada");
     expect(await box.devices()).toHaveLength(1);
+  });
+});
+
+describe("#3744: the machine's engine restarting on its own update", () => {
+  /**
+   * In use on a box with Ada, whose update program restarts its engine on the same home and port,
+   * back once `back` resolves, with the forward up all along. Each dial of the machine is counted;
+   * one made while `away.held` goes nowhere, as one to an engine that isn't back yet.
+   * `restartRetryMs` is the wait between dials while it restarts.
+   */
+  async function updating(restartRetryMs = 20) {
+    const local = await thisMac();
+    const back = Promise.withResolvers<void>();
+    const box = await engineBox({
+      update: () => {
+        void box.restart(back.promise);
+        return new Promise(() => {});
+      },
+    });
+    await seedBox(box.owner);
+    const fake = boxTransport(box, {});
+    const away = { held: false, dials: 0 };
+    const nowhere = join(tempDir("gone-"), "e.sock");
+    const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+    const dial = (socketPath: string, url: string) => {
+      away.dials += 1;
+      return throughSocket(away.held ? nowhere : socketPath, url);
+    };
+    const runtime = await app(local, fake.transport, store, 20, dial, restartRetryMs);
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("done");
+    await onMachine(runtime);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    const owner = createEngineSession(box.owner);
+    onTestFinished(() => owner.dispose());
+    return { box, fake, runtime, session, owner, away, back };
+  }
+  /** Waits for `count` more dials of the machine. */
+  const dials = async (away: { dials: number }, count: number) => {
+    const from = away.dials;
+    while (away.dials < from + count) await pause(10);
+  };
+  const said = (state: ClawtrateState, key: string) =>
+    state.transcripts[key]?.items.map((item) => [item.role, item.blocks[0]]);
+
+  it("dials again through the forward it holds until the engine is back, then the chat, the bots and the open task are current with no press", async () => {
+    const { box, fake, runtime, session, owner, away, back } = await updating();
+    const ada = runtime.client.state.bots[0]!.id;
+    const chat = botMainConversation(ada, runtime.client.state.tasksByBot[ada] ?? []).key;
+    const { key: task } = await session.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await session.apply({ type: "openSession", key: chat });
+    await session.apply({ type: "openSession", key: task });
+
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    // Away: each dial fails, and another follows by itself, through the same forward.
+    away.held = true;
+    await dials(away, 3);
+    expect(runtime.client.state.connection.status).not.toBe("connected");
+    back.resolve();
+
+    // Back, and another app changes the bots, the chat and the task before this one is in.
+    await until(box.owner.store, (state) => state.connection.status === "connected");
+    await owner.apply({
+      type: "createBot",
+      name: "Grace",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Keeps the seed list.",
+      stamp: stampOf(box.owner.state),
+    });
+    for (const key of [chat, task]) {
+      await owner.apply({ type: "openSession", key });
+      await owner.apply({ type: "sendMessage", key, text: "Hi", mode: "auto", attachmentIds: [] });
+      await until(
+        box.owner.store,
+        (state) => state.transcripts[key]?.runs[0]?.state === "completed",
+      );
+    }
+
+    // The next dial is let in, with nothing pressed and no new SSH connection, and catches up.
+    away.held = false;
+    await onMachine(runtime);
+    await until(
+      runtime.client.store,
+      (state) =>
+        botNames(state).join() === "Ada,Grace" &&
+        [chat, task].every(
+          (key) =>
+            state.transcripts[key]?.behind === undefined &&
+            state.transcripts[key]?.runs[0]?.state === "completed",
+        ),
+    );
+    expect(forwardsOf(fake)).toBe(1);
+    expect(said(runtime.client.state, chat)).toEqual(said(box.owner.state, chat));
+    expect(said(runtime.client.state, task)).toEqual(said(box.owner.state, task));
+    expect(said(runtime.client.state, task)).toHaveLength(2);
+    expect(runtime.client.state.engineUpdate?.phase).toBe("rolled-back");
+  });
+
+  it("keeps dialling the machine after a switch to this Mac's bot while a dial waits, and its home comes back with this Mac in focus", async () => {
+    const { fake, runtime, session, away, back } = await updating(1_000);
+    const ssh = runtime.client.state.botHomeId!;
+    const local = runtime.client.state.botHomes!.find((home) => home.kind === "here")!;
+    away.held = true;
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    // A dial waits a second: this Mac's bot is chosen meanwhile.
+    expect(runtime.useBotHome(local.id)).toBe(true);
+    away.held = false;
+    back.resolve();
+    // The machine's home is back by itself, through the same forward, and this Mac stays in focus.
+    await until(
+      runtime.client.store,
+      (state) => state.botHomes?.find((home) => home.id === ssh)?.connected,
+    );
+    expect(runtime.client.state.botHomeId).toBe(local.id);
+    expect(forwardsOf(fake)).toBe(1);
+  });
+
+  it("dials no more once the restart's wait ends, though a dial was already waiting", async () => {
+    const { runtime, session, away } = await updating(500);
+    away.held = true;
+    // The client's restart wait, held here to end it at once; every other wait as it is.
+    const real = globalThis.setTimeout;
+    let endWait: (() => void) | null = null;
+    const held = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      if (ms !== RESTART_WAIT_MS) return real(run, ms);
+      endWait = run;
+      return real(() => {}, ms).unref();
+    }) as never);
+    onTestFinished(() => held.mockRestore());
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    held.mockRestore();
+    expect(endWait).not.toBeNull();
+    // A dial waits half a second; the restart's wait ends first.
+    const from = away.dials;
+    endWait!();
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
+    // Three times the dial's wait: it never came.
+    await pause(1_500);
+    expect(away.dials).toBe(from);
+  });
+
+  it("leaves an ordinary restart of that engine, with no update under way, to Try now as before", async () => {
+    const { box, runtime, session, away } = await updating();
+    const before = away.dials;
+    await box.restart();
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    // Twenty times the restart's wait between dials: none came.
+    await pause(400);
+    expect(away.dials).toBe(before);
+    expect(runtime.client.state.engineUpdate).toBeUndefined();
+    await session.apply({ type: "retry" });
+    await onMachine(runtime);
   });
 });
