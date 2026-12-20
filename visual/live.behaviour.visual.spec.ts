@@ -1000,7 +1000,7 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: a reply the gateway reported complete is never called Incomplete when the run then fails", async ({
+  test("F-433: a reply the gateway reported complete is never captioned Couldn't finish when the run then fails", async ({
     page,
   }) => {
     await open(page, "run-streaming");
@@ -1014,7 +1014,7 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: a reply cut off by a stop or a failure keeps its text; a failure's is captioned Incomplete, a stop's ends in its note alone", async ({
+  test("F-433: a reply cut off by a stop or a failure keeps its text; a failure's is captioned Couldn't finish, a stop's ends in its note alone", async ({
     page,
   }) => {
     for (const [scene, incomplete, stopNote] of [
