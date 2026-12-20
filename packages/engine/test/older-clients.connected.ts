@@ -65,6 +65,11 @@ const DESIGNERS = PINNED.filter((each) => each.asks);
 /** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
 const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
 
+// Only the released sources and their dependencies are shared. Each case
+// starts its own client process and engine, with its own record.
+const releasesDir = tempDir("older-clients-");
+const preparedClients = new Map<string, string>();
+
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
  * into a folder of their own: each finds the others by name there, and the outside packages they
@@ -72,6 +77,8 @@ const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
  * fail.
  */
 function release(tag: string, commit: string): string {
+  const ready = preparedClients.get(commit);
+  if (ready) return ready;
   const prepared = process.env.CLAWTRATE_OLDER_CLIENTS;
   if (prepared === undefined) {
     throw new Error("Set CLAWTRATE_OLDER_CLIENTS to the folder older-clients-prepare.sh made.");
@@ -85,7 +92,7 @@ function release(tag: string, commit: string): string {
       `${tag} is not prepared as ${commit} in ${prepared} (found ${head ?? "none"}).`,
     );
   }
-  const dir = tempDir(`older-client-${commit.slice(0, 9)}-`);
+  const dir = join(releasesDir, commit);
   const packages = ["agents", "core", "engine", "engine-client"];
   for (const name of packages) {
     cpSync(join(from, "packages", name), join(dir, "packages", name), { recursive: true });
@@ -103,6 +110,7 @@ function release(tag: string, commit: string): string {
   link("@openclaw/gateway-protocol", installed("core", "@openclaw/gateway-protocol"));
   link("ws", installed("engine", "ws"));
   copyFileSync(join(ROOT, "packages/engine/test/older-client.mjs"), join(dir, "driver.mjs"));
+  preparedClients.set(commit, dir);
   return dir;
 }
 
