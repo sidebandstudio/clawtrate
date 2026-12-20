@@ -16,8 +16,6 @@ vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("dark") };
 });
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 it("F-699: a plain system line from the engine shows once, centred, readable by VoiceOver, with no empty disclosure", async () => {
   // A bot that schedules a routine for itself, which the engine says in a line in the task.
   const schedule = {
