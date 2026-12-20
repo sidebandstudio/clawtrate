@@ -27,8 +27,10 @@ import {
   isKnown,
   KNOWN_AGENTS,
   type BotAgent,
+  type BotCommands,
   type ShellBot,
 } from "@clawtrate/engine/wire";
+import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
@@ -308,6 +310,66 @@ export const BOT_COMMANDS = {
       text,
       ...(taskId === undefined ? {} : { taskId }),
     });
+  },
+  // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
+  // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
+  async listBotSkills(command, { client }) {
+    const { botId } = command;
+    const [{ files }, { commands, at }] = (await Promise.all([
+      client.read("bot.files", { botId }),
+      client.read("bot.commands", { botId }),
+    ])) as [{ files: FileEntry[] }, BotCommands];
+    const own = new Map<string, boolean>();
+    for (const { name } of files) {
+      const found = /^(skills|\.claude\/skills|\.agents\/skills)\/([^/]+)\/SKILL\.md$/.exec(name);
+      if (found && !own.has(found[2]!)) own.set(found[2]!, found[1] === "skills");
+    }
+    const agent =
+      at === null
+        ? null
+        : commands
+            .filter((each) => each.kind === "skill" && each.source !== "bot" && !own.has(each.name))
+            .map(({ name, description }) => ({ name, description: description ?? null }));
+    return { own: [...own].map(([name, editable]) => ({ name, editable })), agent };
+  },
+  async readBotSkill(command, { client }) {
+    const { name, text, hash, file } = (await client.read("bot.skill", {
+      botId: command.botId,
+      name: command.name,
+    })) as { name: string; text: string; hash: string; file: string };
+    const { description, body } = splitSkill(text);
+    return { name, description, text: body, hash, editable: file.startsWith("skills/") };
+  },
+  async addBotSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name, description, text } = command;
+    await client.call("bot.skill.add", { botId, name, description, text });
+  },
+  async saveBotSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name, description, text, hash } = command;
+    const path = `skills/${name}/SKILL.md`;
+    // The rest of its front matter, as it was when the page read it: the write is held to that hash.
+    const now = await readFile(client, botId, path);
+    if (now.hash !== hash) throw new Error(CHANGED_SINCE_READ);
+    const whole = joinSkill(now.text, name, { description, body: text });
+    await client
+      .call("bot.file.write", { botId, name: path, text: whole, hash })
+      .catch((error: unknown) => {
+        throw error instanceof EngineRefusal && error.reason === STALE
+          ? new Error(CHANGED_SINCE_READ)
+          : error;
+      });
+  },
+  async removeBotSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, name } = command;
+    return (await client.call("bot.skill.remove", { botId, name })) as { archived: string };
+  },
+  async restoreBotSkill(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, archived } = command;
+    await client.call("bot.skill.undo", { botId, archived });
   },
   async readMemory(command, { client }) {
     const { text, hash } = await readFile(client, command.botId, command.path);

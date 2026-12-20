@@ -1,0 +1,3 @@
+- dialog "Engine update":
+  - group "Engine update":
+    - status: Restarting the engine…

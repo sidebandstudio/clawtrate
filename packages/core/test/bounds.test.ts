@@ -28,6 +28,7 @@ import {
   STATE,
   TRANSCRIPT,
   enforceState,
+  storedRunPrefix,
   WORST_STATE_CHARS,
   WORST_TASK_CHARS,
   APPROVAL,
@@ -374,6 +375,24 @@ describe("the client keeps within the totals", () => {
       client.stop();
     }
   }, 30_000);
+});
+
+it("#3637: a running reply keeps its call and only the stored prefix that fits its text bound", () => {
+  const id = "c".repeat(MAX_ID_CHARS + 1);
+  const prefix = '"'.repeat((MAX_RUN_TEXT_CHARS - 4) / 2) + "🌻";
+  const text = prefix + " and more";
+  const kept = enforce(RUN, {
+    textItemId: "u/a",
+    text,
+    textCall: { id, storedUpTo: prefix.length },
+  });
+  expect(kept.textItemId).toBe("u/a");
+  expect(kept.text).toBe(prefix);
+  expect(kept.textCall).toEqual({ id: capId(id, MAX_ID_CHARS), storedUpTo: kept.text.length });
+  expect(storedRunPrefix(text, text)).toBe(kept.text.length);
+  expect(storedRunPrefix("abc", "ab")).toBe(2);
+  expect(storedRunPrefix("a🌻", "a🌱")).toBe(1);
+  expect(storedRunPrefix("one", "two")).toBe(0);
 });
 
 describe("a step's engine fields", () => {

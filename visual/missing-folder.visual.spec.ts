@@ -95,7 +95,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`missing-folder-work-dark-${size.name}.png`);
     });
 
-    test("F-762: a Memory draft survives the folder going missing and coming back", async ({
+    test("F-762: Memory keeps a draft but takes no change while the folder is missing", async ({
       page,
     }) => {
       await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=details`);
@@ -114,6 +114,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         `${missingFolder.title} ${missingFolder.reason}`,
       );
       await expect(draft).toHaveValue(text);
+      await expect(save).toBeDisabled();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`missing-folder-memory-dark-${size.name}.png`);
@@ -123,7 +124,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(save).toBeEnabled();
       await memory.getByRole("button", { name: "Cancel" }).click();
       await setMissing(page, true);
-      await expect(memory.getByRole("button", { name: /^(Edit|Forget|Add)/ })).toHaveCount(0);
+      const changes = memory.getByRole("button", { name: /^(Edit|Forget|Add)/ });
+      await expect(changes.first()).toBeVisible();
+      for (const button of await changes.all()) await expect(button).toBeDisabled();
+      await setMissing(page, false);
+      await memory.getByRole("button", { name: "Forget", exact: true }).first().click();
+      const undo = memory.getByTestId("rail-notice").getByRole("button", { name: "Undo" });
+      await expect(undo).toBeEnabled();
+      await setMissing(page, true);
+      await expect(undo).toBeDisabled();
     });
   });
 }

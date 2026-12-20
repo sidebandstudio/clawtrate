@@ -17,6 +17,8 @@
 //                whether it is drawn as a Messaged card, each message's linked threads, each
 //                message from another bot with the sender it names, and whether the app lists the
 //                task it follows, and under which bot; and the name of each file its messages hand
+//   remove <id> remove a bot from a paired copy of this release
+//   connections  the account flag and grants seen on the wire
 //   connection   the client's connection status, when it next tries, and any error its code threw
 //   tick <ms>    moves the client's own clock on, with `manual` as the fourth argument: then it
 //                dials without waiting to be let in, and every wait it has is on that clock
@@ -58,7 +60,7 @@ const tick = (ms) => {
 };
 const sent = [];
 const refusalKinds = [];
-let reads, asks;
+let reads, asks, offered, grants;
 // What the app's own code threw where nothing caught it: an app that throws shows nothing more.
 const thrown = [];
 process.on("uncaughtException", (error) => thrown.push(String(error)));
@@ -73,6 +75,8 @@ const client = createEngineClient({
     const lists = new Set();
     socket.on("message", (data) => {
       const frame = JSON.parse(String(data));
+      if (frame.t === "welcome") offered = frame.connections;
+      if (frame.t === "shell") grants = frame.connections?.[0]?.grants;
       if (frame.t === "answer" && lists.delete(frame.id) && frame.ok) asks = frame.value.asks;
       if (frame.t === "answer" && questions.delete(frame.id) && !frame.ok)
         refusalKinds.push(frame.kind);
@@ -116,7 +120,23 @@ out({ ready: true });
 for await (const line of createInterface({ input: process.stdin })) {
   const [what, arg] = line.split(" ");
   try {
-    if (what === "connection") {
+    if (what === "remove") {
+      const { code } = await client.call("device.code.create", {});
+      const phone = createEngineClient({
+        pair: { code, name: "Phone" },
+        onPaired() {},
+        open: (at) => new WebSocket(at),
+      });
+      try {
+        const ready = new Promise((resolve) => phone.onShell(resolve));
+        await phone.connect({ url });
+        await ready;
+        await phone.command("bot.remove", { botId: arg });
+        out({ removed: arg });
+      } finally {
+        phone.stop();
+      }
+    } else if (what === "connection") {
       const { status, retryAt } = client.state.connection;
       out({ connection: { status, retryAt: retryAt ?? null, now: time }, thrown });
     } else if (what === "tick") {
@@ -133,6 +153,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       await session.apply({ type: "stopAskingAgent" });
       out({ done: true });
     } else if (what === "look") out({ look: look() });
+    else if (what === "connections") out({ offered, grants });
     else if (what === "sent") out({ sent, refusalKinds, reads, asks });
     else if (what === "state") {
       const { state } = client;

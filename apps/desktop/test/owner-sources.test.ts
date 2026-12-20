@@ -384,6 +384,13 @@ const ALLOWED: Record<string, string> = {
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
     "one program's output stream, at most its limit in bytes, gone when it ends",
+  // The engine update illustration has a fixed set of parts and keeps no frame history.
+  "packages/core/src/engine-scene/motion.ts:strokes": "static, the wrench's keyframes",
+  "packages/core/src/engine-scene/motion.ts:pulls": "static, six ratchet pulls",
+  "packages/core/src/engine-scene/motion.ts:starts": "static, three turns of the starter",
+  "packages/core/src/engine-scene/motion.ts:blinks": "static, the Clawling's blink times",
+  "packages/core/src/engine-scene/motion.ts:playRepair>last":
+    "one pose per mounted illustration, replaced each frame and dropped when the player stops",
   // The avatar spec (avatar.ts): constant part lists, geometry and keyframes, and one bounded cache.
   "packages/core/src/avatar.ts:BEFORE_PALETTE": "static, eight PNG chunk types",
   "packages/core/src/avatar.ts:BEFORE_DATA": "static, six PNG chunk types",

@@ -55,6 +55,14 @@ A certificate and its password go together. A build given one without the other 
 
 Before electron-builder starts, Clawtrate prints the signing plan. On macOS it checks both app bundles after packaging. The build fails if it cannot read a bundle's signature or if the signature differs from the plan. Keep the entire output of a signed build private. Clawtrate's plan, preflight and signature-kind lines omit input values. The build passes through electron-builder's output, which can include identity names, hashes, paths and signing input values in errors.
 
+### Checking a Mac voice
+
+`ClawtrateSpeech --voice` checks whether the default voice is available without playing sound or asking for access. The helper uses the Mac’s installed Apple voices. It never requests a personal voice.
+
+For one reply, the app starts `ClawtrateSpeech --speak` and writes one line of JSON containing `text`, `voice` (a name or null for the system voice) and `pace` (0.5 to 2). Keep the pipe open until the helper reports `done` or `failed`. Close it to interrupt the reply. Each `spoken` position counts UTF-16 units in the original text through the last word known to have finished. The text stays off the command line.
+
+Run `pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts` on a Mac to check both architectures and the conversation with a stand-in voice. The check records and plays no audio.
+
 ## The update feed
 
 The build fixes the update sources in the Electron main process. Check fetches the selected feed. Download fetches the file named by that check. Leave both addresses unset to package without an update source.
@@ -64,6 +72,12 @@ The build fixes the update sources in the Electron main process. Check fetches t
 - `SOURCE_DATE_EPOCH`: the build's own release date, in seconds; the time of the build without it. The engine’s age helper uses this date for a later required-update feature.
 
 After packaging, `node packaging/feed.ts <https address of the folder>` in `apps/desktop` writes `dist/update-feed.json`, naming each artifact of this version in `dist` with its size and SHA-512. The generator sets the feed track from the package version, `X.Y.Z` for stable or `X.Y.Z-beta.YYYYMMDD.N` for beta, with a calendar year from 1000 to 9999 and a numeric run number N. Run it with the build's `SOURCE_DATE_EPOCH`. It uploads nothing. Before offering either track, follow the [owner procedure](releases.md#owner-procedure) and its in-place installation gate. The feed itself must be served directly over HTTPS, since the app follows no redirect for it. Each file must be on the feed's origin, including its port, with no redirect, or at this repository's GitHub release downloads, from which the app follows one redirect to GitHub's asset host and no other. `pnpm release:beta` makes a Mac beta's feed with this generator ([Beta for macOS](releases.md#beta-for-macos)). [docs/decisions.md](../decisions.md#updates-and-release-signing) has the format and what is checked before an install.
+
+## Private Mac computer use trials
+
+Ordinary builds reject `CLAWTRATE_MAC_COMPUTER_PROOF` and `CLAWTRATE_MAC_PROOF_ORIGIN` even when empty. Leave both unset. They cannot enable computer use at runtime.
+
+The [trial checks](../../apps/desktop/packaging/computer-proof.ts) require a separate one-use pipe for the engine and the desktop. Each request names the exact checkout, dated beta version and HTTPS origin. The signing session stays with the build worker. Both feeds must use that origin for both Mac architectures. Each desktop ZIP must fit the updater’s 512 MiB limit and each engine archive its 256 MiB limit. Public releases still require all four engine archives.
 
 ## Opening an unsigned build
 

@@ -62,6 +62,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "call.end": "operate",
   "call.heard": "operate",
   "call.feedback": "operate",
+  "grant.set": "owner",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
@@ -96,6 +97,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.removed": "read",
   "checkin.runs": "read",
   "checkins.runs": "read",
+  "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.
@@ -137,7 +139,10 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.restore": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
-  // A skill a bot made or changed in a turn, archived, or put back as it was.
+  // A skill of the bot's own made, or archived, from its settings.
+  "bot.skill.add": "manage",
+  "bot.skill.remove": "manage",
+  // A skill a bot made or changed in a turn, archived, or put back as it was; or one removed, put back.
   "bot.skill.undo": "manage",
   "task.name.again": "operate",
   // One question asked of a subscription's agent outside any bot or task, its stop, and which
