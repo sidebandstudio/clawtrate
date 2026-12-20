@@ -360,9 +360,9 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
     "renderer; one per listener for refused reopens, removed by its unsubscribe",
   // Hosts.
-  "apps/desktop/src/main/index.ts:main>sessions":
+  "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
-  "apps/desktop/src/main/index.ts:main>handedSaves":
+  "apps/desktop/src/main/index.ts:startInterface>handedSaves":
     "one save of a handed file at a time, keyed by its task and file, removed when that save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",

@@ -220,6 +220,8 @@ In the staged desktop connection, only one engine can use the Mac at a time. The
 
 If the app is running, only that instance can answer the invitation, even if another starts at the same path. A background launch can consider only its own invitation from the first directory listing. Both processes still verify each other. Opening the desktop keeps the same process alive, and a background launch exits if no verified connection arrives.
 
+The app can answer an invitation in the background without opening a window or starting its local engine or updater. Opening the app during a session starts the interface once and keeps the session running. An invitation leaves an existing window in place. Locking the Mac, putting it to sleep, shutting it down, quitting the app or installing an update ends the session.
+
 If the app loses the directory watch, it ends the session. An open app watches again when the directory returns. It ignores every invitation in the first complete listing, just as it does on a normal launch. After sleep and lock, it waits for both wake and unlock before accepting a new invitation.
 
 ### In the desktop app
