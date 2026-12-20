@@ -66,7 +66,7 @@ function LivePicture({ taskKey, stamp, name }: ScreenProps & { name: string }) {
 export function VirtualScreen(props: ScreenProps) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  const name = redact(useMachine() ?? "your machine");
+  const name = redact(useMachine() ?? "your computer");
   const [open, setOpen] = useState(false);
   const front = useInFront(open);
   const close = () => setOpen(false);

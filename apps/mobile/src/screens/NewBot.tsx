@@ -22,6 +22,8 @@ import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src
 import {
   accountGroups,
   accountLine,
+  ASK_FIRST_CHOICES,
+  ASK_FIRST_LABEL,
   accountParts,
   defaultRef,
   firstNewBotAccount,
@@ -234,6 +236,10 @@ function NewBot({
     }
   }, [draft.account, named, onAccount, setDraft]);
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
+  // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
+  const canAskFirst =
+    state.engineAgents?.find((each) => each.agent === plan?.provider)?.canAskFirst !== false;
+  const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
   // Finish and a check after an uncertain Create use the original creation plan.
@@ -327,6 +333,7 @@ function NewBot({
             job: submission?.text ?? cleanJob(draft.job),
             avatar,
             ...plan!,
+            ...(engine && { permissions }),
             stamp,
           });
       const now = client.store.get().connection;
@@ -350,18 +357,26 @@ function NewBot({
       if (active.current) setWorking(false);
     }
   };
-  const radio = (id: string, title: string, detail: string, accountId?: string, warn?: string) => {
-    const checked = draft.account === id;
+  /** An account's choice, unless `picked` says what else it chooses. */
+  const radio = (
+    id: string,
+    title: string,
+    detail: string | null,
+    accountId?: string,
+    warn?: string,
+    picked?: { checked: boolean; onPress: () => void },
+  ) => {
+    const checked = picked?.checked ?? draft.account === id;
     const disabled = !admin || foot.busy || partial !== null;
     return (
       <Pressable
         key={id}
-        testID={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
+        testID={picked ? id : id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
         accessibilityRole="radio"
         accessibilityLabel={[title, accountId, detail].filter(Boolean).join(", ")}
         accessibilityState={{ checked, disabled }}
         disabled={disabled}
-        onPress={() => setDraft({ account: id })}
+        onPress={() => (picked ? picked.onPress() : setDraft({ account: id }))}
         style={{
           minHeight: 44,
           flexDirection: "row",
@@ -379,9 +394,11 @@ function NewBot({
               {accountId}
             </Txt>
           )}
-          <Txt size={13} color={warn ? "warn" : "text-muted"}>
-            {detail}
-          </Txt>
+          {detail !== null && (
+            <Txt size={13} color={warn ? "warn" : "text-muted"}>
+              {detail}
+            </Txt>
+          )}
         </View>
         {checked && <CheckIcon color={c.text} />}
       </Pressable>
@@ -538,6 +555,23 @@ function NewBot({
                     </Txt>
                     <Txt>{levelWord(plan.effort)}</Txt>
                   </View>
+                </View>
+              )}
+              {engine && plan && canAskFirst && (
+                <View
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel={ASK_FIRST_LABEL}
+                  style={{ gap: 4 }}
+                >
+                  <Txt accessibilityRole="header" size={13} color="text-muted">
+                    {ASK_FIRST_LABEL}
+                  </Txt>
+                  {ASK_FIRST_CHOICES.map(({ id, name }) =>
+                    radio(`new-bot-ask-first-${id}`, name, null, undefined, undefined, {
+                      checked: permissions === id,
+                      onPress: () => setDraft({ permissions: id }),
+                    }),
+                  )}
                 </View>
               )}
             </>

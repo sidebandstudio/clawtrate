@@ -28,6 +28,8 @@ if (PICTURES !== undefined && PICTURES !== "capture")
  */
 export const SYSTEM_RECORDS = ["visual/picture-zoom.visual.spec.ts"];
 
+// The website specs open local files directly and need no desktop build or server.
+const SITE_ONLY = process.env.CLAWTRATE_VISUAL_SITE_ONLY === "true";
 // The CI plan requests twinless only when it can omit light scenes with a dark twin.
 // Without a filter every scene runs, including both sides of an edited record pair.
 const LIGHT = process.env.CLAWTRATE_VISUAL_LIGHT || undefined;
@@ -75,7 +77,7 @@ function lightTwins(): RegExp {
 
 export default defineConfig({
   testDir: "visual",
-  ...shardConfig("visual"),
+  ...(SITE_ONLY ? { testMatch: "**/site-*.visual.spec.ts" } : shardConfig("visual")),
   // A folder of its own: Playwright empties its output folder when a run starts, and the
   // end-to-end runs keep theirs under test-results/ while they run.
   outputDir: "test-results/visual",
@@ -110,12 +112,14 @@ export default defineConfig({
     // CI retries once so any failing or flaky test still captures a full trace on its retry.
     trace: "on-first-retry",
   },
-  webServer: {
-    command: "pnpm --filter @clawtrate/desktop fixture",
-    url: `http://127.0.0.1:${PORT}/`,
-    reuseExistingServer: false,
-    timeout: 120_000,
-  },
+  webServer: SITE_ONLY
+    ? []
+    : {
+        command: "pnpm --filter @clawtrate/desktop fixture",
+        url: `http://127.0.0.1:${PORT}/`,
+        reuseExistingServer: false,
+        timeout: 120_000,
+      },
   projects: [
     {
       name: "chromium",
