@@ -4,6 +4,7 @@ import type { BotView } from "./bots/record.ts";
 import type { BriefView } from "./briefs/state.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
+import type { ConnectionView } from "./connections/record.ts";
 import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
@@ -47,6 +48,8 @@ export type {
 
 /** Something someone asked for. The caller gives the id and the time; the same id is decided once. */
 export interface Command {
+  /** Authenticated device, supplied by the server outside the client payload. */
+  deviceId?: string;
   id: string;
   kind: string;
   payload: Payload;
@@ -120,6 +123,7 @@ export interface StateView
     MakeView,
     CheckInView,
     CallView,
+    ConnectionView,
     ImportView,
     SubscriptionView,
     SettingsView {
@@ -295,7 +299,7 @@ export type Decider = (state: StateView, command: Command, newId: () => string) 
 export type Projector = (db: DatabaseSync, event: StoredEvent) => void;
 
 export interface CommitResult {
-  /** False when the command id was already decided; the result is the earlier one. */
+  /** False for an earlier decision or a conflict with an account or grant command id. */
   committed: boolean;
   receipt: Receipt;
   events: StoredEvent[];

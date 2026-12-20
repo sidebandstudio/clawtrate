@@ -35,7 +35,7 @@ const PRIORITY: Record<string, number> = {
   "apps/mobile/tsconfig.json": 11,
 };
 
-function discoverConfigs(filters: string[]): string[] {
+export function discoverConfigs(filters: string[]): string[] {
   const configs: string[] = ["tsconfig.json"];
   for (const group of ["packages", "apps", "tools"]) {
     const groupDir = join(ROOT, group);
@@ -55,9 +55,18 @@ function discoverConfigs(filters: string[]): string[] {
       }
     }
   }
+  // A root test belongs to the root config. Matching the basename alone would
+  // also start every package's tsconfig.json.
+  const matches = (config: string, filter: string) =>
+    filter === "tsconfig.json" ? config === filter : config.includes(filter);
   const unique = [...new Set(configs)].filter(
-    (config) => filters.length === 0 || filters.some((filter) => config.includes(filter)),
+    (config) => filters.length === 0 || filters.some((filter) => matches(config, filter)),
   );
+  for (const filter of filters) {
+    if (!unique.some((config) => matches(config, filter))) {
+      throw new Error(`No typecheck config matches ${filter}`);
+    }
+  }
   return unique.sort((a, b) => {
     const pa = PRIORITY[a] ?? 100;
     const pb = PRIORITY[b] ?? 100;
@@ -87,23 +96,25 @@ function runConfig(config: string): Promise<{ config: string; code: number; outp
   });
 }
 
-const configs = discoverConfigs(process.argv.slice(2));
-// tsgo itself is multi-threaded internally, so capping concurrent processes avoids thrashing cores.
-const workers = Math.min(4, Math.max(2, Math.ceil(availableParallelism() / 2)));
-let next = 0;
-let failed = false;
+if (import.meta.main) {
+  const configs = discoverConfigs(process.argv.slice(2));
+  // tsgo itself is multi-threaded internally, so capping concurrent processes avoids thrashing cores.
+  const workers = Math.min(4, Math.max(2, Math.ceil(availableParallelism() / 2)));
+  let next = 0;
+  let failed = false;
 
-async function worker(): Promise<void> {
-  for (;;) {
-    const index = next++;
-    if (index >= configs.length) return;
-    const result = await runConfig(configs[index]!);
-    if (result.code !== 0) {
-      failed = true;
-      process.stderr.write(`\n[typecheck] ${result.config} failed:\n${result.output}\n`);
+  async function worker(): Promise<void> {
+    for (;;) {
+      const index = next++;
+      if (index >= configs.length) return;
+      const result = await runConfig(configs[index]!);
+      if (result.code !== 0) {
+        failed = true;
+        process.stderr.write(`\n[typecheck] ${result.config} failed:\n${result.output}\n`);
+      }
     }
   }
-}
 
-await Promise.all(Array.from({ length: Math.min(workers, configs.length) }, () => worker()));
-if (failed) process.exit(1);
+  await Promise.all(Array.from({ length: Math.min(workers, configs.length) }, () => worker()));
+  if (failed) process.exit(1);
+}
