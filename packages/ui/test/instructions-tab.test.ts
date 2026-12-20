@@ -23,8 +23,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const GUIDE = "<!-- clawtrate:guides -->\nKeep keys out of files.\n<!-- /clawtrate:guides -->\n\n";
 const read = (name: InstructionRead["name"], text: string, guide = ""): InstructionRead => ({
   name,

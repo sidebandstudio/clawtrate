@@ -78,6 +78,6 @@ describe("#2283: the keyboard as the app follows it", () => {
     await tell("keyboardWillShow", up);
     await act(async () => renderer.update(createElement(Height, { enabled: true })));
     expect(shown(renderer)).toBe("336");
-    renderer.unmount();
+    await act(() => renderer.unmount());
   });
 });

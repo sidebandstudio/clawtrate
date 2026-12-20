@@ -97,8 +97,6 @@ vi.mock("../src/runtime.ts", () => ({
   }),
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const NOW = Date.UTC(2026, 10, 29, 12);
 const secrets = createSecrets();
 const secret = "unlisted-routine-editor-token";
