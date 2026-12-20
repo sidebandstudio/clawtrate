@@ -187,7 +187,7 @@ describe("New bot's first request", () => {
     expect(button(html, "create")?.[1]).toBe(CREATE_AND_ASK);
     expect(button(html, "create-only")?.[1]).toBe(CREATE);
     expect(html).toContain(`>${FIRST_REQUEST_EXAMPLE.replaceAll("'", "&#x27;")}</textarea>`);
-    expect(text(html)).toContain("Create and ask sends this to Ada once. Create sends nothing.");
+    expect(text(html)).toContain("Create and ask sends this to Ada once. Create doesn't.");
     // A filled field offers no example over what was written.
     expect(text(html)).not.toContain(FILL_EXAMPLE);
     // The job and the subscription are their own: the request is neither.
@@ -417,7 +417,7 @@ describe("New bot's first request", () => {
     expect(button(asked, "create")?.[1]).toBe(CREATE_AND_ASK);
     expect(button(asked, "create-only")?.[1]).toBe("Create bot");
     expect(text(asked)).toContain(
-      "Create and ask sends this to Juniper once. Create bot sends nothing.",
+      "Create and ask sends this to Juniper once. Create bot doesn't.",
     );
   });
 

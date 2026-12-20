@@ -37,7 +37,7 @@ export const requestLine = (bot: string, request: string, plain = CREATE, count 
       ? `Create ${count} and ask sends this to ${bot} once. The others get nothing.`
       : "Optional. Leave it empty and nothing is sent."
     : requestGiven(request)
-      ? `${CREATE_AND_ASK} sends this to ${bot} once. ${plain} sends nothing.`
+      ? `${CREATE_AND_ASK} sends this to ${bot} once. ${plain} doesn't.`
       : `Optional. Leave it empty and ${plain} just opens ${bot}'s chat.`;
 
 /** Create and ask, named for the bots it makes when first setup makes more than one. */

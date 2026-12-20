@@ -156,7 +156,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const request = dialog.getByRole("textbox", { name: "First request" });
       await request.fill("Tell me which three things to read first.");
       await expect(dialog.getByTestId("first-request-line")).toHaveText(
-        "Create and ask sends this to Juniper once. Create bot sends nothing.",
+        "Create and ask sends this to Juniper once. Create bot doesn't.",
       );
       await expect(dialog.getByTestId("first-request-line")).toBeInViewport({ ratio: 1 });
       await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();

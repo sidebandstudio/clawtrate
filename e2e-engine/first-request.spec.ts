@@ -331,7 +331,7 @@ for (const size of SIZES)
         const asked = `${FIRST_REQUEST_EXAMPLE} Start with the newest notes.`;
         await kept(page, asked);
         await expect(line(page)).toHaveText(
-          "Create and ask sends this to Wrenna once. Create sends nothing.",
+          "Create and ask sends this to Wrenna once. Create doesn't.",
         );
         await expect(dialog.getByTestId("create-only")).toHaveText("Create");
         await picture(page, "new-bot-request-example", { whole: line(page) });
@@ -484,7 +484,7 @@ test("#3734: Create with a first request written sends nothing, and the request 
     const dialog = await toRunsOn(page, "Wrenna");
     await request(page).fill(ASKED);
     await expect(line(page)).toHaveText(
-      "Create and ask sends this to Wrenna once. Create sends nothing.",
+      "Create and ask sends this to Wrenna once. Create doesn't.",
     );
     await dialog.getByTestId("create-only").click();
     await expect(dialog).toHaveCount(0);
@@ -730,7 +730,7 @@ for (const size of SIZES)
         } else {
           await request(page).fill(asked);
           await expect(line(page)).toHaveText(
-            "Create and ask sends this to Wrenna once. Create bot sends nothing.",
+            "Create and ask sends this to Wrenna once. Create bot doesn't.",
           );
           await expect(line(page)).toBeInViewport({ ratio: 1 });
           await expect(dialog.getByTestId("create")).toHaveText("Create and ask");
