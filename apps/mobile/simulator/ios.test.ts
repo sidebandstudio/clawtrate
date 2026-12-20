@@ -1296,7 +1296,7 @@ describe("the iOS app", () => {
       // #3822: one message on its side: the picture first, the words directly beneath it.
       const drawn = await layout();
       const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
-      const bubble = drawn.get("turn-user")?.[0];
+      const bubble = drawn.get("turn-user")?.find((each) => each.text.includes(words));
       expect(picture && bubble, "the sent picture and its words on screen").toBeTruthy();
       expect(picture!.y2, "the picture's bottom against the words' top").toBeLessThanOrEqual(
         bubble!.y1,
