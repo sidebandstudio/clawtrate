@@ -31,17 +31,18 @@ import {
   FOLDER_PAGE,
   FOLDER_PIECE_BYTES,
   botPathFacts,
+  folderIdentity,
   listBotFiles,
   listBotFolder,
   listBots,
   moveBot,
+  ownSkillFiles,
   ownSkills,
   purgeRemovedBot,
   readBot,
   readBotFile,
   readBotPicture,
   readBotPiece,
-  readBotSkill,
   removeBot,
   restoreBot,
   searchBotFolder,
@@ -56,6 +57,8 @@ import {
 } from "./index.ts";
 import { asMessage, BotError } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
+import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
+import { splitSkill } from "./skill-file.ts";
 import {
   addItem,
   changeItem,
@@ -92,6 +95,7 @@ function report(
     const { requestId, makeId } = effect.payload;
     const before = settingsBefore(effect.payload);
     const asked = {
+      ...(work === "remove" && { removedBy: effect.payload.removedBy }),
       ...(typeof requestId === "string" ? { requestId } : {}),
       // An undo's removal: its report marks the make's line undone.
       ...(typeof makeId === "string" ? { makeId } : {}),
@@ -185,7 +189,8 @@ export function botEffectHandlers(
       const botId = text(payload, "botId");
       await closeBot(botId);
       try {
-        return { entry: removeBot(botsRoot, botId, payload.at as number) };
+        const { createdAt } = heldNow(botId);
+        return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt) };
       } catch (error) {
         // A failed bot is always removed: what its create left is cleared, anything else stays.
         if (payload.failed !== true) throw error;
@@ -223,8 +228,17 @@ export function botEffectHandlers(
  */
 export function checkBots(options: { record: EngineRecord; botsRoot: string; at?: number }): void {
   const { record, botsRoot, at = Date.now() } = options;
+  record.recoverRemovals(botsRoot, at);
   const { bots, notBots } = listBots(botsRoot);
-  const present = [...bots.map((bot) => bot.id), ...notBots.map((entry) => entry.folder)];
+  const present = bots.map((bot) => bot.id);
+  for (const { folder, reason } of notBots) {
+    // The listing rejects a valid bot under another id just as it rejects broken settings.
+    if (reason === "invalid") {
+      const row = record.view((state) => state.bot(folder));
+      if (row && isOffered(row.agent) && folderIdentity(botsRoot, row) === "missing") continue;
+    }
+    present.push(folder);
+  }
   record.commit({
     id: `bots-check:${randomUUID()}`,
     kind: "bot.check",
@@ -233,11 +247,15 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   });
 }
 
-function folderChanged(record: EngineRecord, botId: string, missing: boolean): void {
+function folderChanged(
+  record: EngineRecord,
+  botId: string,
+  identity: ReturnType<typeof folderIdentity>,
+): void {
   record.commit({
     id: `bot-folder:${randomUUID()}`,
     kind: "bot.folder",
-    payload: { botId, missing },
+    payload: { botId, missing: identity === "missing", unverified: identity === "unverified" },
     at: Date.now(),
   });
 }
@@ -245,12 +263,8 @@ function folderChanged(record: EngineRecord, botId: string, missing: boolean): v
 /** Marks a bot that was missing its folder ready again once its own folder is back at its path. */
 export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
   const row = record.view((state) => state.bot(botId));
-  if (row?.failure !== "missing") return;
-  try {
-    if (readBot(botsRoot, botId).createdAt === row.createdAt) folderChanged(record, botId, false);
-  } catch {
-    // Still gone, or not a bot: it stays missing.
-  }
+  if (row?.failure === "missing" && folderIdentity(botsRoot, row) === "own")
+    folderChanged(record, botId, "own");
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
@@ -329,7 +343,11 @@ export function createBotResolver(options: {
   const setupOf = (botId: string, taskId: string | undefined, look: boolean) => {
     const settings = current(botId);
     if (settings === undefined) return undefined;
-    const usesProfile = record.view((state) => state.bot(botId)?.usesProfile === true);
+    const row = record.view((state) => state.bot(botId));
+    if (!row) return undefined;
+    const identity = folderIdentity(botsRoot, row);
+    if (look && identity !== "own") folderChanged(record, botId, identity);
+    if (identity === "missing") return undefined;
     let parts: ContextPart[];
     try {
       // What changed in its memory since the engine last looked is not this turn's.
@@ -339,11 +357,11 @@ export function createBotResolver(options: {
       parts = turnParts(botsRoot, botId, {
         agentsMd: !READS_OWN_INSTRUCTIONS.includes(settings.agent),
         ...(taskId !== undefined && { taskId }),
-        ...(usesProfile && profile !== undefined && { profile }),
+        ...(row.usesProfile && profile !== undefined && { profile }),
       });
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")
-        folderChanged(record, botId, true);
+        folderChanged(record, botId, "missing");
       return undefined;
     }
     return {
@@ -415,9 +433,11 @@ export const SEARCH_QUERY_REFUSED = sentence(NOT_A_QUERY);
 
 const BAD_READ = "Bad read.";
 const NO_SUCH_TASK = "No such task.";
-/** Why an untitled task has no preview, and what to do. */
-export const UNNAMED_TASK =
-  "This task gets its name from its next message, and the bot is told that name. Send a message or rename the task, then preview it again.";
+/**
+ * What stands where an untitled task's name goes in its preview: its next message names it, and
+ * the bot is told that name, which no preview can know yet.
+ */
+export const NAME_PLACEHOLDER = "[task name]";
 /**
  * The most of one part's text `task.context` answers. Only the bot's own files can be longer: with
  * the memory's limit and the situation's, the answer stays under the web host's result limit.
@@ -531,11 +551,11 @@ export function botReaders(options: {
         // A folder put back under the same name must still belong to this bot.
         const own = row.failure === "missing" ? row.createdAt : undefined;
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own);
-        if (row.failure === "missing") folderChanged(record, botId, false);
+        if (row.failure === "missing") folderChanged(record, botId, "own");
         return { value };
       } catch (error) {
         if (error instanceof BotError && error.code === "not-found") {
-          if (row.status === "ready") folderChanged(record, botId, true);
+          if (row.status === "ready") folderChanged(record, botId, "missing");
           return missing();
         }
         return refusalOf(error);
@@ -553,9 +573,8 @@ export function botReaders(options: {
         asked === undefined ? state.mainTask(botId) : state.task(asked),
       );
       if (task?.botId !== botId) return { refused: NO_SUCH_TASK };
-      // Its next message names it, and the bot is told that name: no preview can know it yet.
-      if (task.titleSource === null) return { refused: UNNAMED_TASK };
-      const seen = await options.preview?.(task.id);
+      const unnamed = task.titleSource === null;
+      const seen = await options.preview?.(task.id, unnamed ? NAME_PLACEHOLDER : undefined);
       if (seen === undefined) return { refused: NO_SUCH_BOT };
       const folder = join(botsRoot, botId);
       const loads = (PROGRAM_LOADS[seen.bot.agent] ?? []).flatMap((name) => {
@@ -585,6 +604,7 @@ export function botReaders(options: {
         note: seen.note,
         loads,
         skills,
+        ...(unnamed && { placeholder: NAME_PLACEHOLDER }),
       };
       return { value };
     },
@@ -597,10 +617,15 @@ export function botReaders(options: {
         "value" in listed
           ? (listed.value.commands as BotCommand[]).find((each) => each.name === name)
           : undefined;
-      if (entry === undefined) throw new BotError("not-found", "that bot has no such skill");
-      const text = entry.source === "bot" ? readBotSkill(botsRoot, botId, name) : undefined;
-      if (text === undefined) throw new BotError("invalid", AGENTS_OWN_SKILL);
-      return { name, description: entry.description ?? "", text };
+      // A skill of the bot's own is read whether or not its agent has reported it yet.
+      const [file] = ownSkillFiles(botsRoot, botId, [name]);
+      if (file === undefined && entry === undefined) {
+        throw new BotError("not-found", "that bot has no such skill");
+      }
+      const read = file === undefined ? undefined : readBotFile(botsRoot, botId, file);
+      if (read?.hash == null) throw new BotError("invalid", AGENTS_OWN_SKILL);
+      const description = splitSkill(read.text).description || (entry?.description ?? "");
+      return { name, description, text: read.text, hash: read.hash, file };
     }),
     // One folder of the bot's folder a level at a time, and a piece of a file in it.
     // One read of a folder at a time a connection: a second is refused while the first reads.
@@ -736,10 +761,53 @@ export function botCallers(options: {
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};
     }),
-    // Archives a skill the bot made or changed in a turn: nothing outside the bot's folder changes.
+    // A new skill of the bot's own, from its settings: refused for a name it or its agent has.
+    "bot.skill.add": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const listed = record.readers()["bot.commands"]?.({ botId });
+      const reported =
+        listed !== undefined && "value" in listed
+          ? (listed.value as { commands: BotCommand[] }).commands.map((each) => each.name)
+          : [];
+      const skill = {
+        name: payloadText(payload, "name"),
+        description: payloadText(payload, "description"),
+        text: payloadText(payload, "text"),
+      };
+      addSkill(botsRoot, botId, skill, reported);
+      const id = `bot-file-written:${randomUUID()}`;
+      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      return {};
+    }),
+    // Archives one of the bot's own skills, never deleting it; `bot.skill.undo` puts it back.
+    "bot.skill.remove": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const name = payloadText(payload, "name");
+      const at = Date.now();
+      const archived = removeSkill(botsRoot, botId, name, at);
+      record.commit({
+        id: `skill-removed:${botId}:${archived}`,
+        kind: "bot.skill.removed",
+        payload: { botId, name },
+        at,
+      });
+      return { archived };
+    }),
+    // Archives a skill the bot made or changed in a turn, or puts back one Remove archived (by the
+    // `archived` it answered): nothing outside the bot's folder changes.
     "bot.skill.undo": aboutReadyBot(record, (botId, payload) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      if (payload.archived !== undefined) {
+        const name = restoreSkill(botsRoot, botId, payloadText(payload, "archived"));
+        const id = `bot-file-written:${randomUUID()}`;
+        record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+        return { name };
       }
       const changeId = payloadText(payload, "changeId");
       const kept = record.readers()["skill.change"]?.({ changeId });

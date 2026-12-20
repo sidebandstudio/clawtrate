@@ -395,13 +395,14 @@ describe("bots in the record", () => {
     });
   });
 
-  it("shows in the shell only the fields a list needs, with a failure as a code", async () => {
+  it("#3616: the bot shell includes its creation sequence and a failure code", async () => {
     const e = await engine();
     await e.ready();
     await e.command("bot.remove", { botId: "notes" });
     const removed = await e.settle("notes");
     expect(Object.keys(removed ?? {}).sort()).toEqual([
       "agent",
+      "botSequence",
       "checkIns",
       "commandsRev",
       "createdAt",
