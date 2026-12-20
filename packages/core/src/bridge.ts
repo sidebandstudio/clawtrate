@@ -1127,6 +1127,35 @@ export type BridgeCommand =
    * text archived. Refused once the skill changed again.
    */
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
+  /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
+  | { type: "listBotSkills"; botId: string }
+  /** On the engine: one of the bot's own skills, its description and instructions apart. */
+  | { type: "readBotSkill"; botId: string; name: string }
+  /** On the engine: a new skill of the bot's own, `skills/<name>/SKILL.md`. */
+  | {
+      type: "addBotSkill";
+      botId: string;
+      name: string;
+      description: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /**
+   * On the engine: a skill's description and instructions written back as its `SKILL.md`, the rest
+   * of its front matter kept; refused when the file changed since `hash` was read.
+   */
+  | {
+      type: "saveBotSkill";
+      botId: string;
+      name: string;
+      description: string;
+      text: string;
+      hash: string;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
+  | { type: "removeBotSkill"; botId: string; name: string; stamp: GatewayStamp }
+  | { type: "restoreBotSkill"; botId: string; archived: string; stamp: GatewayStamp }
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
@@ -1684,6 +1713,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoBotName: void;
   undoForgottenMemory: void;
   undoLearnedSkill: void;
+  listBotSkills: BotSkills;
+  readBotSkill: BotSkillRead;
+  addBotSkill: void;
+  saveBotSkill: void;
+  removeBotSkill: { archived: string };
+  restoreBotSkill: void;
   dismissBotName: void;
   renameBot: void;
   setBotLabel: { label: string | null; confirmed: boolean };
@@ -2289,6 +2324,27 @@ const MAX_CALL_VOICE_CHARS = 100;
 
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
+/** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
+const MAX_SKILL_DESCRIPTION_CHARS = 1024;
+const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+
+const skillName = (value: unknown): string => {
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value))
+    throw new Error("invalid skill name");
+  return value;
+};
+
+const skillDescription = (value: unknown): string => {
+  const text = shortText(value, MAX_SKILL_DESCRIPTION_CHARS, "description");
+  if (/[\r\n]/.test(text)) throw new Error("invalid description");
+  return text;
+};
+
+const skillFileText = (value: unknown): string => {
+  if (typeof value !== "string" || utf8Length(value) > MAX_SKILL_FILE_BYTES)
+    throw new Error("The skill is too large to save.");
+  return value;
+};
 
 /** A file path as a command names it: bounded, no control characters; "" only where allowed. */
 function filePath(value: unknown, allowRoot = false): string {
@@ -2314,6 +2370,28 @@ function count(value: unknown, max: number, what: string): number {
 }
 
 /** A bot's rules as `setBotRules` gives them: what the engine takes, which checks each name. */
+/**
+ * A bot's skills on the engine. `own`: its own, from its folder; `editable` for one in its
+ * `skills/`, which Settings can save and remove. `agent`: its agent program's skills, as the agent
+ * last reported them, or null before it has reported any.
+ */
+export type BotSkills = {
+  own: { name: string; editable: boolean }[];
+  agent: { name: string; description: string | null }[] | null;
+};
+
+/**
+ * One of the bot's own skills: the description in its front matter, its instructions after it
+ * (`text`), and the hash of its `SKILL.md` a save names.
+ */
+export type BotSkillRead = {
+  name: string;
+  description: string;
+  text: string;
+  hash: string;
+  editable: boolean;
+};
+
 export type BotRulesChange = { deny: string[]; writeOnly?: string[] };
 
 /** As many names as the engine keeps (`RULES_MAX`), each as long as it takes (`RULE_MAX_CHARS`). */
@@ -3468,6 +3546,45 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoLearnedSkill",
         botId: botId(command.botId),
         changeId: id(command.changeId, "change"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "listBotSkills":
+      return { type: command.type, botId: botId(command.botId) };
+    case "readBotSkill":
+      return { type: command.type, botId: botId(command.botId), name: skillName(command.name) };
+    case "addBotSkill":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: skillName(command.name),
+        description: skillDescription(command.description),
+        text: skillFileText(command.text),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "saveBotSkill":
+      if (typeof command.hash !== "string" || !/^[a-f0-9]{64}$/i.test(command.hash))
+        throw new Error("invalid skill revision");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: skillName(command.name),
+        description: skillDescription(command.description),
+        text: skillFileText(command.text),
+        hash: command.hash,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "removeBotSkill":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: skillName(command.name),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreBotSkill":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        archived: skillName(command.archived),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoBotName":
@@ -5329,6 +5446,12 @@ class ViewerSession implements BridgeSession {
       case "undoForgottenMemory":
       case "addMemoryItem":
       case "undoLearnedSkill":
+      case "listBotSkills":
+      case "readBotSkill":
+      case "addBotSkill":
+      case "saveBotSkill":
+      case "removeBotSkill":
+      case "restoreBotSkill":
         // Only the engine keeps these.
         throw Object.assign(new Error("This isn't available yet."), { name: "NotAvailable" });
       case "allowBotModel":

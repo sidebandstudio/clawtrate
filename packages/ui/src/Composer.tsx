@@ -767,8 +767,8 @@ export function Composer({
   }, [dictation, draftKey]);
   const listening = dictating.phase !== "off";
   // A window hidden or closed does the same, into the box; one only behind another keeps listening.
-  useEffect(() => {
-    if (!listening || !dictation) return;
+  useLayoutEffect(() => {
+    if (!dictation) return;
     const closed = () => {
       const words = dictation.leave();
       if (words) putWords(words);
@@ -776,13 +776,15 @@ export function Composer({
     const hidden = () => {
       if (document.visibilityState === "hidden") closed();
     };
-    document.addEventListener("visibilitychange", hidden);
+    const unsubscribe = speech?.onWindowHidden?.(closed);
+    if (!unsubscribe) document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pagehide", closed);
     return () => {
+      unsubscribe?.();
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("pagehide", closed);
     };
-  }, [listening, dictation, putWords]);
+  }, [speech, dictation, putWords]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {

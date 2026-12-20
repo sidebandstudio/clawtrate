@@ -96,24 +96,25 @@ describe("lint guardrails", () => {
     mkdirSync(join(dir, "node_modules/vitest"));
     writeFileSync(join(dir, "node_modules/vitest/vitest.mjs"), recordArgs);
 
-    // Borrow only HEAD. Git sees the disposable work tree and an empty index.
-    const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], {
-      cwd: ROOT,
-      encoding: "utf8",
-    }).trimEnd();
+    // The index and HEAD must agree, or every missing tracked file counts as a deletion.
+    const env = {
+      ...process.env,
+      GIT_DIR: join(dir, ".git"),
+      GIT_WORK_TREE: dir,
+      GIT_INDEX_FILE: join(dir, ".git/index"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: join(dir, ".git/empty"),
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.quotePath",
+      GIT_CONFIG_VALUE_0: "true",
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env });
+    git("init", "-q");
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "--allow-empty", "-qm", "base");
     const result = spawnSync(process.execPath, ["tools/check-changed.ts", "HEAD"], {
       cwd: dir,
       encoding: "utf8",
-      env: {
-        ...process.env,
-        GIT_DIR: gitDir,
-        GIT_WORK_TREE: dir,
-        GIT_INDEX_FILE: join(dir, "index"),
-        GIT_OPTIONAL_LOCKS: "0",
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "core.quotePath",
-        GIT_CONFIG_VALUE_0: "true",
-      },
+      env,
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(result.stdout).toContain(JSON.stringify(["tsconfig.json", "apps/demo/"]));

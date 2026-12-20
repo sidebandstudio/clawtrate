@@ -2734,6 +2734,14 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* What stands in for a name not known yet, tinted as a selection so it never reads as the text. */
+.ctx-placeholder {
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-selected);
+  color: var(--text-muted);
+}
+
 /* Delete bot…: what doesn't come back, said by the button, and the name typed to confirm. */
 .b-delete-confirm {
   display: grid;
@@ -3375,4 +3383,24 @@ pre.instructions-text {
   align-items: center;
   gap: 8px;
   width: 100%;
+}
+
+/* A skill's instructions (#3651): the whole SKILL.md, tall enough to read, as the instructions are. */
+.b-field textarea.b-skill-text {
+  height: auto;
+  min-height: 240px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.b-skill-removed .button {
+  margin-left: 4px;
+}
+
+.b-skills > .b-actions {
+  margin-top: 8px;
 }

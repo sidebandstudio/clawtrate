@@ -10,7 +10,7 @@ import {
   botEffectHandlers,
   CONTEXT_PART_MAX_CHARS,
   createBotResolver,
-  UNNAMED_TASK,
+  NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
 import { startEngine } from "../src/index.ts";
 import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
@@ -168,8 +168,6 @@ describe("previewing a task's next turn", () => {
       `- ${"a".repeat(TURN_MEMORY_MAX_BYTES)}\n`,
     );
 
-    // An untitled task's next message names it, and the bot is told that name: no preview yet.
-    expect(await read(peer, { botId })).toEqual({ refused: UNNAMED_TASK });
     const main = await mainOf(peer, botId);
     expect(main).not.toBe(taskId);
     await command(peer, "task.rename", { taskId: main, title: "Main" });
@@ -186,6 +184,23 @@ describe("previewing a task's next turn", () => {
 
     await turn(peer, main, "Hello");
     expect(agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#3650: of a task with no name yet, has a placeholder where the name its next message gives goes, and the rest exact", async () => {
+    const { agent, peer, botId } = await setUp();
+    const main = await mainOf(peer, botId);
+
+    const context = (await read(peer, { botId })) as TurnContext;
+    expect(context.taskId).toBe(main);
+    expect(context.placeholder).toBe(NAME_PLACEHOLDER);
+    expect(context.parts.at(-1)!.text).toContain(`This task is "${NAME_PLACEHOLDER}"`);
+
+    await turn(peer, main, "Plan my week");
+    expect(agent.opened[0]?.instructions).toBe(
+      textOf(context).replace(`"${NAME_PLACEHOLDER}"`, '"Plan my week"'),
+    );
+    expect(agent.started[0]?.context).toBe(context.note);
+    expect(await read(peer, { botId })).not.toHaveProperty("placeholder");
   });
 
   it("#3561: tells a bot whose rules keep it out of skills/ what its turn tells it", async () => {
