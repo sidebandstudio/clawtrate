@@ -416,9 +416,7 @@ describe("New bot's first request", () => {
     const asked = draw("Plan my week.", true);
     expect(button(asked, "create")?.[1]).toBe(CREATE_AND_ASK);
     expect(button(asked, "create-only")?.[1]).toBe("Create bot");
-    expect(text(asked)).toContain(
-      "Create and ask sends this to Juniper once. Create bot doesn't.",
-    );
+    expect(text(asked)).toContain("Create and ask sends this to Juniper once. Create bot doesn't.");
   });
 
   it("#3734: with starters ticked, the words name the bots made and the one bot asked", () => {
