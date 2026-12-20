@@ -4,7 +4,8 @@
 // can't (the shared web host's scripted agents) it waits on the shelf as Queued, with Send now and
 // Cancel, and never shows in the reply. Stop, a quote held for the next message and the draft stay
 // as they are meanwhile. Sent just before Stop and followed by a retry, it reaches the agent once,
-// and the stopped reply stays above the newer answer, which a quote returns to.
+// and the stopped reply stays above the newer answer, which a quote returns to. One the agent's
+// program refused waits on the shelf; sent now and given, it says so, and a reload agrees.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
@@ -264,6 +265,54 @@ test.describe("on an agent that can steer", () => {
       messageId: string;
     }[];
     expect(quoted.map((each) => each.messageId)).toEqual([answer.payload.messageId]);
+  });
+
+  test("#3751: a correction the agent refused waits on the shelf; sent now and given, its caption clears, and a reload agrees", async ({
+    page,
+  }) => {
+    await newBot(page, engine.url, "Sorrel");
+    // Says a little, then works on until stopped.
+    await send(page, "Wait while you write up the long version.");
+    await expect(said(page, "Working on it.")).toHaveCount(1);
+    const stop = page.getByRole("button", { name: "Stop Sorrel" });
+    await expect(stop).toBeVisible();
+
+    // The agent won't take it now: it waits as a message of its own, never in the reply.
+    engine.refuseNextSteer();
+    await send(page, CORRECTION);
+    const row = shelf(page).filter({ hasText: CORRECTION });
+    await expect(row.locator("b")).toHaveText("Queued");
+    await expect(said(page, CORRECTION)).toHaveCount(0);
+
+    // Sent now into the same reply, and given this time: part of the reply, no caption.
+    await row.getByRole("button", { name: "Send now" }).click();
+    await engine.steered(CORRECTION);
+    await expect(row).toHaveCount(0);
+    await expect(mine(page, CORRECTION)).toHaveCount(1);
+    await expect(caption(page, CORRECTION)).toHaveCount(0);
+    await expect(stop).toBeVisible();
+
+    await page.reload();
+    await botRow(page, "Sorrel").click();
+    await expect(mine(page, CORRECTION)).toHaveCount(1);
+    await expect(caption(page, CORRECTION)).toHaveCount(0);
+    await expect(shelf(page)).toHaveCount(0);
+    await expect(stop).toBeVisible();
+    expect(engine.steers).toEqual([CORRECTION]);
+    expect(engine.turns).toEqual(["Wait while you write up the long version."]);
+
+    await stop.click();
+    await expect(transcript(page).getByText(/^Stopped/)).toHaveCount(1);
+    await page.goto("about:blank");
+    await engine.close();
+    // By the record: given in the refused attempt, waiting, then sent now and given again.
+    expect(messageOf(engine.events(), CORRECTION).kinds).toEqual([
+      "message.sent",
+      "message.handed",
+      "turn.queued",
+      "message.steered",
+      "message.handed",
+    ]);
   });
 });
 

@@ -548,6 +548,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       ).run(forwardedAnswer, Number(ordinal), messageId);
     }
     queueTurn(db, event, value(event, "turnId"), messageId);
+    // Given before (a steer sent now clears the mark until it is tried, `message.steered`): it
+    // stays given in its own turn.
+    if (event.payload.handed === true) {
+      db.prepare("UPDATE messages SET handed_at = COALESCE(handed_at, ?) WHERE id = ?").run(
+        event.occurredAt,
+        messageId,
+      );
+    }
   },
   "turn.began"(db, event) {
     // The subscription it runs on, kept whatever the bot runs on later, and, for a named one, the
@@ -710,10 +718,15 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "messageId"),
     );
   },
+  /**
+   * A waiting message sent now into the running turn. Its handover mark is cleared, as a steer's
+   * is before it is given: `message.handed` sets it again for this steer, as a client's fold does.
+   */
   "message.steered"(db, event) {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
     db.prepare(
-      "UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ? WHERE id = ?",
+      `UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ?, handed_at = NULL
+       WHERE id = ?`,
     ).run(
       value(event, "turnId"),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,

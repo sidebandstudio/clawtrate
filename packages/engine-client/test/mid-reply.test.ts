@@ -1,8 +1,20 @@
 // A message sent while the bot replies, as the app reads it from the engine (#3735): a steer is
 // part of the reply only once the record says its program was given it, a turn that can't take one
-// says so to the composer, and a steer whose turn ended first waits as a message of its own.
+// says so to the composer, and a steer whose turn ended first waits as a message of its own. A steer
+// its program refused, sent now, reads the same followed live as after a reload (#3751).
+import { randomUUID } from "node:crypto";
+import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import type { Message, StoredEvent, Turn } from "@clawtrate/engine/wire";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+  createTurnRunner,
+  Live,
+  type BotSetup,
+  type EngineRecord,
+  type StoredEvent as RecordEvent,
+} from "../../engine/src/index.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
+import { manualClock } from "../../engine/test/socket.ts";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 
@@ -182,5 +194,204 @@ describe("a message sent while the bot replies", () => {
       event("turn.began", { turnId: "u1", canSteer: false }),
     ]);
     expect(runs(waits)).toEqual([["u1", "running", false]]);
+  });
+});
+
+/**
+ * An engine whose agent refuses the first `refusals` steers, folded as an app does: live, from a
+ * snapshot taken before the request and every event after it, and reloaded, from a new snapshot.
+ */
+function followed(turns: ScriptStep[][], refusals: number) {
+  const record = testRecord(recordPath(), { newId: randomUUID });
+  const clock = manualClock();
+  clock.advance(10_000);
+  const agent = new ScriptedAgent({ capabilities: { canSteer: true }, turns });
+  let left = refusals;
+  const adapter: AgentAdapter = {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    async openSession(input) {
+      const session = await agent.openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn: (turn) => session.startTurn(turn),
+        async steerTurn(steer) {
+          if (left > 0) {
+            left--;
+            throw new Error("The agent can't take a steer now.");
+          }
+          return session.steerTurn(steer);
+        },
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const bot: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["scripted", adapter]]),
+    resolveBot: async () => bot,
+    live: new Live(),
+    clock,
+  });
+  const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+  onTestFinished(() => runner.close());
+  const taskId = taskIdOf(createTask(record));
+  const read = () => {
+    const shown = record.snapshot(taskId);
+    return fromSnapshot({ t: "task.snapshot", taskId, ...shown, task: shown.task ?? null });
+  };
+  const start = read();
+  /** The message, its transcript row and the task's turns, as a client reads them. */
+  const view = (folded: ReturnType<typeof read>, messageId: string) => {
+    const one = folded.messages.find((each) => each.id === messageId);
+    const row = transcriptOf(taskId, folded, null).items.find(
+      (each) => each.messageId === messageId,
+    );
+    return {
+      status: one?.status,
+      turnId: one?.turnId,
+      handed: one?.handed,
+      steerWaiting: row?.steerWaiting,
+      turns: folded.turns.map((turn) => [turn.id, turn.status, turn.handed]),
+    };
+  };
+  return {
+    record,
+    worker,
+    agent,
+    taskId,
+    live: (messageId: string) =>
+      view(applyEvents(start, record.eventsAfter(start.sequence, { taskId })), messageId),
+    reloaded: (messageId: string) => view(read(), messageId),
+  };
+}
+
+const commandOf = (record: EngineRecord) => {
+  let n = 0;
+  return (kind: string, payload: Record<string, unknown>) =>
+    record.commit({ id: `person-${++n}`, kind, payload, at: 5000 });
+};
+
+const committed = (record: EngineRecord, match: (event: RecordEvent) => boolean) =>
+  new Promise<RecordEvent>((resolve) => {
+    const stop = record.subscribe((event) => {
+      if (!match(event)) return;
+      stop();
+      resolve(event);
+    });
+  });
+
+describe("a steer its program refused, sent now, as an app follows it and after a reload", () => {
+  const REQUEST = "Write the long version.";
+  const CORRECTION = "One line.";
+
+  it("#3751: taken the second time: live and reloaded agree at each step, and the caption clears once it is given", async () => {
+    const e = followed(
+      [
+        [
+          { type: "say", pieces: ["Working on it."] },
+          { type: "heed", saying: "Shorter: " },
+        ],
+      ],
+      1,
+    );
+    const command = commandOf(e.record);
+    const handedTurn = committed(e.record, (each) => each.kind === "turn.handed");
+    command("message.send", { taskId: e.taskId, text: REQUEST });
+    await handedTurn;
+    const sent = command("message.send", { taskId: e.taskId, text: CORRECTION });
+    const id = String(sent.events[0]?.payload.messageId);
+    const requeued = committed(
+      e.record,
+      (each) => each.kind === "turn.queued" && each.payload.messageId === id,
+    );
+    await requeued;
+    const refused = e.live(id);
+    expect(refused).toMatchObject({ status: "sent", turnId: null, steerWaiting: undefined });
+    expect(e.reloaded(id)).toEqual(refused);
+
+    const before = e.record.snapshot(e.taskId).sequence;
+    const handed = committed(
+      e.record,
+      (each) =>
+        each.kind === "message.handed" && each.payload.messageId === id && each.sequence > before,
+    );
+    command("queued.send-now", { messageId: id });
+    const waiting = e.live(id);
+    expect(waiting).toMatchObject({ status: "steered", handed: false, steerWaiting: true });
+    expect(e.reloaded(id)).toEqual(waiting);
+
+    await handed;
+    const taken = e.live(id);
+    expect(taken).toMatchObject({ status: "steered", handed: true, steerWaiting: undefined });
+    expect(e.reloaded(id)).toEqual(taken);
+
+    await e.worker.drain();
+    const done = e.live(id);
+    expect(done).toMatchObject({ status: "steered", handed: true, steerWaiting: undefined });
+    expect(done.turns.map(([, status]) => status)).toEqual(["finished"]);
+    expect(e.reloaded(id)).toEqual(done);
+    expect(e.agent.steered).toEqual([CORRECTION]);
+  });
+
+  it("#3751: refused twice: live and reloaded agree at each step, and it runs once as a turn of its own", async () => {
+    const e = followed(
+      [
+        [
+          { type: "say", pieces: ["Working on it."] },
+          {
+            type: "ask",
+            id: "go",
+            kind: "approval",
+            prompt: "Go on?",
+            options: [{ id: "yes", label: "Allow" }],
+          },
+        ],
+        [{ type: "say", pieces: ["Done in one line."] }],
+      ],
+      2,
+    );
+    const command = commandOf(e.record);
+    const asked = committed(e.record, (each) => each.kind === "request.changed");
+    const turnId = String(
+      command("message.send", { taskId: e.taskId, text: REQUEST }).events[0]?.payload.startsTurn,
+    );
+    await asked;
+    const sent = command("message.send", { taskId: e.taskId, text: CORRECTION });
+    const id = String(sent.events[0]?.payload.messageId);
+    const queuedAfter = (after: number) =>
+      committed(
+        e.record,
+        (each) =>
+          each.kind === "turn.queued" && each.payload.messageId === id && each.sequence > after,
+      );
+    await queuedAfter(0);
+    expect(e.reloaded(id)).toEqual(e.live(id));
+
+    const second = queuedAfter(e.record.snapshot(e.taskId).sequence);
+    command("queued.send-now", { messageId: id });
+    const waiting = e.live(id);
+    expect(waiting).toMatchObject({ status: "steered", handed: false, steerWaiting: true });
+    expect(e.reloaded(id)).toEqual(waiting);
+
+    await second;
+    const again = e.live(id);
+    expect(again).toMatchObject({ status: "sent", turnId: null, steerWaiting: undefined });
+    expect(again.turns).toEqual([
+      [turnId, "running", true],
+      [expect.any(String), "queued", true],
+    ]);
+    expect(e.reloaded(id)).toEqual(again);
+
+    command("request.answer", { turnId, requestId: "go", answer: { optionId: "yes" } });
+    await e.worker.drain();
+    const done = e.live(id);
+    expect(done.turns.map(([, status]) => status)).toEqual(["finished", "finished"]);
+    expect(e.reloaded(id)).toEqual(done);
+    expect(e.agent.started.map((turn) => turn.text)).toEqual([REQUEST, CORRECTION]);
+    expect(e.agent.steered).toEqual([]);
   });
 });

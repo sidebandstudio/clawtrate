@@ -6,7 +6,8 @@
 // It keeps what the agent was given: each turn's text and each steer's words, the second also as a
 // promise a check can wait on. It can hold the next session the engine opens, as an agent's program
 // can take its time to start, or the next turn an open session is given, so a check can act while
-// the engine runs a turn its agent does not have yet. Its record is read once it has closed (the
+// the engine runs a turn its agent does not have yet. It can refuse the next steer, as a program
+// that won't take one now does. Its record is read once it has closed (the
 // engine holds it while it runs), by the engine's own order of events.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -40,6 +41,8 @@ export type SteeringEngine = {
   holdNextOpening(): () => void;
   /** Holds the next turn a session is given; the agent has it once the function returned is called. */
   holdNextStart(): () => void;
+  /** The agent refuses the next steer it is given; the steers after it are taken. */
+  refuseNextSteer(): void;
   /** Stops the web host and closes the engine; its record stays until `stop`. */
   close(): Promise<void>;
   /** Every event of the closed engine's record, in the engine's order. */
@@ -54,6 +57,7 @@ export async function startSteeringEngine(): Promise<SteeringEngine> {
   const waiting = new Map<string, () => void>();
   let hold: Promise<void> | null = null;
   let holdStart: Promise<void> | null = null;
+  let refuse = false;
   const scripted = scriptedAgents({ canSteer: true }).get(AGENTS[0]!)!;
   const adapter: AgentAdapter = {
     kind: "scripted",
@@ -73,6 +77,10 @@ export async function startSteeringEngine(): Promise<SteeringEngine> {
           return session.startTurn(turn);
         },
         async steerTurn(steer) {
+          if (refuse) {
+            refuse = false;
+            throw new Error("The agent can't take a steer now.");
+          }
           await session.steerTurn(steer);
           steers.push(steer.text);
           waiting.get(steer.text)?.();
@@ -131,6 +139,9 @@ export async function startSteeringEngine(): Promise<SteeringEngine> {
         let start = () => {};
         holdStart = new Promise<void>((resolve) => (start = resolve));
         return start;
+      },
+      refuseNextSteer() {
+        refuse = true;
       },
       close,
       events() {
