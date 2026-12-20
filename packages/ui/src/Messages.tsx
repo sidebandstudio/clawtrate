@@ -36,6 +36,7 @@ import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
+import { FoundNote, useFoundAt } from "./search/found.tsx";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
@@ -149,6 +150,8 @@ export const MessageUnit = memo(function MessageUnit({
   // The transcript is one Tab stop (TaskTranscript): what a message offers takes Tab only while
   // focus is on that message.
   const [inside, setInside] = useState(false);
+  // Opened from search: marked until the search line above the composer is dismissed.
+  const found = useFoundAt(message?.messageId);
   if (!message) return <>{children}</>;
   return (
     <div
@@ -156,6 +159,7 @@ export const MessageUnit = memo(function MessageUnit({
       data-message={message.messageId}
       data-testid="message"
       data-arrived={arrived || undefined}
+      data-found={found ? "" : undefined}
       ref={ref}
       onFocus={() => setInside(true)}
       onBlur={(event) => {
@@ -163,6 +167,7 @@ export const MessageUnit = memo(function MessageUnit({
       }}
     >
       {children}
+      {found && <FoundNote found={found} user={message.role === "user"} />}
       <Reactions message={message} inside={inside} />
       <RepliesLink message={message} inside={inside} />
       <MessageActions message={message} unitRef={ref} inside={inside} />

@@ -15,7 +15,7 @@ import {
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
-import { scrollToMessage } from "./reading-line.ts";
+import { landOn, scrollToMessage } from "./reading-line.ts";
 import { canWrite } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
@@ -136,6 +136,9 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
+import { FoundLine, FOUND_WORDS, type Found } from "./search/found.tsx";
+import { newerMention } from "./search/match.ts";
+import { placeIn, returnTo, type ReturnPlace } from "./return-place.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -486,11 +489,26 @@ export function Shell({
   const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
     null,
   );
+  /** The words typed when a result was opened: Search opens with them again, until closed. */
+  const [searchTerm, setSearchTerm] = useState("");
+  /**
+   * The message last opened from search, marked in its chat until dismissed, and where the reader
+   * was before it (`from`): the chat and the place in it, with the draft kept there as it was.
+   */
+  const [landed, setLanded] = useState<{
+    key: string;
+    messageId: string;
+    term: string;
+    from: { botId: string; key: string; place: ReturnPlace } | null;
+    /** Its chat has been shown since: leaving it then ends the mark. */
+    shown: boolean;
+  } | null>(null);
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
   const stillOnMachine = useMachineChange(lastVerified, () => {
     setChatNote("");
     setReveal(null);
+    setLanded(null);
   });
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
@@ -1368,7 +1386,8 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const openFromSearch = useCallback(
-    (target: SearchTarget) => {
+    (target: SearchTarget, term = "") => {
+      setSearchTerm(term);
       if (target.kind === "theme") {
         const store = appearanceStore();
         store.themeRevision();
@@ -1413,6 +1432,26 @@ export function Shell({
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
+        // Where the reader is now, read before the chat changes: the way back from the result. From
+        // a result still shown, the way back stays the one from before it.
+        const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
+        const from =
+          landed !== null && landed.key === taskKey
+            ? landed.from
+            : bot && taskKey && view === "detail" && !settingsShown && !routinesOpen
+              ? {
+                  botId: bot.id,
+                  key: taskKey,
+                  place: scroller ? placeIn(scroller) : null,
+                }
+              : null;
+        setLanded({
+          key: target.key,
+          messageId: target.messageId,
+          term: term.trim(),
+          from,
+          shown: false,
+        });
         setReveal({ key: target.key, messageId: target.messageId, said: target.said });
         // As a drawer Work closes, so the message can be seen and take focus.
         if (drawerOpen) {
@@ -1437,7 +1476,11 @@ export function Shell({
       drawerOpen,
       setPanel,
       state.routines,
-      bot?.id,
+      bot,
+      taskKey,
+      view,
+      routinesOpen,
+      landed,
       setWorkTab,
     ],
   );
@@ -1459,14 +1502,16 @@ export function Shell({
       }
       setReveal(null);
       openFoldsAround(unit);
-      scrollToMessage(unit, "nearest");
+      // With room above and below it: centred when it fits in the chat, else from its top.
+      landOn(unit);
       // A message said on a call is its line under the call's row.
       const turn = unit.closest<HTMLElement>(".turn, .call-line") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
-      // The ring on its bubbles marks it; the turn takes focus for the screen reader.
+      // A message is marked until the search line is dismissed (`FoundContext`); a call's line has
+      // a ring on its words. The turn takes focus for the screen reader.
       turn.dataset.searchFocus = "";
       turn.focus({ preventScroll: true });
-      const bubbles = [...unit.querySelectorAll<HTMLElement>(".bubble, .call-line-words")];
+      const bubbles = [...unit.querySelectorAll<HTMLElement>(".call-line-words")];
       for (const bubble of bubbles) {
         bubble.classList.remove("search-hit");
         void bubble.offsetWidth;
@@ -1492,6 +1537,73 @@ export function Shell({
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
   }, [revealReady, reveal, stillOnMachine]);
+
+  // The mark stays while its chat is the one open: another chat opened after it ends it.
+  useEffect(() => {
+    if (!landed || taskKey === null) return;
+    if (landed.key === taskKey) {
+      if (!landed.shown) setLanded({ ...landed, shown: true });
+    } else if (landed.shown) setLanded(null);
+  }, [landed, taskKey]);
+  const foundHere = landed !== null && landed.key === taskKey ? landed : null;
+  const foundTranscript = foundHere ? state.transcripts[foundHere.key] : undefined;
+  const newer = useMemo(
+    () =>
+      foundHere && foundTranscript?.status === "ready"
+        ? newerMention(foundTranscript, foundHere.messageId, foundHere.term)
+        : null,
+    [foundHere, foundTranscript],
+  );
+  const showNewer = useCallback(() => {
+    if (!foundHere || newer === null) return;
+    setLanded({ ...foundHere, messageId: newer });
+    setReveal({ key: foundHere.key, messageId: newer, said: FOUND_WORDS.showingNewer });
+  }, [foundHere, newer]);
+  const foundAt = useMemo(
+    (): Found | null =>
+      foundHere && {
+        messageId: foundHere.messageId,
+        term: foundHere.term,
+        newer,
+        showNewer,
+      },
+    [foundHere, newer, showNewer],
+  );
+  /** The chat whose composer takes focus once it shows: where "Back to where you were" went. */
+  const composerFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (composerFor.current === null || composerFor.current !== taskKey) return;
+    const frame = requestAnimationFrame(() => {
+      const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input");
+      composer?.focus();
+      if (composer && document.activeElement === composer) composerFor.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [taskKey, transcript?.status, view]);
+  /** Back to the chat and the place the result was opened from, its draft as it was left. */
+  const backFromFound = useCallback(() => {
+    const from = landed?.from;
+    if (!from) return;
+    setLanded(null);
+    // Where it is drawn, the chat goes back to the place at once; else it opens there.
+    returnTo(from.key, from.place);
+    composerFor.current = from.key;
+    if (from.key !== taskKey) selection.selectTask(from.botId, from.key);
+    openDetail({ composer: true });
+  }, [landed, taskKey, selection, openDetail]);
+  const dismissFound = useCallback(() => {
+    setLanded(null);
+    // Its line is gone with the button pressed: the composer has focus, its draft untouched.
+    mainRef.current?.querySelector<HTMLElement>(".composer-input")?.focus();
+  }, []);
+  const foundLine = foundHere && (
+    <FoundLine
+      term={foundHere.term}
+      onResults={() => openPalette("search")}
+      onBack={foundHere.from ? backFromFound : null}
+      onDismiss={dismissFound}
+    />
+  );
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -2038,6 +2150,8 @@ export function Shell({
                     <WorkLinksContext.Provider value={workLinks}>
                       <Conversation
                         onCalling={onCalling}
+                        found={foundLine}
+                        foundAt={foundAt}
                         aboveComposer={aboveComposer && studioNotice}
                         confirmations={confirmations}
                         machine={lastVerified}
@@ -2198,10 +2312,15 @@ export function Shell({
         {searchOpen && (
           <SearchPalette
             themesFirst={palette === "themes"}
+            term={palette === "search" ? searchTerm : ""}
             state={state}
             mac={mac}
             onOpen={openFromSearch}
-            onClose={() => closePalette(true)}
+            onClose={() => {
+              // Closed without a result: the words go with it.
+              setSearchTerm("");
+              closePalette(true);
+            }}
           />
         )}
         {newBot && (

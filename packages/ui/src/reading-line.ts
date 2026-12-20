@@ -42,6 +42,18 @@ export function scrollToMessage(target: Element, block: ScrollLogicalPosition): 
 }
 
 /**
+ * A message landed on, with room above and below it: centred while it takes up to two thirds of
+ * the chat, else its top under the chat's band with its scroll margin above it (search.css).
+ */
+export function landOn(target: Element): void {
+  prepareHistoryJump(target);
+  const scroller = target.closest(".transcript");
+  const fits =
+    !scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3;
+  target.scrollIntoView({ block: fits ? "center" : "start" });
+}
+
+/**
  * Skip rows wholly past the edge the reader is entering from. Measure the turn
  * a message belongs to, since measuring its contents can wake a skipped layout.
  * A hidden row or display: contents can only leave extra rows to check.

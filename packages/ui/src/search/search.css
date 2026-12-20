@@ -321,13 +321,39 @@
   outline: none;
 }
 
-/* An opened message: a 2 px ring that fades after 2 seconds; with reduced
-   motion it stays until the next scroll or key. */
-.bubble.search-hit {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
-  animation: s-hit 2.4s linear forwards;
+/* A message opened from search: a still 2 px ring on its bubbles until the search line above the
+   composer is dismissed, with room kept above and below it as it is brought into view. */
+.msg-unit[data-found] {
+  scroll-margin-block: 64px;
 }
+.msg-unit[data-found] .bubble {
+  outline: 2px solid var(--accent-line);
+  /* Clear of a reply's words, which have no bubble of their own. */
+  outline-offset: 6px;
+}
+
+/* Under it: a newer message in the same chat with the same words, and the way to it. */
+.found-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.found-note[data-side="user"] {
+  justify-content: flex-end;
+}
+
+/* The search line's term: one line, cut with "…" at a narrow width. */
+.found-line .found-line-words {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The fade of a ring on a call's line opened from search (calls.css). */
 @keyframes s-hit {
   0%,
   83% {
@@ -335,14 +361,6 @@
   }
   100% {
     outline-color: transparent;
-  }
-}
-:root[data-motion="reduce"] .bubble.search-hit {
-  animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .bubble.search-hit {
-    animation: none;
   }
 }
 

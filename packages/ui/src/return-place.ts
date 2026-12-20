@@ -1,0 +1,52 @@
+// Where a reader was in a conversation, kept while a search result is open elsewhere, and given
+// back by "Back to where you were": the message at the reading line and how far its top was from
+// that line, or null for the latest message. A transcript drawn now takes it at once; one opened
+// afterwards opens there, as a kept view of another machine does (`ConnectionState.saved`).
+
+import { NEAR_BOTTOM_PX } from "./hold-place.ts";
+import { turnAtLine } from "./reading-line.ts";
+
+export type ReturnPlace = { item: string; offset: number } | null;
+
+/** The transcript's reading line: just under the band at its top. */
+function readingLine(scroller: HTMLElement): number {
+  const inner = scroller.firstElementChild;
+  const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
+  return scroller.getBoundingClientRect().top + band;
+}
+
+/** Where the reader of `scroller` is now: null at the latest message, as following the end. */
+export function placeIn(scroller: HTMLElement): ReturnPlace {
+  const distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+  if (distance < NEAR_BOTTOM_PX) return null;
+  const line = readingLine(scroller);
+  const turn = turnAtLine(scroller, line);
+  if (!turn?.dataset.item) return null;
+  return { item: turn.dataset.item, offset: Math.round(turn.getBoundingClientRect().top - line) };
+}
+
+type Taker = (key: string, place: ReturnPlace) => boolean;
+const takers = new Set<Taker>();
+/** One place at most waits, for the conversation it belongs to. */
+let waiting: { key: string; place: ReturnPlace } | null = null;
+
+/** A drawn transcript takes a place for its task: true when it did. */
+export function onReturn(take: Taker): () => void {
+  takers.add(take);
+  return () => takers.delete(take);
+}
+
+/** Back to `place` in the task `key`: at once where it is drawn, else when it next opens. */
+export function returnTo(key: string, place: ReturnPlace): void {
+  for (const take of takers) if (take(key, place)) return void (waiting = null);
+  waiting = { key, place };
+}
+
+/** The place waiting for the task `key`, if one is; read as its transcript first draws. */
+export const waitingFor = (key: string): { place: ReturnPlace } | null =>
+  waiting?.key === key ? { place: waiting.place } : null;
+
+/** The place waiting for `key` is taken. */
+export function tookReturn(key: string): void {
+  if (waiting?.key === key) waiting = null;
+}

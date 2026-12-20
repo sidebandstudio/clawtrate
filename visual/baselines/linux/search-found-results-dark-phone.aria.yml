@@ -1,0 +1,85 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Pip, Plan the week. Show details.": Pip
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Plan the week" [level=1]
+    - paragraph: "Context: 9,870 of 128,000 tokens"
+    - text: Today 3:07 PM
+    - group "You":
+      - paragraph: Plan my week. Keep Thursday clear.
+    - toolbar "Actions for your message":
+      - button "More for your message"
+    - group "Pip":
+      - paragraph: On it. Checking your calendar first.
+    - toolbar "Actions for Pip's message":
+      - button "More for Pip's message"
+    - group "Pip":
+      - paragraph: Reading Thursday's notes now. The table is next.
+    - toolbar "Actions for Pip's message":
+      - button "More for Pip's message"
+    - group "Pip":
+      - paragraph: Thursday is empty, so I kept it that way.
+    - toolbar "Actions for Pip's message":
+      - button "More for Pip's message"
+    - group "Pip":
+      - paragraph: Here is the week, with Thursday kept clear.
+      - table:
+        - rowgroup:
+          - row "Mon Tue Wed Thu Fri Sat Sun":
+            - columnheader
+            - columnheader "Mon"
+            - columnheader "Tue"
+            - columnheader "Wed"
+            - columnheader "Thu"
+            - columnheader "Fri"
+            - columnheader "Sat"
+            - columnheader "Sun"
+        - rowgroup:
+          - row "Morning Dentist at 9:00 Groceries before work Gym Clear Car service at 8:30 Farmers' market Long walk":
+            - cell "Morning"
+            - cell "Dentist at 9:00"
+            - cell "Groceries before work"
+            - cell "Gym"
+            - cell "Clear"
+            - cell "Car service at 8:30"
+            - cell "Farmers' market"
+            - cell "Long walk"
+          - row "Afternoon Report draft Team review Report final Clear Pick up the car Birthday present Read":
+            - cell "Afternoon"
+            - cell "Report draft"
+            - cell "Team review"
+            - cell "Report final"
+            - cell "Clear"
+            - cell "Pick up the car"
+            - cell "Birthday present"
+            - cell "Read"
+          - row "Evening Laundry Call the plumber School play at 6:30 Clear Dinner out Birthday dinner Plan next week":
+            - cell "Evening"
+            - cell "Laundry"
+            - cell "Call the plumber"
+            - cell "School play at 6:30"
+            - cell "Clear"
+            - cell "Dinner out"
+            - cell "Birthday dinner"
+            - cell "Plan next week"
+    - toolbar "Actions for Pip's message":
+      - button "More for Pip's message"
+    - group: 2 actions
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Pip's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- dialog "Search":
+  - combobox "Search" [expanded]: transcode cache
+  - button "Cancel"
+  - listbox "Results":
+    - group "Messages · 3":
+      - paragraph: Messages · 3
+      - 'option "Message in Disk almost full on the media box, from Otto, Nov 16: … Disk used 94% 61% Transcode cache 180 GB 0 GB Free space 33 GB 213 GB I moved the cache to `transcode-cache.old` instead of deleting it. To undo: ``` …" [selected]': "Disk almost full on the media box · Otto · 4m … Disk used 94% 61% Transcode cache 180 GB 0 GB Free space 33 GB 213 GB I moved the cache to `transcode-cache.old` instead of deleting it. To undo: ``` …"
+      - 'option "Message in Disk almost full on the media box, from you to Otto, Nov 16: Yes, clear the transcode cache."': Disk almost full on the media box · You to Otto · 5m Yes, clear the transcode cache.
+      - 'option "Message in Disk almost full on the media box, from Otto, Nov 16: ### Found The usual suspects on a media box, largest first: 1. `/var/lib/transcode-cache`, about 180 GB of temporary transcodes that were never cleaned up. 2. Old container images, about 40 GB across 12 unused tags. 3. Rotated logs, about 6 GB, mostly from one noisy service. ### Changed …"': "Disk almost full on the media box · Otto · 8m ### Found The usual suspects on a media box, largest first: 1. `/var/lib/transcode-cache`, about 180 GB of temporary transcodes that were never cleaned up. 2. Old container images, about 40 GB across 12 unused tags. 3. Rotated logs, about 6 GB, mostly from one noisy service. ### Changed …"
+  - status: "3 results: 3 messages."
+- status

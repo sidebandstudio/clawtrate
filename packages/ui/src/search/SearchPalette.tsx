@@ -1,7 +1,8 @@
 // The Cmd/Ctrl+K palette (docs/design/search.md): one list over the bots,
 // task names, messages, files, links, routines and settings. Only a group that
 // found something is drawn; a search that finds nothing says so in one line.
-// The query lives here while the palette is open and nowhere else.
+// The query lives here while the palette is open; the shell keeps the words typed through a result
+// opened, and hands them back when Search opens again.
 
 import {
   listedBots,
@@ -50,7 +51,7 @@ import {
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
-import { findIn, indexLinks } from "./match.ts";
+import { exactFirst, findIn, hasWords, indexLinks, isExactName } from "./match.ts";
 import {
   announcement,
   asksRoutines,
@@ -171,6 +172,10 @@ type Row = {
   note?: { text: string; tone?: "danger" };
   /** A task's: what its row carries when dragged onto a composer, as its rail row did. */
   drag?: { key: string; link: string };
+  /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
+  exact?: boolean;
+  /** A bot or task named by the query itself: first of all. */
+  named?: boolean;
   open: () => void;
 };
 type Section = { line: string | null; tone?: "danger"; rows: Row[] };
@@ -185,6 +190,10 @@ type Group = {
   actions: Row[];
   searching: boolean;
 };
+
+const isExact = (row: Row) => row.exact === true;
+/** Bots or tasks named by the query first, then those with its words, each in the order they came. */
+const ranked = (rows: Row[]) => exactFirst(exactFirst(rows, isExact), (row) => row.named === true);
 
 /** A name with the characters the device found drawn in medium weight. */
 function Marked({ text, query }: { text: string; query: string }) {
@@ -254,17 +263,21 @@ export function SearchPalette({
   state,
   kept = null,
   themesFirst = false,
+  term = "",
   mac,
-  onOpen,
+  onOpen: onOpenTarget,
   onClose,
 }: {
   state: ClawtrateState;
+  /** The words typed when a result was last opened: Search opens with them, selected. */
+  term?: string;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
   kept?: string | null;
   themesFirst?: boolean;
   /** ⌘ on a Mac, Ctrl elsewhere. */
   mac: boolean;
-  onOpen: (target: SearchTarget) => void;
+  /** Where a result goes, with the words typed in the field as it was opened. */
+  onOpen: (target: SearchTarget, term: string) => void;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -272,7 +285,15 @@ export function SearchPalette({
   const fieldRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(themesFirst ? "" : term);
+  const typed = useRef(text);
+  useEffect(() => {
+    typed.current = text;
+  });
+  const onOpen = useCallback(
+    (target: SearchTarget) => onOpenTarget(target, typed.current),
+    [onOpenTarget],
+  );
   // A theme filter is local to this window. Never use it as a content search.
   const [themeFilter, setThemeFilter] = useState<string | null>(themesFirst ? "" : null);
   const choosing = themeFilter !== null;
@@ -291,6 +312,8 @@ export function SearchPalette({
   const [files, setFiles] = useState<FilesState>({ status: "idle" });
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  /** The person moved the active row, by key or pointer, since the text last changed. */
+  const chose = useRef(false);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -609,6 +632,7 @@ export function SearchPalette({
       else pool.current.queue = [];
       setShown(new Set());
       setActiveKey(null);
+      chose.current = false;
       setOpening(null);
       setFileNote(null);
       setSaid("");
@@ -971,6 +995,8 @@ export function SearchPalette({
     // failure, a list that is stale, messages still being indexed. How search works is in
     // docs/design/search.md, not here.
     const discoveryFailed = state.discovery.status === "error";
+    // The query's words as typed rank a result first; a single character is too common to.
+    const byWords = (text: string) => query.length >= 2 && hasWords(text, query);
     const avatar = (id: string) => {
       const bot = botsById.get(id);
       return bot ? <Avatar bot={bot} /> : null;
@@ -986,6 +1012,8 @@ export function SearchPalette({
         first: <Marked text={bot.name} query={query} />,
         second: bot.theme ?? undefined,
         hint: "Open",
+        ...(byWords(bot.name) ? { exact: true } : {}),
+        ...(isExactName(bot.name, query) ? { named: true } : {}),
         open: () => onOpen({ kind: "bot", botId: bot.id }),
       }));
     out.push({
@@ -995,7 +1023,8 @@ export function SearchPalette({
       lines: discoveryFailed
         ? [where === undefined ? SEARCH_WORDS.botsStale : SEARCH_WORDS.botsStaleOn(where)]
         : [],
-      sections: [{ line: null, rows: botRows }],
+      // Named by the query itself first, then with its words, the rest in the sidebar's order.
+      sections: [{ line: null, rows: ranked(botRows) }],
       actions: [],
       searching: false,
     });
@@ -1018,6 +1047,8 @@ export function SearchPalette({
             </>
           ),
           hint: "Open",
+          ...(byWords(task.title) ? { exact: true } : {}),
+          ...(isExactName(task.title, query) ? { named: true } : {}),
           ...(link === null ? {} : { drag: { key: task.key, link } }),
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
         };
@@ -1027,7 +1058,7 @@ export function SearchPalette({
       name: "Tasks",
       count: taskRows.length,
       lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
-      sections: [{ line: null, rows: taskRows }],
+      sections: [{ line: null, rows: ranked(taskRows) }],
       actions: [],
       searching: false,
     });
@@ -1114,7 +1145,8 @@ export function SearchPalette({
       actions: [],
       searching: false,
     });
-    return out;
+    // The groups that hold an exact match first, each group otherwise where it was.
+    return exactFirst(out, (group) => group.sections.some((section) => section.rows.some(isExact)));
 
     // Neither is drawn: the palette's one status line says the search is offline or still going.
     function notDrawn(group: Pick<Group, "id" | "name">): Group {
@@ -1130,7 +1162,7 @@ export function SearchPalette({
       reply: MessageSearch,
       wasListed: ReadonlySet<string>,
     ): Row[] {
-      return newestFirst(hits).map((hit) => {
+      const rows: Row[] = newestFirst(hits).map((hit) => {
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
         const who = messageSender(hitSender(hit), botName(hit.botId));
@@ -1153,9 +1185,12 @@ export function SearchPalette({
           ),
           second: <span className="s-clamp">{snippet}</span>,
           hint: "Go to message",
+          ...(byWords(snippet) ? { exact: true } : {}),
           open: () => openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
         };
       });
+      // A message with the query's words as typed first, then the rest, each newest first.
+      return exactFirst(rows, isExact);
     }
 
     function messagesGroup(): Group {
@@ -1508,10 +1543,17 @@ export function SearchPalette({
   const options = view.options;
   const preferred = choosing ? `theme:${current}` : null;
   const active = options.find((row) => row.key === (activeKey ?? preferred)) ?? options[0] ?? null;
-  // The active row is held by identity, so a group filling in above it does not move it.
+  // The active row is held by identity, so a group filling in above it does not move it; only an
+  // exact match arriving first takes its place, until the person moves it themselves.
+  const first = options[0];
   useEffect(() => {
     if (activeKey === null && active) setActiveKey(active.key);
-  }, [activeKey, active]);
+    else if (!chose.current && first?.exact && first.key !== activeKey) setActiveKey(first.key);
+  }, [activeKey, active, first]);
+  const pick = useCallback((key: string) => {
+    chose.current = true;
+    setActiveKey(key);
+  }, []);
   const activeId = active ? `s-opt-${cssId(active.key)}` : undefined;
 
   // The live region says only what the screen says, once nothing in view is pending.
@@ -1529,6 +1571,8 @@ export function SearchPalette({
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
     fieldRef.current?.focus();
+    // Opened again with the words kept: typing replaces them, an arrow key keeps them.
+    fieldRef.current?.select();
   }, []);
 
   // A direct theme shortcut has an active row on mount. Only an open dialog can scroll it into view.
@@ -1539,7 +1583,7 @@ export function SearchPalette({
 
   const move = (to: number) => {
     const next = options[Math.max(0, Math.min(options.length - 1, to))];
-    if (next) setActiveKey(next.key);
+    if (next) pick(next.key);
   };
   const groupStarts = view.groups
     .map(({ sections, actions }) => sections.flatMap((section) => section.rows)[0] ?? actions[0])
@@ -1800,14 +1844,14 @@ export function SearchPalette({
                           key={row.key}
                           row={row}
                           active={row === active}
-                          onPick={setActiveKey}
+                          onPick={pick}
                           drag={optionDrag(row)}
                         />
                       ))}
                     </div>
                   ))}
                   {actions.map((row) => (
-                    <Option key={row.key} row={row} active={row === active} onPick={setActiveKey} />
+                    <Option key={row.key} row={row} active={row === active} onPick={pick} />
                   ))}
                 </div>
               ))}

@@ -34,6 +34,66 @@ export function findIn(text: string, query: string): [number, number] | null {
   return [start, lastFrom + (last > 0xffff ? 2 : 1)];
 }
 
+/** A letter or digit: what a whole word doesn't run on into. */
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/**
+ * The query is found as typed, as whole words: anywhere in the text, ignoring case and accents, and
+ * not inside a longer word ("beacon" is in "the beacon." but not in "beacons").
+ */
+export function hasWords(text: string, query: string): boolean {
+  const q = folded(query.trim()).text;
+  if (!q) return false;
+  const name = folded(text).text;
+  for (let at = name.indexOf(q); at >= 0; at = name.indexOf(q, at + 1)) {
+    const before = name[at - 1];
+    const after = name[at + q.length];
+    if ((!before || !WORD_CHAR.test(before)) && (!after || !WORD_CHAR.test(after))) return true;
+  }
+  return false;
+}
+
+/** A name that is the query itself, ignoring case, accents and the space around it. */
+export const isExactName = (name: string, query: string): boolean => {
+  const q = folded(query.trim()).text;
+  return q !== "" && folded(name.trim()).text === q;
+};
+
+/** The rows an exact match picks out first, then the rest, each in the order they came. */
+export function exactFirst<T>(rows: readonly T[], exact: (row: T) => boolean): T[] {
+  return [...rows.filter(exact), ...rows.filter((row) => !exact(row))];
+}
+
+/**
+ * The newest message after `messageId` in the conversation that also has the query in its words,
+ * as `findIn` finds it; null when none does. A later word on what was found: shown at the message
+ * found, so an older answer is never read as the last one.
+ */
+export function newerMention(
+  transcript: Transcript,
+  messageId: string,
+  query: string,
+  drawn: (transcript: Transcript) => Transcript = withoutSaidErrors,
+): string | null {
+  if (!query.trim()) return null;
+  let past = false;
+  let newest: string | null = null;
+  for (const item of drawn(transcript).items) {
+    if (item.role === "system") continue;
+    for (const block of item.blocks) {
+      if (block.kind !== "text") continue;
+      const id = item.role === "user" ? item.messageId : block.messageId;
+      if (!id) continue;
+      if (id === messageId) {
+        past = true;
+        continue;
+      }
+      if (past && findIn(block.text, query)) newest = id;
+    }
+  }
+  return newest;
+}
+
 export type IndexedLink = {
   /** The canonical serialization when it parses as an absolute address; else the text as written. */
   address: string;
