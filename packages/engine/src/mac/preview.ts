@@ -3,11 +3,17 @@ import { createInterface } from "node:readline";
 import type { ComputerPreview } from "../computer.ts";
 
 type Probe = "?" | "a" | "r" | "s" | "i";
+export type MacConsole = string | { paired: string };
 
 // Only one question can be outstanding on a pipe. Stop on EOF, a late reply or an idle viewer.
-export function macPipe(binary: string, role: "full" | "mini" | "check", userStopped?: () => void) {
+export function macPipe(
+  binary: MacConsole,
+  role: "full" | "mini" | "check",
+  userStopped?: () => void,
+) {
   function begin() {
-    const child = spawn(binary, [role], {
+    const paired = typeof binary !== "string";
+    const child = spawn(paired ? binary.paired : binary, paired ? ["--paired", role] : [role], {
       stdio: ["pipe", "pipe", "ignore"],
       env: { PATH: "/usr/bin:/bin" },
     });
@@ -70,7 +76,7 @@ export function macPipe(binary: string, role: "full" | "mini" | "check", userSto
   };
 }
 
-function previewSize(binary: string, role: "mini" | "full", userStopped?: () => void) {
+function previewSize(binary: MacConsole, role: "mini" | "full", userStopped?: () => void) {
   const pipe = macPipe(binary, role, userStopped);
   let pending: Promise<ComputerPreview> | undefined;
   return {
@@ -96,7 +102,7 @@ function previewSize(binary: string, role: "mini" | "full", userStopped?: () => 
   };
 }
 
-export function screenPreview(binary: string, userStopped?: () => void) {
+export function screenPreview(binary: MacConsole, userStopped?: () => void) {
   const large = previewSize(binary, "full", userStopped);
   const small = previewSize(binary, "mini", userStopped);
   return {
