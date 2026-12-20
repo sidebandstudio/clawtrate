@@ -90,13 +90,25 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
+      # Only the root tools run here. On a hit we need neither pnpm nor the store.
+      - uses: actions/cache/restore@v6
+        id: tools
+        with:
+          path: node_modules
+          key: lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc') }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v6
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: pnpm install --filter . --frozen-lockfile --ignore-scripts
+      - run: node tools/lint.ts
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: node_modules
+          key: ${{ steps.tools.outputs.cache-primary-key }}
 
   typecheck:
     needs: changes
@@ -107,15 +119,31 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - &pnpm
+        uses: pnpm/action-setup@v6
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - &install
+        run: pnpm install --frozen-lockfile
+      # Prefer this pull request's base. A docs-only push can skip typechecking,
+      # so fall back to the latest build with the same compiler and dependencies.
+      - uses: actions/cache/restore@v6
+        if: github.event_name == 'pull_request'
+        with:
+          path: node_modules/.cache/tsgo
+          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm typecheck
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: node_modules/.cache/tsgo
+          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
-  # Phone and documentation changes on a pull request can use fewer runners.
+  # App and documentation changes on a pull request can use fewer runners.
   # Pushes to main keep the full suite whenever the unit job runs.
   test:
     needs: changes
@@ -130,12 +158,9 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       # The engine's page previews start the runner's Chrome within 30 s. A first start reads it
       # from a cold disk, which on a shard busy with tests can take longer, so it starts once here.
       - if: needs.changes.outputs.unit-files == ''
@@ -155,12 +180,9 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - run: |
           bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"
           CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients \
@@ -188,12 +210,9 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - uses: actions/cache@v6
         id: playwright-cache
         with:
@@ -221,12 +240,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - run: pnpm exec vitest run apps/desktop/test/update/mac-inspection.test.ts
       # Compile both Mac programs and load the universal module without starting a session.
       - run: pnpm exec vitest run apps/desktop/test/computer-link.test.ts
@@ -260,12 +276,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - uses: actions/cache@v6
         with:
           path: ~/Library/Caches/electron
@@ -292,12 +305,9 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - uses: actions/cache@v6
         id: playwright-cache
         with:
@@ -373,12 +383,9 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       # The packaging sets the Linux Node.js's RUNPATH with it.
       - name: patchelf, at its pinned version
         env:
@@ -429,12 +436,9 @@ jobs:
       # The repository's line endings, as on macOS and Linux.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       # Both whole files, each case listed with its outcome, so one that is skipped shows as skipped.
       # The Windows-only cases run the read's script and the process list's script in Windows
       # PowerShell, each with a stand-in for one command that fails: nothing reads the real taskbar
@@ -487,12 +491,9 @@ jobs:
       # The repository's line endings, as on macOS and Linux.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - uses: actions/cache@v6
         with:
           path: ~/AppData/Local/electron/Cache
@@ -618,12 +619,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - *pnpm
+      - *node
+      - *install
       - name: Make a disposable keychain the default
         id: keychain
         run: node .github/scripts/test-keychain.ts

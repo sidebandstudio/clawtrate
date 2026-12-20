@@ -405,6 +405,14 @@ test("#2761: the Simulator, nested unit tests and browser specs keep their own n
   expect((await run()).oxlint).toHaveLength(5);
 });
 
+test("#2761: changing a spec or its setup checks the names used to recover an interrupted run", async () => {
+  for (const file of ["e2e-engine/tasks.spec.ts", "e2e/ports.ts"]) {
+    const { put, run } = repository();
+    put(file);
+    expect((await run()).vitest).toContain("./tools/dev-gateway/test/e2e-record.test.ts");
+  }
+});
+
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {
   const { put, run } = repository();
   const check = (title: string, modifier = "") => `test${modifier}("${title}", () => {});\n`;
