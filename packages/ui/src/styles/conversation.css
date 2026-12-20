@@ -676,6 +676,8 @@ button.status-line[data-tool]:hover > .status-meter {
   height: 7px;
   border-radius: 50%;
   background: var(--text-muted);
+  /* A slow pulse, so a long reply doesn't look stuck; reduced motion keeps the still shades. */
+  animation: breathe var(--loop-think) var(--ease-in-out) infinite;
 }
 
 .reply-writing > i:nth-child(1) {
@@ -684,6 +686,11 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .reply-writing > i:nth-child(2) {
   opacity: 0.75;
+  animation-delay: 200ms;
+}
+
+.reply-writing > i:nth-child(3) {
+  animation-delay: 400ms;
 }
 
 [data-arrived] .bubble {

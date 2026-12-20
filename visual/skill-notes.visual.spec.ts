@@ -4,8 +4,8 @@
 // its undo, the gateway's own on OpenClaw 2026.11.10 (admin) and a message "undo" on 2026.10.6. A
 // note with no run line to fold into is a line of its own. It is not new activity. A row with the note's fields and other words, or naming a run, is a message as
 // any other: a bot can write such a row. After a stopped or failed run, a row with no run is not
-// that run's reply: it takes neither a failed run's "Incomplete" nor its error, and a stopped run's
-// note says its reply was cut off with no "Incomplete" at all (#2430). Every name and text is
+// that run's reply: it takes neither a failed run's "Couldn't finish" nor its error, and a stopped run's
+// note says its reply was cut off with no "Couldn't finish" at all (#2430). Every name and text is
 // invented.
 import { test, type Page } from "@playwright/test";
 import {
@@ -162,7 +162,7 @@ test.describe("rows of the gateway's skill-note shape", () => {
   });
 
   // A row the gateway appends after a turn names no run: whatever its fields, it is not the
-  // stopped or failed run's reply, so it neither takes the run's "Incomplete" nor hides its error.
+  // stopped or failed run's reply, so it neither takes the run's "Couldn't finish" nor hides its error.
   const ASK = said("user", "ask", "How much space is left?", 100);
   const askItem = () => mapHistory([ASK])[0]!.id;
   const stoppedRun = (state: "stopped" | "failed", error?: string): Partial<Run> => ({
@@ -174,7 +174,7 @@ test.describe("rows of the gateway's skill-note shape", () => {
     ...(error ? { error: { message: error, kind: "provider" } } : {}),
   });
 
-  test("F-433 F-560: after a failed run, the cut reply keeps Incomplete and a row with no run after it has none", async ({
+  test("F-433 F-560: after a failed run, the cut reply keeps Couldn't finish and a row with no run after it has none", async ({
     page,
   }) => {
     await openFixture(page, `scene=run-stopped&${OTTO_DISK}&panel=closed`);
@@ -236,7 +236,7 @@ test.describe("rows of the gateway's skill-note shape", () => {
       run: stoppedRun("failed", "The provider went away."),
     });
     const turn = page.getByTestId("transcript-turn").filter({ hasText: NOTE_TEXT });
-    await expect(turn.getByTestId("incomplete")).toHaveText("Incomplete");
+    await expect(turn.getByTestId("incomplete")).toHaveText("Couldn't finish");
   });
 });
 
