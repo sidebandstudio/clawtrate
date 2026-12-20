@@ -3,7 +3,8 @@
 // each turn playing the script its message picks, with what each session was opened with, each
 // turn was given and each stop it was asked for kept. A turn that waits ("wait") waits until the check lets it end. Given
 // `commands`, every turn first reports them, as an agent's program reports its skills and commands;
-// given `tools`, the tools its session has.
+// given `tools`, the tools its session has. Given `answer`, a turn plays what it answers for what
+// the session was opened with and the turn's text, when it answers anything.
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -35,7 +36,11 @@ export type RecordingEngine = {
 };
 
 export async function startRecordingEngine(
-  more: { commands?: readonly AgentCommand[]; tools?: readonly string[] } = {},
+  more: {
+    commands?: readonly AgentCommand[];
+    tools?: readonly string[];
+    answer?: (opened: string, text: string) => readonly ScriptStep[] | undefined;
+  } = {},
 ): Promise<RecordingEngine> {
   const instructions: string[] = [];
   const turns: string[] = [];
@@ -60,7 +65,8 @@ export async function startRecordingEngine(
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn.text);
-          script.push([...reports, ...scriptFor(turn.text)]);
+          const answered = more.answer?.(input.instructions, turn.text);
+          script.push([...reports, ...(answered ?? scriptFor(turn.text))]);
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),

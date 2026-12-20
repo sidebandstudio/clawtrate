@@ -199,7 +199,7 @@ export function memoryItemCommands(now: number) {
     if (command.type === "listMemoryItems")
       return { items: items.filter(mine(botId)).map(shown), unread: [] };
     if (command.type === "addMemoryItem") {
-      const { scope, taskId, text } = command;
+      const { scope, taskId, text, from } = command;
       const at = scope === "personal" ? null : botId;
       if (items.some((item) => item.botId === at && item.scope === scope && item.text === text))
         return;
@@ -215,7 +215,7 @@ export function memoryItemCommands(now: number) {
                 ? "MEMORY.md"
                 : `memory/tasks/${taskId}.md`,
           text,
-          source: { by: "person" },
+          source: from === undefined ? { by: "person" } : { by: "person", from },
           updatedAt: now,
         }),
       );

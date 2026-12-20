@@ -152,6 +152,7 @@
       - button "Memory"
       - text: Uses your profile Otto gets what you've shared in About you.
       - switch "Uses your profile" [checked]
+      - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
       - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.

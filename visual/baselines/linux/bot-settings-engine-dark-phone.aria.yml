@@ -96,6 +96,7 @@
       - button "Personality"
     - region "Memory":
       - button "Memory"
+      - button "Knowledge"
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]
