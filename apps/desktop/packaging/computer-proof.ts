@@ -1,14 +1,15 @@
 // Private Mac trial. The isolated worker owns the signing session and chooses the exact
 // checkout and origin. A build request conveys intent only, never signing authority.
-import { fstatSync } from "node:fs";
+import { fstatSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { Socket } from "node:net";
-import { posix } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, posix, relative, sep } from "node:path";
 import { PROOF_FLAG, PROOF_ORIGIN } from "../../../packages/engine/scripts/computer-build.ts";
 import { TEAM_ID_PATTERN } from "../../../packages/engine/src/version.ts";
 import { checkFeedAddress } from "../src/main/update/address.ts";
 import { parseFeed } from "../src/main/update/feed.ts";
 import { parseVersion } from "../src/main/update/version.ts";
 import type { FeedDocument } from "./feed.ts";
+import type { Run } from "./release-beta.ts";
 import { signingPlan, signingProblems, type Env } from "./signing.ts";
 
 export const MAC_TARGETS = ["darwin-arm64", "darwin-x64"] as const;
@@ -33,6 +34,86 @@ export type ComputerProof = Readonly<{
 
 function refused(): never {
   throw new Error("The private Mac computer use trial does not match this build.");
+}
+
+function badOutput(): never {
+  throw new Error("The private Mac trial needs its own output folder.");
+}
+
+// The worker owns the parent. Pin both directories across async work. In particular,
+// an alias outside the checkout must not send a package back into the source tree.
+export function trialFolder(root: string, path: string | undefined, kind: ComputerProof["kind"]) {
+  if (
+    !path ||
+    path.trim() !== path ||
+    !isAbsolute(path) ||
+    normalize(path) !== path ||
+    path.endsWith(sep) ||
+    !relative(root, path).startsWith(".." + sep)
+  )
+    return badOutput();
+  const requested = path;
+  const parent = realpathSync(dirname(requested));
+  const output = join(parent, basename(requested));
+  if (!relative(realpathSync(root), output).startsWith(".." + sep)) return badOutput();
+
+  function directory(file: string) {
+    const dir = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (!dir) return undefined;
+    if (
+      !dir.isDirectory() ||
+      (process.getuid && dir.uid !== BigInt(process.getuid())) ||
+      (process.platform !== "win32" && (dir.mode & 0o022n) !== 0n)
+    )
+      return badOutput();
+    return [dir.dev, dir.ino, dir.birthtimeNs].join("/");
+  }
+
+  const owner = directory(parent);
+  let leaf = directory(output);
+  if (!owner || (!leaf && kind !== "engine-darwin")) return badOutput();
+  function check() {
+    if (
+      realpathSync(dirname(requested)) !== parent ||
+      directory(parent) !== owner ||
+      directory(output) !== leaf ||
+      (leaf && readdirSync(output).length)
+    )
+      return badOutput();
+  }
+  check();
+  return {
+    output,
+    check,
+    reserve() {
+      check();
+      if (!leaf) {
+        // Only after receiving the engine worker's request. Never take over a
+        // competing folder that appeared after the selection.
+        mkdirSync(output, { mode: 0o700 });
+        leaf = directory(output);
+        if (!leaf) return badOutput();
+        check();
+      }
+    },
+  };
+}
+
+/** Check the private worker's actual source before reading its selection and again
+ * before accepting its output. A failed git command is never a clean checkout. */
+export function trialCommit(run: Run, root: string, expected?: string): string {
+  const status = run("git", ["status", "--porcelain"], { cwd: root });
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: root });
+  const id = head.stdout.trim();
+  if (
+    status.status !== 0 ||
+    status.stdout.trim() ||
+    head.status !== 0 ||
+    !/^[a-f0-9]{40}$/.test(id) ||
+    (expected !== undefined && expected !== id)
+  )
+    return refused();
+  return id;
 }
 
 function signedDesktop(env: Env, team: string): boolean {

@@ -42,7 +42,14 @@ import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
 import { buildConnections } from "./connections.ts";
 import { buildEngineLink, LINK_FILE } from "./computer-link.ts";
-import { MAC_TARGETS, type ComputerProof } from "./computer-proof.ts";
+import {
+  MAC_TARGETS,
+  readComputerProof,
+  trialCommit,
+  trialFolder,
+  type ComputerProof,
+} from "./computer-proof.ts";
+import { MAX_FEED_BYTES, MAX_SIGNATURE_BYTES } from "../../../packages/engine/src/update.ts";
 import { enginePackage } from "./update-defines.ts";
 import { EM_AARCH64, EM_X86_64, machOMinos, readElf, type ElfDynamic } from "./engine-binary.ts";
 import {
@@ -633,7 +640,7 @@ function sourceEpoch(deps: Deps): number {
  * requires of the Node.js it unpacks; unsigned, no team. Then checks that the built file says
  * both: the team, or null exactly for an unsigned build.
  */
-function buildEngine(deps: Deps, work: string, version: string, team: string | null): Buffer {
+function ordinaryBundle(deps: Deps, version: string, team: string | null): string {
   const env: NodeJS.ProcessEnv = { ...deps.env, CLAWTRATE_ENGINE_VERSION: version };
   delete env.CLAWTRATE_ENGINE_TEAM_ID;
   if (team) env.CLAWTRATE_ENGINE_TEAM_ID = team;
@@ -641,12 +648,36 @@ function buildEngine(deps: Deps, work: string, version: string, team: string | n
   const built = deps.runner("pnpm", ["engine:build"], { cwd: deps.root, env, inherit: true });
   const file = join(deps.root, ENGINE_BUILT);
   if (built.status !== 0 || !existsSync(file)) stop("pnpm engine:build failed.");
+  return file;
+}
+
+async function buildEngine(
+  deps: Deps,
+  work: string,
+  version: string,
+  team: string | null,
+  proof?: ComputerProof,
+): Promise<Buffer> {
+  // In a trial the one-use pipe ends in this process. Pass the checked choice
+  // straight to the bundler and never pick up another build's dist file.
+  const file = proof
+    ? await (
+        await import("../../../packages/engine/scripts/build.ts")
+      ).buildEngine(
+        join(work, "bundle"),
+        version,
+        proof.team,
+        proof.origin + "/engine/feed.json",
+        undefined,
+        proof,
+      )
+    : ordinaryBundle(deps, version, team);
   // Another run can rebuild the checkout's file while this one checks its version.
   const engine = readFileSync(file);
   const copy = join(work, "engine.mjs");
   writeFileSync(copy, engine);
   const said = deps.runner(process.execPath, [copy, "--version", "--json"], { cwd: deps.root });
-  let reported: { version?: unknown; team?: unknown } = {};
+  let reported: { version?: unknown; team?: unknown; feed?: unknown; computerLink?: unknown } = {};
   try {
     reported = JSON.parse(said.stdout) as typeof reported;
   } catch {
@@ -655,6 +686,12 @@ function buildEngine(deps: Deps, work: string, version: string, team: string | n
   if (said.status !== 0 || reported.version !== version)
     stop(`The built engine does not say it is ${version}.`);
   if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
+  if (
+    proof
+      ? reported.feed !== proof.origin + "/engine/feed.json" || reported.computerLink !== 1
+      : reported.computerLink !== undefined
+  )
+    stop("The engine has the wrong computer connection or feed.");
   return engine;
 }
 
@@ -733,6 +770,40 @@ export async function packageEngine(
   session?: EngineSession,
 ): Promise<string[]> {
   requireOrdinaryBuild(deps.env);
+  return writePackage(options, deps, session);
+}
+
+/** Called directly by the isolated Mac worker with its live signing session.
+ * No CLI command or ordinary release can select this path. */
+export async function packageComputerEngine(out: string, deps: Deps, session: EngineSession) {
+  if (!session) stop("The private Mac trial needs its own output folder and signing session.");
+  const folder = trialFolder(deps.root, out, "engine-darwin");
+  const env = { ...deps.env };
+  const proof = await readComputerProof(
+    {
+      kind: "engine-darwin",
+      platform: deps.platform,
+      commit: trialCommit(deps.runner, deps.root),
+      team: pinnedTeam(deps.root),
+      sessionTeam: session.signing.teamId,
+    },
+    env,
+  );
+  return writePackage(
+    { out: folder.output, version: proof.version, targets: [...MAC_TARGETS], unsigned: false },
+    { ...deps, env },
+    session,
+    { proof, folder },
+  );
+}
+
+async function writePackage(
+  options: Options,
+  deps: Deps,
+  session: EngineSession | undefined,
+  trial?: { proof: ComputerProof; folder: ReturnType<typeof trialFolder> },
+): Promise<string[]> {
+  const proof = trial?.proof;
   const { version, targets, out, unsigned } = options;
   // An unsigned cross-build on a non-Mac keeps the CLI-only layout. A failed Mac build stops.
   const linkTargets = targets.filter(
@@ -748,9 +819,10 @@ export async function packageEngine(
   if (!unsigned) {
     if (deps.platform !== "darwin")
       stop("A signed engine release is made on macOS. Pass --unsigned to package it here.");
-    if (ENGINE_TARGETS.some((target) => !targets.includes(target)))
+    if (!proof && ENGINE_TARGETS.some((target) => !targets.includes(target)))
       stop("A signed feed lists all four targets: leave out --targets, or pass --unsigned.");
-    if (deps.runner("git", ["status", "--porcelain"], { cwd: deps.root }).stdout.trim())
+    if (proof) trialCommit(deps.runner, deps.root, proof.commit);
+    else if (deps.runner("git", ["status", "--porcelain"], { cwd: deps.root }).stdout.trim())
       stop("Commit or remove local changes first: a signed release is made from a clean checkout.");
     if (!session) {
       const read = readSecrets(deps.runner);
@@ -773,10 +845,15 @@ export async function packageEngine(
   const gpl = join(deps.root, GPL3);
   if (targets.some(isLinuxTarget) && !existsSync(gpl)) stop(`${GPL3} is missing.`);
   const team = unsigned ? null : pinnedTeam(deps.root);
+  if (proof && (team !== proof.team || commit !== proof.commit || session?.signing.teamId !== team))
+    stop("The private Mac build changed before packaging.");
 
   const parent = dirname(out);
-  mkdirSync(parent, { recursive: true });
-  clearWorkLeftovers(parent);
+  if (trial) trial.folder.reserve();
+  else {
+    mkdirSync(parent, { recursive: true });
+    clearWorkLeftovers(parent);
+  }
   const work = mkdtempSync(join(parent, ".engine-package-"));
   // From here a signal, or an exit, removes the work folder and what signing holds.
   const removeWork = () => rmSync(work, { recursive: true, force: true });
@@ -784,7 +861,7 @@ export async function packageEngine(
   const uninstall = stopping.install();
   try {
     writeFileSync(join(work, "pid"), String(process.pid), { mode: 0o600, flag: "wx" });
-    const engine = buildEngine(deps, work, version, team);
+    const engine = await buildEngine(deps, work, version, team, proof);
     await stopping.checkpoint();
     // One target at a time, through the work folder, so no more than one Node.js is in memory.
     const nodeFile = (target: EngineTarget, name: string) => join(work, "node", target, name);
@@ -815,7 +892,8 @@ export async function packageEngine(
     const engineDigest = sha256(engine);
     for (const target of linkTargets) {
       const file = nodeFile(target, LINK_FILE);
-      deps.buildLink(file, target, team, engineDigest);
+      if (proof) deps.buildLink(file, target, team, engineDigest, proof);
+      else deps.buildLink(file, target, team, engineDigest);
       const link = macProgram(target, LINK_FILE, file);
       linkBytes(link, engineDigest);
       mac.set(target, { node: macProgram(target, "node", nodeFile(target, "node")), link });
@@ -833,6 +911,7 @@ export async function packageEngine(
       programs.push(connections);
       await stopping.checkpoint();
     }
+    if (proof) trialCommit(deps.runner, deps.root, proof.commit);
     if (team && session) {
       await codesignPrograms(deps.runner, session.signing, programs, team, stopping);
       await notarizePrograms(
@@ -885,16 +964,25 @@ export async function packageEngine(
     }
     const written = tarballs.map(({ target }) => tarballName(version, target));
     writeFileSync(join(staged, SUMS_FILE), sumsText(version, tarballs));
-    const feed = Buffer.from(feedText(makeFeed(version, deps.now(), tarballs)));
+    const feed = Buffer.from(feedText(makeFeed(version, deps.now(), tarballs, proof)));
+    if (proof && feed.length > MAX_FEED_BYTES) stop("The private engine feed is too large.");
     writeFileSync(join(staged, FEED_FILE), feed);
     written.push(SUMS_FILE, FEED_FILE);
     if (feedKey) {
-      writeFileSync(join(staged, SIGNATURE_FILE), signFeed(feed, feedKey, deps.feedPublicKeys));
+      const signature = signFeed(feed, feedKey, deps.feedPublicKeys);
+      if (proof && signature.length > MAX_SIGNATURE_BYTES)
+        stop("The private feed signature is too large.");
+      writeFileSync(join(staged, SIGNATURE_FILE), signature);
       written.push(SIGNATURE_FILE);
     }
     // The last chance for a queued signal before the output appears.
     await stopping.checkpoint();
-    moveIntoPlace(staged, out);
+    if (trial) {
+      trialCommit(deps.runner, deps.root, trial.proof.commit);
+      trial.folder.check();
+      // Mac rename replaces the reserved empty directory in a single step.
+      renameSync(staged, out);
+    } else moveIntoPlace(staged, out);
     return written.sort();
   } finally {
     uninstall();
