@@ -2,7 +2,7 @@
 // on this computer: two accounts and two bots. Every bot starts off; Wren is allowed to read the
 // calendar on one account and Moss is not; both try, and today's attempts show one allowed and one
 // refused. Turning Wren's access off names Wren first, and Wren is refused after. Disconnecting
-// names the bot that loses access. The other account, whose identity was never confirmed, offers
+// takes every bot's access at once. The other account, whose identity was never confirmed, offers
 // no access at all. No real account is used and nothing leaves this computer.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -11,13 +11,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { signInGoogle } from "../apps/desktop/src/host/google.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "../packages/agents/src/index.ts";
 import { createEngineClient, type EngineSocket } from "../packages/engine-client/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
+import { COMMAND_SCOPES } from "../packages/engine/src/wire/scopes.ts";
 import type { ConnectionAccess } from "../packages/engine/src/wire/frames.ts";
 import { googleServer } from "../packages/engine/test/google-server.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -305,10 +306,11 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
     expect(mossOf()).toEqual({ botId: moss, allowed: ["read"], renew: [], stored: true });
 
-    // Disconnecting names who loses access: Moss.
+    // Disconnecting takes every bot's access at once, and names none.
     await access.getByRole("button", { name: "Disconnect account" }).click();
     await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${DESK}?`);
-    await expect(ask).toContainText("Moss loses access.");
+    await expect(ask).toContainText(`No bot can use ${DESK} until it's signed in again.`);
+    await expect(ask).not.toContainText("Moss");
     await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
     await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
     await expect(access.getByRole("switch")).toHaveCount(0);
@@ -332,10 +334,11 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
   }
 });
 
-test("#3881 review: Remove takes every grant a bot holds, however many other bots hold grants on the account", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
+/**
+ * One confirmed account on an engine of the test's own, 35 bots (more than the app lists), and
+ * Settings › App access open on the page. `close` stops it all and opens the record to read.
+ */
+async function crowdedDesk(page: Page) {
   const errors: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "google-access-"));
   const home = join(dir, "engine");
@@ -348,6 +351,20 @@ test("#3881 review: Remove takes every grant a bot holds, however many other bot
   let engine: Awaited<ReturnType<typeof startEngine>> | undefined;
   let runtime: EngineHostRuntime | undefined;
   let web: ReturnType<typeof startWebHost> | undefined;
+  const stop = async () => {
+    owner.stop();
+    await web?.close().catch(() => {});
+    web = undefined;
+    await runtime?.stop().catch(() => {});
+    runtime = undefined;
+    await engine?.close();
+    engine = undefined;
+  };
+  const remove = async () => {
+    await stop();
+    await remote.close();
+    rmSync(dir, { recursive: true, force: true });
+  };
   try {
     engine = await startEngine({
       home,
@@ -369,7 +386,6 @@ test("#3881 review: Remove takes every grant a bot holds, however many other bot
     );
     expect(signedIn.kind).toBe("connected");
     const desk = owner.state.connections!.accounts[0]!.id;
-    // More bots than the app lists, so that rows kept by row would fill before the last bot's.
     const names = Array.from({ length: 35 }, (_, at) => `Ledger ${at + 1}`);
     const made: string[] = [];
     for (const name of names) {
@@ -403,14 +419,11 @@ test("#3881 review: Remove takes every grant a bot holds, however many other bot
     await page.keyboard.press("ControlOrMeta+,");
     await settingsPage(page).getByRole("button", { name: "App access", exact: true }).click();
     const access = page.getByTestId("app-access");
-    const ask = access.getByTestId("access-confirm");
     await expect(access.getByRole("combobox", { name: "Account" })).toHaveValue(desk);
     const listed = await access
       .getByRole("combobox", { name: "Bot" })
       .locator("option")
       .evaluateAll((rows) => rows.map((each) => (each as HTMLOptionElement).value));
-
-    // The engine keeps grants in bot id order: 32 bots ahead of the one shown hold three Asks each.
     const set = async (botId: string, capability: string, mode: string) => {
       const { sequence } = await owner.command("grant.set", {
         connectionId: desk,
@@ -421,6 +434,31 @@ test("#3881 review: Remove takes every grant a bot holds, however many other bot
       });
       await expect.poll(() => owner.state.connections!.reviewed).toBeGreaterThanOrEqual(sequence);
     };
+    const pick = (botId: string) =>
+      access
+        .getByRole("combobox", { name: "Bot" })
+        .selectOption({ label: names[made.indexOf(botId)]! });
+    /** Everything stopped, and the record opened to read what it keeps. */
+    const close = async () => {
+      await stop();
+      return new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    };
+    return { errors, desk, names, made, listed, access, set, pick, close, remove };
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+}
+
+test("#3881 review: Remove takes every grant a bot holds, however many other bots hold grants on the account", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const desk = await crowdedDesk(page);
+  try {
+    const { access, names, made, listed, set, pick } = desk;
+    const ask = access.getByTestId("access-confirm");
+    // The engine keeps grants in bot id order: 32 bots ahead of the one shown hold three Asks each.
     const sorted = [...made].sort();
     const target = sorted.slice(32).find((id) => listed.includes(id))!;
     expect(target).toBeDefined();
@@ -429,7 +467,7 @@ test("#3881 review: Remove takes every grant a bot holds, however many other bot
     await set(target, "calendar-read", "ask");
     await set(target, "read", "allow");
     const name = names[made.indexOf(target)]!;
-    await access.getByRole("combobox", { name: "Bot" }).selectOption({ label: name });
+    await pick(target);
     const ability = (label: string) => access.getByRole("switch", { name: label, exact: true });
     await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "true");
     await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "false");
@@ -443,17 +481,10 @@ test("#3881 review: Remove takes every grant a bot holds, however many other bot
     await ask.getByRole("button", { name: "Remove access" }).click();
     await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "false");
     await expect(remove).toBeDisabled();
-    expect(errors).toEqual([]);
+    expect(desk.errors).toEqual([]);
 
     // As the record keeps it: none of that bot's grants is left, and every other bot keeps its own.
-    owner.stop();
-    await web.close();
-    web = undefined;
-    await runtime.stop();
-    runtime = undefined;
-    await engine.close();
-    engine = undefined;
-    const record = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    const record = await desk.close();
     try {
       const rows = (botId: string) =>
         record
@@ -467,11 +498,55 @@ test("#3881 review: Remove takes every grant a bot holds, however many other bot
       record.close();
     }
   } finally {
-    owner.stop();
-    await web?.close().catch(() => {});
-    await runtime?.stop().catch(() => {});
-    await engine?.close();
-    await remote.close();
-    rmSync(dir, { recursive: true, force: true });
+    await desk.remove();
+  }
+});
+
+test("#3881 review: Disconnect takes every bot's access on the account at once, and names none", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const desk = await crowdedDesk(page);
+  try {
+    const { access, names, made, listed, set, pick } = desk;
+    const ask = access.getByTestId("access-confirm");
+    for (const id of made) await set(id, "read", "allow");
+
+    // An engine without grant.remove: nothing is sent in its place, and the line says what to do.
+    const shown = made.find((id) => listed.includes(id))!;
+    const name = names[made.indexOf(shown)]!;
+    const scopes = COMMAND_SCOPES as Record<string, string>;
+    const scope = scopes["grant.remove"]!;
+    delete scopes["grant.remove"];
+    try {
+      await pick(shown);
+      const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+      await access.getByRole("button", { name: `Remove ${name}'s access` }).click();
+      await ask.getByRole("button", { name: "Remove access" }).click();
+      await expect(access.getByRole("alert")).toHaveText(
+        `Update the engine to remove all of ${name}'s access at once. You can still turn each one off.`,
+      );
+      await expect(gmail).toHaveAttribute("aria-checked", "true");
+    } finally {
+      scopes["grant.remove"] = scope;
+    }
+
+    await access.getByRole("button", { name: "Disconnect account" }).click();
+    await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${DESK}?`);
+    await expect(ask).toContainText(`No bot can use ${DESK} until it's signed in again.`);
+    await expect(ask).not.toContainText("Ledger");
+    await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");
+    expect(desk.errors).toEqual([]);
+
+    const record = await desk.close();
+    try {
+      expect(record.prepare("SELECT COUNT(*) AS n FROM connection_grants").get()).toEqual({ n: 0 });
+    } finally {
+      record.close();
+    }
+  } finally {
+    await desk.remove();
   }
 });

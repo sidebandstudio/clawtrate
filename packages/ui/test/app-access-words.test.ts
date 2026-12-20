@@ -3,6 +3,7 @@
 import type { GoogleAccount, GoogleActivity } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  ACCESS_WORDS,
   accountLine,
   allowedFor,
   botLine,
@@ -71,16 +72,14 @@ describe("App access words", () => {
       title: "Remove Pip's access to desk@example.com?",
       body: "Pip loses Read Gmail and Read calendar. Other bots keep theirs.",
     });
-    expect(disconnectWords("desk@example.com", ["Pip"]).body).toBe(
-      "Pip loses access. If it's connected again, every bot starts with access off.",
-    );
-    expect(disconnectWords("desk@example.com", ["Pip", "Otto", "June"]).body).toBe(
-      "Pip, Otto and June lose access. If it's connected again, every bot starts with access off.",
-    );
-    expect(disconnectWords("desk@example.com", [])).toEqual({
+    // A disconnect names no bot: every bot loses access, those the window doesn't list too.
+    expect(disconnectWords("desk@example.com")).toEqual({
       title: "Disconnect desk@example.com?",
-      body: "No bot has access to it now. If it's connected again, every bot starts with access off.",
+      body: "No bot can use desk@example.com until it's signed in again.",
     });
+    expect(ACCESS_WORDS.removeNeedsUpdate("Pip")).toBe(
+      "Update the engine to remove all of Pip's access at once. You can still turn each one off.",
+    );
   });
 
   it("says an attempt was allowed or refused, Ask among the refused", () => {

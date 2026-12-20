@@ -98,14 +98,17 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
       });
 
-      test("#3635: the ask before disconnecting names who loses access, and the account after", async ({
+      test("#3635: the ask before disconnecting says no bot can use the account, and the account after", async ({
         page,
       }) => {
         const access = await appAccess(page, "granted", theme);
         await access.getByRole("button", { name: "Disconnect account" }).click();
         const ask = access.getByTestId("access-confirm");
         await expect(ask.getByRole("heading")).toHaveText("Disconnect desk@example.com?");
-        await expect(ask).toContainText("Otto loses access.");
+        await expect(ask).toContainText(
+          "No bot can use desk@example.com until it's signed in again.",
+        );
+        await expect(ask).not.toContainText("Otto");
         await picture(page, name("disconnect"));
         await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
         await expect(access.getByTestId("access-notice")).toContainText("Account disconnected");

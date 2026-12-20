@@ -36,6 +36,8 @@ export const ACCESS_WORDS = {
     `No bot gets access to ${address} until Google confirms whose account it is.`,
   signInAgain: "This account needs to sign in again",
   signInAgainLine: (address: string) => `No bot can use ${address} until it's signed in again.`,
+  removeNeedsUpdate: (bot: string) =>
+    `Update the engine to remove all of ${bot}'s access at once. You can still turn each one off.`,
   noBots: "No bots yet. A new bot starts with all access off.",
   noAttempts: "No attempts today",
   noAttemptsLine: "When a bot tries to use this account, it shows here, allowed or refused.",
@@ -115,14 +117,14 @@ export function removeWords(bot: string, abilities: readonly GoogleAbility[], ad
   };
 }
 
-/** The confirmation before the account is disconnected, naming every bot that loses access. */
-export function disconnectWords(address: string, losing: readonly string[]) {
+/**
+ * The confirmation before the account is disconnected. It names no bot: a disconnect only takes
+ * access away, from every bot at once, those not listed here too.
+ */
+export function disconnectWords(address: string) {
   return {
     title: `Disconnect ${address}?`,
-    body:
-      losing.length === 0
-        ? "No bot has access to it now. If it's connected again, every bot starts with access off."
-        : `${joinNames(losing)} ${losing.length === 1 ? "loses" : "lose"} access. If it's connected again, every bot starts with access off.`,
+    body: ACCESS_WORDS.signInAgainLine(address),
   };
 }
 

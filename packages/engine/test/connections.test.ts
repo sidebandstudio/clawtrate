@@ -602,3 +602,21 @@ it("#3881 review: Remove takes every grant one bot holds on the account, whateve
   expect(remove().receipt.made).toEqual([]);
   expect(remove({ extra: 1 }).receipt.status).toBe("refused");
 });
+
+it("#3881 review: the owner's Remove is no use of a bot another bot made, so its making can still be undone", () => {
+  const { record, db, commit, grant } = setup();
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+     VALUES ('maple', 'Maple', 'null', 'claude', 'full', 0, 'ready')`);
+  db.exec(`INSERT INTO bot_makes (id, bot_id, maker_id, task_id, turn_id, message_id, depth)
+     VALUES ('make-1', 'maple', 'bot-1', 'task-x', 'turn-x', 'message-x', 1)`);
+  const used = () => record.view((state) => state.usedByPerson("maple"));
+  expect(grant({ botId: "maple", mode: "ask" }).receipt.status).toBe("accepted");
+  expect(
+    commit("grant.remove", {
+      connectionId: idOf(record),
+      botId: "maple",
+      reviewed: record.shell().sequence,
+    }).receipt.made,
+  ).toEqual(["read"]);
+  expect(used()).toBe(false);
+});

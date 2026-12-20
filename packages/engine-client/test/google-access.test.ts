@@ -6,10 +6,10 @@ import type { Shell, ShellConnection } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleServer } from "../../engine/test/google-server.ts";
-import { ACCESS_CHANGED, botsWithAccess } from "../src/commands/connections.ts";
 import { connectionsOf } from "../src/fold/connections.ts";
 import { NotAvailable } from "../src/index.ts";
-import { EngineRefusal } from "../src/requests.ts";
+import { COMMAND_SCOPES } from "../../engine/src/wire/scopes.ts";
+import { ScriptedAgent } from "@clawtrate/agents";
 import { bot, engine, peer, until } from "./engine.ts";
 
 const account = (more: Partial<ShellConnection> = {}): ShellConnection => ({
@@ -131,19 +131,6 @@ describe("the owner's Google accounts in the state", () => {
     expect(bots.at(-1)).toEqual({ botId: last, allowed: ["read"], renew: [], stored: true });
     expect(bots.some((each) => each.botId === "not-listed")).toBe(false);
   });
-
-  it("names each bot with access once, and none that holds only an Ask", () => {
-    const entry = (botId: string, allowed: ("read" | "draft")[]) => ({
-      botId,
-      allowed,
-      renew: [],
-      stored: true,
-    });
-    expect(botsWithAccess([entry("b", ["read"]), entry("a", ["draft"]), entry("c", [])])).toEqual([
-      "a",
-      "b",
-    ]);
-  });
 });
 
 describe("the owner's choices on an account", () => {
@@ -228,14 +215,8 @@ describe("the owner's choices on an account", () => {
     await until(me.client, () => allowed().every((each) => each.botId === bea) && allowed());
     expect(allowed()).toEqual([{ botId: bea, ability: "read" }]);
 
-    // Disconnect names who loses access: anyone else, or no one, is asked again.
-    await expect(
-      me.apply({ type: "disconnectGoogle", connectionId: desk.id, losing: [ada], stamp }),
-    ).rejects.toThrow(ACCESS_CHANGED);
-    await expect(
-      me.apply({ type: "disconnectGoogle", connectionId: desk.id, losing: [], stamp }),
-    ).rejects.toThrow(ACCESS_CHANGED);
-    await me.apply({ type: "disconnectGoogle", connectionId: desk.id, losing: [bea], stamp });
+    // A disconnect names no bot: every bot loses access at once.
+    await me.apply({ type: "disconnectGoogle", connectionId: desk.id, stamp });
     const gone = await until(me.client, (state) =>
       state.connections?.accounts.find((each) => each.state === "disconnected"),
     );
@@ -309,15 +290,91 @@ describe("the owner's choices on an account", () => {
     // No entry: the engine's shell holds no grant of Ada's at all.
     expect(entry(bea)).toEqual({ botId: bea, allowed: ["read"], renew: [], stored: true });
 
-    // An engine from before refuses the command it doesn't know: each capability goes as an Off.
+    // An engine without grant.remove answers "unknown command": the window is told, and nothing
+    // else is sent in its place, so Ada keeps what she has until each is turned off.
     await give();
-    const command = me.client.command.bind(me.client);
-    me.client.command = (async (kind: string, payload: Record<string, unknown>) => {
-      if (kind === "grant.remove") throw new EngineRefusal("unknown command");
-      return command(kind, payload);
-    }) as typeof me.client.command;
-    await remove();
-    await until(me.client, () => entry(ada) === undefined);
-    expect(entry(bea)).toEqual({ botId: bea, allowed: ["read"], renew: [], stored: true });
+    const scopes = COMMAND_SCOPES as Record<string, string>;
+    const scope = scopes["grant.remove"]!;
+    delete scopes["grant.remove"];
+    onTestFinished(() => {
+      scopes["grant.remove"] = scope;
+    });
+    const sent = () =>
+      me.sockets.flatMap((each) => each.sent).filter((frame) => frame.t === "command");
+    const before = sent().length;
+    await expect(remove()).rejects.toBeInstanceOf(NotAvailable);
+    expect(
+      sent()
+        .slice(before)
+        .map((frame) => frame.kind),
+    ).toEqual(["grant.remove"]);
+    expect(entry(ada)).toEqual({ botId: ada, allowed: ["read"], renew: [], stored: true });
+    scopes["grant.remove"] = scope;
+  });
+
+  it("#3881 review: Disconnect from a view that can't list a bot still takes that bot's access", async () => {
+    const remote = await googleServer();
+    onTestFinished(remote.close);
+    const e = await engine([], {
+      google: { ...remote.google, groups: ["mail", "calendar"] },
+      agents: new Map([
+        ["codex", new ScriptedAgent({ turns: [] })],
+        ["opencode", new ScriptedAgent({ turns: [] })],
+      ]),
+    });
+    const full = await peer(e.address);
+    // This view's app doesn't know opencode bots: the engine leaves them out of its list.
+    const limited = await peer(e.address, {
+      rewrite(frame) {
+        if (frame.kind === "connection.understands")
+          (frame.payload as { agents: string[] }).agents = ["codex"];
+      },
+    });
+    await until(full.client, (state) => state.connection.status === "connected");
+    await until(limited.client, (state) => state.connection.status === "connected");
+    remote.fake.address = "desk@example.com";
+    await signInGoogle(
+      full.client,
+      { kind: "connection.connect", groups: ["mail", "calendar"] },
+      { remote: false },
+      new AbortController().signal,
+      remote.browser,
+    );
+    const { id: connectionId } = await until(
+      full.client,
+      (state) => state.connections?.accounts[0],
+    );
+    const {
+      made: [hidden],
+    } = await full.client.command("bot.create", {
+      name: "Hidden",
+      job: "Checks the calendar.",
+      agent: "opencode",
+      model: "stand-in/model",
+    });
+    await until(full.client, () => full.client.bot(hidden!)?.status === "ready");
+    await full.client.command("grant.set", {
+      connectionId,
+      botId: hidden,
+      capability: "calendar-read",
+      mode: "allow",
+      reviewed: full.client.state.connections!.reviewed,
+    });
+    await until(full.client, (state) => state.connections!.accounts[0]!.bots.length === 1);
+    const seen = await until(limited.client, (state) => state.connections?.accounts[0]);
+    expect(limited.client.state.bots.some((each) => each.id === hidden)).toBe(false);
+    expect(seen.bots).toEqual([]);
+    // The disconnect names no bot, so a bot this view can't list loses its access too.
+    const { gatewayId, target, hello } = limited.client.state.connection;
+    await limited.apply({
+      type: "disconnectGoogle",
+      connectionId,
+      stamp: { gatewayId, target, hello },
+    });
+    const gone = await until(full.client, (state) =>
+      state.connections?.accounts.find((each) => each.state === "disconnected"),
+    );
+    expect(gone.bots).toEqual([]);
+    expect(remote.fake.revocations).toBe(1);
   });
 });

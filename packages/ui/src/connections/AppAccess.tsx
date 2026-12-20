@@ -35,6 +35,7 @@ import {
   turnOffWords,
 } from "./words.ts";
 import "./app-access.css";
+import { isNotAvailable } from "../NotAvailable.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 
 const ICONS: Record<GoogleAbility, ReactNode> = {
@@ -52,10 +53,6 @@ type Activity =
 /** The accounts Settings shows: only to the owner, and only once there is one. */
 export const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
   accounts && accounts.length > 0 ? accounts : null;
-
-/** The bots with any access to the account, by name, in the bots' order. */
-const losingNames = (account: GoogleAccount, bots: readonly Bot[]) =>
-  bots.filter((bot) => allowedFor(account, bot.id).length > 0);
 
 export function useAppAccessSection({
   bots,
@@ -101,7 +98,6 @@ export function useAppAccessSection({
   // Whether Remove has anything to take: any grant the bot holds here, an Ask or a stale Allow too.
   const holds = account && bot ? holdsAny(account, bot.id) : false;
   const canGrant = !!account && account.state === "connected" && account.confirmed;
-  const losing = account ? losingNames(account, bots) : [];
 
   // A question stays only while it is still true: an ability turned off elsewhere, or an account
   // gone, takes it away.
@@ -170,15 +166,23 @@ export function useAppAccessSection({
       setBusy(false);
     }
   };
-  // Remove: the engine takes every grant the bot holds here, whatever this window lists.
-  const removeAccess = () =>
-    bridge.invoke({
-      type: "removeGoogleAccess",
-      connectionId: account!.id,
-      botId: bot!.id,
-      reviewed,
-      stamp,
-    });
+  // Remove: the engine takes every grant the bot holds here, whatever this window lists. An
+  // engine from before can't, and nothing is sent in its place: the switches still turn each off.
+  const removeAccess = async () => {
+    try {
+      await bridge.invoke({
+        type: "removeGoogleAccess",
+        connectionId: account!.id,
+        botId: bot!.id,
+        reviewed,
+        stamp,
+      });
+    } catch (failure) {
+      if (isNotAvailable(failure))
+        throw new Error(ACCESS_WORDS.removeNeedsUpdate(bot!.name), { cause: failure });
+      throw failure;
+    }
+  };
   const setAccess = (abilities: GoogleAbility[], mode: "off" | "allow") =>
     bridge.invoke({
       type: "setGoogleAccess",
@@ -314,19 +318,10 @@ export function useAppAccessSection({
     asking?.kind === "disconnect" &&
     stillAsking &&
     (() => {
-      const words = disconnectWords(
-        account.address,
-        losing.map((each) => each.name),
-      );
+      const words = disconnectWords(account.address);
       return question(words.title, words.body, ACCESS_WORDS.disconnectNow, () =>
         run(
-          () =>
-            bridge.invoke({
-              type: "disconnectGoogle",
-              connectionId: account.id,
-              losing: losing.map((each) => each.id),
-              stamp,
-            }),
+          () => bridge.invoke({ type: "disconnectGoogle", connectionId: account.id, stamp }),
           `${account.address} disconnected`,
         ),
       );

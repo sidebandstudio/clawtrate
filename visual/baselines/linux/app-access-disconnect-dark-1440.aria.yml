@@ -50,7 +50,7 @@
     - button "Disconnect account"
     - group "Disconnect desk@example.com?":
       - heading "Disconnect desk@example.com?" [level=4]
-      - paragraph: Otto loses access. If it's connected again, every bot starts with access off.
+      - paragraph: No bot can use desk@example.com until it's signed in again.
       - button "Cancel"
       - button "Disconnect"
   - paragraph: Only the owner sees this. It never shows mail, events or drafts.
