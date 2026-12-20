@@ -145,8 +145,13 @@
         - radio "Your Claude plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude plan Through Claude Code. Not on this Mac
       - listitem:
         - radio "Your ChatGPT plan · Work, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Work Through Codex on this Mac. Not signed in
+  - text: First request
+  - button "Fill in an example"
+  - textbox "First request":
+    - /placeholder: Something for Viral to do now
+  - paragraph: Optional. With nothing here, Create opens Viral's chat and sends nothing.
   - contentinfo:
-    - button "Create and set up" [disabled]
+    - button "Create" [disabled]
     - status: No agent is ready on this Mac yet.
     - button "Set up an agent"
   - status

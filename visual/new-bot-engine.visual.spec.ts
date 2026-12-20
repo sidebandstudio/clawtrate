@@ -288,7 +288,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("button", { name: "Next" }).click();
       const dialog = newBot(page);
       await expect(dialog.getByText(NONE_READY, { exact: true })).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "Create and set up" })).toBeDisabled();
+      await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-none-ready-dark-${size.name}.png`);

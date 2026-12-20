@@ -491,6 +491,13 @@ export function NewBot({
     const timer = setTimeout(() => setWaitExpired(true), FIRST_BOT_RECONNECT_WAIT_MS);
     return () => clearTimeout(timer);
   }, [waitingForEngine, waitAttempt]);
+  // A Create that failed or wasn't confirmed keeps the request: bring it and its line into view
+  // above the note, so Create and ask sends what the person can see (#3734).
+  const requestKept = (createRefused !== null || attempt?.unconfirmed === true) && !preparing;
+  useEffect(() => {
+    if (requestKept)
+      document.getElementById("b-request-line")?.scrollIntoView?.({ block: "nearest" });
+  }, [requestKept]);
   const retryEngine = () => {
     setWaitExpired(false);
     setWaitAttempt((attempt) => attempt + 1);

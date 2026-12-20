@@ -42,6 +42,8 @@ export function FirstRequestField({
                 if (!(field instanceof HTMLTextAreaElement)) return;
                 field.focus();
                 field.setSelectionRange(field.value.length, field.value.length);
+                // The line under it says what each button sends: keep it in view too.
+                document.getElementById("b-request-line")?.scrollIntoView?.({ block: "nearest" });
               });
             }}
           >

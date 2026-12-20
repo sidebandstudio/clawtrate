@@ -282,6 +282,8 @@ test("#3734: across a Create that never went and one whose answer was lost, the 
     await dialog.getByRole("button", { name: "Create and ask" }).click();
     await expect(dialog.getByTestId("create-not-sent")).toContainText("Couldn't create Wrenna.");
     await expect(request(page)).toHaveValue(asked);
+    // What Create and ask will send is in view above the note, not scrolled away under it.
+    await expect(dialog.getByTestId("first-request-line")).toBeInViewport({ ratio: 1 });
     await expect(subscription(page)).toHaveAttribute("aria-checked", "true");
     await picture(page, "new-bot-request-not-sent");
     await picture(page, "new-bot-request-not-sent-kept", request(page));
@@ -293,6 +295,7 @@ test("#3734: across a Create that never went and one whose answer was lost, the 
     );
     await expect(dialog.getByTestId("create-not-sent")).toHaveCount(0);
     await expect(request(page)).toHaveValue(asked);
+    await expect(dialog.getByTestId("first-request-line")).toBeInViewport({ ratio: 1 });
     await expect(subscription(page)).toHaveAttribute("aria-checked", "true");
     await expect(dialog.getByRole("button", { name: "Back to the picture" })).toHaveCount(0);
     // It did: the engine lists Wrenna once, and nothing was sent to it.
