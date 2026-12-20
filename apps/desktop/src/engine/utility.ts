@@ -2,6 +2,8 @@
 // them: an Electron utility process the main process starts (`process.ts`). It takes its start, the
 // owner's secret with it, once over its parent port, with a port of the main process's for the rest:
 // it says there where it listens, and closes when told to stop there or when that port closes.
+import { join } from "node:path";
+import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
   ciaoBonjour,
@@ -132,7 +134,15 @@ function readStart(data: unknown): EngineStart | null {
 /** What the engine gets of this computer besides its agents and their environment; a test, its clock. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
-  "computerHost" | "computer" | "importFrom" | "setUp" | "tunnel" | "lan" | "trash" | "clock"
+  | "google"
+  | "computerHost"
+  | "computer"
+  | "importFrom"
+  | "setUp"
+  | "tunnel"
+  | "lan"
+  | "trash"
+  | "clock"
 >;
 
 /**
@@ -313,7 +323,11 @@ if (parentPort !== undefined) {
     parentPort,
     (choice) => agentsFor(choice, realAgents, scriptedAgents),
     () => ownEnvironment(withLoginPath(process.env, process.platform)),
-    (reachesHome, programs) => fromThisComputer(reachesHome, process.env, programs),
+    (reachesHome, programs) => ({
+      ...fromThisComputer(reachesHome, process.env, programs),
+      ...(reachesHome &&
+        macGoogle(join(process.resourcesPath, "..", "Helpers", "connections.node"))),
+    }),
   ).then(
     () => process.exit(0),
     (error: unknown) => {
