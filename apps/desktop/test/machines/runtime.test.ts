@@ -1806,4 +1806,30 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
     expect(forwardsOf(fake)).toBe(2);
     expect(fake.calls).toContain("close");
   });
+
+  it("dials again after its engine goes while the machine of a new SSH connection is being saved, with no press", async () => {
+    const gated = gatedStore();
+    const { box, fake, runtime } = await onBoxWith(gated.store, {});
+    // The forward drops, and the SSH try that follows waits on saving the machine.
+    const saved = Promise.withResolvers<void>();
+    gated.gate = saved.promise;
+    gated.saving = Promise.withResolvers<void>();
+    await fake.drop();
+    await gated.saving.promise;
+    // Its new client is in; then its engine goes and is back, while the save still waits.
+    await onMachine(runtime);
+    const back = Promise.withResolvers<void>();
+    const restarted = box.restart(back.promise);
+    await until(runtime.client.store, (state) => state.connection.status === "reconnecting");
+    // Ten times the first of the usual waits: the dial due meanwhile met the try under way.
+    await pause(200);
+    back.resolve();
+    await restarted;
+    gated.gate = null;
+    saved.resolve();
+    // Once the try is done, the client still waiting is dialled through the same forward.
+    await onMachine(runtime);
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    expect(forwardsOf(fake)).toBe(2);
+  });
 });

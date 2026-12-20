@@ -609,6 +609,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
   const unfollowComputers = computers.client.store.subscribe(refresh);
   let unfollow = (): void => {};
+  /** Looks again at the client followed, once an SSH try that held its dial is done. */
+  let redial = (): void => {};
   const follow = () => {
     unfollow();
     const followed = client;
@@ -640,7 +642,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       dial = setTimeout(() => {
         dial = undefined;
         // Read again when it is due. A restart that began or ended meanwhile waits at its own pace.
-        if (!waiting(on) || dialing) return;
+        if (!waiting(on)) return;
+        // An SSH try under way: no dial beside it. Once it is done, this wait is taken again.
+        if (dialing) {
+          if (!forRestart) failed -= 1;
+          return;
+        }
         if (restarting(on) !== forRestart) {
           if (forRestart) failed = 0;
           return dialAgain(on);
@@ -667,8 +674,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         phoneJoined = { codeId, deviceId, name };
         refresh();
       }) ?? (() => {});
+    redial = () => {
+      if (followed) dialAgain(followed);
+    };
     unfollow = () => {
       clearTimeout(dial);
+      redial = () => {};
       unsubscribe();
       unpaired();
     };
@@ -1020,6 +1031,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (failed === null) {
           attempt = 0;
           gaveUp = null;
+          // Its client may have gone again while the try finished (a slow save): dialled again
+          // through the forward it holds, at its pace.
+          redial();
         } else if (stops === retryStops) {
           attempt += 1;
           if (failed !== undefined && "why" in failed) gaveUp = failed;
