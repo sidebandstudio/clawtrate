@@ -5,6 +5,7 @@ import { HandedNote, useHandedText } from "../HandedPreview.tsx";
 import { CloseIcon, EyeIcon, DownloadIcon, ExpandIcon, RefreshIcon } from "../icons.tsx";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
+import { forgetPageValues, keepPageValues, pageResult, pageValues } from "./page-values.ts";
 
 type PageRuntime = { frame: string; worker: string };
 let cachedRuntime: PageRuntime | null = null;
@@ -28,15 +29,18 @@ export const interactivePage = (file: ChatFile) =>
   file.mimeType === "application/vnd.clawtrate.page" && file.artifactId !== null;
 
 // The iframe receives a constant, hash-checked shell. Never interpolate page
-// bytes into srcdoc. Source goes through postMessage to its private worker.
+// bytes into srcdoc. Source goes through postMessage to its private worker. `result` names the
+// result whose values the page starts with and keeps (page-values.ts); without it, it keeps none.
 export function PageSurface({
   source,
   title,
+  result,
   onClose,
   onHeight,
 }: {
   source: string;
   title: string;
+  result?: string;
   onClose: () => void;
   onHeight: (height: number) => void;
 }) {
@@ -73,7 +77,13 @@ export function PageSurface({
       frame?.contentWindow?.postMessage(
         {
           openPage: true,
-          ...(started ? {} : { source, runtime: runtime!.worker }),
+          ...(started
+            ? {}
+            : {
+                source,
+                runtime: runtime!.worker,
+                kept: result === undefined ? [] : pageValues(result),
+              }),
           dark: styles.colorScheme === "dark",
           theme: {
             "--background": color("--bg"),
@@ -103,6 +113,10 @@ export function PageSurface({
         close();
         return;
       }
+      if ("kept" in data) {
+        if (result !== undefined) keepPageValues(result, data.kept);
+        return;
+      }
       if (data.error) {
         clearTimeout(timeout);
         onHeight(96);
@@ -127,7 +141,7 @@ export function PageSurface({
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, onHeight, error, runtime]);
+  }, [source, result, onHeight, error, runtime]);
   if (error)
     return (
       <p className="handed-note" role="status">
@@ -178,6 +192,7 @@ export function InteractivePage({
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
   const title = file.name.replace(/\.html?$/i, "");
+  const result = file.artifactId === null ? undefined : pageResult(taskKey, file.artifactId);
   const live = useLiveFrame((visible || expanded) && read.status === "shown", expanded, true);
   const inline = useRef<HTMLDivElement>(null);
   const [host] = useState(() =>
@@ -256,7 +271,10 @@ export function InteractivePage({
                   className="icon-button"
                   aria-label="Restart page"
                   title="Restart page"
-                  onClick={() => restart((n) => n + 1)}
+                  onClick={() => {
+                    if (result !== undefined) forgetPageValues(result);
+                    restart((n) => n + 1);
+                  }}
                 >
                   <RefreshIcon aria-hidden="true" />
                 </button>
@@ -280,6 +298,7 @@ export function InteractivePage({
                     key={revision}
                     title={title}
                     source={read.text}
+                    {...(result === undefined ? {} : { result })}
                     onClose={() => setExpanded(false)}
                     onHeight={setHeight}
                   />

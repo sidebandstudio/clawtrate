@@ -1,4 +1,5 @@
 import { test } from "@playwright/test";
+import { BUDGET } from "../tools/budget-page.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
@@ -73,3 +74,33 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
     });
   });
 }
+
+for (const size of SIZES.filter((size) => size.phone || size.name === "1440"))
+  for (const theme of ["dark", "light"] as const)
+    test.describe(`Interactive page values ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test("#3865 a budget page's switch stays on inline, expanded and after closing", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed`, theme);
+        const sheet = page.getByTestId("interactive-page");
+        const surface = sheet.frameLocator("iframe");
+        const toggle = surface.getByRole("switch", { name: BUDGET.toggle });
+        await expect(surface.locator("#left")).toHaveText(BUDGET.left.off);
+        await toggle.click();
+        await expect(toggle).toBeChecked();
+        await expect(surface.locator("#summary")).toHaveText(BUDGET.summary.on);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`page-values-on-${theme}-${size.name}.png`);
+        await sheet.getByRole("button", { name: "Expand page" }).click();
+        await expect(sheet.locator("dialog:modal")).toBeVisible();
+        await expect(toggle).toBeChecked();
+        await expect(surface.locator("#left")).toHaveText(BUDGET.left.on);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`page-values-expanded-${theme}-${size.name}.png`);
+        await page.keyboard.press("Escape");
+        await expect(sheet.locator("dialog:modal")).toHaveCount(0);
+        await expect(toggle).toBeChecked();
+        await expect(surface.locator("#left")).toHaveText(BUDGET.left.on);
+      });
+    });

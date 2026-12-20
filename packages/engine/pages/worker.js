@@ -15,6 +15,13 @@ const env = globalThis;
 const HostEvent = env.Event;
 const send = env.postMessage.bind(env);
 const { source, width, height, reduced } = env.pageInput;
+// What the person set on this result before, as the host gave it back (see `storage`).
+const given = new Map(
+  (Array.isArray(env.pageInput.kept) ? env.pageInput.kept : []).filter(
+    (pair) => Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string",
+  ),
+);
+let keeping = false;
 let dark = env.pageInput.dark;
 delete env.pageInput;
 const { document, MutationObserver } = parseHTML(source);
@@ -453,14 +460,40 @@ const kindOf = (type) =>
             : type === "input"
               ? InputEvent
               : UIEvent;
-// What a page keeps in storage lasts until the page restarts. Nothing is written anywhere.
-const storage = () => {
-  const kept = new Map();
+// What a page keeps in sessionStorage lasts until the page restarts. What it keeps in localStorage
+// is what the person set on this one result: it starts with what the host gave back, and each
+// change goes to the host, which gives it back whenever the page starts again in any view. It
+// holds at most MAX_KEPT characters, keys and values together, as does sessionStorage. Nothing is
+// written anywhere else.
+const MAX_KEPT = 32 * 1024;
+const charsOf = (map) => {
+  let count = 0;
+  for (const [key, value] of map) count += key.length + value.length;
+  return count;
+};
+const storage = (kept = new Map(), changed = () => {}) => {
+  const write = (key, value) => {
+    const next = new Map(kept).set(key, value);
+    if (charsOf(next) > MAX_KEPT)
+      throw new DOMException("The page's storage is full.", "QuotaExceededError");
+    kept.set(key, value);
+    changed();
+  };
   return {
     getItem: (key) => kept.get(String(key)) ?? null,
-    setItem: (key, value) => void kept.set(String(key), String(value)),
-    removeItem: (key) => void kept.delete(String(key)),
-    clear: () => kept.clear(),
+    setItem: (key, value) => {
+      const name = String(key);
+      const text = String(value);
+      if (kept.get(name) !== text) write(name, text);
+    },
+    removeItem: (key) => {
+      if (kept.delete(String(key))) changed();
+    },
+    clear: () => {
+      if (!kept.size) return;
+      kept.clear();
+      changed();
+    },
     key: (at) => Array.from(kept.keys())[at] ?? null,
     get length() {
       return kept.size;
@@ -475,7 +508,14 @@ Object.assign(env, {
   KeyboardEvent,
   InputEvent,
   FocusEvent,
-  localStorage: storage(),
+  localStorage: storage(given, () => {
+    if (keeping) return;
+    keeping = true;
+    queueMicrotask(() => {
+      keeping = false;
+      send({ kept: Array.from(given) });
+    });
+  }),
   sessionStorage: storage(),
   // No dialog can open from here. The text goes to the log, and a question is declined.
   alert: (text) => console.log("alert: " + text),
