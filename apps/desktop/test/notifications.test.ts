@@ -846,8 +846,8 @@ describe("the desktop host's notifications", () => {
     });
   });
 
-  it("F-204 off macOS keeps at most MAX_NOTICES_SHOWN for their choice, closing the oldest", async () => {
-    const run = await host({ platform: "linux" });
+  it("F-204 keeps at most MAX_NOTICES_SHOWN for their choice, closing the oldest", async () => {
+    const run = await host();
     const keys = Array.from({ length: MAX_NOTICES_SHOWN + 2 }, (_, at) => `agent:marlow:${at}`);
     run.notifications.update(state(keys.map((key) => task(key))), true);
     run.notifications.update(state(keys.map((key) => asking(key))), true);
@@ -1028,16 +1028,14 @@ describe("the desktop host's notifications", () => {
     run.shown[0]!.events.closed();
     run.notifications.update(state(keys.map((key) => asking(key))), true);
     expect(run.shown.filter((each) => each.closed)).toEqual([]);
-    // Past MAX_NOTICES_SHOWN none is closed for room: on macOS a close before delivery misses it,
-    // and each kept is about a request still asking, so they are only as many as those.
+    // Past the bound the oldest is closed at once, though the system never said it was shown.
     const more = [...keys, "agent:marlow:x"];
     run.notifications.update(
       state(more.map((key, at) => (at < keys.length ? asking(key) : task(key)))),
       true,
     );
     run.notifications.update(state(more.map((key) => asking(key))), true);
-    expect(run.shown.filter((each) => each.closed)).toEqual([]);
-    expect(run.shown).toHaveLength(more.length);
+    expect(run.shown.filter((each) => each.closed)).toEqual([run.shown[1]]);
   });
 
   it("F-204 only a person's own packaged app reaches the system; a development build or a test never does", () => {
@@ -1854,4 +1852,69 @@ it("review probe: relaunch closes all settled Mac history when prior launches le
   launch3.notifications.update(state(keys.map(ended)), false);
   await flush();
   expect(center.listed.filter((entry) => entry.visible)).toEqual([]);
+});
+
+it("#3875 on macOS ordinary notifications keep the bound however many come and are cleared", async () => {
+  // Each failed run's notification is cleared in Notification Center, which says nothing of it.
+  const delivered = new Set<number>();
+  let calls = 0;
+  let closes = 0;
+  const system: SystemNotifier = {
+    show(_text, events) {
+      const id = ++calls;
+      delivered.add(id);
+      events.shown();
+      return {
+        close: () => {
+          closes += 1;
+          delivered.delete(id);
+        },
+      };
+    },
+  };
+  const app = await host({ system, platform: "darwin" });
+  const key = "agent:marlow:a";
+  for (let i = 0; i < 64; i++) {
+    app.notifications.update(state([task(key)]), i > 0);
+    app.notifications.update(state([task(key, { status: "failed" })]), true);
+    delivered.clear();
+  }
+  expect(calls).toBe(64);
+  // The oldest goes for each one past the bound, so only the bound's worth is kept.
+  expect(closes).toBe(64 - MAX_NOTICES_SHOWN);
+  app.notifications.stop();
+  expect(closes).toBe(64);
+});
+
+it("#3875 on macOS a question's notification outlasts any number of ordinary ones, and goes once answered", async () => {
+  const shown: { request: boolean; closes: number }[] = [];
+  const system: SystemNotifier = {
+    show(text, events) {
+      const entry = { request: text.id !== undefined, closes: 0 };
+      shown.push(entry);
+      events.shown();
+      return { close: () => (entry.closes += 1) };
+    },
+  };
+  const app = await host({ system, platform: "darwin" });
+  const question = "agent:pip:q";
+  const key = "agent:marlow:a";
+  app.notifications.update(state([task(question), task(key)]), false);
+  app.notifications.update(state([askingFor(question, "which"), task(key)]), true);
+  expect(shown).toEqual([{ request: true, closes: 0 }]);
+  const runs = 3 * MAX_NOTICES_SHOWN;
+  for (let i = 0; i < runs; i++) {
+    app.notifications.update(state([askingFor(question, "which"), task(key)]), true);
+    app.notifications.update(
+      state([askingFor(question, "which"), task(key, { status: "failed" })]),
+      true,
+    );
+  }
+  expect(shown).toHaveLength(1 + runs);
+  expect(shown[0]!.closes).toBe(0);
+  // The question takes no place in the bound: the ordinary ones still keep it, as on main.
+  expect(shown.slice(1).filter((each) => each.closes > 0)).toHaveLength(runs - MAX_NOTICES_SHOWN);
+  // Answered, it goes, closed once.
+  app.notifications.update(state([ended(question), task(key, { status: "failed" })]), true);
+  expect(shown[0]!.closes).toBe(1);
 });

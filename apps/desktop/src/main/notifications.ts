@@ -313,9 +313,10 @@ export function startNotifications(options: {
   let pending: { target: NoticeTarget; homeId: string | undefined } | null = null;
   let loaded = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
-  // stays alive for its choice. One is kept per request still asking, so they are as many as that.
-  // Elsewhere at most `MAX_NOTICES_SHOWN`, the oldest that is up closed first; on macOS none is
-  // closed for room, since a close before delivery misses it there.
+  // stays alive for its choice. At most `MAX_NOTICES_SHOWN` count toward the bound, the oldest that
+  // is up closed first. On macOS a question's or an approval's doesn't count and is never closed
+  // for room, since a close before delivery misses it there: each goes once its request no longer
+  // waits, or once it is chosen, closed or failed, so they are only as many as the requests asking.
   //
   // On Windows (Electron 45) the toast is made after `show` returns, and a close before then
   // misses it: it still comes up. So one is up only once `shown` says so, and while every one
@@ -323,8 +324,9 @@ export function startNotifications(options: {
   // out or dismissed, leaves its toast in Action Center, so on Windows a closed one stays here
   // until it is chosen or closed in its turn.
   const shown: Kept[] = [];
-  // Off macOS, at most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers
-  // holds that many notices and that many handles, no more.
+  // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
+  // that many notices and that many handles, no more. On macOS only ones that count toward the
+  // bound wait.
   const waiting: HomeNotice[] = [];
   // The requests that no longer wait while a notification kept about one isn't made yet. On macOS
   // (Electron 45) a close before the system has delivered a notification misses it, and it comes
@@ -338,7 +340,6 @@ export function startNotifications(options: {
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
-  // On macOS a close before delivery is missed, so no notification there is closed to make room.
   const mac = platform === "darwin";
   // Older switches apply to every home until the person changes one.
   const offFor = (homeId: string | undefined) =>
@@ -367,18 +368,26 @@ export function startNotifications(options: {
     if (id !== undefined && !shown.some((each) => requestIdOf(each.notice) === id))
       settledRequests.delete(id);
   };
+  // Whether a notice counts toward the bound: all but a question's or an approval's on macOS.
+  const bounded = (notice: HomeNotice) => !mac || requestIdOf(notice) === undefined;
   // A new one fits once one kept is up: that one is closed for it.
-  const room = () => mac || shown.length < MAX_NOTICES_SHOWN || shown.some((each) => each.up);
+  const room = (notice: HomeNotice) => {
+    if (!bounded(notice)) return true;
+    const counted = shown.filter((each) => bounded(each.notice));
+    return counted.length < MAX_NOTICES_SHOWN || counted.some((each) => each.up);
+  };
   const trim = () => {
-    if (mac) return;
-    while (shown.length > MAX_NOTICES_SHOWN) {
-      const at = shown.findIndex((each) => each.up);
-      if (at === -1) return;
-      shown.splice(at, 1)[0]!.handle!.close();
+    for (;;) {
+      const counted = shown.filter((each) => bounded(each.notice));
+      if (counted.length <= MAX_NOTICES_SHOWN) return;
+      const oldest = counted.find((each) => each.up);
+      if (oldest === undefined) return;
+      forget(oldest);
+      oldest.handle!.close();
     }
   };
   const next = () => {
-    while (waiting.length > 0 && room()) show(waiting.shift()!);
+    while (waiting.length > 0 && room(waiting[0]!)) show(waiting.shift()!);
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
@@ -401,7 +410,7 @@ export function startNotifications(options: {
   const show = (notice: HomeNotice) => {
     if (stopped || !enabled) return;
     if (notice.homeId && !options.homes?.homeClients().has(notice.homeId)) return;
-    if (!room()) {
+    if (!room(notice)) {
       waiting.push(notice);
       if (waiting.length > MAX_NOTICES_SHOWN) waiting.shift();
       return;
