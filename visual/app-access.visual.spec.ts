@@ -80,15 +80,15 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(calendar).toBeFocused();
       });
 
-      test("#3635: an Allow from before the bot changed shows off and asks to be allowed again", async ({
+      test("#3635: an Allow from before the bot's setup changed shows off and asks to be turned on again", async ({
         page,
       }) => {
         const access = await appAccess(page, "stale", theme);
         const calendar = access.getByRole("switch", { name: "Read calendar", exact: true });
         await expect(calendar).toHaveAttribute("aria-checked", "false");
-        await expect(access.getByTestId("access-bot-line")).toHaveText("Needs a fresh Allow");
+        await expect(access.getByTestId("access-bot-line")).toHaveText("1 to turn on again");
         await expect(
-          access.getByText("Allowed before Otto changed. Allow it again to use it."),
+          access.getByText("Turned off when Otto's setup changed. Turn it on to allow it again."),
         ).toBeVisible();
         await picture(page, name("renew"));
         await calendar.click();

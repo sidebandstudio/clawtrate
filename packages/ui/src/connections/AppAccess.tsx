@@ -94,7 +94,7 @@ export function useAppAccessSection({
   const opener = useRef<HTMLElement | null>(null);
 
   const allowed = account && bot ? allowedFor(account, bot.id) : [];
-  // Allowed before the bot last changed: shown off, with a line, until the owner allows it again.
+  // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = account && bot ? renewFor(account, bot.id) : [];
   const canGrant = !!account && account.state === "connected" && account.confirmed;
   const losing = account ? losingNames(account, bots) : [];

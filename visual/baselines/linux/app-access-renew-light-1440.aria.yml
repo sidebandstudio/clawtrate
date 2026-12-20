@@ -25,7 +25,7 @@
   - combobox "Account":
     - option "desk@example.com" [selected]
     - option "club@example.com"
-  - text: Bot Needs a fresh Allow
+  - text: Bot 1 to turn on again
   - combobox "Bot":
     - option "main"
     - option "Juniper"
@@ -42,7 +42,7 @@
     - switch "Read Gmail"
     - text: Save drafts Write a draft in Gmail. It is never sent.
     - switch "Save drafts"
-    - text: Read calendar Allowed before Otto changed. Allow it again to use it.
+    - text: Read calendar Turned off when Otto's setup changed. Turn it on to allow it again.
     - switch "Read calendar"
     - text: Send email Not offered here. Off Google's draft permission can mention sending.
     - button "Why?"

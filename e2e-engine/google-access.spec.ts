@@ -233,16 +233,16 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     await tries(wren, 3);
     expect((await attempts())[0]).toMatchObject({ botId: wren, outcome: "blocked" });
 
-    // An Allow set before the bot changed is refused at use: it shows off, asking for a fresh one,
-    // and allowing it again makes it current.
+    // An Allow set before the bot's setup changed is refused at use: it shows off, asking to be
+    // turned on again, and turning it on makes it current.
     await pick("Moss");
     await ability("Read Gmail").click();
     await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "true");
     await owner.command("bot.update", { botId: moss, agent: "claude" });
     await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "false");
-    await expect(access.getByTestId("access-bot-line")).toHaveText("Needs a fresh Allow");
+    await expect(access.getByTestId("access-bot-line")).toHaveText("1 to turn on again");
     await expect(
-      access.getByText("Allowed before Moss changed. Allow it again to use it."),
+      access.getByText("Turned off when Moss's setup changed. Turn it on to allow it again."),
     ).toBeVisible();
     const grant = () => owner.state.connections!.accounts.find((each) => each.id === desk)!;
     expect(grant().renew).toEqual([{ botId: moss, ability: "read" }]);

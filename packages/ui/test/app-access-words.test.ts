@@ -42,10 +42,23 @@ describe("App access words", () => {
     expect(allowedFor(desk, "pip")).toEqual(["read", "calendar-read"]);
     expect(botLine(desk, "pip")).toBe("2 allowed · Sending off");
     expect(botLine(desk, "june")).toBe("All access off");
-    // A stale Allow is never counted as working.
+    // A stale grant is never counted as working, and its line shows alone.
     expect(renewFor(desk, "otto")).toEqual(["read"]);
-    expect(botLine(desk, "otto")).toBe("1 allowed · Sending off");
-    expect(botLine({ ...desk, allowed: [] }, "otto")).toBe("Needs a fresh Allow");
+    expect(botLine(desk, "otto")).toBe("1 to turn on again");
+    expect(botLine({ ...desk, allowed: [] }, "otto")).toBe("1 to turn on again");
+    expect(
+      botLine(
+        {
+          ...desk,
+          renew: [
+            { botId: "otto", ability: "read" },
+            { botId: "otto", ability: "calendar-read" },
+          ],
+        },
+        "otto",
+      ),
+    ).toBe("2 to turn on again");
+    expect(botLine({ ...desk, renew: [] }, "otto")).toBe("1 allowed · Sending off");
     expect(botLine({ ...desk, confirmed: false }, "pip")).toBe("No access until confirmed");
     expect(botLine({ ...desk, state: "disconnected" }, "pip")).toBe("Account disconnected");
   });

@@ -14,8 +14,8 @@ export const ACCESS_WORDS = {
   send: "Send email",
   sendLine: "Not offered here.",
   off: "Off",
-  notHeld: "This account was connected without it.",
-  renew: (bot: string) => `Allowed before ${bot} changed. Allow it again to use it.`,
+  notHeld: "Connected without this permission.",
+  renew: (bot: string) => `Turned off when ${bot}'s setup changed. Turn it on to allow it again.`,
   why: "Why?",
   close: "Close",
   whyLine: "Google's draft permission can mention sending.",
@@ -35,7 +35,7 @@ export const ACCESS_WORDS = {
   waitingLine: (address: string) =>
     `No bot gets access to ${address} until Google confirms whose account it is.`,
   signInAgain: "This account needs to sign in again",
-  signInAgainLine: (address: string) => `No bot can use ${address} until it does.`,
+  signInAgainLine: (address: string) => `No bot can use ${address} until it's signed in again.`,
   noBots: "No bots yet. A new bot starts with all access off.",
   noAttempts: "No attempts today",
   noAttemptsLine: "When a bot tries to use this account, it shows here, allowed or refused.",
@@ -77,7 +77,7 @@ export const allowedFor = (account: GoogleAccount, botId: string): GoogleAbility
     account.allowed.some((each) => each.botId === botId && each.ability === ability),
   );
 
-/** The abilities a bot was allowed before it last changed, which need a fresh Allow. */
+/** The abilities a bot was allowed before it last changed, turned off until turned on again. */
 export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
   ABILITY_ORDER.filter((ability) =>
     account.renew.some((each) => each.botId === botId && each.ability === ability),
@@ -87,8 +87,10 @@ export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[]
 export function botLine(account: GoogleAccount, botId: string): string {
   if (account.state === "disconnected") return "Account disconnected";
   if (!account.confirmed) return "No access until confirmed";
+  // Any grant turned off by a change to the bot's setup is all the line says.
+  const stale = renewFor(account, botId).length;
+  if (stale > 0) return `${stale} to turn on again`;
   const count = allowedFor(account, botId).length;
-  if (count === 0 && renewFor(account, botId).length > 0) return "Needs a fresh Allow";
   return count === 0 ? "All access off" : `${count} allowed · Sending off`;
 }
 
