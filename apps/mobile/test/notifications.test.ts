@@ -127,7 +127,8 @@ vi.mock("../src/host/index.ts", () => {
       redact: (text) => text,
       excerpt: (text) => text,
       learn: () => {},
-    } as unknown as IosHost["secrets"],
+      held: () => [],
+    },
   };
   return {
     createIosHost: () => ({ ...iosHost, push: host.push }),
@@ -599,7 +600,9 @@ describe("F-207: a tapped notification", () => {
       },
     }));
     vi.stubEnv("EXPO_PUBLIC_CLAWTRATE_PUSH_URL", "https://push.example.invalid");
-    onTestFinished(() => vi.unstubAllEnvs());
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
       "../src/host/index.ts",
     );

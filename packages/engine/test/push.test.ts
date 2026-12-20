@@ -743,6 +743,14 @@ const ANSWERABLE: ScriptStep[] = [
   } as ScriptStep,
   ...say("Went on"),
 ];
+/** The same approval for a connector tool, which can go out as the person. */
+const CONNECTOR: ScriptStep[] = [
+  {
+    ...ANSWERABLE[0]!,
+    action: { kind: "tool", tool: "mcp__mail__send" },
+  } as ScriptStep,
+  ...say("Went on"),
+];
 /** Runs until it is stopped. */
 const HOLD: ScriptStep[] = [{ type: "pause", ms: 60_000 }];
 
@@ -969,6 +977,26 @@ describe("notifications to a closed device", () => {
     };
     expect(await outcome(taskId)).toEqual(["answered", answer, "finished"]);
     expect(await outcome(plain)).toEqual(await outcome(taskId));
+  });
+
+  it("#3754: never names a connector tool's approval to a phone, so its notification only opens the task", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[CONNECTOR]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    const made = await ask(me, "call", "device.code.create");
+    const { code } = (made as { value: { code: string } }).value;
+    const phone = await connect(engine.port);
+    phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    const { device } = (await phone.next()) as { device: { id: string; token: string } };
+    await ask(phone, "call", "device.push.set", { address: ADDRESS, key: phoneKey().key });
+    await closeDevice(me, { peer: phone, id: device.id });
+
+    await message(me, taskId, "request.changed");
+    await sender.received(1);
+    const [body] = parsed(sender);
+    expect(body).toMatchObject({ kind: "approval", taskId, brief: expect.any(String) });
+    expect(body).not.toHaveProperty("turnId");
+    expect(body).not.toHaveProperty("requestId");
   });
 
   it("#3754: names an approval only to a device that may answer it and is sent the words of what it allows", async () => {
