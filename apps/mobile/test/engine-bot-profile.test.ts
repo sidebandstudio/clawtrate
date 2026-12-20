@@ -9,7 +9,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AttachmentStore, createStore, type Bot, type BridgeCommand } from "@clawtrate/core";
 import { createElement, Fragment, useState, useSyncExternalStore } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { engine, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
@@ -52,8 +53,6 @@ vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon", EyeI
 vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
 const runtime = vi.hoisted(() => vi.fn());
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const JOB = "Looks after the garden.";
 /** The agent's models: the bot's runs with no effort to choose. */
@@ -191,16 +190,9 @@ async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
         }),
     );
   }
-  let view!: ReactTestRenderer;
-  await act(async () => {
-    view = create(
-      createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
-    );
-  });
-  onTestFinished(async () => {
-    await act(async () => view.unmount());
-  });
-  return view;
+  return mount(
+    createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+  );
 }
 
 function pressButton(view: ReactTestRenderer, testID: string) {
@@ -222,13 +214,6 @@ const tree = (view: ReactTestRenderer) =>
     // A system menu's label is an element of its own, which holds its renderer.
     key === "refreshControl" || (key === "label" && typeof value === "object") ? undefined : value,
   );
-/** Polls `check` within act until it passes, or fails after a few seconds. */
-async function waitFor(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
-  }
-}
 
 describe("a bot's profile on the engine", () => {
   it("F-005: Ask before changes starts on and saves both choices to the bot", async () => {
@@ -291,7 +276,10 @@ describe("a bot's profile on the engine", () => {
     expect(toggle(moss)!.props.value).toBe(false);
     expect(toggle(wren)!.props.value).toBe(true);
     // A bot made later can message Pip.
-    const fern = await made("Fern");
+    let fern!: string;
+    await act(async () => {
+      fern = await made("Fern");
+    });
     await waitFor(() => toggle(fern) !== undefined);
     expect(toggle(fern)!.props.value).toBe(true);
     expect(record()).toEqual([moss]);
