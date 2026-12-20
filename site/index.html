@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Clawtrate · Run Codex and Claude Code on your Mac</title>
+    <title>Clawtrate · Your agents, orchestrated.</title>
     <meta
       name="description"
-      content="Run Codex and Claude Code side by side with the free, open-source Mac app. Import bots from OpenClaw or Hermes. Join the Clawtrate Cloud and Enterprise waitlist."
+      content="Try a bot for email, meetings, research or your daily brief. Clawtrate is a free, open-source Mac app that works with your Claude Code or Codex subscription."
     />
     <link rel="canonical" href="https://clawtrate.dev/" />
     <meta name="color-scheme" content="dark light" />
@@ -15,30 +15,24 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Clawtrate" />
     <meta property="og:url" content="https://clawtrate.dev/" />
-    <meta property="og:title" content="Clawtrate · Run Codex and Claude Code on your Mac" />
+    <meta property="og:title" content="Clawtrate · Your agents, orchestrated." />
     <meta
       property="og:description"
-      content="Run Codex and Claude Code side by side with the free, open-source Mac app. Import bots from OpenClaw or Hermes. Join the Clawtrate Cloud and Enterprise waitlist."
+      content="Try a bot for email, meetings, research or your daily brief. Clawtrate is a free, open-source Mac app that works with your Claude Code or Codex subscription."
     />
     <meta property="og:image" content="https://clawtrate.dev/social.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta
-      property="og:image:alt"
-      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
-    />
+    <meta property="og:image:alt" content="Clawtrate. Your agents, orchestrated." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Clawtrate · Run Codex and Claude Code on your Mac" />
+    <meta name="twitter:title" content="Clawtrate · Your agents, orchestrated." />
     <meta
       name="twitter:description"
-      content="Run Codex and Claude Code side by side with the free, open-source Mac app. Import bots from OpenClaw or Hermes. Join the Clawtrate Cloud and Enterprise waitlist."
+      content="Try a bot for email, meetings, research or your daily brief. Clawtrate is a free, open-source Mac app that works with your Claude Code or Codex subscription."
     />
     <meta name="twitter:image" content="https://clawtrate.dev/social.png" />
-    <meta
-      name="twitter:image:alt"
-      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
-    />
+    <meta name="twitter:image:alt" content="Clawtrate. Your agents, orchestrated." />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -76,7 +70,7 @@
               "priceCurrency": "USD"
             },
             "publisher": { "@id": "https://clawtrate.dev/#organization" },
-            "description": "Run Codex and Claude Code side by side with the free, open-source Mac app. Import bots from OpenClaw or Hermes."
+            "description": "Try a bot for email, meetings, research or your daily brief. Clawtrate is a free, open-source Mac app that works with your Claude Code or Codex subscription."
           },
           {
             "@type": "FAQPage",
@@ -201,10 +195,10 @@
     <main id="main">
       <section class="studio" aria-labelledby="hero-title">
         <div class="intro">
-          <h1 id="hero-title"><span>Your agents,</span> <span>in sync.</span></h1>
+          <h1 id="hero-title"><span>Your agents,</span> <span>orchestrated.</span></h1>
           <p class="rise">
-            Run Codex and Claude Code side by side on your Mac. Hand a bug to
-            <a href="#tour" data-show="choose-t3-code">T3 Code</a> and get the fix back in chat.
+            Draft replies, prepare for meetings and get a daily brief. Give each job to a bot on
+            your Mac using your Claude Code or Codex subscription.
           </p>
           <div class="actions rise">
             <a class="btn btn-primary" href="download/mac/"
@@ -213,13 +207,12 @@
               </svg>
               Download for Mac
             </a>
-            <a class="btn secondary" href="#waitlist" data-tier="personal"
-              ><svg viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M7 19h11a4.8 4.8 0 0 0 .35-9.58A7.2 7.2 0 0 0 4.4 9.9 4.75 4.75 0 0 0 7 19Z"
-                /></svg
-              >Join Cloud waitlist</a
-            >
+            <a class="btn secondary" href="#jobs"
+              >Try a job
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.75v10M3.75 8.5 8 12.75l4.25-4.25" />
+              </svg>
+            </a>
           </div>
           <div class="meta rise">
             Free and open source <span>·</span> Mac beta <span>·</span>
@@ -272,6 +265,153 @@
             <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span
             ><span>Play mix</span>
           </button>
+        </div>
+      </section>
+
+      <section id="jobs" class="chapter jobs" aria-labelledby="jobs-title">
+        <div>
+          <h2 id="jobs-title">Pick a job</h2>
+          <p>
+            Copy a sample prompt into any bot’s chat, or download a bot with the job already
+            written.
+          </p>
+          <div class="job-choices" hidden>
+            <button type="button" id="choose-inbox-triage-job" aria-controls="job-inbox-triage">
+              <svg
+                class="claw-art"
+                viewBox="0 0 40 40"
+                data-state="idle"
+                data-choice="clawling/dome/pair/even/green"
+                data-wear="beanie"
+                aria-hidden="true"
+              ></svg>
+              Inbox triage</button
+            ><button type="button" id="choose-meeting-prep-job" aria-controls="job-meeting-prep">
+              <svg
+                class="claw-art"
+                viewBox="0 0 40 40"
+                data-state="idle"
+                data-choice="lantern/round/hook/two/violet"
+                data-wear="glasses"
+                aria-hidden="true"
+              ></svg>
+              Meeting prep</button
+            ><button type="button" id="choose-research-job" aria-controls="job-research">
+              <svg
+                class="claw-art"
+                viewBox="0 0 40 40"
+                data-state="idle"
+                data-choice="shellfolk/spiral/orchid"
+                aria-hidden="true"
+              ></svg>
+              Research</button
+            ><button type="button" id="choose-daily-brief-job" aria-controls="job-daily-brief">
+              <svg
+                class="claw-art"
+                viewBox="0 0 40 40"
+                data-state="idle"
+                data-choice="clawling/tall/splayed/fiddler/sky"
+                data-wear="bowtie"
+                aria-hidden="true"
+              ></svg>
+              Daily brief
+            </button>
+          </div>
+        </div>
+        <div>
+          <article id="job-inbox-triage" class="job">
+            <h3>Inbox triage</h3>
+            <div class="job-prompt">
+              <code
+                >Which email needs a reply first? Draft it here. The printer needs a final count by
+                noon. The venue wants a seating plan by Friday. We have 86 guests and need four
+                spare menus.</code
+              >
+              <button type="button" data-copy aria-live="polite">Copy prompt</button>
+            </div>
+            <p class="job-example">Example reply</p>
+            <p>
+              <strong>Reply to the printer first.</strong> “Please print 90 menus for us. That
+              covers 86 guests plus four spares. Could you confirm the pickup time?” The seating
+              plan can wait until Friday.
+            </p>
+            <a class="btn secondary" href="bots/inbox-triage.clawtrate-bot.json" download>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
+              </svg>
+              Download Inbox triage bot</a
+            >
+          </article>
+          <article id="job-meeting-prep" class="job">
+            <h3>Meeting prep</h3>
+            <div class="job-prompt">
+              <code
+                >Make a 15-minute agenda for choosing a workshop venue. We expect 45 people. The
+                library fits 40. The studio fits 60, but we need a quote before we can book.</code
+              >
+              <button type="button" data-copy aria-live="polite">Copy prompt</button>
+            </div>
+            <p class="job-example">Example reply</p>
+            <p>
+              <strong>Decide whether to book the studio.</strong> Spend 3 minutes confirming
+              attendance, 7 on the budget and 5 assigning someone to get the quote. The library is
+              five seats short.
+            </p>
+            <a class="btn secondary" href="bots/meeting-prep.clawtrate-bot.json" download>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
+              </svg>
+              Download Meeting prep bot</a
+            >
+          </article>
+          <article id="job-research" class="job">
+            <h3>Research</h3>
+            <div class="job-prompt">
+              <code
+                >Compare these print quotes for 200 copies. A charges $2 per copy and $60 for setup.
+                B charges $2.25 per copy with no setup fee. Which costs less, and when does that
+                change?</code
+              >
+              <button type="button" data-copy aria-live="polite">Copy prompt</button>
+            </div>
+            <p class="job-example">Example reply</p>
+            <p>
+              <strong>B saves $10 on this order.</strong> A costs $460 and B costs $450. At 240
+              copies they both cost $540. For larger orders, A costs less. The quotes don’t mention
+              shipping.
+            </p>
+            <a class="btn secondary" href="bots/research.clawtrate-bot.json" download>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
+              </svg>
+              Download Research bot</a
+            >
+          </article>
+          <article id="job-daily-brief" class="job">
+            <h3>Daily brief</h3>
+            <div class="job-prompt">
+              <code
+                >Give me a brief for Tuesday. The proofs need sign-off by 11 today. The courier
+                arrives at 3. Friday’s newsletter still needs a photo. What should I do first?</code
+              >
+              <button type="button" data-copy aria-live="polite">Copy prompt</button>
+            </div>
+            <p class="job-example">Example reply</p>
+            <p>
+              <strong>Sign off on the proofs by 11.</strong> Then get the package ready for the 3 pm
+              pickup. The newsletter photo can wait until tomorrow.
+            </p>
+            <a class="btn secondary" href="bots/daily-brief.clawtrate-bot.json" download>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.75v7.5M4.75 7 8 10.25 11.25 7M3 13.25h10" />
+              </svg>
+              Download Daily brief bot</a
+            >
+          </article>
+          <p class="job-help">
+            To add a download, open the machine menu in the Mac app’s sidebar and choose
+            <a href="docs/#import-bot-file">Import a bot file…</a>
+          </p>
         </div>
       </section>
 
@@ -382,7 +522,6 @@
         <div class="tour-head">
           <h2 id="tour-title" class="rise">Bots at work</h2>
           <div class="views" hidden>
-            <button type="button" id="choose-t3-code" aria-controls="show-t3-code">T3 Code</button>
             <button type="button" id="choose-research" aria-controls="show-research">
               Research
             </button>
@@ -392,6 +531,7 @@
             <button type="button" id="choose-bot-team" aria-controls="show-bot-team">
               Bot team
             </button>
+            <button type="button" id="choose-t3-code" aria-controls="show-t3-code">T3 Code</button>
           </div>
         </div>
         <figure id="show-t3-code">
@@ -789,7 +929,7 @@
           <h2 id="wait-title" class="rise">Join the waitlist</h2>
           <p class="rise">
             Tell us where you’d like to run your bots. We’ll use your email to follow up about early
-            access.
+            access. <a href="privacy/#waitlist">How we use your details</a>
           </p>
         </div>
         <form action="https://clawtrate-waitlist.vercel.app/api/join" method="post">
@@ -2206,7 +2346,7 @@
       <div tabindex="0"></div>
     </dialog>
     <footer class="foot">
-      <p>Clawtrate. Your OpenClaw agents, orchestrated.</p>
+      <p>Clawtrate. Your agents, orchestrated.</p>
       <nav aria-label="Project">
         <a href="#enterprise">Enterprise</a><a href="use-cases/">Use cases</a>
         <a href="docs/">Docs</a>
@@ -2218,6 +2358,7 @@
         >
         <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
         <a href="fonts/OFL.txt">Font license</a>
+        <a href="privacy/">Privacy</a>
         <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
       </nav>
       <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>

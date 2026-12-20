@@ -142,6 +142,7 @@ import { callCommands } from "./calls.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
+import { SKILL_COMMANDS, skillCommands } from "./skills.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -949,6 +950,8 @@ export function createFixtureBridge(
     search?: SearchParams;
     /** `long=<n>`: Otto's disk task holds n messages (`long-task.ts`). */
     long?: number;
+    /** `context=unnamed`: Preview context is of a main conversation with no name yet. */
+    unnamedContext?: boolean;
     /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
     fullPairing?: boolean;
     /**
@@ -1410,6 +1413,7 @@ export function createFixtureBridge(
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
   const memoryItems = memoryItemCommands(now);
+  const skills = skillCommands(() => Date.now());
   const routineCommand = routineCommands(now, routineParams);
   const briefCommand = briefCommands(options.briefTurnOn ?? null);
   let latestAccessRequest = 0;
@@ -1572,7 +1576,7 @@ export function createFixtureBridge(
     if (command.type === "readTurnContext") {
       sent.push(command);
       const bot = state.bots.find((each) => each.id === command.botId);
-      return turnContext(bot?.name ?? command.botId);
+      return turnContext(bot?.name ?? command.botId, options.unnamedContext);
     }
     if (
       command.type === "listMemoryItems" ||
@@ -1583,6 +1587,13 @@ export function createFixtureBridge(
       if (command.type !== "listMemoryItems" && !state.connection.canAdmin)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
+    }
+    if (SKILL_COMMANDS.includes(command.type)) {
+      sent.push(command);
+      const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
+      if (writes && !state.connection.canAdmin)
+        throw new Error("Changing skills requires admin access.");
+      return skills(command as Parameters<typeof skills>[0]);
     }
     // On an engine that keeps briefs, its brief routines are read where they are kept: the state.
     const brief = briefCommand(command, () => state, set);

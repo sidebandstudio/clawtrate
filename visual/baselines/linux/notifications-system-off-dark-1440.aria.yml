@@ -157,6 +157,9 @@
       - option "Every bot" [selected]
       - option "Every bot except…"
       - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill" [disabled]
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
     - button "About Duplicate"

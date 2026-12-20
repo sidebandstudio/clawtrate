@@ -1,42 +1,49 @@
 // Every scene reads as a figure without scripting. Selecting a tab exposes one
 // at a time, and clips.js starts and stops the corresponding video on visibility.
 (function () {
-  const list = document.querySelector(".views");
-  const tabs = [...list.querySelectorAll("button")];
-  const panel = (tab) => document.getElementById(tab.getAttribute("aria-controls"));
-  function select(current) {
-    for (const tab of tabs) {
-      tab.setAttribute("aria-selected", String(tab === current));
-      tab.tabIndex = tab === current ? 0 : -1;
-      panel(tab).hidden = tab !== current;
+  function setupTabs(list, title) {
+    const tabs = [...list.querySelectorAll("button")];
+    const panel = (tab) => document.getElementById(tab.getAttribute("aria-controls"));
+    function select(current) {
+      for (const tab of tabs) {
+        tab.setAttribute("aria-selected", String(tab === current));
+        tab.tabIndex = tab === current ? 0 : -1;
+        panel(tab).hidden = tab !== current;
+      }
     }
-  }
-  list.setAttribute("role", "tablist");
-  list.setAttribute("aria-labelledby", "tour-title");
-  tabs.forEach((tab, index) => {
-    tab.setAttribute("role", "tab");
-    panel(tab).setAttribute("role", "tabpanel");
-    panel(tab).setAttribute("aria-labelledby", tab.id);
-    panel(tab).tabIndex = 0;
-    tab.addEventListener("click", () => select(tab));
-    tab.addEventListener("keydown", (event) => {
-      const position = {
-        ArrowRight: index + 1,
-        ArrowLeft: index - 1,
-        Home: 0,
-        End: tabs.length - 1,
-      }[event.key];
-      if (position === undefined) return;
-      event.preventDefault();
-      const next = tabs[(position + tabs.length) % tabs.length];
-      select(next);
-      next.focus();
+    list.setAttribute("role", "tablist");
+    list.setAttribute("aria-labelledby", title);
+    tabs.forEach((tab, index) => {
+      tab.setAttribute("role", "tab");
+      panel(tab).setAttribute("role", "tabpanel");
+      panel(tab).setAttribute("aria-labelledby", tab.id);
+      panel(tab).tabIndex = 0;
+      tab.addEventListener("click", () => select(tab));
+      tab.addEventListener("keydown", (event) => {
+        const position = {
+          ArrowRight: index + 1,
+          ArrowLeft: index - 1,
+          ArrowDown: index + 1,
+          ArrowUp: index - 1,
+          Home: 0,
+          End: tabs.length - 1,
+        }[event.key];
+        if (position === undefined) return;
+        event.preventDefault();
+        const next = tabs[(position + tabs.length) % tabs.length];
+        select(next);
+        next.focus();
+      });
     });
-  });
-  select(tabs[0]);
-  list.hidden = false;
+    select(tabs[0]);
+    list.hidden = false;
+    return select;
+  }
+
+  setupTabs(document.querySelector(".job-choices"), "jobs-title");
+  const selectTour = setupTabs(document.querySelector(".views"), "tour-title");
   for (const link of document.querySelectorAll("[data-show]")) {
-    link.addEventListener("click", () => select(document.getElementById(link.dataset.show)));
+    link.addEventListener("click", () => selectTour(document.getElementById(link.dataset.show)));
   }
 
   // Keep small type in the application screenshots readable on a phone.

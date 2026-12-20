@@ -71,7 +71,9 @@ export function EngineMemory({
   const [revision, setRevision] = useState(0);
   const [previewing, setPreviewing] = useState(false);
   const online = connection.status === "connected";
-  const canEdit = online && connection.canAdmin && !info.readOnly && !missingFolder;
+  const canEdit = online && connection.canAdmin && !info.readOnly;
+  // A missing folder keeps every change shown but unusable, and the page says why.
+  const locked = busy || !!missingFolder;
   const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;
   const names: MemoryNames = {
     bot: (id) => state.bots.find((bot) => bot.id === id)?.name ?? null,
@@ -161,7 +163,7 @@ export function EngineMemory({
       className="b-note memory-item"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && current.text.trim()) void save(current);
+        if (!locked && current.text.trim()) void save(current);
       }}
     >
       <label>
@@ -169,7 +171,7 @@ export function EngineMemory({
         <textarea
           className="input"
           ref={editor}
-          readOnly={busy}
+          readOnly={locked}
           required
           rows={3}
           value={current.text}
@@ -196,7 +198,7 @@ export function EngineMemory({
           type="submit"
           className="button"
           data-variant="primary"
-          disabled={busy || !current.text.trim()}
+          disabled={locked || !current.text.trim()}
         >
           Save memory
         </button>
@@ -217,7 +219,7 @@ export function EngineMemory({
               type="button"
               className="button"
               data-size="sm"
-              disabled={busy || draft !== null}
+              disabled={locked || draft !== null}
               onClick={() => {
                 setActionError(null);
                 setDraft({ item, text: item.text });
@@ -229,7 +231,7 @@ export function EngineMemory({
               type="button"
               className="button"
               data-size="sm"
-              disabled={busy || draft !== null}
+              disabled={locked || draft !== null}
               onClick={() => void forget(item)}
             >
               Forget
@@ -274,7 +276,7 @@ export function EngineMemory({
         className="button"
         data-size="sm"
         aria-label={scope.label}
-        disabled={busy}
+        disabled={locked}
         onClick={() => {
           setActionError(null);
           setDraft({ scope: scope.scope, text: "" });
@@ -346,7 +348,15 @@ export function EngineMemory({
         </p>
       )}
       {notices.notice && (
-        <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} onHold={notices.hold} />
+        <RailNoticeLine
+          notice={
+            missingFolder && notices.notice.action
+              ? { ...notices.notice, action: { ...notices.notice.action, disabled: true } }
+              : notices.notice
+          }
+          dismiss={notices.dismiss}
+          onHold={notices.hold}
+        />
       )}
       {!online && <p className="b-hint">Connect to {machineName(connection)} to read memory.</p>}
       {loadError && (
