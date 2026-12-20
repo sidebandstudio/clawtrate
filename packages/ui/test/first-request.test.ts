@@ -419,7 +419,7 @@ describe("New bot's first request", () => {
     expect(button(html, "create")?.[1]).toBe(CREATE_AND_ASK);
   });
 
-  it("#3762: a Create whose answer was lost goes with what its press chose, whatever a later press shows", () => {
+  it("#3734: a Create whose answer was lost goes with what its press chose, whatever a later press shows", () => {
     // Pressed on one plan and model; its answer lost.
     const lost = attemptAfter(
       attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
@@ -446,7 +446,7 @@ describe("New bot's first request", () => {
     attemptDone("elsewhere");
   });
 
-  it("#3762: a Create belongs to the engine it was sent to: another engine never tries it", () => {
+  it("#3734: a Create belongs to the engine it was sent to: another engine never tries it", () => {
     const lost = attemptAfter(
       attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
       new Error("The engine didn't confirm it."),
@@ -474,7 +474,7 @@ describe("New bot's first request", () => {
     attemptDone("another");
   });
 
-  it("#3762: a held Create's choices can be sent only while its plan and model still can", () => {
+  it("#3734: a held Create's choices can be sent only while its plan and model still can", () => {
     expect(choicesUsable(CHOSE, accounts, "this Mac")).toBe(true);
     // Its subscription gone, or of another agent, or unable to answer: none goes.
     expect(choicesUsable(CHOSE, { ...accounts, accounts: [] }, "this Mac")).toBe(false);
@@ -490,7 +490,7 @@ describe("New bot's first request", () => {
     expect(choicesUsable(CHOSE, { ...accounts, status: "loading" }, "this Mac")).toBe(false);
   });
 
-  it("#3762: a Create found waiting whose plan can't be used says so, and offers no Create", () => {
+  it("#3734: a Create found waiting whose plan can't be used says so, and offers no Create", () => {
     attemptFor(null, "Plan my week.", [], ON, CHOSE);
     const html = draw("Plan my week.", false, { ...accounts, accounts: [] });
     expect(text(html)).toContain(choiceGoneWords("Ada"));

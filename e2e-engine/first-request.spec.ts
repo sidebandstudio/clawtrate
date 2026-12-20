@@ -629,7 +629,7 @@ async function lostOnHome(page: Page, home: string, work: string) {
   return dialog;
 }
 
-test("#3762: a lost Create, after a reconnect to the same engine, goes again with the subscription and model its press chose", async ({
+test("#3734: a lost Create, after a reconnect to the same engine, goes again with the subscription and model its press chose", async ({
   page,
 }) => {
   const { engine, url, creates, home, work } = await onTwoPlans(page, (turn) =>
@@ -675,7 +675,7 @@ test("#3762: a lost Create, after a reconnect to the same engine, goes again wit
   }
 });
 
-test("#3762: a lost Create whose subscription can't be used by the time it would go again sends nothing, says so and keeps the draft", async ({
+test("#3734: a lost Create whose subscription can't be used by the time it would go again sends nothing, says so and keeps the draft", async ({
   page,
 }) => {
   const { engine, url, creates, home, work } = await onTwoPlans(page, () => ({
@@ -707,7 +707,7 @@ test("#3762: a lost Create whose subscription can't be used by the time it would
   }
 });
 
-test("#3762: a lost Create stays with the engine it was sent to: first setup on another engine never sends it or its request", async ({
+test("#3734: a lost Create stays with the engine it was sent to: first setup on another engine never sends it or its request", async ({
   page,
 }) => {
   const engine = await startAccountsEngine({ claude: true, codex: true });

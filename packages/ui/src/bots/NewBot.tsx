@@ -239,13 +239,6 @@ export function NewBot({
   const [original] = useState(botHomeId);
   const [opening, setOpening] = useState({ connection, homeId: botHomeId });
   const { gatewayUrl: gateway, gatewayId: openedOn, target } = opening.connection;
-  // The Create that stands on the engine the dialog opened on: one sent to another is none of its.
-  const own = attemptOn(attempt, openedOn);
-  // On the engine, a Create whose answer was lost may have made the bot: what it sent is held as
-  // shown until a try of it is answered, and every try sends what its press chose. The request
-  // isn't part of the bot: a press may change it.
-  const held = own?.unconfirmed === true;
-  const heldChoices = held ? own.choices : null;
   const [focus, setFocus] = useState<"pending" | "accepted" | "failed" | null>(null);
   const request = useRef<{ from: string | undefined; to: string } | null>(null);
   // The host's answer and its snapshot can arrive in either order. Only an explicit choice
@@ -464,6 +457,35 @@ export function NewBot({
   const ready =
     accountsReady(state) && connection.gatewayId === openedOn && connection.target === target;
   const showAccounts = noHomes || (readAccounts && ready);
+  // A Create kept for the engine the dialog stands on now, after it opened on another or came back
+  // to this one after a close (#3734): that engine's, held as it was sent, with what its press chose
+  // shown again before a switch can clear the plan. Another engine's is never loaded here.
+  let standing = attempt;
+  if (opening.connection.engine && openedOn !== null && attempt?.on !== openedOn) {
+    const kept = keptAttempt(openedOn, first);
+    if (kept) {
+      standing = { ...kept, unconfirmed: true };
+      setAttempt(standing);
+      const { name: keptName, account, model, effort, job, permissions } = kept.choices;
+      setDraft((was) => ({
+        ...was,
+        name: keptName,
+        account,
+        model,
+        effort,
+        job: job ?? was.job,
+        permissions,
+        chosenOn: homeId ? accounts.readOn : null,
+      }));
+    }
+  }
+  // The Create that stands on the engine the dialog opened on: one sent to another is none of its.
+  const own = attemptOn(standing, openedOn);
+  // On the engine, a Create whose answer was lost may have made the bot: what it sent is held as
+  // shown until a try of it is answered, and every try sends what its press chose. The request
+  // isn't part of the bot: a press may change it.
+  const held = own?.unconfirmed === true;
+  const heldChoices = held ? own.choices : null;
   // Never while a Create is held: a reconnect or a read since changes nothing it was sent with.
   if (
     draft.chosenOn &&
