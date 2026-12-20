@@ -67,7 +67,9 @@ function readers(file: string): string[] {
       "test/site-use-cases.test.ts",
       "tools/brand/test/cards.test.ts",
       "tools/credits/test/credits.test.ts",
-      ...(file === "site/index.html" ? ["test/site-install-command.test.ts"] : []),
+      ...(file === "site/index.html" || file === "site/download/mac/index.html"
+        ? ["test/site-install-command.test.ts"]
+        : []),
     ];
   return [];
 }
@@ -215,9 +217,9 @@ type Runner = (name: string, script: string, args: string[]) => void;
 
 async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
   const { files, deleted } = inputs;
-  const lintable = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+  const scripts = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file));
   const paths = (list: string[]) => list.map((file) => `./${file}`);
-  if (lintable.length) run("oxlint", "node_modules/oxlint/bin/oxlint", paths(lintable));
+  if (scripts.length) run("oxlint", "node_modules/oxlint/bin/oxlint", paths(scripts));
   if ([...files, ...deleted].some((file) => file.startsWith("packages/machines/src/"))) {
     if (preview) console.log("[check:changed] machines guard");
     else {
@@ -233,7 +235,7 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
       ...paths(files),
     ]);
 
-  const sources = files.filter(typed);
+  const sources = scripts.filter(typed);
   const removed = deleted.some(typed);
   const all =
     [...files, ...deleted].some(projectConfig) || (removed && !coveredRemovals(cwd, inputs));
@@ -248,7 +250,7 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
 
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
   const targets = [
-    ...new Set([...sources, ...files.flatMap(readers), ...deleted.flatMap(readers), ...guards]),
+    ...new Set([...scripts, ...files.flatMap(readers), ...deleted.flatMap(readers), ...guards]),
   ];
   if (!targets.length && !all) return;
 

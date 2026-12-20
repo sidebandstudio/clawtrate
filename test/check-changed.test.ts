@@ -273,10 +273,20 @@ test("#2761: previewing local checks neither runs tools nor saves or revokes a p
   }
 });
 
+test("#2761: JavaScript edits select related tests without a TypeScript build", async () => {
+  const { put, run } = repository();
+  put(".github/scripts/stale-drafts.mjs");
+  const { vitest, typecheck } = await run();
+  expect(vitest).toContain("./.github/scripts/stale-drafts.mjs");
+  expect(vitest?.[0]).toBe("related");
+  expect(typecheck).toBeUndefined();
+});
+
 test("#2761: website edits check links, metadata, notices and installer behavior", async () => {
   const { put, run } = repository();
-  put("site/index.html");
+  put("site/download/mac/index.html");
   const { vitest } = await run();
+  expect(vitest).toContain("./test/site-install-command.test.ts");
   expect(vitest).toContain("./test/site-seo.test.ts");
   expect(vitest).toContain("./test/site-studio.test.ts");
   expect(vitest).toContain("./tools/credits/test/credits.test.ts");
