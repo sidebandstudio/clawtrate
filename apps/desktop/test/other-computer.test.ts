@@ -33,6 +33,7 @@ import {
   type ComputerStore,
   type OtherComputerRuntime,
 } from "../src/host/other-computer.ts";
+import { followEngine, MAX_REQUESTS_KEPT, startNotifications } from "../src/main/notifications.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
@@ -998,3 +999,120 @@ describe("bots on another computer", () => {
     expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
   });
 });
+
+it("#3875 review: across 100 pairings again, questions answered meanwhile keep no more than MAX_REQUESTS_KEPT handles", async () => {
+  const count = 100;
+  const local = await thisMac();
+  const remote = await otherComputer(
+    undefined,
+    undefined,
+    Array.from({ length: count }, () => [
+      {
+        type: "ask",
+        id: "q",
+        kind: "question",
+        prompt: "Which notes?",
+        options: [{ id: "all", label: "All" }],
+      },
+      { type: "say", pieces: ["Done"] },
+    ]),
+  );
+  const { runtime } = await app(
+    local,
+    sealedComputerStore(join(tempDir("review-pair-"), "other"), fakeBox()),
+  );
+  const actor = createEngineSession(remote.owner);
+  onTestFinished(() => actor.dispose());
+  const { botId } = await actor.apply({
+    type: "createBot",
+    name: "Reviewer",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "",
+    effort: null,
+    job: "Reviews notes",
+    stamp: stampOf(remote.owner.state),
+  });
+  const handles: { closes: number }[] = [];
+  const notifications = startNotifications({
+    system: {
+      show(text, events) {
+        const entry = { closes: 0 };
+        if (text.body.includes("Has a question for you.")) handles.push(entry);
+        events.shown();
+        return {
+          close: () => {
+            entry.closes++;
+            events.closed();
+          },
+        };
+      },
+    },
+    file: { read: async () => null, write: async () => {} },
+    platform: "darwin",
+    homes: runtime,
+    focused: () => false,
+    current: () => runtime.client.state,
+    now: () => new Date(2026, 11, 20, 12).getTime(),
+    setTimer: setTimeout,
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    changed() {},
+    chosen() {},
+  });
+  await notifications.ready;
+  const unfollow = followEngine(notifications, runtime.client);
+  onTestFinished(() => {
+    unfollow();
+    notifications.stop();
+  });
+  const pair = async () => {
+    expect(await runtime.connect(await remote.link())).toEqual({ kind: "connected" });
+    await until(
+      runtime.client.store,
+      (state) =>
+        state.connection.gatewayId === remote.engine.engineId &&
+        state.discovery.tasksRead &&
+        state.bots.some((bot) => bot.id === botId),
+    );
+    return runtime.client.state.botHomeId!;
+  };
+  let homeId = await pair();
+  const oldIds = new Set<string>();
+  const statuses = [];
+  for (let i = 0; i < count; i++) {
+    const { key } = await actor.apply({ type: "createTask", botId, text: "Review", label: null });
+    const rowOf = (state: ClawtrateState) =>
+      state.tasksByBot[botId]?.find((row) => row.key === key);
+    await until(runtime.client.store, (state) => rowOf(state)?.status === "waiting");
+    expect(handles).toHaveLength(i + 1);
+    oldIds.add(homeId);
+    await runtime.forget(homeId);
+    expect(runtime.homeClients().has(homeId)).toBe(false);
+    const question = await until(
+      remote.owner.store,
+      (state) => state.transcripts[key]?.questions[0],
+    );
+    await actor.apply({
+      type: "answerQuestion",
+      key,
+      questionId: question.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await until(remote.owner.store, (state) => rowOf(state)?.status === "done");
+    await actor.apply({ type: "closeSession", key });
+    homeId = await pair();
+    expect(oldIds.has(homeId)).toBe(false);
+    statuses.push(
+      await until(runtime.client.store, (state) =>
+        rowOf(state)?.status === "done" ? "done" : undefined,
+      ),
+    );
+  }
+  // Each was answered while its computer was forgotten, so nothing here could match it: none was
+  // closed, and past the limit the oldest were let go. A stop closes what is kept, the limit's worth.
+  expect(handles.filter((entry) => entry.closes > 0)).toEqual([]);
+  notifications.stop();
+  expect(handles.filter((entry) => entry.closes === 1)).toHaveLength(MAX_REQUESTS_KEPT);
+  expect(statuses).toHaveLength(count);
+}, 240_000);

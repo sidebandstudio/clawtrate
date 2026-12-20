@@ -33,6 +33,7 @@ import {
   serveNotifications,
   startNotifications,
   systemNotifierFor,
+  MAX_REQUESTS_KEPT,
   type SystemNotifier,
 } from "../src/main/notifications.ts";
 
@@ -1796,7 +1797,7 @@ describe("notifications on this Mac (F-788)", () => {
   });
 });
 
-it("review probe: a settled Mac notification awaiting delivery survives capacity pressure", async () => {
+it("#3875 review probe: a settled Mac notification awaiting delivery survives capacity pressure", async () => {
   const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, i) => `agent:marlow:${i}`);
   const deliveries: { deliver(): void; visible: boolean; closeCount: number }[] = [];
   const system: SystemNotifier = {
@@ -1837,7 +1838,7 @@ it("review probe: a settled Mac notification awaiting delivery survives capacity
   expect(deliveries[0]!.visible).toBe(false);
 });
 
-it("review probe: relaunch closes all settled Mac history when prior launches left more than 16 notifications", async () => {
+it("#3875 review probe: relaunch closes all settled Mac history when prior launches left more than 16 notifications", async () => {
   const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, i) => `agent:marlow:${i}`);
   const first = keys.slice(0, MAX_NOTICES_SHOWN);
   const last = keys[MAX_NOTICES_SHOWN]!;
@@ -1924,4 +1925,39 @@ it("#3875 on macOS a question's notification outlasts any number of ordinary one
   // Answered, it goes, closed once.
   app.notifications.update(state([ended(question), task(key, { status: "failed" })]), true);
   expect(shown[0]!.closes).toBe(1);
+});
+
+it("#3875 review: on macOS at most MAX_REQUESTS_KEPT questions are kept past the bound, the oldest let go without a close", async () => {
+  const shown: { closes: number }[] = [];
+  const system: SystemNotifier = {
+    show(_text, events) {
+      const entry = { closes: 0 };
+      shown.push(entry);
+      events.shown();
+      return { close: () => (entry.closes += 1) };
+    },
+  };
+  const app = await host({ system, platform: "darwin" });
+  // Each question asked on an engine the host has moved on from: nothing here can settle it.
+  const key = "agent:marlow:a";
+  const runs = 100;
+  for (let i = 0; i < runs; i++) {
+    app.notifications.update(state([task(key)], `gateway-${i}`), false);
+    app.notifications.update(state([askingFor(key, `r${i}`)], `gateway-${i}`), true);
+  }
+  expect(shown).toHaveLength(runs);
+  // None is closed for room: past the limit the oldest are let go, and stay up as main leaves them.
+  expect(shown.filter((each) => each.closes > 0)).toEqual([]);
+  // One more, on the engine followed now, still closes once answered.
+  app.notifications.update(state([task(key), task("agent:pip:b")], "gateway-last"), false);
+  app.notifications.update(
+    state([task(key), askingFor("agent:pip:b", "last")], "gateway-last"),
+    true,
+  );
+  const last = shown.at(-1)!;
+  app.notifications.update(state([task(key), ended("agent:pip:b")], "gateway-last"), true);
+  expect(last.closes).toBe(1);
+  // What is kept is what a stop closes: the limit's worth, no more.
+  app.notifications.stop();
+  expect(shown.filter((each) => each.closes > 0)).toHaveLength(MAX_REQUESTS_KEPT);
 });

@@ -279,6 +279,9 @@ export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have
 const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
   platform === "darwin" || platform === "win32" ? platform : "other";
 
+/** At most this many question and approval notifications are kept past the bound, on macOS. */
+export const MAX_REQUESTS_KEPT = 64;
+
 export function startNotifications(options: {
   system: SystemNotifier;
   file: NotificationFile;
@@ -370,6 +373,9 @@ export function startNotifications(options: {
   };
   // Whether a notice counts toward the bound: all but a question's or an approval's on macOS.
   const bounded = (notice: HomeNotice) => !mac || requestIdOf(notice) === undefined;
+  // Those kept outside it are at most `MAX_REQUESTS_KEPT`, whatever keeps them from settling here
+  // (a computer paired again under a new id, say): past that the oldest is let go, not closed, so
+  // it stays up as main leaves one.
   // A new one fits once one kept is up: that one is closed for it.
   const room = (notice: HomeNotice) => {
     if (!bounded(notice)) return true;
@@ -379,12 +385,15 @@ export function startNotifications(options: {
   const trim = () => {
     for (;;) {
       const counted = shown.filter((each) => bounded(each.notice));
-      if (counted.length <= MAX_NOTICES_SHOWN) return;
+      if (counted.length <= MAX_NOTICES_SHOWN) break;
       const oldest = counted.find((each) => each.up);
-      if (oldest === undefined) return;
+      if (oldest === undefined) break;
       forget(oldest);
       oldest.handle!.close();
     }
+    const outside = shown.filter((each) => !bounded(each.notice));
+    for (const kept of outside.slice(0, Math.max(0, outside.length - MAX_REQUESTS_KEPT)))
+      forget(kept);
   };
   const next = () => {
     while (waiting.length > 0 && room(waiting[0]!)) show(waiting.shift()!);
