@@ -310,6 +310,48 @@ test("#2761: previewing local checks neither runs tools nor saves or revokes a p
   }
 });
 
+test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {
+  const { put, run } = repository();
+  const check = (title: string, modifier = "") => `test${modifier}("${title}", () => {});\n`;
+  put("test/data.test.ts", check("#2761 #2761: repeats an issue"));
+  put("visual/example.spec.ts", check("#2761: opens") + check("later", ".skip"));
+  const started = vi.fn();
+  await expect(run(["--plan"], started)).resolves.toEqual({});
+  await expect(run([], started)).rejects.toThrow(
+    /data\.test\.ts: duplicate id.*\nvisual\/example\.spec\.ts:2: test\.skip/,
+  );
+  expect(started).not.toHaveBeenCalled();
+  put("test/data.test.ts", check("#2761: reads data"));
+  put("visual/example.spec.ts", check("#2761: opens"));
+  for (const path of [
+    "e2e-packaged/launch.spec.ts",
+    "apps/mobile/build/temp.test.ts",
+    "test/parity.test.ts",
+  ])
+    put(path, check("#2761 #2761: excluded"));
+  expect((await run()).vitest).toBeDefined();
+  put("test/data.test.ts", check("#2761:"));
+  await expect(run([], started)).rejects.toThrow("empty title");
+  expect(started).not.toHaveBeenCalled();
+});
+
+test("#2761: a removed JavaScript helper still checks callers that import the old path", async () => {
+  const { put, git, run } = repository();
+  const script = ".github/scripts/sample-helper.mjs";
+  put(script, "export const sample = 1;");
+  put("test/use.test.ts", 'import "../.github/scripts/sample-helper.mjs";');
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "helper");
+  git("mv", script, ".github/scripts/moved-helper.mjs");
+  expect((await run()).vitest).toEqual(["run"]);
+  put("test/use.test.ts", 'import "../.github/scripts/moved-helper.mjs";');
+  const moved = await run();
+  expect(moved.vitest?.[0]).toBe("related");
+  expect(moved.vitest).toContain("./.github/scripts/moved-helper.mjs");
+  git("rm", "-f", ".github/scripts/moved-helper.mjs");
+  expect((await run()).vitest).toEqual(["run"]);
+});
+
 test("#2761: JavaScript edits select related tests without a TypeScript build", async () => {
   const { put, run } = repository();
   put(".github/scripts/stale-drafts.mjs");

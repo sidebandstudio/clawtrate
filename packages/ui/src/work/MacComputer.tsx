@@ -19,16 +19,17 @@ function stateOf(view: MacView | null) {
 /** The preview is kept only here, for as long as this tab of this task is visible. */
 export function MacComputer({
   name,
-  paired,
+  mode,
   taskKey,
   stamp,
 }: {
   name: string;
-  paired: boolean;
+  mode: "local" | "paired" | "watch";
   taskKey: string;
   stamp: HelloStamp;
 }) {
   const bridge = useBridge();
+  const paired = mode === "paired";
   const [view, setView] = useState<(MacView & { until?: number }) | null>(null);
   const [windowId, setWindowId] = useState<string | null>(null);
   const expanded = windowId !== null;
@@ -180,10 +181,14 @@ export function MacComputer({
       }
     }
   };
-  const state = stateOf(view);
+  const state = mode === "watch" && view?.status === "frame" ? "Live" : stateOf(view);
   const desktop =
     view?.status === "frame" ? (
-      <img alt="Mac desktop" draggable={false} src={`data:image/jpeg;base64,${view.jpeg}`} />
+      <img
+        alt={mode === "watch" ? `Desktop of ${name}` : "Mac desktop"}
+        draggable={false}
+        src={`data:image/jpeg;base64,${view.jpeg}`}
+      />
     ) : null;
   return (
     <>
@@ -199,7 +204,12 @@ export function MacComputer({
         }}
       >
         <span className="mac-thumbnail">{desktop ?? <ScreenIcon aria-hidden="true" />}</span>
-        <span role="status" data-working={state === "Working"}>
+        {mode === "watch" && (
+          <span className="screen-name" title={name}>
+            {name}
+          </span>
+        )}
+        <span role="status" data-working={state === "Working" || state === "Live"}>
           {state}
         </span>
       </button>
@@ -210,7 +220,7 @@ export function MacComputer({
         onKeyDown={(event) => event.stopPropagation()}
         onClose={() => {
           setWindowId(null);
-          if (paired) setView(null);
+          if (mode !== "local") setView(null);
         }}
         onCancel={(event) => event.stopPropagation()}
       >
@@ -223,24 +233,33 @@ export function MacComputer({
           >
             <BackIcon aria-hidden="true" />
           </button>
-          <div role="group" aria-label="Control">
-            <button
-              type="button"
-              aria-pressed={view?.control === false || !!view?.occupied}
-              disabled={busy || !view}
-              onClick={() => void control(false)}
-            >
-              Watching
-            </button>
-            <button
-              type="button"
-              aria-pressed={view?.control === true && !view.occupied}
-              disabled={busy || !view || (paired && !full)}
-              onClick={() => void control(true)}
-            >
-              Take control
-            </button>
-          </div>
+          {mode === "watch" ? (
+            <span className="screen-caption">
+              <span className="screen-name" title={name}>
+                {name}
+              </span>
+              <span>View only</span>
+            </span>
+          ) : (
+            <div role="group" aria-label="Control">
+              <button
+                type="button"
+                aria-pressed={view?.control === false || !!view?.occupied}
+                disabled={busy || !view}
+                onClick={() => void control(false)}
+              >
+                Watching
+              </button>
+              <button
+                type="button"
+                aria-pressed={view?.control === true && !view.occupied}
+                disabled={busy || !view || (paired && !full)}
+                onClick={() => void control(true)}
+              >
+                Take control
+              </button>
+            </div>
+          )}
         </header>
         <div className="mac-display">
           {expanded &&

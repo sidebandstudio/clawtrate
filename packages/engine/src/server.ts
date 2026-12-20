@@ -123,6 +123,7 @@ export interface EngineServerOptions {
   computer?: { host: string; os: string; arch: string };
   /** Only a Mac host with the private viewer can offer this to paired managers. */
   macComputer?: true;
+  virtualScreen?: true;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -582,7 +583,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const [needs, table] =
       frame.t === "read"
         ? [readScope(kind), readTable]
-        : [callScope(kind, options.macComputer), callers];
+        : [callScope(kind, options.macComputer, options.virtualScreen), callers];
     // A session without the scope must get the same refusal with or without the feature.
     if (needs !== undefined && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
@@ -885,6 +886,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       routineGuards: true,
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
+      ...(options.virtualScreen && scopes.includes("manage") && { virtualScreen: true as const }),
       ...welcomed,
       scopes: [...scopes],
       ...session,

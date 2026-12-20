@@ -6,6 +6,7 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { basename, dirname, extname, join } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
 import { TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
+import { checkedTest, checkTitles } from "../test/parity.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -20,6 +21,7 @@ function defaultBase(cwd: string): string {
   return "HEAD";
 }
 
+const scriptFile = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 const typed = (file: string) => /\.[cm]?tsx?$/.test(file);
 const projectConfig = (file: string) =>
   /^(?:pnpm-(?:workspace|lock)\.yaml|\.npmrc|vitest\.config\.ts)$/.test(file) ||
@@ -80,7 +82,7 @@ type Changes = ReturnType<typeof changes>;
 // If Git can't identify the move or any untouched file still names the module,
 // there may be a consumer that Vitest's current import graph cannot see.
 function coveredRemovals(cwd: string, { base, files, deleted }: Changes): boolean {
-  const removed = deleted.filter(typed);
+  const removed = deleted.filter(scriptFile);
   const names = new Set(files);
   const pairs = spawnSync(
     "git",
@@ -93,7 +95,7 @@ function coveredRemovals(cwd: string, { base, files, deleted }: Changes): boolea
   for (let i = 0; i + 2 < fields.length; i += 3) {
     const next = fields[i + 2]!;
     const before = fields[i + 1]!;
-    if (typed(next) && names.has(next) && !testFile(next)) moved.add(before);
+    if (scriptFile(next) && names.has(next) && !testFile(next)) moved.add(before);
   }
   const patterns: string[] = [];
   for (const file of removed) {
@@ -217,8 +219,19 @@ type Runner = (name: string, script: string, args: string[]) => void;
 
 async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
   const { files, deleted } = inputs;
-  const scripts = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+  const scripts = files.filter(scriptFile);
   const paths = (list: string[]) => list.map((file) => `./${file}`);
+  const tests = files.filter(checkedTest);
+  if (tests.length) {
+    if (preview) console.log(`[check:changed] test titles (${tests.length})`);
+    else {
+      const problems = checkTitles(
+        cwd,
+        tests.filter((file) => lstatSync(join(cwd, file)).isFile()),
+      );
+      if (problems.length) throw new Error(problems.join("\n"));
+    }
+  }
   if (scripts.length) run("oxlint", "node_modules/oxlint/bin/oxlint", paths(scripts));
   if ([...files, ...deleted].some((file) => file.startsWith("packages/machines/src/"))) {
     if (preview) console.log("[check:changed] machines guard");
@@ -236,7 +249,7 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
     ]);
 
   const sources = scripts.filter(typed);
-  const removed = deleted.some(typed);
+  const removed = deleted.some(scriptFile);
   const all =
     [...files, ...deleted].some(projectConfig) || (removed && !coveredRemovals(cwd, inputs));
   const filters = new Set(

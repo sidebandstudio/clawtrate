@@ -65,6 +65,7 @@ import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/fil
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
+import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
 import {
@@ -684,6 +685,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(log && { log }),
       });
     }
+    const screen =
+      options.control?.platform === "linux" && !tools.computer && virtualScreen(env, record);
     accounts = googleAccounts(record, options.google);
     server = await startEngineServer({
       record,
@@ -693,7 +696,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
-      // The packaged Mac helper is the only standalone host. An embedded app keeps its local path.
+      ...(screen && { virtualScreen: true as const }),
       ...(options.control?.platform === "darwin" &&
         options.computerHost?.preview &&
         tools.computer && { macComputer: true as const }),
@@ -714,6 +717,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...accounts.callers,
         ...botCallers({ record, botsRoot, profile }),
         ...tools.computer,
+        ...(screen && { "computer.view": screen }),
         ...uploads.callers,
         ...heldUntilWorking(namer.callers),
         ...heldUntilWorking(asker.callers),

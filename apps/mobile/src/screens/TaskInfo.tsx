@@ -43,6 +43,7 @@ import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { TaskComputer } from "../components/TaskComputer.tsx";
+import { VirtualScreen } from "../components/VirtualScreen.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
@@ -906,6 +907,22 @@ export function TaskInfo({
             ) : (
               <NameValueRow label="Model" labelProps={{ color: "text-muted" }} value={summary} />
             )}
+            {!preview &&
+              online &&
+              engine &&
+              state.connection.virtualScreen &&
+              state.connection.scopes.includes("manage") && (
+                <VirtualScreen
+                  key={JSON.stringify([
+                    opened.gatewayId,
+                    opened.target,
+                    state.connection.hello,
+                    task.key,
+                  ])}
+                  taskKey={task.key}
+                  stamp={{ ...opened, hello: state.connection.hello }}
+                />
+              )}
             {context && (
               <NameValueRow
                 label="Context"
