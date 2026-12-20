@@ -51,7 +51,7 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - Each bot runs on the agent program installed on that machine, Claude Code or Codex, and on the person's own subscription to it, chosen when the bot is made.
 - Control over each bot: its model and reasoning effort, whether it asks before changes, its job, its instructions and its memory.
 - The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with approvals and questions. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → General.
-- Routines, search across bots, tasks and messages, each subscription's limits under Usage, and the subscriptions under Providers.
+- Routines, search across bots, tasks and messages, each plan's limits under Your plan, and the subscriptions under Subscriptions.
 - A person who used OpenClaw brings their bots over, with their chats, memory, skills and files.
 
 ## A small glossary
