@@ -18,8 +18,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): { root: Node; update(element: unknown): void; unmount(): void };
   act(work: () => void | Promise<void>): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const QUOTE: ReplyQuote = {
   messageId: "m-old",
   at: 0,
