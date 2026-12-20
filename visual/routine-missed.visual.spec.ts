@@ -6,6 +6,14 @@ import { OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 // Already Sunday in the viewer's zone, still Saturday in New York.
 const now = Date.parse("2026-12-20T02:00:00Z");
 const old = 'The routine "Earlier" was missed at 2026-12-18 07:30 (America/New_York).';
+const earlier: TranscriptItem = {
+  id: "old",
+  messageId: "old",
+  timestamp: now,
+  role: "system",
+  model: null,
+  blocks: [{ kind: "text", text: old }],
+};
 const longName = "Check the overnight backups and send the list of files that need another copy";
 
 function missed(day: number, name: string): TranscriptItem {
@@ -50,7 +58,7 @@ async function open(page: Page, theme: Theme, computer: string, items: Transcrip
           connection: { ...state.connection, engine: true, computer },
           transcripts: {
             ...state.transcripts,
-            [task]: { ...chat, items: [...chat.items, ...items] },
+            [task]: { ...chat, items },
           },
         };
       });
@@ -62,21 +70,14 @@ async function open(page: Page, theme: Theme, computer: string, items: Transcrip
 
 for (const theme of ["dark", "light"] as const) {
   test.describe(`#3612: missed routines in ${theme}`, () => {
-    test.use({ timezoneId: "UTC" });
+    test.use({ ...contextFor(SIZES[0]!, theme), timezoneId: "UTC" });
     test("#3612: days and clocks are the routine's, and older messages stay as written", async ({
       page,
     }) => {
       const elsewhere = missed(17, "A_B");
       elsewhere.missedRun!.timeZone = "Unknown/Zone";
       await open(page, theme, "this computer", [
-        {
-          id: "old",
-          messageId: "old",
-          timestamp: now,
-          role: "system",
-          model: null,
-          blocks: [{ kind: "text", text: old }],
-        },
+        earlier,
         missed(11, "Weekly report"),
         missed(12, "Last week"),
         missed(16, "Garden"),
@@ -94,6 +95,9 @@ for (const theme of ["dark", "light"] as const) {
         "“Morning brief” didn't run yesterday: This computer was away at 7:30 AM.",
         "“Backups” didn't run today: This computer was away at 7:30 AM.",
       ]);
+      await expect(page.getByTestId("transcript")).toHaveScreenshot(
+        `routine-missed-${theme}-1440.png`,
+      );
     });
     test.describe("phone width", () => {
       test.use(
@@ -103,7 +107,7 @@ for (const theme of ["dark", "light"] as const) {
         ),
       );
       test("#3612: a long routine name wraps with the other computer's name", async ({ page }) => {
-        await open(page, theme, "Garden studio", [missed(18, longName)]);
+        await open(page, theme, "Garden studio", [earlier, missed(18, longName)]);
         const line = page.getByTestId("engine-line");
         await expect(line).toHaveText(
           `“${longName}” didn't run yesterday: Garden studio was away at 7:30 AM.`,
@@ -115,6 +119,9 @@ for (const theme of ["dark", "light"] as const) {
               el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth,
           ),
         ).toBe(true);
+        await expect(page.getByTestId("transcript")).toHaveScreenshot(
+          `routine-missed-${theme}-phone.png`,
+        );
       });
     });
   });
