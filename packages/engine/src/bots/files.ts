@@ -131,10 +131,13 @@ function removeIfMade(path: string, made: Stats | undefined, remove: (path: stri
   }
 }
 
-/** Flushes a folder's list of names, so a rename into it survives a power cut. */
+/**
+ * Flushes a folder's list of names, so a rename into it survives a power cut. Only a folder is
+ * opened, and without waiting: a pipe or anything else put in its place fails at once.
+ */
 export function flushFolder(path: string): void {
   if (process.platform === "win32") return;
-  const fd = openSync(path, constants.O_RDONLY);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NONBLOCK);
   try {
     fsyncSync(fd);
   } finally {
@@ -369,7 +372,13 @@ export function writeFile(
     removeIfMade(temp, made, unlinkSync);
     throw error;
   }
-  flushFolder(parent);
+  // The file is in place: a folder that can't be flushed leaves only its surviving a power cut
+  // unsure, so the write still stands.
+  try {
+    flushFolder(parent);
+  } catch {
+    // Nothing to undo.
+  }
 }
 
 /** Writes a new file in a folder only this code knows yet, flushed. */

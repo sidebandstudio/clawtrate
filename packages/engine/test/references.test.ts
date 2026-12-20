@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
+  linkSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -13,6 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
+import { flushFolder } from "../src/bots/files.ts";
 import {
   REFERENCE_GONE,
   REFERENCE_NAME_REFUSED,
@@ -497,5 +499,39 @@ describe("references a person gives a bot", () => {
       refused: "Not a plain file.",
     });
     expect(pipe.waited()).toBe(false);
+  });
+
+  it("#3868 review: a folder flush never waits on a pipe in the folder's place", () => {
+    const at = join(tempDir("references-flush-"), "references");
+    const pipe = pipeAt(at);
+    expect(() => flushFolder(at)).toThrow();
+    expect(pipe.waited()).toBe(false);
+  });
+
+  it("#3868 review: a file in place stands though its folder can't be flushed", () => {
+    const { folder, call, read } = setUp();
+    call("bot.reference.add", { name: "notes.txt", text: "Bring the passport.\n" });
+    const references = join(folder, "references");
+    // Written into and walked through, but not opened to list or flush.
+    chmodSync(references, 0o300);
+    onTestFinished(() => chmodSync(references, 0o755));
+    expect(call("bot.reference.add", { name: "trip.txt", text: TRIP })).toEqual({ value: {} });
+    chmodSync(references, 0o755);
+    expect(readFileSync(join(references, "trip.txt"), "utf8")).toBe(TRIP);
+    expect(read("bot.reference", { name: "trip.txt" })).toEqual({
+      value: { name: "trip.txt", text: TRIP },
+    });
+  });
+
+  it("#3868 review: a file with a second name is missing to read and refused to give, so the two agree", () => {
+    const { folder, call, read } = setUp();
+    call("bot.reference.add", { name: "trip.txt", text: TRIP });
+    const at = join(folder, "references", "trip.txt");
+    linkSync(at, join(folder, "trip-elsewhere.txt"));
+    expect(read("bot.reference", { name: "trip.txt" })).toEqual({ refused: REFERENCE_GONE });
+    expect(call("bot.reference.add", { name: "trip.txt", text: "Something else.\n" })).toEqual({
+      refused: "Not a plain file.",
+    });
+    expect(readFileSync(at, "utf8")).toBe(TRIP);
   });
 });
