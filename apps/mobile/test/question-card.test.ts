@@ -598,7 +598,7 @@ const ROUTE_ASKED = "Which route should I plan for Saturday?";
 /** How the answer to the route reads on the engine: the question above, then the answer. */
 const answered = (answer: string) => `Answer to: ${ROUTE_ASKED} | ${answer}`;
 const ROUTES = ["Lake loop", "Ridge trail", "Town walk"];
-const ASKING: ScriptStep[] = [
+const ASKING = [
   {
     type: "ask",
     id: "route",
@@ -607,7 +607,7 @@ const ASKING: ScriptStep[] = [
     options: ROUTES.map((label, index) => ({ id: `route-${index}`, label })),
   },
   { type: "say", pieces: ["Noted."] },
-];
+] satisfies [ScriptStep, ScriptStep];
 
 /** The app's runtime over the engine's session, as `runtimeOf` makes it over core's client. */
 function engineRuntime(chat: EngineChat): ReturnType<typeof runtimeOf> {
@@ -636,7 +636,7 @@ type Asking = {
 };
 
 /** Your message on an engine whose bot asks in its turn, the card open and waiting. */
-async function askedOnEngine(script = ASKING): Promise<Asking> {
+async function askedOnEngine(script: ScriptStep[] = ASKING): Promise<Asking> {
   const chat = await engineChat([script]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   await chat.session.apply({
@@ -699,8 +699,8 @@ describe("a question with more than four options (#3222)", () => {
   it("#3222: letters every option from A, so VoiceOver reads the fifth with its letter and a tap on it answers", async () => {
     const plans = ["Water", "Weed", "Plant", "Prune", "Rest"];
     const asking = await askedOnEngine([
-      { ...ASKING[0]!, options: plans.map((label, index) => ({ id: `plan-${index}`, label })) },
-      ASKING[1]!,
+      { ...ASKING[0], options: plans.map((label, index) => ({ id: `plan-${index}`, label })) },
+      ASKING[1],
     ]);
     const drawn = await asking.draw();
     expect(["A", "B", "C", "D", "E"].map((letter) => option(drawn, letter).props)).toMatchObject(

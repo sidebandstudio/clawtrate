@@ -33,7 +33,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import { linkedOn } from "../src/engine.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
-import type { Picked, Pickers } from "../src/host/pickers.ts";
+import type { Picked } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { COMPOSER_WORDS, waitWords } from "../src/presentation/composer.ts";
 import { CHAT_MIN } from "../src/presentation/panes.ts";
@@ -192,6 +192,7 @@ function fakePickers() {
     next: { status: "cancelled" } as Picked,
     written: [] as string[],
     files: async () => pickers.next,
+    pasted: () => () => {},
     photos: async (): Promise<Picked> => ({ status: "cancelled" }),
     camera: async (): Promise<Picked> => ({ status: "cancelled" }),
     /** A read waits for this, when the test sets it. */
@@ -244,7 +245,7 @@ async function draw(opened: Opened, storage = memoryStorage(), dark = false): Pr
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     drafts,
     questions: createQuestionDrafts(chat.me.client.store),
-    pickers: pickers as Pickers,
+    pickers,
     attached: createAttached(chat.files, pickers),
   });
   const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock, dark });
@@ -430,7 +431,7 @@ async function waitingOnEngine({
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
-    pickers: pickers as Pickers,
+    pickers,
     attached: createAttached(new AttachmentStore({ newId: () => "file" }), pickers),
   } as unknown as Runtime;
   const bot = {
