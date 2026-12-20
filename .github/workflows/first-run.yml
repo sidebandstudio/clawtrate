@@ -153,8 +153,6 @@ jobs:
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$path" $(tr -d '"' <<< "$existing")
           security default-keychain -d user -s "$path"
-      - name: Build the connection label reader
-        run: swiftc e2e-packaged/first-run/connection-label.swift -o "$RUNNER_TEMP/first-run-connection-label"
       - name: Move Apple developer tools aside
         run: bash e2e-packaged/first-run/without-developer-tools.sh
       - name: Drive the packaged app
