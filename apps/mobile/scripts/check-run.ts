@@ -1,12 +1,5 @@
-// What `pnpm mobile:check` records about its own run, and how it proves that a
-// Simulator device, a gateway instance or a process is its own before it touches
-// it. A run has one random id. The record names the device before creation and
-// adds its identifier once known. Cleanup requires both to match once recorded.
-// The gateway instance is started with the same id as the dev tool's run id
-// (`--run-id`), so the tool refuses to reset an instance another run holds under
-// that name; the runner is identified by its PID and the start time `ps` reports,
-// so a reused PID is not taken for the run. The record is written whole and
-// renamed into place.
+// Record the device's name before creation and its identifier as soon as it exists.
+// Cleanup verifies both, plus the runner's start time in case its PID was reused.
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -15,7 +8,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 export const DEVICE_PREFIX = "Clawtrate checks ";
 
 export type CheckRecord = {
-  /** 48 lowercase hex digits: the dev tool's run id for the instance, and the run's name. */
+  /** A random run identifier, 48 lowercase hex digits. */
   run: string;
   pid: number;
   /** When the runner started, as `ps -o lstart` prints it. */
@@ -24,7 +17,6 @@ export type CheckRecord = {
   device: string | null;
   /** The name reserved before creation. Older records only have a device identifier. */
   deviceName?: string;
-  instance: string;
 };
 
 export function newRun(): string {
@@ -33,10 +25,6 @@ export function newRun(): string {
 
 export function deviceName(run: string): string {
   return `${DEVICE_PREFIX}${run}`;
-}
-
-export function instanceName(run: string): string {
-  return `ios-${run.slice(0, 12)}`;
 }
 
 /** A device is the run's when its identifier is the one the run recorded and its name is the run's. */
@@ -53,8 +41,6 @@ export function readRecord(path: string): CheckRecord | null {
       !/^[0-9a-f]{48}$/.test(value.run) ||
       typeof value.pid !== "number" ||
       typeof value.started !== "string" ||
-      typeof value.instance !== "string" ||
-      value.instance !== instanceName(value.run) ||
       (value.deviceName !== undefined && value.deviceName !== deviceName(value.run)) ||
       (value.device !== null && typeof value.device !== "string")
     )
