@@ -20,6 +20,7 @@ type Fixture = {
     sent: BridgeCommand[];
     holdSnapshots(): void;
     releaseSnapshots(): void;
+    openLink(raw: string): void;
   };
 };
 
@@ -383,4 +384,72 @@ test("#3721: rename and settle on another machine use the chosen task and its en
         stamp: expect.objectContaining({ gatewayId: "studio-engine" }),
       }),
     ]);
+});
+
+test("F-248: a chat link opens its task on its own machine and adds its words to the draft, unsent", async ({
+  page,
+}) => {
+  const studio = "0f1e2d3c-4b5a-4968-8776-655443322110";
+  const task = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+  await homes(page);
+  // The engine's ids: the machine's engine id, and the task's id as its key.
+  await page.evaluate(
+    ({ studio, task }) =>
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+        ...state,
+        botHomes: state.botHomes!.map((home) =>
+          home.id !== "studio"
+            ? home
+            : {
+                ...home,
+                gatewayId: studio,
+                tasksByBot: {
+                  ...home.tasksByBot,
+                  otto: home.tasksByBot.otto!.map((each) =>
+                    each.title === "Studio storage" ? { ...each, key: task } : each,
+                  ),
+                },
+              },
+        ),
+      })),
+    { studio, task },
+  );
+  const input = page.locator(".composer-input");
+  await input.fill("Local draft");
+  const notice = page.getByTestId("rail-notice");
+  const open = (raw: string) =>
+    page.evaluate((raw) => (window as unknown as Fixture).clawtrateFixture.openLink(raw), raw);
+  const link = (rest: string) => `clawtrate://chat?bot=otto&gateway=${studio}&${rest}`;
+
+  await open(link(`task=${task}&text=Check%20the%20backups`));
+  await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, Studio/);
+  await expect(page.getByRole("button", { name: /^Studio storage, .*Studio/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(input).toHaveValue("Check the backups");
+  await expect(input).toBeFocused();
+  await expect(notice).toHaveText(/Link text added to your draft\. Nothing was sent\./);
+
+  // A second link adds after the draft; it never replaces it.
+  await open(link(`task=${task}&text=And%20the%20logs`));
+  await expect(input).toHaveValue("Check the backups\n\nAnd the logs");
+
+  await open(link(`task=${"b".repeat(8)}-0000-4000-8000-000000000000&text=Hi`));
+  await expect(notice).toHaveText(/That task isn't on Studio any more\./);
+  await open(
+    `clawtrate://chat?bot=otto&gateway=${"c".repeat(8)}-0000-4000-8000-000000000000&text=Hi`,
+  );
+  await expect(notice).toHaveText(/That chat is on a machine this Mac isn't paired with\./);
+  await open(link("text=Hi&send=1"));
+  await expect(notice).toHaveText(/That link can't be opened\./);
+  await expect(input).toHaveValue("Check the backups\n\nAnd the logs");
+
+  // Nothing was sent, and This Mac's draft is where it was.
+  const sent = await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.sent.map((command) => command.type),
+  );
+  expect(sent).not.toContain("sendMessage");
+  await otto(page, "This Mac").click();
+  await expect(input).toHaveValue("Local draft");
 });

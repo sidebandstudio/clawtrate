@@ -33,6 +33,37 @@ describe("Clawtrate links", () => {
     expect(parseChatLink(`clawtrate://chat?bot=7&gateway=${GATEWAY}&text=x`)?.bot).toBe("7");
   });
 
+  it("F-248: reads an engine's id and a task's id, the ids the engine gives", () => {
+    const engine = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    const task = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+    expect(
+      parseChatLink(`clawtrate://chat?bot=pip&gateway=${engine}&task=${task}&text=Hi`),
+    ).toEqual({ bot: "pip", gateway: engine, task, text: "Hi" });
+    expect(parseChatLink(`clawtrate://chat?bot=pip&gateway=${engine}&text=Hi`)).toEqual({
+      bot: "pip",
+      gateway: engine,
+      text: "Hi",
+    });
+    for (const wrong of [
+      engine.toUpperCase(),
+      engine.replaceAll("-", ""),
+      `${engine}0`,
+      `{${engine}}`,
+      "",
+      "%30f1e2d3c-4b5a-4968-8776-655443322110x",
+    ]) {
+      expect(parseChatLink(`clawtrate://chat?bot=pip&gateway=${wrong}&text=Hi`), wrong).toBeNull();
+      expect(
+        parseChatLink(`clawtrate://chat?bot=pip&gateway=${engine}&task=${wrong}&text=Hi`),
+        wrong,
+      ).toBeNull();
+    }
+    expect(
+      parseChatLink(`clawtrate://chat?bot=pip&gateway=${engine}&task=${task}&task=${task}&text=x`),
+      "a task given twice",
+    ).toBeNull();
+  });
+
   it("F-248: decodes each value once, as UTF-8, with a plus kept only when it is escaped", () => {
     expect(parseChatLink(link("1%2B1%3D2"))?.text).toBe("1+1=2");
     expect(parseChatLink(link("100%2525"))?.text, "decoded once").toBe("100%25");

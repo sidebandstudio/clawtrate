@@ -7,6 +7,7 @@ import {
   GIVE_UP_MS,
   type AvatarChoice,
   type AvatarVariation,
+  type ChatLinkDelivery,
   type ConnectionState,
   type DiscoveryState,
   type MachineWait,
@@ -17,6 +18,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -506,7 +508,20 @@ function useCheckLine(connection: ConnectionState | undefined): CheckLine | null
 const SheetOpener = createContext<(link?: string, onConnected?: () => void) => void>(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
 
-/** Holds the sheet for the window, and opens it for a setup link from another app. */
+/**
+ * The latest chat link the host gave, held until the sidebar can open it: one that launched the app
+ * arrives before there is a sidebar. `done` lets go of that link, not of a newer one.
+ */
+const HeldChatLink = createContext<{
+  link: Exclude<ChatLinkDelivery, { status: "pair" }> | null;
+  done: (id: number) => void;
+}>({ link: null, done: () => {} });
+export const useHeldChatLink = () => useContext(HeldChatLink);
+
+/**
+ * Holds the sheet for the window, and opens it for a setup link from another app. A chat link is
+ * held for the sidebar (`useHeldChatLink`).
+ */
 export function OtherComputerSheetProvider({
   here,
   children,
@@ -520,18 +535,27 @@ export function OtherComputerSheetProvider({
     at: number;
     onConnected?: (() => void) | undefined;
   } | null>(null);
+  const [chatLink, setChatLink] = useState<Exclude<ChatLinkDelivery, { status: "pair" }> | null>(
+    null,
+  );
   useEffect(
     () =>
       bridge.onChatLink?.((delivery) => {
         if (delivery.status === "pair") setOpen({ link: delivery.link, at: delivery.id });
+        else setChatLink(delivery);
       }),
     [bridge],
   );
+  const done = useCallback(
+    (id: number) => setChatLink((held) => (held?.id === id ? null : held)),
+    [],
+  );
+  const held = useMemo(() => ({ link: chatLink, done }), [chatLink, done]);
   return (
     <SheetOpener.Provider
       value={(link = "", onConnected) => setOpen({ link, at: Date.now(), onConnected })}
     >
-      {children}
+      <HeldChatLink.Provider value={held}>{children}</HeldChatLink.Provider>
       {open && (
         <ConnectOtherSheet
           key={open.at}
