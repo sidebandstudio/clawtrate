@@ -134,6 +134,24 @@ describe("the status line", () => {
     expect(view.startedAt).toBe(NOW - 42_000);
   });
 
+  it("#3080: while reply text arrives the line says Writing, and Thinking again once the reply is whole", () => {
+    const writing = run({ text: "The backup fin", textComplete: false });
+    expect(statusLineFor(writing, transcript([writing]), live)).toMatchObject({
+      state: "thinking",
+      phrase: "Writing",
+      tone: "live",
+    });
+    const whole = run({ text: "The backup finished.", textComplete: true });
+    expect(statusLineFor(whole, transcript([whole]), live).phrase).toBe("Thinking");
+    // A running action still names the action.
+    const reading = run({
+      text: "First a look.",
+      textComplete: false,
+      steps: [step("read", { path: "a.log" })],
+    });
+    expect(statusLineFor(reading, transcript([reading]), live).phrase).toBe("Reading a.log");
+  });
+
   it("F-082: a running step's title is the phrase; a reasoning step or none is Thinking", () => {
     const reading = run({
       steps: [step("read", { path: "/var/log/backup/backup-2026-11-15.log" })],
