@@ -30,7 +30,8 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 };
 
 type Job = { needs?: string | string[]; if?: string; name?: string; steps: { run?: string }[] };
-const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
+const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+const workflow = yaml.load(ci) as {
   on: Record<string, unknown>;
   jobs: Record<string, Job>;
 };
@@ -412,6 +413,13 @@ describe("ci.yml", () => {
       const output = SWITCHES[job as keyof typeof SWITCHES];
       expect(workflow.jobs[job]!.if, job).toBe(`needs.changes.outputs.${output} == 'true'`);
     }
+  });
+
+  it("omits duplicate light scenes only for pull requests and merge groups", () => {
+    expect(ci).toContain(
+      "CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}",
+    );
+    expect(ci.match(/CLAWTRATE_VISUAL_LIGHT/g)).toHaveLength(1);
   });
 
   it("ends in one check that needs every other job", () => {
