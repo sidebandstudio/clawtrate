@@ -5,9 +5,9 @@
 //
 // It keeps what the agent was given: each turn's text and each steer's words, the second also as a
 // promise a check can wait on. It can hold the next session the engine opens, as an agent's program
-// can take its time to start, so a check can act while the engine runs a turn its agent does not
-// have yet. Its record is read once it has closed (the engine holds it while it runs), by the
-// engine's own order of events.
+// can take its time to start, or the next turn an open session is given, so a check can act while
+// the engine runs a turn its agent does not have yet. Its record is read once it has closed (the
+// engine holds it while it runs), by the engine's own order of events.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -38,6 +38,8 @@ export type SteeringEngine = {
   steered(text: string): Promise<void>;
   /** Holds the next session the engine opens; it opens once the function returned is called. */
   holdNextOpening(): () => void;
+  /** Holds the next turn a session is given; the agent has it once the function returned is called. */
+  holdNextStart(): () => void;
   /** Stops the web host and closes the engine; its record stays until `stop`. */
   close(): Promise<void>;
   /** Every event of the closed engine's record, in the engine's order. */
@@ -51,6 +53,7 @@ export async function startSteeringEngine(): Promise<SteeringEngine> {
   const steers: string[] = [];
   const waiting = new Map<string, () => void>();
   let hold: Promise<void> | null = null;
+  let holdStart: Promise<void> | null = null;
   const scripted = scriptedAgents({ canSteer: true }).get(AGENTS[0]!)!;
   const adapter: AgentAdapter = {
     kind: "scripted",
@@ -62,7 +65,10 @@ export async function startSteeringEngine(): Promise<SteeringEngine> {
       const session = await scripted.openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
-        startTurn(turn) {
+        async startTurn(turn) {
+          const held = holdStart;
+          holdStart = null;
+          if (held !== null) await held;
           turns.push(turn.text);
           return session.startTurn(turn);
         },
@@ -120,6 +126,11 @@ export async function startSteeringEngine(): Promise<SteeringEngine> {
         let open = () => {};
         hold = new Promise<void>((resolve) => (open = resolve));
         return open;
+      },
+      holdNextStart() {
+        let start = () => {};
+        holdStart = new Promise<void>((resolve) => (start = resolve));
+        return start;
       },
       close,
       events() {

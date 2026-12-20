@@ -819,6 +819,12 @@ export type Run = {
    */
   steers?: string[];
   /**
+   * On the engine, while the run's turn runs: whether a message sent now steers it, as the engine
+   * decides (`Turn.canSteer`, and no Stop asked). False, the message waits for a turn of its own.
+   * Absent on a gateway's run and on a turn that is not running.
+   */
+  steerable?: boolean;
+  /**
    * A history read asked after the run ended held every row of it (`historyCoversRun`): what
    * history shows after its messages is all the gateway wrote of it. Only then is the run said to
    * have given nothing back (`unansweredMessage`, #1244). Absent otherwise.

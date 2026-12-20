@@ -830,13 +830,17 @@ export function Composer({
   // Done, and every key that would send while the bar is up: the words land, and nothing is sent.
   const finishDictation = () => dictation?.done();
 
-  const runId = transcript?.runs.find((run) => run.state !== "queued" && isLive(run))?.id ?? null;
+  const live = transcript?.runs.find((run) => run.state !== "queued" && isLive(run));
+  const runId = live?.id ?? null;
+  // On the engine the engine decides, by its running turn: a message sent now steers it, or waits
+  // for a turn of its own. Only that one is offered, as on the iPhone.
+  const decided = live?.steerable === undefined ? null : live.steerable ? "steer" : "queue";
   const view: ComposerView = composerFor(transcript, {
     bot: bot.name,
     connected,
     holding: holding !== null,
     engine,
-    chosen: chosen && chosen.run === runId ? chosen.mode : null,
+    chosen: decided ?? (chosen && chosen.run === runId ? chosen.mode : null),
   });
 
   // Checked as drawn, against the gateway's current policy: a reconnect that changed it
@@ -1721,7 +1725,8 @@ export function Composer({
     // A held Enter that pressed Done may still be repeating after focus returns here.
     if (dictation && event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
-    else if (event.altKey) void sendAs("queue");
+    // Where the engine steers, Option-Enter can't queue: it sends as Enter does.
+    else if (event.altKey && decided !== "steer") void sendAs("queue");
     else void sendAs(view.mode);
   };
 
@@ -2041,28 +2046,38 @@ export function Composer({
           },
         ]
       : [
-          view.menu === "hold"
-            ? {
-                kind: "radio",
-                label: sendLabel,
-                hint: "↵",
-                checked: true,
-                onSelect: () => pick("hold"),
-              }
-            : {
-                kind: "radio",
-                label: "Request a steer",
-                hint: "↵",
-                checked: view.mode === "steer",
-                onSelect: () => pick("steer"),
-              },
-          {
-            kind: "radio",
-            label: "Queue after this turn",
-            hint: "⌥↵",
-            checked: view.mode === "queue",
-            onSelect: () => pick("queue"),
-          },
+          ...(view.menu === "hold"
+            ? [
+                {
+                  kind: "radio" as const,
+                  label: sendLabel,
+                  hint: "↵",
+                  checked: true,
+                  onSelect: () => pick("hold"),
+                },
+              ]
+            : decided === "queue"
+              ? []
+              : [
+                  {
+                    kind: "radio" as const,
+                    label: "Request a steer",
+                    hint: "↵",
+                    checked: view.mode === "steer",
+                    onSelect: () => pick("steer"),
+                  },
+                ]),
+          ...(decided === "steer"
+            ? []
+            : [
+                {
+                  kind: "radio" as const,
+                  label: "Queue after this turn",
+                  hint: decided === "queue" && view.menu !== "hold" ? "↵" : "⌥↵",
+                  checked: view.mode === "queue",
+                  onSelect: () => pick("queue"),
+                },
+              ]),
           {
             kind: "item",
             label: "Start as new task",
