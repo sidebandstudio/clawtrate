@@ -162,6 +162,24 @@ test("#2761: an unknown typecheck filter cannot pass by running zero projects", 
   expect(() => discoverConfigs(["packages/missing/"])).toThrow("No typecheck config");
 });
 
+test("#3786: Swift edits run the iPhone checks without starting a TypeScript build", async () => {
+  const { put, run } = repository();
+  put("apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift");
+  put("apps/mobile/test/fixtures/vertical-bar.swift");
+  const calls = await run();
+  expect(calls.typecheck).toBeUndefined();
+  expect(calls.vitest).toEqual(["run", "./apps/mobile/test/swift.test.ts"]);
+  put("apps/mobile/test/fixtures/brief-vector.json");
+  put("apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift");
+  expect((await run()).vitest).toEqual(
+    expect.arrayContaining([
+      "./apps/mobile/test/swift.test.ts",
+      "./apps/mobile/test/briefs.test.ts",
+      "./apps/mobile/test/document-previews.test.ts",
+    ]),
+  );
+});
+
 test("#2761: editing DOCX styles checks page layout and tables without a TypeScript build", async () => {
   const { put, run } = repository();
   put("packages/ui/src/work/docx/docx.css");
