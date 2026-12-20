@@ -600,12 +600,25 @@ export function planState({
   // The figure the card leads with is the most used: once its reset has passed, it is no longer
   // the plan's, and no other window stands in for it. So is a reading older than the limit.
   const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
-  const reset = most.resetAt !== null && most.resetAt <= now;
-  if (card === null || reset || now - oldest > LIMIT_STALE_MS)
+  const reset = card === null || (most.resetAt !== null && most.resetAt <= now);
+  const tooOld = live.filter(
+    (each) => each.readAt !== undefined && now - each.readAt > LIMIT_STALE_MS,
+  );
+  // The reading that makes it stale is the one the line names: the leading window's whose reset
+  // passed, else the oldest of those read too long ago. A fresher window beside it is never it.
+  const cause = reset
+    ? most
+    : tooOld.reduce<LimitWindow | null>(
+        (a, b) => (a === null || (b.readAt ?? 0) < (a.readAt ?? 0) ? b : a),
+        null,
+      );
+  if (card === null || cause !== null) {
+    const read = (cause ?? most).readAt;
     return {
       kind: "stale",
-      line: `${last ? `Last read ${last}, too long ago to go by.` : "Its last reading is too old to go by."} It's read again when a bot next runs on this plan.`,
+      line: `${read === undefined ? "Its last reading is too old to go by." : `Last read ${readWhen(read, now)}, too long ago to go by.`} It's read again when a bot next runs on this plan.`,
     };
+  }
   return {
     kind: "shown",
     card,

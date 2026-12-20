@@ -5,7 +5,7 @@ import type { LimitWindow, TaskAsking, WorkCounts } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { foldNeedsYou, settledAfter, type ListedRow } from "../src/needs-you/fold.ts";
 import { needsYouWords, NO_LONGER_WAITING, type NeedsYouRow } from "../src/needs-you/words.ts";
-import { groupRuns, LIMIT_STALE_MS, planState, RUNS_NOTE } from "../src/usage/words.ts";
+import { groupRuns, LIMIT_STALE_MS, planState, readWhen, RUNS_NOTE } from "../src/usage/words.ts";
 
 const asking = (requestId: string, kind: TaskAsking["kind"], prompt: string, more = {}) =>
   ({ requestId, kind, prompt, createdAt: 1, ...more }) as TaskAsking;
@@ -86,21 +86,44 @@ describe("#3783: the list's order and fold", () => {
     expect(foldNeedsYou(rows.slice(0, 3), false)).toMatchObject({ hidden: 0, folds: false });
   });
 
+  const done = () => "done" as const;
+
   it("keeps a request that went as settled until its task asks again", () => {
     const q1 = row(asking("q1", "question", "One?"));
     const q2 = row(asking("q2", "question", "Two?"), "other");
-    const settled = settledAfter([q1, q2], [q2], []);
+    const { settled } = settledAfter([q1, q2], [q2], [], [], done);
     expect(settled.map((each) => each.asking.requestId)).toEqual(["q1"]);
     // Asked again in the same task: the new request is open, and the old one leaves.
     const again = row(asking("q3", "question", "Three?"), q1.taskKey);
-    expect(settledAfter([q2], [q2, again], settled)).toEqual([]);
+    expect(settledAfter([q2], [q2, again], settled, [], () => "waiting").settled).toEqual([]);
     // Each request once, the newest first, at most three.
     const many = ["s1", "s2", "s3", "s4"].map((id) => row(asking(id, "question", "?")));
-    expect(settledAfter(many, [], settled).map((each) => each.asking.requestId)).toEqual([
-      "s1",
-      "s2",
-      "s3",
-    ]);
+    expect(
+      settledAfter(many, [], settled, [], done).settled.map((each) => each.asking.requestId),
+    ).toEqual(["s1", "s2", "s3"]);
+  });
+
+  it("never settles a request its task may still have open: while it waits on another, runs or is queued", () => {
+    const q1 = row(asking("q1", "question", "One?"), "task");
+    const a2 = row(asking("a2", "approval", "Allow?"), "task");
+    // q1 left the list because a2 took its place: the task waits, so q1 is kept aside.
+    let now = settledAfter([q1], [a2], [], [], () => "waiting");
+    expect(now).toEqual({ settled: [], aside: [q1] });
+    // a2 answered, a run goes on, then another is queued: still aside, never settled.
+    for (const status of ["running", "queued"] as const) {
+      now = settledAfter([a2], [], now.settled, now.aside, () => status);
+      expect(now.settled).toEqual([]);
+      expect(now.aside.map((each) => each.asking.requestId)).toEqual(["a2", "q1"]);
+    }
+    // The run ends and the task waits on q1 again: q1 is open, and only a2 stays aside.
+    now = settledAfter([], [q1], now.settled, now.aside, () => "waiting");
+    expect(now).toEqual({ settled: [], aside: [a2] });
+    // q1 answered and the task done: on the record nothing is open, and both are settled.
+    now = settledAfter([q1], [], now.settled, now.aside, done);
+    expect(now.settled.map((each) => each.asking.requestId)).toEqual(["q1", "a2"]);
+    expect(now.aside).toEqual([]);
+    // A task gone from the list settles its rows too.
+    expect(settledAfter([q1], [], [], [], () => undefined).settled).toEqual([q1]);
   });
 });
 
@@ -186,6 +209,35 @@ describe("#3783: a plan's limit, apart from the runs counted", () => {
     // Only a less-used window has reset: the card still shows the one that leads.
     const lesser = plan([window(), window({ label: "5-hour", usedPercent: 5, resetAt: now - 1 })]);
     expect(lesser.kind === "shown" && lesser.card.percent).toBe("38%");
+  });
+
+  it("names the reading that made it stale, never a fresher one beside it", () => {
+    const at = (ms: number) => readWhen(ms, now);
+    const line = (state: ReturnType<typeof plan>) => (state.kind === "shown" ? "" : state.line);
+    // A weekly figure read seven hours ago, and a five-hour one read a minute ago.
+    const old = now - 7 * 3_600_000;
+    const fresh = now - 60_000;
+    const mixed = plan([
+      window({ usedPercent: 83, readAt: old }),
+      window({ label: "5-hour", usedPercent: 11, readAt: fresh, resetAt: now + 3_600_000 }),
+    ]);
+    expect(mixed.kind).toBe("stale");
+    expect(line(mixed)).toContain(`Last read ${at(old)}, too long ago to go by.`);
+    expect(line(mixed)).not.toContain(at(fresh));
+    // The leading window's reset passed, and another window was read since: the reset one is named.
+    const resetRead = now - 2 * 3_600_000;
+    const reset = plan([
+      window({ usedPercent: 80, resetAt: now - 1, readAt: resetRead }),
+      window({ label: "5-hour", usedPercent: 10, readAt: fresh }),
+    ]);
+    expect(line(reset)).toContain(`Last read ${at(resetRead)}, too long ago to go by.`);
+    // A fresh window that leads, beside a less-used one read too long ago: the old one is named.
+    const beside = plan([
+      window({ usedPercent: 60, readAt: fresh }),
+      window({ label: "5-hour", usedPercent: 20, readAt: old, resetAt: now + 3_600_000 }),
+    ]);
+    expect(line(beside)).toContain(`Last read ${at(old)}, too long ago to go by.`);
+    expect(line(beside)).not.toContain(at(fresh));
   });
 
   it("says the day it was last read when that isn't today, and only the time when it is", () => {

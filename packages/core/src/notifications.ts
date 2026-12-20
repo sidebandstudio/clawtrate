@@ -56,8 +56,9 @@ export const MAX_NOTIFICATION_FILE_BYTES =
  */
 export const MAX_NOTIFICATION_READ_MS = 3_000;
 /**
- * The requests told of kept, each by its task: a request asked again after a move away and back
- * (a queued message ran meanwhile, say) is not told again. The oldest is let go first.
+ * The requests told of kept, each with its task and its engine: a request asked again, however its
+ * task's waiting moved meanwhile (another request in its place, a queued message run), is not told
+ * again. The oldest is let go first.
  */
 export const MAX_REQUESTS_TOLD = 64;
 /** How long a "Finished." waits to give way to a question, an approval or a failure of its task. */
@@ -386,14 +387,15 @@ export function createNotifier(options: NotifierOptions) {
     string,
     { timer: unknown; notice: TaskNotice; read?: NoticeState["discovery"]["tasksRead"] }
   >();
-  // Each task's request last told of, at most `MAX_REQUESTS_TOLD`: one request, one notification.
-  const told = new Map<string, string>();
+  // The requests told of, each with its engine and task, at most `MAX_REQUESTS_TOLD`, the oldest
+  // let go first: one request, one notification. Another engine's ids are its own.
+  const told = new Set<string>();
   const firstTold = (notice: TaskNotice): boolean => {
     if (notice.requestId === undefined) return true;
-    if (told.get(notice.taskKey) === notice.requestId) return false;
-    told.delete(notice.taskKey);
-    told.set(notice.taskKey, notice.requestId);
-    if (told.size > MAX_REQUESTS_TOLD) told.delete(told.keys().next().value!);
+    const key = JSON.stringify([notice.gatewayId, notice.taskKey, notice.requestId]);
+    if (told.has(key)) return false;
+    told.add(key);
+    if (told.size > MAX_REQUESTS_TOLD) told.delete(told.values().next().value!);
     return true;
   };
   const release = (key: string) => {
@@ -431,7 +433,6 @@ export function createNotifier(options: NotifierOptions) {
           (gatewayId !== null && gateway.id !== null && gateway.id !== gatewayId));
       if (moved) {
         for (const key of [...held.keys()]) release(key);
-        told.clear();
         before = null;
       }
       gateway = { url: gatewayUrl, id: gatewayId ?? (moved ? null : (gateway?.id ?? null)) };

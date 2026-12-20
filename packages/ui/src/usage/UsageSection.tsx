@@ -342,19 +342,21 @@ function Plans() {
 
 /**
  * On the engine, apart from the limits: the runs it started in the last week, from its own record,
- * summed by bot, by routine or by source. Read each time it is shown, and again on another
- * connection; never a share of a plan.
+ * summed by bot, by routine or by source; never a share of a plan. Read only once the person opens
+ * the group, and again on another connection: Settings opening on Your plan, on the way to another
+ * section, asks the engine for nothing.
  */
 function RecordedRuns({ shown }: { shown: boolean }) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const { connection } = state;
+  const [open, setOpen] = useState(false);
   const [by, setBy] = useState<RunGrouping>("bot");
   const key = JSON.stringify([connection.gatewayId, connection.target, connection.connectedAt]);
   const [answer, setAnswer] = useState<{ key: string; counts: WorkCounts | null } | null>(null);
   const online = connection.status === "connected";
   useEffect(() => {
-    if (!shown || !online) return;
+    if (!open || !shown || !online) return;
     let live = true;
     bridge
       .invoke({
@@ -371,7 +373,7 @@ function RecordedRuns({ shown }: { shown: boolean }) {
     };
     // The connection is read through `key`: a read goes once for each connection shown.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridge, key, shown, online]);
+  }, [bridge, key, open, shown, online]);
   const held = answer?.key === key ? answer : null;
   const machine = machineName(connection);
   const bots = new Map(state.bots.map((bot) => [bot.id, bot.name]));
@@ -397,37 +399,50 @@ function RecordedRuns({ shown }: { shown: boolean }) {
   return (
     <section className="c-runs" data-testid="recorded-runs" aria-labelledby="c-runs-head">
       <h4 className="b-group c-group" id="c-runs-head">
-        <span>{RUNS_HEADING}</span>
-        {online && total > 0 && <span className="c-group-when">{runsTotal(total)}</span>}
+        <button
+          type="button"
+          className="c-runs-toggle"
+          aria-expanded={open}
+          aria-controls="c-runs-body"
+          onClick={() => setOpen((now) => !now)}
+        >
+          <ChevronIcon />
+          {RUNS_HEADING}
+        </button>
+        {open && online && total > 0 && <span className="c-group-when">{runsTotal(total)}</span>}
       </h4>
-      {line !== null ? (
-        <p className="b-hint" role="status" style={{ marginTop: 0 }} data-testid="runs-line">
-          {line}
-        </p>
-      ) : (
-        <>
-          <Choice
-            label="Group runs by"
-            name="runs-by"
-            value={by}
-            options={RUN_GROUPINGS}
-            onChange={setBy}
-          />
-          <div className="facts settings-card c-run-rows">
-            {groups.map((group) => (
-              <div className="c-run-row" key={group.key} data-testid="run-row">
-                <span className="settings-card-title">
-                  <bdi>{group.name}</bdi>
-                </span>
-                <span className="c-run-count">{full(group.runs)}</span>
+      {open && (
+        <div className="c-runs-body" id="c-runs-body">
+          {line !== null ? (
+            <p className="b-hint" role="status" style={{ marginTop: 0 }} data-testid="runs-line">
+              {line}
+            </p>
+          ) : (
+            <>
+              <Choice
+                label="Group runs by"
+                name="runs-by"
+                value={by}
+                options={RUN_GROUPINGS}
+                onChange={setBy}
+              />
+              <div className="facts settings-card c-run-rows">
+                {groups.map((group) => (
+                  <div className="c-run-row" key={group.key} data-testid="run-row">
+                    <span className="settings-card-title">
+                      <bdi>{group.name}</bdi>
+                    </span>
+                    <span className="c-run-count">{full(group.runs)}</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </>
+            </>
+          )}
+          <p className="b-hint" data-testid="runs-note">
+            {RUNS_NOTE}
+          </p>
+        </div>
       )}
-      <p className="b-hint" data-testid="runs-note">
-        {RUNS_NOTE}
-      </p>
     </section>
   );
 }

@@ -1305,8 +1305,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .first()
         .click();
       await expect.poll(kinds).not.toEqual([]);
-      // Less Your plan's read of the runs: the usual way passes through Your plan, a press doesn't.
-      const settingsOwn = (await kinds()).filter((kind) => kind !== "readWorkCounts");
+      const settingsOwn = await kinds();
       await escapeSettings(page);
       await frames(page);
 
@@ -1349,8 +1348,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .first()
         .click();
       await expect.poll(kinds).not.toEqual([]);
-      // Less Your plan's read of the runs: the usual way passes through Your plan, a press doesn't.
-      const settingsOwn = (await kinds()).filter((kind) => kind !== "readWorkCounts");
+      const settingsOwn = await kinds();
       await escapeSettings(page);
       await frames(page);
 

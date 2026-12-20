@@ -6,6 +6,7 @@ import {
   MAX_NOTICE_BODY_CHARS,
   MAX_NOTICE_LINE_CHARS,
   MAX_NOTICES_HELD,
+  MAX_REQUESTS_TOLD,
   NOTICE_SETTLE_MS,
   NOTICE_WORDS,
   noticesBetween,
@@ -413,6 +414,61 @@ describe("one notification per event (section 2)", () => {
       "taskKey",
       "title",
     ]);
+  });
+
+  it("#3783: [q1, a2, q1] on one task tells of q1 and a2, once each", () => {
+    const { shown, notifier } = harness();
+    const waits = (requestId: string, kind: "question" | "approval") =>
+      task(A, {
+        status: "waiting",
+        waitingFor: kind,
+        asking: { requestId, kind, prompt: "Which?", createdAt: 1 },
+      });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("a2", "approval"))), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "a2"]);
+    // The same request, asked anew in the same task, is told of again only with a new id.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1", "question"))), true);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q3", "question"))), true);
+    expect(shown.map((each) => each.requestId)).toEqual(["q1", "a2", "q3"]);
+  });
+
+  it("#3783: the requests told of are each engine's own, and at most MAX_REQUESTS_TOLD are kept", () => {
+    const { shown, notifier } = harness();
+    const waits = (requestId: string) =>
+      task(A, {
+        status: "waiting",
+        waitingFor: "question",
+        asking: { requestId, kind: "question", prompt: "Which?", createdAt: 1 },
+      });
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    // Another engine, at another address, with the same task key and request id: its own.
+    const other = { gatewayId: "b".repeat(64), url: "ws://127.0.0.1:18791" };
+    notifier.update(state(one(A, running()), other), true);
+    notifier.update(state(one(A, waits("q1")), other), true);
+    expect(shown.map((each) => [each.gatewayId, each.requestId])).toEqual([
+      [GATEWAY, "q1"],
+      [other.gatewayId, "q1"],
+    ]);
+    // Back on the first engine, q1 was told of there.
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    expect(shown).toHaveLength(2);
+    // Past the bound the oldest goes: q1 is told of again once that many others were.
+    for (let n = 0; n < MAX_REQUESTS_TOLD; n += 1) {
+      notifier.update(state(one(A, running())), true);
+      notifier.update(state(one(A, waits(`many-${n}`))), true);
+    }
+    expect(shown).toHaveLength(2 + MAX_REQUESTS_TOLD);
+    notifier.update(state(one(A, running())), true);
+    notifier.update(state(one(A, waits("q1"))), true);
+    expect(shown.at(-1)?.requestId).toBe("q1");
   });
 
   it("F-204 past the held notices, a Finished. shows at once rather than being lost", () => {

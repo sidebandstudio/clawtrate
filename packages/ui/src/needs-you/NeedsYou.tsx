@@ -1,7 +1,8 @@
 // The rail's "Needs you": every question and approval a task waits on, across the bots listed, each
 // a row that leads with the decision and says what answering it changes. A row opens its task,
 // where the request is answered; nothing is answered from here. A request answered or closed on
-// any device leaves its row quiet, "No longer waiting", until its task is opened.
+// any device leaves its row quiet, "No longer waiting", until its task is opened; one still open
+// on the record while its task waits on another, runs or is queued is never drawn as settled.
 
 import type { Bot, Task } from "@clawtrate/core";
 import { useMemo, useState } from "react";
@@ -42,11 +43,26 @@ export function NeedsYou({
   onOpen: (botId: string, key: string) => void;
 }) {
   const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
-  const ids = open.map((row) => row.asking.requestId).join("\n");
-  const [held, setHeld] = useState({ place, ids, open, settled: [] as NeedsYouRow[] });
-  if (held.place !== place) setHeld({ place, ids, open, settled: [] });
-  else if (held.ids !== ids)
-    setHeld({ place, ids, open, settled: settledAfter(held.open, open, held.settled) });
+  const empty = {
+    place,
+    tasksByBot,
+    open,
+    settled: [] as NeedsYouRow[],
+    aside: [] as NeedsYouRow[],
+  };
+  const [held, setHeld] = useState(empty);
+  if (held.place !== place) setHeld(empty);
+  else if (held.tasksByBot !== tasksByBot) {
+    // Read from the task list as it is now: whether each row that left it still has its task busy.
+    const statusOf = (row: NeedsYouRow) =>
+      tasksByBot[row.botId]?.find((task) => task.key === row.taskKey)?.status;
+    setHeld({
+      place,
+      tasksByBot,
+      open,
+      ...settledAfter(held.open, open, held.settled, held.aside, statusOf),
+    });
+  }
   const [unfolded, setUnfolded] = useState(false);
   const rows: ListedRow[] = [
     ...open.map((row) => ({ ...row, settled: false })),

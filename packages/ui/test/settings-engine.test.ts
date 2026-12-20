@@ -196,7 +196,12 @@ describe("Settings on the engine", () => {
     expect(gateway).toContain('id="limits-note"');
 
     const html = draw("usage", true, [CODEX], info, LIMITS);
-    expect(groups(html)).toEqual(["Limits", "Recorded runs"]);
+    expect(groups(html)).toEqual(["Limits"]);
+    // Apart from them, the runs counted: closed until a press, so Settings asks for no count itself.
+    expect(html).toMatch(
+      /<h4 class="b-group c-group"[^>]*><button[^>]*class="c-runs-toggle"[^>]*aria-expanded="false"[^>]*>[\s\S]*?Recorded runs<\/button><\/h4>/,
+    );
+    expect(html).not.toContain('data-testid="run-row"');
     expect(html).not.toContain("Budget");
     expect(html).not.toContain("gateway");
     expect(html).not.toContain("Tokens");

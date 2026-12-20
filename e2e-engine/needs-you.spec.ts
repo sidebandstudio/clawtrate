@@ -217,6 +217,75 @@ test("#3783: choosing an approval's notification approves nothing: the row still
   }
 });
 
+test("#3783: a question left open while another run goes is never drawn as answered, and makes one notification", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Burnet");
+  const here = await openViewer(own.url);
+  const other = await openViewer(own.otherUrl);
+  const notified = await notifications(here);
+  /** Stops the task's run that is going now, on the other device. */
+  const stop = async (key: string) => {
+    const going = () =>
+      held(other, key)?.runs.find((each) => each.state === "running" || each.state === "waiting");
+    await expect.poll(() => going() !== undefined).toBe(true);
+    const runId = going()!.id;
+    await other.call({ type: "stopRun", key, runId });
+    await expect
+      .poll(() => held(other, key)?.runs.find((each) => each.id === runId)?.state)
+      .toBe("stopped");
+    return runId;
+  };
+  try {
+    await page.goto(own.url);
+    const key = await openMain(other, botId);
+    await expect.poll(() => listed(here, botId, key) !== undefined).toBe(true);
+    notified.after();
+    await sendFrom(other, key, "Ask me a question");
+    const row = need(page, "Which bed should I water?");
+    await expect(row).toHaveCount(1);
+    // Its run stopped, the question stays open on the record: the task waits on it.
+    const first = await stop(key);
+    await expect.poll(() => listed(here, botId, key)?.status).toBe("waiting");
+    await expect(row).not.toHaveAttribute("data-settled");
+    // From here, a watcher on the page notes the question if it is ever drawn as answered.
+    await page.evaluate(() => {
+      const seen = window as unknown as { drawnAnswered: boolean };
+      seen.drawnAnswered = false;
+      const look = () => {
+        for (const each of document.querySelectorAll('[data-testid="rail-need"][data-settled]'))
+          if (each.textContent?.includes("Which bed")) seen.drawnAnswered = true;
+      };
+      new MutationObserver(look).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+    });
+    // Another message runs with the question still open on the record, and ends.
+    await sendFrom(other, key, "Please wait");
+    const second = () => held(other, key)?.runs.find((each) => each.id !== first);
+    await expect.poll(() => second() !== undefined).toBe(true);
+    if (second()!.state === "running" || second()!.state === "waiting") await stop(key);
+    // The question waits again, open; it was never drawn as answered, and was told of once.
+    await expect
+      .poll(() => listed(here, botId, key)?.asking?.prompt)
+      .toBe("Which bed should I water?");
+    await expect(row).toHaveCount(1);
+    await expect(row).not.toHaveAttribute("data-settled");
+    expect(
+      await page.evaluate(() => (window as unknown as { drawnAnswered: boolean }).drawnAnswered),
+    ).toBe(false);
+    await expect.poll(() => notified.after().length).toBe(1);
+    expect(notified.after()).toHaveLength(1);
+  } finally {
+    notified.stop();
+    here.close();
+    other.close();
+  }
+});
+
 test("#3783: a row names its task as the rail lists it, and follows a rename", async ({ page }) => {
   const botId = await seedBot(own.url, "Sedge");
   const key = await seedTask(own.url, botId, "Water the beds");
@@ -225,7 +294,8 @@ test("#3783: a row names its task as the rail lists it, and follows a rename", a
     await page.goto(own.url);
     await other.call({ type: "openSession", key });
     await sendFrom(other, key, "Ask me a question");
-    const row = need(page, "Which bed should I water?");
+    // Another check's question may still be open on this engine: this task's row is Sedge's.
+    const row = need(page, "Which bed should I water?").filter({ hasText: "Sedge" });
     await expect(row).toHaveAccessibleName(
       / From Sedge · Water the beds\. Opens the task to answer\.$/,
     );
@@ -274,7 +344,9 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
     // A preview has nothing that answers: each row is one press that opens its task.
     const rows = await needs(page).getByTestId("rail-need").count();
     expect(rows).toBeGreaterThanOrEqual(2);
-    await expect(needs(page).getByRole("button")).toHaveCount(rows);
+    // Past three rows the list folds the rest behind its footer, which only shows more.
+    const footer = await needs(page).locator(".rail-needs-more").count();
+    await expect(needs(page).getByRole("button")).toHaveCount(rows + footer);
     await expect(
       needs(page).getByRole("button", {
         name: /^(Allow|Deny|Decline|Always allow|Allow for this task)\b/,
@@ -296,6 +368,10 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
     await expect(connector).not.toHaveAttribute("data-settled");
     await card.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(page.getByTestId("transcript").getByText("Sent.")).toBeVisible();
+    // Settled rows come after the open ones: with this engine's others open, past the fold.
+    const more = needs(page).locator(".rail-needs-more");
+    if ((await more.count()) > 0 && (await more.getAttribute("aria-expanded")) === "false")
+      await more.click();
     await expect(connector).toHaveAttribute("data-settled", "true");
 
     // The Mac approval's row opens its own card, the one the chat shows; nothing is answered.
@@ -341,6 +417,14 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   // This file's earlier checks ran on the same engine: each grouping sums to the same total.
   const runs = page.getByTestId("recorded-runs");
   const rows = runs.getByTestId("run-row");
+  const openRuns = () => runs.getByRole("button", { name: "Recorded runs" }).click();
+  // Closed, it has asked the engine for nothing; opened, it counts.
+  await expect(runs.getByRole("button", { name: "Recorded runs" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await expect(rows).toHaveCount(0);
+  await openRuns();
   await expect(rows.filter({ hasText: "Yarrow" })).toHaveText(/^Yarrow\s*1$/);
   const total = Number(/(\d+) runs? in the last 7 days/.exec(await runs.innerText())?.[1]);
   const summed = async () =>
@@ -357,6 +441,7 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   await page.clock.setFixedTime(Date.now() + 26 * 3_600_000);
   await settingsPage(page).getByRole("button", { name: "Subscriptions", exact: true }).click();
   await plan().click();
+  await openRuns();
   await expect(chatgpt).toHaveAttribute("data-state", "stale");
   await expect(chatgpt).toContainText(
     new RegExp(`Last read ${readOn}, \\d+:\\d\\d\\s[AP]M, too long ago to go by\\.`),

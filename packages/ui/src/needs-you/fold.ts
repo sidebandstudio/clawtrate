@@ -2,6 +2,7 @@
 // then the open questions, then the rows no longer waiting; past `NEEDS_YOU_SHOWN`, a footer
 // folds the rest.
 
+import type { Task } from "@clawtrate/core";
 import type { NeedsYouRow } from "./words.ts";
 
 /** Rows shown before the footer, unless there are more open approvals than this. */
@@ -24,22 +25,39 @@ export function foldNeedsYou(rows: readonly ListedRow[], open: boolean) {
   return { shown, hidden: ordered.length - shown.length, folds };
 }
 
+/** Rows that left the list while their task still waits, runs or is queued, kept aside. */
+export const MAX_ASIDE = 16;
+
 /**
- * The rows no longer waiting, after the open rows moved from `before` to `open`: each that went
- * from the list joins them, newest first, and one whose task waits again leaves them.
+ * Where each row that left the list goes. The engine's task list carries only the request a task
+ * waits on now, but on the record a task waits, runs or is queued while any request of it is
+ * open: so a row is settled only once its task is none of these, or gone, and until then it is
+ * kept aside, shown neither open nor settled. A row whose task waits on its request again is open
+ * again. Settled rows go newest first, at most `MAX_SETTLED_SHOWN`, each until its task asks again.
  */
 export function settledAfter(
   before: readonly NeedsYouRow[],
   open: readonly NeedsYouRow[],
   settled: readonly NeedsYouRow[],
-): NeedsYouRow[] {
+  aside: readonly NeedsYouRow[],
+  statusOf: (row: NeedsYouRow) => Task["status"] | undefined,
+): { settled: NeedsYouRow[]; aside: NeedsYouRow[] } {
   const asking = new Set(open.map((row) => row.asking.requestId));
   const waiting = new Set(open.map((row) => `${row.botId}\n${row.taskKey}`));
-  const gone = before.filter((row) => !asking.has(row.asking.requestId));
-  return [...gone, ...settled]
-    .filter((row, at, all) => all.findIndex((each) => same(each, row)) === at)
-    .filter((row) => !waiting.has(`${row.botId}\n${row.taskKey}`))
-    .slice(0, MAX_SETTLED_SHOWN);
+  const left = [...before, ...aside]
+    .filter((row) => !asking.has(row.asking.requestId))
+    .filter((row, at, all) => all.findIndex((each) => same(each, row)) === at);
+  const busy = (row: NeedsYouRow) => {
+    const status = statusOf(row);
+    return status === "waiting" || status === "running" || status === "queued";
+  };
+  return {
+    settled: [...left.filter((row) => !busy(row)), ...settled]
+      .filter((row, at, all) => all.findIndex((each) => same(each, row)) === at)
+      .filter((row) => !waiting.has(`${row.botId}\n${row.taskKey}`))
+      .slice(0, MAX_SETTLED_SHOWN),
+    aside: left.filter(busy).slice(0, MAX_ASIDE),
+  };
 }
 
 const same = (a: NeedsYouRow, b: NeedsYouRow) => a.asking.requestId === b.asking.requestId;
