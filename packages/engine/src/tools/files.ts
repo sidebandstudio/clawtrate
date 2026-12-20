@@ -14,9 +14,11 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
+import { changeWindowsFile, type WindowsFile } from "./windows-files.ts";
+import { storeWindowsBytes } from "./windows-uploads.ts";
 import { servedType } from "./send-file.ts";
 
 /** A `task.file` read answers at most this many bytes of the file. */
@@ -36,10 +38,11 @@ export interface FileStore {
   /** Stores the bytes, kept from `sweep` until `release`; returns their hash. */
   hold(bytes: Uint8Array): string;
   /**
-   * Stores the file at `from`, whose bytes hash to `hash`, by moving it in (`from` must be on the
-   * store's disk); kept from `sweep` until `release`. `from` is gone afterwards either way.
+   * Holds an upload until release. Move the source in from the same disk, or let the
+   * caller publish its verified copy. Windows cleanup belongs to the caller that knows
+   * the source identities.
    */
-  holdFile(from: string, hash: string): void;
+  holdFile(from: string | ((to: string) => void), hash: string): void;
   /** Where a stored file is on disk. */
   path(hash: string): string;
   release(hash: string): void;
@@ -48,7 +51,7 @@ export interface FileStore {
    * program holds open on Windows stays, untold, for a later sweep; one that can't go for any other
    * reason stays too, and is told (`FileStoreOptions.log`).
    */
-  sweep(used: (hash: string) => boolean): void;
+  sweep(used: (hash: string) => boolean, failedCopy?: WindowsFile & { size: number }): void;
   read(hash: string, offset: number, length: number): Uint8Array;
 }
 
@@ -101,10 +104,14 @@ export function createFileStore(
       held.set(hash, (held.get(hash) ?? 0) + 1);
       try {
         mkdirSync(folder, { recursive: true });
-        renameSync(from, to);
+        if (typeof from === "function") from(to);
+        else {
+          if (platform === "win32") throw new Error("A Windows upload needs a verified copy.");
+          renameSync(from, to);
+        }
       } catch (error) {
         release(hash);
-        rmSync(from, { force: true });
+        if (typeof from === "string" && platform !== "win32") rmSync(from, { force: true });
         throw error;
       }
     },
@@ -113,6 +120,10 @@ export function createFileStore(
       held.set(hash, (held.get(hash) ?? 0) + 1);
       try {
         mkdirSync(folder, { recursive: true });
+        if (process.platform === "win32") {
+          storeWindowsBytes(path(hash), Buffer.from(bytes), hash);
+          return hash;
+        }
         try {
           if (statSync(path(hash)).size === bytes.byteLength) return hash;
         } catch {
@@ -133,7 +144,26 @@ export function createFileStore(
         throw error;
       }
     },
-    sweep(used) {
+    sweep(used, failedCopy) {
+      if (failedCopy) {
+        // This is the only copy the failed upload could have published. Both
+        // the original file and its folder must still match at deletion.
+        const hash = basename(failedCopy.path);
+        if (
+          platform !== "win32" ||
+          !STORED.test(hash) ||
+          path(hash) !== failedCopy.path ||
+          held.has(hash) ||
+          used(hash)
+        )
+          return;
+        try {
+          changeWindowsFile(failedCopy, undefined, { hash, size: failedCopy.size });
+        } catch {
+          // A later sweep checks references again if the file is still busy.
+        }
+        return;
+      }
       let names: string[];
       try {
         names = readdirSync(folder);
@@ -180,11 +210,15 @@ export function createFileStore(
 }
 
 /** Removes each stored file no task holds any more. */
-export function sweepUnused(record: EngineRecord, store: FileStore): void {
+export function sweepUnused(
+  record: EngineRecord,
+  store: FileStore,
+  failedCopy?: WindowsFile & { size: number },
+): void {
   store.sweep((hash) => {
     const used = record.readers()["file.used"]?.({ hash });
     return used === undefined || !("value" in used) || used.value === true;
-  });
+  }, failedCopy);
 }
 
 /**

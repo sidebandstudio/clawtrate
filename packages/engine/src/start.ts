@@ -64,6 +64,7 @@ import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/fil
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
+import { retainWindowsFiles } from "./tools/windows-files.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
 import {
@@ -431,6 +432,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let tools: ToolEndpoint | undefined;
   let taskFiles: TaskFiles | undefined;
   let uploads: Uploads | undefined;
+  let releaseWindowsFiles: (() => Promise<void>) | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
   let control: ControlSocket | undefined;
@@ -498,6 +500,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
+      if (releaseWindowsFiles) await releaseWindowsFiles();
       record?.close();
       homeLock?.release();
     }
@@ -609,6 +612,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
+    if (process.platform === "win32") releaseWindowsFiles = retainWindowsFiles();
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
     tools = createToolEndpoint({
       record,

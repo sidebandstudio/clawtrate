@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { WINDOWS_PATHS } from "../.github/scripts/ci-plan.ts";
+import { plan, WINDOWS_PATHS } from "../.github/scripts/ci-plan.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -102,6 +102,46 @@ const STEPS: { step: string; uses: string[] }[] = [
 describe("the windows job's gate", () => {
   it("runs the job when the changes job says so", () => {
     for (const job of windowsJobs) expect(job.if).toBe("needs.changes.outputs.windows == 'true'");
+  });
+
+  it("#2112: Windows requires every selected attachment and the whole file worker suite to pass", () => {
+    const run = workflow.jobs.windows!.steps.find((step) =>
+      step.run?.includes("windows-attachments.test.ts"),
+    )!.run!;
+    expect(run.match(/\S+\.test\.ts/g)).toEqual([
+      "./packages/engine/test/windows-attachments.test.ts",
+      "./packages/agents/test/windows-attachments.test.ts",
+      "./packages/engine/test/files.test.ts",
+      "./apps/desktop/test/engine-utility.test.ts",
+      "./apps/desktop/test/engine-process.test.ts",
+      "./packages/engine/test/windows-files.test.ts",
+    ]);
+    const commands = run.split("\n").filter((line) => line.startsWith("pnpm exec vitest run "));
+    expect(commands).toHaveLength(2);
+    expect(commands[0]).toContain('-t "$attachments|$unfinished"');
+    expect(commands[1]).toContain("vitest run ./packages/engine/test/windows-files.test.ts");
+    expect(commands[1]).not.toMatch(/\s(-t|--testNamePattern)\b/);
+    for (const command of commands) expect(command).toContain("--reporter=json");
+    expect(run.match(/if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/g)).toHaveLength(2);
+    expect(run).toContain("$unfinished = 'unfinished attachments on Windows'");
+    expect(run).toContain("$_.fullName -cmatch $attachments }) 20 'attachments'");
+    expect(run).toContain("$_.ancestorTitles -ccontains $unfinished }) 62 $unfinished");
+    expect(run).toContain("Assert-Passed $workers.testResults.assertionResults 23 ");
+    expect(run).toContain("$_.status -eq 'passed'");
+    expect(run).toContain("$cases.Count -ne $expected -or $passed -ne $expected");
+  });
+
+  it("#2112: each upload and file worker change selects Windows on its own", () => {
+    for (const file of [
+      "packages/engine/src/tools/files.ts",
+      "packages/engine/src/tools/uploads.ts",
+      "packages/engine/src/tools/windows-files.ts",
+      "packages/engine/src/tools/windows-uploads.ts",
+      "packages/engine/test/windows-attachments.test.ts",
+      "packages/engine/test/windows-files.test.ts",
+    ]) {
+      expect(plan({ event: "pull_request", files: [file] }).plan.windows, file).toBe(true);
+    }
   });
 
   it("names what each of the job's steps uses", () => {

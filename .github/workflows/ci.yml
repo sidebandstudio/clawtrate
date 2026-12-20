@@ -435,23 +435,32 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
-      # Skipped elsewhere: a person's files put, stored and copied for the agent by an engine with the
-      # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
-      # Windows PowerShell open the copies, and PowerShell holds some open while their task is
-      # deleted. With them, the cases of a stored file a sweep can't remove, which every system runs
-      # with a stand-in for the refusal or a folder in the store, in the engine, in an engine process
-      # of its own whose standard error's reader closes, in the desktop app's engine process and in
-      # its main process, run on its own, whose standard error's reader closes between sweeps, and
-      # two of every system's cases: a bot's purge removes its files, and a copy that fails says no
-      # path. A run that skips a case passes, so the count is checked: each of the 20 must run and
-      # pass.
-      - name: Check a person's files sent with a message on Windows
+      # Vitest also reports cases outside the name filter as skipped. Count only the selected
+      # cases there, and require every case in the file worker suite to run.
+      - name: Check uploads and a person's files sent with a message on Windows
         run: |
-          pnpm exec vitest run ./packages/engine/test/windows-attachments.test.ts ./packages/agents/test/windows-attachments.test.ts ./packages/engine/test/files.test.ts ./apps/desktop/test/engine-utility.test.ts ./apps/desktop/test/engine-process.test.ts -t "a person's files on Windows|a person's files as each agent gets them on Windows|a stored file a sweep can't remove|a bot's when it is purged|cannot be copied with one plain sentence|goes on in a process of its own once the reader of its standard error has closed" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\attachments.json"
-          $ran = Get-Content -Raw "$env:RUNNER_TEMP\attachments.json" | ConvertFrom-Json
-          if ($ran.numPassedTests -ne 20 -or $ran.numFailedTests -ne 0) {
-            throw "Expected the 20 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          function Assert-Passed($cases, $expected, $group) {
+            $passed = @($cases | Where-Object { $_.status -eq 'passed' }).Count
+            if ($cases.Count -ne $expected -or $passed -ne $expected) {
+              throw "Expected $expected passing cases for $group, got $passed of $($cases.Count)."
+            }
           }
+
+          $attachments = "a person's files on Windows|a person's files as each agent gets them on Windows|a stored file a sweep can't remove|a bot's when it is purged|cannot be copied with one plain sentence|goes on in a process of its own once the reader of its standard error has closed"
+          $unfinished = 'unfinished attachments on Windows'
+          $report = Join-Path $env:RUNNER_TEMP 'attachments.json'
+          pnpm exec vitest run ./packages/engine/test/windows-attachments.test.ts ./packages/agents/test/windows-attachments.test.ts ./packages/engine/test/files.test.ts ./apps/desktop/test/engine-utility.test.ts ./apps/desktop/test/engine-process.test.ts -t "$attachments|$unfinished" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$report"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ran = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          $cases = $ran.testResults.assertionResults
+          Assert-Passed @($cases | Where-Object { $_.fullName -cmatch $attachments }) 20 'attachments'
+          Assert-Passed @($cases | Where-Object { $_.ancestorTitles -ccontains $unfinished }) 62 $unfinished
+
+          $report = Join-Path $env:RUNNER_TEMP 'windows-files.json'
+          pnpm exec vitest run ./packages/engine/test/windows-files.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$report"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $workers = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          Assert-Passed $workers.testResults.assertionResults 23 'Windows file worker'
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:
