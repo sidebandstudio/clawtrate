@@ -19,7 +19,7 @@ const url = ownEngine();
 
 test.use({ timezoneId: "America/New_York", locale: "en-US" });
 
-test("a brief asked for in a chat is repeated there: one brief routine that names the chat", async ({
+test("#3604: a brief asked for in a chat is repeated there: one brief routine that names the chat, then paused", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Lapwing");
@@ -48,9 +48,14 @@ test("a brief asked for in a chat is repeated there: one brief routine that name
     deliver: { chat: true, phone: true },
     enabled: true,
   });
-  // Nothing more is offered under it: the chat has its brief routine.
-  await expect(repeat.getByTestId("repeat-on").getByRole("button")).toHaveCount(0);
+  // No other is offered under it. Edit, then Turn off: paused, never deleted.
   await expect(repeat.getByRole("button", { name: "Repeat this brief" })).toHaveCount(0);
+  await repeat.getByTestId("repeat-on").getByRole("button", { name: "Edit" }).click();
+  await repeat.getByTestId("repeat-card").getByRole("button", { name: "Turn off" }).click();
+  await expect(repeat.getByTestId("repeat-paused")).toHaveText("Lapwing's brief is paused.Turn on");
+  const paused = await seedCommand<BotRoutines>(url(), () => ({ type: "readBotRoutines", botId }));
+  expect(paused.routines).toHaveLength(1);
+  expect(paused.routines[0]!.enabled).toBe(false);
 });
 
 test("#3606: Undo of Turn on leaves a later edit in place on the engine", async () => {
