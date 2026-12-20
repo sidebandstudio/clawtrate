@@ -1087,7 +1087,14 @@ export function ReplyBar({
           paddingLeft: answer ? 0 : S["space-2"],
         }}
       >
-        <Txt size={S["text-sm"]} weight="medium" color={answer ? "text" : "text-muted"}>
+        <Txt
+          size={S["text-sm"]}
+          weight="medium"
+          color={answer ? "text" : "text-muted"}
+          // At the largest text size on the folded Duo, a second line took the last of the chat
+          // above the keyboard, and with it the way to drag to the question's choices (#3824).
+          numberOfLines={answer && folded ? 1 : undefined}
+        >
           {title}
         </Txt>
         {text !== undefined && (

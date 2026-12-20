@@ -1137,6 +1137,65 @@ test.describe("Stop", () => {
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
 
+  test("F-097: Escape in the field closes the Sort bots menu left open in the rail, focus stays in the field, and the next Escape stops", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await page.getByRole("button", { name: /^Sort bots/ }).click();
+    const menu = page.getByRole("menu", { name: "Sort bots" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+i");
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    expect(await stopsSent(page)).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: a menu left open in a rail the window narrowed out of sight doesn't keep Escape from stopping", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await page.getByRole("button", { name: /^Sort bots/ }).click();
+    const menu = page.getByRole("menu", { name: "Sort bots" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+i");
+    await page.setViewportSize({ width: 620, height: 720 });
+    await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toBeHidden();
+    await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toHaveCount(1);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
+  test("F-097: Escape in the field closes the Model or Effort menu left open in the docked Work pane, then stops", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=run-working&${OTTO_DISK}&access=admin&panel=open&tab=settings`,
+      "light",
+    );
+    for (const [select, name] of [
+      ["model-select", "Model"],
+      ["effort-select", "How hard it thinks"],
+    ] as const) {
+      await page.getByTestId(select).click();
+      const menu = page.getByRole("menu", { name });
+      await expect(menu).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+i");
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(field(page)).toBeFocused();
+      expect(await stopsSent(page)).toBe(0);
+    }
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stopsSent(page)).toBe(1);
+  });
+
   test("F-097: an Escape an input method took doesn't stop the run", async ({ page }) => {
     await open(page, "run-working");
     await field(page).click();

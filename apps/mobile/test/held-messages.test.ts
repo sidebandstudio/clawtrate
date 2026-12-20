@@ -55,6 +55,8 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, type Drafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { ReplyBar } from "../src/components/MessageActions.tsx";
+import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
@@ -1609,5 +1611,37 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await press(one(drawn, "draft-bring-back"));
     await settle(() => all(drawn, "draft-discard").length === 1);
     expect(all(drawn, "draft-folded")).toHaveLength(0);
+  });
+});
+
+describe("the answer bar above the composer (#3824)", () => {
+  it("#3824: on the folded Duo the answer bar's title keeps to one line, so the chat keeps a strip above the keyboard at the largest text size", async () => {
+    const shape = {
+      width: 459,
+      height: 667,
+      hasHinge: true,
+      sizeClass: "compact" as const,
+      verticalBarEdge: "right" as const,
+      nativeBar: true,
+      safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+      regions: [],
+    };
+    const title = async (folded: boolean) => {
+      const bar = createElement(ReplyBar, {
+        answer: { title: "Answering Wren" },
+        onClear: () => {},
+      });
+      const renderer = await mount(
+        folded
+          ? createElement(VerticalBarHost.Provider, { value: { shape, BarView: () => null } }, bar)
+          : bar,
+      );
+      const words = renderer.root.find(
+        (node) => typeof node.type === "string" && node.children.includes("Answering Wren"),
+      );
+      return words.props.numberOfLines as number | undefined;
+    };
+    expect(await title(true)).toBe(1);
+    expect(await title(false)).toBeUndefined();
   });
 });
