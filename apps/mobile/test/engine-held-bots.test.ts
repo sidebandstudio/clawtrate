@@ -311,7 +311,7 @@ describe("Home on the engine", () => {
         expect(row.props.accessibilityLabel).toContain(label);
         expect(toggles[index]!.props.accessibilityLabel).toContain(label);
       }
-      await act(async () => rows[1]!.props.onPress());
+      await act(async () => rows[1]!.props.onPress({ nativeEvent: {} }));
       expect(open).toHaveBeenCalledWith("otto");
       expect(props.onOpenBot).not.toHaveBeenCalled();
     } finally {
