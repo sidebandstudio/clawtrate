@@ -1,6 +1,6 @@
 // Fast mode is off unless the person turns it on (packages/core/src/fast-mode.ts).
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -55,7 +55,7 @@ describe("every place in Clawtrate that names fast mode", () => {
     });
   };
   const sources = SCANNED.flatMap((dir) => files(join(ROOT, dir))).map((path) => ({
-    path: relative(ROOT, path),
+    path: relative(ROOT, path).split(sep).join("/"),
     text: readFileSync(path, "utf8"),
   }));
   const naming = sources.filter(({ text }) => /[fF]astMode|FAST_MODE|fast_mode/.test(text));
