@@ -267,6 +267,39 @@ test.describe("questions", () => {
       viewer.close();
     }
   });
+
+  test("#3746: words sent from the message box while the question is open answer it, the box clears, and no second turn runs", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Greenshank");
+    const { viewer, key } = await watching(botId);
+    const QUESTION = "Which trail should I map?";
+    try {
+      await openMain(page, "Greenshank");
+      await send(page, "Please pick a trail with me");
+      await expect(page.getByTestId("question-card")).toHaveAttribute("data-state", "pending");
+      const field = page.getByTestId("composer-input");
+      await expect(field).toHaveAttribute("placeholder", "Type your answer, or pick one above");
+      await send(page, "the north one please");
+      await expect(field).toHaveValue("");
+      await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
+      await answeredAs(page, QUESTION, "the north one please");
+      expect(
+        folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]),
+      ).toEqual([["answered", { text: "the north one please" }]]);
+      // Nothing waits behind the answer: one turn in the record, none queued, no second reply.
+      await page.waitForTimeout(500);
+      expect(folded(viewer, key)?.runs).toHaveLength(1);
+      expect(
+        folded(viewer, key)?.outbox.filter(
+          ({ status }) => status === "queued" || status === "held",
+        ),
+      ).toEqual([]);
+      await expect(said(page, HELLO)).toHaveCount(0);
+    } finally {
+      viewer.close();
+    }
+  });
 });
 
 test.describe("a message to another bot", () => {

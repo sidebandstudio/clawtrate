@@ -46,6 +46,9 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { answersOf, typedDraft } from "./cards/question-draft.ts";
+import { pressQuestion } from "./cards/question-press.ts";
+import { shownStamp } from "./stamp.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -473,6 +476,7 @@ export function Composer({
   attachFiles,
   limits,
   holding = null,
+  canAnswer,
 }: {
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
@@ -503,6 +507,8 @@ export function Composer({
    * by Send and the field. Nothing is sent, and the draft stays, until then.
    */
   holding?: string | null;
+  /** This connection may answer a bot's question: an open one is answered from the box. */
+  canAnswer: boolean;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const bridge = useBridge();
@@ -836,6 +842,7 @@ export function Composer({
     connected,
     holding: holding !== null,
     engine,
+    canAnswer,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -971,6 +978,42 @@ export function Composer({
           reason:
             "The composer is still handing off the previous message. Send this draft again when it finishes.",
         });
+        return;
+      }
+      // Words alone, while a question that takes typed text is open, answer it as its own
+      // "Type your own answer" does: no message waits behind the question to run after it.
+      const question = view.answers;
+      if (
+        how === "hold" &&
+        question !== null &&
+        files.length === 0 &&
+        tokens.length === 0 &&
+        quotes.length === 0 &&
+        linked.length === 0 &&
+        reading === null
+      ) {
+        submitting.current = true;
+        const words = text;
+        setText("");
+        const failed = await pressQuestion(
+          bridge,
+          bridge.invoke,
+          shownStamp(bridge.getState().connection),
+          {
+            type: "answerQuestion",
+            key: taskKey,
+            questionId: question.id,
+            answers: answersOf(question.questions, {
+              [question.questions[0]!.id]: typedDraft(words),
+            }),
+          },
+        );
+        submitting.current = false;
+        if (failed === null) onAnnounce("Answer sent");
+        else {
+          restoreWords(words, "failed send");
+          onNotice({ title: "Couldn't send this answer.", reason: failed });
+        }
         return;
       }
       if (how === "new-task" && files.length > 0) {
@@ -1853,7 +1896,7 @@ export function Composer({
   // Rows on the shelf, oldest first, newest at the bottom.
   const rows: ReactNode[] = [];
   const asking = view.mode === "hold";
-  const sendLabel = engine && asking ? "Hold" : sendName(view.mode);
+  const sendLabel = view.answers ? "Send answer" : engine && asking ? "Hold" : sendName(view.mode);
   const shelf = shelfMessages(transcript);
   for (const message of shelf) {
     rows.push(
