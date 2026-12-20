@@ -162,6 +162,7 @@ function invokeUpdateTrack(
 
 // Keep the stamp delivered with this page's last state, including patches that beat hello.
 let origin: string | undefined;
+let homeId: string | undefined;
 const api: DesktopHostApi = {
   platform: process.platform,
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
@@ -171,7 +172,7 @@ const api: DesktopHostApi = {
   notifications: {
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
     setEnabled: (on) => ipcRenderer.invoke("clawtrate:notifications:enabled", on),
-    setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on),
+    setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
     setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
     setTask: (task, choice) => ipcRenderer.invoke("clawtrate:notifications:task", task, choice),
     subscribe(listener) {
@@ -225,6 +226,7 @@ const api: DesktopHostApi = {
   async hello() {
     const reply = await ipcRenderer.invoke("clawtrate:hello");
     origin ??= reply.origin;
+    homeId ??= reply.state.botHomeId;
     return { info: reply.info, state: reply.state };
   },
   send: (command) => ipcRenderer.invoke("clawtrate:command", command, origin),
@@ -243,6 +245,7 @@ const api: DesktopHostApi = {
   onStatePatch(listener) {
     const handler = (_event: IpcRendererEvent, patch: StatePatch, stamp: string) => {
       origin = stamp;
+      homeId = patch.set?.botHomeId ?? homeId;
       listener(patch);
     };
     ipcRenderer.on("clawtrate:state-patch", handler);

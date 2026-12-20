@@ -160,7 +160,10 @@ export function readNotificationFile(text: string | null): NotificationSettings 
   if (typeof enabled === "boolean") settings.enabled = enabled;
   if (Array.isArray(off))
     for (const raw of off) {
-      const id = parseBotId(raw);
+      const id =
+        typeof raw === "string" && /^[a-f0-9]{32}:/.test(raw) && parseBotId(raw.slice(33))
+          ? raw
+          : parseBotId(raw);
       if (id !== null && !settings.off.includes(id) && settings.off.length < MAX_NOTIFICATIONS_OFF)
         settings.off.push(id);
     }
@@ -259,9 +262,16 @@ export function startNotifications(options: {
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
+  // Older switches apply to every home until the person changes one.
+  const offFor = (homeId: string | undefined) =>
+    off.flatMap((id) => {
+      const colon = id.indexOf(":");
+      if (colon < 0) return [id];
+      return id.slice(0, colon) === homeId ? [id.slice(colon + 1)] : [];
+    });
   const snapshot = (): NotificationsSnapshot => ({
     enabled,
-    off: [...off],
+    off: offFor(options.current().botHomeId),
     system,
     platform,
     quiet,
@@ -378,7 +388,7 @@ export function startNotifications(options: {
             onScreenBot: current ? showing : null,
             calling: current ? calling : null,
             focused: options.focused(),
-            off,
+            off: offFor(id),
             tasks,
             quiet: clockSaysQuiet(),
           };
@@ -391,9 +401,15 @@ export function startNotifications(options: {
     notifiers.set(id, { notifier, state });
     notifier.update(state, live);
   };
+  let showingHome: string | undefined;
   const follow = (state: NoticeState, live: boolean) => {
     if (stopped) return;
     if (!options.homes) return update("", state, live);
+    const focused = options.current().botHomeId;
+    if (focused !== showingHome) {
+      showingHome = focused;
+      options.changed(snapshot());
+    }
     const homes = options.homes.homeClients();
     for (const [id, { notifier }] of notifiers) {
       if (homes.has(id)) continue;
@@ -489,18 +505,23 @@ export function startNotifications(options: {
       return change((now) => (now.enabled === rawOn ? null : { ...now, enabled: rawOn }));
     },
     /** A bot's switch: kept in the file first, then taken; a write that fails changes nothing. */
-    async setBot(rawId: unknown, rawOn: unknown): Promise<NotificationsSnapshot> {
+    async setBot(rawId: unknown, rawOn: unknown, homeId?: unknown): Promise<NotificationsSnapshot> {
       const id = parseBotId(rawId);
-      if (id === null || typeof rawOn !== "boolean") throw new Error("invalid notification switch");
+      if (id === null || typeof rawOn !== "boolean" || homeId !== options.current().botHomeId)
+        throw new Error("invalid notification switch");
+      const key = homeId ? `${homeId}:${id}` : id;
       return change((now) => {
-        const next = rawOn
-          ? now.off.filter((each) => each !== id)
-          : now.off.includes(id)
-            ? now.off
-            : [...now.off, id];
+        const muted = now.off.includes(key) || now.off.includes(id);
+        if (muted === !rawOn) return null;
+        const next = now.off.filter((each) => each !== key && each !== id);
+        if (!rawOn) next.push(key);
+        else if (homeId && now.off.includes(id) && options.homes) {
+          for (const other of options.homes.homeClients().keys())
+            if (other !== homeId) next.push(`${other}:${id}`);
+        }
         if (next.length > MAX_NOTIFICATIONS_OFF)
           throw new Error("Too many bots have notifications off on this device.");
-        return next.length === now.off.length ? null : { ...now, off: next };
+        return { ...now, off: next };
       });
     },
     /** Quiet hours, from the window: taken only whole and valid (F-203). */
@@ -599,8 +620,8 @@ export function serveNotifications<Caller>(
   ipc.handle("clawtrate:notifications:enabled", (caller, on) =>
     fromAppPage(caller) ? notifications.setEnabled(on) : null,
   );
-  ipc.handle("clawtrate:notifications:set", (caller, botId, on) =>
-    fromAppPage(caller) ? notifications.setBot(botId, on) : null,
+  ipc.handle("clawtrate:notifications:set", (caller, botId, on, homeId) =>
+    fromAppPage(caller) ? notifications.setBot(botId, on, homeId) : null,
   );
   ipc.handle("clawtrate:notifications:quiet", (caller, quiet) =>
     fromAppPage(caller) ? notifications.setQuiet(quiet) : null,
