@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
+import { googleAccounts, type GoogleOptions } from "./connections/accounts.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { linkBotSkills } from "./bots/index.ts";
@@ -84,6 +85,7 @@ import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.t
 import { EngineClosingError, type Worker } from "./worker.ts";
 
 export interface StartEngineOptions {
+  google?: GoogleOptions;
   /** The engine's folder, made when missing. One engine at a time may run in it. */
   home: string;
   /**
@@ -427,6 +429,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let namer: Namer | undefined;
   let asker: Asker | undefined;
   let worker: Worker | undefined;
+  let accounts: ReturnType<typeof googleAccounts> | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
   let taskFiles: TaskFiles | undefined;
@@ -475,6 +478,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // Looks and sign-ins end with the engine; an install runs on to its end.
       const programsClosed = programs?.close();
       // All begin at once, so nothing new starts once the close has begun.
+      const accountsClosed = accounts?.close();
       const serverClosed = server?.close();
       // Every token ends with the engine, and every unfinished upload.
       tools?.close();
@@ -490,6 +494,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const giveUp = new Promise<void>((resolve) => {
         cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
       });
+      await accountsClosed;
       await serverClosed;
       await lanClosed;
       await controlClosed;
@@ -679,6 +684,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(log && { log }),
       });
     }
+    accounts = googleAccounts(record, options.google);
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -705,6 +711,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
       },
       callers: {
+        ...accounts.callers,
         ...botCallers({ record, botsRoot, profile }),
         ...tools.computer,
         ...uploads.callers,
