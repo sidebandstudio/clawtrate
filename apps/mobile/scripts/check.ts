@@ -78,12 +78,23 @@ function tools(env: NodeJS.ProcessEnv) {
   return { maestro, javaHome };
 }
 
+// CoreSimulator can ignore SIGTERM even during discovery. Shutdown and delete together
+// have taken up to 3 min 37 s on CI.
+const DEVICE_LIMIT = { timeout: 6 * 60_000, killSignal: "SIGKILL" } as const;
+
 function simctl(env: NodeJS.ProcessEnv, ...args: string[]): string {
-  return execFileSync("xcrun", ["simctl", ...args], {
-    env,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const start = performance.now();
+  try {
+    return execFileSync("xcrun", ["simctl", ...args], {
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      ...DEVICE_LIMIT,
+    });
+  } finally {
+    const action = args[0] === "list" ? `list ${args[1]}` : args[0];
+    console.log(`simctl ${action} took ${Math.round((performance.now() - start) / 1000)} s`);
+  }
 }
 
 /** The newest iOS runtime with one of the preferred iPhones, or what CLAWTRATE_IOS_RUNTIME and _DEVICE_TYPE name. */
@@ -127,24 +138,38 @@ async function closedPort(): Promise<number> {
   return port;
 }
 
-/**
- * A cleanup command's limit, after which it is killed outright, so that a hung CoreSimulator can't
- * hold the job in its cleanup. The shutdown and the delete took up to 3 min 37 s together on CI.
- */
-const CLEANUP = { timeout: 6 * 60_000, killSignal: "SIGKILL" } as const;
+function simulatorDevices(env: NodeJS.ProcessEnv) {
+  const { devices } = JSON.parse(simctl(env, "list", "devices", "-j")) as {
+    devices: Record<string, Array<{ udid: string; name: string; state: string }>>;
+  };
+  if (!devices || typeof devices !== "object" || Array.isArray(devices))
+    throw new Error("The Simulator did not return its device list.");
+  const lists = Object.values(devices);
+  if (!lists.every(Array.isArray))
+    throw new Error("The Simulator returned an invalid device list.");
+  const all = lists.flat();
+  if (all.some((device) => !device?.udid || !device.name || !device.state))
+    throw new Error("The Simulator returned an incomplete device list.");
+  return all;
+}
 
 /** Delete a device only after verifying ownership. Keep its record on failure. */
 function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
   let ok = true;
   if (record.device !== null || record.deviceName !== undefined) {
-    const devices = JSON.parse(simctl(env, "list", "devices", "-j")) as {
-      devices: { [runtime: string]: Array<{ udid: string; name: string; state: string }> };
-    };
-    const matches = Object.values(devices.devices)
-      .flat()
-      .filter((d) =>
-        record.device === null ? d.name === record.deviceName : d.udid === record.device,
+    let devices;
+    try {
+      devices = simulatorDevices(env);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      console.error(
+        `Could not list Simulator devices${code ? " (" + code + ")" : ""}. The record ${RECORD} is kept.`,
       );
+      return false;
+    }
+    const matches = devices.filter((d) =>
+      record.device === null ? d.name === record.deviceName : d.udid === record.device,
+    );
     if (matches.length > 1) {
       console.error(`Multiple Simulator devices match run ${record.run}; they were left alone.`);
       ok = false;
@@ -164,7 +189,7 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
         const shut = spawnSync("xcrun", ["simctl", "shutdown", found.udid], {
           env,
           encoding: "utf8",
-          ...CLEANUP,
+          ...DEVICE_LIMIT,
         });
         if (shut.status !== 0) {
           console.error(
@@ -176,7 +201,7 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
       const gone = spawnSync("xcrun", ["simctl", "delete", found.udid], {
         env,
         encoding: "utf8",
-        ...CLEANUP,
+        ...DEVICE_LIMIT,
       });
       if (gone.status !== 0) {
         console.error(
@@ -250,12 +275,7 @@ function createAndBoot(
 
 /** The device's state as `simctl list` gives it, or undefined when it isn't listed. */
 function deviceState(udid: string, env: NodeJS.ProcessEnv): string | undefined {
-  const devices = JSON.parse(simctl(env, "list", "devices", "-j")) as {
-    devices: { [runtime: string]: Array<{ udid: string; state: string }> };
-  };
-  return Object.values(devices.devices)
-    .flat()
-    .find((device) => device.udid === udid)?.state;
+  return simulatorDevices(env).find((device) => device.udid === udid)?.state;
 }
 
 function cleanEarlier(previous: CheckRecord, env: NodeJS.ProcessEnv) {
