@@ -4,7 +4,6 @@
 
 import { expect, test } from "@playwright/test";
 import { MADE_SETUP_ASK, notAskedWords } from "../packages/ui/src/bots/setup-ask.ts";
-import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot } from "./seed.ts";
 
@@ -44,8 +43,7 @@ test("Create and set up asks the new bot, in its main conversation, and the bot 
       1,
     );
     await expect(page.getByText(notAskedWords("Bea"))).toHaveCount(0);
-    await stopChild(host.child);
   } finally {
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });

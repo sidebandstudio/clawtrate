@@ -61,7 +61,7 @@ export function treeHash(dir: string): string[] {
 const skill = (name: string, description: string) =>
   `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`;
 
-export function makeHome(): MadeHome {
+export function makeHome({ useJunctionsOnWindows = false } = {}): MadeHome {
   const root = tempDir("oc-home-");
   const dir = join(root, "openclaw");
   const mainWorkspace = join(dir, "workspace");
@@ -124,9 +124,14 @@ export function makeHome(): MadeHome {
   write(join(dir, "credentials/whatsapp/creds.json"), JSON.stringify({ token: DECOY }));
   write(join(dir, ".env"), `OPENAI_API_KEY=${DECOY}\n`);
   write(join(dir, "agents/main/agent/codex-home/auth.json"), JSON.stringify({ key: DECOY }));
-  write(join(root, "outside/secret.md"), `${DECOY} outside the workspace\n`);
-  symlinkSync(join(root, "outside/secret.md"), join(mainWorkspace, "secret.md"));
-  symlinkSync(join(root, "outside/secret.md"), join(mainWorkspace, "memory/linked.md"));
+  const secret = join(root, "outside/secret.md");
+  write(secret, `${DECOY} outside the workspace\n`);
+  // The import screens need links the reader will report. On Windows, junctions need no
+  // file symlink privilege. Tests that need actual file links keep them by default.
+  const type = useJunctionsOnWindows && process.platform === "win32" ? "junction" : "file";
+  const target = type === "junction" ? dirname(secret) : secret;
+  symlinkSync(target, join(mainWorkspace, "secret.md"), type);
+  symlinkSync(target, join(mainWorkspace, "memory/linked.md"), type);
 
   makeStateDatabase(join(dir, "state/openclaw.sqlite"));
   makeAgentDatabase(join(dir, "agents/main/agent/openclaw-agent.sqlite"));

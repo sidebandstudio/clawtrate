@@ -4,23 +4,22 @@
 // process, paired by a setup code, behind a proxy here that sees each folder read the app sends it
 // and can hold the engine's answer to one. Every address is loopback; every name is made up.
 import { expect, test, type Page } from "@playwright/test";
-import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { connect as dial, createServer, type AddressInfo, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scriptedAgents } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
+import { engineLink } from "../packages/engine-client/src/index.ts";
 import {
-  createEngineClient,
-  createEngineSession,
-  engineLink,
-  type EngineSocket,
-} from "../packages/engine-client/src/index.ts";
-import { TEMP_PREFIX } from "../e2e/run-record.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+  cleanUpEngine,
+  engineRecord,
+  engineTemp,
+  startEngineHost,
+  stopEngineHost,
+} from "./global-setup.ts";
 import { command } from "./seed.ts";
+import { startMachine } from "./starting-machine.ts";
 
 const SECRET = "owner-secret-file-search-check-3b9e";
 const NAMES = ["Clover", "Daisy", "Maple", "Pine", "Rowan", "Sage"];
@@ -174,64 +173,49 @@ async function machine(dir: string) {
     env: {},
     computer: { host: "orchard-house", os: "macOS 26.1", arch: "arm64" },
   });
-  const owner = createEngineClient({
-    credential: SECRET,
-    open: (url) => new WebSocket(url) as unknown as EngineSocket,
-  });
-  void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
-  await expect.poll(() => owner.state.connection.status, { timeout: 20_000 }).toBe("connected");
-  const session = createEngineSession(owner);
   const ids: Record<string, string> = {};
-  for (const name of NAMES) {
-    const { botId } = await session.apply({
-      type: "createBot",
-      name,
-      avatar: null,
-      account: null,
-      provider: "codex",
-      model: "",
-      effort: null,
-      job: "Looks after the garden.",
-      stamp: { gatewayId: owner.state.connection.gatewayId, target: owner.state.connection.target },
-    });
-    const folder = join(home, "bots", botId);
-    writeFileSync(join(folder, `garden-${name.toLowerCase()}.txt`), "Beds.\n");
-    writeFileSync(join(folder, `orchard-${name.toLowerCase()}.txt`), "Trees.\n");
-    ids[name] = botId;
-  }
-  const { code } = (await owner.call("device.code.create", {})) as { code: string };
-  return {
-    port: engine.port,
-    code,
-    ids,
-    async close() {
-      session.dispose();
-      owner.stop();
-      await engine.close();
+  const ready = await startMachine(
+    engine,
+    SECRET,
+    (owner) =>
+      expect.poll(() => owner.state.connection.status, { timeout: 20_000 }).toBe("connected"),
+    async (owner, session) => {
+      for (const name of NAMES) {
+        const { botId } = await session.apply({
+          type: "createBot",
+          name,
+          avatar: null,
+          account: null,
+          provider: "codex",
+          model: "",
+          effort: null,
+          job: "Looks after the garden.",
+          stamp: {
+            gatewayId: owner.state.connection.gatewayId,
+            target: owner.state.connection.target,
+          },
+        });
+        const folder = join(home, "bots", botId);
+        writeFileSync(join(folder, `garden-${name.toLowerCase()}.txt`), "Beds.\n");
+        writeFileSync(join(folder, `orchard-${name.toLowerCase()}.txt`), "Trees.\n");
+        ids[name] = botId;
+      }
     },
-  };
+  );
+  return { ...ready, ids };
 }
-
-/** Ends `child`, as a quit does, and waits until it has. */
-const quit = (child: ChildProcess) =>
-  new Promise<void>((ended) => {
-    if (child.exitCode !== null) return ended();
-    child.once("exit", () => ended());
-    child.kill("SIGTERM");
-  });
 
 let record: ReturnType<typeof engineRecord>;
 let house: Awaited<ReturnType<typeof machine>>;
 let proxy: Awaited<ReturnType<typeof watchedProxy>>;
-let host: { child: ChildProcess; url: string };
+let host: Awaited<ReturnType<typeof startEngineHost>>;
 
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   record = engineRecord(randomBytes(4).toString("hex"));
-  const dir = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
-  record.dirs.push(dir);
+  const dir = engineTemp(record);
   house = await machine(dir);
   proxy = await watchedProxy(house.port);
   host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!, {
@@ -243,10 +227,13 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (host) await quit(host.child);
-  await proxy?.close();
-  await house?.close();
-  if (record) cleanUpEngine(record);
+  try {
+    if (record) await stopEngineHost(record);
+  } finally {
+    await proxy?.close();
+    await house?.close();
+  }
+  if (record) await cleanUpEngine(record);
 });
 
 const palette = (page: Page) => page.getByTestId("search-palette");

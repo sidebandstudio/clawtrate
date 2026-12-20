@@ -9,8 +9,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
-import { stopChild } from "../e2e/global-setup.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost, stopEngineHost } from "./global-setup.ts";
 import { seedBot } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -179,7 +178,7 @@ test("F-106: under Queue, three quick messages each start a turn of their own, i
     // By the engine's record: each message is a finished turn of its own, in the order sent, and
     // each turn begins only after the one before it has ended (the engine's own event order).
     await page.goto("about:blank");
-    await stopChild(host.child);
+    await stopEngineHost(record);
     const rows = recorded(record.run, "Ask for approval");
     expect(rows.map((row) => [row.text, row.status])).toEqual(
       ["Ask for approval", ...quick].map((text) => [text, "finished"]),
@@ -191,7 +190,7 @@ test("F-106: under Queue, three quick messages each start a turn of their own, i
     for (let i = 1; i < order.length; i++)
       expect(order[i]!.began).toBeGreaterThan(order[i - 1]!.ended);
   } finally {
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });
 

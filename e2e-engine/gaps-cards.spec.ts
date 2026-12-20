@@ -6,14 +6,13 @@
 // engine's record, through a viewer of the host or a page that reads it fresh.
 
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { stopChild } from "../e2e/global-setup.ts";
 import { solidPng } from "../packages/core/test/sent-attachments-rows.ts";
 import { NOTE_OPEN } from "../packages/engine/src/situation.ts";
 import { briefTurnText } from "../packages/engine/src/turns/handoff.ts";
 import { answeredAs, answerRow } from "./answers.ts";
 import { briefWords } from "./brief-words.ts";
 import { CODER_LINK, MADE_JOB, startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost, stopEngineHost } from "./global-setup.ts";
 import { seedArchive, seedDelete, seedBot, seedCommand } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
 
@@ -715,9 +714,8 @@ test("F-107: #592 the host restarted under an open page: the page says the conne
   // A host of its own on a port it keeps, written to a run record of its own.
   const record = engineRecord();
   const staticDir = process.env.CLAWTRATE_E2E_STATIC!;
-  let host: Awaited<ReturnType<typeof startEngineHost>> | null = null;
   try {
-    host = await startEngineHost(record, staticDir);
+    let host = await startEngineHost(record, staticDir);
     const port = Number(new URL(host.url).port);
     await seedBot(host.url, "Pochard");
     await openMain(page, "Pochard", host.url);
@@ -754,8 +752,7 @@ test("F-107: #592 the host restarted under an open page: the page says the conne
         () => (window as unknown as { seen: { states: string[]; offlineWhileUp: string[] } }).seen,
       );
 
-    await stopChild(host.child);
-    host = null;
+    await stopEngineHost(record);
     // Lost: the page says so while no host answers.
     await expect(page.locator('.app[data-connection="lost"]')).toHaveCount(1);
     host = await startEngineHost(record, staticDir, { port });
@@ -777,8 +774,7 @@ test("F-107: #592 the host restarted under an open page: the page says the conne
     // Up, lost once, then up again; and while up, nothing ever said offline.
     expect(await seen()).toEqual({ states: ["up", "lost", "up"], offlineWhileUp: [] });
   } finally {
-    if (host) await stopChild(host.child);
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });
 

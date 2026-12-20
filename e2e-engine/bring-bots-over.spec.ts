@@ -53,10 +53,10 @@ async function bringsBoth(
   bridge?: (page: Page) => Promise<void>,
   landed?: (sheet: Locator) => Promise<void>,
 ) {
-  const made = makeHome();
   const dir = mkdtempSync(join(tmpdir(), "bring-"));
   const stops: (() => Promise<unknown>)[] = [];
   try {
+    const made = makeHome({ useJunctionsOnWindows: true });
     const runtime = (await startHostRuntime({
       kind: "web",
       displayName: "Clawtrate Web",
@@ -88,7 +88,6 @@ async function bringsBoth(
     await found.getByRole("button", { name: "Bring them over" }).click();
 
     const sheet = page.getByTestId("bring-bots-over");
-    // "this Mac" on a Mac, "this computer" on Linux.
     await expect(sheet.getByTestId("bring-source")).toContainText(/2 bots on this (Mac|computer)/);
     await sheet.getByRole("button", { name: "Bring over" }).click();
     await expect(sheet.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();

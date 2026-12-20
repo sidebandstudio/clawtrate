@@ -55,4 +55,6 @@ In CI a failed test runs once more. Each runner's summary on the run's page name
 
 ## End-to-end tests on the engine
 
-`pnpm e2e:engine` starts the web preview host on its own engine in a temporary home with the scripted agent and runs the specs under `e2e-engine/`. Traces and screenshots from failed runs go to `test-results/`.
+`pnpm e2e:engine` starts the web preview host on its own engine in a temporary home with the scripted agent and runs the specs under `e2e-engine/`. Each run keeps its traces and screenshots in a separate folder under `test-results/`. Set `CLAWTRATE_E2E_RUN` to eight lowercase hexadecimal digits to name a run, or let the harness choose one.
+
+On Windows the harness keeps the original host process handle until the process exits. If a run is interrupted, the next run leaves its files in place until it can confirm that the runner and host are both gone. It checks the run marker before removing an engine home.

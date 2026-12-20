@@ -27,7 +27,7 @@ test("an install that used a gateway on this Mac brings its bot over at its firs
   page,
 }) => {
   // One bot: the made-up home's second is left out of its settings.
-  const made = makeHome();
+  const made = makeHome({ useJunctionsOnWindows: true });
   const settingsFile = join(made.dir, "openclaw.json");
   const settings = JSON.parse(readFileSync(settingsFile, "utf8"));
   delete settings.agents.entries.research;
@@ -82,7 +82,6 @@ test("an install that used a gateway on this Mac brings its bot over at its firs
     await here.getByRole("button", { name: /^Use this (Mac|computer)$/ }).click();
 
     const found = page.getByTestId("first-run").getByTestId("bring-found");
-    // "this Mac" on a Mac, "this computer" on Linux.
     await expect(found).toContainText(/Found 1 in OpenClaw on this (Mac|computer)/);
     await found.getByRole("button", { name: "Bring them over" }).click();
 

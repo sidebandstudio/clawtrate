@@ -2,7 +2,6 @@
 // search there asks nothing of them, and finishes with its message and file results and no routines
 // error. Two bots, each with a file the search finds; a task of one holds the message.
 import { expect, test } from "@playwright/test";
-import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +11,7 @@ import { seedBot } from "./seed.ts";
 
 // A host and engine of its own: its two bots are the only ones its search covers.
 let record: ReturnType<typeof engineRecord>;
-let host: { child: ChildProcess; url: string };
+let host: Awaited<ReturnType<typeof startEngineHost>>;
 
 test.beforeAll(async () => {
   record = engineRecord(randomBytes(4).toString("hex"));
@@ -20,12 +19,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (host && host.child.exitCode === null)
-    await new Promise<void>((ended) => {
-      host.child.once("exit", () => ended());
-      host.child.kill("SIGTERM");
-    });
-  if (record) cleanUpEngine(record);
+  if (record) await cleanUpEngine(record);
 });
 /** A word only this run's message and files hold. */
 const STAMP = `sorrel${randomBytes(3).toString("hex")}`;

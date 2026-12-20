@@ -14,14 +14,9 @@ import {
   type ScriptStep,
   type TurnInput,
 } from "../packages/agents/src/index.ts";
-import {
-  createEngineClient,
-  type EngineClient,
-  type EngineSocket,
-} from "../packages/engine-client/src/index.ts";
-import { startEngine } from "../packages/engine/src/index.ts";
 import { SPOKEN_NOTE } from "../packages/engine/src/situation.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { startOwnedEngine } from "./machine-box.ts";
 
 const SECRET = "owner-secret-e2e-call-turns-made-up-3d9b";
 const BOT = "Brannock";
@@ -72,18 +67,23 @@ async function callEngine(holdFailure?: Promise<void>) {
     },
   };
   const stops: (() => Promise<unknown>)[] = [];
-  const engine = await startEngine({
-    home: join(dir, "engine"),
-    ownerSecret: SECRET,
-    agents: new Map(AGENTS.map((kind) => [kind, adapter])),
-    env: { PATH: path },
+  async function remove() {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const { engine, owner, close } = await startOwnedEngine(
+    {
+      home: join(dir, "engine"),
+      ownerSecret: SECRET,
+      agents: new Map(AGENTS.map((kind) => [kind, adapter])),
+      env: { PATH: path },
+    },
+    (owner) => expect.poll(() => owner.state.connection.status).toBe("connected"),
+  ).catch(async (error: unknown) => {
+    await remove().catch(() => {});
+    throw error;
   });
-  stops.push(() => engine.close());
-  const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
-  const owner = createEngineClient({ credential: SECRET, open }) as EngineClient;
-  stops.unshift(async () => owner.stop());
-  await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
-  await expect.poll(() => owner.state.connection.status).toBe("connected");
+  stops.push(close);
   return {
     owner,
     given,
@@ -140,10 +140,7 @@ async function callEngine(holdFailure?: Promise<void>) {
           runtime.reattach({ port: engine.port, ownerSecret: SECRET, engineId: engine.engineId }),
       };
     },
-    async remove() {
-      for (const stop of stops) await stop().catch(() => {});
-      rmSync(dir, { recursive: true, force: true });
-    },
+    remove,
   };
 }
 
