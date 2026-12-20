@@ -19,6 +19,7 @@ on:
       - "!packages/engine*/test/**/*.test.ts"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
       - "tools/dev-gateway/src/**"
+      - "tools/scripted-files.ts"
       - "tools/brand/src/png.ts"
       - "apps/desktop/src/host/runtime.ts"
       - "apps/desktop/src/host/engine-runtime.ts"
