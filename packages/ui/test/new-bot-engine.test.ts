@@ -275,6 +275,9 @@ describe("New bot on the engine", () => {
         checked: false,
         disabled: true,
       },
+      // #3747: a new bot asks first unless the person lets it work without asking.
+      { name: "Ask me first", checked: true, disabled: false },
+      { name: "Let it work without asking", checked: false, disabled: false },
     ]);
     expect(html).toContain(
       '<p class="b-model-plain" data-testid="model-plain">Codex&#x27;s default</p>',

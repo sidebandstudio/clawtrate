@@ -46,7 +46,7 @@ describe("the phone's lines on the engine", () => {
       notConnected(on),
       outboxWords(on).checking,
       outboxWords(on).unknown,
-      outboxWords("your machine").unconfirmed,
+      outboxWords("your computer").unconfirmed,
       outboxWords(on).checkingTask,
       listNote(0, { status: "loading", error: null }, on)?.body,
       listNote(0, { status: "ready", error: null }, on)?.body,
@@ -61,11 +61,11 @@ describe("the phone's lines on the engine", () => {
     ]).toEqual([
       "Waiting for Garden Mac. Your words stay here.",
       "Waiting for Garden Mac. Your words stay here.",
-      "This chat is from another machine. Go back and open the task again to send there.",
+      "This chat is from another computer. Go back and open the task again to send there.",
       "Not connected to Garden Mac.",
       "No answer from Garden Mac yet. Checking whether it was sent…",
       "Not known whether Garden Mac received it",
-      "Your machine took it, but the chat doesn't show it",
+      "Your computer took it, but the chat doesn't show it",
       "No answer from Garden Mac yet. Checking whether the task was made…",
       "Loading the bots on Garden Mac.",
       "No bots on Garden Mac yet.",
@@ -120,7 +120,7 @@ describe("the machine's name on the engine", () => {
       before(address),
       before(`${address}:4410`),
       phoneMachine({}),
-    ]).toEqual(["garden", "GARDEN", "garden.example.com", address, address, "your machine"]);
+    ]).toEqual(["garden", "GARDEN", "garden.example.com", address, address, "your computer"]);
   });
 
   it("after a hello, is the hello's; an engine that names nothing leaves the session's", () => {
