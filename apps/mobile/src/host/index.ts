@@ -25,6 +25,7 @@ import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
+import { READS_STORE } from "../reads-store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type NativePaste, type Pickers } from "./pickers.ts";
 import {
@@ -234,7 +235,7 @@ export function createIosHost(): IosHost {
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
     randomId: randomUUID,
     devEngine: devEngineHint(fetch),
-    engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn),
+    engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn, READS_STORE),
     keychain: createKeychainStore(SecureStore, accessible),
     deviceModel: () => fetch.deviceModel(),
     simulator: fetch.isSimulator(),

@@ -29,7 +29,7 @@ import {
 } from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
 import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
-import type { EngineSession } from "./host/engine-session.ts";
+import { sessionScope, type EngineSession } from "./host/engine-session.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
@@ -221,9 +221,7 @@ function createRuntime(
     : { ...noEngine(), engine: null, dials: null };
   // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
   // its own item; the Simulator's engine and the app before any engine keep them while it runs.
-  // Existing pairings used just the device id. Separate new ones even if two engines
-  // issue the same device id.
-  const scope = joined?.engineId ? JSON.stringify([joined.engineId, joined.id]) : joined?.id;
+  const scope = joined ? sessionScope(joined) : undefined;
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
