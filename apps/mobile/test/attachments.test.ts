@@ -19,9 +19,10 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { ENGINE_ATTACHMENTS, ENGINE_SEND_LIMITS } from "@clawtrate/engine-client";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { mount, stubAnimationFrames } from "./fixtures/render.ts";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { KEY, openTask, sentTexts } from "../../../packages/core/test/client-harness.ts";
 import type { FakeGateway } from "../../../packages/core/test/fake-gateway.ts";
 import { createAttached, type Attached } from "../src/attached.ts";
@@ -220,8 +221,6 @@ vi.mock("expo-file-system", () => {
   return { File, Directory, Paths: { cache: { uri: CACHE } } };
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const BOT = {
   id: "otto",
   name: "Otto",
@@ -252,9 +251,8 @@ beforeEach(() => {
   native.hasCamera = true;
   native.sizes = new Map();
   native.exists = new Set();
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  stubAnimationFrames();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 /** The system's pickers, as the test sets them: what each gives, and each read and delete. */
 type FakePickers = Pickers & {
@@ -410,10 +408,7 @@ async function draw(
       { value: runtime },
       createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live, each)),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(tree(screen), { createNodeMock });
-  });
+  const renderer = await mount(tree(screen), { createNodeMock });
   return {
     renderer,
     commands,
@@ -488,9 +483,10 @@ const sends = (gateway: FakeGateway) => gateway.calls("chat.send") as Sent[];
 describe("a message with files written offline, on a gateway (F-287)", () => {
   it("F-287: written offline, files and words are marked to send after reconnect and sent exactly once", async () => {
     const { client, gateway, transcript } = await openTask();
+    onTestFinished(() => client.stop());
     const drawn = await draw(client);
     gateway.refuseConnections = true;
-    gateway.dropAll();
+    await act(async () => gateway.dropAll());
     await settle(() => client.state.connection.status !== "connected");
     await type(drawn, "While you were away");
     await choose(drawn, "files", files(chosen(drawn.pickers, "notes.txt", "text/plain", NOTES)));
@@ -504,7 +500,6 @@ describe("a message with files written offline, on a gateway (F-287)", () => {
     await act(() => sleep(60));
     expect(sentTexts(gateway)).toEqual(["While you were away"]);
     expect(sends(gateway)[0]!.attachments!.map((each) => each.fileName)).toEqual(["notes.txt"]);
-    client.stop();
   });
 });
 
@@ -1510,11 +1505,13 @@ describe("a message with files that doesn't go, on the engine", () => {
 describe("files follow their draft, on the engine", () => {
   it("another task shows its own files and none of these; back in the first, they are there", async () => {
     const { chat, drawn, sent } = await onEngine();
-    const { key: other } = await chat.session.apply({
-      type: "newTask",
-      botId: chat.botId,
-      label: "Backups",
-    });
+    const { key: other } = await act(() =>
+      chat.session.apply({
+        type: "newTask",
+        botId: chat.botId,
+        label: "Backups",
+      }),
+    );
     await settle(() => chat.me.client.state.tasksByBot[chat.botId]!.some((t) => t.key === other));
     const task = (key: string) =>
       chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
@@ -1528,11 +1525,13 @@ describe("files follow their draft, on the engine", () => {
 
   it("files a picker gives after the screen moved on go to the draft it was opened for", async () => {
     const { chat, drawn } = await onEngine();
-    const { key: other } = await chat.session.apply({
-      type: "newTask",
-      botId: chat.botId,
-      label: "Backups",
-    });
+    const { key: other } = await act(() =>
+      chat.session.apply({
+        type: "newTask",
+        botId: chat.botId,
+        label: "Backups",
+      }),
+    );
     await settle(() => chat.me.client.state.tasksByBot[chat.botId]!.some((t) => t.key === other));
     const task = (key: string) =>
       chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
