@@ -2924,6 +2924,7 @@ export function Conversation({
               // Writable only when connected and not held: while Send waits, every write control is
               // offline too, and the held Send says why itself (`holding`).
               connected={online && held === null}
+              canAnswer={connection.canAnswer}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({
