@@ -3,6 +3,9 @@
 #import "console-user.h"
 #import "link-channel.h"
 #import "link-trust.h"
+#if LINK_ENABLED
+#import "retire-host.h"
+#endif
 
 typedef struct {
     pid_t pid;
@@ -20,20 +23,30 @@ static bool engine(void *raw) {
         pid == getppid() && unlocked();
 }
 
+static BOOL verifiedProgram(NSURL *url, NSString *identifier) {
+    SecStaticCodeRef code = NULL;
+    SecRequirementRef rule = requirement(identifier);
+    if (!rule) return false;
+    BOOL valid = !SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &code) &&
+        !SecStaticCodeCheckValidity(code, kSecCSStrictValidate | kSecCSCheckAllArchitectures |
+                                    kSecCSCheckNestedCode | kSecCSNoNetworkAccess, rule);
+    if (code) CFRelease(code);
+    CFRelease(rule);
+    return valid;
+}
+
 static bool installed(void *raw) {
     Connection *connection = raw;
+#if LINK_ENABLED
+    if (!retireEngineHosts(pathOf(getpid()), ^BOOL(NSURL *node, NSURL *bundle) {
+        return verifiedProgram(node, @NODE_ID) && verifiedProgram(bundle, @APP_ID) && engine(raw);
+    })) return false;
+#endif
     NSString *path = onlyDesktop(@[@"/Applications", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"]]);
     if (!path) return false;
     connection->desktop = path;
     NSURL *url = [NSURL fileURLWithPath:path isDirectory:YES];
-    SecStaticCodeRef code = NULL;
-    SecRequirementRef rule = requirement(@APP_ID);
-    if (!rule) return false;
-    BOOL valid = !SecStaticCodeCreateWithPath((__bridge CFURLRef)url, 0, &code) &&
-        !SecStaticCodeCheckValidity(code, kSecCSStrictValidate | kSecCSCheckAllArchitectures, rule);
-    if (code) CFRelease(code);
-    CFRelease(rule);
-    if (!valid) return false;
+    if (!verifiedProgram(url, @APP_ID)) return false;
     NSDictionary *info = [NSDictionary dictionaryWithContentsOfURL:
         [url URLByAppendingPathComponent:@"Contents/Info.plist"] error:nil];
     return supportsLink(info, @APP_ID);
