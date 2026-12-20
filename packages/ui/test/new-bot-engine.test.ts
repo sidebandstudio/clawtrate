@@ -138,13 +138,12 @@ function draw(
     });
   const accounts = accountsOf(list, more.accounts);
   const connection = connectionOf(engine, more.connection);
+  const state = { ...initialState, accounts, connection };
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
-      bridge: bridgeOf({ ...initialState, accounts, connection }),
+      bridge: bridgeOf(state),
       children: createElement(NewBot, {
-        accounts,
-        bots: [],
-        connection,
+        state,
         info: { readOnly: false } as never,
         first,
         onClose: () => {},
@@ -239,13 +238,12 @@ describe("New bot on the engine", () => {
     });
     const accounts = accountsOf([]);
     const connection = connectionOf(true);
+    const state = { ...initialState, accounts, connection };
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
-        bridge: bridgeOf({ ...initialState, accounts, connection }),
+        bridge: bridgeOf(state),
         children: createElement(NewBot, {
-          accounts,
-          bots: [],
-          connection,
+          state,
           info: { readOnly: false } as never,
           onClose: () => {},
           onCreated: () => {},

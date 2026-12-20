@@ -1,0 +1,26 @@
+- dialog "Runs on":
+  - banner:
+    - button "Back to the picture"
+    - heading "Runs on" [level=2]
+    - button "Close"
+  - paragraph: Choose where Wren lives and which subscription it uses.
+  - 'button "Machine: This Mac" [expanded]': Machine This Mac
+  - menu "Machine":
+    - menuitemradio "This Mac" [checked]
+    - menuitemradio "Studio"
+    - menuitemradio "Laptop · Offline"
+  - heading "Subscriptions" [level=4]
+  - radiogroup "Subscriptions":
+    - list:
+      - listitem:
+        - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
+      - listitem:
+        - radio "Your Claude Max plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude Max plan Through Claude Code. Not on this Mac
+      - listitem:
+        - radio "Work, Through Codex on this Mac, Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
+  - heading "Model" [level=4]
+  - 'button "Model: Codex''s default"': Model Codex's default
+  - 'button "Effort: Medium"': Effort Medium
+  - contentinfo:
+    - button "Create and set up"
+  - status
