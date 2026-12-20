@@ -8,6 +8,7 @@
 //   words+error <t>  words that come with an error     fail <why>         listening stopped on its own
 //   refused <what>   the system said no                flood <n> <bytes>  n different words lines at once
 //   mark             notes {"mark":true}: every event before it was taken
+//   time <seconds>   move the call's clock           turns <n> <bytes>  n final results at once
 // The stand-in microphone writes {"capture":"stopped","queued":<lines queued so far>} to standard
 // error when it is turned off, and {"piece":true} when a new piece starts.
 #import <Foundation/Foundation.h>
@@ -19,6 +20,7 @@
 static SpeechSession *session;
 static SpeechOutput *output;
 static dispatch_source_t events;
+static NSTimeInterval now;
 
 static void note(NSDictionary *line) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:line options:0 error:NULL];
@@ -33,6 +35,7 @@ static void event(NSString *line) {
     NSError *silence = [NSError errorWithDomain:@"kAFAssistantErrorDomain" code:1110 userInfo:nil];
     NSError *other = [NSError errorWithDomain:@"kAFAssistantErrorDomain" code:1 userInfo:nil];
     if ([kind isEqualToString:@"ready"]) [session ready];
+    else if ([kind isEqualToString:@"time"]) now = text.doubleValue;
     else if ([kind isEqualToString:@"level"]) [session level:text.floatValue];
     else if ([kind isEqualToString:@"words"]) [session recognized:text final:NO error:nil nextPiece:piece];
     else if ([kind isEqualToString:@"final"]) [session recognized:text final:YES error:nil nextPiece:piece];
@@ -42,16 +45,17 @@ static void event(NSString *line) {
     else if ([kind isEqualToString:@"fail"]) [session fail:text];
     else if ([kind isEqualToString:@"refused"]) [session refused:text];
     else if ([kind isEqualToString:@"mark"]) note(@{@"mark": @YES});
-    else if ([kind isEqualToString:@"flood"]) {
+    else if ([kind isEqualToString:@"flood"] || [kind isEqualToString:@"turns"]) {
+        BOOL turns = [kind isEqualToString:@"turns"];
         NSArray<NSString *> *sizes = [text componentsSeparatedByString:@" "];
         NSString *filler = [@"" stringByPaddingToLength:(NSUInteger)sizes[1].integerValue withString:@"x" startingAtIndex:0];
-        for (NSInteger i = 0; i < sizes[0].integerValue; i++)
-            [session recognized:[NSString stringWithFormat:@"%ld %@", (long)i, filler] final:NO error:nil nextPiece:piece];
+        for (NSInteger i = 0; i < sizes[0].integerValue && !session.over; i++)
+            [session recognized:[NSString stringWithFormat:@"%ld %@", (long)i, filler] final:turns error:nil nextPiece:piece];
     } else
         _exit(2);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
         __block BOOL stopped = NO;
         output = [[SpeechOutput alloc] initWithDescriptor:STDOUT_FILENO];
@@ -60,6 +64,10 @@ int main(void) {
             stopped = YES;
             note(@{@"capture": @"stopped", @"queued": @(output.queued)});
         }];
+        if (argc == 2 && !strcmp(argv[1], "--call-listen"))
+            [session callWithClock:^NSTimeInterval { return now; }
+                            settle:^{ note(@{@"settle": @YES}); }
+                         recognize:^(BOOL on) { note(@{@"recognizing": @(on)}); }];
         [session watchParent];
         [session readCommands:STDIN_FILENO];
         NSMutableData *pending = [NSMutableData new];
