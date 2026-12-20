@@ -1,0 +1,199 @@
+/* A bot's Knowledge page (#3857): the three ways to give a reference as one choice list, the
+   reference's text and its fields, and what the bot has, one soft row each. */
+
+.kn-uses .b-choice {
+  min-height: 62px;
+}
+
+/* An icon on a soft square, before each way and each row. */
+.kn-badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.kn-badge > .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.kn-form {
+  margin-top: 12px;
+}
+
+/* The file input is pressed through its button; it stays in the page for the keyboard-free path. */
+.kn-picker {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.kn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 2px 0 10px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--bg-bubble);
+  font-size: var(--text-sm);
+}
+
+.kn-chip > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kn-chip > .icon {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.b-field textarea.kn-text {
+  height: auto;
+  min-height: 96px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  border-radius: var(--radius-lg);
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.kn-give {
+  margin-top: 12px;
+}
+
+.kn-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kn-done > .icon {
+  color: var(--accent);
+}
+
+.kn-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kn-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+}
+
+.kn-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.kn-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.kn-words > b {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.kn-words > b.kn-clip {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.kn-line {
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+.kn-line[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.kn-options {
+  margin-top: 10px;
+}
+
+.kn-end {
+  justify-content: flex-end;
+}
+
+.kn-item > .b-note {
+  margin-top: 10px;
+  background: var(--bg-hover);
+}
+
+.kn-item > .b-note[data-tone="warn"] {
+  background: var(--warn-soft);
+}
+
+.kn-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.kn-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kn-original {
+  max-height: 240px;
+  margin: 6px 0 0;
+  overflow: auto;
+  font-family: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+.kn [data-testid="knowledge-has"] > h4:focus {
+  outline: none;
+}
+
+/* What opens below a row comes in place, quietly; still under reduced motion. */
+.kn-options,
+.kn-item > .b-note {
+  animation: kn-in 160ms ease-out;
+}
+
+@keyframes kn-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kn-options,
+  .kn-item > .b-note {
+    animation: none;
+  }
+}
