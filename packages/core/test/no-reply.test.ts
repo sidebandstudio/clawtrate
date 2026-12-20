@@ -3,7 +3,7 @@
 // tool calls alone: the gateway sends a bare `chat` final for the steer's own id when the run
 // takes it in, then the run's `chat` final with no message, and history holds no row of the run
 // after the steer. Every name and text here is invented.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { agentEvent, grantingGateway, KEY, openTask } from "./client-harness.ts";
 import { until } from "./fake-gateway.ts";
 import type { ClawtrateClient } from "../src/client.ts";
@@ -73,67 +73,90 @@ async function steered(
   });
   let history: Row[] = [];
   let extra: Row = {};
-  gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false, ...extra });
+  // An empty history without the live run tells the client the run has vanished.
+  let active: string | null = null;
+  gateway.handlers["chat.history"] = () => ({
+    messages: history,
+    hasMore: false,
+    ...(active ? { inFlightRun: { runId: active } } : {}),
+    ...extra,
+  });
   const task = await openTask({ gateway });
-  const first = task.client.sendMessage(KEY, "Back up the photos.");
-  await until(() => task.transcript().outbox[0]?.status === "sent");
-  gateway.emit("agent", agentEvent(first, 1, "lifecycle", { phase: "start" }));
-  gateway.emit(
-    "agent",
-    agentEvent(first, 2, "tool", { phase: "start", name: "read", toolCallId: "call-1", args: {} }),
-  );
-  await until(() => task.transcript().runs.find((run) => run.id === first)?.state === "running");
-  const steers: string[] = [];
-  const count = options.steer === false ? 0 : (options.steers ?? 1);
-  for (let i = 0; i < count; i++) {
-    const steer = task.client.sendMessage(KEY, i === 0 ? "Only this year's." : `And ${i} more.`);
-    // Deliveries go one at a time; a loaded machine takes its time over nine.
-    await until(
-      () => task.transcript().outbox.find((m) => m.id === steer)?.status === "sent",
-      20_000,
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+  try {
+    const first = task.client.sendMessage(KEY, "Back up the photos.");
+    active = first;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(task.transcript().outbox[0]?.status).toBe("sent");
+    gateway.emit("agent", agentEvent(first, 1, "lifecycle", { phase: "start" }));
+    gateway.emit(
+      "agent",
+      agentEvent(first, 2, "tool", {
+        phase: "start",
+        name: "read",
+        toolCallId: "call-1",
+        args: {},
+      }),
     );
-    // The run takes it in: a bare final under the steer's own id.
-    gateway.emit("chat", { runId: steer, sessionKey: KEY, state: "final" });
-    await until(
-      () => task.transcript().outbox.find((m) => m.id === steer)?.steer === "joined",
-      20_000,
+    const run = () => task.transcript().runs.find((each) => each.id === first)!;
+    expect(run().state).toBe("running");
+    const steers: string[] = [];
+    const count = options.steer === false ? 0 : (options.steers ?? 1);
+    for (let i = 0; i < count; i++) {
+      const steer = task.client.sendMessage(KEY, i === 0 ? "Only this year's." : `And ${i} more.`);
+      const message = () => task.transcript().outbox.find((m) => m.id === steer);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(message()?.status).toBe("sent");
+      // The run takes it in: a bare final under the steer's own id.
+      gateway.emit("chat", { runId: steer, sessionKey: KEY, state: "final" });
+      expect(message()?.steer).toBe("joined");
+      if (i === 0 && count > 1) {
+        // Let the scheduled refresh land between two deliveries even on a fast host (#1423).
+        const reads = gateway.calls("chat.history").length;
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(gateway.calls("chat.history").length).toBeGreaterThan(reads);
+        expect(run().state).toBe("running");
+      }
+      steers.push(steer);
+    }
+    const steer = steers.at(-1) ?? null;
+    gateway.emit(
+      "agent",
+      agentEvent(first, 3, "tool", { phase: "result", name: "read", toolCallId: "call-1" }),
     );
-    steers.push(steer);
+    await options.beforeEnd?.(gateway, first);
+    if (end !== "running") active = null;
+    history = rows(first, steer, steers);
+    extra = options.extra ?? {};
+    if (end === "silent") {
+      gateway.emit("agent", agentEvent(first, 9, "lifecycle", { phase: "end" }));
+      gateway.emit("chat", { runId: first, sessionKey: KEY, state: "final" });
+    } else if (end === "failed") {
+      gateway.emit("agent", agentEvent(first, 9, "lifecycle", { phase: "error", error: "boom" }));
+      gateway.emit("chat", { runId: first, sessionKey: KEY, state: "error", errorMessage: "boom" });
+    } else if (end === "stopped") {
+      gateway.emit("chat", { runId: first, sessionKey: KEY, state: "aborted", stopReason: "rpc" });
+    }
+    if (end !== "running") {
+      // The end's history read lands: the messages leave the outbox for their rows.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(task.transcript().outbox).toHaveLength(0);
+      expect(run().endUnread).not.toBe(true);
+    }
+    return {
+      ...task,
+      first,
+      steer: steer!,
+      steers,
+      run,
+      setHistory: (next: Row[], fields: Row = {}) => {
+        history = next;
+        extra = fields;
+      },
+    };
+  } finally {
+    vi.useRealTimers();
   }
-  const steer = steers.at(-1) ?? null;
-  gateway.emit(
-    "agent",
-    agentEvent(first, 3, "tool", { phase: "result", name: "read", toolCallId: "call-1" }),
-  );
-  await options.beforeEnd?.(gateway, first);
-  history = rows(first, steer, steers);
-  extra = options.extra ?? {};
-  if (end === "silent") {
-    gateway.emit("agent", agentEvent(first, 9, "lifecycle", { phase: "end" }));
-    gateway.emit("chat", { runId: first, sessionKey: KEY, state: "final" });
-  } else if (end === "failed") {
-    gateway.emit("agent", agentEvent(first, 9, "lifecycle", { phase: "error", error: "boom" }));
-    gateway.emit("chat", { runId: first, sessionKey: KEY, state: "error", errorMessage: "boom" });
-  } else if (end === "stopped") {
-    gateway.emit("chat", { runId: first, sessionKey: KEY, state: "aborted", stopReason: "rpc" });
-  }
-  if (end !== "running") {
-    // The end's history read lands: the messages leave the outbox for their rows.
-    await until(() => task.transcript().outbox.length === 0);
-    await until(() => task.transcript().runs.find((run) => run.id === first)?.endUnread !== true);
-  }
-  const run = () => task.transcript().runs.find((each) => each.id === first)!;
-  return {
-    ...task,
-    first,
-    steer: steer!,
-    steers,
-    run,
-    setHistory: (next: Row[], fields: Row = {}) => {
-      history = next;
-      extra = fields;
-    },
-  };
 }
 
 /** History read again on the same client: asked until a read lands that began after the ask. */
@@ -582,7 +605,7 @@ describe("F-616: what stands between a run's message and its line (#1244, review
       task.transcript().items.find((i) => i.idempotencyKey === task.steers[8])!.id,
     );
     task.client.stop();
-  }, 60_000);
+  });
 
   it("a steer's row matched by its sequence number, with no key: the run knows it by the row's id, and the line stands under it", async () => {
     const task = await steered(

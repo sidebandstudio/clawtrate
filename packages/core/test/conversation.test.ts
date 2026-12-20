@@ -2,13 +2,13 @@
 // questions, stopping, creating tasks and resync, against the in-memory
 // gateway. Test names carry the parity rows they support.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession } from "../src/bridge.ts";
 import { APPROVAL_CAPS, CLIENT_CAPS, ClawtrateClient, SendTooLargeError } from "../src/client.ts";
 import { INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import {
   deferred,
-  FakeGateway,
+  type FakeGateway,
   GatewayError,
   helloOk,
   memoryStorage,
@@ -17,10 +17,17 @@ import {
   tokenKey,
   until,
 } from "./fake-gateway.ts";
+import {
+  agentEvent,
+  FAST,
+  identifiedGateway,
+  KEY,
+  openTask,
+  questionRecord,
+  URL_A,
+} from "./client-harness.ts";
 
-const URL_A = "ws://127.0.0.1:19001";
-const KEY = "agent:otto:disk-space";
-const FAST = { reconnect: { initialMs: 20, maxMs: 40 } };
+const grantingGateway = () => identifiedGateway("gateway-test");
 
 type ConnectParams = {
   scopes: string[];
@@ -28,82 +35,13 @@ type ConnectParams = {
   auth?: { token?: string; deviceToken?: string };
 };
 
-/** A gateway that grants what a paired device asks for, as one with an approved upgrade does. */
-function grantingGateway() {
-  const gateway = new FakeGateway();
-  // A paired device keeps the token it presented; a new one is issued only at pairing.
-  gateway.connectReply = (params) => {
-    const { scopes, auth } = params as ConnectParams;
-    return { ok: true, payload: helloOk(scopes, auth?.deviceToken ?? "device-token") };
-  };
-  let run = 0;
-  gateway.handlers["chat.send"] = () => ({ runId: `run-${(run += 1)}`, status: "started" });
-  gateway.handlers["chat.abort"] = () => ({ ok: true, aborted: true, runIds: [] });
-  gateway.handlers["question.list"] = () => ({ questions: [] });
-  // A waiting message goes only to the gateway that names itself as the one it was written for.
-  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
-  return gateway;
-}
-
 function connectAt(gateway: FakeGateway, index: number): ConnectParams {
   return gateway.connects[index] as ConnectParams;
 }
 
-/** A client whose device already holds the given scopes, with one task open. */
-async function openTask(
-  options: { held?: readonly string[]; gateway?: FakeGateway; turnLimitMs?: number } = {},
-) {
-  const gateway = options.gateway ?? grantingGateway();
-  const storage = memoryStorage({
-    connection: JSON.stringify({ url: URL_A, token: null }),
-    [tokenKey(URL_A)]: JSON.stringify({
-      token: "device-token",
-      grantedScopes: options.held ?? INTERACTIVE_SCOPES,
-      heldScopes: options.held ?? INTERACTIVE_SCOPES,
-    }),
-  });
-  const client = new ClawtrateClient(testHost(gateway, storage), {
-    ...FAST,
-    ...(options.turnLimitMs ? { turnLimitMs: options.turnLimitMs } : {}),
-  });
-  await client.start();
-  await until(() => client.state.discovery.status === "ready");
-  client.openSession(KEY);
-  await until(() => client.state.transcripts[KEY]?.status === "ready");
-  return { client, gateway, storage, transcript: () => client.state.transcripts[KEY]! };
-}
-
-const agentEvent = (runId: string, seq: number, stream: string, data: Record<string, unknown>) => ({
-  runId,
-  seq,
-  stream,
-  ts: 1_000 + seq,
-  sessionKey: KEY,
-  data,
-});
-
 function startRun(gateway: FakeGateway, runId = "run-x") {
   gateway.emit("agent", agentEvent(runId, 1, "lifecycle", { phase: "start" }));
 }
-
-const question = (id: string, runId: string) => ({
-  id,
-  questions: [
-    {
-      questionId: "color",
-      header: "Color",
-      question: "Which?",
-      options: [{ label: "Blue" }, { label: "Red" }],
-      isOther: true,
-    },
-  ],
-  agentId: "otto",
-  sessionKey: KEY,
-  runId,
-  createdAtMs: 1,
-  expiresAtMs: 900_001,
-  status: "pending",
-});
 
 describe("scope step-up (B1, F-002)", () => {
   it("connects with exactly read, asks once for the interactive set, then connects with exactly that", async () => {
@@ -472,7 +410,7 @@ describe("steering and questions (F-096, F-292, F-468)", () => {
     const { client, gateway, transcript } = await openTask();
     gateway.handlers["question.resolve"] = () => ({ status: "cancelled" });
     startRun(gateway);
-    gateway.emit("question.requested", question("ask_1", "run-x"));
+    gateway.emit("question.requested", questionRecord("ask_1", "run-x"));
     await until(() => transcript().runs[0]?.state === "waiting");
 
     const id = client.sendMessage(KEY, "Never mind, just do it");
@@ -493,7 +431,7 @@ describe("steering and questions (F-096, F-292, F-468)", () => {
     const { client, gateway, transcript } = await openTask();
     gateway.handlers["question.resolve"] = () => ({ status: "cancelled" });
     startRun(gateway);
-    gateway.emit("question.requested", question("ask_9", "run-x"));
+    gateway.emit("question.requested", questionRecord("ask_9", "run-x"));
     await until(() => transcript().runs[0]?.state === "waiting");
 
     const id = client.sendMessage(KEY, "Hold this one");
@@ -514,7 +452,7 @@ describe("steering and questions (F-096, F-292, F-468)", () => {
       answers: (params as { answers: unknown }).answers,
     });
     startRun(gateway);
-    gateway.emit("question.requested", question("ask_2", "run-x"));
+    gateway.emit("question.requested", questionRecord("ask_2", "run-x"));
     await until(() => transcript().questions.length === 1);
     await expect(client.answerQuestion(KEY, "ask_2", { size: ["L"] })).rejects.toThrow(
       /no question size/,
@@ -543,8 +481,8 @@ describe("steering and questions (F-096, F-292, F-468)", () => {
     const gateway = grantingGateway();
     gateway.handlers["question.list"] = () => ({
       questions: [
-        question("ask_3", "run-y"),
-        { ...question("ask_4", "run-z"), sessionKey: "agent:otto:other" },
+        questionRecord("ask_3", "run-y"),
+        { ...questionRecord("ask_4", "run-z"), sessionKey: "agent:otto:other" },
       ],
     });
     const { client, transcript } = await openTask({ gateway });
@@ -622,13 +560,19 @@ describe("queueing and stopping (F-097, F-419, F-420, F-421)", () => {
   });
 
   it("stops a run this client started at the turn limit, aborting it by its id (F-100)", async () => {
-    const { client, gateway, transcript } = await openTask({ turnLimitMs: 60 });
-    client.sendMessage(KEY, "Take your time");
-    await until(() => transcript().runs[0]?.state === "stopping", 2_000);
-    expect(transcript().runs[0]!.turnLimit).toBe(0);
-    await until(() => gateway.calls("chat.abort").length === 1);
-    expect(gateway.calls("chat.abort")[0]).toEqual({ sessionKey: KEY, runId: "run-1" });
-    client.stop();
+    const { client, gateway, transcript } = await openTask({ client: { turnLimitMs: 60 } });
+    vi.useFakeTimers({ shouldClearNativeTimers: true });
+    try {
+      client.sendMessage(KEY, "Take your time");
+      await vi.advanceTimersByTimeAsync(59);
+      expect(gateway.calls("chat.abort")).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(transcript().runs[0]).toMatchObject({ state: "stopping", turnLimit: 0 });
+      expect(gateway.calls("chat.abort")).toEqual([{ sessionKey: KEY, runId: "run-1" }]);
+    } finally {
+      client.stop();
+      vi.useRealTimers();
+    }
   });
 });
 
