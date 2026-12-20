@@ -175,10 +175,12 @@ const test = base.extend<{
         cleanup.defer(() => browser.close());
         const context = browser.contexts()[0]!;
         const page = context.pages()[0] ?? (await context.waitForEvent("page"));
-        await page.locator(".app").waitFor();
         page.on("request", (r) => {
           if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
         });
+        // On Windows the title row draws inside .app while the engine starts. The
+        // shell that handles the Settings shortcut is ready once the rail appears.
+        await page.locator(".rail").waitFor();
         return page;
       }
       if (quietChecks) {
