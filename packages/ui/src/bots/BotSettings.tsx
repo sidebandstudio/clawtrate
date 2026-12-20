@@ -224,12 +224,8 @@ export function BotSettings({
   }, [bot.id]);
   const focusIn = useCallback((selector: string) => {
     const forBot = drawnBot.current;
-    const from = document.activeElement;
     requestAnimationFrame(() => {
       if (drawnBot.current !== forBot) return;
-      // The old control can disappear as the page opens. If the person has
-      // already chosen another field, leave their typing there.
-      if (document.activeElement !== from && document.activeElement !== document.body) return;
       rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
     });
   }, []);
@@ -262,7 +258,7 @@ export function BotSettings({
     setPickEffort(null);
     setChoicesRead(accounts.readOn ?? shownStamp(connection));
   }
-  const go = (next: View, focus = "[data-bs-focus]", pick: string | null = null) => {
+  const go = (next: View, focus: string | null = "[data-bs-focus]", pick: string | null = null) => {
     // From an answer, `bot` is the bot it was asked for (#781): once another is drawn, its page stays.
     if (drawnBot.current !== bot.id) return;
     setView(next);
@@ -272,7 +268,7 @@ export function BotSettings({
     setPick(pick);
     setPickModel(null);
     setPickEffort(null);
-    focusIn(focus);
+    if (focus) focusIn(focus);
   };
 
   // "Change model" or "Change account" under a message the bot couldn't run (#663), or "Set what
@@ -533,7 +529,7 @@ export function BotSettings({
         setSkill(opened);
         go("skill");
       }}
-      onAdd={() => go("skill-add", "[data-testid='skill-add'] input")}
+      onAdd={() => go("skill-add", null)}
       onUndone={() => setRemovedSkill(null)}
       announce={announce}
     />

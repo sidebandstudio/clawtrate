@@ -142,6 +142,7 @@ for (const size of skillSizes)
       const add = page.getByTestId("skill-add");
       const name = add.getByRole("textbox", { name: "Name" });
       const description = add.getByRole("textbox", { name: "Description" });
+      await expect(name).toBeFocused();
       await name.fill("tide-table");
       await description.focus();
       await releaseFrames(page);
