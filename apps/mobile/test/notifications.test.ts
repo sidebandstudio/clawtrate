@@ -68,6 +68,7 @@ vi.mock("expo-file-system", () => ({ Directory: class {}, Paths: {} }));
 vi.mock("expo-image-picker", () => ({}));
 vi.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+  getItem: () => null,
   deleteItemAsync: async () => {},
 }));
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));

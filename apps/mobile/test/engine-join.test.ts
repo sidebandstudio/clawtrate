@@ -45,13 +45,14 @@ import {
 import {
   createEngineSessions,
   INSTALLED_KEY,
+  sessionScope,
   type EngineSession,
 } from "../src/host/engine-session.ts";
 import { createSecrets, ENGINE_CODE } from "../src/host/secrets.ts";
 import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
-import { keptMachine } from "../src/kept-machine.ts";
+import { keepMachine, keptMachine } from "../src/kept-machine.ts";
 import { loadFolded, toggleFolded, UNFOLDED_KEY } from "../src/folded.ts";
 import { READS_STORE } from "../src/reads-store.ts";
 import { READS_KEY } from "../src/reads.ts";
@@ -988,6 +989,31 @@ describe("the session in the Keychain", () => {
     const relaunched = createEngineSessions(keychain, 7, createSecrets().learn, reinstalled);
     expect(relaunched.read()).toEqual([joined]);
     expect(keychain.deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("#3748: an update from a version without the marker keeps its session", async () => {
+    const session = {
+      host: at,
+      id: "device-1",
+      token: randomBytes(32).toString("base64url"),
+      name: "iPhone 17",
+      engineId: "garden",
+    };
+    let raw: string | null = JSON.stringify([session]);
+    const deleteItemAsync = vi.fn(async () => {
+      raw = null;
+    });
+    const updated = settings(false);
+    keepMachine(updated, sessionScope(session), "Garden Mac");
+    const sessions = createEngineSessions(
+      { getItem: () => raw, setItemAsync: async () => {}, deleteItemAsync },
+      7,
+      createSecrets().learn,
+      updated,
+    );
+    expect(sessions.read()).toEqual([session]);
+    expect(deleteItemAsync).not.toHaveBeenCalled();
+    expect(updated.kept.get(INSTALLED_KEY)).toBe("1");
   });
 
   it("#3748: a join on a fresh install whose old session couldn't be deleted replaces it", async () => {

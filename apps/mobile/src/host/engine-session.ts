@@ -1,4 +1,5 @@
 // One device-only Keychain item. Older installs kept just the first session here.
+import { keptMachine } from "../kept-machine.ts";
 import type { ReadsStore } from "../reads.ts";
 import { itemName, STATE_SERVICE, type KeychainOptions } from "./keychain.ts";
 
@@ -23,6 +24,13 @@ export type SessionKeychain = {
 
 export type EngineSessions = ReturnType<typeof createEngineSessions>;
 
+/**
+ * What a session's drafts and kept name are filed under. Existing pairings used just the device
+ * id; newer ones add the engine's, as two engines may issue the same device id.
+ */
+export const sessionScope = ({ engineId, id }: Pick<EngineSession, "engineId" | "id">): string =>
+  engineId ? JSON.stringify([engineId, id]) : id;
+
 function session(value: unknown): value is EngineSession {
   if (!value || typeof value !== "object") return false;
   const { host, id, token, name, engineId } = value as Partial<EngineSession>;
@@ -38,15 +46,11 @@ export function createEngineSessions(
 ) {
   const options = { keychainService: STATE_SERVICE, keychainAccessible: accessible };
   const item = itemName(ENGINE_SESSION_KEY);
-  // iOS deletes an app's settings with it, but keeps its Keychain items: a reinstall starts at
-  // the welcome. Until the old item is gone, nothing of it is read.
-  let stale = settings.get(INSTALLED_KEY) === null;
   const installed = () => {
     stale = false;
     settings.set(INSTALLED_KEY, "1");
   };
-  const read = (): EngineSession[] => {
-    if (stale) return [];
+  const parse = (): EngineSession[] => {
     const raw = keychain.getItem(item, options);
     if (!raw) return [];
     try {
@@ -62,6 +66,15 @@ export function createEngineSessions(
       return [];
     }
   };
+  // iOS deletes an app's settings with it, but keeps its Keychain items: a reinstall starts at
+  // the welcome, and until the old item is gone nothing of it is read. An update from a version
+  // without the marker still has the name a joined machine gave, kept in those settings.
+  let stale = false;
+  if (settings.get(INSTALLED_KEY) === null) {
+    stale = !parse().some((each) => keptMachine(settings, sessionScope(each)) !== null);
+    if (!stale) installed();
+  }
+  const read = (): EngineSession[] => (stale ? [] : parse());
   // A remote revocation can arrive while another machine is being paired or forgotten.
   let writing = stale
     ? keychain.deleteItemAsync(item, options).then(installed, () => {})
