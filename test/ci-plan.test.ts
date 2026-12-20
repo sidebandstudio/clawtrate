@@ -224,6 +224,13 @@ describe("the plan", () => {
     expect(pr(["test/temp-dir.ts"])["e2e-engine"]).toBe(true);
   });
 
+  it("#2761: package unit tests run only the jobs that use them", () => {
+    const tests = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(pr(tests)).toEqual({ ...UNIT_ONLY, code: true, windows: true });
+    const source = "packages/engine/src/wire/frames.ts";
+    expect(pr([...tests, source])).toEqual(pr([source]));
+  });
+
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,
@@ -386,7 +393,12 @@ describe("what the skipped jobs run", () => {
       ...tracked("e2e-engine/*.ts"),
       "apps/desktop/src/web-host/main.ts",
     ];
-    expect(inside(MOBILE_PATHS, reached(entries, { packages: true }))).toEqual([]);
+    const imports = reached(entries, { packages: true });
+    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+    const unit = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(unit.filter((file) => pr([file]).windows)).toEqual(
+      unit.filter((file) => imports.has(file)),
+    );
   });
 });
 

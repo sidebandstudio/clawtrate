@@ -313,13 +313,13 @@ describe("the engine is asked before Update engine is offered", () => {
 });
 
 describe("F-790: the title bar's button and the window while it runs", () => {
-  it("reads Updating engine… and can't be pressed while it updates or restarts", () => {
+  it("reads Updating engine… and reopens progress while it updates or restarts", () => {
     expect(updateEntry(null, null, true, true)).toMatchObject({
       state: "engine-updating",
       text: "Updating engine…",
       name: "Updating engine…",
       icon: "busy",
-      press: "none",
+      press: "panel",
     });
     expect(updateEntry(null, null, true)).toMatchObject({ state: "engine", press: "panel" });
     expect(updateEntry(null, null, false, false)).toBeNull();

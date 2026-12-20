@@ -19,6 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { build, Platform } from "electron-builder";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { LOGO_PATH, MANIFEST_PATH, sha256 } from "../../../tools/brand/src/make-icons.ts";
 import {
   APP_ID,
@@ -35,6 +36,7 @@ import { checkMacSignature, signingPlan, signingProblems, signingSummary } from 
 import { checkSpeech } from "./speech.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
 
+requireOrdinaryBuild(process.env);
 const APP_DIR = join(import.meta.dirname, "..");
 
 const target = process.argv[2];

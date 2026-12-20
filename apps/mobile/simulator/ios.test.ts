@@ -4388,9 +4388,19 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("engine-update-ready", "dark");
-      // The update goes to the engine, whose program refuses it: not installed from a release.
-      await steps("engine-update-not-packaged", [
+      // Hold the engine's answer until the in-progress sheet has been read, including
+      // across a change of display. The app never gets an invented percentage or timeout.
+      await steps("engine-update-running", [
         tap({ id: "engine-update-start" }),
+        waitFor({ id: "engine-update-title", text: `${lit("Updating the engine on ")}.*` }, 30_000),
+        see({ id: "engine-update-line", text: lit("Downloading and checking the new version.") }),
+        notSee({ id: "engine-update-start" }),
+      ]);
+      await shootPostures("engine-update-running");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      behind.finishUpdate();
+      // The stand-in refuses the update as an engine not installed from a release would.
+      await steps("engine-update-not-packaged", [
         waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
         see({
           id: "engine-update-line",
