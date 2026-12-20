@@ -1,0 +1,13 @@
+- button "Back to settings"
+- heading "New skill" [level=3]
+- text: Name
+- textbox "Name":
+  - /placeholder: tide-table
+  - text: tide-table
+- text: Description
+- textbox "Description":
+  - /placeholder: What it does and when to use it
+  - text: Read the tides
+- text: Instructions
+- textbox "Instructions"
+- button "Add skill"
