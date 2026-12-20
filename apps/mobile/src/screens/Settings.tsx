@@ -84,7 +84,7 @@ import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import {
-  UPDATE_ENGINE,
+  updateOn,
   updateAsked,
   updateEnded,
   updateView,
@@ -837,7 +837,7 @@ export function Settings({
         )}
         {updateWords && update && (
           <ButtonRow
-            label={UPDATE_ENGINE}
+            label={updateOn(machine!)}
             {...(update.phase === "available"
               ? { value: update.newest, valueID: "engine-update-version" }
               : { line: updateWords.title, lineID: "engine-update-row-line" })}
@@ -1137,6 +1137,7 @@ export function Settings({
         <EngineUpdateSheet
           view={updateWords}
           update={update}
+          computer={machine!}
           version={connection.serverVersion}
           onPress={pressUpdate}
           onClose={() => {

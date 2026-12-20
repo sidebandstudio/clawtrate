@@ -149,10 +149,10 @@ async function open(
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
-  await expect(settings.getByRole("heading", { name: "Machines" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Computers" })).toBeVisible();
   return settings;
 }
 
@@ -324,7 +324,7 @@ for (const theme of ["dark", "light"] as const) {
         await machinePage(page, settings, "ssh");
         const card = settings.getByTestId("other-waiting");
         await expect(card.getByRole("status")).toHaveText(
-          "Can't reach homelab.Check that the machine is online.",
+          "Can't reach homelab.Check that the computer is online.",
         );
         await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
         await picture(page, name("ssh-unreachable"));
@@ -476,7 +476,7 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
     }, status);
   const addHomelab = async (page: Page) => {
     const settings = await open(page, "dark");
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Add a computer/ }).click();
     const sheet = page.getByTestId("add-machine");
     await sheet.getByRole("textbox").fill("homelab");
     await sheet.getByRole("button", { name: "Add" }).click();
@@ -511,11 +511,11 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
     await run.getByRole("button", { name: "Back" }).click();
     await expect(run).toHaveCount(0);
     await expect(page.getByTestId("add-machine")).toHaveCount(0);
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Add a computer/ }).click();
     await expect(run.getByText("Connecting over SSH…")).toBeVisible();
     await page.keyboard.press("Escape");
     await setRun(page, "stopped");
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Add a computer/ }).click();
     await expect(run.getByRole("heading", { name: "Can't reach homelab." })).toBeVisible();
   });
 });

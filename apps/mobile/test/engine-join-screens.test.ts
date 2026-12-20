@@ -205,7 +205,7 @@ describe("joining an engine, on screen", () => {
       expect.arrayContaining([
         "Your agents, orchestrated.",
         "Connect to your computer",
-        "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
+        "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone.",
         "Made-up bots to look around with. Nothing to connect.",
       ]),
     );
@@ -213,7 +213,7 @@ describe("joining an engine, on screen", () => {
       engine: true,
     });
     expect(texts(another)).not.toContain("Connect to your computer");
-    expect(texts(another)).toContain("Connect to another machine");
+    expect(texts(another)).toContain("Connect to another computer");
     expect(texts(another)).toContain(SETUP_CODE_WORDS.hint);
     expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
   });
@@ -561,12 +561,12 @@ describe("the engine's connection screens", () => {
     const renderer = await screen({ onAnother });
     expect([texts(renderer)[2], labels(renderer)]).toEqual([
       "Connecting to Garden Mac…",
-      ["Use another machine"],
+      ["Use another computer"],
     ]);
     await press(renderer, "use-another-machine");
     expect(onAnother).toHaveBeenCalledOnce();
     expect(forget).not.toHaveBeenCalled();
-    expect(labels(await screen({ name: "your machine" }))).toEqual([]);
+    expect(labels(await screen({ name: "your computer" }))).toEqual([]);
   });
 
   it("can't reach: Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
@@ -599,7 +599,7 @@ describe("the engine's connection screens", () => {
       "This iPhone and Garden Mac are on different versions",
       "Update Clawtrate on both, then press Try again.",
       "Try again",
-      "Use another machine",
+      "Use another computer",
       `${tailnet} · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0`,
     ]);
     await press(renderer, "protocol-retry");

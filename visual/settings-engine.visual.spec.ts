@@ -263,7 +263,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     // Machines itself (This Mac where the bots live, Add a machine, the phone) is drawn by
     // machines-settings.visual.spec.ts; here only This Mac's Details.
     test("Machines › This Mac › Details: its version alone", async ({ page }) => {
-      const settings = await openSettings(page, "Machines");
+      const settings = await openSettings(page, "Computers");
       await settings.locator('[data-machine="here"] .mh-open').click();
       await expect(settings.getByTestId("machine-page")).toBeVisible();
       await settings

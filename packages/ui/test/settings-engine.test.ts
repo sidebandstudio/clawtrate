@@ -134,17 +134,18 @@ describe("Settings on the engine", () => {
     expect(nav(draw("general", true))).toEqual([
       "Your plan",
       "Subscriptions",
-      "Machines",
+      "Computers",
+      "Your iPhone",
       "General",
       "Appearance",
       "Updates",
     ]);
-    expect(draw("gateway", true)).toContain('<h3 id="b-section-title" tabindex="-1">Machines');
+    expect(draw("gateway", true)).toContain('<h3 id="b-section-title" tabindex="-1">Computers');
   });
 
   it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
     const gateway = draw("general", false);
-    expect(gateway).toContain("Turn time limit");
+    expect(gateway).toContain("Stop a reply that runs longer than");
     expect(gateway).toContain('data-testid="turn-limit"');
 
     const html = draw("general", true);
@@ -159,17 +160,13 @@ describe("Settings on the engine", () => {
       expect(html).not.toContain(row);
     // The engine keeps the limit and stops a turn at it: the same control as a gateway's.
     expect(html).toContain('data-testid="turn-limit"');
-    expect(html).not.toContain("Turn time limit isn't available yet.");
+    expect(html).not.toContain("isn't available yet.");
     expect(html).not.toContain("Check-ins aren't available yet.");
     // The engine stops every turn at it, whichever device started it.
-    expect(html).toContain(
-      "Stops any bot's turn that runs this long, whichever device started it.",
-    );
-    expect(gateway).toContain("Stops a turn started on this device when it runs this long.");
-    // The line names the thing itself: no title over it.
-    expect(html).not.toContain("<span>Turn time limit</span>");
-    // Bots has no row left on the engine, so no card.
-    expect(groups(html)).toEqual(["Conversation"]);
+    expect(html).toContain("For every bot, whichever device started the reply.");
+    expect(gateway).toContain("For replies started on this device.");
+    // Bots has no row left on the engine, so no card; the two switches are for experts.
+    expect(groups(html)).toEqual(["Conversation", "For experts"]);
   });
 
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
@@ -178,7 +175,7 @@ describe("Settings on the engine", () => {
     // The bots live here, and there are none yet.
     expect(html).toContain("<small>No bots yet. Bots here work while this Mac is on.</small>");
     expect(html).toMatch(/data-testid="gateway-state">.*Running<\/span>/);
-    expect(html).toContain("Add a machine");
+    expect(html).toContain("Add a computer");
     expect(html).toContain("Connect a phone to this Mac");
     for (const gone of [">Switch<", ">Disconnect<", "Use another gateway", "pairing", "OpenClaw"])
       expect(html).not.toContain(gone);
@@ -305,5 +302,29 @@ describe("Settings on the engine", () => {
       "Clawtrate 0.2.2",
     );
     expect(foot(draw("general", true))).toBe("Clawtrate 1.0.0");
+  });
+});
+
+describe("#3737: Settings in plain words", () => {
+  it("#3737: General says when a reply stops, and keeps Show thinking and Show commands under For experts", () => {
+    for (const engine of [true, false]) {
+      const html = draw("general", engine);
+      expect(html).toContain(">Stop a reply that runs longer than</label>");
+      expect(html).not.toMatch(/turn time limit/i);
+      expect(groups(html)).toEqual(["Conversation", "For experts"]);
+      const experts = html.slice(html.indexOf(">For experts<"));
+      expect(experts).toContain('data-testid="show-thinking"');
+      expect(experts).toContain('data-testid="show-commands"');
+      expect(experts).not.toContain('data-testid="turn-limit"');
+    }
+  });
+
+  it("#3737: Computers, with Your iPhone after it, and no Machines anywhere in Settings", () => {
+    expect(nav(draw("general", true)).slice(2, 4)).toEqual(["Computers", "Your iPhone"]);
+    expect(draw("general", true)).toContain('data-testid="settings-your-phone"');
+    // A gateway has no computers, so no row to its phone. Ids keep their names; the words don't.
+    expect(nav(draw("general", false))).not.toContain("Your iPhone");
+    for (const section of ["general", "gateway", "usage"] as const)
+      expect(draw(section, true).replace(/<[^>]*>/g, " ")).not.toMatch(/machine/i);
   });
 });

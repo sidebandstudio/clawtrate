@@ -2964,7 +2964,7 @@ export const Rail = memo(function Rail({
       </div>
       {menu?.kind === "gateway" && (
         <Menu
-          label={engineAt ? "Machine and settings" : "Gateway"}
+          label={engineAt ? "Computer and settings" : "Gateway"}
           className="gateway-menu"
           entries={gatewayEntries}
           onClose={closeMenu}

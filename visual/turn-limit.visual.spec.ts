@@ -36,7 +36,7 @@ test.describe("the turn time limit", () => {
     page,
   }) => {
     const settings = await openPane(page);
-    const limit = settings.getByRole("spinbutton", { name: "Turn time limit" });
+    const limit = settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" });
     // 50 by default: the field shows it, and its explanation (behind its "i", #798) doesn't repeat it.
     await expect(limit).toHaveValue("50");
     // A stop at the limit is asked of the gateway, and the turn ends with a note naming the limit.
@@ -70,7 +70,7 @@ test.describe("the turn time limit", () => {
     await page.keyboard.press("ControlOrMeta+,");
     await settingsPage(page).getByRole("button", { name: "General", exact: true }).click();
     await expect(
-      settingsPage(page).getByRole("spinbutton", { name: "Turn time limit" }),
+      settingsPage(page).getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
     ).toHaveValue("20");
   });
 });
@@ -82,7 +82,7 @@ test.describe("the turn time limit, edited and let go", () => {
     page,
   }) => {
     const settings = await openPane(page, "dark");
-    const limit = settings.getByRole("spinbutton", { name: "Turn time limit" });
+    const limit = settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" });
     const kept = () =>
       page.evaluate(
         () =>
@@ -120,7 +120,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const settings = await openPane(page, "dark");
-      await settings.getByRole("spinbutton", { name: "Turn time limit" }).fill("0");
+      await settings
+        .getByRole("spinbutton", { name: "Stop a reply that runs longer than" })
+        .fill("0");
       await page.keyboard.press("Enter");
       const error = settings.getByRole("alert");
       await expect(error).toHaveText(

@@ -14,7 +14,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
+import {
+  PhoneCodeSheet,
+  PHONE_SHEET_WORDS,
+  usePressOnAsk,
+  type ShownPhoneCode,
+} from "../PhoneCodeSheet.tsx";
 import { useMachineChange } from "../machine-change.ts";
 import {
   phoneRowKey,
@@ -384,7 +389,18 @@ export function MachinePhoneRow({
  * code sheet, with the phone that joined with it as that engine says it; what stopped it in the
  * row's grey line with its one button. The code is kept only in the sheet.
  */
-function MachinePhone({ name, owner }: { name: string; owner: string }) {
+function MachinePhone({
+  name,
+  owner,
+  ask,
+  onAsked,
+}: {
+  name: string;
+  owner: string;
+  /** Settings › Your iPhone's press (`usePressOnAsk`). */
+  ask: number;
+  onAsked: () => void;
+}) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
   const [code, setCode] = useState<MadeCode | null>(null);
@@ -425,6 +441,7 @@ function MachinePhone({ name, owner }: { name: string; owner: string }) {
     setRefused(null);
     void bridge.send({ type: "machineAdd", name });
   };
+  usePressOnAsk(ask, press, onAsked);
   const close = () => {
     asked.current++;
     setAsking(false);
@@ -478,6 +495,8 @@ export function MachinePage({
   onRemove,
   onClose,
   announce = null,
+  phoneAsk,
+  onPhoneAsked,
 }: {
   machine: Machine;
   connection: ConnectionState;
@@ -491,9 +510,13 @@ export function MachinePage({
   onClose: () => void;
   /** Settings' announcer, for Paired devices. */
   announce?: ((text: string) => void) | null;
+  /** Settings › Your iPhone: press Connect a phone's Make a code (`usePressOnAsk`). */
+  phoneAsk: number;
+  onPhoneAsked: () => void;
 }) {
   const bridge = useBridge();
   const { engineAgents } = useClawtrateState();
+  const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
   const live = machine.current && (machine.kind === "here" || machine.state === "connected");
   const card = { name: machine.name, here };
   const state =
@@ -542,7 +565,7 @@ export function MachinePage({
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
           {machine.kind === "code" && other ? (
-            <OtherPhone other={other} />
+            <OtherPhone other={other} {...asked} />
           ) : machine.kind === "here" && wifiOffered(bridge.info, connection) ? (
             // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
             <>
@@ -550,6 +573,7 @@ export function MachinePage({
                 key={phoneRowKey(connection, machine.name)}
                 connection={connection}
                 owner={phoneSheetKey(connection, machine.name)}
+                {...asked}
               />
               <ThisMacSharing connection={connection} />
             </>
@@ -558,6 +582,7 @@ export function MachinePage({
               key={phoneRowKey(connection, machine.name)}
               name={machine.name}
               owner={phoneSheetKey(connection, machine.name)}
+              {...asked}
             />
           ) : (
             <div className="facts settings-card">
@@ -761,7 +786,8 @@ export function RemoveSheet({
 
 type At =
   | { page: "list" }
-  | { page: "machine"; kind: Machine["kind"] }
+  /** `phone`: Settings › Your iPhone's press, until its row takes it. */
+  | { page: "machine"; kind: Machine["kind"]; phone?: number }
   | { page: "details"; kind: Machine["kind"] };
 
 /**
@@ -776,6 +802,7 @@ export function useEngineMachines({
   onClose,
   announce = null,
   initialMachine = null,
+  phoneAsk,
 }: {
   active: boolean;
   connection: ConnectionState;
@@ -786,6 +813,8 @@ export function useEngineMachines({
   announce?: ((text: string) => void) | null;
   /** Open directly on this machine's page when present in the list. */
   initialMachine?: Machine["kind"] | null;
+  /** Settings › Your iPhone's presses, counted: each opens the bots' machine's page and its code. */
+  phoneAsk: number;
 }): SectionView {
   const bridge = useBridge();
   const [at, setAt] = useState<At>(() =>
@@ -820,6 +849,12 @@ export function useEngineMachines({
   const platform = bridge.info.setup?.platform;
   const here = hereOf(connection, platform);
   const machines = machinesOf(connection, found, platform);
+  const [phoneAsked, setPhoneAsked] = useState(phoneAsk);
+  if (phoneAsked !== phoneAsk) {
+    setPhoneAsked(phoneAsk);
+    setRemoved(null);
+    setAt({ page: "machine", kind: machines.find((each) => each.current)!.kind, phone: phoneAsk });
+  }
   const shown = at.page === "list" ? null : machines.find((each) => each.kind === at.kind);
   // A machine no longer listed (removed, or forgotten) takes the page back to the list.
   const page = shown ? at : ({ page: "list" } as const);
@@ -929,6 +964,8 @@ export function useEngineMachines({
           onRemove={() => setRemoving(true)}
           onClose={onClose}
           announce={announce}
+          phoneAsk={page.phone ?? 0}
+          onPhoneAsked={() => setAt({ page: "machine", kind: shown.kind })}
         />
         {sheets}
       </>

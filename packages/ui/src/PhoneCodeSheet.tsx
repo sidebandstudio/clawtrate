@@ -327,3 +327,19 @@ function RemoveAsk({
     </Dialog>
   );
 }
+
+/**
+ * Settings › Your iPhone: presses a Connect a phone row's Make a code once for each `ask` (a count,
+ * 0 for none), then calls `onAsked` so the row is not pressed again when it mounts anew.
+ */
+export function usePressOnAsk(ask: number, press: () => void, onAsked: () => void) {
+  // React runs a mount's effect twice in development: the second must not press again.
+  const done = useRef(0);
+  useEffect(() => {
+    if (ask === 0 || done.current === ask) return;
+    done.current = ask;
+    press();
+    onAsked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask]);
+}

@@ -431,7 +431,7 @@ describe("how a run ends", () => {
     });
     expect([engine.title, engine.reason]).toEqual([
       "Otto's turn reached the time limit",
-      "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off.",
+      "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.",
     ]);
     const gateway = turnErrorOf(stopped, ending, transcript([stopped]), "task", "Otto");
     expect(gateway.title).toBe("Otto's turn reached its 10 minute limit");

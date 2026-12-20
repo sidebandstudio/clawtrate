@@ -675,7 +675,7 @@ describe("where new bots start, and where a removed one's bots move", () => {
       "Remove Your Claude plan\u00a0·\u00a0Work?",
     );
     expect(RUNS_ON_WORDS.keepsFolders).toBe(
-      "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+      "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.",
     );
     // What became of the folder, one line an outcome, on the machine named: none says signed out.
     const said = Object.fromEntries(
