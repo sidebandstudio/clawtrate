@@ -5,7 +5,10 @@ import type { KeyValueStore, WebSocketFactory } from "@clawtrate/core";
 import { requireNativeModule, requireNativeView } from "expo";
 import { randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
-import { getIosPushNotificationServiceEnvironmentAsync } from "expo-application";
+import {
+  getIosPushNotificationServiceEnvironmentAsync,
+  nativeApplicationVersion,
+} from "expo-application";
 import { requestCameraPermissionsAsync } from "expo-image-picker";
 import {
   addNotificationResponseReceivedListener,
@@ -51,7 +54,7 @@ export const SetupCodeScanner = requireNativeView<
   }
 >("ClawtrateCamera");
 
-export const APP_VERSION = "0.2.0";
+export const APP_VERSION = nativeApplicationVersion ?? "0.2.0";
 /** This device's name in Settings, where no engine session names it. */
 export const DEVICE_NAME = "Clawtrate iPhone";
 
@@ -197,6 +200,12 @@ const iosAnswers: NoticeAnswers = {
       trigger: null,
     });
   },
+};
+
+// Expo's bundler writes each `EXPO_PUBLIC_` setting the build was given into the app, where this
+// exact spelling reads it.
+declare const process: {
+  env: { EXPO_PUBLIC_CLAWTRATE_PUSH_URL?: string; EXPO_PUBLIC_CLAWTRATE_BRIEFS?: string };
 };
 
 export function createIosHost(): IosHost {

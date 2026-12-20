@@ -236,8 +236,8 @@ jobs:
           CLAWTRATE_REAL_PMSET: "1"
       # The speech helper built as packaging builds it, its probe, and an app carrying it signed ad hoc.
       - run: pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts
-      # The iPhone notification extension's Swift opens what the engine's own sealBrief made.
-      - run: pnpm exec vitest run apps/mobile/test/brief-open.test.ts
+      # The iPhone Swift checks require Mac frameworks and no Simulator.
+      - run: pnpm exec vitest run apps/mobile/test/swift.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

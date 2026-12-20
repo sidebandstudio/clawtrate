@@ -1,0 +1,6 @@
+- region "Otto wants to use this Mac":
+  - heading "Otto wants to use this Mac" [level=2]
+  - button "About installing Clawtrate" [expanded]
+  - note: Allowing access also installs Clawtrate on this Mac. It runs without opening a window.
+  - button "Allow for this task"
+  - button "Always allow"

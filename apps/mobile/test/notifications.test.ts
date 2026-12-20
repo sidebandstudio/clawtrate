@@ -61,7 +61,7 @@ vi.mock("expo", () => ({
   requireNativeView: vi.fn(),
   requireNativeModule: () => ({ isSimulator: () => false, sweep: async () => {} }),
 }));
-vi.mock("expo-application", () => ({}));
+vi.mock("expo-application", () => ({ nativeApplicationVersion: "0.2.42" }));
 vi.mock("expo-crypto", () => ({ randomUUID, getRandomBytes: randomBytes }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-file-system", () => ({ Directory: class {}, Paths: {} }));
@@ -127,7 +127,8 @@ vi.mock("../src/host/index.ts", () => {
       redact: (text) => text,
       excerpt: (text) => text,
       learn: () => {},
-    } as unknown as IosHost["secrets"],
+      held: () => [],
+    },
   };
   return {
     createIosHost: () => ({ ...iosHost, push: host.push }),
@@ -599,7 +600,9 @@ describe("F-207: a tapped notification", () => {
       },
     }));
     vi.stubEnv("EXPO_PUBLIC_CLAWTRATE_PUSH_URL", "https://push.example.invalid");
-    onTestFinished(() => vi.unstubAllEnvs());
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
       "../src/host/index.ts",
     );
@@ -837,4 +840,14 @@ describe("the APNs environment a token is for", () => {
     expect(apnsEnvironment(null, on(false))).toBe("production");
     expect(apnsEnvironment(null, on(true))).toBe("development");
   });
+});
+
+it("#3718: the iPhone screens use the installed app’s version", async () => {
+  vi.doMock("expo-notifications", () => ({}));
+  try {
+    const { APP_VERSION } = await vi.importActual<{ APP_VERSION: string }>("../src/host/index.ts");
+    expect(APP_VERSION).toBe("0.2.42");
+  } finally {
+    vi.doUnmock("expo-notifications");
+  }
 });

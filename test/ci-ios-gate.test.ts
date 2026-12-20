@@ -154,15 +154,17 @@ describe("the iOS workflow's gate", () => {
       expect(covered.has(file), file).toBe(true);
   });
 
-  it("#2761: Simulator runs exclude only standalone tests in the engine packages", () => {
-    expect(PATHS.indexOf("!packages/engine*/test/**/*.test.ts")).toBeGreaterThan(
-      PATHS.indexOf("packages/engine*/**"),
-    );
-    const tests = tracked(":(glob)packages/engine*/test/**/*.test.ts");
-    expect(tests.length).toBeGreaterThan(0);
-    expect(tests.filter((file) => covered.has(file))).toEqual([]);
+  it("#2761: the Simulator skips standalone unit tests but keeps fixtures and its own tests", () => {
     const imports = reached([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)], { packages: true });
-    expect(tests.filter((file) => imports.has(file))).toEqual([]);
+    for (const root of ["apps/mobile", "packages/engine*"]) {
+      const pattern = `${root}/test/**/*.test.ts`;
+      expect(PATHS.indexOf(`!${pattern}`)).toBeGreaterThan(PATHS.indexOf(`${root}/**`));
+      const tests = tracked(`:(glob)${pattern}`);
+      expect(tests.length).toBeGreaterThan(0);
+      expect(tests.filter((file) => covered.has(file) || imports.has(file))).toEqual([]);
+    }
+    expect(covered.has("apps/mobile/test/fixtures/waits.ts")).toBe(true);
+    expect(covered.has("apps/mobile/simulator/ios.test.ts")).toBe(true);
   });
 
   it("lists nothing else that a pull request's checks don't import", () => {

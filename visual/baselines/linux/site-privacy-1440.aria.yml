@@ -11,6 +11,8 @@
         - /url: "#devices"
       - link "Shared messages":
         - /url: "#channels"
+      - link "iPhone":
+        - /url: "#iphone"
       - link "Removing data":
         - /url: "#removal"
       - link "Website and updates":
@@ -31,6 +33,18 @@
     - heading "Shared messages" [level=2]
     - paragraph: When you mention a bot in Slack or Discord, the question and the bot’s reply are part of that conversation. Consider who can read the thread before asking about files on your computer.
     - paragraph: Keep private work in a task on a paired device. For Gmail and Calendar, the owner chooses what each bot can read and whether it can save drafts. The person who connected the email account reviews each send on their own paired device.
+    - heading "Clawtrate on iPhone" [level=2]
+    - paragraph: You can try sample bots offline. The examples and your replies stay on your phone. When you leave the samples, the app discards your changes.
+    - paragraph: Before pairing, check the computer’s address. If you allow the connection, your messages and the files you choose go to that computer. Its agent program can send them and task results to its AI provider, such as OpenAI for Codex or Anthropic for Claude Code. Check the provider and its data settings on that computer before sharing sensitive work.
+    - paragraph: The camera can scan a setup code or take a photo for a task. You can paste the code instead. The iPhone keeps its pairing credentials and unsent drafts in the Keychain. To stop access, choose Forget this computer on the phone or remove the phone on the computer. This leaves earlier work on the computer.
+    - heading "Optional notifications" [level=3]
+    - paragraph: With your permission, Clawtrate’s notification service saves an Apple device token, its delivery environment and a random address so it can reach this app. It uses your network address to limit registration requests. It passes the alert type and identifiers for the computer, bot and task to the Apple Push Notification service. If you can answer an approval from the alert, it also passes identifiers for the run and the approval request. If you choose to show the bot’s words, the computer encrypts that preview for your iPhone. The service does not keep a copy of the alert or preview.
+    - paragraph: Turn off alerts in iPhone Settings under Notifications → Clawtrate. This stops alerts but does not erase the registration. The service replaces a previous registration when the device registers the same token again and removes invalid tokens when Apple rejects a delivery. It does not use this information for advertising or tracking.
+    - paragraph:
+      - text: For help with privacy or a removal request,
+      - link "contact Sideband":
+        - /url: https://sideband.studio/contact
+      - text: . Keep setup codes, tokens and private tasks out of your message.
     - heading "Removing data" [level=2]
     - paragraph: When you delete a bot, read the list of what goes and what stays. Leaving its folder in place also leaves its tasks and routines on disk. If the folder moves to the Trash, you can empty it separately.
     - paragraph: Messages in other bots’ tasks, copies you exported and backups can remain. Deleting a bot doesn’t delete data held by its agent program, provider or connected services. Use their controls to manage those copies.

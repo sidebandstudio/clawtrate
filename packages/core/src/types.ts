@@ -765,6 +765,12 @@ export type TranscriptItem = {
    */
   steered?: boolean;
   /**
+   * On the engine, a person's steer of a running turn that its agent's program has not been given
+   * yet (`Message.handed` false): it is not part of the reply until it is. Present and true only
+   * then.
+   */
+  steerWaiting?: true;
+  /**
    * A system item for the gateway's own user row whose text is the event it woke the task with
    * (`mapHistory`'s `gatewayEvents`): its first block is the line, its second the event's text,
    * cleaned and bounded (`eventText`). Present and true only then.
