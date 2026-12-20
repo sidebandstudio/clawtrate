@@ -768,12 +768,10 @@ export function SetupCodeEntry({
         accessibilityRole="header"
         weight="strong"
         size={S["text-title"]}
-        // As large as a header grows: larger, no part of an address fits on a line.
         maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
         style={!scanPage && { textAlign: "center" }}
-        {...(address && { accessibilityLabel: C.connectTo(address) })}
       >
-        {address ? C.connectTo(breakableAddress(address)) : page.name === "scan" ? C.scan : C.paste}
+        {address ? C.connectTo : page.name === "scan" ? C.scan : C.paste}
       </Txt>
       {page.name === "scan" && (
         <>
@@ -835,6 +833,7 @@ export function SetupCodeEntry({
           <Txt
             testID="setup-code-address"
             accessibilityLabel={(here ? C.addressHere : C.address)(address)}
+            color="text-muted"
             style={{ textAlign: "center" }}
           >
             {(here ? C.addressHere : C.address)(breakableAddress(address))}

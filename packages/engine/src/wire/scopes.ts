@@ -109,6 +109,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.workspace.search": "operate",
   // What the bot's agent offers to run by name: names and the program's words for them.
   "bot.commands": "read",
+  "skills.inventory": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
   // What became of a removed subscription's folder, and where it is on the engine's computer.
@@ -211,7 +212,12 @@ export function readScope(kind: string): Scope | undefined {
   return Object.hasOwn(READ_SCOPES, kind) ? READ_SCOPES[kind] : undefined;
 }
 
-export function callScope(kind: string, macComputer = false): Scope | undefined {
+export function callScope(
+  kind: string,
+  macComputer = false,
+  virtualScreen = false,
+): Scope | undefined {
+  if (virtualScreen && kind === "computer.view") return "manage";
   if (macComputer && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }

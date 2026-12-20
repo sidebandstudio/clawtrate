@@ -5,8 +5,12 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Bots kept no actions allowed for good before migration 68. */
+export const BEFORE_BOT_ALLOWED = "ALTER TABLE bots DROP COLUMN allowed_json;";
+/** No message was marked a progress note before migration 67. */
+export const BEFORE_PROGRESS = `${BEFORE_BOT_ALLOWED} ALTER TABLE messages DROP COLUMN progress;`;
 /** No account metadata, grants or access history before migration 66. */
-export const BEFORE_CONNECTIONS = `DROP TABLE connection_log; DROP TABLE connection_grants; DROP TABLE connections;
+export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log; DROP TABLE connection_grants; DROP TABLE connections;
    ALTER TABLE bots DROP COLUMN grant_since;
    ALTER TABLE bots DROP COLUMN bot_sequence;
    ALTER TABLE receipts DROP COLUMN connection_hash;`;
@@ -15,7 +19,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record from the release before the last migration: undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_CONNECTIONS;
+export const BEFORE_LAST_MIGRATION = BEFORE_BOT_ALLOWED;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

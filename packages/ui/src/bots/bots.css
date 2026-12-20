@@ -702,6 +702,17 @@ button.b-choice:hover {
   color: var(--text-faint);
 }
 
+.b-body:has(.b-machine) :is(.b-choice-title, .b-choice-sub) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.b-machine .b-menu {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .b-choice-sub [data-tone="warn"] {
   color: var(--warn);
 }
@@ -788,7 +799,8 @@ button.b-choice[data-state="unready"]:hover {
 }
 
 /* In a narrow pane a task's model name wraps rather than losing its end. */
-.task-model-pair .b-select span {
+.task-model-pair .b-select span,
+.b-machine .b-select span {
   white-space: normal;
   overflow-wrap: anywhere;
 }

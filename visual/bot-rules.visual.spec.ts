@@ -36,6 +36,12 @@ const ON_CODEX: NonNullable<Bot["rules"]> = {
   status: { deny: { mcp__mail__send: "not-enforced", shell: "bypassable" } },
 };
 
+const ALLOWED: NonNullable<Bot["allowed"]> = [
+  { kind: "command", command: "git status" },
+  { kind: "file_change", path: "notes/plan.md" },
+  { kind: "tool", tool: "mcp__course__read_page" },
+];
+
 const TOOLS = [
   "Bash",
   "Read",
@@ -255,6 +261,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         rules.getByText("Codex can't limit which files Otto changes, so this can be got around."),
       ).toBeVisible();
       await picture(page, `bot-rules-codex-dark-${size.name}.png`);
+    });
+
+    test("#3705: what the bot does without asking lists under its rules in plain words, each with Remove", async ({
+      page,
+    }) => {
+      await withRules(page, "dark", "claude", STUDY, TOOLS);
+      await page.evaluate((allowed) => {
+        type Command = { type: string; action?: unknown };
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: Fixture & { invoke(command: Command): Promise<unknown> };
+          }
+        ).clawtrateFixture;
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((each) => (each.id === "otto" ? { ...each, allowed } : each)),
+        }));
+        const shown = window as unknown as { removed: unknown[] };
+        shown.removed = [];
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type !== "removeAllowedAction") return invoke(command);
+          shown.removed.push(command.action);
+        };
+      }, ALLOWED);
+      const tab = await openRules(page);
+      const allowed = tab.getByTestId("bot-allowed");
+      await expect(
+        tab.getByText("You answered Always allow for these. Remove one and Otto asks again."),
+      ).toBeVisible();
+      await expect(allowed.locator("li > .b-row-main > span")).toHaveText([
+        "Run a command",
+        "Change plan.md",
+        "Use course's read page",
+      ]);
+      await expect(allowed.locator(".b-allowed-call")).toHaveText([
+        "git status",
+        "notes/plan.md",
+        "mcp__course__read_page",
+      ]);
+      await picture(page, `bot-rules-allowed-dark-${size.name}.png`);
+      await allowed.getByRole("button", { name: "Remove Change plan.md: notes/plan.md" }).click();
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { removed: unknown[] }).removed))
+        .toEqual([ALLOWED[1]]);
     });
 
     test("#3548: a bot with no rules acts as it does today, and learns its tool servers at its next run", async ({

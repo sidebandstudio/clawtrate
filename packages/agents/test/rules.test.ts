@@ -11,8 +11,13 @@ import { codexRuleArgs } from "../src/codex/launch.ts";
 import { CodexAdapter } from "../src/codex/adapter.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../src/rule-check.ts";
 import {
+  type AllowedAction,
+  allowedOf,
+  ALLOWED_MAX_CHARS,
   type BotRules,
+  checkAllowed,
   checkRules,
+  ruledOut,
   denyingRule,
   FILE_TOOLS,
   RULES_ENFORCED,
@@ -367,5 +372,58 @@ describe("#3548: Codex holds what its settings can", () => {
       );
     }
     expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe("#3705: an action allowed for good", () => {
+  it("is only an exact action: a command, one file or a tool", () => {
+    expect(allowedOf({ kind: "command", command: "git status", exact: true })).toEqual({
+      kind: "command",
+      command: "git status",
+    });
+    expect(allowedOf({ kind: "file_change", paths: ["/bot/notes.md"], exact: true })).toEqual({
+      kind: "file_change",
+      path: "/bot/notes.md",
+    });
+    expect(allowedOf({ kind: "tool", tool: "Read", exact: true })).toEqual({
+      kind: "tool",
+      tool: "Read",
+    });
+    // Not marked exact, two files, more access, or too long to keep: never allowed for good.
+    expect(allowedOf({ kind: "command", command: "git status" })).toBeUndefined();
+    expect(allowedOf({ kind: "file_change", paths: ["/a", "/b"], exact: true })).toBeUndefined();
+    expect(allowedOf({ kind: "access", exact: true })).toBeUndefined();
+    const long = "x".repeat(ALLOWED_MAX_CHARS + 1);
+    expect(allowedOf({ kind: "command", command: long, exact: true })).toBeUndefined();
+  });
+
+  it("#3705: a connector tool is never allowed for good, even when marked exact", () => {
+    for (const tool of ["mcp__mail__send", "mcp__calendar__create_event", "mcp__mail"]) {
+      expect(allowedOf({ kind: "tool", tool, exact: true })).toBeUndefined();
+    }
+  });
+
+  it("is held back by a rule that denies it", () => {
+    const command: AllowedAction = { kind: "command", command: "ls" };
+    const file: AllowedAction = { kind: "file_change", path: "/bot/notes.md" };
+    const tool: AllowedAction = { kind: "tool", tool: "mcp__mail__send" };
+    expect(ruledOut(null, command)).toBe(false);
+    expect(ruledOut({ deny: ["shell"] }, command)).toBe(true);
+    expect(ruledOut({ deny: ["shell"] }, tool)).toBe(false);
+    expect(ruledOut({ deny: ["mcp__mail"] }, tool)).toBe(true);
+    expect(ruledOut({ deny: [], writeOnly: ["notes.md"] }, file)).toBe(true);
+    expect(ruledOut({ deny: ["Edit"] }, file)).toBe(true);
+    expect(ruledOut({ deny: ["web"] }, file)).toBe(false);
+  });
+
+  it("is removed by a person, never added: a list takes only what it holds", () => {
+    const one: AllowedAction = { kind: "command", command: "ls" };
+    const two: AllowedAction = { kind: "tool", tool: "Read" };
+    expect(checkAllowed([two], [one, two])).toEqual([two]);
+    expect(checkAllowed([], [one])).toEqual([]);
+    expect(checkAllowed([{ kind: "command", command: "rm -rf /" }], [one])).toHaveProperty(
+      "refused",
+    );
+    expect(checkAllowed({ kind: "command" }, [one])).toHaveProperty("refused");
   });
 });

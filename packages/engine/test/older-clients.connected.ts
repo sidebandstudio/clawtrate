@@ -1675,3 +1675,60 @@ describe.each(PINNED)(
     });
   },
 );
+
+describe.each(PINNED)(
+  "$tag, reading subscription limits",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3609: reads both percentages and their resets after a partial update", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const clock = manualClock();
+      clock.advance(Date.parse("2026-12-07T19:00:00Z"));
+      const primary = {
+        id: "primary",
+        usedPercent: 10,
+        windowMinutes: 300,
+        resetsAt: "2026-12-07T20:00:00Z",
+      };
+      const secondary = {
+        id: "secondary",
+        usedPercent: 40,
+        windowMinutes: 10080,
+        resetsAt: "2026-12-12T20:00:00Z",
+      };
+      const report = (windows: (typeof primary)[]) =>
+        e.ok("subscription.limits", { subscriptionId: "codex", limits: { windows } }, clock.now());
+      const firstAt = clock.now();
+      report([primary, secondary]);
+      clock.advance(100);
+      const updatedAt = clock.now();
+      report([{ ...primary, usedPercent: 12.5 }]);
+      clock.advance(100);
+      report([{ ...primary, usedPercent: 12.5, resetsAt: "2026-12-07T21:00:00+01:00" }]);
+      const { port } = await serve(e.record(), { clock });
+      const older = await app(dir, port, taskId);
+      expect((await holding(older)).thrown).toEqual([]);
+      const { windows, providers } = await older.ask("limits");
+      expect(windows).toEqual([
+        {
+          ...primary,
+          usedPercent: 12.5,
+          recordedAt: updatedAt,
+          reading: { value: 12.5, unit: "percent" },
+        },
+        { ...secondary, recordedAt: firstAt, reading: { value: 40, unit: "percent" } },
+      ]);
+      expect(providers).toContainEqual(
+        expect.objectContaining({
+          account: "codex:codex",
+          windows: [
+            { label: "5-hour", usedPercent: 12.5, resetAt: Date.parse(primary.resetsAt) },
+            { label: "Weekly", usedPercent: 40, resetAt: Date.parse(secondary.resetsAt) },
+          ],
+        }),
+      );
+    });
+  },
+);

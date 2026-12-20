@@ -779,6 +779,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },
+  "message.progress"(db, event) {
+    const mark = db.prepare("UPDATE messages SET progress = ? WHERE id = ? AND task_id = ?");
+    for (const id of event.payload.messageIds as string[])
+      mark.run(event.payload.progress === true ? 1 : null, id, event.taskId);
+  },
   "item.changed"(db, event) {
     const turnId = value(event, "turnId");
     attemptTo(db, turnId, "accepted", event.occurredAt);

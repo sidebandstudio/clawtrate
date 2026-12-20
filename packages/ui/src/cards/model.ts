@@ -136,6 +136,11 @@ export type ApprovalView = {
   form: { rows: Row[]; sentence: string; days: boolean; defaultDays: number | null };
   /** Whether the thing decided on is a command, for the outcome sentences. */
   noun: "command" | "action";
+  /**
+   * An engine approval of the agent's call: plain words first, the call behind Details, and
+   * "Always allow" the engine's own, with no form.
+   */
+  engine: boolean;
 };
 
 export function approvalView(
@@ -272,6 +277,7 @@ export function approvalView(
       defaultDays: card.kind === "plugin" ? null : (grant?.defaultDays ?? null),
     },
     noun: card.kind === "exec" ? "command" : "action",
+    engine: headline !== null,
   };
 }
 
