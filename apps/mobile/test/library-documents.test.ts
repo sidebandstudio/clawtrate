@@ -57,8 +57,6 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/host/index.ts", () => ({}));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const stamp = { gatewayId: "computer", target: 1 };
 const BOT = { id: "ada", name: "Ada" } as Bot;
 const TASK = { key: "task-1", botId: "ada", sessionId: "task-1", title: "Water the beds" };

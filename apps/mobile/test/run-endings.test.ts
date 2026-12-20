@@ -149,8 +149,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** A credential this device holds, and core doesn't know. */
 const SECRET = "host-secret-4b8e1d07a9c3";
 const ASK = "How much room is left on the disks?";

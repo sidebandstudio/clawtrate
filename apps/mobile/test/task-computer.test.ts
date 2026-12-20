@@ -65,8 +65,6 @@ vi.mock("react-native", () => ({
   View: "View",
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const stamp = { gatewayId: "gateway-test", target: 1 };
 const taskKey = "agent:pip:trip";
 const viewer = "viewer-1";
