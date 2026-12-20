@@ -153,6 +153,8 @@ export function planCard(name: string, windows: readonly LimitWindow[], now: num
     line: line ? line.charAt(0).toUpperCase() + line.slice(1) : null,
     width: Math.min(100, most.usedPercent),
     tone: meterTone(percent, 100),
+    /** The share first, then the rest, as one line where there is no room for a bar. */
+    summary: [`${percent}% used`, ...parts].join(" · "),
     spoken: `${name}: ${[`${percent}% used`, ...parts].join(", ")}.`,
   };
 }

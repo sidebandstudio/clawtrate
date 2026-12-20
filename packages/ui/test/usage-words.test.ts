@@ -414,6 +414,7 @@ describe("a plan's card", () => {
       line: `Resets today at ${clock(now + 2 * hour)} · weekly limit 18% used`,
       width: 42,
       tone: undefined,
+      summary: `42% used · resets today at ${clock(now + 2 * hour)} · weekly limit 18% used`,
       spoken: `Your Claude plan: 42% used, resets today at ${clock(now + 2 * hour)}, weekly limit 18% used.`,
     });
     expect(planCard("Your Claude plan", [], now)).toBeNull();

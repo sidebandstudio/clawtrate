@@ -1618,7 +1618,7 @@ describe("iPhone Settings on the engine", () => {
         "accessibilityLabel",
       ) as string;
     expect(label("usage-open")).toBe(
-      `Your ChatGPT plan, Resets ${new Date(resetAt).toDateString() === new Date(0).toDateString() ? "today" : "tomorrow"} at ${new Date(resetAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}, 42% used`,
+      `Your ChatGPT plan, 42% used · resets ${new Date(resetAt).toDateString() === new Date(0).toDateString() ? "today" : "tomorrow"} at ${new Date(resetAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
     );
     expect(label("usage-open-claude:claude")).toBe(
       "Your Claude plan, Claude hasn't shared this plan's limits yet.",

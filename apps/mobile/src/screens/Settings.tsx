@@ -802,11 +802,8 @@ export function Settings({
                 to="usage"
                 testID={at === 0 ? "usage-open" : `usage-open-${account.id}`}
                 label={redact(name)}
-                line={card?.line ?? (card ? undefined : noPlanLimits(account.provider))}
+                line={card?.summary ?? noPlanLimits(account.provider)}
                 lineID={`plan-line-${account.id}`}
-                {...(card
-                  ? { value: `${card.percent} used`, valueID: `plan-used-${account.id}` }
-                  : {})}
               />
             );
           })}
