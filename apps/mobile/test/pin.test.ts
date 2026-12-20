@@ -37,7 +37,16 @@ const SHELLS: Record<string, NodeJS.ProcessEnv> = {
 
 /** The stamp and the row time of a message stored at 23:53 UTC, read at 00:18 UTC (#945). */
 function stamps(env: NodeJS.ProcessEnv): [string, string] {
+  // The stamps use none of @clawtrate/core, which format.ts imports for another function.
+  // Loading all of its TypeScript cost each child three times its other work, and a busy machine
+  // slowed that past a case's limit (#3309), so the child gets a stand-in for it.
   const script = [
+    'import { registerHooks } from "node:module";',
+    "registerHooks({",
+    '  resolve: (specifier, context, next) => specifier === "@clawtrate/core"',
+    '    ? { url: "data:text/javascript,export const loopbackHost = null;", shortCircuit: true }',
+    "    : next(specifier, context),",
+    "});",
     `const { stampTime, rowTime } = await import(${JSON.stringify(FORMAT)});`,
     "const at = Date.UTC(2026, 10, 26, 23, 53), now = Date.UTC(2026, 10, 27, 0, 18);",
     "console.log(JSON.stringify([stampTime(at, now), rowTime(at, at + 60_000)]));",
