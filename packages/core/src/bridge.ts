@@ -149,6 +149,7 @@ import type {
   GatewayStamp,
   PhoneStamp,
   HelloStamp,
+  ImportStamp,
   ReadStamp,
   TranscriptItem,
 } from "./types.ts";
@@ -839,6 +840,8 @@ export type BridgeCommand =
   | { type: "importPreview"; home: string; path?: string }
   | {
       type: "importStart";
+      /** Chosen before sending so the window can still check if the host's reply is lost. */
+      ref?: string;
       home: string;
       path?: string;
       bots: string[];
@@ -853,12 +856,12 @@ export type BridgeCommand =
    * What became of a start whose answer never came (`importStart`'s `ref`), read once on the
    * connection `stamp` names, on the engine it went to.
    */
-  | { type: "importStarted"; ref: string; stamp: HelloStamp }
+  | { type: "importStarted"; ref: string; stamp: ImportStamp }
   /**
    * Keeps that start from starting later, on the connection `stamp` names. Only a read after it
    * says what became of the start.
    */
-  | { type: "importSettle"; ref: string; stamp: HelloStamp }
+  | { type: "importSettle"; ref: string; stamp: ImportStamp }
   /** The window is done with that start's `ref`: the host forgets it. */
   | { type: "importRelease"; ref: string }
   | { type: "importResult"; importId: string }
@@ -3390,6 +3393,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       return {
         type: "importStart",
+        ...(command.ref === undefined ? {} : { ref: startRefOf(command.ref) }),
         home: importHome(command.home),
         ...importPath(command.path),
         bots,
@@ -3409,7 +3413,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         ref: startRefOf(command.ref),
-        stamp: phoneStampOf(command.stamp),
+        stamp: {
+          ...phoneStampOf(command.stamp),
+          clientId: id(record(command.stamp, "gateway stamp").clientId, "client"),
+        },
       };
     case "importRelease":
       return { type: command.type, ref: startRefOf(command.ref) };
