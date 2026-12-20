@@ -878,6 +878,9 @@ describe("Packaged first run artifact", () => {
       ]),
     );
     expect(workflow.on.push.branches).toEqual(["main"]);
+    expect(pr.indexOf("!packages/engine/test/**/*.test.ts")).toBeGreaterThan(
+      pr.indexOf("packages/engine/**"),
+    );
     expect(workflow.on.push.paths).toEqual([...pr, "pnpm-lock.yaml"]);
     for (const path of workflow.on.push.paths)
       expect(path.includes("*") || existsSync(join(import.meta.dirname, "..", path))).toBe(true);
