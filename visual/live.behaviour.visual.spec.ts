@@ -1603,6 +1603,11 @@ test.describe("steering, queueing and holding", () => {
   }) => {
     await open(page, "run-question");
     await expect(page.getByTestId("status-phrase")).toHaveText("Waiting for you");
+    // Words alone answer the question (#3746); a file makes them a message, held.
+    await page
+      .locator('.composer input[type="file"]')
+      .setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") }]);
+    await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(1);
     await field(page).fill("Keep the yearly ones too");
     await expect(page.getByRole("button", { name: "How to send: Hold" })).toBeVisible();
     await expect(page.getByTestId("needs-you")).toHaveText(
