@@ -346,6 +346,13 @@ export const MachineIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const PhoneIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4.25" y="1.75" width="7.5" height="12.5" rx="2" />
+    <path d="M7.25 11.5h1.5" />
+  </Icon>
+);
+
 export const KeyboardIcon = (props: IconProps) => (
   <Icon {...props}>
     <rect x="1.75" y="4" width="12.5" height="8" rx="1.75" />

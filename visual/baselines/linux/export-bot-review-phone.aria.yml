@@ -35,7 +35,7 @@
       - heading "Model" [level=3]
       - button "Runs on, openai · Home. Open.": Runs on openai · Home
       - 'button "Model: gpt-5.5-mini" [disabled]': gpt-5.5-mini
-      - 'button "Effort: Low" [disabled]': Effort Low
+      - 'button "How hard it thinks: Low" [disabled]': How hard it thinks Low
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]
@@ -60,7 +60,7 @@
   - definition: PNG, 1 by 1
   - term: Model
   - definition: openai/gpt-5.5-mini · its account, Home, left out
-  - term: Effort
+  - term: How hard it thinks
   - definition: low
   - term: What it's for
   - definition:

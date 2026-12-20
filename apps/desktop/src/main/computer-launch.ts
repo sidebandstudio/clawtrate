@@ -21,18 +21,20 @@ export function installedOffers(resources: string, open: Open = process.dlopen) 
   return null;
 }
 
-export function isComputerLaunch(argv: readonly string[]) {
-  return argv.length === 2 && argv[1] === "--computer-link";
+/** A marker can select an invitation. Only the native peer checks can accept it. */
+export function computerInvitation(argv: readonly string[]): string | null {
+  if (argv.length !== 2) return null;
+  return /^--computer-link=(r[0-9a-zA-Z]{6})$/.exec(argv[1]!)?.[1] ?? null;
 }
 
-/** The launch argument changes only the window policy. The engine must still prove its identity. */
+/** Opening the window cannot extend or replace the invitation that started this process. */
 export function computerLaunch(
-  background: boolean,
+  invitation: string | null,
   connect: AttachComputer,
   show: NonNullable<ComputerHost["activity"]>,
   quit: () => void,
 ) {
-  let hidden = background;
+  let hidden = !!invitation;
   let closed = false;
   let locked = false;
   let asleep = false;
@@ -82,7 +84,11 @@ export function computerLaunch(
       return hidden;
     },
     listen(offers: Offers | null) {
-      if (closed || inbox) return;
+      if (closed) return;
+      if (inbox) {
+        if (offers) inbox.recover(offers);
+        return;
+      }
       if (!offers) return idle();
       // A manual or expired invitation must not leave a background process behind.
       if (hidden) timer = setTimeout(idle, 8_000).unref();
@@ -94,6 +100,7 @@ export function computerLaunch(
           return stop;
         },
         idle,
+        invitation,
       );
       // A failed watch can report idle before computerInbox returns.
       if (closed) started.close();

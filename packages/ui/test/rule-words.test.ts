@@ -6,6 +6,7 @@ import { engineLineWords } from "../src/engine-lines.ts";
 import {
   blockedWords,
   ruleChoices,
+  ruleDetail,
   ruleRows,
   RULES_AGENTS,
   rulesOffered,
@@ -30,12 +31,23 @@ const STUDY = {
 };
 
 describe("#3548: a bot's rules in words", () => {
-  it("#3548: names each rule plainly, never by its raw id", () => {
-    expect(ruleTitle("shell")).toBe("No shell");
-    expect(ruleTitle("web")).toBe("No web");
-    expect(ruleTitle("mcp__mail")).toBe("No mail");
-    expect(ruleTitle("mcp__course__submit_assignment")).toBe("No course: submit assignment");
-    expect(ruleTitle("Write")).toBe("No Write");
+  it("#3775: names each rule by what the bot can't do, never by its raw id", () => {
+    expect(ruleTitle("shell")).toBe("Can't run programs on this computer");
+    expect(ruleTitle("web")).toBe("Can't browse the web");
+    expect(ruleTitle("mcp__mail")).toBe("Can't use mail");
+    expect(ruleTitle("mcp__course__submit_assignment")).toBe(
+      "Can't use course to submit assignment",
+    );
+    expect(ruleTitle("Write")).toBe("Can't use Write");
+    expect(["shell", "web", "mcp__mail", "mcp__mail__read_inbox", "Write"].map(ruleDetail)).toEqual(
+      [
+        "Blocks commands and scripts.",
+        "Blocks web searches and opening pages.",
+        "Blocks all of mail's tools.",
+        "Blocks mail's read inbox tool.",
+        "Blocks its Write tool.",
+      ],
+    );
   });
 
   it("#3548: says Enforced, Bypassable or Not enforced on the bot's program", () => {
@@ -51,18 +63,23 @@ describe("#3548: a bot's rules in words", () => {
       rows.map(({ title, detail, statusWord, hint }) => ({ title, detail, statusWord, hint })),
     ).toEqual([
       {
-        title: "No mail: send",
-        detail: "Can't use mail's send.",
+        title: "Can't use mail to send",
+        detail: "Blocks mail's send tool.",
         statusWord: "Enforced",
         hint: null,
       },
       {
-        title: "No course: submit assignment",
-        detail: "Can't use course's submit assignment.",
+        title: "Can't use course to submit assignment",
+        detail: "Blocks course's submit assignment tool.",
         statusWord: "Enforced",
         hint: null,
       },
-      { title: "No shell", detail: "Can't run commands.", statusWord: "Enforced", hint: null },
+      {
+        title: "Can't run programs on this computer",
+        detail: "Blocks commands and scripts.",
+        statusWord: "Enforced",
+        hint: null,
+      },
       { title: "Only these files", detail: "habits.md", statusWord: "Enforced", hint: null },
     ]);
     expect(rows[0]?.without).toEqual({
@@ -73,13 +90,13 @@ describe("#3548: a bot's rules in words", () => {
     expect(rulesSummary(STUDY)).toBe("4 rules, enforced");
   });
 
-  it("#3548: gives a bypassable rule one line steering to Only these files and No shell", () => {
+  it("#3775: gives a bypassable rule one line steering to Only these files and no programs", () => {
     const open = {
       deny: ["mcp__mail__send"],
       status: { deny: { mcp__mail__send: "bypassable" } },
     };
     expect(ruleRows(open, "claude", "Tutor")[0]?.hint).toBe(
-      "Holds once Tutor has Only these files and No shell.",
+      "Holds once Tutor has Only these files and can't run programs.",
     );
     const files = {
       ...open,
@@ -87,8 +104,8 @@ describe("#3548: a bot's rules in words", () => {
       status: { ...open.status, writeOnly: "bypassable" },
     };
     expect(ruleRows(files, "claude", "Tutor").map((row) => row.hint)).toEqual([
-      "Holds once Tutor has No shell too.",
-      "Holds once Tutor has No shell too.",
+      "Holds once Tutor can't run programs too.",
+      "Holds once Tutor can't run programs too.",
     ]);
     const shell = { deny: ["shell"], status: { deny: { shell: "bypassable" } } };
     expect(ruleRows(shell, "claude", "Tutor")[0]?.hint).toBe(
@@ -119,8 +136,11 @@ describe("#3548: a bot's rules in words", () => {
     ).toBeNull();
   });
 
-  it("#3548: offers no shell and no web always, then the tool servers and tools the bot's agent reported", () => {
-    expect(ruleChoices({}).map((each) => each.title)).toEqual(["No shell", "No web"]);
+  it("#3548: offers programs and the web always, then the tool servers and tools the bot's agent reported", () => {
+    expect(ruleChoices({}).map((each) => each.title)).toEqual([
+      "Can't run programs on this computer",
+      "Can't browse the web",
+    ]);
     const tools = ["Bash", "Read", "mcp__mail__send", "mcp__mail__read", "mcp__course", "Write"];
     expect(
       ruleChoices({
@@ -142,10 +162,10 @@ describe("#3548: a bot's rules in words", () => {
 
   it("#3548: draws a blocked call as one row in plain words, on any screen", () => {
     expect(blockedWords("using mail's send", "no mcp__mail__send")).toBe(
-      "Blocked: using mail's send. Rule: No mail: send.",
+      "Blocked: using mail's send. Rule: Can't use mail to send.",
     );
     expect(blockedWords("running commands", "no shell")).toBe(
-      "Blocked: running commands. Rule: No shell.",
+      "Blocked: running programs. Rule: Can't run programs on this computer.",
     );
     expect(blockedWords("changing plan.md", "only habits.md")).toBe(
       "Blocked: changing plan.md. Rule: Only these files: habits.md.",
@@ -163,7 +183,8 @@ describe("#3548: a bot's rules in words", () => {
         "Tutor",
       ),
     ).toEqual({
-      before: "Blocked: using course's submit assignment. Rule: No course: submit assignment.",
+      before:
+        "Blocked: using course's submit assignment. Rule: Can't use course to submit assignment.",
       path: null,
       after: "",
     });

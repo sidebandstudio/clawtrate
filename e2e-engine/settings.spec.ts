@@ -146,7 +146,7 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
     await page.goto(host.url);
     await expect(page.getByTestId("plus")).toBeVisible();
     let settings = await general(page);
-    const field = settings.getByRole("spinbutton", { name: "Turn time limit" });
+    const field = settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" });
     await expect(field).toHaveValue("50");
     await field.fill("7");
     await field.press("Enter");
@@ -157,7 +157,9 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
       await other.goto(host.url);
       await expect(other.getByTestId("plus")).toBeVisible();
       const theirs = await general(other);
-      await expect(theirs.getByRole("spinbutton", { name: "Turn time limit" })).toHaveValue("7");
+      await expect(
+        theirs.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
+      ).toHaveValue("7");
     } finally {
       await other.close();
     }
@@ -172,7 +174,9 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
     await page.goto(host.url);
     await expect(page.getByTestId("plus")).toBeVisible();
     settings = await general(page);
-    await expect(settings.getByRole("spinbutton", { name: "Turn time limit" })).toHaveValue("7");
+    await expect(
+      settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
+    ).toHaveValue("7");
   } finally {
     if (child) await stopChild(child);
     cleanUpEngine(record);
@@ -192,7 +196,7 @@ test("light or dark chosen in Settings › Appearance is kept on this device acr
   await expect(trigger).toBeVisible();
   expect(await scheme()).toBe("dark");
   // The rail's menu opens from the keyboard, with no theme in it.
-  const menu = page.getByRole("menu", { name: "Machine and settings" });
+  const menu = page.getByRole("menu", { name: "Computer and settings" });
   for (const key of ["ArrowUp", "ArrowDown"]) {
     await trigger.focus();
     await page.keyboard.press(key);

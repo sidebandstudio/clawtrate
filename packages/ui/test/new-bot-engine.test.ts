@@ -79,7 +79,7 @@ const accountsOf = (list: GatewayAccount[], more: Partial<AccountsState> = {}): 
   readOn: READ,
   labels: true,
   accounts: list,
-  models: [model("codex", "Codex's default"), model("claude", "Claude Code's default")],
+  models: [model("codex", "Codex picks"), model("claude", "Claude Code picks")],
   ...more,
 });
 
@@ -275,10 +275,11 @@ describe("New bot on the engine", () => {
         checked: false,
         disabled: true,
       },
+      // #3747: a new bot asks first unless the person lets it work without asking.
+      { name: "Ask me first", checked: true, disabled: false },
+      { name: "Let it work without asking", checked: false, disabled: false },
     ]);
-    expect(html).toContain(
-      '<p class="b-model-plain" data-testid="model-plain">Codex&#x27;s default</p>',
-    );
+    expect(html).toContain('<p class="b-model-plain" data-testid="model-plain">Codex picks</p>');
     expect(html).not.toContain('data-testid="model-select"');
     expect(html).not.toContain('data-testid="effort-select"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
@@ -388,15 +389,15 @@ describe("New bot on the engine", () => {
     const html = draw({ engine: true, chosen: "codex:codex" }, undefined, {
       accounts: {
         models: [
-          listed("default", "Codex's default", ["low", "high"]),
+          listed("default", "Codex picks", ["low", "high"]),
           listed("gpt-a", "GPT A", ["low", "high"]),
           listed("gpt-b", "GPT B", []),
-          model("claude", "Claude Code's default"),
+          model("claude", "Claude Code picks"),
         ],
       },
     }).replaceAll("&#x27;", "'");
-    expect(html).toContain('aria-label="Model: Codex\'s default" data-testid="model-select"');
-    expect(html).toContain('aria-label="Effort: High" data-testid="effort-select"');
+    expect(html).toContain('aria-label="Model: Codex picks" data-testid="model-select"');
+    expect(html).toContain('aria-label="How hard it thinks: High" data-testid="effort-select"');
     expect(html).not.toContain('data-testid="model-plain"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
   });
@@ -518,7 +519,7 @@ describe("first-bot setup on the engine", () => {
     const html = draw(
       { engine: true, first: true },
       [opencode("opencode:a"), opencode("opencode:b")],
-      { accounts: { models: [model("opencode", "OpenCode's default")] } },
+      { accounts: { models: [model("opencode", "OpenCode picks")] } },
     );
     expect(radios(html).some((each) => each.checked)).toBe(false);
     expect(create(html)).toContain("disabled");

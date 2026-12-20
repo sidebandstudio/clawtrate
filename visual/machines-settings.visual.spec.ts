@@ -149,10 +149,10 @@ async function open(
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
-  await expect(settings.getByRole("heading", { name: "Machines" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Computers" })).toBeVisible();
   return settings;
 }
 
@@ -332,6 +332,28 @@ for (const theme of ["dark", "light"] as const) {
         await expect(settings.getByText(/Can't reach/)).toHaveCount(0);
       });
 
+      test("#3744: the SSH machine's page while its engine restarts on its own update: said so, with nothing to press", async ({
+        page,
+      }) => {
+        const wait = { since: NOW.getTime() - 20_000, failed: 1 };
+        const settings = await open(page, theme, onBox({ status: "reconnecting", wait }));
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            }
+          ).clawtrateFixture;
+          fixture.setState((state) => ({ ...state, engineUpdate: { phase: "restarting" } }));
+        });
+        await machinePage(page, settings, "ssh");
+        const card = settings.getByTestId("other-waiting");
+        await expect(card.getByRole("status")).toHaveText("Engine restarting…");
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await picture(page, name("ssh-restarting"));
+      });
+
       test("F-150: the SSH machine's page once the host gave up: what to check, and Try again", async ({
         page,
       }) => {
@@ -344,7 +366,7 @@ for (const theme of ["dark", "light"] as const) {
         await machinePage(page, settings, "ssh");
         const card = settings.getByTestId("other-waiting");
         await expect(card.getByRole("status")).toHaveText(
-          "Can't reach homelab.Check that the machine is online.",
+          "Can't reach homelab.Check that the computer is online.",
         );
         await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
         await picture(page, name("ssh-unreachable"));
@@ -496,7 +518,7 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
     }, status);
   const addHomelab = async (page: Page) => {
     const settings = await open(page, "dark");
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Add a computer/ }).click();
     const sheet = page.getByTestId("add-machine");
     await sheet.getByRole("textbox").fill("homelab");
     await sheet.getByRole("button", { name: "Add" }).click();
@@ -531,11 +553,11 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
     await run.getByRole("button", { name: "Back" }).click();
     await expect(run).toHaveCount(0);
     await expect(page.getByTestId("add-machine")).toHaveCount(0);
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Add a computer/ }).click();
     await expect(run.getByText("Connecting over SSH…")).toBeVisible();
     await page.keyboard.press("Escape");
     await setRun(page, "stopped");
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Add a computer/ }).click();
     await expect(run.getByRole("heading", { name: "Can't reach homelab." })).toBeVisible();
   });
 });

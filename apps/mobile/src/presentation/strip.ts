@@ -7,11 +7,11 @@ import {
   type ClawtrateState,
   type Transcript,
 } from "@clawtrate/core";
-import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
+import { gatewayTitle, machineName } from "../../../../packages/ui/src/format.ts";
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
-import { ENGINE_RESTARTING } from "./engine-update.ts";
+import { restartingOn } from "./engine-update.ts";
 
 /**
  * Where the shell is after a connection problem: "dropped" from the moment the
@@ -136,7 +136,13 @@ export function stripFor(
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
   // The engine's own update restarts it: the drop is expected, so nothing to retry.
   if (connection.status !== "connected" && state.engineUpdate?.phase === "restarting")
-    return { tone: "off", text: ENGINE_RESTARTING, more: null, action: null, countdown: false };
+    return {
+      tone: "off",
+      text: restartingOn(on ?? machineName(connection)),
+      more: null,
+      action: null,
+      countdown: false,
+    };
   switch (connection.status) {
     case "reconnecting":
     case "connecting":

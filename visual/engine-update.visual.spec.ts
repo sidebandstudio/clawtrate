@@ -2,7 +2,7 @@
 // its panel, the same card in Settings › Updates, the window's line while the engine restarts, and
 // the rail's notice once it is back, at each step the engine's client keeps (`engineupdate=`,
 // apps/desktop/src/fixture/engine-update.ts). Devbox's engine is 0.0.9, the app 0.1.0. Dark at 1440
-// and at phone width.
+// and at phone width; the strip while the engine restarts and on an ordinary drop in light too.
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import type { ClawtrateState, EngineUpdateState } from "../packages/core/src/types.ts";
 import { test, type Page } from "@playwright/test";
@@ -15,6 +15,7 @@ import {
   picture,
   showList,
   SIZES,
+  type Theme,
 } from "./fixture.ts";
 
 const button = (page: Page) => page.locator(".update-button:visible");
@@ -31,10 +32,11 @@ const sent = (page: Page) =>
   );
 
 /** The fixture on Devbox's engine at `scene`, with the bots listed on a phone. */
-async function open(page: Page, scene: string) {
+async function open(page: Page, scene: string, theme: Theme = "dark") {
   await openFixture(
     page,
     `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=nothing-newer&engineupdate=${scene}`,
+    theme,
   );
   await showList(page);
 }
@@ -94,6 +96,26 @@ async function report(page: Page, update: EngineUpdateState) {
       },
     }));
   }, update);
+}
+
+/** An ordinary drop of Devbox's engine, with no update under way: its wait begins now. */
+async function dropped(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture;
+    fixture.setState(({ engineUpdate: _, ...state }) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        status: "reconnecting",
+        retryAt: null,
+        wait: { since: Date.now(), failed: 0 },
+      },
+    }));
+  });
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
@@ -295,6 +317,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const strip = page.getByTestId("status-strip");
       await expect(strip.locator("strong")).toHaveText("Engine restarting…");
       await expect(strip).toHaveAttribute("data-tone", "busy");
+      // The client tries again every second by itself: nothing to press.
+      await expect(strip.getByRole("button")).toHaveCount(0);
       await expect(page.getByText(/Can't reach|Reconnecting in/)).toHaveCount(0);
       await picture(page, shot("restarting"));
       await openUpdates(page);
@@ -378,6 +402,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await waiting(page);
       });
   });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  for (const theme of ["dark", "light"] as const)
+    test.describe(`${size.name} ${theme}: the strip`, () => {
+      test.use(contextFor(size, theme));
+      const shot = (scene: string) => `engine-update/strip-${scene}-${size.name}-${theme}.png`;
+
+      test("#3744: nothing to press while the engine restarts on its update, and Retry now on an ordinary drop", async ({
+        page,
+      }) => {
+        await open(page, "restarting", theme);
+        if (size.phone)
+          await page
+            .getByTestId("bot")
+            .and(page.getByRole("button", { name: /^Otto\b/ }))
+            .click();
+        const strip = page.getByTestId("status-strip");
+        await expect(strip.locator("strong")).toHaveText("Engine restarting…");
+        await expect(strip).toHaveAttribute("data-tone", "busy");
+        await expect(strip).toHaveAttribute("data-scene", "");
+        await expect(strip.getByRole("button")).toHaveCount(0);
+        await picture(page, shot("restarting"));
+        await dropped(page);
+        await expect(strip.locator("strong")).toHaveText("Connecting to Devbox…");
+        await expect(strip).toHaveAttribute("data-tone", "busy");
+        await expect(strip.getByRole("button")).toHaveText(["Retry now"]);
+        await picture(page, shot("drop"));
+      });
+    });
 
 test("#3652: with app release notes in a short window the engine action and repair stay reachable", async ({
   page,

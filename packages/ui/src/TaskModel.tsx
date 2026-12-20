@@ -27,7 +27,7 @@ import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { levelWord, modelsOf, todayNote } from "./bots/words.ts";
+import { EFFORT_LABEL, levelWord, modelsOf, todayNote } from "./bots/words.ts";
 import {
   liveRead,
   modelChangeWords,
@@ -248,7 +248,7 @@ export function TaskModel({
           ? "Model changed for this task"
           : patch.fastMode !== undefined
             ? taskFastAnnouncement(now.fast?.mode)
-            : "Effort changed for this task",
+            : `${EFFORT_LABEL} changed for this task`,
       );
     } catch (error) {
       // The gateway couldn't say whether a turn runs: the change waits for the next list read.
@@ -326,7 +326,7 @@ export function TaskModel({
             <dd>{nameOf(ref.model)}</dd>
           </div>
           <div>
-            <dt>Effort</dt>
+            <dt>{EFFORT_LABEL}</dt>
             <dd>{effortWord}</dd>
           </div>
         </dl>
@@ -402,7 +402,7 @@ export function TaskModel({
         />
         {!effortFixed && (
           <Select
-            label="Effort"
+            label={EFFORT_LABEL}
             value={shownEffort ?? `${bot.name}'s own`}
             choices={levels.map((level) => ({ value: level, label: levelWord(level) }))}
             disabled={busy || read === null || levels.length === 0}
@@ -417,14 +417,14 @@ export function TaskModel({
         <>
           <dl className="facts" data-testid="task-effort">
             <div>
-              <dt>Effort</dt>
+              <dt>{EFFORT_LABEL}</dt>
               <dd>{effortWord}</dd>
             </div>
           </dl>
           {/* Why, only where the list says it: the model is listed, with no levels. */}
           {row && (
             <p className="b-hint" data-testid="task-effort-line">
-              {`No effort levels are listed for ${(engine && row.name) || row.id}.`}
+              This model doesn't let you choose how hard it thinks.
             </p>
           )}
         </>
