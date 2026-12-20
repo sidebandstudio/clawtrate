@@ -15,7 +15,15 @@ import {
   type RoutineFields,
   type RoutineWrite,
 } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
@@ -119,7 +127,11 @@ function Field({
   );
 }
 
+/** Ask the open editor before a notification takes the person to a task. */
+export type LeaveRoutineEditor = (then: () => void) => void;
+
 export function Editor({
+  ref,
   state,
   info,
   target,
@@ -127,6 +139,7 @@ export function Editor({
   onSaved,
   onDetails,
 }: {
+  ref?: Ref<LeaveRoutineEditor>;
   state: ClawtrateState;
   info: HostInfo;
   target: EditorTarget;
@@ -815,17 +828,18 @@ export function Editor({
 
   // What was typed is never dropped by a stray Escape or click outside: a changed draft asks first.
   const [opening] = useState(draft);
-  // Where the editor goes once the person discards: closed, or the routine's page.
+  // Where the editor goes on Discard: closed, the routine's page or a notification's task.
   const [asking, setAsking] = useState<(() => void) | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(opening);
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
-  const leave = (then: () => void) => {
-    if (saving) return;
-    if (asking) setAsking(null);
-    else if (dirty && admin && !deleted) setAsking(() => then);
+  const leave = (then: () => void, ask = dirty && admin && !deleted) => {
+    if (saving || asking) return;
+    if (ask) setAsking((pending) => pending ?? then);
     else then();
   };
-  const close = () => leave(onClose);
+  // An outside request never drops what was typed, even if access went away while editing.
+  useImperativeHandle(ref, () => (then) => leave(then, dirty));
+  const close = () => (asking ? setAsking(null) : leave(onClose));
   const title = mode.mode === "new" ? "New routine" : "Edit routine";
   if (asking)
     return (
@@ -849,7 +863,15 @@ export function Editor({
               >
                 Keep editing
               </button>
-              <button type="button" className="button" data-variant="danger" onClick={asking}>
+              <button
+                type="button"
+                className="button"
+                data-variant="danger"
+                onClick={() => {
+                  setAsking(null);
+                  asking();
+                }}
+              >
                 Discard
               </button>
             </div>

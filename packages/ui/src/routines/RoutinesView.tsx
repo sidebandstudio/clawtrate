@@ -44,7 +44,7 @@ import {
   useRoutineActions,
   type RoutineActions,
 } from "./Actions.tsx";
-import { Editor, type EditorTarget } from "./Editor.tsx";
+import { Editor, type EditorTarget, type LeaveRoutineEditor } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import {
@@ -701,6 +701,7 @@ export function RoutinesView({
   state,
   info,
   owner,
+  leaveEditorRef = null,
   nav,
   onNav,
   onClose,
@@ -714,6 +715,7 @@ export function RoutinesView({
   info: HostInfo;
   /** The verified id of the engine or gateway these routines are on; null until it is known. */
   owner: string | null;
+  leaveEditorRef?: Ref<LeaveRoutineEditor>;
   nav: RoutinesNav;
   onNav: (nav: RoutinesNav) => void;
   onClose: () => void;
@@ -1449,6 +1451,7 @@ export function RoutinesView({
       )}
       {editor && (
         <Editor
+          ref={leaveEditorRef}
           state={state}
           info={info}
           target={editor}
