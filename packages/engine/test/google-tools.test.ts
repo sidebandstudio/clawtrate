@@ -430,6 +430,157 @@ it("#3634: two accounts whose tokens expire together both refresh, neither refus
   expect(s.fake.refreshes).toBe(2);
 });
 
+it("#3634: a declared Latin-1 body keeps the accented words", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  s.fake.messages = [
+    {
+      id: "m1",
+      payload: {
+        mimeType: "text/plain",
+        headers: [{ name: "Content-Type", value: 'text/plain; charset="iso-8859-1"' }],
+        body: { data: Buffer.from("café", "latin1").toString("base64url") },
+      },
+    },
+  ];
+  const result = await s.call("bot-1", "read_gmail", { account: DESK, message_id: "m1" });
+  expect(result.refused).toBe(false);
+  expect(JSON.parse(result.text).message.body).toBe("café");
+});
+it("#3634: an out-of-line plain part doesn't hide an inline body or read as empty success", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const outside = {
+    mimeType: "text/plain",
+    headers: [],
+    filename: "",
+    body: { attachmentId: "outside1", size: 12 },
+  };
+  const inline = {
+    mimeType: "text/html",
+    headers: [],
+    filename: "",
+    body: { data: Buffer.from("<p>Opens Friday</p>").toString("base64url") },
+  };
+  s.fake.messages = [
+    {
+      id: "m1",
+      payload: { mimeType: "multipart/alternative", headers: [], parts: [outside, inline] },
+    },
+    { id: "m2", payload: outside },
+  ];
+  for (const id of ["m1", "m2"]) {
+    const r = await s.call("bot-1", "read_gmail", { account: DESK, message_id: id });
+    if (!r.refused) expect.soft(JSON.parse(r.text).message.body, id).not.toBe("");
+  }
+});
+it("#3634: search refreshes a token expiring between the list and the last header", async () => {
+  const s = await setup();
+  s.fake.expires = 90;
+  const desk = await s.connect(DESK);
+  s.fake.expires = 3600;
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  s.fake.messages = Array.from({ length: 10 }, (_, i) => ({
+    id: "m" + i,
+    payload: { headers: [] },
+    snippet: "A sample",
+  }));
+  const api = s.accounts.use!.api;
+  const search = api.search;
+  let count = 0;
+  const now = Date.now;
+  try {
+    api.search = (access, q, signal) =>
+      search(
+        async () => {
+          const millis = count++ * 10_000;
+          Date.now = () => now() + millis;
+          return access();
+        },
+        q,
+        signal,
+      );
+    const r = await s.call("bot-1", "read_gmail", { account: DESK });
+    expect(r.refused).toBe(false);
+    expect(count).toBe(11);
+    expect(s.fake.refreshes).toBe(1);
+  } finally {
+    Date.now = now;
+  }
+});
+
+it("#3634: a message's own text stored apart is read from Gmail, never a file stored apart", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const data = (text: string) => Buffer.from(text).toString("base64url");
+  s.fake.stored = { body1: data("Ferry leaves at noon"), file1: data("attached-file") };
+  s.fake.messages = [
+    {
+      id: "m1",
+      payload: {
+        mimeType: "multipart/mixed",
+        headers: [],
+        parts: [
+          { mimeType: "text/plain", headers: [], filename: "", body: { attachmentId: "body1" } },
+          {
+            mimeType: "text/plain",
+            headers: [],
+            filename: "a.txt",
+            body: { attachmentId: "file1" },
+          },
+        ],
+      },
+    },
+    {
+      id: "m2",
+      payload: {
+        mimeType: "text/plain",
+        headers: [],
+        filename: "b.txt",
+        body: { attachmentId: "file1" },
+      },
+    },
+  ];
+  const read = async (id: string) =>
+    (
+      JSON.parse((await s.call("bot-1", "read_gmail", { account: DESK, message_id: id })).text) as {
+        message: { body: string };
+      }
+    ).message.body;
+  expect(await read("m1")).toBe("Ferry leaves at noon");
+  // Only a file, stored apart: the message has no text of its own, and the file is never fetched.
+  expect(await read("m2")).toBe("");
+  expect(s.fake.api.filter((path) => path.includes("/attachments/file1"))).toEqual([]);
+});
+
+it("#3634: HTML is read in one pass, a script or style dropped, an unclosed one ending the text", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const data = (text: string) => Buffer.from(text).toString("base64url");
+  const html = (text: string, id: string) => ({
+    id,
+    payload: { mimeType: "text/html", headers: [], filename: "", body: { data: data(text) } },
+  });
+  s.fake.messages = [
+    html("<p>Dock A</p><script>alert(1)</script><style>p{}</style>Dock&nbsp;B &amp; C<br>", "m1"),
+    html(`Opens <b>today</b>${"<script".repeat(20_000)}`, "m2"),
+    html(`Before${"<".repeat(20_000)}`, "m3"),
+  ];
+  const read = async (id: string) =>
+    (
+      JSON.parse((await s.call("bot-1", "read_gmail", { account: DESK, message_id: id })).text) as {
+        message: { body: string };
+      }
+    ).message.body;
+  expect(await read("m1")).toBe("Dock A\n Dock B & C");
+  expect((await read("m2")).trim()).toBe("Opens today");
+  expect((await read("m3")).trim()).toBe("Before");
+});
+
 it("#3634: a huge calendar or mailbox returns at most the cap, each field cut", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);

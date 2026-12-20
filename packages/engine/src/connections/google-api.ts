@@ -81,9 +81,15 @@ const header = (headers: unknown, name: string) =>
     .map(record)
     .find((each) => typeof each.name === "string" && each.name.toLowerCase() === name)?.value;
 
-function decoded(data: unknown): string {
+/** Base64url text decoded in its charset; one this engine doesn't know reads as UTF-8. */
+function decoded(data: unknown, charset = "utf-8"): string {
   if (typeof data !== "string" || !/^[A-Za-z0-9_=-]*$/.test(data)) return "";
-  return Buffer.from(data, "base64url").toString("utf8");
+  const bytes = Buffer.from(data, "base64url");
+  try {
+    return new TextDecoder(charset).decode(bytes);
+  } catch {
+    return new TextDecoder().decode(bytes);
+  }
 }
 
 /** A file sent with the message, named or marked as one: never the message's own text. */
@@ -93,37 +99,95 @@ function attached(part: Record<string, unknown>): boolean {
   return typeof disposition === "string" && /^\s*attachment\b/i.test(disposition);
 }
 
-/**
- * The message's own text: its first plain-text part, or its first HTML part as text. A file sent
- * with it is never taken for its text, and neither is anything inside one. Parts nest at most this
- * deep.
- */
-function bodyOf(payload: unknown): string {
-  let html: string | undefined;
-  const walk = (part: Record<string, unknown>, depth: number): string | undefined => {
-    if (attached(part)) return undefined;
-    const type = typeof part.mimeType === "string" ? part.mimeType.toLowerCase() : "";
-    if (type === "text/plain") return decoded(record(part.body).data);
-    if (type === "text/html") html ??= decoded(record(part.body).data);
-    if (depth >= 8) return undefined;
-    for (const child of list(part.parts).slice(0, 50)) {
-      const found = walk(record(child), depth + 1);
-      if (found !== undefined) return found;
-    }
-    return undefined;
+/** One of the message's own text parts: in the message itself (`data`), or stored apart (`stored`). */
+interface TextPart {
+  html: boolean;
+  charset: string;
+  data?: string;
+  stored?: string;
+}
+
+function textPart(part: Record<string, unknown>, html: boolean): TextPart {
+  const type = header(part.headers, "content-type");
+  const named =
+    typeof type === "string" ? /charset\s*=\s*"?([A-Za-z0-9_.:-]{1,40})/i.exec(type) : null;
+  const body = record(part.body);
+  const stored = body.attachmentId;
+  return {
+    html,
+    charset: named?.[1] ?? "utf-8",
+    ...(typeof body.data === "string"
+      ? { data: body.data }
+      : typeof stored === "string" && googleId(stored)
+        ? { stored }
+        : {}),
   };
-  const plain = walk(record(payload), 0);
-  if (plain !== undefined) return plain;
-  return (html ?? "")
-    .replace(/<(script|style)[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<br\s*\/?>|<\/p\s*>/gi, "\n")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
+}
+
+/**
+ * The message's own text part: its first plain-text part, else its first HTML part, preferring one
+ * whose text is in the message itself to one Gmail stores apart. A file sent with the message is
+ * never its text, and neither is anything inside one. Parts nest at most 8 deep, 50 to a part.
+ */
+function textOf(payload: unknown): TextPart | undefined {
+  const found: Partial<Record<"plain" | "html" | "storedPlain" | "storedHtml", TextPart>> = {};
+  const walk = (part: Record<string, unknown>, depth: number) => {
+    if (attached(part)) return;
+    const type = typeof part.mimeType === "string" ? part.mimeType.toLowerCase() : "";
+    if (type === "text/plain" || type === "text/html") {
+      const html = type === "text/html";
+      const text = textPart(part, html);
+      if (text.data !== undefined) found[html ? "html" : "plain"] ??= text;
+      else if (text.stored !== undefined) found[html ? "storedHtml" : "storedPlain"] ??= text;
+      return;
+    }
+    if (depth >= 8) return;
+    for (const child of list(part.parts).slice(0, 50)) walk(record(child), depth + 1);
+  };
+  walk(record(payload), 0);
+  return found.plain ?? found.html ?? found.storedPlain ?? found.storedHtml;
+}
+
+const ENTITIES: Record<string, string> = {
+  "&nbsp;": " ",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&amp;": "&",
+};
+
+/**
+ * HTML as plain text, in one pass: each tag a space, a line break or a paragraph's end a new line,
+ * and a script or style dropped with what it holds. An unclosed tag, script or style ends the text.
+ */
+function htmlText(html: string): string {
+  const lower = html.toLowerCase();
+  let text = "";
+  let at = 0;
+  while (at < html.length) {
+    const open = html.indexOf("<", at);
+    if (open === -1) {
+      text += html.slice(at);
+      break;
+    }
+    text += html.slice(at, open);
+    const close = html.indexOf(">", open + 1);
+    if (close === -1) break;
+    const inside = lower.slice(open + 1, close);
+    const closing = inside.startsWith("/");
+    const name = /^\/?\s*([a-z0-9]*)/.exec(inside)?.[1] ?? "";
+    at = close + 1;
+    if (!closing && (name === "script" || name === "style")) {
+      const end = lower.indexOf(`</${name}`, at);
+      if (end === -1) break;
+      const after = html.indexOf(">", end);
+      at = after === -1 ? html.length : after + 1;
+      text += " ";
+    } else text += name === "br" || (closing && name === "p") ? "\n" : " ";
+  }
+  return text
+    .replace(/&(?:nbsp|lt|gt|quot|#39|amp);/g, (entity) => ENTITIES[entity]!)
     .replace(/[ \t]+/g, " ");
 }
 
@@ -293,11 +357,25 @@ export function googleApi(testOrigin?: string) {
       }
       return messages;
     },
-    async message(access: string, id: string, signal: AbortSignal): Promise<MailMessage> {
+    /** The message, then, when its own text is stored apart, that text: never a file sent with it. */
+    async message(
+      access: () => Promise<string>,
+      id: string,
+      signal: AbortSignal,
+    ): Promise<MailMessage> {
       if (!googleId(id)) throw new GoogleRefused(404);
-      const path = `/users/me/messages/${encodeURIComponent(id)}?format=full`;
-      const item = await call("gmail", path, access, signal);
-      return { ...message(item), body: cut(bodyOf(item.payload), BODY_CHARS) };
+      const path = `/users/me/messages/${encodeURIComponent(id)}`;
+      const item = await call("gmail", `${path}?format=full`, await access(), signal);
+      const part = textOf(item.payload);
+      let data = part?.data;
+      if (part?.stored !== undefined) {
+        const stored = `${path}/attachments/${encodeURIComponent(part.stored)}`;
+        const answer = await call("gmail", stored, await access(), signal);
+        if (typeof answer.data !== "string") throw new GoogleRefused(0);
+        data = answer.data;
+      }
+      const words = part ? decoded(data, part.charset) : "";
+      return { ...message(item), body: cut(part?.html ? htmlText(words) : words, BODY_CHARS) };
     },
     /** Only Gmail's drafts create call. Nothing here can send. */
     async draft(access: string, raw: string, signal: AbortSignal): Promise<void> {

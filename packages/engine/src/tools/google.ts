@@ -96,10 +96,11 @@ async function using(
     const why = record.view((state) => state.grantUse(connectionId, botId, ability));
     if (why !== "allow") throw new Blocked(why);
   };
-  let token: string | undefined;
+  // Before each request: the grant as it stands now, and a token fresh enough for it, renewed when
+  // it runs short partway through a call.
   const access = async () => {
     check();
-    token ??= await use.access(connectionId, signal).catch(() => {
+    const token = await use.access(connectionId, signal).catch(() => {
       throw new GoogleRefused(-1);
     });
     check();
@@ -220,7 +221,7 @@ const readGmail = (use: GoogleUse) =>
       return using(context, use, "read", address, async (access, named) => {
         const { signal } = context;
         if (message_id !== undefined) {
-          const message = await use.api.message(await access(), message_id, signal);
+          const message = await use.api.message(access, message_id, signal);
           return { text: JSON.stringify({ account: named, message }), count: 1 };
         }
         const search = { query: query ?? "", max: max ?? MAX_MESSAGES };

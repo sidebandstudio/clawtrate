@@ -34,6 +34,8 @@ export async function googleServer() {
     /** Calendar and Gmail stand-ins. A list is answered whole, whatever its request asks. */
     events: [] as Record<string, unknown>[],
     messages: [] as Record<string, unknown>[],
+    /** A message part's text Gmail stores apart, by its attachment id, as base64url. */
+    stored: {} as Record<string, string>,
     drafts: [] as string[],
     apiStatus: 200,
     /** Each Calendar or Gmail request, as its method and path. */
@@ -92,6 +94,13 @@ export async function googleServer() {
         return find(fake.events);
       if (req.method === "GET" && url.pathname === "/gmail/v1/users/me/messages")
         return send(200, { messages: fake.messages.map(({ id }) => ({ id })) });
+      const apart = /^\/gmail\/v1\/users\/me\/messages\/[^/]+\/attachments\/([^/]+)$/.exec(
+        url.pathname,
+      );
+      if (req.method === "GET" && apart) {
+        const data = fake.stored[decodeURIComponent(apart[1]!)];
+        return data === undefined ? send(404, {}) : send(200, { data, size: data.length });
+      }
       if (req.method === "GET" && url.pathname.startsWith("/gmail/v1/users/me/messages/"))
         return find(fake.messages);
       if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/drafts") {
