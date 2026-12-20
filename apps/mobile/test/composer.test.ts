@@ -560,7 +560,7 @@ describe("sending (F-075, F-106, F-287)", () => {
     await settle(() => transcript().outbox[0]?.status === "sent");
     await sendText(drawn, "Also check the logs");
     await settle(() => transcript().outbox[1]?.status === "sent");
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Steer requested"]);
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Telling it now…"]);
     client.stop();
   });
 });

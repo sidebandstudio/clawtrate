@@ -95,7 +95,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(online("sending")).toBe("waiting | Sending");
     expect(online("awaiting-access")).toBe("waiting | Sending");
     expect(online("sent")).toBe("yours");
-    expect(online("sent", { mode: "steer" })).toBe("yours | Steer requested");
+    expect(online("sent", { mode: "steer" })).toBe("yours | Telling it now…");
     // Once it joined the run it is your message like any other, with no caption.
     expect(online("sent", { mode: "steer", steer: "joined" })).toBe("yours");
     expect(online("checking")).toBe(
@@ -117,7 +117,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(online("not-sent", { notSentReason: "files-unavailable" })).toBe(
       "waiting | Not sent | Remove=deleteMessage",
     );
-    expect(online("queued")).toBe("waiting | Queued | Cancel=cancelQueued");
+    expect(online("queued")).toBe("waiting | Sends when it's done | Cancel=cancelQueued");
     // The phone draws no question: the row says where it is answered.
     expect(online("held")).toBe(
       "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Edit=takeBackMessage,Cancel=cancelQueued",
@@ -181,7 +181,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     // Gone on its way: history holds it. Gone after it failed or waited: you took it away.
     for (const was of ["Sending", "Sends when reconnected"])
       expect(spokenState(undefined, true, was, true)).toBe("Sent");
-    for (const was of ["Failed to send", "Queued", "Not sent"])
+    for (const was of ["Failed to send", "Sends when it's done", "Not sent"])
       expect(spokenState(undefined, true, was, true)).toBeNull();
     // Gone while the task's history isn't loaded from its gateway: nothing is said yet.
     for (const was of ["Sending", "Sends when reconnected"])
@@ -189,7 +189,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
   });
 
   it("says nothing more of a cancelled message: never Sending, so never Sent once it leaves the outbox", () => {
-    expect(spokenState(message("cancelled"), true, "Queued", true)).toBeNull();
+    expect(spokenState(message("cancelled"), true, "Sends when it's done", true)).toBeNull();
     expect(spokenState(message("cancelled"), false, "Held until you answer", true)).toBeNull();
   });
 
@@ -198,7 +198,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(label(message("unconfirmed"))).toBe(
       "A message unconfirmed, Sent. The gateway took it, but its history doesn't show it",
     );
-    expect(label(message("sent", { mode: "steer" }))).toBe("A message sent, Sent. Steer requested");
+    expect(label(message("sent", { mode: "steer" }))).toBe("A message sent, Sent. Telling it now…");
     expect(label(message("sending"))).toBe("A message sending, Sending");
     expect(label(message("failed"))).toBe("A message failed, Failed to send");
     expect(label(message("held"))).toBe(
@@ -220,7 +220,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     expect(readOnly("unknown")).toBe(
       "waiting | Not known whether the gateway received it | Delete=deleteMessage",
     );
-    expect(readOnly("queued")).toBe("waiting | Queued | Cancel=cancelQueued");
+    expect(readOnly("queued")).toBe("waiting | Sends when it's done | Cancel=cancelQueued");
     const shown = withOutgoing(
       [],
       transcript({ outbox: [message("failed")] }),
@@ -233,7 +233,7 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     ]);
   });
 
-  it("F-280, F-421: a queued one offers Send now only while its run goes on, not while it stops; held, Edit; where the connection doesn't write, only Cancel", () => {
+  it("F-280, F-421: a queued one offers Tell it now only while its run goes on, not while it stops; held, Edit; where the connection doesn't write, only Cancel", () => {
     const shelf = (state: Run["state"], status: OutgoingStatus, writes = true) =>
       withOutgoing(
         [],
@@ -243,13 +243,38 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
         writes,
       ).map((row) => (row.kind === "outgoing" ? said(row) : row.kind));
     expect(shelf("running", "queued")).toEqual([
-      "waiting | Queued | Send now=sendQueuedNow,Cancel=cancelQueued",
+      "waiting | Sends when it's done | Tell it now=sendQueuedNow,Cancel=cancelQueued",
     ]);
-    expect(shelf("stopping", "queued")).toEqual(["waiting | Queued | Cancel=cancelQueued"]);
-    expect(shelf("running", "queued", false)).toEqual(["waiting | Queued | Cancel=cancelQueued"]);
+    expect(shelf("stopping", "queued")).toEqual([
+      "waiting | Sends when it's done | Cancel=cancelQueued",
+    ]);
+    expect(shelf("running", "queued", false)).toEqual([
+      "waiting | Sends when it's done | Cancel=cancelQueued",
+    ]);
     expect(shelf("running", "held", false)).toEqual([
       "waiting | Held until you answer | Answer it in Clawtrate on your computer. | Cancel=cancelQueued",
     ]);
+  });
+
+  it("#3800: a message sent during a reply says the Mac's words: Telling it now…, Sends when it's done and Tell it now, on screen and to VoiceOver", () => {
+    const steer = outgoingRow(message("sent", { mode: "steer" }), true);
+    expect(steer.caption).toBe("Telling it now…");
+    expect(outgoingLabel(steer)).toBe("A message sent, Sent. Telling it now…");
+    const [waiting] = withOutgoing(
+      [],
+      transcript({ runs: [run("running")], outbox: [message("queued", { mode: "queue" })] }),
+      true,
+      "Otto",
+    );
+    expect(waiting).toMatchObject({
+      caption: "Sends when it's done",
+      status: "Sends when it's done",
+      actions: [
+        { label: "Tell it now", command: "sendQueuedNow" },
+        { label: "Cancel", command: "cancelQueued" },
+      ],
+    });
+    expect(outgoingLabel(waiting as OutgoingRow)).toBe("A message queued, Sends when it's done");
   });
 
   it("F-287: one written offline is marked to send after reconnect, until it has gone", () => {
