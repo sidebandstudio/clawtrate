@@ -758,7 +758,10 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
   const bytes = Buffer.from("some of the notes\n");
 
   // Leave real files as a crash would. A name alone cannot establish ownership.
-  function interrupted(home: string, count: number): string[] {
+  async function interrupted(home: string, count: number): Promise<string[]> {
+    // Use the same asynchronous startup as file.put.begin before making the files.
+    // A cold launch must not consume the deadline for the first rename.
+    await windowsFiles.prepareWindowsFiles(new AbortController().signal);
     mkdirSync(home, { recursive: true });
     const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
     return Array.from({ length: count }, () => {
@@ -843,7 +846,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
   it("#2112: startup continues past an EPERM and retries only the refused upload", async () => {
     const home = tempDir("engine-uploads-");
     const folder = join(home, "uploads");
-    const paths = interrupted(home, 3).sort();
+    const paths = (await interrupted(home, 3)).sort();
     const refused = paths[0]!;
     const lock = refuseRemoving({ [refused]: "EPERM" });
     const { clock, peer } = await engine(home);
@@ -914,7 +917,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
   it("#2112: startup preserves a replacement and an unrelated UUID even after another restart", async () => {
     const home = privateHome();
     const folder = join(home, "uploads");
-    const old = interrupted(home, 1)[0]!;
+    const old = (await interrupted(home, 1))[0]!;
     const other = join(folder, randomUUID());
     const unrelated = join(home, `uploads-${randomUUID()}`);
     mkdirSync(unrelated);
@@ -937,7 +940,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
 
   it("#2112: startup never removes an original file now in a different uploads folder", async () => {
     const home = join(tempDir("engine-uploads-"), "home");
-    const old = interrupted(home, 1)[0]!;
+    const old = (await interrupted(home, 1))[0]!;
     const folder = join(home, "uploads");
     fs.renameSync(folder, join(home, "moved"));
     mkdirSync(folder);
@@ -1134,9 +1137,9 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     };
   }
 
-  it("#2112: startup skips an unreadable upload and still removes its neighbors", () => {
+  it("#2112: startup skips an unreadable upload and still removes its neighbors", async () => {
     const home = tempDir("engine-uploads-");
-    const paths = interrupted(home, 3).sort();
+    const paths = (await interrupted(home, 3)).sort();
     const path = paths[0]!;
     const lift = denyStat(path);
     try {
@@ -1150,10 +1153,10 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     expect(existsSync(path)).toBe(false);
   });
 
-  it("#2112: an unreadable directory at startup allows one rescan and at most four removals a minute", () => {
+  it("#2112: an unreadable directory at startup allows one rescan and at most four removals a minute", async () => {
     const home = tempDir("engine-uploads-");
     const folder = join(home, "uploads");
-    const paths = interrupted(home, 5);
+    const paths = await interrupted(home, 5);
     const open = new Map();
     const read = fs.readdirSync;
     let scans = 0;
@@ -1188,15 +1191,15 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     }
   });
 
-  it("#2112: an incomplete startup scan blocks uploads until hidden and queued bytes are counted once", () => {
+  it("#2112: an incomplete startup scan blocks uploads until hidden and queued bytes are counted once", async () => {
     const home = tempDir("engine-uploads-");
     const hidden = join(home, `uploads-${randomUUID()}`);
-    interrupted(home, 1);
+    await interrupted(home, 1);
     fs.renameSync(join(home, "uploads"), hidden);
     const note = join(hidden, "notes.txt");
     writeFileSync(note, "keep");
     const lock = refuseRemoving(() => "EBUSY");
-    const queued = interrupted(home, 1)[0]!;
+    const queued = (await interrupted(home, 1))[0]!;
     lock.calls.length = 0;
     const open = new Map();
     const room = 2 * bytes.length;
@@ -1337,9 +1340,9 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     },
   );
 
-  it("#2112: a failed batch keeps overflow charged through an incomplete scan and retries four at a time", () => {
+  it("#2112: a failed batch keeps overflow charged through an incomplete scan and retries four at a time", async () => {
     const home = tempDir("engine-uploads-");
-    const paths = interrupted(home, MAX_ENGINE_UPLOADS + 1).sort();
+    const paths = (await interrupted(home, MAX_ENGINE_UPLOADS + 1)).sort();
     const lock = refuseRemoving((path) => (paths.includes(path) ? "EPERM" : undefined));
     const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
     const open = new Map();
@@ -1533,7 +1536,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
 
   it("#2112: a lock lasting past ten retries lets another private upload finish before and after release", async () => {
     const home = privateHome();
-    const path = interrupted(home, 1)[0]!;
+    const path = (await interrupted(home, 1))[0]!;
     const held = refuseRemoving({ [path]: "EBUSY" });
     const running = await engine(home);
     for (let minute = 0; minute < 12; minute++) running.clock.advance(60_000);
@@ -1551,7 +1554,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
 
   it("#2112: locked uploads, including overflow and exhausted retries, count toward the waiting limit", async () => {
     const home = join(tempDir("engine-uploads-"), "home");
-    const paths = interrupted(home, MAX_ENGINE_UPLOADS + 1);
+    const paths = await interrupted(home, MAX_ENGINE_UPLOADS + 1);
     const held = refuseRemoving((path) => (paths.includes(path) ? "EBUSY" : undefined));
     const running = await engine(home);
     const { botId, taskId } = await botAndTask(running.peer);
@@ -1655,7 +1658,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
   it("#2112: cleanup retries four locked files a minute and leaves overflow for restart", async () => {
     const home = join(tempDir("engine-uploads-"), "home");
     const folder = join(home, "uploads");
-    const paths = interrupted(home, 17);
+    const paths = await interrupted(home, 17);
     const attempts: string[] = [];
     let stillHeld: string | undefined;
     const refusal = refuseRemoving((path) => {
@@ -1799,7 +1802,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
   it("#2112: startup leaves a file that arrives as the last unfinished upload goes", async () => {
     const home = join(tempDir("engine-uploads-"), "home");
     const folder = join(home, "uploads");
-    const old = interrupted(home, 1)[0]!;
+    const old = (await interrupted(home, 1))[0]!;
     const arrival = refuseRemoving((path) => {
       if (path === old) writeFileSync(join(folder, "new"), "new");
       return undefined;
