@@ -155,6 +155,8 @@ it("#3664: the current Mac guide names the four jobs, their limits and the sampl
   for (const name of names) expect(chapter).toContain(`<b>${name}</b>`);
   expect(chapter).toContain("Write my own");
   expect(chapter).toContain("You can leave the job blank for your first bot.");
-  expect(chapter).toContain("doesn’t connect your email or calendar or schedule a routine.");
+  expect(chapter.replace(/\s+/g, " ")).toContain(
+    "doesn’t connect your email or calendar, and doesn’t schedule a routine.",
+  );
   expect(chapter).toContain('href="../#jobs"');
 });
