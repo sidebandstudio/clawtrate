@@ -33,6 +33,8 @@ import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
+import { Segments } from "../appearance/Segments.tsx";
+import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import {
@@ -60,6 +62,8 @@ import {
   type SetupAsk,
 } from "./setup-ask.ts";
 import {
+  ASK_FIRST_CHOICES,
+  ASK_FIRST_LABEL,
   effortFor,
   engineCreateLine,
   engineState,
@@ -86,6 +90,8 @@ type Draft = {
   account: string | null;
   model: string | null;
   effort: string | null;
+  /** Unset: it asks before changes. */
+  permissions?: "full" | "ask";
 };
 
 /** What New bot shows before the picture is changed: an example, not what is sent. */
@@ -486,6 +492,9 @@ export function NewBot({
   // shows and what Create sends.
   const list = useModelList(provider ?? "", connection, !first && step === "account");
   const shownEffort = effortFor(rowFor(accounts, provider, draft.model), draft.effort);
+  // An agent the engine can't hold to ask first keeps working without asking, as it always has.
+  const canAskFirst =
+    state.engineAgents?.find((each) => each.agent === provider)?.canAskFirst !== false;
 
   function choose(value: string) {
     const nextProvider = providerOf(value);
@@ -627,6 +636,7 @@ export function NewBot({
         model: sent.model,
         effort: sent.effort,
         ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
+        permissions: canAskFirst ? (sent.permissions ?? "ask") : "full",
         // The host refuses it unless this is still the connection, and the target, it names.
         stamp: { gatewayId: openedOn, target },
       });
@@ -1218,6 +1228,18 @@ export function NewBot({
                 setDraft((was) => ({ ...was, model, effort: effortFor(row, was.effort) }))
               }
               onEffort={(effort) => setDraft((was) => ({ ...was, effort }))}
+            />
+          </>
+        )}
+        {provider && canAskFirst && (
+          <>
+            <h4 className="b-group">{ASK_FIRST_LABEL}</h4>
+            <Segments
+              className="b-ask-first"
+              label={ASK_FIRST_LABEL}
+              choices={ASK_FIRST_CHOICES}
+              value={draft.permissions ?? "ask"}
+              onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
             />
           </>
         )}

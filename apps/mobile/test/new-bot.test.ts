@@ -707,6 +707,26 @@ describe("New bot on iPhone", () => {
     );
   });
 
+  it("#3747: on the engine New bot asks first unless the person lets it work without asking", async () => {
+    const made = async (choose?: string) => {
+      const ui = await sheet("openai/model", true, { engine: true });
+      await ui.job();
+      await ui.press("new-bot-next");
+      expect(ui.radio("Ask me first").props.accessibilityState.checked).toBe(true);
+      expect(ui.radio("Let it work without asking").props.accessibilityState.checked).toBe(false);
+      if (choose) await ui.press(choose);
+      await ui.press("new-bot-create");
+      return ui.send.mock.calls.find(([command]) => command.type === "createBot")![0];
+    };
+    expect(await made()).toMatchObject({ permissions: "ask" });
+    expect(await made("new-bot-ask-first-full")).toMatchObject({ permissions: "full" });
+    // On a gateway nothing keeps it, and nothing is offered.
+    const gateway = await sheet("openai/model");
+    await gateway.job();
+    await gateway.press("new-bot-next");
+    expect(gateway.text()).not.toContain("Ask me first");
+  });
+
   it.each([
     ["a gateway", undefined],
     ["the engine", true],
