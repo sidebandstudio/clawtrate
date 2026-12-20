@@ -6,8 +6,8 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
+    - button "Your plan"
+    - button "Subscriptions"
     - button "Machines"
     - button "General"
     - button "Appearance"
@@ -17,11 +17,11 @@
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Providers":
-  - heading "Providers" [level=3]
+- region "Subscriptions":
+  - heading "Subscriptions" [level=3]
   - list:
     - listitem:
-      - button "Codex · Default, Couldn't check Codex. Open.": Codex · Default Couldn't check Codex.
+      - button "Your ChatGPT plan, Couldn't check Codex. Open.": Your ChatGPT plan Couldn't check Codex.
       - button "Check again for Codex": Check again
   - status
 - status
