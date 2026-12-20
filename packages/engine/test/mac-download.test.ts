@@ -125,7 +125,7 @@ it.each(["arm64", "x64"])(
 );
 
 it.each([
-  ["credentials", { origin: "https://id@trial.invalid" }],
+  ["credentials", { origin: "https://id@trial.example.com" }],
   ["http", { origin: "http://trial.invalid" }],
   ["path", { origin: origin + "/other" }],
   ["host normalization", { origin: "https://TRIAL.invalid" }],
