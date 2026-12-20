@@ -475,13 +475,15 @@ async function chooseMachine(
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wren");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keep a reading list.");
   await dialog.getByRole("button", { name: "Next" }).click();
-  await dialog.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+  await dialog.getByRole("radio", { name: CHATGPT }).click();
   await expect(dialog.getByTestId("create")).toBeEnabled();
   await machine(page).press("ArrowDown");
   await expect(dialog.getByRole("menuitemradio", { name: "This Mac" })).toBeFocused();
 }
 
-// Studio has a subscription with the same id, a different title and no model list.
+const STUDIO_PLAN = /^Your ChatGPT plan, Through Codex on Studio/;
+
+// Studio has a subscription with the same id but no model list.
 async function showStudio(page: Page, fresh: boolean) {
   await page.evaluate((fresh) => {
     (window as unknown as HomesFixture).clawtrateFixture.setState((state) => {
@@ -534,7 +536,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByRole("radio")).toHaveCount(0);
       await showStudio(page, true);
       await expect(dialog.getByRole("radio")).toHaveCount(1);
-      const plan = dialog.getByRole("radio", { name: /^Studio plan/ });
+      const plan = dialog.getByRole("radio", { name: STUDIO_PLAN });
       await expect(plan).not.toBeChecked();
       await expect(dialog.getByTestId("create")).toBeDisabled();
       await dialog.getByRole("button", { name: "Back to the picture" }).click();
@@ -608,7 +610,7 @@ test("#3721: a matching snapshot cannot replace a refused switch, even with larg
   await expect(dialog.getByRole("radio")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Try again" }).click();
   await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
-  await dialog.getByRole("radio", { name: /^Studio plan/ }).click();
+  await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
   await page.addStyleTag({
     content:
       ":root { --text-xs: 17px; --text-sm: 18px; --text-md: 20px; --text-base: 21px; --text-lg: 23px; }",
@@ -635,7 +637,7 @@ for (const pending of [true, false]) {
     } else {
       await showStudio(page, true);
       await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
-      await dialog.getByRole("radio", { name: /^Studio plan/ }).click();
+      await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
       await dialog.getByRole("button", { name: "Close" }).click();
     }
     await expect(dialog).toHaveCount(0);
@@ -664,7 +666,7 @@ test("#3721: a change of machine while drawing the picture neither creates nor t
   await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
   await showStudio(page, true);
   await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
-  await dialog.getByRole("radio", { name: /^Studio plan/ }).click();
+  await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
   await dialog.getByRole("button", { name: "Back to the picture" }).click();
   await dialog.getByRole("radio", { name: "Shellfolk" }).click();
   await dialog.getByRole("button", { name: "Next" }).click();
@@ -710,7 +712,7 @@ test("#3721: missing access hides subscriptions, and Set up stays on the chosen 
   await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
   await showStudio(page, true);
   await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
-  await dialog.getByRole("radio", { name: /^Studio plan/ }).click();
+  await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
   const access = (allowed: boolean) =>
     page.evaluate((allowed) => {
       (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
@@ -723,7 +725,7 @@ test("#3721: missing access hides subscriptions, and Set up stays on the chosen 
   await expect(dialog.getByRole("radio")).toHaveCount(0);
   await expect(dialog.getByTestId("create")).toHaveCount(0);
   await access(true);
-  await expect(dialog.getByRole("radio", { name: /^Studio plan/ })).not.toBeChecked();
+  await expect(dialog.getByRole("radio", { name: STUDIO_PLAN })).not.toBeChecked();
   await noneReady(page);
   await dialog.getByRole("button", { name: SET_UP_AGENTS }).click();
   const setup = page.getByTestId("first-run");

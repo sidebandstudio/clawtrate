@@ -518,10 +518,16 @@ export function NewBot({
         : was,
     );
 
-  // On the engine a new bot starts on the plan the last bot used, else the one signed in, shown
-  // chosen. A gateway still has the person choose.
+  // A switch clears the plan. Only the machine the dialog opened on can suggest one,
+  // and only while its subscriptions are visible.
   const preset =
-    connection.engine && !first && admin && draft.account === null && accounts.status === "ready"
+    connection.engine &&
+    !first &&
+    admin &&
+    homeId === original &&
+    showAccounts &&
+    draft.account === null &&
+    accounts.status === "ready"
       ? startingPlan(accounts, computer)
       : null;
   if (preset !== null) choose(preset);
