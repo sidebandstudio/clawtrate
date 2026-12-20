@@ -9,6 +9,7 @@ describe("a bringing over's start, stop and undo from a window", () => {
   it.each([
     {
       type: "importStart",
+      ref: "a".repeat(32),
       home: "openclaw-0123456789abcdef",
       bots: ["openclaw:home:pebble"],
       agent: "codex",
@@ -38,7 +39,7 @@ describe("a bringing over's start, stop and undo from a window", () => {
 
 describe("F-782: a start whose answer never came, read, settled or let go from a window", () => {
   const ref = "0123456789abcdef0123456789abcdef";
-  const hello = { gatewayId: "engine-1", target: 2, hello: 4 };
+  const hello = { gatewayId: "engine-1", target: 2, hello: 4, clientId: "first" };
 
   it.each(["importStarted", "importSettle"] as const)(
     "%s: only the host's reference and the connection it was asked on cross",
@@ -50,6 +51,9 @@ describe("F-782: a start whose answer never came, read, settled or let go from a
       });
       // Never without the very connection, and never an id in a reference's place.
       expect(() => parseBridgeCommand({ type, ref })).toThrow();
+      expect(() =>
+        parseBridgeCommand({ type, ref, stamp: { ...hello, clientId: undefined } }),
+      ).toThrow();
       expect(() => parseBridgeCommand({ type, ref, stamp: stamp })).toThrow();
       for (const bad of [`import-start:${ref}`, ref.toUpperCase(), ref.slice(1), 7])
         expect(() => parseBridgeCommand({ type, ref: bad, stamp: hello })).toThrow();

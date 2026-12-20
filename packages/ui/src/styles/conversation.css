@@ -2511,6 +2511,52 @@ button.reaction {
   line-clamp: 2;
 }
 
+/* On the engine, what a bot's update of a memory changed (#3736): what it reads now, plain, over
+   what it no longer reads, struck through and quiet; one grey line; Undo at the right. */
+.memory-receipt .name-line-words {
+  display: grid;
+  gap: 4px;
+}
+
+.memory-receipt-title,
+.memory-receipt-values,
+.memory-receipt-values dd {
+  margin: 0;
+}
+
+.memory-receipt-values {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.memory-receipt-values > div:not([data-old]) {
+  font-weight: 600;
+}
+
+.memory-receipt-values > div[data-old] {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Who saved what it was, and when, under that text: quiet, and no control. */
+.memory-receipt-values .memory-receipt-saved {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.memory-receipt-line {
+  color: var(--text-muted);
+}
+
+/* Under the same words in another form: what changed instead, as quiet as who saved it. */
+.memory-receipt-differs {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .composer-menu-note {
   margin: 0;
   padding: 8px 10px;

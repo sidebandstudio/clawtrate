@@ -8,11 +8,13 @@
 
 import * as Clipboard from "expo-clipboard";
 import {
+  type ComponentRef,
   createContext,
   Fragment,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -69,6 +71,48 @@ export function HeldContent({ style, children }: { style?: ViewStyle; children: 
     </Pressable>
   ) : (
     <View style={style}>{children}</View>
+  );
+}
+
+/**
+ * A table or code block's sideways scroller. iOS hides the scroll indicator at rest, so the first
+ * time the content is wider than its box the indicator flashes, as the system does when a scroll
+ * view appears; without it a wide table looks cut off at the bubble's edge (#3091).
+ */
+function SidewaysScroll({
+  style,
+  testID,
+  children,
+}: {
+  style?: ViewStyle;
+  testID?: string;
+  children: ReactNode;
+}) {
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const size = useRef({ box: 0, content: 0, flashed: false });
+  const flashIfWider = () => {
+    const { box, content, flashed } = size.current;
+    if (flashed || box === 0 || content <= box) return;
+    size.current.flashed = true;
+    scroller.current?.flashScrollIndicators();
+  };
+  return (
+    <ScrollView
+      ref={scroller}
+      horizontal
+      testID={testID}
+      style={style}
+      onLayout={(event) => {
+        size.current.box = event.nativeEvent.layout.width;
+        flashIfWider();
+      }}
+      onContentSizeChange={(width) => {
+        size.current.content = width;
+        flashIfWider();
+      }}
+    >
+      {children}
+    </ScrollView>
   );
 }
 
@@ -326,9 +370,8 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             );
           case "code":
             return (
-              <ScrollView
+              <SidewaysScroll
                 key={index}
-                horizontal
                 style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
               >
                 <HeldContent style={{ padding: S["space-3"] }}>
@@ -343,7 +386,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                     {tail}
                   </Txt>
                 </HeldContent>
-              </ScrollView>
+              </SidewaysScroll>
             );
           case "quote":
             return (
@@ -365,7 +408,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             return (
               // A horizontal scroller keeps the base style's flexGrow, which lets it grow
               // down the bubble; it is as tall as its rows.
-              <ScrollView key={index} horizontal testID="md-table" style={{ flexGrow: 0 }}>
+              <SidewaysScroll key={index} testID="md-table" style={{ flexGrow: 0 }}>
                 <HeldContent>
                   {[block.header, ...block.rows].map((row, r) => (
                     <View
@@ -405,7 +448,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                     </View>
                   ))}
                 </HeldContent>
-              </ScrollView>
+              </SidewaysScroll>
             );
           }
         }
