@@ -2,6 +2,7 @@
 // follows the computer, an unknown saved theme falls back to the default, and importing the module
 // touches nothing.
 import { describe, expect, it, vi } from "vitest";
+import { contrastOf, mix } from "../src/appearance/colour.ts";
 import {
   createAppearanceStore,
   SWITCHING_CLASS,
@@ -590,12 +591,29 @@ describe("F-774: themes made on this device", () => {
     });
   }
 
-  it("#3438: only a Bot messages override stores a separate disabled label on the page", () => {
+  it("#3438 #3447: edited and imported themes keep disabled labels readable without changing untouched built-in themes", () => {
     const page = device().host();
     const store = createAppearanceStore(page.host);
     store.start();
     const key = "--button-disabled-label";
-    expect(page.style.has(key)).toBe(false);
+    for (const theme of THEMES) {
+      store.chooseTheme(theme.id, "dark");
+      expect(page.style.has(key), theme.id).toBe(false);
+    }
+    const clawtrate = THEMES.find((theme) => theme.id === "clawtrate")!;
+    for (const token of ["--border", "--button-line", "--bg-raised"] as const) {
+      store.previewTheme(
+        {
+          id: "",
+          name: "Clawtrate 2",
+          light: clawtrate.light,
+          dark: { ...clawtrate.dark, tokens: { [token]: "#12345678" } },
+        },
+        "dark",
+      );
+      expect(page.style.has(key), `unrelated pick ${token}`).toBe(false);
+    }
+    store.previewTheme(null);
     for (const token of ["--bg-bubble", "--bg", "--bg-rail", "--text", "--text-muted", undefined]) {
       const colors = {
         background: "#101112",
@@ -604,7 +622,11 @@ describe("F-774: themes made on this device", () => {
       };
       const file = JSON.stringify({ version: 1, name: "Harbour", appearance: "dark", colors });
       expect(store.importTheme(file)).toMatchObject({ ok: true });
-      expect(page.style.has(key), token).toBe(token === "--bg-bubble");
+      const label = page.style.get(key) ?? page.style.get("--text-muted")!;
+      const fill = mix(page.style.get("--bg-bubble")!, page.style.get("--text")!, 0.1);
+      expect(contrastOf(label, fill), token).toBeGreaterThanOrEqual(4.5);
+      // Muted text #ffffff already clears 4.5:1, so it needs no separate disabled label.
+      expect(page.style.has(key), token).toBe(token !== "--text-muted");
     }
   });
 
