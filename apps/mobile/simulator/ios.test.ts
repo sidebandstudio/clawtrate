@@ -1212,7 +1212,7 @@ describe("the iOS app", () => {
       // The plan reads as one element, by its name, the window with the least left first and the
       // other after it: "Your ChatGPT plan: 42% used, resets today at 3:40 PM, weekly limit 18% used."
       const plan =
-        "Your ChatGPT plan[^:]*: 42% used, (resets (today|tomorrow) at \\d{1,2}:\\d{2}\\s[AP]M, )?weekly limit 18% used\\.";
+        "Your ChatGPT plan[^:]*: 42% used, (resets (today|tomorrow) at \\d{1,2}:\\d{2}.[AP]M, )?weekly limit 18% used\\.";
       launch({ fresh: true, engine: true });
       await steps("engine-usage-limit-words", [
         waitFor({ id: "home" }, 120_000),
@@ -3797,7 +3797,7 @@ describe("the iOS app", () => {
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
-      // An added subscription, which Providers can rename.
+      // An added subscription, which Subscriptions can rename.
       const subscriptionHome = mkdtempSync(join(tmpdir(), "clawtrate-ios-frame-"));
       onTestFinished(() => rmSync(subscriptionHome, { recursive: true, force: true }));
       const {
@@ -7500,7 +7500,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-476 F-477: on iPhone, Settings › Providers lists each subscription with its state and the bots on it, renames an added one, and a bot opens",
+    "on the engine: F-476 F-477: on iPhone, Settings › Subscriptions lists each plan with its state and the bots on it, renames an added one, and a bot opens",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7524,7 +7524,10 @@ describe("the iOS app", () => {
         scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "providers-open" }),
         waitFor({ id: "providers" }, 20_000),
-        waitFor({ id: "provider-codex:codex", text: "Codex.*" }, 30_000),
+        waitFor(
+          { id: "provider-codex:codex", text: "Your ChatGPT plan.*Codex.*Signed in" },
+          30_000,
+        ),
         scrollTo({ id: `provider-bot-${valerian}`, text: "Valerian" }, "DOWN"),
         scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
       ]);

@@ -631,7 +631,9 @@ test("a read-only connection shows a bot's settings with every value, and change
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`, "light");
   await onEngine(page, { listed: true });
   const settings = page.getByTestId("bot-settings");
-  await expect(settings.getByRole("button", { name: /^Runs on, Codex\b/ })).toBeVisible();
+  await expect(
+    settings.getByRole("button", { name: /^Runs on, Your ChatGPT plan\b/ }),
+  ).toBeVisible();
   await expect(page.getByTestId("model-select")).toBeDisabled();
   await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
   await expect(page.getByTestId("effort-select")).toBeDisabled();

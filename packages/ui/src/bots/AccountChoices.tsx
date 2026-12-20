@@ -121,7 +121,10 @@ export function AccountChoices({
   engine?: { computer: string } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const groups = engine ? planGroups(list, engine.computer) : accountGroups(list, keptToo);
+  // Only the engine's accounts carry a title of its own; a gateway's keep their names and groups.
+  const plans =
+    engine !== null && engine !== undefined && list.some((each) => each.title !== undefined);
+  const groups = plans ? planGroups(list, engine.computer) : accountGroups(list, keptToo);
   // Why an account on the engine can't answer; null for one that can, and on a gateway.
   const unready = (account: GatewayAccount) =>
     engine ? engineState(account, engine.computer) : null;
@@ -203,7 +206,7 @@ export function AccountChoices({
             {group.accounts.map((account) => {
               const line = accountLine(account, accounts, bots, now);
               const state = unready(account);
-              const title = engine ? subscriptionName(account, accounts.accounts) : account.title;
+              const title = plans ? subscriptionName(account, accounts.accounts) : account.title;
               const name = (
                 title !== undefined
                   ? [title, sayAlong(account.detail), state]

@@ -48,9 +48,9 @@ export const RUNS_ON_WORDS = {
   },
   startsHere: "New bots start here",
   homeChanged: "Its folder has moved or changed.",
-  /** "Claude Code · Personal is used up until 4:20 PM." */
+  /** "Your Claude plan · Personal is used up until 4:20 PM." */
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
-  /** "Claude Code · Max is used up for now.": the agent gave no time it resets. */
+  /** "Your Claude plan · Max is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
   /** On the used-up card: that subscription's own page under Subscriptions. */
   viewInProviders: "View in Subscriptions",
@@ -60,12 +60,12 @@ export const RUNS_ON_WORDS = {
   turnUsageLimit: "This turn hit a usage limit.",
   /** "The reported reset time is 4:20 PM.": the time that turn reported, while still ahead. */
   reportedReset: (time: string) => `The reported reset time is ${time}.`,
-  /** "Move to Codex · Plus" */
+  /** "Move to Your ChatGPT plan · Plus" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
-  /** "Otto now runs on Codex · Plus." */
+  /** "Otto now runs on Your ChatGPT plan · Plus." */
   nowRunsOn: (bot: string, subscription: string) => `${bot} now runs on ${subscription}.`,
   confirm: "Confirm",
-  /** "Juniper moves to Claude Code · Personal.", "Juniper and Otto move to …" */
+  /** "Juniper moves to Your Claude plan · Personal.", "Juniper and Otto move to …" */
   movesTo: (bots: readonly string[], to: string) =>
     `${namesInLine(bots)} ${bots.length === 1 ? "moves" : "move"} to ${to}.`,
   done: "Done",
