@@ -902,7 +902,7 @@ it("#3668: an unavailable Keychain is refused plainly, with nothing sent to Goog
   };
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `The sign-in for ${DESK} can't be read from the Keychain right now. Try again later.`,
+    text: `Clawtrate can't read the sign-in for ${DESK} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
   });
   expect(s.fake.api).toEqual([]);
   expect(s.fake.refreshes).toBe(0);

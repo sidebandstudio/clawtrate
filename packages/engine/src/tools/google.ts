@@ -119,7 +119,7 @@ async function using(
     if (blocked) return refuse(refusal(error.why, ability, named));
     if (error instanceof KeychainUnavailable)
       return refuse(
-        `The sign-in for ${named} can't be read from the Keychain right now. Try again later.`,
+        `Clawtrate can't read the sign-in for ${named} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
       );
     const status = error instanceof GoogleRefused ? error.status : 0;
     // Google refused a current token: renew it, so a revoked account asks the owner to reconnect.
