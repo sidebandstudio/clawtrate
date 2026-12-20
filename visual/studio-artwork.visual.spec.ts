@@ -5,6 +5,7 @@ import {
   escapeSettings,
   expect,
   openFixture,
+  reloadFixture,
   OTTO_DISK,
   settingsPage,
   SIZES,
@@ -236,7 +237,7 @@ for (const [size, theme] of [
       await no.click();
       await expect(card.getByText("Keeps the current image. No image request.")).toBeVisible();
       await escapeSettings(page);
-      await page.reload();
+      await reloadFixture(page);
       await designer(page);
       await expect(no).toHaveAttribute("aria-pressed", "true");
       await expect(card.getByText(/Your wallpaper stays on this device/)).toBeVisible();
@@ -321,7 +322,7 @@ test("Yes survives reopening and Surprise me asks for artwork on that choice", a
   const yes = card.getByRole("button", { name: "Yes", exact: true });
   await yes.click();
   await escapeSettings(page);
-  await page.reload();
+  await reloadFixture(page);
   await designer(page);
   await expect(yes).toHaveAttribute("aria-pressed", "true");
   await card.getByRole("button", { name: "Surprise me" }).click();
