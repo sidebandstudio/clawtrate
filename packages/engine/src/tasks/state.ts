@@ -106,12 +106,17 @@ function askedAction(json: unknown): RequestAction | undefined {
  */
 function openRequests(db: DatabaseSync): Map<string, ShellAsking> {
   const picked = new Map<string, { row: Row; running: boolean }>();
+  // Each change refreshes the shell. Start with the waiting tasks so looking for one open
+  // request never scans the full history of answered requests in row order.
   const rows = db
     .prepare(
-      `SELECT requests.*, turns.status AS turn_status FROM tasks
-         JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
+      `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
+         requests.action_json, requests.created_at, turns.status AS turn_status
+       FROM tasks
+         CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
-       WHERE tasks.status = 'waiting' ORDER BY requests.rowid`,
+       WHERE tasks.status = 'waiting' AND tasks.archived_at IS NULL
+       ORDER BY requests.rowid`,
     )
     .all();
   for (const row of rows) {
@@ -148,20 +153,15 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
          tasks.rowid DESC`,
     )
     .all()
-    .map((row) => {
-      const asking = row.status === "waiting" ? asks.get(String(row.id)) : undefined;
-      return {
-        ...toTask(row),
-        lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
-        preview:
-          row.last_text === null
-            ? ""
-            : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
-        changedFiles: Number(row.changed_files),
-        filesRev: Number(row.files_rev),
-        ...(asking === undefined ? {} : { asking }),
-      };
-    });
+    .map((row) => ({
+      ...toTask(row),
+      lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+      preview:
+        row.last_text === null ? "" : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+      changedFiles: Number(row.changed_files),
+      filesRev: Number(row.files_rev),
+      ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
+    }));
 }
 
 /** Each bot with how many archived tasks it has, omitted when none. */

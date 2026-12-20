@@ -1,7 +1,7 @@
 // What waits on the person, as the shell carries it without opening a task (`asking`), and the
 // runs counted by bot, routine and source (`work.counts`), from the record alone.
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ASKING_CALL_MAX_CHARS,
   ASKING_MAX_PATHS,
@@ -11,6 +11,7 @@ import {
   type WorkCounts,
 } from "../src/index.ts";
 import { answerForKinds, listsByKind } from "../src/kinds-view.ts";
+import { shellTasks } from "../src/tasks/state.ts";
 import { commandScope, readScope } from "../src/wire/scopes.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 
@@ -55,6 +56,27 @@ const read = (record: EngineRecord, kind: string, payload: Record<string, unknow
   record.readers()[kind]?.(payload);
 
 describe("asking", () => {
+  it("#3783: the task list looks up open requests without scanning past answers", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    request(record, started(record, taskId), "ask", "question", "Which bed?");
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(db, "prepare");
+    try {
+      expect(shellTasks(db).find((row) => row.id === taskId)?.asking?.requestId).toBe("ask");
+      const query = prepare.mock.calls.find(([sql]) => /\brequests\b/.test(sql))?.[0];
+      expect(query).toBeDefined();
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${query}`).all();
+      const steps = plan.map((row) => row.detail).join("\n");
+      expect(steps).toMatch(/SEARCH requests USING (?:COVERING )?INDEX requests_by_task/);
+      expect(steps).not.toContain("SCAN requests");
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
   it("#3783: a waiting task's row carries the request it waits on, and on any client loses it once the request is answered", () => {
     const record = testRecord();
     const taskId = newTask(record);
