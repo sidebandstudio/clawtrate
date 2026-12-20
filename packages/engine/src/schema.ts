@@ -1238,6 +1238,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // when it was set after the bot's last relevant change. A grant from before carries 0.
     sql: "ALTER TABLE connection_grants ADD COLUMN since INTEGER NOT NULL DEFAULT 0;",
   },
+  {
+    version: 73,
+    // When a person marked the task unread, apart from the engine's own mark for a reply nobody saw.
+    sql: "ALTER TABLE tasks ADD COLUMN marked_unread_at INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

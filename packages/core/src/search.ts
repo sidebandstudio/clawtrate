@@ -48,6 +48,8 @@ export type MessageHit = {
   messageId: string;
   botId: string;
   role: "user" | "assistant";
+  /** On the engine, a routine's message: the person's role, sent by the routine and not by them. */
+  routine?: true;
   timestamp: number | null;
   /**
    * As the gateway sent it, with no marks: the reply gives no matching ranges. A person's

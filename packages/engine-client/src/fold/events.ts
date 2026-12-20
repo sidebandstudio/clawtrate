@@ -428,6 +428,7 @@ export const PROJECT: Record<string, Projector> = {
       startedAt: event.occurredAt,
       canSteer: event.payload.canSteer === true,
       ...ranOn(event.payload, turn),
+      ...(typeof event.payload.model === "string" ? { model: event.payload.model } : {}),
       handed: handedBy(event.payload, turn),
     })),
   // A put-back turn's new attempt began: nothing an earlier attempt streamed stays, as its replies

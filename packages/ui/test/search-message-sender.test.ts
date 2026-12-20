@@ -132,6 +132,15 @@ it("F-033: two bots' tasks of one title and one sent message give two results, e
   ]);
 });
 
+it("F-033: a routine's message names the routine, not the person, as its sender", async () => {
+  await search("water", [{ ...hit("ada", "user", 1), routine: true }]);
+  const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-messages" });
+  const rows = group!.findAllByProps({ role: "option" }).filter((row) => row.props["aria-label"]);
+  expect(rows.map((row) => [text(row), row.props["aria-label"]])).toEqual([
+    [`${TITLE} · Routine${SENT}Go to message`, `Message in ${TITLE}, from a routine: ${SENT}`],
+  ]);
+});
+
 it("task results age in place and keep the full activity time in their name", async () => {
   await search("garden", []);
   const [row] = tree!.root.findAllByProps({ "data-kind": "task" });

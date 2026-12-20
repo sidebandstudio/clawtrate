@@ -5,8 +5,10 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** No task kept when a person marked it unread before migration 73. */
+export const BEFORE_MARKED_UNREAD = "ALTER TABLE tasks DROP COLUMN marked_unread_at;";
 /** No grant kept the sequence that set it before migration 72. Migration 71 needs no undo. */
-export const BEFORE_GRANT_SINCE = "ALTER TABLE connection_grants DROP COLUMN since;";
+export const BEFORE_GRANT_SINCE = `${BEFORE_MARKED_UNREAD} ALTER TABLE connection_grants DROP COLUMN since;`;
 /** Earlier messages keep only the text of a missed run, before migration 70. */
 export const BEFORE_MISSED_RUNS = `${BEFORE_GRANT_SINCE} ALTER TABLE messages DROP COLUMN missed_run_json;`;
 /** No account kept its Google subject or lost scopes before migration 69. */
@@ -24,8 +26,8 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** A record from the release before the last migration (72): undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_GRANT_SINCE;
+/** A record from the release before the last migration (73): undoes that migration alone. */
+export const BEFORE_LAST_MIGRATION = BEFORE_MARKED_UNREAD;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

@@ -174,6 +174,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     updatedAt: task.lastMessageAt ?? task.updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",
     unread: task.unread,
+    // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
+    ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
