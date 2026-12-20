@@ -119,6 +119,7 @@
   "visual/markdown-outline.visual.spec.ts": 77.8,
   "visual/markdown-preview.visual.spec.ts": 14.4,
   "visual/media-gateway-change.visual.spec.ts": 6.8,
+  "visual/memory-receipt-engine.visual.spec.ts": 5.6,
   "visual/memory.visual.spec.ts": 17.8,
   "visual/messages.visual.spec.ts": 225.7,
   "visual/missing-folder.visual.spec.ts": 10,
