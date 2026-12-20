@@ -51,7 +51,7 @@ import {
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
-import { exactFirst, findIn, hasWords, indexLinks, isExactName } from "./match.ts";
+import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
   asksRoutines,
@@ -173,9 +173,9 @@ type Row = {
   /** A task's: what its row carries when dragged onto a composer, as its rail row did. */
   drag?: { key: string; link: string };
   /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
-  exact?: boolean;
+  exact?: true;
   /** A bot or task named by the query itself: first of all. */
-  named?: boolean;
+  named?: true;
   open: () => void;
 };
 type Section = { line: string | null; tone?: "danger"; rows: Row[] };
@@ -190,10 +190,6 @@ type Group = {
   actions: Row[];
   searching: boolean;
 };
-
-const isExact = (row: Row) => row.exact === true;
-/** Bots or tasks named by the query first, then those with its words, each in the order they came. */
-const ranked = (rows: Row[]) => exactFirst(exactFirst(rows, isExact), (row) => row.named === true);
 
 /** A name with the characters the device found drawn in medium weight. */
 function Marked({ text, query }: { text: string; query: string }) {
@@ -995,8 +991,6 @@ export function SearchPalette({
     // failure, a list that is stale, messages still being indexed. How search works is in
     // docs/design/search.md, not here.
     const discoveryFailed = state.discovery.status === "error";
-    // The query's words as typed rank a result first; a single character is too common to.
-    const byWords = (text: string) => query.length >= 2 && hasWords(text, query);
     const avatar = (id: string) => {
       const bot = botsById.get(id);
       return bot ? <Avatar bot={bot} /> : null;
@@ -1012,8 +1006,7 @@ export function SearchPalette({
         first: <Marked text={bot.name} query={query} />,
         second: bot.theme ?? undefined,
         hint: "Open",
-        ...(byWords(bot.name) ? { exact: true } : {}),
-        ...(isExactName(bot.name, query) ? { named: true } : {}),
+        ...nameRank(bot.name, query),
         open: () => onOpen({ kind: "bot", botId: bot.id }),
       }));
     out.push({
@@ -1024,7 +1017,7 @@ export function SearchPalette({
         ? [where === undefined ? SEARCH_WORDS.botsStale : SEARCH_WORDS.botsStaleOn(where)]
         : [],
       // Named by the query itself first, then with its words, the rest in the sidebar's order.
-      sections: [{ line: null, rows: ranked(botRows) }],
+      sections: [{ line: null, rows: rankRows(botRows) }],
       actions: [],
       searching: false,
     });
@@ -1047,8 +1040,7 @@ export function SearchPalette({
             </>
           ),
           hint: "Open",
-          ...(byWords(task.title) ? { exact: true } : {}),
-          ...(isExactName(task.title, query) ? { named: true } : {}),
+          ...nameRank(task.title, query),
           ...(link === null ? {} : { drag: { key: task.key, link } }),
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
         };
@@ -1058,7 +1050,7 @@ export function SearchPalette({
       name: "Tasks",
       count: taskRows.length,
       lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
-      sections: [{ line: null, rows: ranked(taskRows) }],
+      sections: [{ line: null, rows: rankRows(taskRows) }],
       actions: [],
       searching: false,
     });
@@ -1145,8 +1137,9 @@ export function SearchPalette({
       actions: [],
       searching: false,
     });
-    // The groups that hold an exact match first, each group otherwise where it was.
-    return exactFirst(out, (group) => group.sections.some((section) => section.rows.some(isExact)));
+    // A group holding a bot or task named by the query first, then one holding its words, each
+    // group otherwise where it was (`rankGroups`).
+    return rankGroups(out);
 
     // Neither is drawn: the palette's one status line says the search is offline or still going.
     function notDrawn(group: Pick<Group, "id" | "name">): Group {
@@ -1186,12 +1179,12 @@ export function SearchPalette({
           ),
           second: <span className="s-clamp">{snippet}</span>,
           hint: "Go to message",
-          ...(byWords(snippet) ? { exact: true } : {}),
+          ...textRank(snippet, query),
           open: () => openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
         };
       });
       // A message with the query's words as typed first, then the rest, each newest first.
-      return exactFirst(rows, isExact);
+      return rankRows(rows);
     }
 
     function messagesGroup(): Group {

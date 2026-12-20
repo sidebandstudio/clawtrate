@@ -348,7 +348,16 @@ const NEAR_CHARS = 60;
  * finds it, else that of its first word found.
  */
 export function plainSnippet(snippet: string, query: string): string {
-  const text = snippetText(stripMarkdown(snippet), " · ");
+  // Code keeps its exact text (`__init__`, `*args`): held apart while the marks around it go.
+  const code: string[] = [];
+  const hold = (body: string) => `\uE001${code.push(body.replace(/\s+/g, " ").trim()) - 1}\uE002`;
+  const held = snippet
+    .replace(/(`{3,}|~{3,})[\w-]*\s([^]*?)\s*\1/g, (_whole, _fence, body: string) => hold(body))
+    .replace(/(`+)([^`]|[^`][^]*?[^`])\1(?!`)/g, (_whole, _ticks, body: string) => hold(body));
+  const text = snippetText(stripMarkdown(held), " · ")
+    .replace(/\uE001(\d+)\uE002/g, (_whole, at: string) => code[Number(at)] ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   const words = query.trim().split(/\s+/).filter(Boolean);
   const at = [query.trim(), ...words]
     .map((each) => findIn(text, each)?.[0])
@@ -374,11 +383,12 @@ function stripMarkdown(snippet: string): string {
       // a quote, as the excerpt's one line runs a list on ("Left - Clearing"); "a - b" stays.
       .replace(/^\s*(?:>|[-*+])\s+/, "")
       .replace(/(\s)(?:>|[-*+])\s+(?=[\p{Lu}\p{N}`"“'])/gu, "$1")
-      // Bold, italics and struck words, then inline code.
+      // Bold, italics and struck words; code is held apart before this (`plainSnippet`), and a
+      // code mark left over, its span cut by the excerpt, goes.
       .replace(/(\*\*|__|~~)(?=\S)([^]*?\S)\1/g, "$2")
       .replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*(?![\w*])/g, "$1$2")
       .replace(/(^|[^\w])_(?=\S)([^_]*?\S)_(?![\w])/g, "$1$2")
-      .replace(/`([^`]*)`/g, "$1")
+      .replace(/`/g, "")
   );
 }
 

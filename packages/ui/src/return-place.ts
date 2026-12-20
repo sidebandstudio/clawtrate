@@ -3,7 +3,6 @@
 // that line, or null for the latest message. A transcript drawn now takes it at once; one opened
 // afterwards opens there, as a kept view of another machine does (`ConnectionState.saved`).
 
-import { NEAR_BOTTOM_PX } from "./hold-place.ts";
 import { turnAtLine } from "./reading-line.ts";
 
 export type ReturnPlace = { item: string; offset: number } | null;
@@ -15,10 +14,13 @@ function readingLine(scroller: HTMLElement): number {
   return scroller.getBoundingClientRect().top + band;
 }
 
-/** Where the reader of `scroller` is now: null at the latest message, as following the end. */
+/**
+ * Where the reader of `scroller` is now: null only at the very end, where the chat follows the
+ * latest message. Anywhere above it, however near, is a place, given back as it was.
+ */
 export function placeIn(scroller: HTMLElement): ReturnPlace {
   const distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-  if (distance < NEAR_BOTTOM_PX) return null;
+  if (distance < 1) return null;
   const line = readingLine(scroller);
   const turn = turnAtLine(scroller, line);
   if (!turn?.dataset.item) return null;

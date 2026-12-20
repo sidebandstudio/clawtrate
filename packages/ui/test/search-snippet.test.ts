@@ -77,3 +77,17 @@ it("#3852: a result row's snippet has no Markdown marks, keeps a table's cells a
     "Done. What · Before · Disk · 94% Then more.",
   );
 });
+
+it("#3852: code in a snippet keeps its exact text; outside code, the words read as the chat draws them", () => {
+  expect(plainSnippet("Call `__init__` with `*args`, then `a_b_c` and ``x `y` z``", "call")).toBe(
+    "Call __init__ with *args, then a_b_c and x `y` z",
+  );
+  // Out of code: __init__ is drawn bold, as "init"; a lone * and a word's own _ stay.
+  expect(plainSnippet("Call __init__ with *args, then a_b_c", "call")).toBe(
+    "Call init with *args, then a_b_c",
+  );
+  // A fence's code keeps its marks too.
+  expect(plainSnippet("Run ~~~py f(*args, **kw) __x__~~~ now", "run")).toBe(
+    "Run f(*args, **kw) __x__ now",
+  );
+});

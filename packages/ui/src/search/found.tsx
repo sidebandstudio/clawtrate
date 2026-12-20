@@ -27,6 +27,20 @@ export function termRanges(unit: Element, term: string): Range[] {
   return [...unit.querySelectorAll(".bubble")].flatMap((bubble) => findRanges(bubble, term, match));
 }
 
+/**
+ * The newest message drawn after `messageId` whose drawn words hold the term, as the marks find it
+ * (`termRanges`): words only in a link's address, or anywhere not drawn, don't count. Null when
+ * none does, or the message found isn't drawn.
+ */
+export function newerMentionIn(scroller: Element, messageId: string, term: string): string | null {
+  const units = [...scroller.querySelectorAll<HTMLElement>(".msg-unit[data-message]")];
+  const at = units.findIndex((unit) => unit.dataset.message === messageId);
+  if (at < 0) return null;
+  for (let index = units.length - 1; index > at; index -= 1)
+    if (termRanges(units[index]!, term).length > 0) return units[index]!.dataset.message ?? null;
+  return null;
+}
+
 /** The term marked in the message found while it is: gone with the mark. */
 export function useTermMarks(unit: RefObject<Element | null>, term: string | null): void {
   useLayoutEffect(() => {
@@ -53,7 +67,7 @@ export type Found = {
   messageId: string;
   /** The words searched for, trimmed. */
   term: string;
-  /** A newer message in the same chat with those words (`newerMention`), if there is one. */
+  /** A newer message in the same chat with those words (`newerMentionIn`), if there is one. */
   newer: string | null;
   showNewer: () => void;
 };

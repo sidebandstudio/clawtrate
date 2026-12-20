@@ -7,7 +7,10 @@ import {
   hasWords,
   indexLinks,
   isExactName,
-  newerMention,
+  nameRank,
+  rankGroups,
+  rankRows,
+  textRank,
   wordsMatcher,
 } from "../src/search/match.ts";
 
@@ -72,42 +75,6 @@ describe("exact matches", () => {
   });
 });
 
-describe("newerMention", () => {
-  const chat = {
-    status: "ready",
-    runs: [],
-    items: [
-      { role: "user", messageId: "u-1", blocks: [{ kind: "text", text: "Name it Beacon" }] },
-      {
-        role: "assistant",
-        blocks: [{ kind: "text", messageId: "a-1", text: "Beacon starts at the gate." }],
-      },
-      { role: "user", messageId: "u-2", blocks: [{ kind: "text", text: "Something else" }] },
-      {
-        role: "assistant",
-        blocks: [
-          { kind: "text", messageId: "a-2", text: "Beacon now starts at the bridge." },
-          { kind: "text", messageId: "a-3", text: "The beacon list is done." },
-        ],
-      },
-      { role: "user", messageId: "u-3", blocks: [{ kind: "text", text: "Thanks" }] },
-    ],
-  } as unknown as Transcript;
-  const same = (transcript: Transcript) => transcript;
-
-  it("names the newest later message with the same words", () => {
-    expect(newerMention(chat, "u-1", "beacon", same)).toBe("a-3");
-    expect(newerMention(chat, "a-2", "beacon", same)).toBe("a-3");
-  });
-
-  it("names none for the newest one, an unknown message, or no words", () => {
-    expect(newerMention(chat, "a-3", "beacon", same)).toBeNull();
-    expect(newerMention(chat, "gone", "beacon", same)).toBeNull();
-    expect(newerMention(chat, "u-1", " ", same)).toBeNull();
-    expect(newerMention(chat, "u-1", "kayak", same)).toBeNull();
-  });
-});
-
 describe("wordsMatcher", () => {
   it("finds the term as search folds it, case and accents, in the words' own places", () => {
     const next = wordsMatcher("CAFE creme")("Le café crème, then the Café Crème again");
@@ -121,5 +88,40 @@ describe("wordsMatcher", () => {
     // "é" as "e" and a combining accent: the match starts at the "e".
     expect(wordsMatcher("cafe")("Le cafe\u0301!")(0)).toEqual([3, 7]);
     expect(wordsMatcher(" ")("anything")(0)).toBeNull();
+  });
+});
+
+describe("ranking", () => {
+  const group = (id: string, ...rows: object[]) => ({ id, sections: [{ rows }] });
+
+  it("puts a group holding a task named by the query before a bot that only has its words", () => {
+    const bots = group("bots", {
+      name: "Reviewplace Annex",
+      ...nameRank("Reviewplace Annex", "reviewplace"),
+    });
+    const tasks = group("tasks", {
+      name: "Reviewplace",
+      ...nameRank("Reviewplace", "reviewplace"),
+    });
+    const messages = group("messages", { ...textRank("the reviewplace notes", "reviewplace") });
+    expect(rankGroups([bots, tasks, messages]).map((each) => each.id)).toEqual([
+      "tasks",
+      "bots",
+      "messages",
+    ]);
+  });
+
+  it("ranks nothing by a single character, so the sidebar's order stands", () => {
+    const names = ["Zed", "Z", "Ziggy z"];
+    const rows = names.map((name) => ({ name, ...nameRank(name, "z") }));
+    expect(rankRows(rows).map((row) => row.name)).toEqual(names);
+    expect(nameRank("Z", " z ")).toEqual({});
+    expect(textRank("z is a letter", "z")).toEqual({});
+  });
+
+  it("puts rows named by the query first, then those with its words, then the rest", () => {
+    const names = ["Pippa", "Pip helper", "Pip", "Garden"];
+    const rows = names.map((name) => ({ name, ...nameRank(name, "pip") }));
+    expect(rankRows(rows).map((row) => row.name)).toEqual(["Pip", "Pip helper", "Pippa", "Garden"]);
   });
 });

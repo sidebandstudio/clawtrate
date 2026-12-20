@@ -7,7 +7,9 @@
 // CLAWTRATE_SEARCH_PICTURES set to a folder, the results, the message landed on and the way back
 // are also saved there as pictures: at 1440 wide and at phone width, dark and then light. A message
 // taller than the chat is landed on where the word is first marked, the marks go with the Found
-// line, and a message written in Markdown reads as plain text in its result row.
+// line, and a message written in Markdown reads as plain text in its result row. A newer message
+// holding the word only in a link's address is not named; a place just above the end comes back
+// as it was; and each Found line's Back to results opens Search with its own word.
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { startScriptEngine, type ScriptEngine } from "./script-engine.ts";
@@ -17,6 +19,11 @@ import { seedBot, seedTask } from "./seed.ts";
 const TERM = `beacon${randomBytes(3).toString("hex")}`;
 const OLDER = `Name the garden list ${TERM}`;
 const NEWER = `${TERM} now starts at nine`;
+/** Asks for a reply holding the word only in a link's address (script-engine.ts). */
+const LINKED = `Link this backwards: ${[...TERM].reverse().join("")}`;
+/** A word only in the Notes task's one message. */
+const OTHER = `wren${randomBytes(3).toString("hex")}`;
+const OTHER_SAID = `The ${OTHER} lives in the notes`;
 /** Another word, in one message and in part of a task's title. */
 const MOON = `moon${randomBytes(3).toString("hex")}`;
 const MOON_SAID = `Plan the ${MOON} walk`;
@@ -177,10 +184,19 @@ test("#3852: the history, typed into the bot's main chat", async ({ page }) => {
   await say(page, OLDER, () => expect(hellos).toHaveCount(1));
   await say(page, "Give me the long answer", () => expect(ends).toHaveCount(1));
   await say(page, NEWER, () => expect(hellos).toHaveCount(2));
+  await say(page, LINKED, () =>
+    expect(transcript(page).getByText("The list", { exact: true })).toHaveCount(1),
+  );
   await say(page, MOON_SAID, () => expect(hellos).toHaveCount(3));
   await say(page, TALL_SAID, () => expect(hellos).toHaveCount(4));
   await say(page, MD_SAID, () => expect(hellos).toHaveCount(5));
   await say(page, "Give me the long answer again", () => expect(ends).toHaveCount(2));
+  await page
+    .getByRole("list", { name: "Pip's tasks" })
+    .getByRole("button", { name: "Notes", exact: true })
+    .click();
+  await expect(page.locator(".title-pill-task")).toHaveText("Notes");
+  await say(page, OTHER_SAID, () => expect(hellos).toHaveCount(1));
 });
 
 test("#3852: an older result is landed on with room around it, names the newer one, and Back returns to the place and the draft", async ({
@@ -206,13 +222,14 @@ test("#3852: an older result is landed on with room around it, names the newer o
   await field(page).press("Escape");
 
   // The chat named by the first message holds the word too, and comes first; under it, the two
-  // messages with the word, newest first.
+  // messages with the word, newest first, then the reply that holds it only in a link.
   await search(page, TERM);
   await expect(groups.first()).toHaveAttribute("data-testid", "search-group-tasks");
   const rows = palette(page).getByTestId("search-group-messages").getByRole("option");
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   await expect(rows.first()).toHaveAccessibleName(new RegExp(`: ${NEWER}$`));
   await expect(rows.nth(1)).toHaveAccessibleName(new RegExp(`: ${OLDER}$`));
+  await expect(rows.nth(2)).toHaveAccessibleName(/: The list$/);
   await picture(page, "search-results");
 
   // The older one, landed on and marked, with room above and below it.
@@ -230,7 +247,8 @@ test("#3852: an older result is landed on with room around it, names the newer o
   await expect(composer(page)).toHaveValue(DRAFT);
   await picture(page, "search-landed");
 
-  // Shown, it is the one marked, and the older one is no longer.
+  // Shown, it is the one marked, and the older one is no longer: the newest message the word shows
+  // in, not the later reply that holds it only in a link's address.
   await note.getByRole("button", { name: "Show it" }).click();
   const newer = unit(page, NEWER);
   await expect(newer).toHaveAttribute("data-found", "");
@@ -351,4 +369,53 @@ test("#3852: a tall message is landed on at its first mark, the marks go with th
   await page.keyboard.press("Enter");
   await expect(palette(page)).toHaveCount(0);
   await landedOnMark(page);
+});
+
+/** How far the chat is from its end, in pixels. */
+const fromEnd = (page: Page) =>
+  transcript(page).evaluate((element) =>
+    Math.round(element.scrollHeight - element.scrollTop - element.clientHeight),
+  );
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`#3852: at ${width}, a place just above the end comes back as it was from a result in another chat`, async ({
+    page,
+  }) => {
+    await openChat(page, "Main");
+    await page.setViewportSize({ width, height });
+    await composer(page).fill(DRAFT);
+    // 70 px above the end: near it, but not following it.
+    await transcript(page).evaluate((element) => {
+      element.scrollTop = element.scrollHeight - element.clientHeight - 70;
+    });
+    await expect.poll(() => fromEnd(page)).toBe(70);
+
+    await search(page, OTHER);
+    await row(page, OTHER_SAID).click();
+    await expect(page.locator(".title-pill-task")).toHaveText("Notes");
+    await foundLine(page).getByRole("button", { name: "Back to where you were" }).click();
+    await expect(foundLine(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue(DRAFT);
+    await expect.poll(() => fromEnd(page)).toBeGreaterThanOrEqual(68);
+    expect(await fromEnd(page)).toBeLessThanOrEqual(72);
+  });
+}
+
+test("#3852: Back to results opens Search with the Found line's own words, after another search", async ({
+  page,
+}) => {
+  await openChat(page, "Main");
+  await search(page, TERM);
+  await row(page, OLDER).click();
+  await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
+  // Another search, and a file opened from it, in the same bot: the Found line stays.
+  await search(page, "SOUL");
+  await palette(page).getByRole("option", { name: "File SOUL.md, Pip", exact: true }).click();
+  await expect(palette(page)).toHaveCount(0);
+  await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
+  await foundLine(page).getByRole("button", { name: "Back to results" }).click();
+  await expect(field(page)).toHaveValue(TERM);
 });

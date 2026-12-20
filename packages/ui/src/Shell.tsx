@@ -136,8 +136,7 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { FoundLine, FOUND_WORDS, termRanges, type Found } from "./search/found.tsx";
-import { newerMention } from "./search/match.ts";
+import { FoundLine, FOUND_WORDS, newerMentionIn, termRanges, type Found } from "./search/found.tsx";
 import { placeIn, returnTo, type ReturnPlace } from "./return-place.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
@@ -503,6 +502,8 @@ export function Shell({
     key: string;
     messageId: string;
     term: string;
+    /** The words as typed in Search: its Back to results opens Search with these. */
+    typed: string;
     from: { botId: string; key: string; place: ReturnPlace } | null;
     /** Its chat has been shown since: leaving it then ends the mark. */
     shown: boolean;
@@ -1453,6 +1454,7 @@ export function Shell({
           key: target.key,
           messageId: target.messageId,
           term: term.trim(),
+          typed: term,
           from,
           shown: false,
         });
@@ -1557,13 +1559,24 @@ export function Shell({
   }, [landed, taskKey]);
   const foundHere = landed !== null && landed.key === taskKey ? landed : null;
   const foundTranscript = foundHere ? state.transcripts[foundHere.key] : undefined;
-  const newer = useMemo(
-    () =>
-      foundHere && foundTranscript?.status === "ready"
-        ? newerMention(foundTranscript, foundHere.messageId, foundHere.term)
-        : null,
-    [foundHere, foundTranscript],
-  );
+  // A newer message with the words, as the chat draws them (`newerMentionIn`): read once the
+  // message found is drawn, and again as messages come, never on each word of a reply.
+  const [newer, setNewer] = useState<string | null>(null);
+  const foundId = foundHere?.messageId ?? null;
+  const foundTerm = foundHere?.term ?? null;
+  const foundItems = foundTranscript?.status === "ready" ? foundTranscript.items.length : -1;
+  const revealing = reveal !== null;
+  useEffect(() => {
+    if (foundId === null || foundTerm === null || foundItems < 0 || revealing) {
+      setNewer(null);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const scroller = mainRef.current?.querySelector(".transcript");
+      setNewer(scroller ? newerMentionIn(scroller, foundId, foundTerm) : null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [foundId, foundTerm, foundItems, revealing]);
   const showNewer = useCallback(() => {
     if (!foundHere || newer === null) return;
     setLanded({ ...foundHere, messageId: newer });
@@ -1614,7 +1627,11 @@ export function Shell({
   const foundLine = foundHere && (
     <FoundLine
       term={foundHere.term}
-      onResults={() => openPalette("search")}
+      // Search opens with this line's own words, whatever was searched since.
+      onResults={() => {
+        setSearchTerm(foundHere.typed);
+        openPalette("search");
+      }}
       onBack={foundHere.from ? backFromFound : null}
       onDismiss={dismissFound}
     />

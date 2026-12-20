@@ -86,39 +86,50 @@ export const isExactName = (name: string, query: string): boolean => {
   return q !== "" && folded(name.trim()).text === q;
 };
 
+/** How a result ranks: its name or words hold the query as typed; a bot or task named by it. */
+export type Ranked = { exact?: true; named?: true };
+
+/** A query too short to rank anything by: a single character is in too many words. */
+const tooShort = (query: string) => query.trim().length < 2;
+
+/** A bot's or task's name against the query: named by it, with its words, or neither. */
+export function nameRank(name: string, query: string): Ranked {
+  if (tooShort(query)) return {};
+  return {
+    ...(hasWords(name, query) ? { exact: true as const } : {}),
+    ...(isExactName(name, query) ? { named: true as const } : {}),
+  };
+}
+
+/** A message's words against the query: with its words as typed, or not. */
+export const textRank = (text: string, query: string): Ranked =>
+  !tooShort(query) && hasWords(text, query) ? { exact: true } : {};
+
+/** Rows named by the query first, then those with its words, then the rest, each as they came. */
+export const rankRows = <T extends Ranked>(rows: readonly T[]): T[] =>
+  exactFirst(
+    exactFirst(rows, (row) => row.exact === true),
+    (row) => row.named === true,
+  );
+
+/**
+ * Groups holding a row named by the query first, then those holding a row with its words, then
+ * the rest, each as they came: a task named by the query comes before a bot with its words.
+ */
+export function rankGroups<G extends { sections: { rows: Ranked[] }[] }>(
+  groups: readonly G[],
+): G[] {
+  const holds = (group: G, kind: keyof Ranked) =>
+    group.sections.some((section) => section.rows.some((row) => row[kind] === true));
+  return exactFirst(
+    exactFirst(groups, (group) => holds(group, "exact")),
+    (group) => holds(group, "named"),
+  );
+}
+
 /** The rows an exact match picks out first, then the rest, each in the order they came. */
 export function exactFirst<T>(rows: readonly T[], exact: (row: T) => boolean): T[] {
   return [...rows.filter(exact), ...rows.filter((row) => !exact(row))];
-}
-
-/**
- * The newest message after `messageId` in the conversation that also has the query in its words,
- * as `findIn` finds it; null when none does. A later word on what was found: shown at the message
- * found, so an older answer is never read as the last one.
- */
-export function newerMention(
-  transcript: Transcript,
-  messageId: string,
-  query: string,
-  drawn: (transcript: Transcript) => Transcript = withoutSaidErrors,
-): string | null {
-  if (!query.trim()) return null;
-  let past = false;
-  let newest: string | null = null;
-  for (const item of drawn(transcript).items) {
-    if (item.role === "system") continue;
-    for (const block of item.blocks) {
-      if (block.kind !== "text") continue;
-      const id = item.role === "user" ? item.messageId : block.messageId;
-      if (!id) continue;
-      if (id === messageId) {
-        past = true;
-        continue;
-      }
-      if (past && findIn(block.text, query)) newest = id;
-    }
-  }
-  return newest;
 }
 
 export type IndexedLink = {
