@@ -1127,6 +1127,50 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 66,
+    // Missing grants are off. The access log outlives a bot, within its retention limits.
+    sql: `
+      ALTER TABLE receipts ADD COLUMN connection_hash TEXT;
+      ALTER TABLE bots ADD COLUMN bot_sequence INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bots ADD COLUMN grant_since INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE connections (
+        connected_by TEXT NOT NULL,
+        reported INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL CHECK (provider = 'google'),
+        address TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        state TEXT NOT NULL CHECK (state IN ('connected', 'disconnected', 'needs-reconnect')),
+        scopes_json TEXT NOT NULL,
+        connected_at INTEGER NOT NULL
+      );
+      CREATE TABLE connection_grants (
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        mode TEXT NOT NULL CHECK (mode IN ('allow', 'ask')),
+        CHECK (mode = 'ask' OR capability NOT IN ('send', 'calendar-change')),
+        PRIMARY KEY (connection_id, bot_id, capability)
+      );
+      CREATE INDEX grants_by_bot ON connection_grants (bot_id, connection_id);
+      CREATE TABLE connection_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL,
+        bot_sequence INTEGER NOT NULL,
+        agent TEXT NOT NULL,
+        removed_by TEXT,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change', 'bot.remove')),
+        outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'ok', 'blocked', 'asked', 'denied', 'failed')),
+        occurred_at INTEGER NOT NULL,
+        item_count INTEGER NOT NULL CHECK (item_count >= 0),
+        item_ids_json TEXT NOT NULL
+      );
+      CREATE INDEX connection_log_by_time ON connection_log (occurred_at);
+      CREATE INDEX connection_log_by_account ON connection_log (connection_id, id);
+    `,
+  },
+  {
+    version: 67,
     // 1 on a bot's whole message that is a progress note on the way to its turn's answer
     // (`TaskAnswer`); null on every other message, and on every message before.
     sql: "ALTER TABLE messages ADD COLUMN progress INTEGER;",

@@ -137,7 +137,7 @@ export interface Message {
   /**
    * On a bot's whole message in a turn: words on the way to its answer, the program's commentary
    * or words a later action of the turn followed (`TaskAnswer`). Absent on the answer, on every
-   * other message, and on every message from before the engine marked them (schema 66).
+   * other message, and on every message from before the engine marked them (schema 67).
    */
   progress?: true;
   /**
@@ -1321,6 +1321,8 @@ export interface MemoryUnread {
 
 /** What the shell carries of a bot. */
 export interface ShellBot {
+  /** Creation sequence, zero for bots predating account history. */
+  botSequence?: number;
   /** The expected path on the engine's machine, only while the bot's folder is missing. */
   missingFolder?: string;
   canUseMac?: boolean;
@@ -1723,6 +1725,46 @@ export interface ShellTask extends Task {
   filesRev?: number;
 }
 
+export type ConnectionScope =
+  | "gmail.readonly"
+  | "gmail.compose"
+  | "calendar.events.readonly"
+  | "calendar.events";
+export type ConnectionCapability = "read" | "draft" | "send" | "calendar-read" | "calendar-change";
+
+export interface ConnectionGrant {
+  botId: string;
+  capability: ConnectionCapability;
+  mode: "ask" | "allow";
+}
+
+export interface ShellConnection {
+  id: string;
+  provider: "google";
+  address: string;
+  state: "connected" | "disconnected" | "needs-reconnect";
+  scopes: ConnectionScope[];
+  connectedAt: number;
+  /** A missing bot or capability has no access. */
+  grants: ConnectionGrant[];
+}
+
+export interface ConnectionAccess {
+  id: number;
+  at: number;
+  /** With botId, identifies the original bot even when a later bot takes its id. */
+  botSequence: number;
+  agent: BotAgent;
+  connectionId: string;
+  botId: string;
+  capability: ConnectionCapability | "bot.remove";
+  /** Only for a removal. The owner's own app or the id of the paired device. */
+  removedBy?: string;
+  outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
+  count: number;
+  itemIds: readonly string[];
+}
+
 /**
  * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
  * message first, without their messages; and the bots.
@@ -1737,6 +1779,8 @@ export interface Shell {
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
+  /** Account metadata and bot grants, for the owner alone. */
+  connections?: ShellConnection[];
   /** The engine's own settings; absent from an engine before them. */
   settings?: EngineSettings;
   /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */
@@ -1945,6 +1989,8 @@ export type RefusalKind = "active-run";
 export type ServerFrame =
   | {
       t: "welcome";
+      /** This owner can see account grants and change them with grant.set. */
+      connections?: true;
       replyQuotes?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;

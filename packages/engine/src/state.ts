@@ -8,6 +8,7 @@ import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { CONNECTION_PROJECTORS, connectionView } from "./connections/record.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
@@ -283,6 +284,7 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
     ...checkInView(db),
     ...briefView(db),
     ...callView(db),
+    ...connectionView(db),
     ...subscriptionView(db),
     ...settingsView(db),
   };
@@ -464,5 +466,6 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BRIEF_PROJECTORS,
   ...CALL_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,
+  ...CONNECTION_PROJECTORS,
   ...SETTINGS_PROJECTORS,
 };
