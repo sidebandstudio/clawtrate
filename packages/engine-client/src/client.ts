@@ -286,6 +286,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const preview = hideOwnExcerpt(task.preview);
     return preview === task.preview ? task : { ...task, preview };
   };
+  const clientId = randomId();
   const requests = createRequests(randomId(), () => store.get().connection);
   const follows = new Map<string, number>();
   const records = new Map<string, TaskRecord>();
@@ -873,6 +874,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         connection: {
           ...(fresh ? initialState : state).connection,
           status: "connecting",
+          clientId,
           gatewayUrl: url,
           target,
           error: null,

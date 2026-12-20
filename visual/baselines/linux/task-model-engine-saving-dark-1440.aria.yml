@@ -65,7 +65,7 @@
       - paragraph: Rotate the logs on every machine in the rack before the disks fill up again.
     - group "Otto":
       - paragraph: Rotating logs on rack-2
-    - group "Otto, thinking.": Thinking
+    - 'group "Otto, thinking: Writing."': Writing
     - status
   - button "Attach files"
   - textbox "Message Otto"
