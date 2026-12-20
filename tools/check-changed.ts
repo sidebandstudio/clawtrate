@@ -1,9 +1,12 @@
 // Check the branch and working tree together. A local repeat can reuse the last
 // passing check. CI and --fresh always run the tools themselves.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
+import { changes } from "../.github/scripts/changed-files.ts";
+import { TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
+import { checkedTest, checkTitles } from "../test/parity.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -18,6 +21,7 @@ function defaultBase(cwd: string): string {
   return "HEAD";
 }
 
+const scriptFile = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 const typed = (file: string) => /\.[cm]?tsx?$/.test(file);
 const projectConfig = (file: string) =>
   /^(?:pnpm-(?:workspace|lock)\.yaml|\.npmrc|vitest\.config\.ts)$/.test(file) ||
@@ -25,30 +29,104 @@ const projectConfig = (file: string) =>
 const testFile = (file: string) =>
   /^(?:(?:packages|apps|tools)\/[^/]+\/)?test\/.*\.test\.ts$/.test(file);
 
-/** A rename touches both paths. Read Git's NUL-delimited names, including spaces and non-ASCII. */
-function changes(cwd: string, ref: string) {
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  const base = git("merge-base", "--", ref, "HEAD").trim();
-  const diff = (...args: string[]) =>
-    git("diff", "--name-only", "--no-renames", "-z", ...args, "--");
-  // Some repository checks use git ls-files. Staging a new file or a deletion
-  // changes what those checks see even when the working tree stays the same.
-  const staged = diff("--cached");
-  const untracked = git("ls-files", "--others", "--exclude-standard", "-z");
-  const paths = new Set(
-    [diff(base, "HEAD"), staged, diff(), untracked].join("").split("\0").filter(Boolean),
-  );
-  const files: string[] = [];
-  const deleted: string[] = [];
-  for (const file of [...paths].sort()) {
-    const stat = lstatSync(join(cwd, file), { throwIfNoEntry: false });
-    (stat && !stat.isDirectory() ? files : deleted).push(file);
-  }
-  return { base, files, deleted, staged, untracked };
+// Vitest follows imports. These checks read their inputs directly from disk.
+const WORKFLOW_TESTS = new Map([
+  [
+    "ci.yml",
+    [
+      "test/ci-plan.test.ts",
+      "test/ci-engine-gate.test.ts",
+      "test/ci-macos-gate.test.ts",
+      "test/ci-windows-gate.test.ts",
+      "packages/engine/test/older-releases.test.ts",
+    ],
+  ],
+  ["ios.yml", ["test/ci-ios-gate.test.ts", "test/ios-jobs.test.ts"]],
+  ["first-run.yml", ["test/first-run.test.ts"]],
+  ["engine-real-update.yml", ["test/engine-real-update.test.ts"]],
+  ["release-candidate.yml", ["apps/desktop/test/candidate-workflow.test.ts"]],
+  ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
+]);
+
+function readers(file: string): string[] {
+  const doc = TESTED_DOCS.get(file);
+  if (doc) return [doc];
+  const workflow = /^\.github\/workflows\/(.+\.ya?ml)$/.exec(file);
+  if (workflow)
+    return ["test/no-machine-openclaw.test.ts", ...(WORKFLOW_TESTS.get(workflow[1]!) ?? [])];
+  if (file === "site/install.sh")
+    return [
+      "test/site-install-command.test.ts",
+      "test/site-install-animation.test.ts",
+      "apps/desktop/test/site-feed.test.ts",
+    ];
+  // The pages link to one another and their assets. Check the linked destinations too.
+  if (file.startsWith("site/"))
+    return [
+      "test/site-docs.test.ts",
+      "test/site-seo.test.ts",
+      "test/site-studio.test.ts",
+      "test/site-use-cases.test.ts",
+      "tools/brand/test/cards.test.ts",
+      "tools/credits/test/credits.test.ts",
+      ...(file === "site/index.html" || file === "site/download/mac/index.html"
+        ? ["test/site-install-command.test.ts"]
+        : []),
+    ];
+  return [];
 }
 
 type Changes = ReturnType<typeof changes>;
+
+// A moved helper can be checked through its new path and its edited callers.
+// If Git can't identify the move or any untouched file still names the module,
+// there may be a consumer that Vitest's current import graph cannot see.
+function coveredRemovals(cwd: string, { base, files, deleted }: Changes): boolean {
+  const removed = deleted.filter(scriptFile);
+  const names = new Set(files);
+  const pairs = spawnSync(
+    "git",
+    ["diff", "--find-renames", "--name-status", "--diff-filter=R", "-z", base, "--"],
+    { cwd, encoding: "utf8" },
+  );
+  if (pairs.status !== 0) return false;
+  const fields = pairs.stdout.split("\0");
+  const moved = new Set<string>();
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const next = fields[i + 2]!;
+    const before = fields[i + 1]!;
+    if (scriptFile(next) && names.has(next) && !testFile(next)) moved.add(before);
+  }
+  const patterns: string[] = [];
+  for (const file of removed) {
+    const stem = basename(file, extname(file));
+    // Index imports may just name the directory. Declarations can affect unrelated files.
+    if (!stem || stem === "index" || stem.endsWith(".d") || stem.endsWith(".config")) return false;
+    if (!testFile(file) && !moved.has(file)) return false;
+    patterns.push("-e", stem);
+  }
+  const matches = spawnSync(
+    "git",
+    [
+      "grep",
+      "-I",
+      "--files-with-matches",
+      "--ignore-case",
+      "--null",
+      "--fixed-strings",
+      ...patterns,
+      "--",
+    ],
+    {
+      cwd,
+      encoding: "utf8",
+    },
+  );
+  return (
+    matches.status === 1 ||
+    (matches.status === 0 && matches.stdout.split("\0").every((file) => !file || names.has(file)))
+  );
+}
 
 /** The merge base identifies untouched files. The first digest covers the complete
  * path list, source bytes, install and runtime. Separate digests for test entries in
@@ -112,6 +190,15 @@ function remember(cache: string, key: string): void {
 }
 
 function step(cwd: string, label: string, script: string, args: string[]): void {
+  if (label === "vitest") {
+    const scope =
+      args.length === 1
+        ? "all unit tests"
+        : args[0] === "related"
+          ? `tests related to ${args.length - 3} paths`
+          : `${args.length - 1} test files`;
+    console.log(`[check:changed] Running ${scope}…`);
+  }
   const started = performance.now();
   const result = spawnSync(process.execPath, [join(cwd, script), ...args], {
     cwd,
@@ -130,14 +217,29 @@ function step(cwd: string, label: string, script: string, args: string[]): void 
 
 type Runner = (name: string, script: string, args: string[]) => void;
 
-async function check(cwd: string, { files, deleted }: Changes, run: Runner) {
-  const lintable = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
+  const { files, deleted } = inputs;
+  const scripts = files.filter(scriptFile);
   const paths = (list: string[]) => list.map((file) => `./${file}`);
-  if (lintable.length) run("oxlint", "node_modules/oxlint/bin/oxlint", paths(lintable));
+  const tests = files.filter(checkedTest);
+  if (tests.length) {
+    if (preview) console.log(`[check:changed] test titles (${tests.length})`);
+    else {
+      const problems = checkTitles(
+        cwd,
+        tests.filter((file) => lstatSync(join(cwd, file)).isFile()),
+      );
+      if (problems.length) throw new Error(problems.join("\n"));
+    }
+  }
+  if (scripts.length) run("oxlint", "node_modules/oxlint/bin/oxlint", paths(scripts));
   if ([...files, ...deleted].some((file) => file.startsWith("packages/machines/src/"))) {
-    const { checkMachinesBoxGuard } = await import("./lint.ts");
-    const failures = checkMachinesBoxGuard(join(cwd, "packages/machines/src"));
-    if (failures.length) throw new Error(failures.join("\n"));
+    if (preview) console.log("[check:changed] machines guard");
+    else {
+      const { checkMachinesBoxGuard } = await import("./lint.ts");
+      const failures = checkMachinesBoxGuard(join(cwd, "packages/machines/src"));
+      if (failures.length) throw new Error(failures.join("\n"));
+    }
   }
   if (files.length)
     run("oxfmt", "node_modules/oxfmt/bin/oxfmt", [
@@ -146,24 +248,30 @@ async function check(cwd: string, { files, deleted }: Changes, run: Runner) {
       ...paths(files),
     ]);
 
-  const sources = files.filter(typed);
-  // There is no import graph to follow for a deleted module. Project and
-  // dependency settings can also change checks anywhere in the graph.
-  const all = deleted.some(typed) || [...files, ...deleted].some(projectConfig);
-  if (!sources.length && !all) return;
+  const sources = scripts.filter(typed);
+  const removed = deleted.some(scriptFile);
+  const all =
+    [...files, ...deleted].some(projectConfig) || (removed && !coveredRemovals(cwd, inputs));
   const filters = new Set(
     sources.map((file) => file.match(/^(?:packages|apps|tools)\/[^/]+\//)?.[0] ?? "tsconfig.json"),
   );
   // Test entry points have no downstream consumers. Shared library changes can
   // affect every workspace, so keep checking the full graph in that case.
-  const broad = all || sources.some((file) => file.startsWith("packages/") && !testFile(file));
-  run("typecheck", "tools/typecheck.ts", broad ? [] : [...filters]);
+  const broad =
+    all || removed || sources.some((file) => file.startsWith("packages/") && !testFile(file));
+  if (sources.length || broad) run("typecheck", "tools/typecheck.ts", broad ? [] : [...filters]);
+
+  const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
+  const targets = [
+    ...new Set([...scripts, ...files.flatMap(readers), ...deleted.flatMap(readers), ...guards]),
+  ];
+  if (!targets.length && !all) return;
 
   const args = all
     ? ["run"]
-    : sources.every(testFile)
-      ? ["run", ...paths(sources)]
-      : ["related", "--run", "--passWithNoTests", ...paths(sources)];
+    : targets.every(testFile)
+      ? ["run", ...paths(targets)]
+      : ["related", "--run", "--passWithNoTests", ...paths(targets)];
   run("vitest", "node_modules/vitest/vitest.mjs", args);
 }
 
@@ -173,8 +281,17 @@ export async function checkChanged(
   run: Runner = step.bind(null, cwd),
 ) {
   const cache = join(cwd, "node_modules/.cache/check-changed");
-  const refs = args.filter((arg) => arg !== "--fresh");
-  if (refs.length > 1) throw new Error("Usage: pnpm check:changed [base] [--fresh]");
+  const preview = args.includes("--plan");
+  const refs = args.filter((arg) => arg !== "--fresh" && arg !== "--plan");
+  if (refs.length > 1 || refs[0]?.startsWith("-"))
+    throw new Error("Usage: pnpm check:changed [base] [--fresh] [--plan]");
+  if (preview) {
+    console.log("[check:changed] Preview only. No checks will run.");
+    run = (name, _script, options) => {
+      const args = options.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg));
+      console.log([name, ...args].join(" "));
+    };
+  }
   const ref = refs[0] ?? defaultBase(cwd);
   const inputs = changes(cwd, ref);
   const count = inputs.files.length + inputs.deleted.length;
@@ -185,7 +302,7 @@ export async function checkChanged(
   const key = fingerprint(cwd, inputs);
   const tests = key ? changedTests(cache, key, inputs.files) : undefined;
   const fresh = args.includes("--fresh");
-  if (fresh && tests) rmSync(cache, { force: true });
+  if (!preview && fresh && tests) rmSync(cache, { force: true });
   if (!fresh && tests?.length === 0) {
     console.log(
       `[check:changed] Reusing the last pass for ${count} unchanged inputs. Use --fresh to rerun.`,
@@ -196,12 +313,12 @@ export async function checkChanged(
     console.log(
       `[check:changed] Rechecking ${tests.length} edited test files since the last pass.`,
     );
-    await check(cwd, { ...inputs, files: tests, deleted: [] }, run);
+    await check(cwd, { ...inputs, files: tests, deleted: [] }, run, preview);
   } else {
     console.log(`[check:changed] Checking ${count} changed paths against ${ref}`);
-    await check(cwd, inputs, run);
+    await check(cwd, inputs, run, preview);
   }
-  if (!key) return;
+  if (preview || !key) return;
   if (fingerprint(cwd, changes(cwd, ref)) !== key) {
     throw new Error("Inputs changed during the check. Run again to check the latest edits.");
   }

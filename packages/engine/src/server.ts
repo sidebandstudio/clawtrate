@@ -44,6 +44,7 @@ import {
 } from "./wire/protocol.ts";
 import type {
   AskEndKind,
+  RefusalKind,
   BotPurged,
   DevicePaired,
   Message,
@@ -122,6 +123,7 @@ export interface EngineServerOptions {
   computer?: { host: string; os: string; arch: string };
   /** Only a Mac host with the private viewer can offer this to paired managers. */
   macComputer?: true;
+  virtualScreen?: true;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -168,7 +170,7 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
 }
 
-type Answered = { value: unknown } | { refused: string; kind?: AskEndKind };
+type Answered = { value: unknown } | { refused: string; kind?: AskEndKind | RefusalKind };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -212,6 +214,8 @@ export type OwnerCall =
 const UNDERSTANDS = "connection.understands";
 
 interface Connection {
+  /** A cursor belongs to one socket, including across reconnects of the same device. */
+  inventoryKey: string;
   socket: WebSocket;
   /** Set once refused: it no longer holds a pending place. */
   refused: boolean;
@@ -504,6 +508,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     try {
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;
+        // "Always allow" changes what the bot does from now on, as its settings do.
+        const always = (payload.answer as { always?: unknown } | null)?.always === true;
+        if (always && !scopes.includes("manage"))
+          return { t: "result", id, ok: false, reason: "not allowed" };
         if (typeof turnId === "string" && typeof requestId === "string") {
           const permission = record.view(
             (state) => state.request(turnId, requestId)?.action?.computer,
@@ -568,23 +576,32 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const direct = (
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "read" | "call" },
-    gone: AbortSignal,
+    connection: Connection,
     caller: Caller,
   ): ServerFrame | Promise<ServerFrame> => {
     const { id, kind, payload } = frame;
     const [needs, table] =
       frame.t === "read"
         ? [readScope(kind), readTable]
-        : [callScope(kind, options.macComputer), callers];
+        : [callScope(kind, options.macComputer, options.virtualScreen), callers];
     // A session without the scope must get the same refusal with or without the feature.
     if (needs !== undefined && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
+    const inventory = record.inventory;
     const answer =
-      frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
-        ? (given: Payload) => deviceCallTable[kind]!(given, caller)
-        : Object.hasOwn(table, kind)
-          ? table[kind]
-          : undefined;
+      frame.t === "read" && kind === "skills.inventory" && inventory
+        ? (given: Payload) =>
+            inventory(given, {
+              key: connection.inventoryKey,
+              kinds: connection.kinds,
+              manage: scopes.includes("manage"),
+              connected: deviceConnected,
+            })
+        : frame.t === "call" && Object.hasOwn(deviceCallTable, kind)
+          ? (given: Payload) => deviceCallTable[kind]!(given, caller)
+          : Object.hasOwn(table, kind)
+            ? table[kind]
+            : undefined;
     if (needs === undefined || answer === undefined) {
       return { t: "answer", id, ok: false, reason: `unknown ${frame.t}` };
     }
@@ -603,7 +620,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
-      const answered = (answer as DirectCall)(payload, gone, caller);
+      const answered = (answer as DirectCall)(payload, connection.gone.signal, caller);
       return answered instanceof Promise ? answered.then(framed, failed) : framed(answered);
     } catch (error) {
       return failed(error);
@@ -867,7 +884,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
+      ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
+      ...(options.virtualScreen && scopes.includes("manage") && { virtualScreen: true as const }),
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -986,7 +1005,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
         const caller = { deviceId, host: connection.host, ...(deviceName && { deviceName }) };
-        const answer = direct(scopes, frame, connection.gone.signal, caller);
+        const answer = direct(scopes, frame, connection, caller);
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
       }
@@ -1012,6 +1031,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const accept = (socket: WebSocket, host: string, deviceHost: boolean, lanDoor: boolean): void => {
     if (closing !== undefined) return void socket.terminate();
     const connection: Connection = {
+      inventoryKey: randomUUID(),
       socket,
       refused: false,
       scopes: undefined,

@@ -452,7 +452,8 @@ describe("a bot's question card in a chat on the engine", () => {
 
   it("F-705: a session grant is never offered as a one-time approval", async () => {
     const { renderer, transcript } = await asked(approval("acceptForSession"));
-    expect(transcript().approvals[0]?.allowedDecisions).toEqual(["allow-always", "deny"]);
+    expect(transcript().approvals[0]?.allowedDecisions).toEqual(["deny"]);
+    expect(all(renderer, "approval-always")).toHaveLength(0);
     expect(all(renderer, "approval-approve")).toHaveLength(0);
     expect(all(renderer, "approval-deny")).toHaveLength(1);
   });
@@ -502,8 +503,11 @@ describe("a bot's question card in a chat on the engine", () => {
     const text = (node: ReactTestInstance) =>
       node.findAll((each) => each.type === ("Text" as never)).map((each) => each.children.join(""));
     expect(text(one(renderer, "approval-title"))).toEqual(["Run a command"]);
-    expect(text(one(renderer, "approval-call"))).toEqual([command]);
     expect(all(renderer, "approval-reason")).toHaveLength(0);
+    // The command itself is one step down, behind Details.
+    expect(all(renderer, "approval-call")).toHaveLength(0);
+    await press(one(renderer, "approval-details"));
+    expect(text(one(renderer, "approval-call"))).toEqual([command]);
     await press(one(renderer, "approval-approve"));
     await settle(() => transcript().approvals[0]?.status === "allowed");
     const folded = one(renderer, "approval-folded");
@@ -522,8 +526,34 @@ describe("a bot's question card in a chat on the engine", () => {
       } as ScriptStep,
     ]);
     expect(textOf(one(renderer, "approval-title"))).toBe("Run a command");
-    expect(textOf(one(renderer, "approval-call"))).toBe(command);
     expect(textOf(one(renderer, "approval-reason"))).toBe(reason);
+    await press(one(renderer, "approval-details"));
+    expect(textOf(one(renderer, "approval-call"))).toBe(command);
+  });
+
+  it("#3705: Allow once, Always allow and Don't allow; Always allow leaves one line that links to Rules", async () => {
+    const command = "git status";
+    const { renderer, chat, transcript } = await asked([
+      {
+        ...approval("accept")[0]!,
+        prompt: command,
+        action: { kind: "command", command, exact: true },
+      } as ScriptStep,
+    ]);
+    expect(textOf(one(renderer, "approval-approve"))).toBe("Allow once");
+    expect(textOf(one(renderer, "approval-always"))).toBe("Always allow");
+    expect(textOf(one(renderer, "approval-deny"))).toBe("Don't allow");
+    await press(one(renderer, "approval-always"));
+    await settle(() => transcript().approvals[0]?.status === "allowed");
+    expect(chat.sent("request.answer")).toMatchObject([
+      { answer: { optionId: "accept", always: true } },
+    ]);
+    await settle(() => vi.mocked(notificationAsync).mock.calls.length > 0);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("success");
+    expect(all(renderer, "approval-folded")).toHaveLength(0);
+    expect(textOf(one(renderer, "approval-always-line"))).toContain(
+      `Always allowed. ${chat.bot().name} runs git status without asking.`,
+    );
   });
 
   it("F-113: in a long turn each card goes where it came, an open one at the end, and an answer is your message where you gave it", async () => {

@@ -49,23 +49,26 @@ jobs:
       e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
       macos: ${{ steps.plan.outputs.macos }}
       visual: ${{ steps.plan.outputs.visual }}
+      visual-light: ${{ steps.plan.outputs.visual-light }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
       keychain: ${{ steps.plan.outputs.keychain }}
     steps:
-      # Every branch's history, for the merge base, but no file contents: the step below only
-      # compares names, and the contents of every branch (their pictures above all) took most of
-      # this job's five minutes to fetch, and at times all of them.
+      # A PR checks out its merge commit. Two levels include the base we
+      # compare it with. A missing commit makes the plan run every job.
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 2
+          sparse-checkout: |
+            /.github/scripts/
+            /package.json
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26
       - id: plan
         env:
-          BASE: ${{ github.base_ref }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BASE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
@@ -158,8 +161,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 62 || ran.numPassedTests !== 62) {
-              console.error(`Expected 62 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
+            if (ran.numTotalTests !== 71 || ran.numPassedTests !== 71) {
+              console.error(`Expected 71 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -319,12 +322,11 @@ jobs:
           sudo fc-cache -f
       # The github reporter puts each runner's summary on the run's page, naming each test that
       # passed only on its retry, so a flaky check is seen without opening every log.
-      # A pull request's run leaves out the light tests that have a dark twin (their words are the
-      # same). Pushes, scheduled runs and runs by hand include both themes.
+      # The plan keeps both themes if only one record of a pair changed.
       - run: pnpm visual --reporter=list,github
         env:
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-          CLAWTRATE_VISUAL_LIGHT: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'twinless' || '' }}
+          CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}
       # What a failed or flaky check saw, as on the macos job: the actual text records, traces
       # and attachments.
       - if: always()

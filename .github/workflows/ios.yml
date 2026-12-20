@@ -23,6 +23,8 @@ on:
       - "tools/brand/src/png.ts"
       - "apps/desktop/src/host/runtime.ts"
       - "apps/desktop/src/host/engine-runtime.ts"
+      - "apps/desktop/src/host/google.ts"
+      - "apps/desktop/src/host/phone-wifi.ts"
   schedule:
     - cron: "0 9 * * *"
   workflow_dispatch:

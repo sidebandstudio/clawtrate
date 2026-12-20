@@ -42,7 +42,7 @@ const matches = (which: View, payload: Payload) =>
 
 /** One pause for the entire Mac. Only the paired socket and view that took it may send input. */
 export function computerView(
-  host: ComputerHost | null,
+  host: Pick<ComputerHost, "preview" | "controller"> | null,
   pause: () => Promise<ComputerResult> | undefined,
   activity?: ReturnType<typeof computerActivity>,
 ) {
@@ -176,7 +176,7 @@ export function computerView(
         socket.aborted
       )
         return { refused: "This view is unavailable." };
-      if (!local(taskId)) return { refused: "This task isn't on this Mac." };
+      if (!local(taskId)) return { refused: "This task isn't on this machine." };
       const current = session;
       if (!current || stoppedTurns.has(taskId)) return ended;
       const { live, displaced } = current;

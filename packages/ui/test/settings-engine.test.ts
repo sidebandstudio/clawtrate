@@ -10,6 +10,7 @@ import {
   type ConnectionState,
   type GatewayAccount,
   type HostInfo,
+  type ProviderLimits,
 } from "@clawtrate/core";
 import type * as React from "react";
 import { createElement } from "react";
@@ -68,10 +69,23 @@ const connectionOf = (engine: boolean): ConnectionState => ({
 
 const info = { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo;
 
-function draw(section: SettingsSection, engine: boolean, list = [CODEX], host = info): string {
+const LIMITS: ProviderLimits = { status: "ok", updatedAt: null, providers: [], refreshing: false };
+
+function draw(
+  section: SettingsSection | null,
+  engine: boolean,
+  list = [CODEX],
+  host = info,
+  limits?: ProviderLimits,
+): string {
   const connection = connectionOf(engine);
   const accounts: AccountsState = { ...ready, accounts: list };
-  const state: ClawtrateState = { ...initialState, connection, accounts };
+  const state: ClawtrateState = {
+    ...initialState,
+    connection,
+    accounts,
+    ...(limits && { usage: { ...initialState.usage!, limits } }),
+  };
   const bridge = {
     info: host,
     getState: () => state,
@@ -114,12 +128,12 @@ const groups = (html: string) =>
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 
 describe("Settings on the engine", () => {
-  it("names the Gateway section Machines and Accounts Providers, and opens Machines for it; a gateway's list keeps its own names", () => {
+  it("#3706: lists Your plan first and Subscriptions after it, names the Gateway section Machines, and opens Machines for it; a gateway's list keeps its own names", () => {
     const gateway = ["Accounts", "Usage", "Gateway", "General", "Appearance", "Updates"];
     expect(nav(draw("general", false))).toEqual(gateway);
     expect(nav(draw("general", true))).toEqual([
-      "Providers",
-      "Usage",
+      "Your plan",
+      "Subscriptions",
       "Machines",
       "General",
       "Appearance",
@@ -182,10 +196,53 @@ describe("Settings on the engine", () => {
     for (const part of ["Provider limits", "By bot", "Budgets"]) expect(gateway).toContain(part);
     expect(gateway).toContain('id="limits-note"');
 
-    const html = draw("usage", true);
+    const html = draw("usage", true, [CODEX], info, LIMITS);
     expect(groups(html)).toEqual(["Limits"]);
     expect(html).not.toContain("Budget");
     expect(html).not.toContain("gateway");
+    expect(html).not.toContain("Tokens");
+  });
+
+  it("#3706: opens on Your plan, a card a plan with its share, reset and bar, and plain words where the engine has no limits", () => {
+    const claude: GatewayAccount = {
+      ...CODEX,
+      id: "claude:claude",
+      provider: "claude",
+      title: "Your Claude plan",
+      detail: "Through Claude Code on this Mac.",
+    };
+    const at = Date.now();
+    const html = draw(null, true, [CODEX, claude], info, {
+      ...LIMITS,
+      providers: [
+        {
+          provider: "codex",
+          displayName: "Codex",
+          account: "codex:codex",
+          error: null,
+          windows: [
+            { label: "5-hour", usedPercent: 42, resetAt: at + 2 * 3_600_000 },
+            { label: "Weekly", usedPercent: 18, resetAt: at + 5 * 86_400_000 },
+          ],
+        },
+        {
+          provider: "claude",
+          displayName: "Claude Code",
+          account: "claude:claude",
+          error: null,
+          windows: [],
+        },
+      ],
+    });
+    expect(html).toContain('<h3 id="b-section-title" tabindex="-1">Your plan');
+    const cards = [
+      ...html.matchAll(/<div class="c-limit"[\s\S]*?(?=<div class="c-limit"|<\/div><p)/g),
+    ].map(([card]) => card.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
+    expect(cards[0]).toMatch(
+      /^\|Your ChatGPT plan\|42%\| used\|Resets (today|tomorrow) at \d+:\d\d\s[AP]M · weekly limit 18% used\|/,
+    );
+    expect(cards[1]).toBe("|Your Claude plan|Claude hasn't shared this plan's limits yet.|");
+    expect(html).toContain("Routines run on these plans too, and use the same limits.");
   });
 
   it("Providers: an agent that couldn't be checked says so, with Check again and nothing else to do", () => {
@@ -230,10 +287,9 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("isn't available yet");
     expect(html).not.toContain("Default model");
     expect(groups(html)).toEqual([]);
-    // Each subscription by its agent and its own name: the agent's own with no plan reported is
-    // Default, with no-break spaces around the dot.
-    expect(html).toContain('<span class="b-choice-name">Codex\u00a0·\u00a0Default</span>');
-    expect(html).toContain('aria-label="Codex\u00a0·\u00a0Default, No bots yet. Open."');
+    // Its agent's only subscription goes by its plan's name alone; the program is in its line.
+    expect(html).toContain('<span class="b-choice-name">Your ChatGPT plan</span>');
+    expect(html).toContain('aria-label="Your ChatGPT plan, Codex · No bots yet, Signed in. Open."');
 
     // With no subscriptions: no empty card.
     const none = draw("accounts", true, []);

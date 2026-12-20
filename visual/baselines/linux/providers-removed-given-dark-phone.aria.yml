@@ -1,16 +1,16 @@
 - status
-- region "Providers":
+- region "Subscriptions":
   - button "Back to settings"
-  - heading "Providers" [level=3]
+  - heading "Subscriptions" [level=3]
   - status:
     - text: Subscription removed. Clawtrate left the folder you chose on this Mac untouched. Sign-in data may still be there.
     - code: /srv/clawtrate/subscriptions/w
   - list:
     - listitem:
-      - button "Claude Code · Max, 1 bot · New bots start here. Open.": Claude Code · Max 1 bot · New bots start here
+      - button "Your Claude plan · Max, Claude Code · 1 bot · New bots start here, Signed in. Open.": Your Claude plan · Max Claude Code · 1 bot · New bots start here Signed in
     - listitem:
-      - button "Claude Code · Work, Team · 1 bot. Open.": Claude Code · Work Team · 1 bot
+      - button "Your Claude plan · Work, Claude Code · Team · 1 bot. Open.": Your Claude plan · Work Claude Code · Team · 1 bot
     - listitem:
-      - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
+      - button "Your ChatGPT plan, Codex · Plus · 1 bot, Signed in. Open.": Your ChatGPT plan Codex · Plus · 1 bot Signed in
   - status
 - status
