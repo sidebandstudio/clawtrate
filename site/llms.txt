@@ -29,6 +29,10 @@ Or use the Terminal installer.
 curl -fsSL https://clawtrate.dev/install.sh | sh
 ```
 
+## Install on iPhone
+
+Open the [iPhone beta in TestFlight](https://testflight.apple.com/join/eHGeScRV) on your iPhone, then [connect to your Mac](https://clawtrate.dev/docs/#iphone-beta).
+
 ## Learn more
 
 - [Website and sample task](https://clawtrate.dev/#demo)

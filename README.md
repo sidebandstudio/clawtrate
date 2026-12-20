@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://clawtrate.dev/download/mac/"><strong>Download for Mac</strong></a> ·
+  <a href="https://testflight.apple.com/join/eHGeScRV"><strong>iPhone on TestFlight</strong></a> ·
   <a href="https://clawtrate.dev/#demo">Try the demo</a> ·
   <a href="https://clawtrate.dev/integrations/">Integrations</a> ·
   <a href="https://clawtrate.dev/docs/">Docs</a> ·
@@ -46,6 +47,8 @@ curl -fsSL https://clawtrate.dev/install.sh | sh
 2. Sign in to your chosen agent program on that machine. Your sign-in stays with that program. Your provider’s rates and usage limits apply.
 3. Create a bot, [import a starter](https://clawtrate.dev/docs/#import-bot-file) or [bring over bots from OpenClaw or Hermes](https://clawtrate.dev/docs/#import-bots). The originals stay in place.
 
+To take a task with you, [install the iPhone beta on TestFlight](https://testflight.apple.com/join/eHGeScRV) and [connect it to your Mac](https://clawtrate.dev/docs/#iphone-beta).
+
 ## What would you hand off?
 
 <a href="https://clawtrate.dev/#claws"><img src="site/media/agents-at-work.webp" width="100%" alt="Pip checks a floor plan, Otto photographs a box of guava rolls and Kit drafts a reply beside a camera."></a>
@@ -81,6 +84,6 @@ Open the private link it prints. The web preview and `pnpm desktop` use a script
 
 ## License and credits
 
-[MIT](LICENSE). Clawtrate includes code ported from [OpenClaw](https://github.com/openclaw/openclaw) and [T3 Code](https://github.com/pingdotgg/t3code), both MIT licensed. Thanks to their maintainers and everyone listed in [Credits](CREDITS.md) and [Third-party notices](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Clawtrate includes code ported from [OpenClaw](https://github.com/openclaw/openclaw) and [T3 Code](https://github.com/pingdotgg/t3code), both MIT licensed. Thanks to their maintainers and everyone listed in [CREDITS.md](CREDITS.md). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for licenses.
 
 Clawtrate is independent of OpenClaw, T3 Code, Anthropic and OpenAI.

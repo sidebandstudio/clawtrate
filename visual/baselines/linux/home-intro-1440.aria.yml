@@ -6,6 +6,8 @@
   - text: . Give them work in Slack or Discord.
 - link "Download for Mac":
   - /url: download/mac/
+- link "iPhone on TestFlight":
+  - /url: https://testflight.apple.com/join/eHGeScRV
 - link "See it work":
   - /url: "#demo"
 - link "Free and open source":

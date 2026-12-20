@@ -7,6 +7,8 @@
     - strong: Clawtrate
     - link "Download for Mac":
       - /url: ../download/mac/
+    - link "iPhone on TestFlight":
+      - /url: https://testflight.apple.com/join/eHGeScRV
     - link "Install in Terminal":
       - /url: ../download/mac/#terminal
     - link "Integrations":

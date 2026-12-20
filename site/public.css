@@ -857,9 +857,6 @@ summary::-webkit-details-marker {
     min-height: 49px;
     padding: 0 20px;
   }
-  .pitch .notes a:nth-child(2) {
-    display: none;
-  }
   .lede {
     font-size: 19px;
   }
@@ -898,6 +895,8 @@ summary::-webkit-details-marker {
   }
   .mast #links.open {
     display: flex;
+    max-height: calc(100dvh - 100%);
+    overflow-y: auto;
   }
   .mast #links a {
     padding: 14px 0;
@@ -969,13 +968,6 @@ summary::-webkit-details-marker {
   .pitch .notes {
     margin-top: 11px;
     gap: 16px;
-  }
-  .pitch .notes a:nth-child(2) {
-    display: inline-flex;
-  }
-  .actions .tourlink {
-    font-size: 15px;
-    gap: 5px;
   }
   .art {
     margin: 0;
@@ -1117,12 +1109,6 @@ summary::-webkit-details-marker {
     min-height: 36px;
     padding-inline: 14px;
   }
-  .pitch .actions {
-    gap: 12px;
-  }
-  .pitch .actions .pill {
-    padding-inline: 16px;
-  }
   .pitch .notes {
     font-size: 13px;
   }
@@ -1143,19 +1129,6 @@ summary::-webkit-details-marker {
   }
   .mast .lockup {
     gap: 6px;
-  }
-  .pitch .notes a:nth-child(2) {
-    display: none;
-  }
-  .pitch .actions .pill {
-    font-size: 15px;
-    padding-inline: 13px;
-  }
-  .actions .tourlink {
-    font-size: 14px;
-  }
-  .pitch .actions {
-    gap: 10px;
   }
 }
 
@@ -2097,6 +2070,13 @@ summary::-webkit-details-marker {
 .iphone-section .lede {
   color: inherit;
 }
+.pair-guide {
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+}
+.iphone-section .actions {
+  gap: 10px 24px;
+}
 .phone-hold {
   display: grid;
   place-items: center;
@@ -2824,6 +2804,37 @@ summary::-webkit-details-marker {
   }
   .mac-refs {
     gap: 0 10px;
+  }
+}
+
+.pitch,
+.price-intro .two > div:first-child {
+  container: downloads / inline-size;
+  width: 100%;
+}
+@container downloads (max-width: 465px) {
+  .pitch .notes a:last-child {
+    display: none;
+  }
+}
+@container downloads (max-width: 436px) {
+  .pitch .actions,
+  .price-intro .actions {
+    font-size: clamp(14px, 4.2cqi, 16px);
+    gap: clamp(10px, 3cqi, 14px);
+  }
+  .actions .pill.primary {
+    padding-inline: 0.9em;
+  }
+}
+@container downloads (max-width: 337px) {
+  .actions .out-link .ico {
+    display: none;
+  }
+}
+@container downloads (max-width: 304px) {
+  .actions .pill .ico {
+    display: none;
   }
 }
 

@@ -28,6 +28,38 @@ describe("the docs page (site/docs/index.html)", () => {
     expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
   });
 
+  it("#3724: the iPhone invitation and pairing guide are reachable from the download paths", () => {
+    const invite = "https://testflight.apple.com/join/eHGeScRV";
+    const read = (path: string) => readFileSync(new URL(path, DOCS), "utf8");
+    for (const path of [
+      "../index.html",
+      "../download/mac/index.html",
+      "../pricing/index.html",
+      "../integrations/index.html",
+      "../use-cases/index.html",
+      "../privacy/index.html",
+      "../404.html",
+      "index.html",
+    ]) {
+      const html = read(path);
+      expect(values(html.match(/<header\b[\s\S]*?<\/header>/)?.[0] ?? "", "href"), path).toContain(
+        invite,
+      );
+      expect(values(html.replace(/<header\b[\s\S]*?<\/header>/, ""), "href"), path).toContain(
+        invite,
+      );
+    }
+    for (const path of ["../../README.md", "../llms.txt"]) {
+      const text = read(path);
+      expect(text, path).toContain(invite);
+      expect(text, path).toContain("https://clawtrate.dev/docs/#iphone-beta");
+    }
+    const guide = page.match(/<section\b[^>]*id="iphone-beta"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(values(guide, "href")).toContain(invite);
+    expect(guide).toMatch(/Phones and other apps[\s\S]*Make a code[\s\S]*Scan a setup code/);
+    expect(values(home, "href")).toContain("docs/#iphone-beta");
+  });
+
   it("lands every link inside the page on something", () => {
     const inside = values(page, "href").filter((href) => href.startsWith("#"));
     expect(inside.length).toBeGreaterThan(0);
