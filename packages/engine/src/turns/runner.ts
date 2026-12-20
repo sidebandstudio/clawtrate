@@ -1204,6 +1204,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (event.type === "session") return onSession(taskId, held, event);
     if (event.type === "notice") return onNotice(taskId, held, event);
     if (event.type === "limits") {
+      // An old session can still be finishing a turn after a replacement folder was confirmed.
+      if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
       // The record merges it into what it has, and keeps nothing when nothing changed.
       commitAs(taskId, `limits:${randomUUID()}`, "subscription.limits", {
         subscriptionId: held.subscription,
