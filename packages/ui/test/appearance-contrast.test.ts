@@ -4,7 +4,7 @@
 // read on meets the floor painting gives it. The palettes are a fixed, seeded set: the same on
 // every run.
 import { describe, expect, it } from "vitest";
-import { contrastOf, DARK_BELOW, hexOf, type Mode } from "../src/appearance/colour.ts";
+import { contrastOf, DARK_BELOW, hexOf, luminanceOf, type Mode } from "../src/appearance/colour.ts";
 import { readTheme } from "../src/appearance/designer/answer.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
 import type { Bubbles } from "../src/appearance/paint.ts";
@@ -185,6 +185,14 @@ function shortfalls(tokens: Record<string, string>, bubbles: Bubbles): string[] 
   );
   return short;
 }
+
+it("#3716: contrast keeps fractional channels when a colour falls between two byte values", () => {
+  const grey = (value: number) => luminanceOf({ r: value, g: value, b: value });
+  expect(grey(10)).toBeCloseTo(10 / 255 / 12.92, 14);
+  expect(grey(10.1)).toBeCloseTo(((10.1 / 255 + 0.055) / 1.055) ** 2.4, 14);
+  expect(grey(10.1)).toBeGreaterThan(grey(10));
+  expect(grey(10.1)).toBeLessThan(grey(11));
+});
 
 const cases = [...HARD, ...ORDINARY];
 

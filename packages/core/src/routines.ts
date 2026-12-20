@@ -80,6 +80,25 @@ export type BriefDelivery = { chat: true; phone: boolean };
  */
 export const ROUTINE_SKIPS = ["missed", "busy", "too-soon", "no-subscription"] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
+/**
+ * Why an engine's last run of a routine failed (`lastStatus: "error"`): `not-started`, the engine
+ * could not start it (its bot wasn't ready, its agent can't run here), its reason the engine's own
+ * sentence; any other, how the turn it started failed, as the engine names the turn's failure.
+ */
+export const ROUTINE_FAILURES = [
+  "not-started",
+  "usage-limit",
+  "not-found",
+  "not-signed-in",
+  "process-ended",
+  "engine-restarted",
+  "model-refused",
+  "home-changed",
+  "auth-required",
+  "choice-needed",
+  "other",
+] as const;
+export type RoutineFailure = (typeof ROUTINE_FAILURES)[number];
 
 export type RoutineSchedule = {
   kind: "cron" | "every" | "at" | "other";
@@ -131,6 +150,13 @@ export type Routine = {
   lastStatus: "ok" | "error" | "skipped" | null;
   /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
   lastSkip?: RoutineSkip;
+  /** On the engine, when its last run failed: why, by kind. Absent elsewhere and on a gateway. */
+  lastFailure?: RoutineFailure;
+  /**
+   * On the engine, for a last run missed or not started: when it was due (its slot), where
+   * `lastRunAt` is when the engine recorded it, after it was running again. Absent elsewhere.
+   */
+  lastDueAt?: number;
   lastError: string | null;
   /**
    * On the engine: how the turn its last run started went, while that turn is kept. A failed one is

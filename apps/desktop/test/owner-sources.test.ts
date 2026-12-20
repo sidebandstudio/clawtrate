@@ -252,6 +252,7 @@ const ALLOWED: Record<string, string> = {
     "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the four reasons an engine skips a run",
+  "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
   "packages/core/src/accounts.ts:initialAccountsState.accounts":
@@ -369,6 +370,8 @@ const ALLOWED: Record<string, string> = {
     "a private host's own origins, set once when it listens: at most three",
   "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
+  "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
+    "weak keys disappear when the engine drops each session’s Stop callback",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
   "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":
@@ -384,6 +387,13 @@ const ALLOWED: Record<string, string> = {
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
     "one program's output stream, at most its limit in bytes, gone when it ends",
+  // The engine update illustration has a fixed set of parts and keeps no frame history.
+  "packages/core/src/engine-scene/motion.ts:strokes": "static, the wrench's keyframes",
+  "packages/core/src/engine-scene/motion.ts:pulls": "static, six ratchet pulls",
+  "packages/core/src/engine-scene/motion.ts:starts": "static, three turns of the starter",
+  "packages/core/src/engine-scene/motion.ts:blinks": "static, the Clawling's blink times",
+  "packages/core/src/engine-scene/motion.ts:playRepair>last":
+    "one pose per mounted illustration, replaced each frame and dropped when the player stops",
   // The avatar spec (avatar.ts): constant part lists, geometry and keyframes, and one bounded cache.
   "packages/core/src/avatar.ts:BEFORE_PALETTE": "static, eight PNG chunk types",
   "packages/core/src/avatar.ts:BEFORE_DATA": "static, six PNG chunk types",
