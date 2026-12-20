@@ -286,9 +286,9 @@ describe("the composer during a run", () => {
   it("F-097 F-096: while a run is running, Stop is offered beside Send and plain Enter steers", () => {
     const active = run();
     const view = composerFor(transcript([active]), otto);
-    expect(view).toMatchObject({ placeholder: "Message Otto", mode: "steer", modeWord: "Steer" });
+    expect(view).toMatchObject({ placeholder: "Message Otto", mode: "steer", modeWord: "Now" });
     expect(view.stoppable?.id).toBe("run-1");
-    expect(sendName(view.mode)).toBe("Request a steer");
+    expect(sendName(view.mode)).toBe("Tell it now");
   });
 
   it("F-097: a held steer released as a run of its own is offered Stop before its first event", () => {
@@ -301,10 +301,25 @@ describe("the composer during a run", () => {
     expect(view.stoppable?.id).toBe("steer-1");
   });
 
-  it("F-061: Queue after this turn, once chosen, is what plain Enter does for the rest of the run", () => {
+  it("F-061: Send when it's done, once chosen, is what plain Enter does for the rest of the run", () => {
     const view = composerFor(transcript([run()]), { ...otto, chosen: "queue" });
-    expect(view).toMatchObject({ mode: "queue", modeWord: "Queue" });
-    expect(sendName(view.mode)).toBe("Queue after this turn");
+    expect(view).toMatchObject({ mode: "queue", modeWord: "After" });
+    expect(sendName(view.mode)).toBe("Send when it's done");
+  });
+
+  it("#3774: the mode word and the menu say when the bot reads the message: Now, After or Wait", () => {
+    const working = composerFor(transcript([run()]), otto);
+    const after = composerFor(transcript([run()]), { ...otto, chosen: "queue" });
+    const asking = run({
+      state: "waiting",
+      pendingCards: [{ id: "q-1", kind: "question", since: NOW }],
+    });
+    const waiting = composerFor(transcript([asking], { questions: [question()] }), otto);
+    expect([working, after, waiting].map((view) => [view.modeWord, sendName(view.mode)])).toEqual([
+      ["Now", "Tell it now"],
+      ["After", "Send when it's done"],
+      ["Wait", "Wait for my answer"],
+    ]);
   });
 
   it("F-468: a steer while only an approval is pending joins the run; a question holds every message", () => {
@@ -324,8 +339,8 @@ describe("the composer during a run", () => {
       ...otto,
       chosen: "queue",
     });
-    expect(held).toMatchObject({ mode: "hold", modeWord: "Hold", menu: "hold" });
-    expect(sendName(held.mode)).toBe("Hold until you answer");
+    expect(held).toMatchObject({ mode: "hold", modeWord: "Wait", menu: "hold" });
+    expect(sendName(held.mode)).toBe("Wait for my answer");
   });
 
   it("#3746: an open question that takes typed text is answered from the box; one that takes none says to pick", () => {
@@ -356,14 +371,14 @@ describe("the composer during a run", () => {
       composerFor(transcript([asking], { questions: [typed] }), { ...engine, wordsOnly: false }),
     ).toMatchObject({
       placeholder: "Type your answer, or pick one above",
-      modeWord: "Hold",
+      modeWord: "Wait",
       answers: null,
     });
     const picked = { ...question(), questions: [item(false)] };
     expect(composerFor(transcript([asking], { questions: [picked] }), engine)).toMatchObject({
       placeholder: "Pick an answer above",
       mode: "hold",
-      modeWord: "Hold",
+      modeWord: "Wait",
       answers: null,
     });
     const readOnly = composerFor(transcript([asking], { questions: [typed] }), {
@@ -372,7 +387,7 @@ describe("the composer during a run", () => {
     });
     expect(readOnly).toMatchObject({
       placeholder: "Answer above, or message Otto",
-      modeWord: "Hold",
+      modeWord: "Wait",
       answers: null,
     });
   });
@@ -608,7 +623,7 @@ describe("F-468: what the transition tables leave on screen", () => {
         run({ state: "waiting", pendingCards: [{ id: "a-1", kind: "approval", since: NOW }] }),
       ]),
       (t) => {
-        expect(composerFor(t, otto)).toMatchObject({ mode: "steer", modeWord: "Steer" });
+        expect(composerFor(t, otto)).toMatchObject({ mode: "steer", modeWord: "Now" });
         expect(statusLineFor(currentRun(t)!, t, live)).toMatchObject({
           phrase: "Waiting for you",
         });
@@ -624,7 +639,7 @@ describe("F-468: what the transition tables leave on screen", () => {
         },
       ),
       (t) => {
-        expect(composerFor(t, otto)).toMatchObject({ mode: "hold", modeWord: "Hold" });
+        expect(composerFor(t, otto)).toMatchObject({ mode: "hold", modeWord: "Wait" });
         expect(shelfMessages(t).map((m) => [m.text, m.status])).toEqual([
           ["first", "held"],
           ["second", "held"],

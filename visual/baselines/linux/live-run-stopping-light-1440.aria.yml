@@ -135,6 +135,6 @@
   - button "Attach files"
   - textbox "Queue a message for Otto"
   - text: Stopping…
-  - button "Queue after this turn" [disabled]
+  - button "Send when it's done" [disabled]
   - status
 - status

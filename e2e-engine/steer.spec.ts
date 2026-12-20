@@ -52,7 +52,7 @@ async function newBot(page: Page, bot: string): Promise<void> {
 /** Words typed and sent with Enter, the composer on Steer, once the composer has taken them. */
 async function steer(page: Page, text: string): Promise<void> {
   await field(page).fill(text);
-  await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
 }

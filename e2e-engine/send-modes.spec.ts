@@ -128,7 +128,7 @@ function turnSpans(run: string): Map<string, { began: number; ended: number }> {
   }
 }
 
-test("F-061: Queue after this turn holds a message on the shelf and runs it once the turn ends", async ({
+test("F-061: Send when it's done holds a message on the shelf and runs it once the turn ends", async ({
   page,
 }) => {
   await newBot(page, "Lovage");
@@ -149,7 +149,7 @@ test("F-061: Queue after this turn holds a message on the shelf and runs it once
   await expect(page.getByTestId("status-line")).toHaveCount(0);
 });
 
-test("F-106: under Queue, three quick messages each start a turn of their own, in order, each with its own reply; again after a reload", async ({
+test("F-106: under After, three quick messages each start a turn of their own, in order, each with its own reply; again after a reload", async ({
   page,
 }) => {
   // A host of its own: the engine's record is read once it has stopped.
@@ -161,9 +161,9 @@ test("F-106: under Queue, three quick messages each start a turn of their own, i
     const card = await approvalTurn(page);
     // The mode menu sets Queue for the rest of this run; Enter then queues.
     await field(page).fill(quick[0]!);
-    await page.getByRole("button", { name: "How to send: Steer" }).click();
-    await page.getByRole("menuitemradio", { name: /Queue after this turn/ }).click();
-    await expect(page.getByRole("button", { name: "How to send: Queue" })).toBeVisible();
+    await page.getByRole("button", { name: "How to send: Now" }).click();
+    await page.getByRole("menuitemradio", { name: /Send when it's done/ }).click();
+    await expect(page.getByRole("button", { name: "How to send: After" })).toBeVisible();
     for (const text of quick) {
       await field(page).fill(text);
       await enterUntilTaken(page);
@@ -238,7 +238,7 @@ test("F-468: a question holds a message typed while it is pending, and answering
   await expect(card).toHaveAttribute("data-state", "pending");
   await attachNotes(page);
   await field(page).fill("Also keep the seedlings warm.");
-  await expect(page.getByRole("button", { name: "How to send: Hold" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "How to send: Wait" })).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
   await expect(page.getByTestId("announcer")).toHaveText("Message accepted");
@@ -279,7 +279,7 @@ test("F-468: Send works at once after Stop and the question still takes an answe
   await expect(said(page, "North bed")).toBeVisible();
 });
 
-test("F-468: Hold explains that a queued message runs even if you stop before answering", async ({
+test("F-468: Wait explains that a queued message runs even if you stop before answering", async ({
   page,
 }) => {
   await newBot(page, "Sage");
@@ -290,7 +290,7 @@ test("F-468: Hold explains that a queued message runs even if you stop before an
   await field(page).fill("Send the plan");
   const notice = page.getByTestId("needs-you");
   await expect(notice).toContainText("Queued messages still run if you stop.");
-  await page.getByRole("button", { name: "Hold", exact: true }).click();
+  await page.getByRole("button", { name: "Wait", exact: true }).click();
   const queued = shelf(page).filter({ hasText: "Send the plan" });
   await expect(queued).toContainText("Queued");
   await expect(notice).toContainText("Queued messages still run if you stop.");

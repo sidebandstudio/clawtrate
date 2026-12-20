@@ -1894,7 +1894,7 @@ export function Composer({
   // Rows on the shelf, oldest first, newest at the bottom.
   const rows: ReactNode[] = [];
   const asking = view.mode === "hold";
-  const sendLabel = view.answers ? "Send answer" : engine && asking ? "Hold" : sendName(view.mode);
+  const sendLabel = view.answers ? "Send answer" : engine && asking ? "Wait" : sendName(view.mode);
   const shelf = shelfMessages(transcript);
   for (const message of shelf) {
     rows.push(
@@ -2093,14 +2093,14 @@ export function Composer({
               }
             : {
                 kind: "radio",
-                label: "Request a steer",
+                label: sendName("steer"),
                 hint: "↵",
                 checked: view.mode === "steer",
                 onSelect: () => pick("steer"),
               },
           {
             kind: "radio",
-            label: "Queue after this turn",
+            label: sendName("queue"),
             hint: "⌥↵",
             checked: view.mode === "queue",
             onSelect: () => pick("queue"),

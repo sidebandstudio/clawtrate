@@ -625,7 +625,7 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Steer" | "Queue" | "Hold" | "Answer" | null;
+  modeWord: "Now" | "After" | "Wait" | "Answer" | null;
   /**
    * The open question that Send answers with the box's words, as "Type your own answer" does:
    * one question that takes typed text, while this connection may answer it.
@@ -676,7 +676,7 @@ export function composerFor(
       ? "Type your answer, or pick one above"
       : "Pick an answer above"
     : `Answer above, or message ${options.bot}`;
-  const holdWord = answers ? "Answer" : "Hold";
+  const holdWord = answers ? "Answer" : "Wait";
   if (!run || !transcript) {
     return {
       placeholder: away
@@ -721,7 +721,7 @@ export function composerFor(
     stoppable:
       isActive(run.state) && !offline && runningRunId(transcript, run.id) === run.id ? run : null,
     stopping: false,
-    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "Queue" : "Steer",
+    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "After" : "Now",
     menu: held ? "hold" : "run",
     offline,
     answers,
@@ -734,11 +734,11 @@ export function sendName(mode: SendMode): string {
     case "send":
       return "Send";
     case "steer":
-      return "Request a steer";
+      return "Tell it now";
     case "queue":
-      return "Queue after this turn";
+      return "Send when it's done";
     case "hold":
-      return "Hold until you answer";
+      return "Wait for my answer";
   }
 }
 
