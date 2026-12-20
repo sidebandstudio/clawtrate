@@ -33,18 +33,18 @@ export type Switch = (typeof SWITCHES)[keyof typeof SWITCHES];
 /** Each switch, and `code`: whether anything but documentation changed. */
 export type Plan = Record<Switch | "code", boolean>;
 
-/** Documentation and template files: only Prettier checks them, unless a unit test reads them. */
+/** Documentation and template files: only formatting checks them, unless a unit test reads them. */
 const DOCS =
   /^(docs\/|[^/]+\.md$|LICENSE$|\.github\/ISSUE_TEMPLATE\/|\.github\/pull_request_template\.md$)/;
 
 /** Documentation files read directly by unit tests (bounds, release runbook, credits). */
-export const TESTED_DOCS = new Set([
-  "docs/decisions.md",
-  "docs/development/packaging.md",
-  "docs/development/releases.md",
-  "README.md",
-  "CREDITS.md",
-  "THIRD_PARTY_NOTICES.md",
+export const TESTED_DOCS = new Map([
+  ["docs/decisions.md", "apps/desktop/test/documented-bounds.test.ts"],
+  ["docs/development/packaging.md", "apps/desktop/test/candidate-runbook.test.ts"],
+  ["docs/development/releases.md", "apps/desktop/test/candidate-runbook.test.ts"],
+  ["README.md", "tools/credits/test/credits.test.ts"],
+  ["CREDITS.md", "tools/credits/test/credits.test.ts"],
+  ["THIRD_PARTY_NOTICES.md", "tools/credits/test/credits.test.ts"],
 ]);
 
 /**

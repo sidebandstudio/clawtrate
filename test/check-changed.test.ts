@@ -35,6 +35,9 @@ function repository() {
   git("init", "-q");
   put(".gitignore", "node_modules/\n");
   put("packages/sample/src/index.ts");
+  put("packages/sample/src/sample-data.ts", "export const marker = 1;");
+  put("test/data.test.ts", 'import "../packages/sample/src/sample-data.ts";');
+  put("docs/development/releases.md");
   put("node_modules/.modules.yaml");
   put("node_modules/.pnpm/lock.yaml");
   git("add", ".");
@@ -156,4 +159,63 @@ test("#2761: project settings check the full graph and test exclusions never see
 
 test("#2761: an unknown typecheck filter cannot pass by running zero projects", () => {
   expect(() => discoverConfigs(["packages/missing/"])).toThrow("No typecheck config");
+});
+
+test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {
+  const { put, run } = repository();
+  put(".github/workflows/ci.yml");
+  const calls = await run();
+  expect(calls.vitest).toContain("./test/ci-plan.test.ts");
+  expect(calls.vitest).toContain("./packages/engine/test/older-releases.test.ts");
+  expect(calls.vitest).toContain("./test/ci-windows-gate.test.ts");
+  expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
+  expect(calls.vitest).not.toContain("./test/ci-ios-gate.test.ts");
+  expect(calls.vitest).not.toContain("./test/visual-light.test.ts");
+  expect(calls.typecheck).toBeUndefined();
+  expect(await run()).toEqual({});
+});
+
+test("#2761: edits and removals include the checks that read a file outside the import graph", async () => {
+  const { put, git, run } = repository();
+  git("rm", "docs/development/releases.md");
+  put("docs/development/packaging.md");
+  put(".github/workflows/ios.yml");
+  put("apps/sample/src/button.ts");
+  const { vitest } = await run();
+  expect(vitest?.[0]).toBe("related");
+  expect(vitest).toContain("./apps/sample/src/button.ts");
+  expect(vitest).toContain("./test/ios-jobs.test.ts");
+  expect(vitest).toContain("./test/ci-ios-gate.test.ts");
+  expect(vitest?.filter((file) => file.includes("candidate-runbook"))).toHaveLength(1);
+});
+
+test("#2761: documentation without a reader only needs formatting", async () => {
+  const { put, run } = repository();
+  put("docs/README.md");
+  expect(Object.keys(await run())).toEqual(["oxfmt"]);
+});
+
+test("#2761: moving a helper with its callers checks dependents without running every unit test", async () => {
+  const { git, run, put } = repository();
+  git("mv", "packages/sample/src/sample-data.ts", "sample-data.ts");
+  // A caller still names the original helper. Keep the full fallback.
+  expect((await run()).vitest).toEqual(["run"]);
+  put("test/data.test.ts", 'import "../sample-data.ts";');
+  const calls = await run();
+  expect(calls.typecheck).toEqual([]);
+  expect(calls.vitest?.[0]).toBe("related");
+  expect(calls.vitest).toContain("./sample-data.ts");
+  expect(calls.vitest).toContain("./test/data.test.ts");
+  expect(calls.vitest).toContain("./test/parity.test.ts");
+  expect(await run()).toEqual({});
+});
+
+test("#2761: deleting a standalone test still runs the repository guards", async () => {
+  const { git, run } = repository();
+  git("rm", "test/data.test.ts");
+  const calls = await run();
+  expect(calls.typecheck).toEqual([]);
+  expect(calls.vitest).toContain("./test/parity.test.ts");
+  expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
+  expect(calls.vitest).not.toContain("./test/data.test.ts");
 });

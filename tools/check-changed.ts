@@ -3,7 +3,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
+import { TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -24,6 +25,43 @@ const projectConfig = (file: string) =>
   /^(?:(?:apps|tools|packages)\/[^/]+\/)?(?:package|tsconfig(?:\.[^/]+)?)\.json$/.test(file);
 const testFile = (file: string) =>
   /^(?:(?:packages|apps|tools)\/[^/]+\/)?test\/.*\.test\.ts$/.test(file);
+
+// Vitest follows imports. These checks read their inputs directly from disk.
+const WORKFLOW_TESTS = new Map([
+  [
+    "ci.yml",
+    [
+      "test/ci-plan.test.ts",
+      "test/ci-engine-gate.test.ts",
+      "test/ci-macos-gate.test.ts",
+      "test/ci-windows-gate.test.ts",
+      "packages/engine/test/older-releases.test.ts",
+    ],
+  ],
+  ["ios.yml", ["test/ci-ios-gate.test.ts", "test/ios-jobs.test.ts"]],
+  ["first-run.yml", ["test/first-run.test.ts"]],
+  ["engine-real-update.yml", ["test/engine-real-update.test.ts"]],
+  ["release-candidate.yml", ["apps/desktop/test/candidate-workflow.test.ts"]],
+  ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
+]);
+
+function readers(file: string): string[] {
+  const doc = TESTED_DOCS.get(file);
+  if (doc) return [doc];
+  const workflow = /^\.github\/workflows\/(.+\.ya?ml)$/.exec(file);
+  if (workflow)
+    return ["test/no-machine-openclaw.test.ts", ...(WORKFLOW_TESTS.get(workflow[1]!) ?? [])];
+  if (file === "site/index.html")
+    return ["test/site-docs.test.ts", "test/site-install-command.test.ts"];
+  if (file === "site/install.sh") return ["test/site-install-command.test.ts"];
+  if (
+    file.startsWith("site/docs/") ||
+    file === "site/download/mac/index.html" ||
+    file === "site/claw-draw.js"
+  )
+    return ["test/site-docs.test.ts"];
+  return [];
+}
 
 /** A rename touches both paths. Read Git's NUL-delimited names, including spaces and non-ASCII. */
 function changes(cwd: string, ref: string) {
@@ -49,6 +87,56 @@ function changes(cwd: string, ref: string) {
 }
 
 type Changes = ReturnType<typeof changes>;
+
+// A moved helper can be checked through its new path and its edited callers.
+// If Git can't identify the move or any untouched file still names the module,
+// there may be a consumer that Vitest's current import graph cannot see.
+function coveredRemovals(cwd: string, { base, files, deleted }: Changes): boolean {
+  const removed = deleted.filter(typed);
+  const names = new Set(files);
+  const pairs = spawnSync(
+    "git",
+    ["diff", "--find-renames", "--name-status", "--diff-filter=R", "-z", base, "--"],
+    { cwd, encoding: "utf8" },
+  );
+  if (pairs.status !== 0) return false;
+  const fields = pairs.stdout.split("\0");
+  const moved = new Set<string>();
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const next = fields[i + 2]!;
+    const before = fields[i + 1]!;
+    if (typed(next) && names.has(next) && !testFile(next)) moved.add(before);
+  }
+  const patterns: string[] = [];
+  for (const file of removed) {
+    const stem = basename(file, extname(file));
+    // Index imports may just name the directory. Declarations can affect unrelated files.
+    if (!stem || stem === "index" || stem.endsWith(".d") || stem.endsWith(".config")) return false;
+    if (!testFile(file) && !moved.has(file)) return false;
+    patterns.push("-e", stem);
+  }
+  const matches = spawnSync(
+    "git",
+    [
+      "grep",
+      "-I",
+      "--files-with-matches",
+      "--ignore-case",
+      "--null",
+      "--fixed-strings",
+      ...patterns,
+      "--",
+    ],
+    {
+      cwd,
+      encoding: "utf8",
+    },
+  );
+  return (
+    matches.status === 1 ||
+    (matches.status === 0 && matches.stdout.split("\0").every((file) => !file || names.has(file)))
+  );
+}
 
 /** The merge base identifies untouched files. The first digest covers the complete
  * path list, source bytes, install and runtime. Separate digests for test entries in
@@ -130,7 +218,8 @@ function step(cwd: string, label: string, script: string, args: string[]): void 
 
 type Runner = (name: string, script: string, args: string[]) => void;
 
-async function check(cwd: string, { files, deleted }: Changes, run: Runner) {
+async function check(cwd: string, inputs: Changes, run: Runner) {
+  const { files, deleted } = inputs;
   const lintable = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file));
   const paths = (list: string[]) => list.map((file) => `./${file}`);
   if (lintable.length) run("oxlint", "node_modules/oxlint/bin/oxlint", paths(lintable));
@@ -147,23 +236,29 @@ async function check(cwd: string, { files, deleted }: Changes, run: Runner) {
     ]);
 
   const sources = files.filter(typed);
-  // There is no import graph to follow for a deleted module. Project and
-  // dependency settings can also change checks anywhere in the graph.
-  const all = deleted.some(typed) || [...files, ...deleted].some(projectConfig);
-  if (!sources.length && !all) return;
+  const removed = deleted.some(typed);
+  const all =
+    [...files, ...deleted].some(projectConfig) || (removed && !coveredRemovals(cwd, inputs));
   const filters = new Set(
     sources.map((file) => file.match(/^(?:packages|apps|tools)\/[^/]+\//)?.[0] ?? "tsconfig.json"),
   );
   // Test entry points have no downstream consumers. Shared library changes can
   // affect every workspace, so keep checking the full graph in that case.
-  const broad = all || sources.some((file) => file.startsWith("packages/") && !testFile(file));
-  run("typecheck", "tools/typecheck.ts", broad ? [] : [...filters]);
+  const broad =
+    all || removed || sources.some((file) => file.startsWith("packages/") && !testFile(file));
+  if (sources.length || broad) run("typecheck", "tools/typecheck.ts", broad ? [] : [...filters]);
+
+  const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
+  const targets = [
+    ...new Set([...sources, ...files.flatMap(readers), ...deleted.flatMap(readers), ...guards]),
+  ];
+  if (!targets.length && !all) return;
 
   const args = all
     ? ["run"]
-    : sources.every(testFile)
-      ? ["run", ...paths(sources)]
-      : ["related", "--run", "--passWithNoTests", ...paths(sources)];
+    : targets.every(testFile)
+      ? ["run", ...paths(targets)]
+      : ["related", "--run", "--passWithNoTests", ...paths(targets)];
   run("vitest", "node_modules/vitest/vitest.mjs", args);
 }
 
