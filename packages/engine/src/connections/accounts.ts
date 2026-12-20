@@ -20,6 +20,7 @@ import {
   type ShellConnection,
 } from "../wire/frames.ts";
 import { googleProvider, Revoked, validToken, type GoogleToken } from "./google.ts";
+import { googleApi, type GoogleApi } from "./google-api.ts";
 import { IdentityUnavailable } from "./identity.ts";
 import type { ConnectionKeychain } from "./keychain.ts";
 import { NewConnection } from "./record.ts";
@@ -33,6 +34,14 @@ export interface GoogleOptions {
 }
 
 type Account = ShellConnection & { reported: number };
+
+/** What a bot's tools use of a connected account. Only present while sign-in is configured. */
+export interface GoogleUse {
+  readonly groups: readonly GoogleGroup[];
+  readonly api: GoogleApi;
+  /** A current access token for the account, refreshed as `connection.refresh` does; else throws. */
+  access(connectionId: string, signal: AbortSignal): Promise<string>;
+}
 type Attempt = {
   id: string;
   socket: AbortSignal;
@@ -389,8 +398,30 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     callers[kind] = (payload, socket) =>
       handler(payload, socket).catch(() => ({ refused: failed }));
   }
+  async function access(id: string, signal: AbortSignal): Promise<string> {
+    const { address } = account(id);
+    const read = async () => {
+      const value = await store!.get(id);
+      signal.throwIfAborted();
+      if (!value || !validToken(value) || value.address !== address || value.clientId !== clientId)
+        throw new Error();
+      return value;
+    };
+    const held = await read();
+    if (held.expires > Date.now() + 60_000) return held.access;
+    const refreshed = await callers["connection.refresh"]!({ connectionId: id }, signal);
+    if ("refused" in refreshed) throw new Error();
+    const value = await read();
+    if (value.expires <= Date.now()) throw new Error();
+    return value.access;
+  }
+  const use: GoogleUse | undefined =
+    store && clientId && allowed.length
+      ? { groups: allowed, api: googleApi(options?.testOrigin), access }
+      : undefined;
   return {
     callers,
+    ...(use && { use }),
     async close() {
       closing.abort();
       if (pending) stop(pending);

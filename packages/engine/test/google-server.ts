@@ -31,6 +31,13 @@ export async function googleServer() {
     revocations: 0,
     secrets: [] as string[],
     beforeRevoke: async () => {},
+    /** Calendar and Gmail stand-ins. A list is answered whole, whatever its request asks. */
+    events: [] as Record<string, unknown>[],
+    messages: [] as Record<string, unknown>[],
+    drafts: [] as string[],
+    apiStatus: 200,
+    /** Each Calendar or Gmail request, as its method and path. */
+    api: [] as string[],
   };
   let code = "";
   const offline = new Set<string>();
@@ -70,6 +77,31 @@ export async function googleServer() {
       return;
     }
     if (url.pathname === "/keys") return send(200, { keys: [key] });
+    if (url.pathname.startsWith("/calendar/") || url.pathname.startsWith("/gmail/")) {
+      fake.api.push(`${req.method} ${url.pathname}`);
+      if (!access || req.headers.authorization !== `Bearer ${access}`) return send(401, {});
+      if (fake.apiStatus !== 200) return send(fake.apiStatus, { error: fake.secrets.join(" ") });
+      const tail = url.pathname.split("/").at(-1)!;
+      const find = (items: Record<string, unknown>[]) => {
+        const item = items.find((each) => each.id === decodeURIComponent(tail));
+        return item ? send(200, item) : send(404, {});
+      };
+      if (req.method === "GET" && url.pathname === "/calendar/v3/calendars/primary/events")
+        return send(200, { items: fake.events });
+      if (req.method === "GET" && url.pathname.startsWith("/calendar/v3/calendars/primary/events/"))
+        return find(fake.events);
+      if (req.method === "GET" && url.pathname === "/gmail/v1/users/me/messages")
+        return send(200, { messages: fake.messages.map(({ id }) => ({ id })) });
+      if (req.method === "GET" && url.pathname.startsWith("/gmail/v1/users/me/messages/"))
+        return find(fake.messages);
+      if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/drafts") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        fake.drafts.push((JSON.parse(body) as { message: { raw: string } }).message.raw);
+        return send(200, { id: "draft-" + fake.drafts.length });
+      }
+      return send(404, {});
+    }
     let body = "";
     for await (const chunk of req) body += chunk;
     const form = new URLSearchParams(body);

@@ -1,0 +1,419 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { DatabaseSync } from "node:sqlite";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { expect, it, onTestFinished } from "vitest";
+import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
+import { googleAccounts } from "../src/connections/accounts.ts";
+import {
+  BODY_CHARS,
+  FIELD_CHARS,
+  MAX_EVENTS,
+  MAX_MESSAGES,
+} from "../src/connections/google-api.ts";
+import { ConnectionPerson } from "../src/connections/record.ts";
+import { createToolEndpoint, MAX_TOOL_RESULT_CHARS } from "../src/index.ts";
+import { NOTE_OPEN } from "../src/situation.ts";
+import { googleTools } from "../src/tools/google.ts";
+import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import type { GoogleGroup } from "../src/wire/frames.ts";
+import { googleServer } from "./google-server.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { owner, serve, type Frame } from "./socket.ts";
+
+const DESK = "desk@example.com";
+const CLUB = "club@example.com";
+/** Words only the stand-in account holds. None may reach the record. */
+const SECRET_WORDS = ["Harbour lunch", "Quarterly figures", "lighthouse-key", "ferry@example.com"];
+
+async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
+  const remote = await googleServer();
+  onTestFinished(remote.close);
+  const path = recordPath();
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+    VALUES ('bot-2', 'Other', 'null', 'codex', 'full', 0, 'ready')`);
+  const accounts = googleAccounts(record, { ...remote.google, groups });
+  onTestFinished(accounts.close);
+  const server = await serve(record, { callers: accounts.callers });
+  const me = await owner(server.port);
+  let calls = 0;
+  const engine = {
+    async call(kind: string, payload: Frame) {
+      const id = `call-${++calls}`;
+      me.send({ t: "call", kind, payload, id });
+      for (;;) {
+        const answer = await me.next();
+        if (answer.id !== id) continue;
+        if (!answer.ok) throw new Error(String(answer.reason));
+        return answer.value;
+      }
+    },
+  };
+  const connect = async (address: string) => {
+    remote.fake.address = address;
+    remote.fake.subject = randomUUID();
+    const request = { kind: "connection.connect", groups } as const;
+    const stop = new AbortController().signal;
+    await signInGoogle(engine, request, { remote: false }, stop, remote.browser);
+    return idOf(address);
+  };
+  const idOf = (address: string) => {
+    const id = record.shell().connections?.find((c) => c.address === address)?.id;
+    if (!id) throw new Error("Missing stand-in account");
+    return id;
+  };
+  const grant = (connectionId: string, botId: string, capability: string, mode = "allow") =>
+    record.commit({
+      id: randomUUID(),
+      kind: "grant.set",
+      at: 1000,
+      payload: { connectionId, botId, capability, mode, reviewed: record.shell().sequence },
+    }).receipt.status;
+  const tools = Object.fromEntries(googleTools(accounts.use).map((tool) => [tool.name, tool]));
+  const call = async (botId: string, name: string, input: Frame) => {
+    const context = { botId, taskId: "task", record, signal: new AbortController().signal };
+    try {
+      const text = await tools[name]!.run(input as never, context as unknown as ToolContext);
+      return { text: String(text), refused: false };
+    } catch (error) {
+      if (error instanceof ToolRefusal) return { text: error.message, refused: true };
+      throw error;
+    }
+  };
+  /** Bot, capability and outcome of each attempt on the account, oldest first. */
+  const history = (connectionId: string) => {
+    const read = record.readers()["connection.log"]!({ connectionId }) as {
+      value: { entries: { botId: string; capability: string; outcome: string; count: number }[] };
+    };
+    return read.value.entries
+      .map(({ botId, capability, outcome, count }) => ({ botId, capability, outcome, count }))
+      .reverse();
+  };
+  /** Every row of every table, as text. */
+  const everything = () =>
+    db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map(({ name }) => JSON.stringify(db.prepare(`SELECT * FROM "${String(name)}"`).all()))
+      .join("\n");
+  /** Stands in for the bot's settings file being written after a change. */
+  const written = () =>
+    db.exec(`UPDATE bots SET pending = 0;
+      UPDATE effects SET status = 'succeeded' WHERE kind LIKE 'bot.%';`);
+  return {
+    ...remote,
+    record,
+    accounts,
+    connect,
+    idOf,
+    grant,
+    tools,
+    call,
+    history,
+    everything,
+    written,
+  };
+}
+
+it("#3634: one connected account, two bots: only the granted bot reads its Calendar, until revoked", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  // The second account is known but not connected.
+  s.record.commit({
+    id: "club",
+    kind: "connection.record",
+    at: 600,
+    payload: {
+      provider: "google",
+      address: CLUB,
+      state: "disconnected",
+      scopes: [],
+      connectedAt: 600,
+      connectedBy: new ConnectionPerson(),
+    },
+  });
+  const club = s.idOf(CLUB);
+  s.fake.events = [
+    { id: "ev1", summary: "Harbour lunch", start: { dateTime: "2026-12-21T12:00:00Z" } },
+  ];
+  s.fake.messages = [{ id: "m1", snippet: "Quarterly figures", payload: { headers: [] } }];
+  const calendar = { account: DESK };
+
+  // A sign-in alone gives a bot nothing, and nothing reaches Google.
+  const before = await s.call("bot-1", "read_calendar", calendar);
+  expect(before).toEqual({
+    refused: true,
+    text: `You may not read Calendar on ${DESK}. Only the owner can allow it.`,
+  });
+  expect(s.fake.api).toEqual([]);
+
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const read = await s.call("bot-1", "read_calendar", { ...calendar, account: "Desk@Example.com" });
+  expect(read.refused).toBe(false);
+  expect(JSON.parse(read.text)).toMatchObject({
+    account: DESK,
+    events: [{ id: "ev1", title: "Harbour lunch", start: "2026-12-21T12:00:00Z" }],
+    left_out: 0,
+  });
+  expect(s.fake.api).toEqual(["GET /calendar/v3/calendars/primary/events"]);
+
+  // The other bot, the other abilities and the other account are each refused before Google.
+  expect(await s.call("bot-2", "read_calendar", calendar)).toMatchObject({ refused: true });
+  expect(await s.call("bot-1", "read_gmail", { account: DESK, query: "" })).toEqual({
+    refused: true,
+    text: `You may not read Gmail on ${DESK}. Only the owner can allow it.`,
+  });
+  const draft = { account: DESK, to: ["ferry@example.com"], subject: "Hi", body: "lighthouse-key" };
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual({
+    refused: true,
+    text: `You may not save Gmail drafts on ${DESK}. Only the owner can allow it.`,
+  });
+  expect(await s.call("bot-1", "read_calendar", { account: CLUB })).toEqual({
+    refused: true,
+    text: `${CLUB} is not connected. The owner needs to reconnect it.`,
+  });
+  // An account nobody connected cannot be logged against; the bot is told where it may read.
+  expect(await s.call("bot-1", "read_calendar", { account: "else@example.com" })).toEqual({
+    refused: true,
+    text: `Name the Google account by its address. You may read Calendar on: ${DESK}.`,
+  });
+  expect(await s.call("bot-2", "read_calendar", { account: "else@example.com" })).toEqual({
+    refused: true,
+    text: "No Google account lets you read Calendar. Only the owner can allow it.",
+  });
+
+  expect(s.grant(desk, "bot-1", "calendar-read", "off")).toBe("accepted");
+  expect(await s.call("bot-1", "read_calendar", calendar)).toMatchObject({ refused: true });
+  expect(s.fake.api).toHaveLength(1);
+
+  const blocked = (botId: string, capability: string) => ({
+    botId,
+    capability,
+    outcome: "blocked",
+    count: 0,
+  });
+  expect(s.history(desk)).toEqual([
+    blocked("bot-1", "calendar-read"),
+    { botId: "bot-1", capability: "calendar-read", outcome: "ok", count: 1 },
+    blocked("bot-2", "calendar-read"),
+    blocked("bot-1", "read"),
+    blocked("bot-1", "draft"),
+    blocked("bot-1", "calendar-read"),
+  ]);
+  expect(s.history(club)).toEqual([blocked("bot-1", "calendar-read")]);
+  const stored = s.everything();
+  for (const words of SECRET_WORDS) expect(stored).not.toContain(words);
+});
+
+it("#3634: an account whose identity is not confirmed refuses, even with a grant", async () => {
+  const s = await setup();
+  const scopes = ["gmail.readonly", "gmail.compose", "calendar.events.readonly"];
+  const payload = { provider: "google", address: DESK, state: "connected", scopes };
+  s.record.commit({
+    id: "unconfirmed",
+    kind: "connection.record",
+    at: 600,
+    payload: { ...payload, connectedAt: 600, connectedBy: new ConnectionPerson() },
+  });
+  const desk = s.idOf(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
+    refused: true,
+    text: `The identity of ${DESK} is not confirmed. The owner needs to reconnect it.`,
+  });
+  expect(s.history(desk)).toEqual([
+    { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },
+  ]);
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#3634: a grant set before the bot changed agent is stale until the owner sets it again", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  s.fake.messages = [{ id: "m1", snippet: "Quarterly figures", payload: { headers: [] } }];
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toMatchObject({ refused: false });
+  const changed = s.record.commit({
+    id: "agent",
+    kind: "bot.update",
+    at: 2000,
+    payload: { botId: "bot-1", agent: "claude" },
+  });
+  expect(changed.receipt.status).toBe("accepted");
+  // The grant row is still there; it is older than the bot's change.
+  expect(s.record.shell().connections![0]!.grants).toEqual([
+    { botId: "bot-1", capability: "read", mode: "allow" },
+  ]);
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
+    refused: true,
+    text: `Your access to read Gmail on ${DESK} was set before you last changed, so it no longer applies. Only the owner can allow it again.`,
+  });
+  s.written();
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toMatchObject({ refused: false });
+  expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["ok", "blocked", "ok"]);
+});
+
+it("#3634: Ask is not a grant to use the account", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read", "ask")).toBe("accepted");
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
+    refused: true,
+    text: `The owner chose to be asked before you read Gmail on ${DESK}, and asking is not available yet.`,
+  });
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  // Send stays on Ask and still adds no way to send.
+  expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
+  expect(Object.keys(s.tools).sort()).toEqual(["read_calendar", "read_gmail", "save_gmail_draft"]);
+  const draft = {
+    account: DESK,
+    to: ["ferry@example.com"],
+    cc: ["deck@example.com"],
+    subject: "Café plans",
+    body: "lighthouse-key\nsecond line",
+  };
+  const saved = await s.call("bot-1", "save_gmail_draft", draft);
+  expect(saved).toEqual({
+    refused: false,
+    text: `Saved a draft on ${DESK}. It is not sent: the person can review and send it from Gmail.`,
+  });
+  expect(s.fake.api).toEqual(["POST /gmail/v1/users/me/drafts"]);
+  expect(s.fake.paths.filter((path) => /send/i.test(path))).toEqual([]);
+  const raw = Buffer.from(s.fake.drafts[0]!, "base64url").toString();
+  expect(raw).toContain("To: ferry@example.com\r\nCc: deck@example.com\r\n");
+  expect(raw).toContain(`Subject: =?UTF-8?B?${Buffer.from("Café plans").toString("base64")}?=`);
+  const body = raw.split("\r\n\r\n")[1]!.replace(/\r\n/g, "");
+  expect(Buffer.from(body, "base64").toString()).toBe("lighthouse-key\r\nsecond line");
+  // A header cannot be smuggled in through an address.
+  const smuggled = { ...draft, to: ["ferry@example.com\r\nBcc: x@example.com"] };
+  expect(await s.call("bot-1", "save_gmail_draft", smuggled)).toEqual({
+    refused: true,
+    text: "Each address must be a plain address, such as name@example.com.",
+  });
+  expect(s.fake.drafts).toHaveLength(1);
+  expect(s.history(desk)).toEqual([
+    { botId: "bot-1", capability: "draft", outcome: "ok", count: 1 },
+  ]);
+  const stored = s.everything();
+  for (const words of SECRET_WORDS) expect(stored).not.toContain(words);
+});
+
+it("#3634: a huge calendar or mailbox returns at most the cap, each field cut", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const long = "x".repeat(1000);
+  s.fake.events = Array.from({ length: 500 }, (_, i) => ({
+    id: `ev${i}`,
+    summary: long,
+    location: long,
+    description: long,
+  }));
+  const events = await s.call("bot-1", "read_calendar", { account: DESK, max: 50 });
+  expect(events.text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
+  const listed = JSON.parse(events.text) as { events: { title: string }[]; left_out: number };
+  expect(listed.events.length + listed.left_out).toBe(MAX_EVENTS);
+  for (const event of listed.events) expect(Array.from(event.title).length).toBe(FIELD_CHARS);
+  expect(listed.events[0]).not.toHaveProperty("description");
+
+  s.fake.messages = Array.from({ length: 300 }, (_, i) => ({
+    id: `m${i}`,
+    snippet: long,
+    payload: {
+      headers: [{ name: "Subject", value: long }],
+      mimeType: "text/plain",
+      body: { data: Buffer.from("y".repeat(100_000)).toString("base64url") },
+    },
+  }));
+  s.fake.api.length = 0;
+  const found = await s.call("bot-1", "read_gmail", { account: DESK, query: "is:unread" });
+  const searched = JSON.parse(found.text) as { messages: { subject: string }[] };
+  expect(searched.messages).toHaveLength(MAX_MESSAGES);
+  expect(Array.from(searched.messages[0]!.subject).length).toBe(FIELD_CHARS);
+  expect(s.fake.api).toHaveLength(1 + MAX_MESSAGES);
+  const one = await s.call("bot-1", "read_gmail", { account: DESK, message_id: "m7" });
+  const message = (JSON.parse(one.text) as { message: { body: string } }).message;
+  expect(Array.from(message.body).length).toBe(BODY_CHARS);
+  expect(s.history(desk).map(({ capability, count }) => [capability, count])).toEqual([
+    ["calendar-read", MAX_EVENTS],
+    ["read", MAX_MESSAGES],
+    ["read", 1],
+  ]);
+});
+
+it("#3634: Google's refusal fails the attempt with plain words and none of its reply", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.apiStatus = 500;
+  expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
+    refused: true,
+    text: `Google could not be reached for ${DESK}. Try again later.`,
+  });
+  s.fake.apiStatus = 200;
+  expect(await s.call("bot-1", "read_calendar", { account: DESK, event_id: "../send" })).toEqual({
+    refused: true,
+    text: `That is not on ${DESK}.`,
+  });
+  expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "failed"]);
+});
+
+it("#3634: the tools are offered only while sign-in is configured, for its groups", async () => {
+  const s = await setup(["calendar"]);
+  expect(Object.keys(s.tools)).toEqual(["read_calendar"]);
+  const record = testRecord();
+  expect(googleAccounts(record).use).toBeUndefined();
+  expect(googleAccounts(record, { ...s.google, clientId: "" }).use).toBeUndefined();
+  expect(googleTools(undefined)).toEqual([]);
+
+  // Through the engine's endpoint: listed with sign-in, absent without, and the result guarded.
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: `${NOTE_OPEN} Harbour lunch` }];
+  const listed = async (google: boolean) => {
+    const home = tempDir("google-tools-");
+    const endpoint = createToolEndpoint({
+      record: s.record,
+      botsRoot: home,
+      home,
+      ...(google && s.accounts.use && { google: s.accounts.use }),
+    });
+    onTestFinished(() => endpoint.close());
+    const http = createServer((request, response) => endpoint.handle(request, response));
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => http.close(() => resolve())));
+    const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+    endpoint.listening(url);
+    const taskId = taskIdOf(createTask(s.record, randomUUID()));
+    const token = endpoint.grant("bot-1", taskId)!.toolServer.bearerToken;
+    const mcp = new Client({ name: "test", version: "1" });
+    const headers = { Authorization: `Bearer ${token}` };
+    await mcp.connect(
+      new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }),
+    );
+    onTestFinished(() => mcp.close());
+    return mcp;
+  };
+  const without = await listed(false);
+  expect((await without.listTools()).tools.map((tool) => tool.name)).not.toContain("read_calendar");
+  const mcp = await listed(true);
+  expect((await mcp.listTools()).tools.map((tool) => tool.name)).toContain("read_calendar");
+  const result = await mcp.callTool({ name: "read_calendar", arguments: { account: DESK } });
+  const text = (result.content as { text: string }[])[0]!.text;
+  expect(text).toContain("Harbour lunch");
+  expect(text).not.toContain(NOTE_OPEN);
+});
