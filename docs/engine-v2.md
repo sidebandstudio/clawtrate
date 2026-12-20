@@ -190,6 +190,8 @@ The standalone Mac engine ships without an app bundle. Only the desktop app carr
 
 The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Neither the engine nor the app starts it. Its tests use a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
 
+The [engine side](../packages/engine/src/mac/connection.ts) checks the connection program’s signature and file identity. Inspecting the Mac returns one status. A ready result permits one handoff. Only the same live request that found the app missing can pass the verified archive to the installer after Allow. The installer discards a cancelled request. The private stream lasts until Stop or disconnect, even after the program that delivered it exits.
+
 The following behavior applies to tests with a Mac host attached.
 
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
