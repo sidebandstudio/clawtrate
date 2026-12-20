@@ -17,10 +17,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  askBecame,
   askLabel,
+  asksListed,
+  askTaken,
   attemptAfter,
   attemptDone,
   attemptFor,
+  attemptHeld,
   attemptOn,
   choiceGoneWords,
   choicesUsable,
@@ -30,6 +34,7 @@ import {
   FILL_EXAMPLE,
   FIRST_REQUEST_EXAMPLE,
   firstRequestAsk,
+  heldAskFor,
   keptAttempt,
   listedSince,
   placeOnce,
@@ -37,7 +42,9 @@ import {
   unconfirmedWords,
   unsentDraft,
   type CreateChoices,
+  type HeldAsk,
 } from "../src/bots/first-request.ts";
+import type { SetupAsk } from "../src/bots/setup-ask.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -534,5 +541,105 @@ describe("New bot's first request", () => {
     expect(requestLine("Juniper", "", "Create bot", 1)).toBe(
       "Optional. Leave it empty and Create bot just opens Juniper's chat.",
     );
+  });
+
+  it("#3734: a Create answered once the dialog stands on another engine stays with its own, held, under its id", () => {
+    const going = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
+    const held = attemptHeld(going);
+    expect(held).toEqual({ ...going, unconfirmed: true });
+    expect(keptAttempt(ON)).toEqual(held);
+    expect(keptAttempt("another")).toBeNull();
+    // Back on its engine, the next try goes under the same id, with what its press chose and sent.
+    const again = attemptFor(held, held.request, ["otto", "ada"], ON, { ...CHOSE, name: "Other" });
+    expect(again).toMatchObject({ id: going.id, request: "Plan my week.", choices: CHOSE });
+    attemptDone(ON);
+  });
+});
+
+describe("Refused first requests, kept per engine and bot", () => {
+  const request = (botId: string, refused?: string): SetupAsk => ({
+    botId,
+    text: `Something for ${botId}.`,
+    stamp: STAMP,
+    state: refused ? "unasked" : "send",
+    request: true,
+    ...(refused ? { refused } : {}),
+  });
+  const setUp = (botId: string): SetupAsk => ({
+    botId,
+    text: "Set yourself up.",
+    stamp: STAMP,
+    state: "unasked",
+  });
+
+  it("#3734: another bot made, with or without a request, never clears a request not sent yet", () => {
+    const ada = request("ada", "Refused.");
+    let held = askTaken([], ada, ON);
+    held = askTaken(held, null, ON);
+    expect(heldAskFor(held, ON, "ada")).toBe(ada);
+    const otto = request("otto");
+    held = askTaken(held, otto, ON);
+    expect(heldAskFor(held, ON, "ada")).toBe(ada);
+    expect(heldAskFor(held, ON, "otto")).toBe(otto);
+    // Only on its own engine.
+    expect(heldAskFor(held, "another", "ada")).toBeNull();
+  });
+
+  it("#3734: an ask for the same bot on the same engine takes its place, and another engine's stays", () => {
+    const there = request("ada", "Refused there.");
+    const here = request("ada", "Refused here.");
+    let held = askTaken([], there, "another");
+    held = askTaken(held, here, ON);
+    const newer = request("ada");
+    held = askTaken(held, newer, ON);
+    expect(held.map((each) => [each.on, each.ask])).toEqual([
+      ["another", there],
+      [ON, newer],
+    ]);
+  });
+
+  it("#3734: an ask to set up gives way to the next ask, as the one ask held always did", () => {
+    let held = askTaken([], setUp("ada"), ON);
+    held = askTaken(held, null, ON);
+    expect(heldAskFor(held, ON, "ada")).toBeNull();
+    held = askTaken(askTaken([], setUp("ada"), ON), request("otto"), ON);
+    expect(heldAskFor(held, ON, "ada")).toBeNull();
+  });
+
+  it("#3734: a request goes once it is sent, and a refusal is kept in its place", () => {
+    const ada = request("ada");
+    const otto = request("otto", "Refused.");
+    const held = askTaken(askTaken([], otto, ON), ada, ON);
+    const sending: SetupAsk = { ...ada, state: "sending" };
+    const going = askBecame(held, ada, sending);
+    expect(heldAskFor(going, ON, "ada")).toBe(sending);
+    const refused: SetupAsk = { ...ada, state: "unasked", refused: "No." };
+    expect(heldAskFor(askBecame(going, sending, refused), ON, "ada")).toBe(refused);
+    const sent = askBecame(going, sending, null);
+    expect(heldAskFor(sent, ON, "ada")).toBeNull();
+    expect(heldAskFor(sent, ON, "otto")).toBe(otto);
+  });
+
+  it("#3734: a request goes with its bot once the engine no longer lists it as it was made", () => {
+    const ada = request("ada", "Refused.");
+    const there = request("ada", "Refused there.");
+    const held: HeldAsk[] = [
+      { ask: ada, on: ON },
+      { ask: there, on: "another" },
+    ];
+    // Not listed yet, as right after Create: kept.
+    expect(asksListed(held, ON, [])).toBe(held);
+    const listed = asksListed(held, ON, [{ id: "ada", createdAt: 5 }]);
+    expect(listed).toEqual([
+      { ask: ada, on: ON, listed: { made: 5 } },
+      { ask: there, on: "another" },
+    ]);
+    // Read again with nothing changed: the same.
+    expect(asksListed(listed, ON, [{ id: "ada", createdAt: 5 }])).toBe(listed);
+    // Removed, or made again under the same id: let go. Another engine's stays.
+    expect(asksListed(listed, ON, [])).toEqual([{ ask: there, on: "another" }]);
+    expect(asksListed(listed, ON, [{ id: "ada", createdAt: 9 }])).toEqual([
+      { ask: there, on: "another" },
+    ]);
   });
 });

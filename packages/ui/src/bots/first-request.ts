@@ -219,6 +219,17 @@ export function attemptAfter(
 export const attemptDone = (on: string, first = false) => remember(keptAt(first, on), null);
 
 /**
+ * A Create answered once the dialog no longer stood on its engine: it stays with that engine, held
+ * as one whose answer was lost, so the dialog sends it again under the same id once that engine is
+ * current, and finishes it there as the press would have.
+ */
+export function attemptHeld(attempt: CreateAttempt, first = false): CreateAttempt {
+  const held = { ...attempt, unconfirmed: true };
+  remember(keptAt(first, attempt.on), held);
+  return held;
+}
+
+/**
  * Words typed in the request field that a press didn't send (#3734): a filled field with Create,
  * which sends nothing; words typed while a Create waited, for the Create that went by itself; an
  * edit made since a Create and ask press. Never sent by itself, they wait in the new bot's message
@@ -260,4 +271,65 @@ export function firstRequestAsk(
   if (text === "") return undefined;
   const id = attempt ? `${attempt.id}:ask` : randomId();
   return { botId, text, stamp, state: "send", id, request: true };
+}
+
+/**
+ * An ask the shell holds for a bot's main conversation: the engine it was made on (`on`) and, once
+ * that engine has listed its bot, when that bot was made (`listed`).
+ */
+export type HeldAsk = { ask: SetupAsk; on: string | null; listed?: { made: number | undefined } };
+
+/**
+ * What the shell holds once a bot is made, or asked from its Settings (`ask`, none for a bot made
+ * with nothing to send): `ask` in place of that bot's own on that engine. A first request that
+ * wasn't sent yet stays, for its engine and bot, until it goes or its bot is removed: another bot
+ * never clears it. Any other ask gives way, as the one ask held always did.
+ */
+export function askTaken(
+  held: readonly HeldAsk[],
+  ask: SetupAsk | null,
+  on: string | null,
+): HeldAsk[] {
+  const kept = held.filter(
+    (each) => each.ask.request === true && !(ask && each.on === on && each.ask.botId === ask.botId),
+  );
+  return ask ? [...kept, { ask, on }] : kept;
+}
+
+/** The ask held for this bot on this engine, if any. */
+export const heldAskFor = (held: readonly HeldAsk[], on: string | null, botId: string) =>
+  held.find((each) => each.on === on && each.ask.botId === botId)?.ask ?? null;
+
+/** What is held once the ask `was` became `now`: let go once sent (null). */
+export const askBecame = (held: readonly HeldAsk[], was: SetupAsk, now: SetupAsk | null) =>
+  now === null
+    ? held.filter((each) => each.ask !== was)
+    : held.map((each) => (each.ask === was ? { ...each, ask: now } : each));
+
+/**
+ * What is held against the whole list of bots the engine `on` reads (a list cut at its bound says
+ * nothing of a bot past it): an ask notes its bot's making the first time the bot is listed, and
+ * is let go once no bot is listed as it was made, so a bot made again under the same id is never
+ * offered the removed one's. The same array when nothing changes.
+ */
+export function asksListed(
+  held: readonly HeldAsk[],
+  on: string,
+  bots: readonly { id: string; createdAt?: number }[],
+): readonly HeldAsk[] {
+  let changed = false;
+  const next: HeldAsk[] = [];
+  for (const each of held) {
+    if (each.on !== on) {
+      next.push(each);
+      continue;
+    }
+    const bot = bots.find((one) => one.id === each.ask.botId);
+    if (!each.listed) {
+      if (bot) changed = true;
+      next.push(bot ? { ...each, listed: { made: bot.createdAt } } : each);
+    } else if (bot && bot.createdAt === each.listed.made) next.push(each);
+    else changed = true;
+  }
+  return changed ? next : held;
 }

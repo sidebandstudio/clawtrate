@@ -57,6 +57,7 @@ import {
   attemptAfter,
   attemptDone,
   attemptFor,
+  attemptHeld,
   attemptOn,
   choicesUsable,
   choiceGoneWords,
@@ -486,6 +487,10 @@ export function NewBot({
   // isn't part of the bot: a press may change it.
   const held = own?.unconfirmed === true;
   const heldChoices = held ? own.choices : null;
+  // On the engine, from a press until its answer and while a Create is held: Back and what the bot
+  // is made with stay as sent. A change meanwhile would leave the Create's answer with nothing to
+  // finish: the bot made, and its request never sent.
+  const holding = held || (preparing && connection.engine === true);
   // Never while a Create is held: a reconnect or a read since changes nothing it was sent with.
   if (
     draft.chosenOn &&
@@ -750,8 +755,15 @@ export function NewBot({
         ...(tried ? { commandId: tried.id } : {}),
       });
       const { botId } = made;
-      // The Create is answered: the next press is a new one, whatever the dialog shows by then.
       if (tried) {
+        // Answered once the dialog stood on another engine: the Create stays with its own, held,
+        // and goes again there under the same id, to finish as the press would have.
+        if (!matchesOpening(bridge.getState().connection)) {
+          const kept = attemptHeld(tried, first);
+          if (open.current) setAttempt(kept);
+          return null;
+        }
+        // The Create is answered: the next press is a new one, whatever the dialog shows by then.
         attemptDone(tried.on, first);
         if (open.current) setAttempt(null);
       }
@@ -1263,8 +1275,8 @@ export function NewBot({
   } else {
     head = (
       <header className="b-head">
-        {/* Not while a Create may have made the bot: what it sent stays as it is shown. */}
-        {!held && back("Back to the picture", () => setStep("look"))}
+        {/* Not while a Create may make the bot: what it sent stays as it is shown. */}
+        {!holding && back("Back to the picture", () => setStep("look"))}
         <h2 id="create-title" tabIndex={-1}>
           Runs on
         </h2>
@@ -1378,7 +1390,7 @@ export function NewBot({
           bots={bots}
           chosen={draft.account}
           onChoose={choose}
-          disabled={!admin || held}
+          disabled={!admin || holding}
           gatewayLine=""
           now={now}
           engine={{ computer }}
@@ -1402,7 +1414,7 @@ export function NewBot({
               model={draft.model}
               list={list}
               effort={shownEffort}
-              disabled={!admin || held}
+              disabled={!admin || holding}
               onModel={(model, row) =>
                 setDraft((was) => ({ ...was, model, effort: effortFor(row, was.effort) }))
               }
@@ -1419,7 +1431,7 @@ export function NewBot({
               choices={ASK_FIRST_CHOICES}
               value={draft.permissions ?? "ask"}
               onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
-              disabled={held}
+              disabled={holding}
             />
           </>
         )}
