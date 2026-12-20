@@ -273,6 +273,12 @@ interface Archived {
    * file held it, and the text of the item that followed it, null for none.
    */
   merged?: { cut: string; next: string | null };
+  /**
+   * For a bot's correction: the old item and the one holding `replacedBy` as the file held them,
+   * list mark, link addresses and line breaks with them. Undo puts back `was` exactly, and only
+   * while the item still holds `now` exactly.
+   */
+  held?: { was: string; now: string };
   /** When the replacement was undone. */
   undone?: number;
 }
@@ -395,7 +401,7 @@ function replacedLine(
   text: string,
   by: MemorySource,
   at: number,
-  more: Pick<Archived, "wrote" | "id" | "merged"> = {},
+  more: Pick<Archived, "wrote" | "id" | "merged" | "held"> = {},
 ): string {
   const saved = place.record.memoryRows().kept(keyOf(botId, file)).get(was) ?? {
     source: { by: "earlier" as const },
@@ -422,7 +428,7 @@ function recordReplaced(
   text: string,
   by: MemorySource,
   at: number,
-  more?: Pick<Archived, "wrote" | "id" | "merged">,
+  more?: Pick<Archived, "wrote" | "id" | "merged" | "held">,
 ): string {
   const line = replacedLine(place, botId, file, was, text, by, at, more);
   changeArchive(place, botId, archiveOf(file), (content) => withLine(content, line));
@@ -606,14 +612,23 @@ export function replace(
             done = { was: found.text, text: found.text };
             return undefined;
           }
+          // Read as an item, as `remember` reads a save: `Bring **tea**.` is `Bring tea.`.
+          const edited = changeMemoryItem(content, found, line);
+          const wrote = memoryItems(edited).find((each) => each.start === found.start);
           // Already an item of its own: the old one goes, so neither stands twice.
-          const same = items.find((each) => each !== found && oneLine(each.text) === line);
-          const next = changeMemoryItem(content, found, same === undefined ? line : null);
-          const now =
-            same?.text ?? memoryItems(next).find((each) => each.start === found.start)?.text;
+          const same =
+            wrote === undefined
+              ? undefined
+              : items.find((each) => each !== found && oneLine(each.text) === oneLine(wrote.text));
+          const next = same === undefined ? edited : changeMemoryItem(content, found, null);
+          const now = same ?? wrote;
           if (now === undefined || memoryItems(next).length !== items.length - (same ? 1 : 0)) {
             throw new BotError("invalid", "that text would not stay one item there");
           }
+          const held = {
+            was: content.slice(found.start, found.end),
+            now: (same === undefined ? edited : content).slice(now.start, now.end),
+          };
           const id = randomBytes(9).toString("base64url");
           // Into an item already there: that item keeps who saved it, and the old one can go back
           // beside it, where it was.
@@ -630,11 +645,12 @@ export function replace(
                     next: items[items.indexOf(found) + 1]?.text ?? null,
                   },
                 };
-          entry = recordReplaced(place, botId, file, found.text, now, source, at, {
+          entry = recordReplaced(place, botId, file, found.text, now.text, source, at, {
             id,
+            held,
             ...merged,
           });
-          done = { was: found.text, text: now, id };
+          done = { was: found.text, text: now.text, id };
           return next;
         },
         source,
@@ -692,6 +708,22 @@ export interface ChangeRef {
 
 type Replaced = Archived & { replacedBy: string };
 
+/** A tool row shows at most this many characters of its title. */
+const ROW_TITLE_CHARS = 60;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * A text as the app's tool row shows it, the same as `engineRowTitle` in `@clawtrate/core`, which
+ * the engine doesn't depend on: one line, cut with an ellipsis past its length; null for none.
+ */
+export function rowTitle(value: string): string | null {
+  const text = value.replace(/[\p{Cc}\s]+/gu, " ").trim();
+  if (text === "") return null;
+  const cut =
+    text.length > ROW_TITLE_CHARS ? `${text.slice(0, ROW_TITLE_CHARS - 1).trimEnd()}…` : text;
+  return cut.replace(LONE_SURROGATE, "�");
+}
+
 /**
  * The replacement `ref` names, its line in the archive it was found in, and the file it was made
  * in, chosen by that archive. One kept with its call's work item is found by that alone; one
@@ -716,14 +748,12 @@ function changeOf(
   let found =
     ref.itemId === undefined ? undefined : made.find(({ entry }) => entry.row === ref.itemId);
   if (found === undefined) {
-    // A row's title is cut with an ellipsis past its length.
-    const start = ref.title.endsWith("…") ? ref.title.slice(0, -1) : ref.title;
-    const unplaced = made.filter(({ entry }) => entry.row === undefined);
-    const exact = unplaced.filter(({ entry }) => entry.replacedBy === ref.title);
-    const like =
-      exact.length > 0
-        ? exact
-        : unplaced.filter(({ entry }) => start !== "" && entry.replacedBy.startsWith(start));
+    // Compared as the rows show them, so two whose rows read the same are never told apart.
+    const title = rowTitle(ref.title);
+    const like = made.filter(
+      ({ entry }) =>
+        entry.row === undefined && title !== null && rowTitle(entry.replacedBy) === title,
+    );
     if (like.length > 1) {
       throw new BotError(
         "invalid",
@@ -768,7 +798,12 @@ function standing(
     const item = items.find(
       (each) => oneLine(each.text) === oneLine(text) && sameKept(kept.get(each.text), saved),
     );
-    if (item !== undefined) return { state: passed.size === 0 ? "done" : "changed", item };
+    if (item !== undefined) {
+      // The same words can hold another link address: done only while it holds what was written.
+      const held = entry.held?.now;
+      const same = held === undefined || content.slice(item.start, item.end) === held;
+      return { state: passed.size === 0 && same ? "done" : "changed", item };
+    }
     const next = lineage
       .filter((each) => oneLine(each.text) === oneLine(text) && sameKept(each.saved, saved))
       .reduce<Archived | undefined>(
@@ -861,9 +896,22 @@ export function revert(
           }
           back = there?.text ?? entry.text;
         } else {
-          next = changeMemoryItem(content, now, there === undefined ? was : null);
+          // Put back as the file held it, link addresses and line breaks with it.
+          const old = entry.held?.was;
+          next =
+            there !== undefined
+              ? changeMemoryItem(content, now, null)
+              : old === undefined
+                ? changeMemoryItem(content, now, was)
+                : content.slice(0, now.start) + old + content.slice(now.end);
           back = there?.text ?? memoryItems(next).find((each) => each.start === now.start)?.text;
-          if (back === undefined) throw new BotError("invalid", "the file would hide it");
+          if (
+            back === undefined ||
+            oneLine(back) !== was ||
+            memoryItems(next).length !== items.length - (there === undefined ? 0 : 1)
+          ) {
+            throw new BotError("invalid", "the file would hide it");
+          }
           // As an edit, so a change made from an earlier read can tell what it reads now.
           const kept = place.record.memoryRows().kept(keyOf(botId, file));
           lineage = replacedLine(place, botId, file, now.text, back, PERSON, at, {

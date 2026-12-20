@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { engineRowTitle } from "../../core/src/runs.ts";
 import type * as Bots from "../src/bots/index.ts";
 import {
   createBot,
@@ -21,6 +22,7 @@ import {
   replace,
   restore,
   revert,
+  rowTitle,
   seeMemory,
   watchMemory,
   writtenByPerson,
@@ -614,8 +616,8 @@ describe("an item a bot replaces in place", () => {
 describe("Undo of a correction holds to the change its receipt shows", () => {
   /** What the app has of a correction: its turn, the id of its row, and the row's title. */
   type Receipt = { turnId: string; row: string; title: string };
-  /** A row's title as the app shows it: cut with an ellipsis past 60 characters. */
-  const shown = (text: string) => (text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text);
+  /** A row's title as the app shows it. */
+  const shown = (text: string) => engineRowTitle(text)!;
   let rows = 0;
   type Place = ReturnType<typeof setUp>["place"];
 
@@ -637,7 +639,8 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
     const done = replace(place, id, TASK, scope, item, text, by, at);
     const row = `item-${++rows}`;
     if (placed) placeChange(place, id, done!.id!, row);
-    return { turnId, row, title: shown(text) };
+    // The row is titled by the item's words as the change left them.
+    return { turnId, row, title: shown(done!.text) };
   }
   const undo = (place: Place, id: string, receipt: Receipt, at: number) =>
     revert(place, id, { turnId: receipt.turnId, itemId: receipt.row, title: receipt.title }, at);
@@ -770,5 +773,134 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
     expect(() => read(place, id, one)).toThrow(apart);
     expect(() => undo(place, id, one, 3000)).toThrow(apart);
     expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe(before);
+  });
+
+  it("#3736: Undo puts the old item back as the file held it, a link's address and its line breaks with it", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(
+      file,
+      "- [Studio key code](https://example.com/key)\n\n- Call the tuner\n  before noon.\n",
+    );
+    seeMemory(place, id, TASK);
+    const before = readFileSync(file, "utf8");
+    const key = correct(
+      place,
+      id,
+      "bot",
+      "Studio key code",
+      "The studio key code changed.",
+      "turn-2",
+      2000,
+    );
+    const tuner = correct(
+      place,
+      id,
+      "bot",
+      "Call the tuner before noon.",
+      "Call the tuner after lunch.",
+      "turn-3",
+      2100,
+    );
+    undo(place, id, key, 3000);
+    undo(place, id, tuner, 3100);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("#3736: an edit since that keeps the words and changes only a link's address is newer, and Undo leaves it", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    addItem(place, id, "bot", "Tickets at the box office.", undefined, 1000);
+    const receipt = correct(
+      place,
+      id,
+      "bot",
+      "Tickets at the box office.",
+      "[Tickets](https://example.com/spring)",
+      "turn-2",
+      2000,
+    );
+    changeItem(
+      place,
+      id,
+      listMemory(place, id).items[0]!.id,
+      "[Tickets](https://example.com/autumn)",
+      3000,
+    );
+    const before = readFileSync(file, "utf8");
+    expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Tickets" });
+    expect(() => undo(place, id, receipt, 4000)).toThrow(
+      "that memory changed since: it now says “Tickets”, so nothing was put back",
+    );
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("#3736: row-less changes whose rows read the same are refused, even when one's own words end in an ellipsis", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    const start = "Rehearse the second movement slowly with the metronome at 6";
+    expect(start).toHaveLength(59);
+    addItem(place, id, "bot", "Warm up.", undefined, 1000);
+    addItem(place, id, "bot", "Cool down.", undefined, 1000);
+    const long = correct(
+      place,
+      id,
+      "bot",
+      "Warm up.",
+      `${start}0, then 72.`,
+      "turn-2",
+      2000,
+      false,
+    );
+    const cut = correct(place, id, "bot", "Cool down.", `${start}…`, "turn-2", 2001, false);
+    expect(long.title).toBe(cut.title);
+    const before = readFileSync(file, "utf8");
+    const apart = "that change can't be told apart from another the bot made in that turn";
+    for (const receipt of [long, cut]) {
+      expect(() => read(place, id, receipt)).toThrow(apart);
+      expect(() => undo(place, id, receipt, 3000)).toThrow(apart);
+    }
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("#3736: a correction whose words, read as an item, are an item already leaves that item's line as it is", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    addItem(place, id, "bot", "Pack the red folder.", undefined, 1000);
+    addItem(place, id, "bot", "Pack the blue folder.", undefined, 1200);
+    const before = readFileSync(file, "utf8");
+    const receipt = correct(
+      place,
+      id,
+      "bot",
+      "Pack the red folder.",
+      "Pack the **blue** folder.",
+      "turn-2",
+      2000,
+    );
+    expect(readFileSync(file, "utf8")).toBe("\n- Pack the blue folder.\n");
+    expect(read(place, id, receipt)).toMatchObject({
+      state: "done",
+      current: "Pack the blue folder.",
+    });
+    undo(place, id, receipt, 3000);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(listMemory(place, id).items.map(({ text, updatedAt }) => [text, updatedAt])).toEqual([
+      ["Pack the red folder.", 1000],
+      ["Pack the blue folder.", 1200],
+    ]);
+  });
+
+  it("#3736: the engine reads a row's title the way the app shows it", () => {
+    for (const text of [
+      "Short.",
+      "  Two\tlines\n of it ",
+      `${"x".repeat(59)}…`,
+      `${"Long words ".repeat(8)}end.`,
+      `${"y".repeat(58)}🌊🌊`,
+      " \n ",
+    ]) {
+      expect(rowTitle(text)).toBe(engineRowTitle(text));
+    }
   });
 });
