@@ -1734,10 +1734,30 @@ export function Chat({
     field.current = row;
     revealField();
   };
+  // Risen at the chat's end while the composer answers a card, the keyboard leaves only the card's
+  // foot in view on a short screen: its question and choices come into view instead (#3824).
+  const revealAnswered = () => {
+    const box = answering && following.current ? boxOf(`question:${answering.id}`) : undefined;
+    if (!box) return;
+    const y = revealOffset(box, {
+      scrollY: scrollY.current,
+      view: visibleHeight(),
+      content: extent.current.content,
+      band: readingTop,
+      gap: S["space-2"],
+    });
+    if (y === scrollY.current) return;
+    rewrap.current.place = null;
+    void scroller.current?.scrollToOffset({ offset: y, animated: true });
+    scrollY.current = y;
+  };
   // Once the keyboard has risen, and the list's foot with it.
   const revealNow = useRef(revealField);
   useLayoutEffect(() => {
-    revealNow.current = revealField;
+    revealNow.current = () => {
+      revealField();
+      revealAnswered();
+    };
   });
   useEffect(() => {
     const shown = Keyboard.addListener("keyboardDidShow", () => revealNow.current());

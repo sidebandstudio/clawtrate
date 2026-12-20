@@ -1038,7 +1038,7 @@ function useRunNow(
   if (note?.status === "queued" && (running || routine.lastRunAt !== note.lastRunAt)) setNote(null);
   useEffect(() => {
     if (note?.status !== "already") return;
-    const timer = setTimeout(() => setNote(null), 4000);
+    const timer = setTimeout(() => setKept(null), 4000);
     return () => clearTimeout(timer);
   }, [note]);
 
