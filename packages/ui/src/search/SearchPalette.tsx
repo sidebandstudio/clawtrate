@@ -40,7 +40,12 @@ import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
-import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../settings-meta.ts";
+import {
+  SETTINGS_SECTIONS,
+  sectionNameOn,
+  sectionsOn,
+  type SettingsSection,
+} from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
@@ -221,7 +226,7 @@ export function settingEntries(
   engine: boolean,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   if (!engine) return SETTINGS_SECTIONS;
-  return SETTINGS_SECTIONS.map(([section, name, line]) =>
+  return sectionsOn(true).map(([section, name, line]) =>
     section === "gateway"
       ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
       : [section, sectionNameOn(true, section, name), ENGINE_NAME_ONLY.has(section) ? null : line],

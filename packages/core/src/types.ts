@@ -376,6 +376,8 @@ export type Bot = {
   canUseMac?: boolean;
   /** On the engine, whether the person's profile goes into the bot's turns. */
   usesProfile?: boolean;
+  /** On the engine, goes up each time its agent reports a new list of skills and commands. */
+  commandsRev?: number;
   /**
    * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
    * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while
@@ -1394,8 +1396,25 @@ export type DiscoveryState = {
   botsRead?: ReadStamp | null;
 };
 
+/** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
+export type BotHome = {
+  id: string;
+  name: string;
+  kind?: "here" | "code" | "ssh";
+  current: boolean;
+  connected: boolean;
+  gatewayId?: string | null;
+  bots: Bot[];
+  tasksByBot: Record<string, Task[]>;
+  sidebar?: SidebarState;
+};
+
 export type ClawtrateState = {
   connection: ConnectionState;
+  /** Stable across reconnects, including when this is the only home. */
+  botHomeId?: string;
+  /** Includes the focused home when there is more than one. */
+  botHomes?: BotHome[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];

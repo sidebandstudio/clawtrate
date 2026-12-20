@@ -314,9 +314,11 @@ export interface TurnRunner {
    * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
    * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
    * message. Starts nothing and records nothing. Undefined when the task or its bot is gone.
+   * `title`: what stands for the task's title, when it has none yet.
    */
   preview(
     taskId: string,
+    title?: string,
   ): Promise<{ bot: BotSetup; parts: readonly ContextPart[]; note: string } | undefined>;
 }
 
@@ -1193,6 +1195,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (event.type === "session") return onSession(taskId, held, event);
     if (event.type === "notice") return onNotice(taskId, held, event);
     if (event.type === "limits") {
+      // An old session can still be finishing a turn after a replacement folder was confirmed.
+      if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
       // The record merges it into what it has, and keeps nothing when nothing changed.
       commitAs(taskId, `limits:${randomUUID()}`, "subscription.limits", {
         subscriptionId: held.subscription,
@@ -1931,9 +1935,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   return {
     handlers,
     closeBot,
-    async preview(taskId) {
-      const { task, messages } = record.snapshot(taskId);
-      if (task === undefined) return undefined;
+    async preview(taskId, title) {
+      const { task: found, messages } = record.snapshot(taskId);
+      if (found === undefined) return undefined;
+      const task = title === undefined ? found : { ...found, title };
       const bot = await (resolveBot.preview ?? resolveBot)(task.botId, task.id);
       const adapter = bot && agents.get(bot.agent);
       const start = bot && startOf(task, messages, bot, adapter);
@@ -1948,7 +1953,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : carriedOn(task, bot, adapter, confirmedHome(bot)).resume === null
             ? start.told
             : undefined;
-      const note = situation!.note(task, told);
+      const note = situation!.note(task, told, title);
       return { bot, parts: start.parts, note: note.context };
     },
     async close() {

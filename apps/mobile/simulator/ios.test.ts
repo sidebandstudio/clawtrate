@@ -158,6 +158,7 @@ import {
 } from "./harness.ts";
 import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
 import { endInView, readSheet, sheetNumbers } from "./forget-sheet.ts";
+import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
@@ -1192,7 +1193,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-235: on iPhone, Settings names each limit in the app's words, not the agent's own",
+    "on the engine: F-235: on iPhone, Settings names each limit by its plan and in the app's words, not the agent's own, a short window's reset as a time",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -1208,9 +1209,10 @@ describe("the iOS app", () => {
           (task) => task.key === key && task.status === "done",
         ),
       );
-      // Each row reads as one element, its name in a sentence: "Codex's 5-hour limit: 42% used, …".
-      const row = (name: string, percent: number) =>
-        `Codex's ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
+      // The plan reads as one element, by its name, the window with the least left first and the
+      // other after it: "Your ChatGPT plan: 42% used, resets today at 3:40 PM, weekly limit 18% used."
+      const plan =
+        "Your ChatGPT plan[^:]*: 42% used, (resets (today|tomorrow) at \\d{1,2}:\\d{2}.[AP]M, )?weekly limit 18% used\\.";
       launch({ fresh: true, engine: true });
       await steps("engine-usage-limit-words", [
         waitFor({ id: "home" }, 120_000),
@@ -1219,8 +1221,7 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-open" }, 20_000),
         tap({ id: "usage-open" }),
         waitFor({ id: "usage-screen" }, 20_000),
-        waitFor(row("5-hour", 42), 60_000),
-        see(row("weekly", 18)),
+        waitFor(plan, 60_000),
         still,
       ]);
       // No window is named by the agent's own id, as a heading or in its sentence.
@@ -3796,7 +3797,7 @@ describe("the iOS app", () => {
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
-      // An added subscription, which Providers can rename.
+      // An added subscription, which Subscriptions can rename.
       const subscriptionHome = mkdtempSync(join(tmpdir(), "clawtrate-ios-frame-"));
       onTestFinished(() => rmSync(subscriptionHome, { recursive: true, force: true }));
       const {
@@ -4013,6 +4014,9 @@ describe("the iOS app", () => {
           tap("Reply"),
           waitFor({ id: "reply-bar" }, 10_000),
           typeInto("composer-field", "And the logs"),
+          // The cover's keyboard can move Send after Maestro reads its position.
+          dismissKeyboard,
+          still,
           tap({ id: "send" }),
           waitFor(lit("Noted: And the logs"), 120_000),
           waitFor({ id: "reply-quote" }, 60_000),
@@ -4281,6 +4285,72 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #3599: on iPhone, a bot's profile has the Mac's settings sections in order, Instructions first, with each moved row once and in its own section",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Juniper"]));
+      const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
+      // Notifications has its section only once iOS lets them. The Duo's iOS 27 Simulators don't
+      // start the notification service (#2868): there the profile has every other section.
+      const expected = isDuo
+        ? PROFILE_SECTION_IDS.filter((id) => id !== "bot-notifications")
+        : PROFILE_SECTION_IDS;
+      if (isDuo) launch({ fresh: true, engine: true });
+      else await allowFromSettings("3599-allow");
+      await steps("3599-profile", [
+        ...(isDuo ? [] : [tap({ id: "settings-close" })]),
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${juniper}` }),
+        ...openBotTasks(juniper!),
+        waitFor({ id: `bot-tasks-${juniper}` }, 20_000),
+        tap({ id: "bot-name", text: "Juniper" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo({ id: "profile-section-Instructions" }, "DOWN", SETTINGS_SCROLL_MS),
+        // Below the folded Duo's screen, and there once the instructions are read.
+        scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
+        still,
+      ]);
+      await shoot("3599-sections-top");
+      // Screen by screen down the profile: each screen's marks and rows in order, each once.
+      const seen = new Set<string>();
+      for (let page = 0; page < 15 && seen.size < expected.length; page++) {
+        if (page > 0)
+          await steps(`3599-page-${page}`, [
+            { swipe: { start: "50%,70%", end: "50%,40%", duration: 500 } },
+            still,
+          ]);
+        const at = await layout();
+        expect(sectionOrderProblems(at), `screen ${page}`).toEqual([]);
+        for (const id of expected) if (at.has(id)) seen.add(id);
+      }
+      expect(expected.filter((id) => !seen.has(id))).toEqual([]);
+      await shoot("3599-sections-end");
+      if (!canUnfold) return;
+      // The open Duo draws the same profile, in the same order, on its inner display.
+      try {
+        await duoPosture("upright");
+        // Unfolding can move the scroll, so any two of the profile's marks and rows will do.
+        const open = await until("the profile on the Duo's inner display", async () => {
+          const { entries } = duoEntries(/^/);
+          const at = new Map(
+            PROFILE_SECTION_IDS.map((id) => [
+              id,
+              entries.filter((e) => e.uniqueId === id).map((e) => ({ y1: e.frame.y })),
+            ]),
+          );
+          return [...at.values()].filter((boxes) => boxes.length > 0).length >= 2 ? at : null;
+        });
+        expect(sectionOrderProblems(open)).toEqual([]);
+        await shoot("3599-sections-upright");
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
+  it(
     "on the engine: F-791: on iPhone, Settings offers Update engine when a newer engine is out, and an engine not installed from a release says why it didn't update",
     { tags: ["engine"] },
     async () => {
@@ -4318,9 +4388,19 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("engine-update-ready", "dark");
-      // The update goes to the engine, whose program refuses it: not installed from a release.
-      await steps("engine-update-not-packaged", [
+      // Hold the engine's answer until the in-progress sheet has been read, including
+      // across a change of display. The app never gets an invented percentage or timeout.
+      await steps("engine-update-running", [
         tap({ id: "engine-update-start" }),
+        waitFor({ id: "engine-update-title", text: `${lit("Updating the engine on ")}.*` }, 30_000),
+        see({ id: "engine-update-line", text: lit("Downloading and checking the new version.") }),
+        notSee({ id: "engine-update-start" }),
+      ]);
+      await shootPostures("engine-update-running");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      behind.finishUpdate();
+      // The stand-in refuses the update as an engine not installed from a release would.
+      await steps("engine-update-not-packaged", [
         waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
         see({
           id: "engine-update-line",
@@ -4557,7 +4637,8 @@ describe("the iOS app", () => {
           waitFor(row),
           see({ id: `profile-task-${lit(backup)}` }),
           see({ id: "profile-new-task", text: "New task for Otto" }),
-          see({ id: "profile-routines" }),
+          // The rows under the tasks start with Files.
+          see({ id: "profile-files" }),
           notSee({ id: "profile-all-tasks" }),
         ]);
         if (canUnfold) {
@@ -5227,7 +5308,8 @@ describe("the iOS app", () => {
         const [pill] = boxes.get("title-pill")!;
         const [header] = boxes.get("chat-header")!;
         const [transcript] = boxes.get("transcript")!;
-        expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
+        // The row below the bar holds the task name when present and the face in an empty chat.
+        expect(Math.abs(transcript!.y1 - header!.y2)).toBeLessThanOrEqual(1);
         expect(boxes.has("conversation-tasks")).toBe(false);
         expect(back!.x2 < pill!.x1 || back!.x1 > pill!.x2).toBe(true);
         await shoot("engine-duo-chat-controls-folded");
@@ -7428,7 +7510,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-476 F-477: on iPhone, Settings › Providers lists each subscription with its state and the bots on it, renames an added one, and a bot opens",
+    "on the engine: F-476 F-477: on iPhone, Settings › Subscriptions lists each plan with its state and the bots on it, renames an added one, and a bot opens",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7452,7 +7534,10 @@ describe("the iOS app", () => {
         scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "providers-open" }),
         waitFor({ id: "providers" }, 20_000),
-        waitFor({ id: "provider-codex:codex", text: "Codex.*" }, 30_000),
+        waitFor(
+          { id: "provider-codex:codex", text: "Your ChatGPT plan.*Codex.*Signed in" },
+          30_000,
+        ),
         scrollTo({ id: `provider-bot-${valerian}`, text: "Valerian" }, "DOWN"),
         scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
       ]);
@@ -7920,10 +8005,9 @@ describe("the iOS app", () => {
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
             waitFor({ text: "Limits" }, 20_000),
-            waitFor({ text: "Codex.s .*limit: 42% used.*" }, 20_000),
-            scrollTo({ text: "Codex.s .*limit: 18% used.*" }, "DOWN"),
-            // Another check's silent subscription may be listed with it, in the same line.
-            scrollTo({ text: "No limits reported for .*Work.*" }, "DOWN"),
+            waitFor({ text: "Your ChatGPT plan.*: 42% used.*limit 18% used.*" }, 20_000),
+            // Another check's silent subscription says its plan's limits aren't shared yet.
+            scrollTo({ text: ".*Work\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
             notSee({ id: "usage-limits-retry" }),
             notSee({ id: "usage-limits-not-yet" }),
           ]);
@@ -8140,7 +8224,8 @@ describe("the iOS app", () => {
           ]);
           await shoot(`engine-profile-fast-${tag}`, "dark");
           await steps(`engine-profile-skills-${tag}`, [
-            scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
+            // Instructions is the profile's first section, above Model.
+            scrollTo({ id: "profile-AGENTS.md" }, "UP", SETTINGS_SCROLL_MS),
             see({ id: "profile-SOUL.md" }),
             // At the largest size on a folded Duo, scrolling to seed puts prune's centre under the header.
             {
@@ -8232,7 +8317,7 @@ describe("the iOS app", () => {
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
             // Spare was never read, so no time is said of it (#2211).
-            scrollTo({ text: "No limits reported for (.* and )?Spare\\." }, "DOWN"),
+            scrollTo({ text: ".*Spare\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);
@@ -8295,7 +8380,7 @@ describe("the iOS app", () => {
           await engineModel(url, credential, fern, "garden-small");
           await steps(`engine-fast-refused-ended-${tag}`, [
             scrollTo({ id: "profile-model-value", text: "Garden Small" }, "UP", SETTINGS_SCROLL_MS),
-            scrollTo({ text: "Instructions" }, "DOWN", SETTINGS_SCROLL_MS),
+            scrollTo({ id: "profile-routines" }, "DOWN", SETTINGS_SCROLL_MS),
             still,
           ]);
           await shoot(`engine-fast-refused-ended-${tag}`, "dark");
@@ -9158,7 +9243,6 @@ describe("the iOS app", () => {
           ...openProfile(otto!, "Otto"),
           waitFor({ id: "bot-job-value", text: lit(NOT_SET_YET) }, 30_000),
           see(JOB_ROW),
-          see({ id: "profile-routines" }),
           still,
         ]);
         await shoot("profile-tidy-no-job", "dark");
@@ -9183,13 +9267,16 @@ describe("the iOS app", () => {
           scrollTo(effort, "DOWN", SETTINGS_SCROLL_MS),
           notSee({ text: "Change effort" }),
           tap(effort),
-          waitFor({ id: "profile-effort-choice", text: "High" }, 30_000),
+          // A system menu over the form keeps the choices' words but not their ids.
+          waitFor("High", 30_000),
           still,
         ]);
         await shoot("profile-tidy-effort", "dark");
         await steps("profile-tidy-instruction", [
-          tap(effort),
-          notSee({ id: "profile-effort-choice" }),
+          closeMenu,
+          notSee("High"),
+          // Up to the job above it, so the row then comes in clear of the header.
+          scrollTo({ id: "bot-job" }, "UP", SETTINGS_SCROLL_MS),
           scrollTo({ id: "profile-AGENTS.md" }, "DOWN", SETTINGS_SCROLL_MS),
           still,
           ...tapUntilShown(
@@ -9204,26 +9291,17 @@ describe("the iOS app", () => {
           see({ id: "profile-document", text: lit("Water the beds at dawn.") }),
         ]);
         await shoot("profile-tidy-instruction", "dark");
-        // A memory file goes by what it holds; its page names the file one level down.
+        // On an engine, memory is one row named for what the bot keeps, with no file's name.
         await steps("profile-tidy-memory", [
           navBack("Profile"),
           waitFor({ id: "bot-profile" }, 20_000),
-          scrollTo({ id: "profile-MEMORY.md" }, "DOWN", SETTINGS_SCROLL_MS),
-          see({ id: "profile-MEMORY.md", text: "What Pip remembers.*" }),
+          scrollTo({ id: "profile-memories" }, "DOWN", SETTINGS_SCROLL_MS),
+          see({ id: "profile-memories", text: "What Pip remembers.*" }),
+          notSee({ text: ".*MEMORY\\.md.*" }),
           notSee("No notes yet"),
           still,
         ]);
         await shoot("profile-tidy-memory", "dark");
-        await steps("profile-tidy-memory-page", [
-          ...tapUntilShown(
-            { id: "profile-MEMORY.md" },
-            { id: "profile-file-name" },
-            "Open What Pip remembers",
-          ),
-          see({ id: "profile-file-name", text: lit("Kept in the bot's workspace as MEMORY.md.") }),
-          see("What Pip remembers"),
-        ]);
-        await shoot("profile-tidy-memory-page", "dark");
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
@@ -10810,8 +10888,9 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${moss}` }, 20_000),
         tap({ id: "bot-name", text: "Moss" }),
         waitFor({ id: "bot-profile" }, 20_000),
-        scrollTo({ id: "profile-memories", text: "What Moss remembers, 1 memory" }, "DOWN"),
-        see({ ...usesProfile, checked: true }),
+        // The switch is under the row.
+        scrollTo({ ...usesProfile, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+        see({ id: "profile-memories", text: "What Moss remembers, 1 memory" }),
         ...openMemory.slice(1),
         see("About you"),
         see("Shared with every bot that uses your profile."),

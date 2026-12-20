@@ -21,7 +21,7 @@ The engine runs on a machine the person chooses and drives the agent program ins
 Clawtrate may keep a person's credentials in three cases. Every other sign-in, key and token stays with the agent program.
 
 - **Speech** stays on the person's device. Speech becomes text, and text becomes speech, on that device only. A speech key, if the person adds one, stays in that device's keychain, never in the engine's record, and is never sent to a bot. The engine receives only text.
-- **Connections** may hold a Google sign-in. The token stays in the keychain on the engine's machine. Only the owner changes grants, separately for each bot and account. A new bot starts with everything Off. The engine keeps an access log, including attempts it refuses. Start with reading and drafting. Send is Off or Ask, never Allow. Each send needs approval of the exact recipients, subject and message. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval.
+- **Connections** may hold a Google sign-in. Use `openid` and `email` to identify the account. Match grants by Google’s stable account ID and show the verified email address. Never match grants by address. The token stays in the keychain on the engine's machine. Only the owner changes grants, separately for each bot and account. A new bot starts with everything Off. The engine keeps an access log, including attempts it refuses. Start with reading and drafting. Send is Off or Ask, never Allow. Each send needs approval of the exact recipients, subject and message. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval.
 - **Vault** may keep a site's session. It may keep a password only when the person chooses to save it. Both stay in a separate signed helper's keychain on the machine where the bot lives. A grant names one bot, one site, one account and one use. The bot never sees the login. The helper must not ship until a person has reviewed the [threat model](docs/engine-v2.md#vault-threat-model).
 
 A device joins an engine only with a pairing code, good once for five minutes. A team is several people sharing one engine as Owner, Manager or Member. A team invite is a pairing code for one person and one role. Clawtrate sends no invitation email.
@@ -51,7 +51,7 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - Each bot runs on the agent program installed on that machine, Claude Code or Codex, and on the person's own subscription to it, chosen when the bot is made.
 - Control over each bot: its model and reasoning effort, whether it asks before changes, its job, its instructions and its memory.
 - The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with approvals and questions. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → General.
-- Routines, search across bots, tasks and messages, each subscription's limits under Usage, and the subscriptions under Providers.
+- Routines, search across bots, tasks and messages, each plan's limits under Your plan, and the subscriptions under Subscriptions.
 - A person who used OpenClaw brings their bots over, with their chats, memory, skills and files.
 
 ## A small glossary

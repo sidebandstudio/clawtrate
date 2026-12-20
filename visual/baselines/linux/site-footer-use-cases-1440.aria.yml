@@ -1,0 +1,59 @@
+- contentinfo:
+  - link "Clawtrate home":
+    - /url: ../
+    - text: Clawtrate
+  - paragraph: Your agents, orchestrated.
+  - navigation "Get Clawtrate":
+    - strong: Clawtrate
+    - link "Download for Mac":
+      - /url: ../download/mac/
+    - link "iPhone on TestFlight":
+      - /url: https://testflight.apple.com/join/eHGeScRV
+    - link "Install in Terminal":
+      - /url: ../download/mac/#terminal
+    - link "Integrations":
+      - /url: ../integrations/
+    - link "Use cases":
+      - /url: ../use-cases/
+    - link "Pricing":
+      - /url: ../pricing/
+  - navigation "Learn":
+    - strong: Resources
+    - link "Documentation":
+      - /url: ../docs/
+    - link "Import bots":
+      - /url: ../docs/#import-bots
+    - link "Release notes":
+      - /url: https://github.com/sidebandstudio/clawtrate/releases
+    - link "Providers":
+      - /url: ../#engine
+    - link "Starter bots":
+      - /url: ../#jobs
+    - link "Bots at work":
+      - /url: ../#claws
+    - link "FAQ":
+      - /url: ../#faq
+  - navigation "Community":
+    - strong: Project
+    - link "GitHub":
+      - /url: https://github.com/sidebandstudio/clawtrate
+    - link "Contribute":
+      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/CONTRIBUTING.md
+    - link "Issues":
+      - /url: https://github.com/sidebandstudio/clawtrate/issues
+    - link "Security":
+      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md
+  - paragraph: Independent of OpenClaw, OpenAI and Anthropic.
+  - navigation "Legal":
+    - link "Privacy":
+      - /url: ../privacy/
+    - link "MIT license":
+      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE
+    - link "Credits":
+      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md
+    - link "Notices":
+      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md
+    - link "Font license":
+      - /url: ../fonts/OFL.txt
+    - link "Icons":
+      - /url: ../icons.txt

@@ -20,6 +20,14 @@ const store = (options: { maxTotalBytes?: number; now?: () => number } = {}) =>
 const b64 = (bytes: number) => "A".repeat(Math.ceil(bytes / 3) * 4);
 
 describe("attachment store (F-074, F-285)", () => {
+  it("#3721: pending files stay with their original home even after a refused send", () => {
+    const files = store();
+    const file = files.add({ fileName: "a.txt", mimeType: "text/plain" }, 3, () => b64(3), "first");
+    files.take([file.id]).restore();
+    expect(files.belongTo([file.id], "second")).toBe(false);
+    expect(files.belongTo([file.id], "first")).toBe(true);
+  });
+
   it("refuses an image over 6 MiB and a file over 20 MiB before keeping or encoding it", () => {
     const files = store();
     let encoded = 0;

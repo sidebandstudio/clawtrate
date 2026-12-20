@@ -328,6 +328,8 @@ describe("a listed skill's source, and a bot's own skill read", () => {
       name: "notes",
       description: "Keeps notes",
       text: TEXT,
+      hash: expect.any(String),
+      file: "skills/notes/SKILL.md",
     });
     for (const name of ["pdf", "review", "linked"]) {
       expect(await read(e.peer, "bot.skill", { botId: e.botId, name })).toEqual({
@@ -461,11 +463,15 @@ describe("a listed skill's source, and a bot's own skill read", () => {
       name: "notes",
       description: "Keeps notes",
       text: TEXT,
+      hash: expect.any(String),
+      file: "skills/notes/SKILL.md",
     });
     expect(await read(e.peer, "bot.skill", { botId, name: "made" })).toEqual({
       name: "made",
       description: "The agent's",
       text: made,
+      hash: expect.any(String),
+      file: expect.stringMatching(/^\.(claude|agents)\/skills\/made\/SKILL\.md$/),
     });
     for (const name of ["pdf", "via-link", "hard"]) {
       expect(await read(e.peer, "bot.skill", { botId, name })).toEqual({ refused: AGENTS });

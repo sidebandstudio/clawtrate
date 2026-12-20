@@ -28,10 +28,15 @@
     - /placeholder: Juniper
     - text: Juniper
   - text: What is it for?
+  - combobox "Choose a job":
+    - option "Write my own" [selected]
+    - option "Inbox triage"
+    - option "Meeting prep"
+    - option "Research"
+    - option "Daily brief"
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - radiogroup "Subscription":
-    - heading "Subscriptions" [level=4]
     - list:
       - listitem:
         - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.

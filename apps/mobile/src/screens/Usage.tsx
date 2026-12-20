@@ -4,6 +4,7 @@ import {
   sameStamp,
   type ClawtrateState,
   type EngineAgent,
+  type GatewayAccount,
   type ProviderLimit,
   type ProviderLimits,
   type UsagePeriod,
@@ -45,10 +46,13 @@ import {
   limitsErrorOn,
   limitsNone,
   limitWords,
-  NO_LIMITS,
   noLimitsLine,
+  noPlanLimits,
   PERIODS,
+  planCard,
+  plansOf,
   quietAgents,
+  ROUTINES_SHARE,
   silentLimit,
   sourceBars,
   sourcesNote,
@@ -124,22 +128,75 @@ function entryKeys(providers: readonly ProviderLimit[]): string[] {
   return named.map((key, at) => (named.indexOf(key) === named.lastIndexOf(key) ? key : `${at}`));
 }
 
-function LimitList({
+/**
+ * On the engine, a plan each, by its one name: its share used, large, when it resets and its bar,
+ * or that its service hasn't said; then the programs that never report, and that routines share
+ * the plans.
+ */
+function PlanList({
   limits,
+  accounts,
   agents,
-  clean,
+  now,
 }: {
   limits: ProviderLimits;
-  /** On the engine, the agents it found on its computer. */
-  agents: readonly EngineAgent[] | undefined;
-  clean: (text: string) => string;
+  accounts: readonly GatewayAccount[];
+  agents: readonly EngineAgent[];
+  now: number;
 }) {
-  // On the engine, the agents that never report their limits: one line names those installed on
-  // its computer; one not there is not mentioned.
-  const never = agents ? quietAgents(limits.providers, agents) : [];
-  const providers = agents
-    ? limits.providers.filter((each) => !NO_LIMITS.includes(each.provider))
-    : limits.providers;
+  const { redact } = useRuntime();
+  const plans = plansOf(accounts, limits);
+  const never = quietAgents(limits.providers, agents);
+  return (
+    <>
+      {plans.map(({ account, name: given, windows }) => {
+        const name = redact(given);
+        const card = planCard(name, windows, now);
+        return (
+          <View
+            key={account.id}
+            accessible
+            accessibilityLabel={card ? card.spoken : `${name}. ${noPlanLimits(account.provider)}`}
+            testID={`usage-plan-${account.id}`}
+            style={{ gap: S["space-2"], paddingVertical: S["space-2"] }}
+          >
+            <Note>{name}</Note>
+            {card ? (
+              <>
+                <Txt size={22} weight="strong">{`${card.percent} used`}</Txt>
+                {card.line && (
+                  <Txt size={S["text-lg"]} color="text-muted">
+                    {card.line}
+                  </Txt>
+                )}
+                <Bar width={card.width} limit warning={card.tone === "warn"} />
+              </>
+            ) : (
+              <Txt color="text-muted">{noPlanLimits(account.provider)}</Txt>
+            )}
+          </View>
+        );
+      })}
+      {plans.length === 0 && never.length === 0 && (
+        <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
+      )}
+      {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
+      {plans.length > 0 && <Note testID="usage-routines-share">{ROUTINES_SHARE}</Note>}
+    </>
+  );
+}
+
+/** A gateway's limits: a row each window its providers report. */
+function LimitList({
+  limits,
+  clean,
+  now,
+}: {
+  limits: ProviderLimits;
+  clean: (text: string) => string;
+  now: number;
+}) {
+  const { providers } = limits;
   const keys = entryKeys(providers);
   const windows = providers.flatMap((provider, at) =>
     provider.windows.map((window, index) => ({
@@ -148,6 +205,7 @@ function LimitList({
         clean(provider.displayName),
         { ...window, label: clean(window.label) },
         limits.updatedAt,
+        now,
       ),
     })),
   );
@@ -157,7 +215,7 @@ function LimitList({
     .map((provider) => clean(provider.displayName));
   return (
     <>
-      {windows.length === 0 && silent.length === 0 && never.length === 0 && (
+      {windows.length === 0 && silent.length === 0 && (
         <Note testID="usage-limits-none">{limitsNone(limits.updatedAt)}</Note>
       )}
       {windows.map((window) => (
@@ -193,7 +251,6 @@ function LimitList({
           {noLimitsFor(silent, windows.length === 0 ? limits.updatedAt : null)}
         </Note>
       )}
-      {never.length > 0 && <Note testID="usage-limits-never">{noLimitsLine(never)}</Note>}
       {providers.map(
         (provider, at) =>
           provider.windows.length === 0 &&
@@ -355,7 +412,7 @@ export function Usage({
   onBot,
   preview,
 }: {
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "engineAgents">;
+  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "engineAgents" | "accounts">;
   now: number;
   botId: string | null;
   botName?: string | undefined;
@@ -497,11 +554,20 @@ export function Usage({
         <>
           <Heading>Limits</Heading>
           {fresh?.limits?.status === "ready" ? (
-            <LimitList
-              limits={fresh.limits.value}
-              agents={connection.engine ? (state.engineAgents ?? []) : undefined}
-              clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
-            />
+            connection.engine ? (
+              <PlanList
+                limits={fresh.limits.value}
+                accounts={state.accounts.accounts}
+                agents={state.engineAgents ?? []}
+                now={now}
+              />
+            ) : (
+              <LimitList
+                limits={fresh.limits.value}
+                clean={(text) => safeUsageError(text, gatewayUrl, redactExcerpt, on)}
+                now={now}
+              />
+            )
           ) : fresh?.limits?.status === "unavailable" ? (
             <Note>
               {on === undefined

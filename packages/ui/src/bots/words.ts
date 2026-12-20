@@ -187,6 +187,12 @@ export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   copilot: "GitHub Copilot",
 };
 
+/** The service a person pays for, by the agent that runs on it: what a plan is named after. */
+export const PLAN_SERVICES: Readonly<Record<string, string>> = {
+  claude: "Claude",
+  codex: "ChatGPT",
+};
+
 /**
  * On the engine, the line under Create while it is off for want of an account that can answer:
  * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise.
@@ -299,6 +305,37 @@ export function accountGroups(list: readonly GatewayAccount[], keptToo: boolean)
   if (keptToo)
     groups.push({ title: "Kept by one bot", accounts: list.filter((a) => a.keptBy !== null) });
   return groups.filter((group) => group.accounts.length > 0);
+}
+
+const readyPlan = (account: GatewayAccount, computer: string) =>
+  Object.hasOwn(PLAN_SERVICES, account.provider) && engineState(account, computer) === null;
+
+/**
+ * On the engine, New bot's blocks: the Claude and ChatGPT plans that can answer, then "Other": a
+ * plan that can't, and every other program. One untitled block when either is empty.
+ */
+export function planGroups(list: readonly GatewayAccount[], computer: string): Group[] {
+  const plans = list.filter((account) => readyPlan(account, computer));
+  const other = list.filter((account) => !readyPlan(account, computer));
+  return plans.length === 0 || other.length === 0
+    ? [{ title: "", accounts: [...list] }]
+    : [
+        { title: "", accounts: plans },
+        { title: "Other", accounts: other },
+      ];
+}
+
+/**
+ * The plan New bot starts on: the last bot's, while it can answer, else the first Claude or
+ * ChatGPT plan that can; null when none can, and the person chooses.
+ */
+export function startingPlan(accounts: AccountsState, computer: string): string | null {
+  const last = accounts.bindings.at(-1)?.account;
+  const lastReady = accounts.accounts.some(
+    (each) => each.id === last && engineState(each, computer) === null,
+  );
+  if (last && lastReady) return last;
+  return accounts.accounts.find((each) => readyPlan(each, computer))?.id ?? null;
 }
 
 /** What the person does in a sign-in, from the method's kind (section 5). */

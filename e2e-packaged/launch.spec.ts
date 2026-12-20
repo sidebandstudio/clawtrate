@@ -26,7 +26,9 @@ import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
+import { checkDictate } from "./dictate.ts";
 import { debuggingPort } from "./desktop-driver.ts";
+import { computerLinkIdle } from "./first-run/computer.ts";
 import { quitWithin } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
@@ -618,13 +620,29 @@ test("runs its renderer in the operating system's sandbox", () => {
   expect(kernelSaysSandboxed(APP_PID), "sandbox_check for the main process").toBe(0);
 });
 
-test("F-143: the Mac app includes both executables for computer use", () => {
+test("F-143: the Mac app includes both computer executables and leaves the staged connection idle", () => {
   test.skip(process.platform !== "darwin", "Mac only");
+  const module = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateLink.node"));
+  execFileSync("/usr/bin/lipo", [module, "-verify_arch", "arm64", "x86_64"]);
+  expect(computerLinkIdle(APP, APP_PID)).toBe(true);
   for (const name of ["ClawtrateConsole", "cua-driver"]) {
     const file = lstatSync(join(APP, "Contents", "Helpers", name));
     expect(file.isFile(), name).toBe(true);
     expect(file.mode & 0o100, name).toBeTruthy();
   }
+});
+
+test("#3636: the Mac app includes its speech helper but offers no Dictate by default", async () => {
+  expect(
+    await page.evaluate(
+      () => "speech" in (window as unknown as { clawtrateHost: object }).clawtrateHost,
+    ),
+  ).toBe(false);
+  test.skip(process.platform !== "darwin", "Mac only");
+  const file = lstatSync(join(APP, "Contents", "Helpers", "ClawtrateSpeech"));
+  expect(file.isFile()).toBe(true);
+  expect(file.mode & 0o100).toBeTruthy();
+  expect(helpers().filter(({ command }) => command.includes("ClawtrateSpeech"))).toEqual([]);
 });
 
 test("feels the trackpad on a Mac through its own signed module, and offers no feedback elsewhere", async () => {
@@ -708,26 +726,90 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "spelling-")),
   );
   const netLog = join(spelling, "net-log.json");
+  const copyFlags = [`--log-net-log=${netLog}`, "--no-proxy-server"];
+  // Pictures for the copy's page to ask for, from a port on this machine that refuses them.
+  const pictures = createServer((socket) => socket.destroy());
+  const soFar = () => {
+    try {
+      return requestsSoFar(readFileSync(netLog, "utf8"));
+    } catch (error) {
+      // Chromium may not have created the file yet, or may hold it on Windows.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "EBUSY") throw error;
+      return [];
+    }
+  };
+  try {
+    await once(pictures.listen(0, "127.0.0.1"), "listening");
+    const picturesAt = `https://127.0.0.1:${(pictures.address() as AddressInfo).port}/`;
+    await withCopy(
+      spelling,
+      copyFlags,
+      (data) => {
+        writeFileSync(
+          join(data, "Preferences"),
+          JSON.stringify({ spellcheck: { dictionaries: ["fo"] } }),
+        );
+      },
+      async (shown) => {
+        // Chromium writes events only once 15 are waiting, and an idle app logs
+        // none, so a request can sit unwritten until the app quits. Each picture
+        // the page asks for adds events, and events are written in the order they
+        // happen, so asking for one more picture until one shows brings every
+        // earlier event to disk, a dictionary request at startup included, and
+        // shows the log is being written.
+        let picture = 0;
+        await expect
+          .poll(
+            async () => {
+              await shown.evaluate((url) => {
+                new Image().src = url;
+              }, `${picturesAt}${picture++}.png`);
+              return soFar().some((url) => url.startsWith(picturesAt));
+            },
+            { timeout: 30_000, message: "the log on disk shows a picture's request" },
+          )
+          .toBe(true);
+      },
+    );
+  } finally {
+    pictures.close();
+  }
+  expect(
+    dictionaryRequests(readFileSync(netLog, "utf8")),
+    "the dictionaries the network log shows requests for",
+  ).toEqual([]);
+});
+
+test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "dictate-")),
+  );
+  await withCopy(dir, ["--clawtrate-test-dictate"], () => {}, checkDictate);
+});
+
+/** Another launch, in its own sandbox, recorded and reaped even if the check fails. */
+async function withCopy(
+  dir: string,
+  copyFlags: string[],
+  prepare: (data: string) => void,
+  check: (page: Page) => Promise<void>,
+) {
   // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
   // a sandbox of its own, as the Keychain check's launches do. Windows reads no
   // sandbox and keeps its data in the folder the launch names, so the copy names
   // a new one and passes the run's sandbox, as the second launch does.
-  let data = join(spelling, "data");
+  let data = join(dir, "data");
   let sandbox = SANDBOX;
   if (WINDOWS) mkdirSync(data);
   else {
-    const own = writeSandbox({ instance: INSTANCE, parent: spelling });
+    const own = writeSandbox({ instance: INSTANCE, parent: dir });
     data = realpathSync.native(own.appData);
     sandbox = own.file;
   }
-  writeFileSync(
-    join(data, "Preferences"),
-    JSON.stringify({ spellcheck: { dictionaries: ["fo"] } }),
-  );
-  // A home, temporary folder and working folder of its own, as every packaged launch has.
-  const place = launchPlace(spelling);
-  // Straight to the pictures' port: a proxy the system names could be asked for them.
-  const copyFlags = [`--log-net-log=${netLog}`, "--no-proxy-server"];
+  prepare(data);
+  const place = launchPlace(dir);
   let copy: ChildProcess;
   if (WINDOWS) {
     // Windows keeps no run record. Node puts the copy in a job object that
@@ -762,23 +844,9 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     copy.once("exit", resolve);
     copy.once("error", resolve);
   });
-  // Pictures for the copy's page to ask for, from a port on this machine that refuses them.
-  const pictures = createServer((socket) => socket.destroy());
-  const soFar = () => {
-    try {
-      return requestsSoFar(readFileSync(netLog, "utf8"));
-    } catch (error) {
-      // Chromium may not have created the file yet, or may hold it on Windows.
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "EBUSY") throw error;
-      return [];
-    }
-  };
   let view: Browser | undefined;
   let left: number[];
   try {
-    await once(pictures.listen(0, "127.0.0.1"), "listening");
-    const picturesAt = `https://127.0.0.1:${(pictures.address() as AddressInfo).port}/`;
     view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
     await expect
       .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
@@ -786,24 +854,7 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     const shown = view.contexts().flatMap((context) => context.pages())[0]!;
     // The copy is on an engine of its own, in its own data folder.
     await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
-    // Chromium writes events only once 15 are waiting, and an idle app logs
-    // none, so a request can sit unwritten until the app quits. Each picture
-    // the page asks for adds events, and events are written in the order they
-    // happen, so asking for one more picture until one shows brings every
-    // earlier event to disk, a dictionary request at startup included, and
-    // shows the log is being written.
-    let picture = 0;
-    await expect
-      .poll(
-        async () => {
-          await shown.evaluate((url) => {
-            new Image().src = url;
-          }, `${picturesAt}${picture++}.png`);
-          return soFar().some((url) => url.startsWith(picturesAt));
-        },
-        { timeout: 30_000, message: "the log on disk shows a picture's request" },
-      )
-      .toBe(true);
+    await check(shown);
     // Windows refuses the close message until the window is shown.
     if (WINDOWS)
       await expect.poll(() => mainWindowTitle(copy.pid!), { timeout: 20_000 }).toBe("Clawtrate");
@@ -819,7 +870,6 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     expect(quit, "the copy quits within 15 seconds").toBe(true);
     expect(copy.exitCode, "the copy's exit code").toBe(0);
   } finally {
-    pictures.close();
     // Whatever is left is ended by PID: nothing outlives the test.
     if (copy.exitCode === null && copy.signalCode === null) {
       // Only the copy: on Windows this ends its process alone, not its tree.
@@ -833,8 +883,4 @@ test("F-393: checking spelling asks for no dictionary", async () => {
     left = processesUsing(data);
   }
   expect(left, "the copy's processes end within 10 seconds of it").toEqual([]);
-  expect(
-    dictionaryRequests(readFileSync(netLog, "utf8")),
-    "the dictionaries the network log shows requests for",
-  ).toEqual([]);
-});
+}

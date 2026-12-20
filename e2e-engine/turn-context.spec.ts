@@ -57,3 +57,18 @@ test("#3561: the agent gets exactly the previewed start text, each memory scope 
   await expect.poll(() => own.instructions.length).toBeGreaterThan(before);
   expect(own.instructions.at(-1)).toBe(context.parts.map((part) => part.text).join(""));
 });
+
+test("#3650: a new bot's main task previews with a placeholder for its name, then the agent gets it with the name", async () => {
+  const botId = await seedBot(own.url, "Gardener");
+  const key = await openMain(viewer, botId);
+  const context = await viewer.call<TurnContext>({ type: "readTurnContext", botId });
+  expect(context.placeholder).toBe("[task name]");
+  const text = context.parts.map((part) => part.text).join("");
+  expect(text).toContain('This task is "[task name]"');
+
+  // Its first message names it, and the session it opens is told that name in the placeholder's place.
+  const before = own.instructions.length;
+  await sendFrom(viewer, key, "Water the tomatoes");
+  await expect.poll(() => own.instructions.length).toBeGreaterThan(before);
+  expect(own.instructions.at(-1)).toBe(text.replace('"[task name]"', '"Water the tomatoes"'));
+});

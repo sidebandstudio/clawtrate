@@ -1,14 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CARDS, SITE_CARD_URL } from "../src/make-cards.ts";
+import { CARDS } from "../src/make-cards.ts";
 import { MANIFEST_PATH } from "../src/make-icons.ts";
 
 const ROOT = join(MANIFEST_PATH, "../../..");
 const PAGES = [
   "site/index.html",
   "site/download/mac/index.html",
+  "site/integrations/index.html",
+  "site/pricing/index.html",
   "site/docs/index.html",
+  "site/privacy/index.html",
   "site/use-cases/index.html",
 ];
 
@@ -34,12 +37,35 @@ describe("link preview cards (run `pnpm brand:cards` to draw them)", () => {
     }
   });
 
-  it("are what each page of the website names as its preview", () => {
-    const card = CARDS.find((card) => card.path === "site/social.png")!;
-    expect(SITE_CARD_URL).toBe(`https://clawtrate.dev/${card.path.slice("site/".length)}`);
+  it("#3648: links describe the same name and slogan as the shared card", () => {
+    const template = readFileSync(join(ROOT, "tools/brand/card.html"), "utf8");
+    expect(template.match(/<h1>Your agents,<br \/>orchestrated\.<\/h1>/g)).toHaveLength(2);
+    expect(template).toContain("<h1>Ask in Slack or Discord</h1>");
+    expect(template).toContain("<h1>Clawtrate<br />for Mac</h1>");
     for (const path of PAGES) {
       const page = readFileSync(join(ROOT, path), "utf8");
-      expect(meta(page, "og:image"), path).toBe(SITE_CARD_URL);
+      const alt = path.includes("/integrations/")
+        ? "Clawtrate. Ask in Slack or Discord."
+        : path.includes("/download/")
+          ? "Clawtrate for Mac. Apple silicon and Intel."
+          : "Clawtrate. Your agents, orchestrated.";
+      expect(meta(page, "og:image:alt"), path).toContain(alt);
+      expect(meta(page, "twitter:image:alt"), path).toBe(meta(page, "og:image:alt"));
+    }
+  });
+
+  it("are what each page of the website names as its preview", () => {
+    for (const path of PAGES) {
+      const page = readFileSync(join(ROOT, path), "utf8");
+      const id = path.includes("/integrations/")
+        ? "social-thread"
+        : path.includes("/download/")
+          ? "mac"
+          : "website";
+      const card = CARDS.find((card) => card.id === id)!;
+      expect(meta(page, "og:image"), path).toBe(
+        "https://clawtrate.dev/" + card.path.slice("site/".length),
+      );
       expect(meta(page, "og:image:width"), path).toBe(String(card.width));
       expect(meta(page, "og:image:height"), path).toBe(String(card.height));
       expect(meta(page, "og:image:alt"), path).toBeTruthy();

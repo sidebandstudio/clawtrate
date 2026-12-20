@@ -1245,8 +1245,12 @@ const RUNNER: Record<string, Decider> = {
     const messageId = text(command, "messageId");
     if (turn?.status !== "running" || messageId === undefined) return NOTHING;
     const known = state.message(messageId);
-    // A whole message is final.
-    if (known?.status === "whole") return NOTHING;
+    // Only this turn's own unfinished reply can take another piece under the same id.
+    if (
+      known !== undefined &&
+      (known.role !== "bot" || known.turnId !== turn.id || known.status !== "streaming")
+    )
+      return NOTHING;
     // Where it came into its turn among the calls, fixed by its first piece.
     const callsBefore = known === undefined ? state.callCount(turn.id) : known.callsBefore;
     // A reply to a call's words is the call's too, fixed by its first piece.

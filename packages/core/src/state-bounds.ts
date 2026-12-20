@@ -309,6 +309,17 @@ export const MAX_ATTEMPT_ERROR_CHARS = 1_024;
 export const MAX_INLINE_RAW_CHARS = 2_048;
 /** A run's streaming reply text as displayed; the transcript holds it whole. */
 export const MAX_RUN_TEXT_CHARS = 16_384;
+
+/** The part of a running reply that both the stored message and the bounded display hold. */
+export function storedRunPrefix(stored: string, shown: string): number {
+  const kept = cutText(stored, MAX_RUN_TEXT_CHARS);
+  let end = 0;
+  while (end < kept.length && kept.charCodeAt(end) === shown.charCodeAt(end)) end++;
+  // Two different characters can share the first half of a surrogate pair.
+  const last = kept.charCodeAt(end - 1);
+  return last >= 0xd800 && last <= 0xdbff ? end - 1 : end;
+}
+
 /**
  * Each reasoning or tool block of a history item, and a text beside a tool call (`Preamble`);
  * `readHistoryItem` reads an item whole.
@@ -650,6 +661,7 @@ export const RUN: Bound = flagged<Run>()({
   text: text(MAX_RUN_TEXT_CHARS),
   textSource: ENUM,
   textItemId: ID,
+  textCall: object<NonNullable<Run["textCall"]>>()({ id: ID, storedUpTo: NUMBER }),
   textEarlier: FLAG,
   followed: object<NonNullable<Run["followed"]>>()({ call: ID, items: NUMBER }),
   textAfter: object<NonNullable<Run["textAfter"]>>()({ call: ID }),
@@ -1329,6 +1341,7 @@ const bot = flagged<Bot>()({
   closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
   usesProfile: FLAG,
+  commandsRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
@@ -2204,6 +2217,8 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,
+  lastFailure: ENUM,
+  lastDueAt: NUMBER,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitingSessionKey: ID,
@@ -2267,6 +2282,9 @@ export const HELP: Bound = object<HelpState>()({
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
+  botHomeId: ID,
+  // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
+  botHomes: json(8_388_608),
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),

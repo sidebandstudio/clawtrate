@@ -8,6 +8,10 @@ pnpm check:packaged   # builds and launches a disposable macOS app, or launches 
 
 The output goes to `apps/desktop/dist`, which git ignores. Each command packages only on its own operating system. The icons come from `assets/brand/logo.png` through `pnpm brand:icons`; packaging refuses icons older than the logo. The owner publishes releases separately. Enabled macOS notarization submits the build to Apple. A packaged app does not offer the development gateway.
 
+The Mac app carries the computer driver and a universal `ClawtrateLink.node` module in `Contents/Helpers`. Packaging verifies the module and loads it without starting a connection. The app leaves it unloaded at startup.
+
+On a Mac, `pnpm engine:package` builds a bare `lib/ClawtrateLink` beside Node for each Mac target. A missing or changed executable stops the build. An unsigned build on another operating system keeps the command-line package for Mac targets and needs no Apple tools. Linux packages keep their existing files. The connection stays disabled in all builds.
+
 On macOS, `pnpm check:packaged` builds its own ad hoc signed app for the current architecture in a temporary folder, so `pnpm package:mac` is not needed first. Each build gets a fresh bundle identifier ending in `.check.<16 hex digits>`, so the preferences macOS keeps by bundle identifier are never those of a Clawtrate you use. The check refuses any other identifier before it touches preferences or starts the app, including a bundle `CLAWTRATE_PACKAGED_APP` names, so it refuses the app in `apps/desktop/dist`. It launches the app with a temporary home and data folder (`--user-data-dir`) on its own engine. It checks the window, its title, that the engine runs in its own utility process, that the binary's fuses are the ones packaging sets, that its renderer runs in the operating system's sandbox, that the page has no Node and stays on its own content, creates a bot and task, checks PDF rendering and menu shortcuts, checks spelling fetches no dictionary, and quits the app. When asked, it also checks Keychain storage on the engine (`e2e-packaged/engine-first-launch-keychain.spec.ts`): run `CLAWTRATE_CHECK_KEYCHAIN=1 CLAWTRATE_CHECK_KEYCHAIN_PATH=<keychain> pnpm check:packaged -g "opens its window from the packaged app|Keychain"` as a macOS test account (or in a virtual machine) whose default login keychain is that disposable one, from its desktop session. CI's `keychain` job (`.github/workflows/ci.yml`, run by hand with `gh workflow run ci.yml --ref <branch> -f keychain=true`, which skips the other end-to-end and packaging jobs) does this on a discarded macOS runner with a keychain it makes for the run. Apple's Python, which the command line tools install, must be present: the check uses it to ask the kernel whether the renderer is sandboxed.
 
 ## On Windows
@@ -41,7 +45,7 @@ macOS, notarizing, which runs only when signing is on, one of:
 - `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`;
 - `APPLE_KEYCHAIN_PROFILE` (a `notarytool store-credentials` profile), optionally with `APPLE_KEYCHAIN`.
 
-Signing turns on the hardened runtime with electron-builder's default entitlements. Notarizing runs only with one complete set; a partial set (an `APPLE_ID` without its password, say), or notarizing credentials without a signing identity, stops packaging before electron-builder starts, naming the variables and never their values. So does a notarizing variable or `CSC_NAME` that is set but blank: electron-builder counts a value of spaces as given and would pick a different method than the build announced.
+Signing turns on the hardened runtime with electron-builder's default entitlements. The app also carries the microphone (`com.apple.security.device.audio-input`, in `packaging/mac/app.entitlements.plist`), and so does its speech helper, `Contents/Helpers/ClawtrateSpeech`, which carries nothing else (`packaging/mac-sign.ts`); every other piece of nested code keeps the defaults. An ad hoc build gives the app and the helper the same files and every other piece of nested code no entitlements, as before; it also signs, with none, the code Electron ships with no signature at all in its Intel build (two libraries in its framework and Squirrel's `ShipIt`), each before the framework that holds it. After each Mac build, `packaging/build.ts` checks that, the two usage strings in the app's Info.plist, and the helper itself: present, universal, signed, importing only the system's audio, speech and JSON libraries, and answering `--probe` with one line. Notarizing runs only with one complete set; a partial set (an `APPLE_ID` without its password, say), or notarizing credentials without a signing identity, stops packaging before electron-builder starts, naming the variables and never their values. So does a notarizing variable or `CSC_NAME` that is set but blank: electron-builder counts a value of spaces as given and would pick a different method than the build announced.
 
 Windows: `WIN_CSC_LINK` (a `.pfx` file's path, or its base64) and `WIN_CSC_KEY_PASSWORD`. `CSC_LINK` and `CSC_KEY_PASSWORD` also work when the build runs on Windows: electron-builder takes `WIN_CSC_LINK` if it is set at all, even empty, and `CSC_LINK` otherwise, and the password the same way, each on its own.
 
@@ -50,6 +54,14 @@ For inline base64 use the `data:application/x-pkcs12;base64,` prefix so electron
 A certificate and its password go together. A build given one without the other stops packaging before electron-builder starts, naming the missing variable; it never builds unsigned, or with an empty password, without saying so. For a certificate that has no password, set the password variable to an empty string (`CSC_KEY_PASSWORD=`). A certificate variable that is set but blank stops the build too, and so does a blank `WIN_` variable that would hide a generic one electron-builder would otherwise use.
 
 Before electron-builder starts, Clawtrate prints the signing plan. On macOS it checks both app bundles after packaging. The build fails if it cannot read a bundle's signature or if the signature differs from the plan. Keep the entire output of a signed build private. Clawtrate's plan, preflight and signature-kind lines omit input values. The build passes through electron-builder's output, which can include identity names, hashes, paths and signing input values in errors.
+
+### Checking a Mac voice
+
+`ClawtrateSpeech --voice` checks whether the default voice is available without playing sound or asking for access. The helper uses the Mac’s installed Apple voices. It never requests a personal voice.
+
+For one reply, the app starts `ClawtrateSpeech --speak` and writes one line of JSON containing `text`, `voice` (a name or null for the system voice) and `pace` (0.5 to 2). Keep the pipe open until the helper reports `done` or `failed`. Close it to interrupt the reply. Each `spoken` position counts UTF-16 units in the original text through the last word known to have finished. The text stays off the command line.
+
+Run `pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts` on a Mac to check both architectures and the conversation with a stand-in voice. The check records and plays no audio.
 
 ## The update feed
 
@@ -60,6 +72,12 @@ The build fixes the update sources in the Electron main process. Check fetches t
 - `SOURCE_DATE_EPOCH`: the build's own release date, in seconds; the time of the build without it. The engine’s age helper uses this date for a later required-update feature.
 
 After packaging, `node packaging/feed.ts <https address of the folder>` in `apps/desktop` writes `dist/update-feed.json`, naming each artifact of this version in `dist` with its size and SHA-512. The generator sets the feed track from the package version, `X.Y.Z` for stable or `X.Y.Z-beta.YYYYMMDD.N` for beta, with a calendar year from 1000 to 9999 and a numeric run number N. Run it with the build's `SOURCE_DATE_EPOCH`. It uploads nothing. Before offering either track, follow the [owner procedure](releases.md#owner-procedure) and its in-place installation gate. The feed itself must be served directly over HTTPS, since the app follows no redirect for it. Each file must be on the feed's origin, including its port, with no redirect, or at this repository's GitHub release downloads, from which the app follows one redirect to GitHub's asset host and no other. `pnpm release:beta` makes a Mac beta's feed with this generator ([Beta for macOS](releases.md#beta-for-macos)). [docs/decisions.md](../decisions.md#updates-and-release-signing) has the format and what is checked before an install.
+
+## Private Mac computer use trials
+
+Ordinary builds reject `CLAWTRATE_MAC_COMPUTER_PROOF` and `CLAWTRATE_MAC_PROOF_ORIGIN` even when empty. Leave both unset. They cannot enable computer use at runtime.
+
+The [trial checks](../../apps/desktop/packaging/computer-proof.ts) require a separate one-use pipe for the engine and the desktop. Each request names the exact checkout, dated beta version and HTTPS origin. The signing session stays with the build worker. Both feeds must use that origin for both Mac architectures. Each desktop ZIP must fit the updater’s 512 MiB limit and each engine archive its 256 MiB limit. Public releases still require all four engine archives.
 
 ## Opening an unsigned build
 

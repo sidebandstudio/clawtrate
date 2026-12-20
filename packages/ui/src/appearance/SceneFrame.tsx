@@ -8,7 +8,10 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { pictureUrl } from "./layout.ts";
+import { pictureUrl, styleFocus } from "./layout.ts";
+import { artStrength, artHaze } from "./art-contrast.ts";
+import type { Still } from "./wallpaper-hold.ts";
+import type { Layout } from "./theme-settings.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import { watchHostHold } from "./moving-play.ts";
 import { watchRoom, watchShown } from "./on-screen.ts";
@@ -70,21 +73,31 @@ const PARTICLES = Array.from(
     }) as CSSProperties,
 );
 
-function Side({ side, picture }: { side: "left" | "right"; picture: CSSProperties }) {
+function Side({
+  side,
+  picture,
+  still,
+}: {
+  side: "left" | "right";
+  picture: CSSProperties;
+  still: boolean;
+}) {
   return (
     <div className={"scene-side scene-" + side}>
       <i className="scene-middle" style={picture} />
       <i className="scene-portrait" style={picture} />
       <i className="scene-ground" style={picture} />
       {/* Masked away from the chat's column, message box and header: it moves only beside them. */}
-      <div className="scene-motion">
-        <i className="scene-light" />
-        <div className="scene-weather">
-          {PARTICLES.map((style, i) => (
-            <i key={i} style={style} />
-          ))}
+      {!still && (
+        <div className="scene-motion">
+          <i className="scene-light" />
+          <div className="scene-weather">
+            {PARTICLES.map((style, i) => (
+              <i key={i} style={style} />
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -96,9 +109,14 @@ function Side({ side, picture }: { side: "left" | "right"; picture: CSSPropertie
  */
 export const SceneFrame = memo(function SceneFrame({
   picture,
+  layout,
+  still,
   motion = null,
 }: {
   picture: string | undefined;
+  layout: Layout | undefined;
+  /** The outgoing frame owns its crops only. The incoming one owns the chat and motion. */
+  still?: Extract<Still, { kind: "frame" }>;
   /** A moving wallpaper's video, drawn where the picture shows in Full framing (#3353). */
   motion?: ReactNode;
 }) {
@@ -107,11 +125,15 @@ export const SceneFrame = memo(function SceneFrame({
   const water = "scene-water" + useId().replace(/[^a-zA-Z0-9-]/g, "");
   useLayoutEffect(() => {
     const frame = ref.current;
+    if (still && frame) {
+      styleFocus(frame.style, still.layout);
+      return;
+    }
     const holder = frame?.parentElement?.closest<HTMLElement>(".conversation, .ap-sample") ?? frame;
     if (!holder || !url) return;
     holder.style.setProperty("--scene-picture", url);
     return () => void holder.style.removeProperty("--scene-picture");
-  }, [url]);
+  }, [url, still]);
   // Weather and light move only while the frame is seen (in view, in a visible window, its chat
   // not covered by Settings or a pane over the whole window), they have room beside the column to
   // show in, and the host asks for no hold: the Mac running hot or in Low Power Mode (#3406), by
@@ -119,7 +141,7 @@ export const SceneFrame = memo(function SceneFrame({
   const bridge = useBridgeIfAny();
   useEffect(() => {
     const frame = ref.current;
-    if (!frame) return;
+    if (!frame || still) return;
     let shown = false;
     let room = false;
     let held = false;
@@ -141,7 +163,7 @@ export const SceneFrame = memo(function SceneFrame({
       stopRoom();
       stopHolding();
     };
-  }, [url, bridge]);
+  }, [url, bridge, still]);
   if (!url) return null;
   // Parse the data URL once per layer. Substituting it into the background shorthand
   // alongside the changing crop makes the browser parse the whole picture on every move.
@@ -149,11 +171,18 @@ export const SceneFrame = memo(function SceneFrame({
   return (
     <div
       ref={ref}
-      className="scene-frame"
+      className={still ? "scene-still" : "scene-frame"}
+      data-framing={layout?.frame}
+      data-shot={layout?.shot}
       aria-hidden="true"
       inert
       style={
         {
+          ...(still && {
+            "--scene-ink": still.ink,
+            "--scene-strength": artStrength(still.look, still.step),
+            "--scene-haze": artHaze(still.look, still.step),
+          }),
           "--scene-water": `url(#${water})`,
           "--scene-water-wide": `url(#${water}-wide)`,
         } as CSSProperties
@@ -178,8 +207,8 @@ export const SceneFrame = memo(function SceneFrame({
       <div className="scene-horizon" style={motion ? undefined : image}>
         {motion}
       </div>
-      <Side side="left" picture={image} />
-      <Side side="right" picture={image} />
+      <Side side="left" picture={image} still={!!still} />
+      <Side side="right" picture={image} still={!!still} />
     </div>
   );
 });

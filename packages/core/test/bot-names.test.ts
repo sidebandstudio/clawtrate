@@ -3233,16 +3233,25 @@ describe("F-552: through the client", () => {
   it("F-552: a steer this device sent into the run makes the rename the bot's own", async () => {
     const { client, gw, edit, begin } = await namingClient();
     try {
-      const id = client.sendMessage("agent:new-bot:main", "call yourself Johnny");
+      const key = "agent:new-bot:main";
+      const id = client.sendMessage(key, "call yourself Johnny");
+      const history = gw.handlers["chat.history"]!;
+      gw.handlers["chat.history"] = async (params) => ({
+        ...((await history(params)) as object),
+        inFlightRun: { runId: id },
+      });
       await until(() => gw.calls("chat.send").length === 1);
       await begin(id);
-      await until(
-        () => client.state.transcripts["agent:new-bot:main"]?.runs[0]?.state === "running",
-      );
-      client.sendMessage("agent:new-bot:main", "actually, any name you like");
+      // Exercise the refresh that can arrive before a steer on a busy runner.
+      const loaded = client.state.transcripts[key]?.loadedAt;
+      client.reloadSession(key);
+      await until(() => client.state.transcripts[key]?.loadedAt !== loaded);
+      expect(client.state.transcripts[key]?.runs[0]?.state).toBe("running");
+      client.sendMessage(key, "actually, any name you like");
       await until(() => gw.calls("chat.send").length === 2);
+      gw.handlers["chat.history"] = history;
       edit(id, "Johnny", 2);
-      gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, "agent:new-bot:main"));
+      gw.emit("agent", agentEvent(id, 4, "lifecycle", { phase: "end" }, key));
       await until(() => client.state.botNames?.[0]?.status === "renamed");
       expect(client.state.botNames![0]).toMatchObject({ to: "Johnny", whose: "bot" });
     } finally {

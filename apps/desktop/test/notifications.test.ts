@@ -186,6 +186,7 @@ async function host(
     platform?: string;
     /** In place of the stand-in that `shown` lists. */
     system?: SystemNotifier;
+    homes?: Parameters<typeof startNotifications>[0]["homes"];
   } = {},
 ) {
   const clock = { at: options.at ?? CLOCK };
@@ -217,6 +218,7 @@ async function host(
     platform: options.platform ?? "darwin",
     focused: () => options.focused ?? false,
     current: () => now,
+    ...(options.homes && { homes: options.homes }),
     now: () => clock.at,
     setTimer: (run, ms) => {
       const timer = { run, ms, cleared: false };
@@ -239,12 +241,82 @@ async function host(
     changes,
     written,
     chosen: () => chosen,
-    engineNow: (next: NoticeState) => (now = next),
+    engineNow: (next: NoticeState & { botHomeId?: string }) => (now = next),
     clock,
     /** The timers set and not cleared: none is ever set for quiet hours. */
     armed: () => timers.filter((each) => !each.cleared),
   };
 }
+
+it("#3721: a background approval opens only its own home even when the same bot and task are on screen", async () => {
+  const key = "agent:marlow:a";
+  const here = { ...state([task(key)]), botHomeId: "here" };
+  const there = { ...state([task(key)], "other"), botHomeId: "there" };
+  const clients = new Map([
+    ["here", { state: here, handlingEvent: () => true }],
+    ["there", { state: there, handlingEvent: () => true }],
+  ]);
+  const focused: string[] = [];
+  const app = await host({
+    focused: true,
+    homes: {
+      homeClients: () => clients,
+      useBotHome(id) {
+        focused.push(id);
+        app.engineNow(clients.get(id)!.state);
+        return true;
+      },
+    },
+  });
+  app.notifications.showing("marlow");
+  app.notifications.update(here, false);
+  clients.get("there")!.state = { ...state([asking(key)], "other"), botHomeId: "there" };
+  app.notifications.update(here, false);
+  expect(app.shown).toHaveLength(1);
+  app.shown[0]!.events.chosen();
+  expect(focused).toEqual(["there"]);
+  expect(app.notifications.take()).toMatchObject({ taskKey: key, gatewayId: "other" });
+  app.shown[0]!.events.chosen();
+  app.engineNow({ ...there, botHomeId: "replaced" });
+  expect(app.notifications.take()).toBeNull();
+  clients.delete("there");
+  app.notifications.update(here, false);
+  app.shown[0]!.events.chosen();
+  expect(focused).toEqual(["there", "there"]);
+  expect(app.notifications.take()).toBeNull();
+});
+
+it("#3721: a bot's notification switch follows its home across a restart with matching bot IDs", async () => {
+  const key = "agent:marlow:a";
+  const a = "a".repeat(32);
+  const b = "b".repeat(32);
+  const here = { ...state([task(key)]), botHomeId: a };
+  const there = { ...state([task(key)], "other"), botHomeId: b };
+  const clients = new Map([
+    [a, { state: here, handlingEvent: () => true }],
+    [b, { state: there, handlingEvent: () => true }],
+  ]);
+  const homes = { homeClients: () => clients, useBotHome: () => false };
+  const app = await host({ homes });
+  app.notifications.update(here, false);
+  expect((await app.notifications.setBot("marlow", false, a)).off).toEqual(["marlow"]);
+  const again = await host({ homes, file: app.written[0]! });
+  again.notifications.update(there, false);
+  expect((await again.notifications.get()).off).toEqual([]);
+  await expect(again.notifications.setBot("marlow", false, a)).rejects.toThrow();
+  for (const [id, client] of clients)
+    client.state = { ...state([asking(key)], id === a ? GATEWAY : "other"), botHomeId: id };
+  again.notifications.update(there, false);
+  expect(again.shown).toHaveLength(1);
+  again.notifications.update(here, false);
+  expect(again.changes.at(-1)?.off).toEqual(["marlow"]);
+
+  const older = await host({ homes, file: JSON.stringify({ off: ["marlow"] }) });
+  older.notifications.update(here, false);
+  expect((await older.notifications.setBot("marlow", true, a)).off).toEqual([]);
+  older.notifications.update(there, false);
+  expect((await older.notifications.get()).off).toEqual(["marlow"]);
+});
 
 it("F-737: choosing the menu bar line brings up the waiting task with system notifications off", async () => {
   const app = await host({ system: NO_SYSTEM_NOTIFICATIONS });
@@ -1210,8 +1282,9 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     const longest = (n: number, size: number) => `${n}`.padStart(size, "~");
     const most = notificationFileText({
       enabled: false,
-      off: Array.from({ length: MAX_NOTIFICATIONS_OFF }, (_, n) =>
-        longest(n, MAX_NOTIFY_BOT_ID_CHARS),
+      off: Array.from(
+        { length: MAX_NOTIFICATIONS_OFF },
+        (_, n) => "a".repeat(32) + ":" + String(n).padStart(MAX_NOTIFY_BOT_ID_CHARS, "a"),
       ),
       quiet: { on: false, from: { hour: 23, minute: 59 }, to: { hour: 23, minute: 59 } },
       tasks: Array.from({ length: MAX_TASK_NOTIFY_CHOICES }, (_, n) => ({
@@ -1223,6 +1296,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     });
     expect(Buffer.byteLength(most)).toBeLessThanOrEqual(MAX_NOTIFICATION_FILE_BYTES);
     expect(readNotificationFile(most)).toMatchObject({ enabled: false });
+    expect(readNotificationFile(most).off).toHaveLength(MAX_NOTIFICATIONS_OFF);
     expect(readNotificationFile(most).tasks).toHaveLength(MAX_TASK_NOTIFY_CHOICES);
   });
 });
