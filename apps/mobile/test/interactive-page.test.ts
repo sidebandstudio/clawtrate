@@ -63,8 +63,6 @@ vi.mock("react-native", () => ({
   View: "View",
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const renders: ReactTestRenderer[] = [];
 afterEach(async () => {
   await act(() => renders.splice(0).forEach((drawn) => drawn.unmount()));

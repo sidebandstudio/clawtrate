@@ -811,6 +811,11 @@
   height: 18px;
 }
 
+/* Held to the conversation's width, so a long row is cut short and its time stays in view. */
+.tool-fold[data-single] {
+  max-width: 100%;
+}
+
 .run-single {
   min-width: 0;
   overflow: hidden;

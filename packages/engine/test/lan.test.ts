@@ -18,7 +18,7 @@ import { connect as connectTcp, createServer, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { runEngine } from "../src/bin.ts";
@@ -753,20 +753,31 @@ describe("the follow-ups", () => {
   });
 
   it("sharing off answers at once, past a turn on under way and a withdrawal that never ends", async () => {
-    // An `openssl` that takes a moment, then makes the certificate as the system's does.
+    // An `openssl` that holds until the test lets it go, then makes the certificate as the system's
+    // does. Its time is the test's to choose, so a slow disk or a busy runner changes nothing.
     const folder = tempDir("lan-slow-");
     const slow = join(folder, "openssl");
-    writeFileSync(slow, `#!/bin/sh\n/bin/sleep 1\nexec ${OPENSSL} "$@"\n`);
+    const started = join(folder, "started");
+    const go = join(folder, "go");
+    writeFileSync(
+      slow,
+      `#!/bin/sh\ntouch "${started}"\nwhile [ ! -e "${go}" ]; do /bin/sleep 0.05; done\nexec ${OPENSSL} "$@"\n`,
+    );
     chmodSync(slow, 0o755);
+    // A run that fails before the end still lets it go.
+    onTestFinished(() => writeFileSync(go, ""));
     const stand = standInBonjour();
     const { me } = await engineIn(join(tempDir("lan-"), "home"), { openssl: slow, bonjour: stand });
     const id = "slow-on";
     me.send({ t: "call", id, kind: "lan.on", payload: {} });
-    // While its `openssl` runs, which takes a second.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    const asked = Date.now();
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), {
+      timeout: 10_000,
+      interval: 20,
+    });
+    // Its `openssl` runs until the answer comes: an engine that waited for the turn on would never
+    // answer, and the test would run out of time.
     expect(await ask(me, "sharing.off")).toEqual({ value: null });
-    expect(Date.now() - asked).toBeLessThan(500);
+    writeFileSync(go, "");
     for (;;) {
       const frame = await me.next();
       if (frame.t === "answer" && frame.id === id) {
