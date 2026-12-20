@@ -383,11 +383,11 @@ function MessageOut({
   return (
     <Outgoing
       row={row}
-      files={
-        row.files.length > 0 && (
-          <SentFiles taskKey={taskKey} messageKey={row.id} files={row.files} onScreen={onScreen} />
-        )
-      }
+      files={(words) => (
+        <SentFiles taskKey={taskKey} messageKey={row.id} files={row.files} onScreen={onScreen}>
+          {words}
+        </SentFiles>
+      )}
       note={shelf?.notes.get(row.id) ?? null}
       onAction={(command) => shelf?.act(row.id, command)}
     />
@@ -613,12 +613,13 @@ function RowView({
           messageKey={row.messageKey}
           files={row.files}
           onScreen={onScreen}
-        />
+        >
+          {bubble}
+        </SentFiles>
       );
       return (
         <View style={{ gap: 6 }}>
           {quote}
-          {bubble}
           {bubble ? (
             sent
           ) : (
