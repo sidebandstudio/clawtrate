@@ -4,12 +4,16 @@
 // the workflow's steps run, the app the build bundles, the checks in the Simulator folder (Vitest
 // loads them all for any check), and every file those import. The walk stops at packages/: the
 // paths name the engine's packages, and the nightlies check the rest of the shared code on main.
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { key as keyOf, files as readByJob } from "../.github/scripts/ios-pr-files.ts";
 import { ENGINE_JOBS, JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
   load(text: string): unknown;
@@ -24,7 +28,13 @@ type Step = {
   env?: Record<string, string>;
   with?: Record<string, unknown>;
 };
-type Job = { env?: Record<string, string>; steps: Step[]; "timeout-minutes"?: number | string };
+type Job = {
+  if?: string;
+  "runs-on"?: string;
+  env?: Record<string, string>;
+  steps: Step[];
+  "timeout-minutes"?: number | string;
+};
 type Input = { description: string; type: string; default: unknown };
 const TEXT = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
 const workflow = yaml.load(TEXT) as {
@@ -70,12 +80,17 @@ const APP_ENTRY = `apps/mobile/${JSON.parse(readFileSync(join(ROOT, "apps/mobile
 
 /**
  * Files a reached file starts by path rather than imports: `new URL("./x.ts", import.meta.url)`,
+ * a path from its own folder (as in metro.config.js's `join(__dirname, "scripts/page-host.mts")`),
  * or a string that is a tracked TypeScript file's path from the repository root (as in
  * `join(REPO, "tools/dev-gateway/src/cli.ts")`).
  */
 function startedBy(file: string): string[] {
   const text = readFileSync(join(ROOT, file), "utf8");
-  const found = [...text.matchAll(/new URL\(\s*"(\.{1,2}\/[^"]+\.m?ts)",\s*import\.meta\.url/g)]
+  const own = [
+    ...text.matchAll(/new URL\(\s*"(\.{1,2}\/[^"]+\.m?ts)",\s*import\.meta\.url/g),
+    ...text.matchAll(/join\((?:__dirname|import\.meta\.dirname),\s*"([^"]+\.m?[jt]s)"\)/g),
+  ];
+  const found = own
     .map((match) => relative(ROOT, resolve(dirname(join(ROOT, file)), match[1]!)))
     .map((path) => path.split("\\").join("/"));
   for (const [, path] of text.matchAll(/"((?:apps|tools|e2e|plugins|scripts)\/[^"\s]+\.m?ts)"/g))
@@ -90,13 +105,17 @@ function importedByChecks(): Set<string> {
 
 /**
  * Every file the scheduled jobs' checks reach outside packages/, following imports and files
- * started by path (the development gateway and the scripts it starts).
+ * started by path (the development gateway and the scripts it starts). With `packages`, inside
+ * packages/ too.
  */
-function reachedByChecks(): Set<string> {
-  let entries = [...new Set([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)])];
+function reachedByChecks(
+  from = [...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)],
+  { packages = false } = {},
+): Set<string> {
+  let entries = [...new Set(from)];
   for (;;) {
-    const files = reached(entries);
-    const more = [...files].filter((file) => /\.m?ts$/.test(file)).flatMap(startedBy);
+    const files = reached(entries, { packages });
+    const more = [...files].filter((file) => /\.[cm]?[jt]s$/.test(file)).flatMap(startedBy);
     const next = [...new Set([...entries, ...more])];
     if (next.length === entries.length) return files;
     entries = next;
@@ -177,6 +196,237 @@ describe("the iOS workflow's gate", () => {
   it("lists no path that matches nothing", () => {
     for (const path of included)
       expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
+  });
+});
+
+describe("a pull request's Simulator job, which reuses a pass on the same files (#3207)", () => {
+  const { simulator, report } = workflow.jobs;
+  const lookup = workflow.jobs.resolve;
+  const steps = simulator.steps;
+  const files = lookup.steps.find((step) => step.id === "files")!;
+  const reuse = lookup.steps.find((step) => step.id === "reuse")!;
+  const listed = new Set(readByJob());
+  const ALL = new Set(tracked());
+
+  /** The tsconfig.json nearest a file with those it extends, and the package.json nearest it. */
+  function configs(file: string): string[] {
+    const nearest = (name: string) => {
+      for (let dir = dirname(file); ; dir = dirname(dir)) {
+        const path = dir === "." ? name : `${dir}/${name}`;
+        if (ALL.has(path)) return path;
+        if (dir === ".") return undefined;
+      }
+    };
+    const found = [nearest("package.json")];
+    for (let config = nearest("tsconfig.json"); config;) {
+      found.push(config);
+      const base = ts.readConfigFile(join(ROOT, config), ts.sys.readFile).config?.extends;
+      config =
+        typeof base === "string" && base.startsWith(".")
+          ? relative(ROOT, resolve(ROOT, dirname(config), base))
+              .split("\\")
+              .join("/")
+          : undefined;
+    }
+    return found.filter((path): path is string => path !== undefined);
+  }
+
+  /**
+   * What the job reads: the files its steps run, the app and its build's own scripts and config
+   * (apps/mobile but its unit tests, which pnpm test runs), the Simulator checks, everything those
+   * import or start, in packages/ too, the config each of those is built with, what pnpm install
+   * reads, and this workflow. The app's scripts no step runs are read, but not followed.
+   */
+  function reads(): Set<string> {
+    const app = tracked("apps/mobile", ":(exclude)apps/mobile/test");
+    const run = app.filter((file) => !file.startsWith("apps/mobile/scripts/"));
+    const code = reachedByChecks([...stepFiles, ...run], { packages: true });
+    const workspace = (
+      yaml.load(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8")) as { packages: string[] }
+    ).packages.flatMap((glob) => tracked(`:(glob)${glob}/package.json`));
+    const install = [
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      ".npmrc",
+      ...workspace,
+    ];
+    const all = new Set([...code, ...app, ...install, ".github/workflows/ios.yml"]);
+    for (const file of [...all]) for (const config of configs(file)) all.add(config);
+    return all;
+  }
+
+  /** The files step's key on HEAD's files after `change` edits a copy of the index. */
+  function key(
+    change: (git: (...args: string[]) => string, index: string) => void = () => {},
+    pr = "7",
+  ) {
+    const dir = tempDir("ios-key-");
+    const env = {
+      ...process.env,
+      GIT_INDEX_FILE: join(dir, "index"),
+      GITHUB_OUTPUT: join(dir, "output"),
+      PR: pr,
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, env }).toString();
+    git("read-tree", "HEAD");
+    change(git, env.GIT_INDEX_FILE);
+    writeFileSync(env.GITHUB_OUTPUT, "");
+    execFileSync("bash", ["-eo", "pipefail", "-c", files.run!], { cwd: ROOT, env, stdio: "pipe" });
+    return /^key=(.+)$/m.exec(readFileSync(env.GITHUB_OUTPUT, "utf8"))?.[1];
+  }
+  /** Points `path` in the index at another file's content, adding it if it is new. */
+  const swap = (path: string) => (git: (...args: string[]) => string) => {
+    const other = git("rev-parse", "HEAD:LICENSE").trim();
+    git("update-index", "--add", "--cacheinfo", `100644,${other},${path}`);
+  };
+
+  it("keys on every file the job reads, followed through its imports", () => {
+    const read = reads();
+    for (const file of [
+      "apps/mobile/simulator/harness.ts",
+      "packages/engine/src/index.ts",
+      // Metro's config starts page-host.mts, one of the app's scripts, which imports this.
+      "packages/engine/pages/build.ts",
+    ])
+      expect(read.has(file), file).toBe(true);
+    expect([...read].filter((file) => !listed.has(file))).toEqual([]);
+    // What expo prebuild, pod install and Metro read, which no import names.
+    for (const file of [
+      "apps/mobile/app.json",
+      "apps/mobile/metro.config.js",
+      "apps/mobile/config/with-briefs.mjs",
+      "apps/mobile/modules/clawtrate-layout/expo-module.config.json",
+      "apps/mobile/scripts/desktop-view.mjs",
+      "packages/engine/pages/build.ts",
+      "pnpm-lock.yaml",
+      ".gitattributes",
+    ])
+      expect(listed.has(file), file).toBe(true);
+    expect([...listed].filter((file) => file.startsWith("apps/mobile/test/"))).toEqual([]);
+  });
+
+  it("is the same key for the same files, and for a change to a file the job doesn't read", () => {
+    const same = key();
+    expect(same).toMatch(/^ios-pr-7-[0-9a-f]{64}$/);
+    expect(key()).toBe(same);
+    const desktop = tracked("apps/desktop/src").find((file) => !listed.has(file))!;
+    expect(key(swap(desktop))).toBe(same);
+    expect(key(swap("apps/desktop/src/new-file.ts"))).toBe(same);
+    expect(key(swap("docs/new-file.md"))).toBe(same);
+  }, 60_000);
+
+  it("is the same key for a change to shared desktop code the app doesn't reach", () => {
+    const same = key();
+    // The app names Shell.tsx only in a comment.
+    expect(listed.has("packages/ui/src/Shell.tsx")).toBe(false);
+    expect(key(swap("packages/ui/src/Shell.tsx"))).toBe(same);
+    expect(key(swap("packages/ui/src/new-file.ts"))).toBe(same);
+  }, 60_000);
+
+  it("is a new key for a change to the app, a package it imports, the lockfile or this workflow", () => {
+    const same = key();
+    for (const path of [
+      "apps/mobile/src/App.tsx",
+      "apps/mobile/src/new-file.ts",
+      "packages/engine/src/index.ts",
+      "packages/ui/src/format.ts",
+      "apps/mobile/modules/clawtrate-layout/ios/ClawtrateMenu.swift",
+      "pnpm-lock.yaml",
+      ".github/workflows/ios.yml",
+      "apps/desktop/src/host/runtime.ts",
+    ])
+      expect(key(swap(path)), path).not.toBe(same);
+    expect(key(undefined, "8")).not.toBe(same);
+  }, 60_000);
+
+  it("follows an app script that no step runs once something the job reads starts it", () => {
+    const dir = tempDir("ios-key-repo-");
+    const write = (path: string, text: string) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    };
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: dir, env: { ...process.env, GIT_INDEX_FILE: undefined } });
+    write("package.json", '{ "scripts": {} }');
+    write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - packages/*\n");
+    write(".github/workflows/ios.yml", "");
+    write("apps/mobile/metro.config.js", 'join(__dirname, "scripts/page-host.mts");\n');
+    write("apps/mobile/scripts/page-host.mts", 'import "../../../packages/ui/src/only-here.ts";\n');
+    write("packages/ui/src/only-here.ts", "export {};\n");
+    write("packages/ui/src/Shell.tsx", "export {};\n");
+    git("init", "-q");
+    git("add", "-A");
+    expect(readByJob(dir)).toContain("packages/ui/src/only-here.ts");
+    const same = keyOf(dir);
+    write("packages/ui/src/Shell.tsx", "export const changed = true;\n");
+    git("add", "-A");
+    expect(keyOf(dir)).toBe(same);
+    write("packages/ui/src/only-here.ts", "export const changed = true;\n");
+    git("add", "-A");
+    expect(keyOf(dir)).not.toBe(same);
+  });
+
+  it("is a new key when a file the job reads is gone", () => {
+    const gone = key((git) => void git("update-index", "--force-remove", "tools/brand/src/png.ts"));
+    expect(gone).toMatch(/^ios-pr-7-/);
+    expect(gone).not.toBe(key());
+  }, 60_000);
+
+  it("gives no key, so the job runs, when the files can't be worked out", () => {
+    expect(key((_, index) => writeFileSync(index, "not an index"))).toBe(undefined);
+  });
+
+  it("looks the pass up on Linux and then skips the macOS job, after saying whose pass it reused", () => {
+    expect(lookup["runs-on"]).toBe("ubuntu-latest");
+    expect(files.if).toBe("github.event_name == 'pull_request'");
+    expect(files.env!.PR).toBe("${{ github.event.pull_request.number }}");
+    expect(reuse).toEqual({
+      id: "reuse",
+      if: "steps.files.outputs.key",
+      uses: "actions/cache/restore@v6",
+      with: {
+        path: "apps/mobile/build/pr-pass.txt",
+        key: "${{ steps.files.outputs.key }}",
+        enableCrossOsArchive: true,
+      },
+    });
+    const notice = lookup.steps[lookup.steps.indexOf(reuse) + 1]!;
+    expect(notice.if).toBe("steps.reuse.outputs.cache-hit == 'true'");
+    expect(notice.run).toContain(`run=$(head -n 1 ${reuse.with!.path})`);
+    expect(notice.run).toContain("Reused the pass of $run");
+    expect(notice.run).toContain('echo "::notice::$line"');
+    expect(lookup.outputs).toMatchObject({
+      key: "${{ steps.files.outputs.key }}",
+      reused: "${{ steps.reuse.outputs.cache-hit }}",
+      "reused-run": "${{ steps.reused.outputs.run }}",
+    });
+    // The whole Simulator job is skipped, so it never waits for the macOS runner. Every other
+    // run has no key, so it never reuses a pass.
+    expect(simulator.if).toBe("needs.resolve.outputs.reused != 'true'");
+    expect(JSON.stringify(steps)).not.toMatch(/steps\.(?:files|reuse)\./);
+    // The nightly report, the one job that reads the Simulator's result, never sees a reuse.
+    expect(report!.if).toContain("github.event_name == 'schedule'");
+    expect(report!.steps[0]!.run).toContain('[ "$RESULT" = skipped ] && exit 0');
+  });
+
+  it("saves a pass only after every step of a pull request's job passed", () => {
+    const [record, save] = steps.slice(-2);
+    expect(record!.if).toBe("needs.resolve.outputs.key");
+    expect(record!.run).toBe(`echo "run $RUN_URL" > ${reuse.with!.path}`);
+    // The attempt that passed, which a re-run of the whole workflow doesn't overwrite.
+    expect(record!.env!.RUN_URL).toMatch(
+      /\/actions\/runs\/\$\{\{ github\.run_id \}\}\/attempts\/\$\{\{ github\.run_attempt \}\}$/,
+    );
+    expect(save).toEqual({
+      if: "needs.resolve.outputs.key",
+      uses: "actions/cache/save@v6",
+      with: {
+        path: reuse.with!.path,
+        key: "${{ needs.resolve.outputs.key }}",
+        enableCrossOsArchive: true,
+      },
+    });
   });
 });
 

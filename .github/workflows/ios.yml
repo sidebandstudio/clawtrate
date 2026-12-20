@@ -4,7 +4,8 @@ name: iOS
 # - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
 #   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow, the
 #   engine packages the phone runs on, or a file the checks import from elsewhere
-#   (test/ci-ios-gate.test.ts checks that list).
+#   (test/ci-ios-gate.test.ts checks that list). It doesn't run at all when every file it reads is
+#   the same as in an earlier run of that pull request whose job passed.
 # - The 09:00 nightly and a run started by hand run every check: thirteen "engine-" jobs and "duo",
 #   each within 180 minutes. A run by hand can name one check instead.
 #
@@ -50,12 +51,17 @@ concurrency:
 
 jobs:
   # Validate the optional check input before any macOS runner starts, and pass it on as output.
+  # For a pull request, also look up a pass of its "pr" job on the same files, here on Linux, so a
+  # reused pass never waits for the macOS runner.
   resolve:
     name: Validate check input
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       check: ${{ steps.check.outputs.check }}
+      key: ${{ steps.files.outputs.key }}
+      reused: ${{ steps.reuse.outputs.cache-hit }}
+      reused-run: ${{ steps.reused.outputs.run }}
     steps:
       # The characters the checks' titles use, and no line break, so the start can't add a line of
       # its own to the output. Whether it starts exactly one title is jobs.ts's question, below.
@@ -70,6 +76,45 @@ jobs:
             exit 1
           fi
           echo "check=$CHECK" >> "$GITHUB_OUTPUT"
+      # A pull request's "pr" job is skipped when every file it reads is the same as in an
+      # earlier run of this pull request whose job passed, as after main moves on
+      # with only desktop, site, docs or other CI changes, or shared code the phone doesn't reach.
+      # The key is the pull request's number and the content of those files, which
+      # ios-pr-files.ts works out by following the job's imports (test/ci-ios-gate.test.ts follows
+      # them on its own to hold it to them). A cache a pull request's run saves is read only by
+      # that pull request's own later runs. If the files can't be worked out, the job runs.
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+      - if: github.event_name == 'pull_request'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - id: files
+        if: github.event_name == 'pull_request'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if key=$(node .github/scripts/ios-pr-files.ts); then
+            echo "key=ios-pr-$PR-$key" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The files the Simulator job reads could not be worked out, so it runs."
+          fi
+      # The macOS job saves the pass, so the archive has to read the same on both systems.
+      - id: reuse
+        if: steps.files.outputs.key
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/mobile/build/pr-pass.txt
+          key: ${{ steps.files.outputs.key }}
+          enableCrossOsArchive: true
+      - id: reused
+        if: steps.reuse.outputs.cache-hit == 'true'
+        run: |
+          run=$(head -n 1 apps/mobile/build/pr-pass.txt)
+          line="Reused the pass of $run: every file the Simulator job reads is the same, so it was skipped."
+          echo "::notice::$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          echo "run=${run#run }" >> "$GITHUB_OUTPUT"
 
   # The checks run in one numbered job, listed in apps/mobile/simulator/jobs.ts; it also runs
   # every check no list names. Each job builds, boots and seeds on its own (about 30 minutes here)
@@ -82,6 +127,8 @@ jobs:
   # before it merges.
   simulator:
     needs: resolve
+    # Skipped only for a pull request whose pass resolve reused.
+    if: needs.resolve.outputs.reused != 'true'
     runs-on: xcode-27
     strategy:
       fail-fast: false
@@ -291,6 +338,18 @@ jobs:
           name: ios-shots-${{ matrix.job }}
           path: ${{ runner.temp }}/ios-shots/*.png
           retention-days: 3
+      # Records the pass for resolve's key, with this attempt's address for the log of a run that
+      # reuses it. Only a pull request's run has a key.
+      - if: needs.resolve.outputs.key
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: echo "run $RUN_URL" > apps/mobile/build/pr-pass.txt
+      - if: needs.resolve.outputs.key
+        uses: actions/cache/save@v6
+        with:
+          path: apps/mobile/build/pr-pass.txt
+          key: ${{ needs.resolve.outputs.key }}
+          enableCrossOsArchive: true
 
   # A scheduled run's failure shows only in the Actions tab, so it is kept in one open issue,
   # found by its label, until a later scheduled run passes. Each nightly has a label of its own,
@@ -302,7 +361,8 @@ jobs:
   # Simulator job keeps contents: read, and so that a failure here cannot mask the Simulator's.
   # cancelled() is the whole run, replaced by a newer one; a Simulator job past its
   # timeout-minutes is cancelled alone, and is reported like a failure. The result is the
-  # matrix's: success only when every Simulator job passed.
+  # matrix's: success only when every Simulator job passed. Only a pull request's run skips the
+  # Simulator job for a reused pass, and this reports only nightlies.
   report:
     needs: [resolve, simulator]
     if: ${{ !cancelled() && github.event_name == 'schedule' && github.run_attempt == 1 }}
