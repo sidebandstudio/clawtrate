@@ -63,6 +63,7 @@ import { MESSAGED_WORDS } from "../src/presentation/messaged.ts";
 import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
+import { reset } from "./resets.ts";
 import {
   duoEntries,
   duoPosture,
@@ -652,7 +653,7 @@ describe("the iOS app", () => {
         await steps("engine-versions-still", [waitFor({ id: "protocol-notice" }, 60_000)]);
         expect(new Set(frames.map((frame) => frame.t))).toEqual(new Set(["hello"]));
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -674,7 +675,7 @@ describe("the iOS app", () => {
         await shoot(`${name}-${posture}`);
       }
     } finally {
-      await duoPosture("folded");
+      await reset(() => duoPosture("folded"));
     }
   };
   // The cover display's keyboard can move the picker after Maestro reads its row.
@@ -833,7 +834,7 @@ describe("the iOS app", () => {
           await shoot(name);
         }
       } finally {
-        if (canUnfold) await duoPosture("folded");
+        await reset(() => canUnfold && duoPosture("folded"));
       }
       // A long result list with the keyboard up (#2060), at its start and at its end. Dragging the
       // list puts the keyboard away, so the end is reached first and the field tapped after.
@@ -1042,11 +1043,11 @@ describe("the iOS app", () => {
             await shoot(`duo-chat-strip-${posture}`);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       }
     } finally {
-      await link.restore();
+      await reset(() => link.restore());
     }
     await steps("chat-status-restored", [
       waitGone({ id: "status-strip" }, 120_000),
@@ -1079,7 +1080,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("task-files-offline");
     } finally {
-      await link.restore();
+      await reset(() => link.restore());
     }
     await steps("task-info-restored", [
       waitGone({ id: "status-strip" }, 120_000),
@@ -1479,8 +1480,7 @@ describe("the iOS app", () => {
         await waitForDuoGone(settingsClose);
         await waitForDuoLabels(bot, { ...bots, selected: true });
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -1814,7 +1814,7 @@ describe("the iOS app", () => {
           30_000,
         );
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -1931,8 +1931,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-routine-row-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2029,8 +2031,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-live-row-next-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2653,8 +2657,10 @@ describe("the iOS app", () => {
         await steps("engine-message-from-ax5", [...open(true), notSee({ id: "turn-user" })]);
         await shoot("engine-message-from-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2875,8 +2881,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-messaged-gone", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -2913,8 +2921,10 @@ describe("the iOS app", () => {
             }
           }
         } finally {
-          if (canUnfold) await duoPosture("folded");
-          if (both) simctlOnce(["ui", env.device, "appearance", "dark"]);
+          await reset(
+            () => canUnfold && duoPosture("folded"),
+            () => both && simctlOnce(["ui", env.device, "appearance", "dark"]),
+          );
         }
       };
       try {
@@ -3044,8 +3054,10 @@ describe("the iOS app", () => {
         ]);
         expect(containerHits([sent, errandSent])).toEqual([0, 0]);
       } finally {
-        textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3070,7 +3082,7 @@ describe("the iOS app", () => {
             await check?.(posture);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       const open = async (name: string, flow: Step[], check?: Parameters<typeof take>[1]) => {
@@ -3131,8 +3143,10 @@ describe("the iOS app", () => {
             await pause(1200);
             await shoot(`home-${canUnfold ? "upright" : phone}`, "light");
           } finally {
-            simctlOnce(["ui", env.device, "appearance", "dark"]);
-            if (canUnfold) await duoPosture("folded");
+            await reset(
+              () => simctlOnce(["ui", env.device, "appearance", "dark"]),
+              () => canUnfold && duoPosture("folded"),
+            );
           }
         }
         await open(
@@ -3234,7 +3248,7 @@ describe("the iOS app", () => {
           ),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -3329,7 +3343,7 @@ describe("the iOS app", () => {
               await shoot(`${name}-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
         if (duo || (!pictures && !atLargest?.check)) return;
@@ -3341,7 +3355,7 @@ describe("the iOS app", () => {
           await atLargest?.check?.();
           await shoot(`${name}-iphone-ax5`, "dark");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       };
 
@@ -3489,8 +3503,10 @@ describe("the iOS app", () => {
         ]);
         await take("bot-profile", effort);
       } finally {
-        textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3546,7 +3562,7 @@ describe("the iOS app", () => {
             if (canReadInner && posture === "wide") await checkWide(row, name === "home-idle");
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
 
@@ -3583,7 +3599,7 @@ describe("the iOS app", () => {
           notSee(routines),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -3636,7 +3652,7 @@ describe("the iOS app", () => {
               await shoot(`chat-sent-file-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
         if (!duo) {
@@ -3684,8 +3700,10 @@ describe("the iOS app", () => {
           await shoot("chat-sent-file-iphone-ax5", "dark");
         }
       } finally {
-        if (pictures && !duo) textSize("large");
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => pictures && !duo && textSize("large"),
+          () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -3711,7 +3729,7 @@ describe("the iOS app", () => {
             await shoot(`frame-${name}-${posture}`, "dark");
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       const open = async (name: string, flow: Step[]) => {
@@ -4056,7 +4074,7 @@ describe("the iOS app", () => {
             waitFor({ id: "task-info" }),
           ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4348,7 +4366,7 @@ describe("the iOS app", () => {
         expect(sectionOrderProblems(open)).toEqual([]);
         await shoot("3599-sections-upright");
       } finally {
-        await duoPosture("folded");
+        await reset(() => duoPosture("folded"));
       }
     },
   );
@@ -4482,7 +4500,7 @@ describe("the iOS app", () => {
         ]);
         await shoot(`engine-home-jobs-largest-${form}`, "dark");
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -4589,7 +4607,7 @@ describe("the iOS app", () => {
           });
         }
       } finally {
-        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => shots && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4667,7 +4685,7 @@ describe("the iOS app", () => {
               if (pictures) await shoot(`profile-tasks-${posture}`, "dark");
             }
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
           await steps("engine-profile-tasks-folded", [waitFor(profile), waitFor(row)]);
         }
@@ -4677,7 +4695,7 @@ describe("the iOS app", () => {
           notSee(profile),
         ]);
       } finally {
-        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => pictures && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -4776,7 +4794,7 @@ describe("the iOS app", () => {
           await shoot("engine-task-archived", "dark", join(flow, taken));
         }
       } finally {
-        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => shots && simctlOnce(["ui", env.device, "appearance", "light"]));
       }
       await steps("engine-task-restored", [
         tap({ id: "archived-toggle" }),
@@ -4918,8 +4936,7 @@ describe("the iOS app", () => {
         }
         if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5098,10 +5115,12 @@ describe("the iOS app", () => {
           }
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-        if (canUnfold) await duoPosture("folded");
-        if (canUnfold) stopDuoTouch();
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          () => canUnfold && duoPosture("folded"),
+          () => canUnfold && stopDuoTouch(),
+        );
       }
       await steps("engine-chat-menu-tasks", [
         ...chatTasks(),
@@ -5175,7 +5194,7 @@ describe("the iOS app", () => {
         await steps("engine-normal-size", [...backToBots(), waitFor({ id: "home" }, 20_000)]);
       } finally {
         // Whatever happened, the checks after this one see the usual size.
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -5217,8 +5236,7 @@ describe("the iOS app", () => {
           await shoot(`engine-chat-${posture}-list-shown`);
         }
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5243,8 +5261,7 @@ describe("the iOS app", () => {
         tapDuo({ id: "search-cancel" });
         await waitForDuoLabels({ id: `bot-${otto}` }, /^Pip$/);
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -5290,7 +5307,7 @@ describe("the iOS app", () => {
           waitFor(row),
         ]);
       } finally {
-        await duoPosture("folded");
+        await reset(() => duoPosture("folded"));
       }
     },
   );
@@ -5348,8 +5365,7 @@ describe("the iOS app", () => {
             expect(barToggle!.frame.y).toBeLessThan(barMenu!.frame.y);
             await shoot("engine-duo-chat-controls-wide");
           } finally {
-            await duoPosture("folded");
-            stopDuoTouch();
+            await reset(() => duoPosture("folded"), stopDuoTouch);
           }
         }
         await steps("engine-duo-chat-controls-open-menu", [
@@ -5537,8 +5553,7 @@ describe("the iOS app", () => {
           await duoPosture("wide");
           await opened("settings-width-wide");
         } finally {
-          await duoPosture("folded");
-          stopDuoTouch();
+          await reset(() => duoPosture("folded"), stopDuoTouch);
         }
         await onPhone("settings-width-refolded");
       }
@@ -5616,7 +5631,7 @@ describe("the iOS app", () => {
           }
           await shoot(shot);
         } finally {
-          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
         }
         await steps(`${shot}-back`, leaveChat);
       }
@@ -5638,7 +5653,7 @@ describe("the iOS app", () => {
           ]);
           await shoot("engine-your-messages-largest-iphone");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       }
       await steps("engine-bubbles-close", closeChooser);
@@ -6035,8 +6050,10 @@ describe("the iOS app", () => {
           scrollTo(row!, "UP", LARGEST_TEXT_SCROLL_MS),
         ]);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -6109,7 +6126,7 @@ describe("the iOS app", () => {
           ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
         ]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -6642,7 +6659,7 @@ describe("the iOS app", () => {
         expect(cut.get("task-line")![0]!.y1).toBeGreaterThanOrEqual(strips[0]!.y2);
         await shoot("engine-transcript-strip");
       } finally {
-        await proxy.restore();
+        await reset(() => proxy.restore());
       }
       // The app reconnects on its own; nothing is tapped that reconnecting takes away.
       const activity = { id: "run-line", text: "Worked.* · 2 actions.*" };
@@ -6932,7 +6949,7 @@ describe("the iOS app", () => {
         expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${jo}`, "Jo")));
         await shoot("engine-home-long-largest");
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -7003,8 +7020,10 @@ describe("the iOS app", () => {
           await shoot(`engine-hidden-usage-${tag}`, "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7077,7 +7096,7 @@ describe("the iOS app", () => {
             (await engineSent(engine.url, engine.credential, key)).map((sent) => sent.text),
           ).toEqual([first]);
         } finally {
-          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
         }
       },
     );
@@ -7188,8 +7207,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-sent-files-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7257,8 +7278,10 @@ describe("the iOS app", () => {
         await steps("engine-bot-picture-ax5", open(true));
         await shoot("engine-bot-picture-ax5", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7336,8 +7359,10 @@ describe("the iOS app", () => {
           await shoot(`engine-picture-reopened-${tag}`, "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7417,7 +7442,7 @@ describe("the iOS app", () => {
           "Otto looks after the garden.",
         );
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -7552,8 +7577,10 @@ describe("the iOS app", () => {
         const [line] = composer.get("composer-field")!;
         expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(8);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7733,7 +7760,7 @@ describe("the iOS app", () => {
       try {
         await engineCommand(url, credential, "bot.update", { botId: made.id, label });
       } finally {
-        await link.restore();
+        await reset(() => link.restore());
       }
       await steps("engine-new-bot-job-restored", [
         waitFor({ text: lit(label) }, 120_000),
@@ -7829,8 +7856,10 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-made-asked", "dark");
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -7879,7 +7908,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-learned-skill-undone", "light");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -7990,8 +8019,10 @@ describe("the iOS app", () => {
           await shoot("engine-skill-chip", "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8156,9 +8187,11 @@ describe("the iOS app", () => {
           notSee({ id: "setup-code-problem" }),
         ]);
       } finally {
-        rmSync(work, { recursive: true, force: true });
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => rmSync(work, { recursive: true, force: true }),
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8392,9 +8425,11 @@ describe("the iOS app", () => {
           await shoot(`engine-profile-usage-${tag}`, "dark");
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-        rmSync(spare, { recursive: true, force: true });
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          () => rmSync(spare, { recursive: true, force: true }),
+        );
       }
     },
   );
@@ -8455,8 +8490,10 @@ describe("the iOS app", () => {
           await steps(`engine-fast-refused-gone-${tag}`, [notSee(refused), notSee(fast)]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8550,8 +8587,10 @@ describe("the iOS app", () => {
         textSize("accessibility-extra-extra-extra-large");
         await reread("ax5", false);
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -8626,8 +8665,7 @@ describe("the iOS app", () => {
         await waitForDuoLabels({ id: "profile-rule-web" }, { id: "profile-rule-shell" });
         await shoot("engine-rules-duo-open");
       } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -8824,7 +8862,7 @@ describe("the iOS app", () => {
         ]);
         await until("the task gone from the engine", async () => (await place()).place === "gone");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -8881,7 +8919,7 @@ describe("the iOS app", () => {
         expect(await place()).toMatchObject({ place: "listed", title: ENGINE_NEW_NAME });
         await shoot("engine-regenerate-name-renamed", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -8981,7 +9019,7 @@ describe("the iOS app", () => {
         // The bot's own settings are as they were.
         expect(await engineBotSettings(url, credential, mallow)).toEqual(bot);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9040,7 +9078,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-menus-chip", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9103,7 +9141,7 @@ describe("the iOS app", () => {
         });
         expect(last.links).toEqual([linked]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9149,7 +9187,7 @@ describe("the iOS app", () => {
         expect(await engineBotName(url, credential, angelica)).toBe("Marjoram");
         await shoot("engine-rename-saved", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9285,7 +9323,7 @@ describe("the iOS app", () => {
         await steps("engine-link-current-title", [notSee({ text: ".*Backups.*" })]);
         await shoot("engine-link-others", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9380,7 +9418,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("profile-tidy-memory", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9446,7 +9484,7 @@ describe("the iOS app", () => {
         await shoot("engine-earlier-top", "dark");
         await steps("engine-earlier-read", [see({ text: "Note 1" }), notSee({ text: missing })]);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9504,7 +9542,7 @@ describe("the iOS app", () => {
         // The conversation loads after the chat opens: the prompt stays where the reader left it.
         expect(Math.abs((await promptTop())! - before!)).toBeLessThanOrEqual(1);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -9720,8 +9758,10 @@ describe("the iOS app", () => {
           ]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -9797,7 +9837,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("join-words-reinstalled", "dark");
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
@@ -10043,8 +10083,10 @@ describe("the iOS app", () => {
           ]);
         }
       } finally {
-        textSize("large");
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(
+          () => textSize("large"),
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+        );
       }
     },
   );
@@ -10305,7 +10347,7 @@ describe("the iOS app", () => {
           ]);
           await shoot("home-large", "dark");
         } finally {
-          textSize("large");
+          await reset(() => textSize("large"));
         }
       }
       expect(await engineTasks(url, credential, ada!, 3)).toHaveLength(3);
@@ -10767,11 +10809,11 @@ describe("the iOS app", () => {
             await duoPosture("wide");
             await shoot("engine-chat-ax5-open-wide-keyboard");
           } finally {
-            await duoPosture("folded");
+            await reset(() => duoPosture("folded"));
           }
         }
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
     },
   );
@@ -11085,7 +11127,7 @@ describe("the iOS app", () => {
         expect(await read("choices-3824-largest")).toEqual(sent);
         await steps("choices-3824-largest-draft", [see(draft)]);
       } finally {
-        textSize("large");
+        await reset(() => textSize("large"));
       }
 
       // Unfolded and folded again while answering, the draft and every choice stay.
@@ -11098,7 +11140,7 @@ describe("the iOS app", () => {
             await shoot(`choices-3824-${posture}`);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
         await steps("choices-3824-folded", [see(draft), still]);
         expect(await read("choices-3824-folded")).toEqual(sent);
@@ -11333,7 +11375,7 @@ describe("the iOS app", () => {
             await waitForDuoLabels(label);
           }
         } finally {
-          await duoPosture("folded");
+          await reset(() => duoPosture("folded"));
         }
       };
       launch({ fresh: true, engine: true });
@@ -12505,7 +12547,7 @@ describe("the iOS app", () => {
         ]);
         await expectOrder(`task-${older}`, `task-${newer}`);
       } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
     },
   );
