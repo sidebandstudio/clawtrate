@@ -33,11 +33,10 @@ export function BridgeProvider({
   );
   // A delayed submit (for example after attaching a file) still belongs to the home
   // that drew its controls. The host can only stamp commands when they reach it.
-  const snapshot = () => bridge.getState?.()?.botHomeId;
   const home = useSyncExternalStore(
-    useCallback((listener) => bridge.subscribe?.(listener) ?? (() => {}), [bridge]),
-    snapshot,
-    snapshot,
+    useCallback((listener) => bridge.subscribe(listener), [bridge]),
+    () => bridge.getState().botHomeId,
+    () => undefined,
   );
   const value = useMemo<ClawtrateBridge>(() => {
     if (!home) return bridge;
