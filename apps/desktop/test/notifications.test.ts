@@ -286,6 +286,38 @@ it("#3721: a background approval opens only its own home even when the same bot 
   expect(app.notifications.take()).toBeNull();
 });
 
+it("#3721: a bot's notification switch follows its home across a restart with matching bot IDs", async () => {
+  const key = "agent:marlow:a";
+  const a = "a".repeat(32);
+  const b = "b".repeat(32);
+  const here = { ...state([task(key)]), botHomeId: a };
+  const there = { ...state([task(key)], "other"), botHomeId: b };
+  const clients = new Map([
+    [a, { state: here, handlingEvent: () => true }],
+    [b, { state: there, handlingEvent: () => true }],
+  ]);
+  const homes = { homeClients: () => clients, useBotHome: () => false };
+  const app = await host({ homes });
+  app.notifications.update(here, false);
+  expect((await app.notifications.setBot("marlow", false, a)).off).toEqual(["marlow"]);
+  const again = await host({ homes, file: app.written[0]! });
+  again.notifications.update(there, false);
+  expect((await again.notifications.get()).off).toEqual([]);
+  await expect(again.notifications.setBot("marlow", false, a)).rejects.toThrow();
+  for (const [id, client] of clients)
+    client.state = { ...state([asking(key)], id === a ? GATEWAY : "other"), botHomeId: id };
+  again.notifications.update(there, false);
+  expect(again.shown).toHaveLength(1);
+  again.notifications.update(here, false);
+  expect(again.changes.at(-1)?.off).toEqual(["marlow"]);
+
+  const older = await host({ homes, file: JSON.stringify({ off: ["marlow"] }) });
+  older.notifications.update(here, false);
+  expect((await older.notifications.setBot("marlow", true, a)).off).toEqual([]);
+  older.notifications.update(there, false);
+  expect((await older.notifications.get()).off).toEqual(["marlow"]);
+});
+
 it("F-737: choosing the menu bar line brings up the waiting task with system notifications off", async () => {
   const app = await host({ system: NO_SYSTEM_NOTIFICATIONS });
   const waiting = state([asking("agent:pip:a")]);
@@ -1250,8 +1282,9 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     const longest = (n: number, size: number) => `${n}`.padStart(size, "~");
     const most = notificationFileText({
       enabled: false,
-      off: Array.from({ length: MAX_NOTIFICATIONS_OFF }, (_, n) =>
-        longest(n, MAX_NOTIFY_BOT_ID_CHARS),
+      off: Array.from(
+        { length: MAX_NOTIFICATIONS_OFF },
+        (_, n) => "a".repeat(32) + ":" + String(n).padStart(MAX_NOTIFY_BOT_ID_CHARS, "a"),
       ),
       quiet: { on: false, from: { hour: 23, minute: 59 }, to: { hour: 23, minute: 59 } },
       tasks: Array.from({ length: MAX_TASK_NOTIFY_CHOICES }, (_, n) => ({
@@ -1263,6 +1296,7 @@ describe("quiet hours on the desktop host (docs/design/notifications.md, section
     });
     expect(Buffer.byteLength(most)).toBeLessThanOrEqual(MAX_NOTIFICATION_FILE_BYTES);
     expect(readNotificationFile(most)).toMatchObject({ enabled: false });
+    expect(readNotificationFile(most).off).toHaveLength(MAX_NOTIFICATIONS_OFF);
     expect(readNotificationFile(most).tasks).toHaveLength(MAX_TASK_NOTIFY_CHOICES);
   });
 });
