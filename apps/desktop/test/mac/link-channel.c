@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +16,7 @@
 enum Scenario {
     Success, PreCancelled, NotASocket, BadParent, DifferentRelease, MissingApp, WrongApp,
     LaunchFailure, BadDesktopPeer, BadLinkPeer, ParentChanged, Stop, EngineExited, AppExited,
-    ChannelClosed, EarlyData, Timeout, Last
+    ChannelClosed, EarlyData, NoReceipt, Timeout, Last
 };
 static enum Scenario scenario;
 static int wakePipe[2], parent[2];
@@ -42,6 +43,14 @@ static bool desktop(int fd, void *unused) {
 static bool linkPeer(int fd, void *unused) {
     if (scenario == Stop) assert(write(parent[1], "!", 1) == 1);
     if (scenario == AppExited) assert(!shutdown(fd, SHUT_RDWR));
+    if (scenario == NoReceipt) {
+        // Request the stream, discard the descriptor, and exit without confirming receipt.
+        char byte = 1;
+        assert(write(fd, &byte, 1) == 1);
+        struct pollfd pending = {fd, POLLIN, 0};
+        assert(poll(&pending, 1, 2000) == 1 && (pending.revents & POLLIN));
+        return false;
+    }
     return scenario != BadLinkPeer;
 }
 
