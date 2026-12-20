@@ -10,10 +10,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, type Page } from "@playwright/test";
-import type { ChildProcess } from "node:child_process";
 import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
-import { stopChild } from "../e2e/global-setup.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost, stopEngineHost } from "./global-setup.ts";
 import { startModelEngine, THOUGHT, THOUGHT_REPLY } from "./model-engine.ts";
 import { seedBot } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -139,10 +137,8 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
   // An engine of this check's own: the limit is every turn's on it, and it is started twice.
   const record = engineRecord();
   const staticDir = process.env.CLAWTRATE_E2E_STATIC!;
-  let child: ChildProcess | null = null;
   try {
     let host = await startEngineHost(record, staticDir);
-    child = host.child;
     await page.goto(host.url);
     await expect(page.getByTestId("plus")).toBeVisible();
     let settings = await general(page);
@@ -164,18 +160,15 @@ test("F-100: the Turn time limit set in General is the engine's: another page re
 
     // The engine's record has it once the host has stopped, and a fresh start reads it.
     await page.goto("about:blank");
-    await stopChild(child);
-    child = null;
+    await stopEngineHost(record);
     expect(keptLimit(record.run)).toBe(7);
     host = await startEngineHost(record, staticDir);
-    child = host.child;
     await page.goto(host.url);
     await expect(page.getByTestId("plus")).toBeVisible();
     settings = await general(page);
     await expect(settings.getByRole("spinbutton", { name: "Turn time limit" })).toHaveValue("7");
   } finally {
-    if (child) await stopChild(child);
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });
 

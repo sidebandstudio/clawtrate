@@ -1,12 +1,16 @@
 // A machine reached over SSH, made up in the test's own process: a real engine with the scripted
-// agent stands in for the one on the box, a Unix socket in front of it stands in for `ssh -L`, and
+// agent stands in for the one on the box, a socket or pipe in front of it stands in for `ssh -L`, and
 // a transport answers the package's commands as a Linux box that goes through every step would.
 // Nothing runs `ssh`, and nothing dials anything but that engine's loopback port. As
 // apps/desktop/test/machines/engine-box.ts, without Vitest; sockets are Node's own `WebSocket`.
 import type { AgentAdapter } from "../packages/agents/src/index.ts";
 import { scriptedAgents } from "../apps/desktop/src/engine/scripted-agents.ts";
-import { startEngine } from "../packages/engine/src/index.ts";
-import { createEngineClient, type EngineSocket } from "../packages/engine-client/src/index.ts";
+import { startEngine, type StartEngineOptions } from "../packages/engine/src/index.ts";
+import {
+  createEngineClient,
+  type EngineClient,
+  type EngineSocket,
+} from "../packages/engine-client/src/index.ts";
 import {
   INSTALL_SCRIPT,
   LOOK_COMMAND,
@@ -20,9 +24,12 @@ import {
   TUNNEL_OFF_SCRIPT,
   TUNNEL_ON_SCRIPT,
   type Answer,
+  type Forward,
   type ReleasePackage,
   type Transport,
 } from "../packages/machines/src/index.ts";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { connect as dial, createServer, type Socket } from "node:net";
 import { join } from "node:path";
@@ -73,9 +80,14 @@ const lines = (values: Record<string, string>) =>
       .join(""),
   });
 
-/** A Unix socket in front of `port` on loopback, in a folder of `dir`, as `ssh -L` holds one. */
-async function socketInFront(dir: string, port: number) {
-  const socketPath = join(mkdtempSync(join(dir, "f-")), "e.sock");
+/** A private socket or named pipe in front of the loopback engine. */
+async function socketInFront(dir: string, port: number): Promise<Forward> {
+  // Windows accepts '/' as the first separator, keeping the pipe name absolute
+  // for the same ws+unix forward the desktop uses.
+  const socketPath =
+    process.platform === "win32"
+      ? "/\\.\\pipe\\clawtrate-test-" + randomUUID()
+      : join(mkdtempSync(join(dir, "f-")), "e.sock");
   const open = new Set<Socket>();
   const server = createServer((local) => {
     const remote = dial(port, "127.0.0.1");
@@ -92,13 +104,53 @@ async function socketInFront(dir: string, port: number) {
     }
     local.pipe(remote).pipe(local);
   });
-  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  const close = () =>
-    new Promise<void>((resolve) => {
-      for (const socket of open) socket.destroy();
-      server.close(() => resolve());
+  server.listen(socketPath);
+  await once(server, "listening");
+  const ended = Promise.withResolvers<Answer>();
+  let closing: Promise<void> | undefined;
+  return {
+    state: "forwarded",
+    socketPath,
+    ended: ended.promise,
+    close() {
+      return (closing ??= new Promise<void>((resolve) => {
+        for (const socket of open) socket.destroy();
+        server.close(() => {
+          ended.resolve(answer({ code: null }));
+          resolve();
+        });
+      }));
+    },
+  };
+}
+
+/** Use the setup lifetime of startMachine for fixtures that connect without enabling sharing. */
+export async function startOwnedEngine(
+  options: StartEngineOptions,
+  waitForConnection: (owner: EngineClient) => Promise<void>,
+) {
+  const engine = await startEngine(options);
+  let owner: EngineClient | undefined;
+  async function close() {
+    try {
+      owner?.stop();
+    } finally {
+      await engine.close();
+    }
+  }
+
+  try {
+    owner = createEngineClient({
+      credential: options.ownerSecret,
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
     });
-  return { socketPath, close };
+    await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+    await waitForConnection(owner);
+    return { engine, owner, close };
+  } catch (error) {
+    await close().catch(() => {});
+    throw error;
+  }
 }
 
 /**
@@ -108,24 +160,6 @@ async function socketInFront(dir: string, port: number) {
  * Its engine keeps running either way: only its answers say it is gone, until the next install.
  */
 export async function madeUpBox(dir: string) {
-  const engine = await startEngine({
-    home: join(dir, "box-home"),
-    ownerSecret: SECRET,
-    agents: lookingAgents(),
-    env: {},
-    computer: { host: "box", os: "Ubuntu 24.04", arch: "x64" },
-  });
-  const owner = createEngineClient({
-    credential: SECRET,
-    open: (url) => new WebSocket(url) as unknown as EngineSocket,
-  });
-  await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
-  // A write goes only on a connection the engine has let in: wait for its welcome.
-  for (const deadline = Date.now() + 20_000; owner.state.connection.status !== "connected";) {
-    if (Date.now() > deadline) throw new Error("the engine never let its owner in");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  const fronts: { close(): Promise<void> }[] = [];
   // The install waits here until `install.open()`, so a test sees the setup while it runs.
   let open: () => void = () => {};
   const opened = new Promise<void>((resolve) => (open = resolve));
@@ -143,6 +177,24 @@ export async function madeUpBox(dir: string) {
   const box = { removes: true };
   let uninstalled = false;
   const installing = scriptCommand(INSTALL_SCRIPT, []);
+  const { engine, owner, close } = await startOwnedEngine(
+    {
+      home: join(dir, "box-home"),
+      ownerSecret: SECRET,
+      agents: lookingAgents(),
+      env: {},
+      computer: { host: "box", os: "Ubuntu 24.04", arch: "x64" },
+    },
+    async (client) => {
+      // A write goes only on a connection the engine has let in: wait for its welcome.
+      for (const deadline = Date.now() + 20_000; client.state.connection.status !== "connected";) {
+        if (Date.now() > deadline) throw new Error("the engine never let its owner in");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+  );
+  const fronts: Promise<Forward>[] = [];
+  let stopped = false;
   const transport: Transport = {
     async run(_name, command, options) {
       const step = command.startsWith(installing) ? "install" : named[command];
@@ -213,20 +265,12 @@ export async function madeUpBox(dir: string) {
     async known() {
       return answer();
     },
-    async forward() {
-      const front = await socketInFront(dir, engine.port);
+    forward() {
+      if (stopped)
+        return Promise.resolve({ state: "forward-failed" as const, answer: answer({ code: 1 }) });
+      const front = socketInFront(dir, engine.port);
       fronts.push(front);
-      let end: (answer: Answer) => void = () => {};
-      const ended = new Promise<Answer>((resolve) => (end = resolve));
-      return {
-        state: "forwarded",
-        socketPath: front.socketPath,
-        ended,
-        close: async () => {
-          await front.close();
-          end(answer({ code: null }));
-        },
-      };
+      return front;
     },
     async settingsText() {
       return [{ path: "/made-up/ssh/config", text: "Host box\n  HostName box.example\n" }];
@@ -236,9 +280,10 @@ export async function madeUpBox(dir: string) {
     },
   };
   const stop = async () => {
-    await Promise.all(fronts.map((front) => front.close()));
-    owner.stop();
-    await engine.close();
+    stopped = true;
+    // Wait for every forward, including ones still opening. Their callers see any listen errors.
+    await Promise.allSettled(fronts.map(async (front) => (await front).close()));
+    await close();
   };
   return { transport, install: { open: () => open() }, stop, box };
 }

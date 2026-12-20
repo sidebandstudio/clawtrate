@@ -8,11 +8,13 @@ export { FORBIDDEN_PORTS } from "./ports.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
-function cliEnv(): NodeJS.ProcessEnv {
-  // The instance is named by the flag alone, never inherited from the environment.
+/** Only the fixture starting this host can choose its instance, saved profile and pairing. */
+export function hostEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  delete env.CLAWTRATE_DEV_INSTANCE;
-  return env;
+  for (const name of Object.keys(env)) {
+    if (/^CLAWTRATE_(DEV_INSTANCE|KEPT_CHECK|KEPT_LINK|ENGINE)$/i.test(name)) delete env[name];
+  }
+  return { ...env, ...overrides };
 }
 
 /** Stop a child we started: SIGTERM, a bounded wait, then SIGKILL. */
@@ -48,17 +50,19 @@ export function startHost(
   staticDir: string,
   dataDir: string | null,
   options: {
+    root?: string;
     readOnly?: boolean;
     env?: Record<string, string>;
     /** The port to listen on; else the system picks one. */
     port?: number;
   } = {},
 ) {
+  const root = options.root ?? ROOT;
   const gated: Gated = gatedSpawn(
     spawn,
     process.execPath,
     [
-      join(ROOT, "apps/desktop/src/web-host/main.ts"),
+      join(root, "apps/desktop/src/web-host/main.ts"),
       ...(options.env?.CLAWTRATE_ENGINE === "1" ? [] : ["--gateway"]),
       "--host",
       "127.0.0.1",
@@ -74,7 +78,7 @@ export function startHost(
       ...(options.readOnly ? ["--read-only"] : []),
     ],
     // The instance is named by the flag alone, never inherited from the environment.
-    { cwd: ROOT, env: { ...cliEnv(), ...options.env }, stdio: ["ignore", "pipe", "inherit"] },
+    { cwd: root, env: hostEnv(options.env), stdio: ["ignore", "pipe", "inherit"] },
   );
   const host = gated.child;
   const url = new Promise<string>((resolve, reject) => {

@@ -5,8 +5,7 @@
 // a second viewer (viewer.ts) acts as another window does. Each check makes a bot of its own.
 
 import { expect, test, type Page } from "@playwright/test";
-import { stopChild } from "../e2e/global-setup.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost, stopEngineHost } from "./global-setup.ts";
 import { answeredAs } from "./answers.ts";
 import { seedBot } from "./seed.ts";
 import { openMain, openViewer, sendFrom, type Viewer } from "./viewer.ts";
@@ -264,9 +263,8 @@ test("F-054 F-073: the host restarted under an open page: a finished turn once, 
   // touches no other check's engine.
   const record = engineRecord();
   const staticDir = process.env.CLAWTRATE_E2E_STATIC!;
-  let host: Awaited<ReturnType<typeof startEngineHost>> | null = null;
   try {
-    host = await startEngineHost(record, staticDir);
+    let host = await startEngineHost(record, staticDir);
     const port = Number(new URL(host.url).port);
     await seedBot(host.url, "Feverfew");
     await openBot(page, "Feverfew", host.url);
@@ -276,8 +274,7 @@ test("F-054 F-073: the host restarted under an open page: a finished turn once, 
     await expect(said(page, "Working on it.")).toBeVisible();
     await field(page).fill("Water the beds after this");
 
-    await stopChild(host.child);
-    host = null;
+    await stopEngineHost(record);
     host = await startEngineHost(record, staticDir, { port });
     // The new host's access, as its startup link gives it: the page reconnects by itself.
     const token = new URL(host.url).searchParams.get("token")!;
@@ -307,8 +304,7 @@ test("F-054 F-073: the host restarted under an open page: a finished turn once, 
     await expect(said(page, HELLO)).toHaveCount(2);
     await expect(userRows(page)).toHaveText(["Say hello", "Please wait", "Say hello again"]);
   } finally {
-    if (host) await stopChild(host.child);
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });
 

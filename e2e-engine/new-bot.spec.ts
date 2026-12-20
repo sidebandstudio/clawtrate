@@ -8,8 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "@playwright/test";
 import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
-import { stopChild } from "../e2e/global-setup.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost, stopEngineHost } from "./global-setup.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 // The web host doesn't tell its engine which computer it runs on.
@@ -80,7 +79,7 @@ test("New bot makes a bot on an account the engine lists, in its words, and the 
     await dialog.getByTestId("create").click();
     await expect(dialog).toHaveCount(0);
 
-    await stopChild(host.child);
+    await stopEngineHost(record);
     await expect
       .poll(() => botsInRecord(record.run))
       .toEqual([
@@ -88,6 +87,6 @@ test("New bot makes a bot on an account the engine lists, in its words, and the 
         { name: "Bea", agent: "codex", subscription: "codex" },
       ]);
   } finally {
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });

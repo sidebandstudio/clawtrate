@@ -3,8 +3,7 @@
 // Each check makes a bot of its own through the engine before its page opens.
 
 import { expect, test, type Page } from "@playwright/test";
-import { stopChild } from "../e2e/global-setup.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost, stopEngineHost } from "./global-setup.ts";
 import { NO_SUCH_TASK } from "../packages/engine-client/src/fold/transcript.ts";
 import { seedBot } from "./seed.ts";
 
@@ -127,7 +126,7 @@ test("F-054: after the engine restarts, the task and its messages are still ther
     await newTask(page, "Fern", host.url);
     await send(page, "Say hello");
     await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1);
-    await stopChild(host.child);
+    await stopEngineHost(record);
 
     host = await startEngineHost(record, staticDir);
     await openBot(page, host.url, "Fern");
@@ -136,6 +135,6 @@ test("F-054: after the engine restarts, the task and its messages are still ther
     await expect(transcript(page).locator('.msg[data-role="user"]')).toHaveText(["Say hello"]);
     await expect(transcript(page).getByText(HELLO, { exact: true })).toHaveCount(1);
   } finally {
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });

@@ -271,6 +271,6 @@ test("#3631: a bot without a typed name takes the selected job’s name", async 
     await expect(name).toHaveValue("");
     await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(/agenda/);
   } finally {
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });

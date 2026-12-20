@@ -6,9 +6,13 @@
 // the reason is reported.
 
 import {
+  closeSync,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -16,6 +20,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  type BigIntStats,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -32,6 +37,9 @@ const ROOT = join(import.meta.dirname, "..");
 export const TEMP_PREFIX = "clawtrate-e2e-";
 
 export type Proc = { pid: number; identity: string };
+
+/** A Windows engine run can stop only its original child. This marker is never a start time. */
+export const WINDOWS_ENGINE_IDENTITY = "windows-engine:absence-only";
 
 export type RunRecord = {
   run: string;
@@ -52,15 +60,73 @@ export type RunRecord = {
   tmp?: string;
 };
 
+/** A live PID, even with a different identity, can never authorize Windows engine cleanup. */
+function runLookup(record: RunRecord, identify: Identify, engine?: boolean): Identify {
+  if (
+    !(engine && process.platform === "win32") &&
+    record.runner.identity !== WINDOWS_ENGINE_IDENTITY &&
+    record.host?.identity !== WINDOWS_ENGINE_IDENTITY
+  )
+    return identify;
+  return (pid) => {
+    const found = identify(pid);
+    if (found.state === "unknown" || (found.state === "exited" && found.how === "absent"))
+      return found;
+    return { state: "unknown", reason: "the Windows engine run needs proof the PID is absent" };
+  };
+}
+
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Windows can briefly hold a file open after a child exits. Retry only the file operation. */
+export function retryLocked<T>(operation: () => T, windows = process.platform === "win32"): T {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return operation();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        !windows ||
+        attempt >= 5 ||
+        !["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"].includes(code ?? "")
+      )
+        throw error;
+      sleepSync(25 * (attempt + 1));
+    }
+  }
+}
+
+/** Only a successful exclusive open gives us a file to roll back, even after a partial write. */
+export function writeRunFile(path: string, text: string, destination?: string): void {
+  const fd = openSync(path, "wx");
+  let created: BigIntStats | undefined;
+  try {
+    try {
+      created = fstatSync(fd, { bigint: true });
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    if (destination) retryLocked(() => renameSync(path, destination));
+  } catch (error) {
+    retryLocked(() => {
+      // A different writer may have replaced the file while a rename was blocked.
+      const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (created && current?.ino === created.ino && current.dev === created.dev)
+        rmSync(path, { force: true });
+    });
+    throw error;
+  }
+}
 
 export const recordPath = (dir: string, run: string) => join(dir, `${run}.json`);
 
-export function saveRecord(dir: string, record: RunRecord): void {
+export function saveRecord(dir: string, record: RunRecord, create = false): void {
   mkdirSync(dir, { recursive: true });
-  const temp = `${recordPath(dir, record.run)}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ ...record, tmp: record.tmp ?? tmpdir() }, null, 2)}\n`);
-  renameSync(temp, recordPath(dir, record.run));
+  const path = recordPath(dir, record.run);
+  const text = `${JSON.stringify({ ...record, tmp: record.tmp ?? tmpdir() }, null, 2)}\n`;
+  if (create) writeRunFile(path, text);
+  else writeRunFile(`${path}.tmp`, text, path);
 }
 
 const isProc = (p: unknown): p is Proc =>
@@ -93,9 +159,19 @@ export const INSTANCE_SUFFIXES = [
   "-engine",
 ] as const;
 
+const recordText = (path: string) => retryLocked(() => readFileSync(path, "utf8"));
+
 export function readRecord(path: string): RunRecord | null {
   try {
-    const record = JSON.parse(readFileSync(path, "utf8")) as RunRecord;
+    return parseRecord(recordText(path));
+  } catch {
+    return null;
+  }
+}
+
+function parseRecord(text: string): RunRecord | null {
+  try {
+    const record = JSON.parse(text) as RunRecord;
     if (
       /^[0-9a-f]{8}$/.test(record.run) &&
       (record.tmp === undefined || isTempRoot(record.tmp)) &&
@@ -266,9 +342,10 @@ export function cleanUp(
   reset: (name: string, runId: string) => void,
   identify: Identify = processIdentity,
   hostStopMs = 10_000,
-  options: { logsDir?: string | null; runRoot?: string } = {},
+  options: { logsDir?: string | null; runRoot?: string; engine?: boolean } = {},
 ): string[] {
   const problems: string[] = [];
+  const lookup = runLookup(record, identify, options.engine);
   // A pending host without a record never ran: its gate opens only after the record.
   const hosts = [
     ...(record.host ? [{ proc: record.host, label: "the preview host" }] : []),
@@ -276,14 +353,14 @@ export function cleanUp(
   ];
   for (const { proc, label } of hosts) {
     const { pid, identity } = proc;
-    let verdict = processVerdict(pid, identity, identify);
+    let verdict = processVerdict(pid, identity, lookup);
     if (verdict.state === "alive") {
       process.kill(pid, "SIGTERM");
       const deadline = Date.now() + hostStopMs;
       // Through "unknown" too: a lookup can fail for a moment while a process exits.
       while (verdict.state !== "dead" && Date.now() < deadline) {
         sleepSync(100);
-        verdict = processVerdict(pid, identity, identify);
+        verdict = processVerdict(pid, identity, lookup);
       }
     }
     if (verdict.state !== "dead") {
@@ -294,6 +371,9 @@ export function cleanUp(
       );
     }
   }
+  // An engine runs inside the host. Its reset would remove a possibly open database.
+  if (problems.length && (options.engine || record.runner.identity === WINDOWS_ENGINE_IDENTITY))
+    return problems;
   const logsDir = options.logsDir === undefined ? defaultLogsDir() : options.logsDir;
   for (const { name, runId } of [...record.instances].reverse()) {
     if (logsDir !== null) saveInstanceLogs(name, runId, join(logsDir, name), options.runRoot);
@@ -305,10 +385,17 @@ export function cleanUp(
   }
   if (problems.length === 0) {
     const root = tempRoot(record);
-    for (const path of record.dirs) {
-      if (isRunTempDir(path, root)) rmSync(path, { recursive: true, force: true });
+    const windows =
+      process.platform === "win32" || record.runner.identity === WINDOWS_ENGINE_IDENTITY;
+    try {
+      for (const path of record.dirs) {
+        if (isRunTempDir(path, root))
+          retryLocked(() => rmSync(path, { recursive: true, force: true }), windows);
+      }
+      retryLocked(() => rmSync(recordPath(dir, record.run), { force: true }), windows);
+    } catch (error) {
+      problems.push(`Kept the record for run ${record.run}: ${String(error)}`);
     }
-    rmSync(recordPath(dir, record.run), { force: true });
   }
   return problems;
 }
@@ -323,46 +410,79 @@ export function recoverDeadRuns(
   reset: (name: string, runId: string) => void,
   log: (line: string) => void = console.log,
   identify: Identify = processIdentity,
+  options: { engine?: boolean } = {},
 ): void {
   let files: string[];
   try {
-    files = readdirSync(dir).filter((file) => /^[0-9a-f]{8}\.json$/.test(file));
-  } catch {
+    files = retryLocked(() => readdirSync(dir));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      log(`Could not read the end-to-end run records: ${String(error)}`);
     return;
   }
   for (const file of files) {
-    const record = readRecord(join(dir, file));
-    if (!record) {
-      log(`Left ${file} alone: it is not a run record this version wrote`);
-      continue;
-    }
-    const runner = processVerdict(record.runner.pid, record.runner.identity, identify);
-    if (runner.state === "alive") continue;
-    if (runner.state === "unknown") {
-      log(
-        `Left end-to-end run ${record.run} alone: could not determine whether it is still running (${runner.reason})`,
+    if (!/^[0-9a-f]{8}\.json$/.test(file)) continue;
+    try {
+      const path = join(dir, file);
+      const text = recordText(path);
+      const record = parseRecord(text);
+      if (
+        !record ||
+        (options.engine &&
+          (file !== `${record.run}.json` ||
+            record.instances.some(({ name }) => name !== `e2e-${record.run}-engine`)))
+      ) {
+        log(`Left ${file} alone: it is not a run record this version wrote`);
+        continue;
+      }
+      const runner = processVerdict(
+        record.runner.pid,
+        record.runner.identity,
+        runLookup(record, identify, options.engine),
       );
-      continue;
+      if (runner.state === "alive") continue;
+      if (runner.state === "unknown") {
+        log(
+          `Left end-to-end run ${record.run} alone: could not determine whether it is still running (${runner.reason})`,
+        );
+        continue;
+      }
+      // The runner could have recorded and released its host between the first read
+      // and the proof that it exited. Never clean up from that stale snapshot.
+      if (options.engine && recordText(path) !== text) {
+        log(`Left ${file} alone: its record changed while checking the runner`);
+        continue;
+      }
+      log(`Cleaning up interrupted end-to-end run ${record.run}`);
+      const problems = cleanUp(dir, record, reset, identify, undefined, {
+        ...options,
+        logsDir: null,
+      });
+      for (const problem of problems) log(problem);
+    } catch (error) {
+      log(`Could not recover ${file}: ${String(error)}`);
     }
-    log(`Cleaning up interrupted end-to-end run ${record.run}`);
-    const problems = cleanUp(dir, record, reset, identify, undefined, { logsDir: null });
-    for (const problem of problems) log(problem);
   }
-  forgetFinishedCleanUps(dir, identify);
+  forgetFinishedCleanUps(dir, files, identify, log);
 }
 
 /** Removes the cleanup marks of runs whose record is gone and whose runner is proven gone. */
-function forgetFinishedCleanUps(dir: string, identify: Identify): void {
-  for (const file of readdirSync(dir).filter((name) => /^[0-9a-f]{8}\.json\.closing$/.test(name))) {
+function forgetFinishedCleanUps(
+  dir: string,
+  files: string[],
+  identify: Identify,
+  log: (line: string) => void,
+): void {
+  for (const file of files) {
+    if (!/^[0-9a-f]{8}\.json\.closing$/.test(file)) continue;
     const mark = join(dir, file);
     if (existsSync(mark.slice(0, -".closing".length))) continue;
-    let runner: unknown;
     try {
-      runner = JSON.parse(readFileSync(mark, "utf8"));
-    } catch {
-      continue;
+      const runner: unknown = JSON.parse(retryLocked(() => readFileSync(mark, "utf8")));
+      if (isProc(runner) && processVerdict(runner.pid, runner.identity, identify).state === "dead")
+        retryLocked(() => rmSync(mark, { force: true }));
+    } catch (error) {
+      log(`Left ${file} alone: ${String(error)}`);
     }
-    if (isProc(runner) && processVerdict(runner.pid, runner.identity, identify).state === "dead")
-      rmSync(mark, { force: true });
   }
 }

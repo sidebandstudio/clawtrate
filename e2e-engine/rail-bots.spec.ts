@@ -4,9 +4,8 @@
 // window, whose rail is its own, as a run started anywhere but this page.
 
 import { expect, test, type Page } from "@playwright/test";
-import { stopChild } from "../e2e/global-setup.ts";
 import { engineIdInRecord } from "./bot-folder.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost, stopEngineHost } from "./global-setup.ts";
 import { seedBot, seedTask } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -54,10 +53,10 @@ test("F-013 F-027 F-266: this device keeps its pins and hidden bots under the en
       .poll(async () => JSON.parse((await kept())!))
       .toMatchObject({ pinned: [], hidden: [botId] });
 
-    await stopChild(host.child);
+    await stopEngineHost(record);
     expect(keys).toEqual([`clawtrate.roster:gateway:${engineIdInRecord(record.run)}`]);
   } finally {
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });
 

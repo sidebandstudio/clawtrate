@@ -45,9 +45,9 @@ test("#3539: a bot asked for a brief in its chat writes one there, with no routi
     await expect(call).toHaveAttribute("data-status", "made");
   }
   // #3571: each by its own words, folded under the run's count until opened.
-  const fold = transcript.locator("details[data-fold]");
-  await expect(fold.locator(":scope > summary")).toHaveText("2 actions");
-  await fold.locator(":scope > summary").click();
+  const summary = transcript.locator("details[data-fold] > summary");
+  await expect(summary.locator(".run-count")).toHaveText("2 actions");
+  await summary.click();
   await expect(calls.nth(0).locator(":scope > summary")).toHaveAccessibleName(
     "Gathered your brief · Clawtrate",
   );

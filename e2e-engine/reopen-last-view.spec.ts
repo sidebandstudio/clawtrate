@@ -5,23 +5,21 @@
 // one started on the same profile and port while the machine is held, then its bot list and the
 // chat come one after the other. Every address is loopback; every name is made up.
 import { expect, test, type Page } from "@playwright/test";
-import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync } from "node:fs";
 import { connect as dial, createServer, type AddressInfo, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scriptedAgents } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
+import { engineLink, type EngineClient } from "../packages/engine-client/src/index.ts";
+import type { BridgeSession, ClawtrateState } from "../packages/core/src/index.ts";
 import {
-  createEngineClient,
-  createEngineSession,
-  engineLink,
-  type EngineSocket,
-} from "../packages/engine-client/src/index.ts";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { TEMP_PREFIX } from "../e2e/run-record.ts";
-import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+  cleanUpEngine,
+  engineRecord,
+  engineTemp,
+  startEngineHost,
+  stopEngineHost,
+} from "./global-setup.ts";
+import { startMachine } from "./starting-machine.ts";
 
 const SECRET = "owner-secret-kept-view-check-71ac";
 const DRAFT = "Can you draft those four?";
@@ -157,16 +155,19 @@ async function studio(dir: string) {
     env: {},
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
   });
-  const owner = createEngineClient({
-    credential: SECRET,
-    open: (url) => new WebSocket(url) as unknown as EngineSocket,
-  });
-  void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
-  await until(
-    () => owner.state,
-    (state) => state.connection.status === "connected",
+  return startMachine(
+    engine,
+    SECRET,
+    (owner) =>
+      until(
+        () => owner.state,
+        (state) => state.connection.status === "connected",
+      ),
+    seedStudio,
   );
-  const session = createEngineSession(owner);
+}
+
+async function seedStudio(owner: EngineClient, session: BridgeSession) {
   const stamp = () => ({
     gatewayId: owner.state.connection.gatewayId,
     target: owner.state.connection.target,
@@ -210,16 +211,6 @@ async function studio(dir: string) {
     (state) =>
       (state.transcripts[key]?.items.filter((item) => item.role === "assistant").length ?? 0) >= 8,
   );
-  const { code } = (await owner.call("device.code.create", {})) as { code: string };
-  return {
-    port: engine.port,
-    code,
-    async close() {
-      session.dispose();
-      owner.stop();
-      await engine.close();
-    },
-  };
 }
 
 /** Where the turn `item` is drawn from the transcript's reading line, and whether it is in view. */
@@ -235,28 +226,20 @@ const place = (page: Page, item: string) =>
     return { offset: Math.round(top - line), inView: top >= box.top && top < box.bottom };
   }, item);
 
-/** Ends `child`, as a quit does, and waits until it has. */
-const quit = (child: ChildProcess) =>
-  new Promise<void>((ended) => {
-    if (child.exitCode !== null) return ended();
-    child.once("exit", () => ended());
-    child.kill("SIGTERM");
-  });
-
 test("F-003 F-104: a fresh process reopens the kept chat where it was read, held, then live", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   const run = randomBytes(4).toString("hex");
   const record = engineRecord(run);
-  const dir = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
-  record.dirs.push(dir);
-  const profile = join(dir, "profile");
-  const machine = await studio(dir);
-  const proxy = await heldProxy(machine.port);
+  let machine: Awaited<ReturnType<typeof studio>> | undefined;
+  let proxy: Awaited<ReturnType<typeof heldProxy>> | undefined;
   const staticDir = process.env.CLAWTRATE_E2E_STATIC!;
-  const children: ChildProcess[] = [];
   try {
+    const dir = engineTemp(record);
+    const profile = join(dir, "profile");
+    machine = await studio(dir);
+    proxy = await heldProxy(machine.port);
     // The first start: paired by the setup code, the chat opened and read part way.
     const first = await startEngineHost(record, staticDir, {
       env: {
@@ -264,7 +247,6 @@ test("F-003 F-104: a fresh process reopens the kept chat where it was read, held
         CLAWTRATE_KEPT_LINK: engineLink(`127.0.0.1:${proxy.port}`, machine.code),
       },
     });
-    children.push(first.child);
     const port = Number(new URL(first.url).port);
     await page.goto(first.url);
     await page.getByRole("button", { name: /^Spring gallery/ }).click();
@@ -285,7 +267,7 @@ test("F-003 F-104: a fresh process reopens the kept chat where it was read, held
     // Its place goes to the host when the reader stops; the host keeps it a moment later.
     await page.waitForTimeout(2_500);
     await page.goto("about:blank");
-    await quit(first.child);
+    await stopEngineHost(record);
 
     // The machine held. A fresh process on the same profile and port: a window opened at once.
     const gates = proxy.hold();
@@ -306,7 +288,6 @@ test("F-003 F-104: a fresh process reopens the kept chat where it was read, held
       env: { CLAWTRATE_KEPT_CHECK: profile },
       port,
     });
-    children.push(second.child);
     await page.goto(second.url);
     const field = page.getByTestId("composer-input");
     await expect(field).toBeEditable();
@@ -346,9 +327,15 @@ test("F-003 F-104: a fresh process reopens the kept chat where it was read, held
       `fresh process, machine held: usable chat ${usable} ms after the process started; live answer ${live} ms after it (${fromAnswer} ms after the machine answered, the list and chat each held 1 s)`,
     );
   } finally {
-    for (const child of children) await quit(child);
-    await proxy.close();
-    await machine.close();
-    cleanUpEngine(record);
+    try {
+      await stopEngineHost(record);
+    } finally {
+      try {
+        await proxy?.close();
+      } finally {
+        await machine?.close();
+      }
+    }
+    await cleanUpEngine(record);
   }
 });

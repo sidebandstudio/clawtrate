@@ -95,7 +95,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     expect(botFile(madeId!, "AGENTS.md", record.run)).toBe(AGENTS);
     expect(botFile(madeId!, "SOUL.md", record.run)).toBe(`${JOB}\n`);
   } finally {
-    cleanUpEngine(record);
+    await cleanUpEngine(record);
   }
 });
 
