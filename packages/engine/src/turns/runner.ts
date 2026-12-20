@@ -284,7 +284,7 @@ export interface ToolGrants {
   /**
    * A new token for one agent session of the bot's task, with the endpoint's address; undefined
    * when the endpoint has no address. `revoke` ends it. `redeem` takes a receipt once: the call it
-   * was made for, when made in `turnId`.
+   * was made for, when made in `turnId`, and tells its tool the call's work item `itemId`.
    */
   grant(
     botId: string,
@@ -295,7 +295,11 @@ export interface ToolGrants {
         toolServer: ToolServer;
         revoke(): void;
         card?: EngineToolCard;
-        redeem?(turnId: string, receipt: string): Omit<EngineCall, "itemId"> | undefined;
+        redeem?(
+          turnId: string,
+          receipt: string,
+          itemId: string,
+        ): Omit<EngineCall, "itemId"> | undefined;
         /** Whether a request has come with this session's token: its program reached the tools. */
         heard?(): boolean;
       }
@@ -550,7 +554,7 @@ interface Held {
   revoke?: () => void;
   /** Takes a receipt once: the call of the engine's tool it was made for. */
   redeem?:
-    | ((turnId: string, receipt: string) => Omit<EngineCall, "itemId"> | undefined)
+    | ((turnId: string, receipt: string, itemId: string) => Omit<EngineCall, "itemId"> | undefined)
     | undefined;
   /** The session's own engine calls are this mark's: a call of another session is not taken. */
   readonly calls: object;
@@ -1285,7 +1289,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : { changes: changes.slice(0, ITEM_CHANGES_MAX), changesTotal: changes.length };
         // A done call whose answer carried the engine's receipt is the engine's own, from now.
         if (event.engineReceipt !== undefined && status !== "running" && held.shadowed !== true) {
-          const call = held.redeem?.(turn.id, event.engineReceipt);
+          const call = held.redeem?.(turn.id, event.engineReceipt, itemId);
           if (call !== undefined) markEngine(turn, { ...call, itemId }, false);
         }
         const shown: Payload = {

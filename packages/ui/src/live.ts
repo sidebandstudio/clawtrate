@@ -144,6 +144,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
   ["remember", ["remember something", "Remembering", "Remembered"]],
   ["forget", ["forget something", "Forgetting", "Forgot"]],
+  ["replace_memory", ["update something remembered", "Updating", "Updated"]],
   ["computer", ["use the computer", "Using the computer", "Used the computer"]],
   ["start_brief", ["gather your brief", "Gathering your brief", "Gathered your brief"]],
   ["publish_brief", ["write your brief", "Writing your brief", "Wrote your brief"]],
@@ -186,6 +187,7 @@ const TITLED: Record<string, [running: string, done: string]> = {
   read_task: ["Reading task", "Read task"],
   remember: ["Remembering", "Remembered"],
   forget: ["Forgetting", "Forgot"],
+  replace_memory: ["Updating", "Updated"],
 };
 
 /** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
@@ -210,7 +212,10 @@ export function clawtrateToolRow(
   if (!titled || title === null) return { action, running, done, title: null };
   const [now, then] = titled;
   // A save that found its item already there says so: the row made nothing.
-  const said = call.existed === true && code === "remember" ? "Already remembered" : then;
+  const said =
+    call.existed === true && (code === "remember" || code === "replace_memory")
+      ? "Already remembered"
+      : then;
   return { action, running: `${now} “${title}”`, done: `${said} “${title}”`, title };
 }
 

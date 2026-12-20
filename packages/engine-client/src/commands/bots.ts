@@ -17,6 +17,7 @@ import {
   type HelloStamp,
   type InstructionFile,
   type InstructionRead,
+  type MemoryChange,
   type MemoryEntry,
   type MemoryUnread,
   type MemoryFile,
@@ -307,6 +308,25 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, turnId, text } = command;
     await client.call("bot.memory.restore", { botId, turnId, text }).catch((error: unknown) => {
+      throw error instanceof EngineRefusal && error.reason === STALE
+        ? new Error(CHANGED_SINCE_READ)
+        : error;
+    });
+  },
+  async readMemoryChange(command, { client }) {
+    const { botId, turnId, itemId, text } = command;
+    return (await client.read("bot.memory.change", {
+      botId,
+      turnId,
+      itemId,
+      text,
+    })) as MemoryChange;
+  },
+  async undoMemoryChange(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, turnId, itemId, text } = command;
+    const revert = { botId, turnId, itemId, text };
+    await client.call("bot.memory.revert", revert).catch((error: unknown) => {
       throw error instanceof EngineRefusal && error.reason === STALE
         ? new Error(CHANGED_SINCE_READ)
         : error;
