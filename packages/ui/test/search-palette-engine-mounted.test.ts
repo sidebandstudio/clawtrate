@@ -309,7 +309,7 @@ describe("the palette over the engine client's queue: its connection ends and co
     at.me.clock.advance(WAIT);
     await settle();
     await at.refresh();
-    expect(at.lines()).toContain("Clover: your machine didn't answer in 8 seconds.");
+    expect(at.lines()).toContain("Clover: your computer didn't answer in 8 seconds.");
     await PAUSE();
     held.free();
     await settle();

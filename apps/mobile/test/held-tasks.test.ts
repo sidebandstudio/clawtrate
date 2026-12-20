@@ -726,7 +726,7 @@ describe("Delete (F-278)", () => {
       {
         title: "Delete “Disk space”?",
         message:
-          "This removes the task and its conversation from your machine. It can't be undone. What Otto saved to memory during it stays.",
+          "This removes the task and its conversation from your computer. It can't be undone. What Otto saved to memory during it stays.",
         buttons: [
           { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
           { text: "Delete", style: "destructive", onPress: expect.any(Function) },
@@ -752,7 +752,7 @@ describe("Delete (F-278)", () => {
     const drawn = await draw(made);
     await choose((await hold(drawn, made.disk))!, "Delete…");
     expect(native.alerts[0]!.message).toBe(
-      "This removes the task and its conversation from your machine. It can't be undone. What Otto saved to memory during it stays.\n\nIts run is stopped first.",
+      "This removes the task and its conversation from your computer. It can't be undone. What Otto saved to memory during it stays.\n\nIts run is stopped first.",
     );
     await answer("Delete");
     await settle(() => all(drawn, `task-${made.disk}`).length === 0);

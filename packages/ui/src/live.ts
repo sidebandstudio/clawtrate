@@ -1374,8 +1374,8 @@ export function turnErrorOf(
         : notRun.reason
     : ending.kind === "turn-limit"
       ? engine
-        ? "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off."
-        : "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
+        ? "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off."
+        : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"

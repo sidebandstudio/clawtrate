@@ -30,6 +30,7 @@ import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
+import { usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { MACHINE_WORDS, MACHINES_WORDS, type LinePart } from "./setup/machine-words.ts";
@@ -41,20 +42,20 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The words of the design, with this computer said as the rail says it ("this Mac", "this PC"). */
 export const OTHER_WORDS = {
-  wayIn: "Bots on another machine?",
+  wayIn: "Bots on another computer?",
   wayInLine: (here: string) => `Use ${here} to work with them.`,
   /** The way in once one is remembered and the app is back on this computer. */
   remembered: (name: string) => `Bots on ${name}`,
   connect: "Connect",
-  title: "Connect to another machine",
-  lede: "Paste the setup code from the machine your bots run on.",
+  title: "Connect to another computer",
+  lede: "Paste the setup code from the computer your bots run on.",
   field: "Setup code",
   paste: "Paste",
   leadsTo: (host: string) => `It leads to ${host}, over an encrypted connection.`,
   leadsHere: (host: string, here: string) => `It leads to ${host}, on ${here}.`,
   where: "Where do I get one?",
-  openThere: "Clawtrate is open on that machine",
-  openThereLine: "There: Settings, Machines, Connect a phone, then Copy code.",
+  openThere: "Clawtrate is open on that computer",
+  openThereLine: "There: Settings, Computers, Connect a phone, then Copy code.",
   noWindow: "It runs there with no window",
   phones: "Phones and other apps",
   phone: "Connect a phone",
@@ -72,7 +73,7 @@ export const OTHER_WORDS = {
   check: (name: string, tailscale: boolean) =>
     tailscale
       ? `Check that ${name} is connected to Tailscale.`
-      : "Check that the machine is online.",
+      : "Check that the computer is online.",
   tryNow: "Try now",
   tryAgain: "Try again",
   /** This computer's own engine, away past the host's limit, and its one fix. */
@@ -92,20 +93,20 @@ export const OTHER_WORDS = {
   pasteCode: "Paste a setup code",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
-    expired: "This code has expired. Make a new one on that machine.",
-    used: "This code couldn't be used. It may have been used already. Make a new one on that machine.",
+    expired: "This code has expired. Make a new one on that computer.",
+    used: "This code couldn't be used. It may have been used already. Make a new one on that computer.",
     phone: "Clawtrate couldn't make a code.",
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
   failed: (name: string) => `Couldn't connect to ${name}.`,
   /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
   removeAndAddAgain: "Remove it and add it again with a new setup code.",
-  openMachineSettings: "Open machine settings",
+  openMachineSettings: "Open computer settings",
   /** The view kept of it, shown at once while it answers; and why Send waits meanwhile. */
   syncing: "Syncing…",
   /** In the chat of a kept view whose words weren't kept, until they come. */
   loadingMessages: "Loading messages…",
-  away: "Can't reach this bot's machine right now.",
+  away: "Can't reach this bot's computer right now.",
   holding: "You can send when this chat finishes syncing.",
   lastSynced: (at: number) =>
     daysAgo(at) <= 0 ? `Last synced at ${clockTime(at)}` : `Last synced ${fullDate(at)}`,
@@ -1055,16 +1056,34 @@ export function EndedCard({
 }
 
 /** A phone's code for the other computer, and where its sharing is turned off. */
-export function OtherPhone({ other }: { other: OtherComputer }) {
+export function OtherPhone({
+  other,
+  ask,
+  onAsked,
+}: {
+  other: OtherComputer;
+  /** Settings › Your iPhone's press (`usePressOnAsk`). */
+  ask: number;
+  onAsked: () => void;
+}) {
   const bridge = useBridge();
   const [code, setCode] = useState<{ link: string } | "asking" | "failed" | null>(null);
+  // One ask at a time, from the button or Your iPhone, until it settles: state alone lags a render.
+  const asking = useRef(false);
   const make = () => {
+    if (asking.current) return;
+    asking.current = true;
     setCode("asking");
+    const settled = (next: typeof code) => {
+      asking.current = false;
+      setCode(next);
+    };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
-      (answer) => setCode(answer.kind === "made" ? { link: answer.link } : "failed"),
-      () => setCode("failed"),
+      (answer) => settled(answer.kind === "made" ? { link: answer.link } : "failed"),
+      () => settled("failed"),
     );
   };
+  usePressOnAsk(ask, code === null || code === "failed", make, onAsked);
   return (
     <>
       <div className="facts settings-card" data-testid="other-phone">
@@ -1079,7 +1098,7 @@ export function OtherPhone({ other }: { other: OtherComputer }) {
               className="button"
               data-variant="primary"
               aria-disabled={code === "asking" || undefined}
-              onClick={() => code !== "asking" && make()}
+              onClick={make}
             >
               {OTHER_WORDS.makeCode}
             </button>

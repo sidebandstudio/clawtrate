@@ -15,7 +15,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 
-const AWAY = "Can't reach this bot's machine right now.";
+const AWAY = "Can't reach this bot's computer right now.";
 const HOLD = "You can send when this chat finishes syncing.";
 const DRAFT = "Can you check the disk again tonight";
 const READ_ONLY = /Read-only/;
