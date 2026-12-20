@@ -401,18 +401,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
   /**
-   * The shell; `full` for the owner and a device on the local network, which are told its port and
-   * the computer's addresses there. Any other device is told only whether it is on.
+   * Only the owner sees accounts. A device on the local network also sees the network's
+   * port and addresses. Each of these choices belongs in the cache key below.
    */
   const shellFrame = (
-    full: boolean,
-    kinds: ReadonlySet<string>,
+    connection: Connection,
     shell = record.shell(clock.now(), tools?.computer !== undefined),
-  ): ServerFrame =>
-    shellForKinds(
+  ): ServerFrame => {
+    const { connections: accounts, ...shared } = shell;
+    return shellForKinds(
       {
         t: "shell" as const,
-        ...shell,
+        ...shared,
+        ...(seesAccounts(connection) && accounts && { connections: accounts }),
         // Each subscription with its own sign-in, from the looks of it alone.
         subscriptions: shell.subscriptions.map((each) => ({
           ...each,
@@ -423,15 +424,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         runsOnItsOwn: options.runsOnItsOwn === true,
         sharing: devices.sharing(),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
-        ...(lan === undefined ? {} : { lan: lan.shell(full) }),
+        ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
       },
-      kinds,
+      connection.kinds,
     );
+  };
+  const seesAccounts = (connection: Connection): boolean =>
+    connection.scopes?.includes("owner") === true;
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
-  /** Which shell a connection is sent: what it sees of the network, and the kinds it reads. */
   const shellKey = (connection: Connection): string =>
-    `${seesLan(connection)}|${[...connection.kinds].sort().join(",")}`;
+    `${seesAccounts(connection)}|${lan !== undefined && seesLan(connection)}|${[...connection.kinds].sort().join(",")}`;
 
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
@@ -447,11 +450,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const shell = record.shell(clock.now(), tools?.computer !== undefined);
         for (const connection of followers) {
           const key = shellKey(connection);
-          if (!texts.has(key))
-            texts.set(
-              key,
-              JSON.stringify(shellFrame(seesLan(connection), connection.kinds, shell)),
-            );
+          if (!texts.has(key)) texts.set(key, JSON.stringify(shellFrame(connection, shell)));
         }
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
@@ -518,7 +517,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // A call is started by the device that sends it, or the owner's own app: the server says
       // which, whatever the payload says.
       const given = kind === "call.start" ? { ...payload, startedBy: deviceId ?? null } : payload;
-      const { committed, receipt } = record.commit({ id, kind, payload: given, at: clock.now() });
+      const { committed, receipt } = record.commit({
+        id,
+        kind,
+        payload: given,
+        at: clock.now(),
+        ...(deviceId && { deviceId }),
+      });
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
@@ -657,7 +662,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         kinds.size !== connection.kinds.size ||
         [...kinds].some((each) => !connection.kinds.has(each));
       connection.kinds = kinds;
-      if (changed && connection.shell) send(connection, shellFrame(seesLan(connection), kinds));
+      if (changed && connection.shell) send(connection, shellFrame(connection));
     }
     return {
       t: "answer",
@@ -706,7 +711,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
-      send(connection, shellFrame(seesLan(connection), connection.kinds));
+      send(connection, shellFrame(connection));
       tunnel?.followed();
       return programs?.followed();
     }
@@ -854,6 +859,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
     send(connection, {
       t: "welcome",
+      ...(scopes.includes("owner") && { connections: true as const }),
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
