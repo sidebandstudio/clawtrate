@@ -628,6 +628,8 @@ export type ComposerView = {
   modeWord: "Steer" | "Queue" | "Hold" | "Answer" | null;
   /** The open question eligible for Send answer, even while Queue is selected. */
   answers: QuestionCard | null;
+  /** The question that offers Queue, even when a chip prevents a typed answer. */
+  queueQuestion: string | null;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
@@ -660,9 +662,10 @@ export function composerFor(
   const away = offline && options.holding !== true;
   // The engine keeps a question answerable after its run ends. The gateway can still
   // take an ordinary message as an answer even when no run is shown.
-  const held = options.engine
-    ? run?.pendingCards.some((card) => card.kind === "question")
-    : !!transcript && questionPending(transcript, run);
+  const pending = options.engine
+    ? run?.pendingCards.find((card) => card.kind === "question")
+    : undefined;
+  const held = options.engine ? !!pending : !!transcript && questionPending(transcript, run);
   // Offline, a held message still waits for the reconnect, as before.
   const open =
     held && options.canAnswer && !offline
@@ -690,6 +693,7 @@ export function composerFor(
       menu: held ? "hold" : "idle",
       offline,
       answers,
+      queueQuestion: null,
     };
   }
   if (run.state === "stopping") {
@@ -704,12 +708,13 @@ export function composerFor(
       menu: "run",
       offline,
       answers: null,
+      queueQuestion: null,
     };
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
   // A turn that queues messages by default still takes answers. Only the menu pick overrides it.
-  const queueInstead =
-    options.engine && !run.steerable && answers !== null && answers.id === options.queueFor;
+  const queueQuestion = pending && !run.steerable ? (open?.id ?? pending.id) : null;
+  const queueInstead = queueQuestion !== null && queueQuestion === options.queueFor;
   const mode: SendMode = held ? (queueInstead ? "queue" : "hold") : (options.chosen ?? "steer");
   const prompt = queueInstead ? `Queue a message for ${options.bot}` : asking;
   return {
@@ -728,6 +733,7 @@ export function composerFor(
     menu: held ? "hold" : "run",
     offline,
     answers,
+    queueQuestion,
   };
 }
 

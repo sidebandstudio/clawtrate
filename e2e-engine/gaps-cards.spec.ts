@@ -393,6 +393,55 @@ test.describe("questions", () => {
       viewer.close();
     }
   });
+
+  test("#3735: removing a file after choosing Queue keeps the words out of the answer", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Redshank");
+    const { viewer, key } = await watching(botId);
+    try {
+      await openMain(page, "Redshank");
+      await send(page, "Please pick a trail with me");
+      const card = page.getByTestId("question-card");
+      const field = page.getByTestId("composer-input");
+      const button = page.getByTestId("send");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      const later = "Check the map next.";
+      await field.fill(later);
+      await page.locator('.composer input[type="file"]').setInputFiles({
+        name: "map.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(solidPng(48, 32, [30, 100, 140])),
+      });
+      await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(1);
+      await page.getByRole("button", { name: "How to send: Hold" }).click();
+      await page.getByRole("menuitemradio", { name: "Queue after this turn" }).click();
+      await expect(button).toHaveAccessibleName("Queue after this turn");
+      await page.getByRole("button", { name: "Remove map.png" }).click();
+      await expect(page.locator(".attachments .chip")).toHaveCount(0);
+      await expect(button).toHaveAccessibleName("Queue after this turn");
+      await field.press("Enter");
+      await expect(page.getByTestId("shelf-row")).toContainText(later);
+      await expect(button).toHaveAccessibleName("Send answer");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await expect
+        .poll(() =>
+          folded(viewer, key)
+            ?.outbox.filter((row) => row.status === "queued")
+            .map((row) => row.text),
+        )
+        .toEqual([later]);
+      expect(folded(viewer, key)?.questions.map((q) => [q.status, answerOf(q.raw)])).toEqual([
+        ["pending", null],
+      ]);
+      await field.fill("Coast path");
+      await field.press("Enter");
+      await answeredAs(page, "Which trail should I map?", "Coast path");
+      await expect(said(page, later)).toHaveCount(1);
+    } finally {
+      viewer.close();
+    }
+  });
 });
 
 test.describe("a message to another bot", () => {

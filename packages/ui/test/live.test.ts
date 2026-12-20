@@ -364,6 +364,16 @@ describe("the composer during a run", () => {
       modeWord: "Queue",
       menu: "hold",
     });
+    expect(composerFor(asking(false), { ...engine, wordsOnly: false })).toMatchObject({
+      mode: "hold",
+      answers: null,
+      queueQuestion: typed.id,
+    });
+    expect(composerFor(asking(false), { ...selected, wordsOnly: false })).toMatchObject({
+      mode: "queue",
+      modeWord: "Queue",
+      answers: null,
+    });
     expect(composerFor(asking(false), { ...engine, queueFor: "previous" })).toMatchObject(answer);
     expect(composerFor(asking(true), { ...selected, chosen: "steer" })).toMatchObject(answer);
   });

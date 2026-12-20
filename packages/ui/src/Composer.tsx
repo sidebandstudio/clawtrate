@@ -1143,7 +1143,7 @@ export function Composer({
       setPicker(null);
       const putBack = () => {
         restoreWords(words, "failed send");
-        if (view.mode === "queue" && question) setQueueFor(question.id);
+        if (view.mode === "queue" && view.queueQuestion) setQueueFor(view.queueQuestion);
         setFiles((current) => [...taken, ...current]);
         if (missingFiles.length) setMissingFiles(missingFiles);
         setTokens((current) => [...chips, ...current]);
@@ -2138,8 +2138,8 @@ export function Composer({
     setMenu(null);
     if (how === "new-task") void sendAs("new-task");
     else if (how === "send") void sendAs("send");
-    else if (engine && view.answers && (how === "hold" || how === "queue")) {
-      setQueueFor(how === "queue" ? view.answers.id : null);
+    else if (view.queueQuestion && (how === "hold" || how === "queue")) {
+      setQueueFor(how === "queue" ? view.queueQuestion : null);
       focusRef.current?.focus();
     } else if ((how === "steer" || how === "queue") && runId) {
       setChosen({ run: runId, mode: how });
