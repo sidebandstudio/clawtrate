@@ -421,26 +421,33 @@ it("#3783: a request's notification goes once its task moves past it, only that 
   expect(app.shown).toHaveLength(3);
 });
 
-it("#3783: on Windows a request answered before its toast is made is closed once it is, and one waiting its turn never shows", async () => {
+it("#3875 on Windows and other systems an answered request's notification is left as main leaves it", async () => {
+  // Windows: a toast answered before it is made, and one answered once it is up.
   const win = windowsToasts();
   const app = await host({ platform: "win32", system: win.system });
-  const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, n) => `agent:marlow:t${n}`);
+  const keys = ["agent:marlow:t0", "agent:marlow:t1"];
   app.notifications.update(state(keys.map((key) => task(key))), false);
   app.notifications.update(state(keys.map((key, n) => askingFor(key, `r${n}`))), true);
-  // Every toast asked for waits to be made, and the last notice waits its turn.
-  expect(win.toasts).toHaveLength(MAX_NOTICES_SHOWN);
-  // The first and the last are answered elsewhere before any toast is made.
-  const answered = (n: number) => n === 0 || n === MAX_NOTICES_SHOWN;
-  app.notifications.update(
-    state(keys.map((key, n) => (answered(n) ? ended(key) : askingFor(key, `r${n}`)))),
-    true,
-  );
+  app.notifications.update(state([ended(keys[0]!), askingFor(keys[1]!, "r1")]), true);
   win.make();
-  expect(win.toasts).toHaveLength(MAX_NOTICES_SHOWN);
-  expect(win.states()).toEqual([
-    "gone",
-    ...Array.from({ length: MAX_NOTICES_SHOWN - 1 }, () => "banner"),
-  ]);
+  app.notifications.update(state(keys.map((key) => ended(key))), true);
+  expect(win.states()).toEqual(["banner", "banner"]);
+  // Any other system: nothing is closed on answer either.
+  const closed: boolean[] = [];
+  const other = await host({
+    platform: "linux",
+    system: {
+      show(_text, events) {
+        const at = closed.push(false) - 1;
+        events.shown();
+        return { close: () => (closed[at] = true) };
+      },
+    },
+  });
+  other.notifications.update(state([task(keys[0]!)]), false);
+  other.notifications.update(state([askingFor(keys[0]!, "r0")]), true);
+  other.notifications.update(state([ended(keys[0]!)]), true);
+  expect(closed).toEqual([false]);
 });
 
 /** Lets the system's list, read at launch, come back first. */
@@ -559,7 +566,7 @@ it("#3783: after a relaunch on macOS an earlier launch's notifications close onc
   ]);
 });
 
-it("#3783: where the system lists no notifications, or can't read its list, a launch closes none and nothing fails", async () => {
+it("#3783: where the system lists no notifications, or can't read its list, a launch closes none and nothing fails; only a Mac closes an answered one", async () => {
   const a = "agent:marlow:a";
   const unavailable = () => new Error("The list of notifications isn't available.");
   const systems: [platform: string, history: SystemNotifier["history"]][] = [
@@ -594,7 +601,7 @@ it("#3783: where the system lists no notifications, or can't read its list, a la
     // A Windows toast is never given the request's id.
     expect(texts[0]!.id === undefined).toBe(platform === "win32");
     app.notifications.update(state([ended(a)]), true);
-    expect(closed).toEqual([true]);
+    expect(closed).toEqual([platform === "darwin"]);
   }
 });
 

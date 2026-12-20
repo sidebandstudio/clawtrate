@@ -472,11 +472,14 @@ export function startNotifications(options: {
     trim();
   };
 
-  // A question's or an approval's notification goes once its request no longer waits in the home
-  // it came from (`requestSettled`): answered here or on another device, refused, withdrawn, or
-  // its task moved past it. Only that one; one still waiting its turn is never shown, and one not
-  // made yet is closed once it is (`shown`). An earlier launch's goes the same way.
+  // On macOS a question's or an approval's notification goes once its request no longer waits in
+  // the home it came from (`requestSettled`): answered here or on another device, refused,
+  // withdrawn, or its task moved past it. Only that one; one still waiting its turn is never shown,
+  // and one not made yet is closed once it is (`shown`). An earlier launch's goes the same way.
+  // Elsewhere nothing is closed on answer: a Windows toast already in Action Center stays there
+  // when closed.
   const withdraw = (id: string, state: NoticeState) => {
+    if (!mac) return;
     const settled = (notice: RequestOf) => notice.homeId === id && requestSettled(notice, state);
     for (let at = waiting.length - 1; at >= 0; at -= 1)
       if (settled(waiting[at]!)) waiting.splice(at, 1);
