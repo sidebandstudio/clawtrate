@@ -25,11 +25,8 @@ export interface Behaviour {
   exitAfterMs?: number;
   /** The code it exits with when ended by TERM; 143 when not given. */
   termCode?: number;
-  /**
-   * Writes its standard error at once and the rest this many milliseconds later, as `ssh` does
-   * while a server's banner holds the sign-in; with `listen`, listens then.
-   */
-  afterMs?: number;
+  /** Print this banner, then wait for the test to release the sign-in. */
+  hold?: string;
   /** Writes each text to its standard error that many milliseconds after it starts. */
   drip?: [number, string][];
 }
@@ -53,15 +50,23 @@ process.stdin.on("end", () => {
   for (const [ms, text] of said.drip || []) setTimeout(() => process.stderr.write(text), ms);
   if (program === "ssh-keygen") return keygen();
   if (args.includes("-L")) seen();
+  if (!said.hold) return proceed();
+  process.stderr.write(said.hold);
+  const gate = setInterval(() => {
+    if (!existsSync(join(dir, "release"))) return;
+    clearInterval(gate);
+    proceed();
+  }, 5);
+});
+function proceed() {
   if (said.listen) return listen();
-  if (said.afterMs !== undefined) return later();
   if (said.plainFile) writeFileSync(socketPath(), "");
   if (said.stdout) process.stdout.write(said.stdout);
   if (said.stderr) process.stderr.write(said.stderr);
   if (said.flood) process.stdout.write("x".repeat(said.flood));
   if (said.hang || said.plainFile) return setInterval(() => {}, 1000);
   process.exitCode = said.code ?? 0;
-});
+}
 function keygen() {
   const host = args[args.indexOf("-F") + 1];
   const file = args[args.indexOf("-f") + 1];
@@ -84,18 +89,9 @@ function seen() {
 }
 function listen() {
   if (said.stderr) process.stderr.write(said.stderr);
-  setTimeout(() => {
-    createServer((socket) => socket.end()).listen(socketPath(), () => {
-      if (said.exitAfterMs !== undefined) setTimeout(() => process.exit(0), said.exitAfterMs);
-    });
-  }, said.afterMs ?? 0);
-}
-function later() {
-  if (said.stderr) process.stderr.write(said.stderr);
-  setTimeout(() => {
-    if (said.stdout) process.stdout.write(said.stdout);
-    process.exitCode = said.code ?? 0;
-  }, said.afterMs);
+  createServer((socket) => socket.end()).listen(socketPath(), () => {
+    if (said.exitAfterMs !== undefined) setTimeout(() => process.exit(0), said.exitAfterMs);
+  });
 }
 `;
 
@@ -108,6 +104,8 @@ export interface Fakes {
   env(said?: { ssh?: Behaviour; tailscale?: Behaviour }): NodeJS.ProcessEnv;
   /** Each call the stand-ins saw, in order. */
   calls(): { program: string; args: string[]; input: string }[];
+  /** Allow the program to continue after its banner. */
+  release(): void;
   /** The stand-ins that were ended by TERM, one name a line. */
   ended(): string[];
   /** For each `ssh -L`, its folder's mode and whether the socket's path was free when it started. */
@@ -135,6 +133,7 @@ export function fakes(names: readonly string[] = ["ssh", "ssh-keygen", "tailscal
       FAKE_TAILSCALE: JSON.stringify(said.tailscale ?? {}),
     }),
     calls: () => lines(join(dir, "calls.jsonl")).map((line) => JSON.parse(line)),
+    release: () => writeFileSync(join(dir, "release"), ""),
     ended: () => lines(join(dir, "ended")),
     forwards: () => lines(join(dir, "forward.jsonl")).map((line) => JSON.parse(line)),
   };

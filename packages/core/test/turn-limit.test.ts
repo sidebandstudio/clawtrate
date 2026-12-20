@@ -64,47 +64,54 @@ describe("the turn time limit (F-100)", () => {
     client.stop();
   });
 
-  it("F-100: two quick changes keep the last one asked, in storage, in the state and in the timer, when the first write finishes last", async () => {
-    const { client, storage } = started(null);
+  it("F-100: two quick changes keep the last limit in storage, the state and the running turn's timer", async () => {
+    const { client, storage, gateway } = started(null);
     await client.start();
     await until(() => client.state.discovery.status === "ready");
     client.openSession(KEY);
     await until(() => client.state.transcripts[KEY]?.status === "ready");
-    client.sendMessage(KEY, "Take your time");
-    const run = () => client.state.transcripts[KEY]!.runs[0];
-    await until(() => run()?.bound === true && run()?.state === "running");
+    // The run stays active across every history read while the first write is held.
+    gateway.handlers["chat.history"] = () => ({
+      messages: [],
+      hasMore: false,
+      inFlightRun: { runId: "run-1" },
+    });
     const set = storage.set.bind(storage);
-    const first = deferred<void>();
+    const writing = deferred<void>();
+    const release = deferred<void>();
     let writes = 0;
     storage.set = async (key, value) => {
-      if (key === "turn-limit-minutes" && (writes += 1) === 1) await first.promise;
+      if (key === "turn-limit-minutes" && ++writes === 1) {
+        writing.resolve();
+        await release.promise;
+      }
       return set(key, value);
     };
-    // Each new limit arms the running turn's timer again, for what is left of the limit.
-    const real = globalThis.setTimeout;
-    const armed: number[] = [];
-    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
-      handler: () => void,
-      ms?: number,
-    ) => {
-      armed.push(ms ?? 0);
-      return real(handler, ms);
-    }) as typeof setTimeout);
+    vi.useFakeTimers({ shouldClearNativeTimers: true });
     try {
+      client.sendMessage(KEY, "Take your time");
+      const run = () => client.state.transcripts[KEY]!.runs[0];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run()).toMatchObject({ bound: true, state: "running" });
       const two = client.setTurnLimit(2);
+      await writing.promise;
       const one = client.setTurnLimit(1);
-      await sleep(20);
-      first.resolve();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(writes).toBe(1);
+      release.resolve();
       await Promise.all([two, one]);
+      expect(storage.data.get("turn-limit-minutes")).toBe("1");
+      expect(client.state.turnLimitMinutes).toBe(1);
+      // Measure from the start of the run, including the second spent writing.
+      await vi.advanceTimersByTimeAsync(58_999);
+      expect(run()?.state).toBe("running");
+      expect(gateway.calls("chat.abort")).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(gateway.calls("chat.abort")).toHaveLength(1);
     } finally {
-      timers.mockRestore();
+      client.stop();
+      vi.useRealTimers();
     }
-    expect(storage.data.get("turn-limit-minutes")).toBe("1");
-    expect(client.state.turnLimitMinutes).toBe(1);
-    // The turn's timer armed last is for the one-minute limit.
-    expect(armed.filter((ms) => ms > 10_000).at(-1)).toBeLessThanOrEqual(60_000);
-    expect(run()!.state).toBe("running");
-    client.stop();
   });
 
   const aborted = (runId: string) => ({
