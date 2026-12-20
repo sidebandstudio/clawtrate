@@ -276,14 +276,17 @@ export function computerTool(host: ComputerHost | null) {
         const missingApp =
           installation && (await inspect(installation, signal, run.stop)) === "missing";
         if (missingApp || !allowed()) {
-          const state = installation
-            ? { status: "ready" as const }
-            : await host.perform({ action: "check" }, signal);
+          // An installed app may already be reporting a missing Mac grant. A check on
+          // a closed link uses the passive probe and cannot launch the desktop.
+          const state =
+            !installation || (!missingApp && host.prepareCapture)
+              ? await host.perform({ action: "check" }, signal)
+              : undefined;
           if (signal.aborted) return refuse(stopped);
           if (
-            state.status === "locked" ||
-            state.status === "display" ||
-            state.status === "failed"
+            state?.status === "locked" ||
+            state?.status === "display" ||
+            state?.status === "failed"
           ) {
             run.stop.abort();
             return resultOf(state);
@@ -295,7 +298,9 @@ export function computerTool(host: ComputerHost | null) {
           }
           if (installation) {
             await confirmApp(installation, !!missingApp, signal, run.stop);
-            if (missingApp) run.needsPicture = "setup";
+            // A sleeping app can only report its presence. Focus may have changed
+            // during consent even if we could not observe the earlier Mac permission.
+            run.needsPicture = "setup";
           }
           if (signal.aborted || !grant(context, answer)) {
             run.stop.abort();
@@ -304,10 +309,9 @@ export function computerTool(host: ComputerHost | null) {
           // A Mac grant can change while the bot's own consent card is still open.
           if (
             host.prepareCapture &&
-            (state.status === "accessibility" || state.status === "recording")
+            (state?.status === "accessibility" || state?.status === "recording")
           ) {
             missing = state.status;
-            result = await host.perform({ action: "check" }, signal);
           }
         }
         run.inspected = true;
@@ -315,6 +319,9 @@ export function computerTool(host: ComputerHost | null) {
           view.start();
           activity.bot(bot.name);
         }
+        // Only the active app can confirm the grant and take the discarded setup frame.
+        if (missing && !signal.aborted && allowed())
+          result = await host.perform({ action: "check" }, signal);
         while (!signal.aborted && allowed()) {
           if (result.status === "ready") {
             const held = view.held();
