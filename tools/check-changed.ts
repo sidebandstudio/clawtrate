@@ -5,8 +5,9 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
-import { TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
+import { IPHONE_SWIFT_INPUTS, TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
 import { checkedTest, checkTitles } from "../test/parity.ts";
+import { testProjects } from "./typecheck.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -71,6 +72,12 @@ const STYLE_TESTS = new Map([
 ]);
 
 function readers(file: string): string[] {
+  if (IPHONE_SWIFT_INPUTS.includes(file))
+    return file === "apps/mobile/test/fixtures/brief-vector.json"
+      ? ["apps/mobile/test/swift.test.ts", "apps/mobile/test/briefs.test.ts"]
+      : ["apps/mobile/test/swift.test.ts"];
+  if (file === "apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift")
+    return ["apps/mobile/test/document-previews.test.ts"];
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
@@ -283,7 +290,12 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
   // affect every workspace, so keep checking the full graph in that case.
   const broad =
     all || removed || sources.some((file) => file.startsWith("packages/") && !testFile(file));
-  if (sources.length || broad) run("typecheck", "tools/typecheck.ts", broad ? [] : [...filters]);
+  if (sources.length || broad) {
+    let projects = broad ? [] : [...filters];
+    if (!broad && sources.every(testFile) && sources.some((file) => !file.startsWith("test/")))
+      projects = await testProjects(cwd, sources, projects);
+    run("typecheck", "tools/typecheck.ts", projects);
+  }
 
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
   const targets = [

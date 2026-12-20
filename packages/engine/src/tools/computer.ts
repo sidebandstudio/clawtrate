@@ -6,10 +6,16 @@ import type { DirectRequest } from "../bots/work.ts";
 import { input, actionOf } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
-import type { ComputerAction, ComputerHost, ComputerResult } from "../computer.ts";
+import {
+  inspectInstallation,
+  type ComputerAction,
+  type ComputerHost,
+  type ComputerResult,
+} from "../computer.ts";
 import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
 
 const stopped = "Computer use stopped.";
+const noHost = "Computer use is unavailable on this Mac.";
 const unavailable = "This Mac couldn't carry out that action.";
 
 /** The session guide and the tool listing must give the same fallback rule. */
@@ -65,17 +71,35 @@ function openCard(
   };
 }
 
-async function ask(context: ToolContext, turnId: string, name: string, signal: AbortSignal) {
+async function ask(
+  context: ToolContext,
+  turnId: string,
+  name: string,
+  signal: AbortSignal,
+  app: "installed" | "first" | "again" | undefined,
+) {
   const request = {
     turnId,
     requestId: `computer-${randomUUID()}`,
     kind: "approval",
-    action: { kind: "access", computer: "consent" },
+    action: {
+      kind: "access",
+      computer: "consent",
+      ...(app && { macAccess: "checking" }),
+      ...((app === "first" || app === "again") && { installClawtrate: true }),
+      ...(app === "again" && { reinstallFor: name }),
+    },
     prompt: `${name} wants to use this Mac`,
-    options: [
-      { id: "allow_once", label: "Allow for this task" },
-      { id: "always_allow", label: "Always allow" },
-    ],
+    options:
+      app === "again"
+        ? [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Stop" },
+          ]
+        : [
+            { id: "allow_once", label: "Allow for this task" },
+            { id: "always_allow", label: "Always allow" },
+          ],
   };
   const card = openCard(context, request, signal);
   const answer = await context
@@ -84,13 +108,57 @@ async function ask(context: ToolContext, turnId: string, name: string, signal: A
   if (signal.aborted || !answer) return false;
   if (!("optionId" in answer) || !["allow_once", "always_allow"].includes(answer.optionId))
     return false;
+  return { optionId: answer.optionId, requestId: request.requestId };
+}
+
+function grant(context: ToolContext, optionId: string) {
   return (
     context.commit("computer.permission", {
       botId: context.botId,
       on: true,
-      ...(answer.optionId === "allow_once" && { taskId: context.taskId }),
+      ...(optionId === "allow_once" && { taskId: context.taskId }),
     }).events.length > 0
   );
+}
+
+async function inspect(
+  installation: NonNullable<ComputerHost["installation"]>,
+  signal: AbortSignal,
+  stop: AbortController,
+) {
+  const status = await inspectInstallation(installation, signal);
+  if (signal.aborted) return refuse(stopped);
+  if (status === "ready" || status === "missing") return status;
+  stop.abort();
+  if (status === "locked") return refuse("This Mac is locked.");
+  if (status === "display") return refuse("This Mac has no available display.");
+  return refuse(noHost);
+}
+
+async function confirmApp(
+  installation: NonNullable<ComputerHost["installation"]>,
+  offeredInstall: boolean,
+  signal: AbortSignal,
+  stop: AbortController,
+) {
+  // Recheck after any wait. The Mac may have locked, the app may have changed,
+  // or a viewer may have used the previous launch while the card was open.
+  if ((await inspect(installation, signal, stop)) === "ready") return;
+  if (!offeredInstall) {
+    stop.abort();
+    return refuse(noHost);
+  }
+  try {
+    await installation.install(signal);
+  } catch {
+    if (signal.aborted) return refuse(stopped);
+    stop.abort();
+    return refuse(noHost);
+  }
+  if ((await inspect(installation, signal, stop)) !== "ready") {
+    stop.abort();
+    return refuse(noHost);
+  }
 }
 
 type Permission = "accessibility" | "recording";
@@ -105,6 +173,7 @@ export function computerTool(host: ComputerHost | null) {
         turnId: string;
         stop: AbortController;
         busy: boolean;
+        inspected?: true;
         needsPicture: "control" | "setup" | undefined;
         stopReason?: string;
       }
@@ -189,7 +258,7 @@ export function computerTool(host: ComputerHost | null) {
       if (!turn || turn.stopRequested || context.signal.aborted) return refuse(stopped);
       const bot = record.view((state) => state.bot(botId));
       if (!bot || turn.worksOn !== undefined) return refuse("This bot can't use this Mac.");
-      if (!host) return refuse("Computer use is unavailable on this Mac.");
+      if (!host) return refuse(noHost);
       if (view.stopped(taskId, turn.id)) return refuse(stopped);
       if (!owner) {
         const stop = new AbortController();
@@ -215,34 +284,76 @@ export function computerTool(host: ComputerHost | null) {
         const allowed = () => record.view((state) => state.canUseMac(botId, taskId));
         let missing: Permission | undefined;
         let result: ComputerResult = { status: "ready" };
-        if (!allowed()) {
-          const state = await host.perform({ action: "check" }, signal);
+        const installation = !run.inspected ? host.installation : undefined;
+        const missingApp =
+          installation && (await inspect(installation, signal, run.stop)) === "missing";
+        if (missingApp || !allowed()) {
+          // An installed app may already be reporting a missing Mac grant. A check on
+          // a closed link uses the passive probe and cannot launch the desktop.
+          const state =
+            !installation || (!missingApp && host.prepareCapture)
+              ? await host.perform({ action: "check" }, signal)
+              : undefined;
           if (signal.aborted) return refuse(stopped);
           if (
-            state.status === "locked" ||
-            state.status === "display" ||
-            state.status === "failed"
+            state?.status === "locked" ||
+            state?.status === "display" ||
+            state?.status === "failed"
           ) {
             run.stop.abort();
             return resultOf(state);
           }
-          if (!(await ask(context, turn.id, bot.name, signal)) || signal.aborted) {
+          const app = missingApp
+            ? bot.canUseMac
+              ? "again"
+              : "first"
+            : installation
+              ? "installed"
+              : undefined;
+          const answer = await ask(context, turn.id, bot.name, signal, app);
+          if (!answer || signal.aborted) {
+            run.stop.abort();
+            return refuse(stopped);
+          }
+          if (installation) {
+            let verified = false;
+            try {
+              await confirmApp(installation, !!missingApp, signal, run.stop);
+              verified = !signal.aborted;
+            } finally {
+              // Settle the card and the grant together, even when verification failed.
+              const result = context.commit("computer.confirm", {
+                turnId: turn.id,
+                requestId: answer.requestId,
+                verified,
+              });
+              if (!result.events.some((event) => event.kind === "request.changed"))
+                run.stop.abort();
+            }
+            // A sleeping app can only report its presence. Focus may have changed
+            // during consent even if we could not observe the earlier Mac permission.
+            run.needsPicture = "setup";
+          }
+          if (signal.aborted || (!installation && !grant(context, answer.optionId))) {
             run.stop.abort();
             return refuse(stopped);
           }
           // A Mac grant can change while the bot's own consent card is still open.
           if (
             host.prepareCapture &&
-            (state.status === "accessibility" || state.status === "recording")
+            (state?.status === "accessibility" || state?.status === "recording")
           ) {
             missing = state.status;
-            result = await host.perform({ action: "check" }, signal);
           }
         }
+        run.inspected = true;
         if (activity && !signal.aborted && allowed()) {
           view.start();
           activity.bot(bot.name);
         }
+        // Only the active app can confirm the grant and take the discarded setup frame.
+        if (missing && !signal.aborted && allowed())
+          result = await host.perform({ action: "check" }, signal);
         while (!signal.aborted && allowed()) {
           if (result.status === "ready") {
             const held = view.held();

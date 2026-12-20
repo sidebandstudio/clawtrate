@@ -171,6 +171,8 @@ beforeEach(() => {
   native.reduceMotion = false;
 });
 
+const Guide = () => null;
+
 /**
  * Otto's task "Disk space" on an engine, and its list drawn. `send` stands in for the runtime's;
  * the agent plays `turns`, paced by `pace` when given (fixtures/engine-chat.ts).
@@ -204,7 +206,7 @@ async function listed(
         VerticalBarHost.Provider,
         {
           value: options.shape
-            ? { shape: options.shape, BarView: () => null, ScrollHeaderGuide: "ScrollHeaderGuide" }
+            ? { shape: options.shape, BarView: () => null, ScrollHeaderGuide: Guide }
             : null,
         },
         createElement(BotTasks, {
@@ -377,7 +379,7 @@ describe("Rename on the engine (F-056)", () => {
       },
     });
     await rename(renderer, chat.key);
-    const guide = renderer.root.find((node) => String(node.type) === "ScrollHeaderGuide");
+    const guide = renderer.root.find((node) => node.type === Guide);
     expect(guide.props.bodyID).toBe("rename-sheet");
     await act(async () => guide.props.onClearanceChange({ nativeEvent: { height: 72 } }));
     // The header holds the clock's height, so the field below it starts at the clock's foot.

@@ -146,3 +146,15 @@ describe("the docs page (site/docs/index.html)", () => {
     expect(values(download, "href")).toContain("../../docs/");
   });
 });
+
+it("#3664: the current Mac guide names the four jobs, their limits and the sample prompts", () => {
+  const chapter = page.split('id="make-a-bot"')[1]!.split("</section>")[0]!;
+  const jobs = home.split('id="jobs"')[1]!.split("</section>")[0]!;
+  const names = [...jobs.matchAll(/<h3>([^<]+)<\/h3>/g)].map((match) => match[1]);
+  expect(names).toHaveLength(4);
+  for (const name of names) expect(chapter).toContain(`<b>${name}</b>`);
+  expect(chapter).toContain("Write my own");
+  expect(chapter).toContain("You can leave the job blank for your first bot.");
+  expect(chapter).toContain("doesn’t connect your email or calendar or schedule a routine.");
+  expect(chapter).toContain('href="../#jobs"');
+});

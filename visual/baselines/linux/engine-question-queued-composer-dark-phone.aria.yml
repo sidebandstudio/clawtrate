@@ -58,7 +58,7 @@
       - button "Send this answer" [disabled]
     - group "Otto, waiting for you.": Waiting for you
     - status
-  - text: Queued Send the plan
+  - text: Sends when it's done Send the plan
   - button "Edit"
   - button "Cancel"
   - text: Otto asked a question. Queued messages still run if you stop.

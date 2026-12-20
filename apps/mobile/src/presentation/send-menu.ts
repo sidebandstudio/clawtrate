@@ -1,7 +1,7 @@
 // The send menu on iPhone (conversation.md, section 15, "The menu" and "Phone"): the desktop's
 // items, in the system's sheet, from the mode word during a run and from a touch and hold on
-// Send, and as VoiceOver's actions on both. During a run: "Request a steer", or "Hold until you
-// answer" while a question is pending, then "Queue after this turn" and "Start as new task", the
+// Send, and as VoiceOver's actions on both. During a run: "Tell it now", or "Wait for my answer"
+// while a question is pending, then "Send when it's done" and "Start as new task", the
 // current mode marked; with no run, "Send" and "Start as new task". A new task takes no files
 // (core's `createTask` carries none), so with files the sheet leaves it out and says why, in the
 // desktop's words. A Send goes as it was pressed (`sendsAs`): in the run it was pressed in, as the
@@ -23,7 +23,7 @@ export type SendItem = { choice: SendChoice; label: string; checked: boolean };
 
 export const SEND_MENU_WORDS = {
   title: "How to send",
-  /** The mode word's name, as the desktop's: "How to send: Steer". */
+  /** The mode word's name, as the desktop's: "How to send: Now". */
   modeWord: (word: string) => `How to send: ${word}`,
   newTask: "Start as new task",
   noFiles: "A new task can't take files yet. Send them in this task, or remove them first.",

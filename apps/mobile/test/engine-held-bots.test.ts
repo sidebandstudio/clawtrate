@@ -200,6 +200,7 @@ async function home(
         now: Date.now(),
         kept: null,
         onOpenBot: () => {},
+        onOpenChat: () => {},
         onDuplicate: () => {},
         onNewBot: () => {},
         onProfile: () => {},
@@ -231,7 +232,7 @@ const has = (drawn: Drawn, id: string) => all(drawn, id).length > 0;
 /** Whether the row a heading's title is drawn in holds the element with this test ID. */
 function headingHolds(title: ReactTestInstance, id: string) {
   let row = title.parent;
-  while (row && row.type !== "View") row = row.parent;
+  while (row && String(row.type) !== "View") row = row.parent;
   return row!.findAll((node) => node.props.testID === id).length > 0;
 }
 /** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
@@ -458,7 +459,8 @@ describe("Home on the engine", () => {
     idle.renderer.unmount();
 
     const busy = await home([], undefined, false, false, (state) => {
-      const [otto, pip] = ["otto", "pip"].map((id) => state.tasksByBot[id] ?? []);
+      const otto = state.tasksByBot.otto ?? [];
+      const pip = state.tasksByBot.pip ?? [];
       return {
         ...state,
         tasksByBot: {

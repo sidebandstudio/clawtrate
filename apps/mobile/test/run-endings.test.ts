@@ -348,6 +348,12 @@ describe("#55: how a run ended, in the chat's rows", () => {
     expect(noteOf(ended("completed"))).toBeNull();
   });
 
+  it("#3774: a run stopped on timeouts says how many steps in a row got no answer", () => {
+    expect(noteOf(ended("stopped", { stoppedForTimeouts: 3 }))).toBe(
+      "Stopped: 3 steps in a row got no answer. The computer Otto works on may not be responding. Completed actions are not undone.",
+    );
+  });
+
   // On the engine the ended run is folded anew at each update, so its rows are made again as
   // the next reply streams: this holds only of core's own client, on a gateway.
   it("keeps an ended run's rows while the next run's reply streams, so the chat draws them once", async () => {
@@ -901,6 +907,24 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
       { taskId: made.chat.key, text: ASK },
       expect.objectContaining({ taskId: made.chat.key, text: ASK }),
     ]);
+  });
+
+  it("#3774: Try again is the card's main button, filled as the main one, and Details is beside it; a card that asks for another model first keeps it grey", async () => {
+    const { c } = themeFor("light");
+    const fill = (drawn: Drawn) =>
+      [one(drawn, "turn-error-retry").props.style({ pressed: false })]
+        .flat()
+        .find((style: { backgroundColor?: string }) => style?.backgroundColor)?.backgroundColor;
+    const drawn = await drawEngine(await failedOnEngine());
+    expect(fill(drawn)).toBe(c["bg-inverse"]);
+    expect(one(drawn, "turn-error-raw-toggle")).toBeDefined();
+    const refused = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "model_refused" } }],
+    ]);
+    await refused.send();
+    await until(() => refused.t().runs[0]?.state === "failed");
+    expect(refused.t().runs[0]!.error?.kind).toBe("model-refused");
+    expect(fill(await drawEngine(refused))).toBe(c["button-fill"]);
   });
 
   it("F-301: a failed turn on the engine offers no Copy request ID and no Raw payload: the engine reports neither", async () => {

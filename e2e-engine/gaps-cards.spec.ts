@@ -339,6 +339,109 @@ test.describe("questions", () => {
       viewer.close();
     }
   });
+
+  test("#3735: choosing Queue for one message leaves the question open and Enter answers it again", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Wrenbill");
+    const { viewer, key } = await watching(botId);
+    try {
+      await openMain(page, "Wrenbill");
+      await send(page, "Please pick a trail with me");
+      const card = page.getByTestId("question-card");
+      const field = page.getByTestId("composer-input");
+      const button = page.getByTestId("send");
+      const later = "Pack the compass.";
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await field.fill(later);
+      await expect(button).toHaveAccessibleName("Send answer");
+      await page.getByRole("button", { name: "How to send: Answer" }).click();
+      await page.getByRole("menuitemradio", { name: "Send when it's done" }).click();
+      await expect(button).toHaveAccessibleName("Send when it's done");
+      await expect(page.getByTestId("needs-you")).toContainText(
+        "Queued messages still run if you stop.",
+      );
+      await field.press("Enter");
+      await expect(field).toHaveValue("");
+      const shelf = page.getByTestId("shelf-row");
+      await expect(shelf).toHaveCount(1);
+      await expect(shelf).toContainText(later);
+      await expect(shelf).toContainText("Sends when it's done");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await expect(button).toHaveAccessibleName("Send answer");
+      await expect
+        .poll(() =>
+          folded(viewer, key)
+            ?.outbox.filter((row) => row.status === "queued")
+            .map((row) => row.text),
+        )
+        .toEqual([later]);
+      const answers = () => folded(viewer, key)?.questions.map((q) => [q.status, answerOf(q.raw)]);
+      expect(answers()).toEqual([["pending", null]]);
+      await expect(said(page, later)).toHaveCount(0);
+
+      await field.fill("Coast path");
+      await expect(page.getByRole("button", { name: "How to send: Answer" })).toBeVisible();
+      await field.press("Enter");
+      await answeredAs(page, "Which trail should I map?", "Coast path");
+      await expect(shelf).toHaveCount(0);
+      await expect(said(page, later)).toHaveCount(1);
+      await expect(said(page, HELLO)).toHaveCount(1);
+      await expect.poll(answers).toEqual([["answered", { text: "Coast path" }]]);
+      expect(folded(viewer, key)?.runs).toHaveLength(2);
+    } finally {
+      viewer.close();
+    }
+  });
+
+  test("#3735: removing a file after choosing Queue keeps the words out of the answer", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Redshank");
+    const { viewer, key } = await watching(botId);
+    try {
+      await openMain(page, "Redshank");
+      await send(page, "Please pick a trail with me");
+      const card = page.getByTestId("question-card");
+      const field = page.getByTestId("composer-input");
+      const button = page.getByTestId("send");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      const later = "Check the map next.";
+      await field.fill(later);
+      await page.locator('.composer input[type="file"]').setInputFiles({
+        name: "map.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(solidPng(48, 32, [30, 100, 140])),
+      });
+      await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(1);
+      await page.getByRole("button", { name: "How to send: Wait" }).click();
+      await page.getByRole("menuitemradio", { name: "Send when it's done" }).click();
+      await expect(button).toHaveAccessibleName("Send when it's done");
+      await page.getByRole("button", { name: "Remove map.png" }).click();
+      await expect(page.locator(".attachments .chip")).toHaveCount(0);
+      await expect(button).toHaveAccessibleName("Send when it's done");
+      await field.press("Enter");
+      await expect(page.getByTestId("shelf-row")).toContainText(later);
+      await expect(button).toHaveAccessibleName("Send answer");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await expect
+        .poll(() =>
+          folded(viewer, key)
+            ?.outbox.filter((row) => row.status === "queued")
+            .map((row) => row.text),
+        )
+        .toEqual([later]);
+      expect(folded(viewer, key)?.questions.map((q) => [q.status, answerOf(q.raw)])).toEqual([
+        ["pending", null],
+      ]);
+      await field.fill("Coast path");
+      await field.press("Enter");
+      await answeredAs(page, "Which trail should I map?", "Coast path");
+      await expect(said(page, later)).toHaveCount(1);
+    } finally {
+      viewer.close();
+    }
+  });
 });
 
 test.describe("a message to another bot", () => {

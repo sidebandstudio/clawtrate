@@ -49,7 +49,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
+import { isCleartext, PRIVACY_POLICY, scopeWords } from "../presentation/connect-words.ts";
 import {
   accessWords,
   addressWords,
@@ -903,6 +903,11 @@ export function Settings({
         </Group>
       )}
       <Group>
+        <ButtonRow
+          label={PRIVACY_POLICY.label}
+          testID="privacy-open"
+          onPress={() => void Linking.openURL(PRIVACY_POLICY.url).catch(() => {})}
+        />
         <LinkRow to="licenses" label={LICENSES_TITLE} testID="licenses-open" />
       </Group>
       <Hosted>

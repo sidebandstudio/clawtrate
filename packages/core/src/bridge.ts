@@ -556,6 +556,8 @@ export type BridgeCommand =
       type: "resolveApproval";
       key: string;
       approvalId: string;
+      /** Sent only by the Mac consent card that explains the installation. */
+      installClawtrate?: true;
       decision: "allow-once" | "allow-always" | "deny";
       expiresInDays: number | null;
       shownDigest?: string | null;
@@ -4259,6 +4261,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (decision !== "allow-once" && decision !== "allow-always" && decision !== "deny") {
         throw new Error("invalid decision");
       }
+      if (
+        command.installClawtrate !== undefined &&
+        (command.installClawtrate !== true || decision === "deny")
+      )
+        throw new Error("invalid installation decision");
       const days = command.expiresInDays;
       if (
         days !== undefined &&
@@ -4279,6 +4286,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "resolveApproval",
         key: sessionKey(command.key),
         approvalId: id(command.approvalId, "approval id"),
+        ...(command.installClawtrate === true && { installClawtrate: true as const }),
         decision,
         expiresInDays: days ?? null,
         shownDigest: shown ?? null,
