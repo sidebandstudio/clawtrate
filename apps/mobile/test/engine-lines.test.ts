@@ -22,8 +22,6 @@ vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("dark") };
 });
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const IN_THE_WAY: Line = {
   kind: "skill-left",
   reason: "in-the-way",

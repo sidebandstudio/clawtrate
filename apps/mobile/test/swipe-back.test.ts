@@ -31,8 +31,6 @@ vi.mock("react-native", async () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const trees: ReactTestRenderer[] = [];
 
 function host(node: ReactTestInstance, type: string) {

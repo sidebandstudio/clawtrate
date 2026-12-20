@@ -10,6 +10,7 @@ import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { impactAsync } from "expo-haptics";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { waitForScreen as settle } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -19,7 +20,6 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { FONTS, S, themeFor } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
-import { sleep } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
@@ -119,8 +119,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(() => {
   native.announced = [];
@@ -234,13 +232,6 @@ function headingHolds(title: ReactTestInstance, id: string) {
   let row = title.parent;
   while (row && String(row.type) !== "View") row = row.parent;
   return row!.findAll((node) => node.props.testID === id).length > 0;
-}
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
 }
 describe("Home on the engine", () => {
   it("#3721: at large type a narrow Home names both copies of a bot, including in VoiceOver", async () => {
@@ -456,7 +447,7 @@ describe("Home on the engine", () => {
     expect(one(idle, "bot-otto").findAll((node) => node.props.testID === "state-working")).toEqual(
       [],
     );
-    idle.renderer.unmount();
+    await act(async () => idle.renderer.unmount());
 
     const busy = await home([], undefined, false, false, (state) => {
       const otto = state.tasksByBot.otto ?? [];

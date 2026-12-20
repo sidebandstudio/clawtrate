@@ -45,8 +45,6 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("../src/host/index.ts", () => ({}));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const STAMP = { gatewayId: "engine-1", target: 1 };
 const MADE: Extract<EngineLine, { kind: "bot-made" }> = {
   kind: "bot-made",
