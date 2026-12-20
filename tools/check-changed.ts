@@ -34,6 +34,7 @@ const WORKFLOW_TESTS = new Map([
     "ci.yml",
     [
       "test/ci-plan.test.ts",
+      "test/ci-keychain.test.ts",
       "test/ci-engine-gate.test.ts",
       "test/ci-macos-gate.test.ts",
       "test/ci-windows-gate.test.ts",
@@ -41,7 +42,8 @@ const WORKFLOW_TESTS = new Map([
     ],
   ],
   ["ios.yml", ["test/ci-ios-gate.test.ts", "test/ios-jobs.test.ts"]],
-  ["first-run.yml", ["test/first-run.test.ts"]],
+  ["first-run.yml", ["test/first-run.test.ts", "test/ci-keychain.test.ts"]],
+  ["real-update.yml", ["test/ci-keychain.test.ts"]],
   ["engine-real-update.yml", ["test/engine-real-update.test.ts"]],
   ["release-candidate.yml", ["apps/desktop/test/candidate-workflow.test.ts"]],
   ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
@@ -76,6 +78,9 @@ function readers(file: string): string[] {
       : ["apps/mobile/test/swift.test.ts"];
   if (file === "apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift")
     return ["apps/mobile/test/document-previews.test.ts"];
+  // The recovery check reads each spec and setup file for its instance names.
+  if (/^e2e(?:-engine)?\/[^/]+\.ts$/.test(file))
+    return ["tools/dev-gateway/test/e2e-record.test.ts"];
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
   if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))

@@ -188,8 +188,6 @@ vi.mock("../src/components/MessagedCard.tsx", async (load) => {
   };
 });
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** Which of `refs` still point to something once nothing else holds what they point to. */
 async function kept(refs: WeakRef<object>[]): Promise<number> {
   setFlagsFromString("--expose-gc");

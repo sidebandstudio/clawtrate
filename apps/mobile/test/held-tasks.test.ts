@@ -17,8 +17,9 @@ import {
   type ClawtrateClient,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { createElement, Fragment, useState, useSyncExternalStore } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
+import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { grantingGateway, openTask } from "../../../packages/core/test/client-harness.ts";
@@ -166,10 +167,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** A credential the runtime's answer echoes back: it is never shown. */
 const SECRET = "device-token-7f3a9c2e";
@@ -418,13 +415,6 @@ const one = (drawn: Drawn, id: string) => {
 const row = (drawn: Drawn, key: string) => one(drawn, `${drawn.prefix}${key}`);
 /** The time a row shows, which VoiceOver reads after its title and state (#1901). */
 const timeOf = (drawn: Drawn, key: string) => textOf(one(drawn, `task-time-${key}`));
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function settle(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
-}
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 
@@ -1157,8 +1147,10 @@ describe("acting only on the task as a choice saw it", () => {
     );
     const sheet = native.sheets.at(-1)!;
     // Restored on another device, and a run started there.
-    await other.apply({ type: "restoreTask", key: made.backups, stamp: stamp(other.client) });
-    await working(made, made.backups, other);
+    await act(async () => {
+      await other.apply({ type: "restoreTask", key: made.backups, stamp: stamp(other.client) });
+      await working(made, made.backups, other);
+    });
     await settle(() => all(drawn, `task-${made.backups}`).length === 1);
     await choose(sheet, "Delete…");
     await act(() => sleep(50));
@@ -1233,7 +1225,9 @@ describe("nothing a person presses does nothing without saying so", () => {
     await settle(() => all(drawn, "task-notice-restore").length === 1);
     expect(notice(drawn)).toBe("Settled. A run that had just started was stopped.");
     // Restored on another device: the line goes, and its Restore with it.
-    await other.apply({ type: "restoreTask", key: made.disk, stamp: stamp(other.client) });
+    await act(() =>
+      other.apply({ type: "restoreTask", key: made.disk, stamp: stamp(other.client) }),
+    );
     await settle(() => all(drawn, "task-notice").length === 0);
 
     // Archived again: the line goes by itself after the desktop's time.

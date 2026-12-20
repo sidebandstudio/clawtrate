@@ -8,19 +8,21 @@ import { linkedComputer } from "../src/mac/linked.ts";
 export function viaMacSession(host: ComputerHost) {
   return linkedComputer(
     (signal) => host.perform({ action: "check" }, signal),
-    () => {
-      const [engine, app] = duplexPair();
-      // Mirror a Unix stream's peer EOF on a local destroy.
-      engine.on("close", () => app.destroy());
-      app.on("close", () => engine.destroy());
-      const stop = acceptComputer(
-        app,
-        () => host,
-        (actor) => host.activity?.(actor),
-        () => {},
-      );
-      onTestFinished(stop);
-      return engine;
-    },
+    () => macSocket(host),
   );
+}
+
+export function macSocket(host: ComputerHost) {
+  const [engine, app] = duplexPair();
+  // Mirror a Unix stream's peer EOF on a local destroy.
+  engine.on("close", () => app.destroy());
+  app.on("close", () => engine.destroy());
+  const stop = acceptComputer(
+    app,
+    () => host,
+    (actor) => host.activity?.(actor),
+    () => {},
+  );
+  onTestFinished(stop);
+  return engine;
 }

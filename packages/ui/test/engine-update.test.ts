@@ -231,8 +231,6 @@ describe("the engine is asked before Update engine is offered", () => {
     create(element: unknown): { toJSON(): Node | Node[] | null; unmount(): void };
     act(work: () => Promise<void> | void): Promise<void>;
   };
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
   /**
    * The card on Devbox's engine, 0.0.9 behind the app, through the engine client's own flow, with
    * `answer` as the engine's answer to each call: what it shows, and the calls it sent.
@@ -257,7 +255,7 @@ describe("the engine is asked before Update engine is offered", () => {
       },
     } as unknown as ClawtrateBridge;
     let renderer!: ReturnType<typeof create>;
-    await act(() => {
+    await act(async () => {
       renderer = create(
         createElement(BridgeProvider, {
           bridge,
@@ -265,7 +263,6 @@ describe("the engine is asked before Update engine is offered", () => {
         }),
       );
     });
-    await act(() => new Promise((resolve) => setImmediate(resolve)));
     const texts = (node: Node | string | null): string =>
       node === null
         ? ""
@@ -280,7 +277,7 @@ describe("the engine is asked before Update engine is offered", () => {
           : (node.children ?? []).flatMap(buttons);
     const tree = renderer.toJSON() as Node | null;
     const shown = { text: texts(tree), buttons: buttons(tree), calls };
-    renderer.unmount();
+    await act(() => renderer.unmount());
     return shown;
   }
 

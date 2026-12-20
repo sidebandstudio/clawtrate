@@ -782,12 +782,14 @@ function writerOf(state: StateView, task: Task, message: Message): string | null
 
 /**
  * The message of `task` a reply answers, as the reply keeps it: undefined when it answers none,
- * null when `id` names no message of that task.
+ * null when `id` names no message of that task that can take a reply.
  */
 function repliedTo(state: StateView, task: Task, id: unknown): MessageReply | null | undefined {
   if (id === undefined) return undefined;
   const message = typeof id === "string" ? state.message(id) : undefined;
   if (message === undefined || message.taskId !== task.id) return null;
+  // A missed run is a system notice. Quoting its fallback would put the engine's date in chat.
+  if (message.missedRun !== undefined) return null;
   const files = message.file === null ? message.files : [message.file];
   const words = message.text.trim() || files.map((file) => file.name).join(", ");
   const by = writerOf(state, task, message);
@@ -1310,7 +1312,10 @@ const RUNNER: Record<string, Decider> = {
       if (events) return { events, effects: [] };
     }
     const detail =
-      failureKind === "model-refused" && typeof failureDetail === "string" ? { failureDetail } : {};
+      (failureKind === "model-refused" || failureKind === "busy") &&
+      typeof failureDetail === "string"
+        ? { failureDetail }
+        : {};
     // The choice an authentication was asked for, or the model refused, on those failures alone.
     const choice =
       (failureKind === "auth-required" || failureKind === "model-refused") &&

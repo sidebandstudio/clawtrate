@@ -8,13 +8,14 @@ import { readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import config from "../electron.vite.config.ts";
 
 const DESKTOP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Every package a module and its relative imports bring in, type-only imports aside. */
-function packagesOf(entry: string, seen = new Set<string>()): Map<string, string> {
+function importsOf(entry: string) {
+  const seen = new Set<string>();
   const found = new Map<string, string>();
   const visit = (file: string) => {
     if (seen.has(file)) return;
@@ -29,7 +30,7 @@ function packagesOf(entry: string, seen = new Set<string>()): Map<string, string
     }
   };
   visit(entry);
-  return found;
+  return { modules: seen, packages: found };
 }
 
 /** A specifier's package: `@scope/name` or `name`. */
@@ -44,6 +45,12 @@ type MainBuild = {
 };
 
 describe("the desktop main bundle", () => {
+  let main: ReturnType<typeof importsOf>;
+  let engine: ReturnType<typeof importsOf>;
+  beforeAll(() => {
+    main = importsOf(resolve(DESKTOP, "src/main/index.ts"));
+    engine = importsOf(resolve(DESKTOP, "src/engine/utility.ts"));
+  });
   const build = (config as { main?: { build?: MainBuild } }).main?.build;
   const bundled = new Set(build?.externalizeDeps?.exclude ?? []);
   const required = (packages: Map<string, string>) =>
@@ -58,11 +65,15 @@ describe("the desktop main bundle", () => {
     });
 
   it("requires no package at run time: each one it imports is bundled, Electron's or Node's", () => {
-    const packages = packagesOf(resolve(DESKTOP, "src/main/index.ts"));
-    expect(required(packages)).toEqual([]);
+    expect(required(main.packages)).toEqual([]);
     // The walk reaches the engine's sockets, which need `ws`.
-    expect(packages.get("ws")).toMatch(/(index|engine-runtime|machine-socket)\.ts$/);
+    expect(main.packages.get("ws")).toMatch(/(index|engine-runtime|machine-socket)\.ts$/);
     expect(bundled.has("ws")).toBe(true);
+  });
+
+  it("#3856: the desktop loads its engine without the web preview's gateway client", () => {
+    expect(main.modules).toContain(resolve(DESKTOP, "src/host/engine-runtime.ts"));
+    expect(main.modules).not.toContain(resolve(DESKTOP, "src/host/runtime.ts"));
   });
 
   it("builds the app and its engine as its only entries", () => {
@@ -76,9 +87,7 @@ describe("the desktop main bundle", () => {
   // built chunk that uses them, after the bundler has named its bindings: a module that declares
   // one of them at its own top makes the chunk fail to load, and the app opens no window.
   it("declares none of the names the module shim adds at the top of a chunk", () => {
-    const modules = new Set<string>();
-    for (const entry of Object.values(build?.rolldownOptions?.input ?? {}))
-      packagesOf(resolve(DESKTOP, entry), modules);
+    const modules = new Set([...main.modules, ...engine.modules]);
     expect(modules.size).toBeGreaterThan(50);
     const declaring = [...modules].filter((file) =>
       /^(?:export\s+)?(?:const|let|var|function|class)\s+(?:require|__filename|__dirname)\b/m.test(
@@ -89,6 +98,6 @@ describe("the desktop main bundle", () => {
   });
 
   it("builds the engine's process as an entry of its own, needing no package at run time", () => {
-    expect(required(packagesOf(resolve(DESKTOP, "src/engine/utility.ts")))).toEqual([]);
+    expect(required(engine.packages)).toEqual([]);
   });
 });

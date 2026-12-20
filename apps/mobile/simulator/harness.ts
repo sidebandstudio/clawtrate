@@ -2214,8 +2214,8 @@ export function sharedFolders(): string[] {
   }
 }
 
-/** Keep React Native's JavaScript warnings on this run's Simulator until the token checks read them. */
-export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
+/** Start before launching the app. Only the token check needs JavaScript warnings persisted. */
+export function watchForLogTokens(run: SimctlRunner = xcrunSimctl) {
   simctlOnce(
     [
       "spawn",
@@ -2231,6 +2231,14 @@ export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
     ],
     run,
   );
+  const since = Date.now();
+  return (...tokens: [string, ...string[]]) => {
+    const seconds = Math.ceil((Date.now() - since) / 1000) + 30;
+    const log = appLog(seconds, APP_LOG_TOTAL_MS, run);
+    // Never put the log or a token in a failing test report.
+    if (tokens.some((token) => log.includes(token)))
+      throw new Error("The app logged an engine token.");
+  };
 }
 
 /**
@@ -2282,12 +2290,6 @@ export function appLog(
  * reads spending a quarter of an hour of the job's time.
  */
 export const APP_LOG_TOTAL_MS = 5 * 60_000;
-
-/** Check the whole log without putting its contents or the token in a failing test report. */
-export function expectNoLogTokens(log: string, ...tokens: string[]): void {
-  if (tokens.some((token) => log.includes(token)))
-    throw new Error("The app logged an engine token.");
-}
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
 export type Display = {

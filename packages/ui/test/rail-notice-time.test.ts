@@ -17,8 +17,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): { root: Node; unmount(): void };
   act(work: () => void): void;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const UNDO: RailNotice = {
   text: "Settled Rotate the logs",
   tone: "info",

@@ -8,8 +8,6 @@ import * as icons from "../src/components/icons.tsx";
 
 const WINDOW = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock("react-native", () => ({ useWindowDimensions: () => WINDOW }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 async function symbol(element: Parameters<typeof create>[0]) {
   let renderer!: ReactTestRenderer;
   await act(async () => {
