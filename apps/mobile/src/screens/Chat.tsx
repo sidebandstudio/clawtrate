@@ -335,6 +335,7 @@ function historyKey(row: ConversationRow) {
     case "note":
       return key.replace(/:\d+$/, "");
     case "bot":
+    case "progress":
     case "thought":
       return key.replace(/:\d+(?=:[tr]\d+$)/, "");
     case "files":
@@ -774,6 +775,19 @@ function RowView({
           {row.text}
         </Txt>
       );
+    case "progress":
+      // Quiet among the run's actions, as an opened thought's words are.
+      return (
+        <Txt
+          testID="progress-note"
+          selectable
+          size={S["text-sm"]}
+          color="text-muted"
+          style={{ paddingHorizontal: 14 }}
+        >
+          {row.text}
+        </Txt>
+      );
     case "note":
       return (
         <Txt
@@ -928,6 +942,7 @@ export function Chat({
   onTasks,
   onInfo,
   onProfile,
+  onRules,
   arrive = null,
   covered = false,
   syncPhase: phase = "none",
@@ -958,6 +973,8 @@ export function Chat({
   onTasks?: (() => void) | undefined;
   onInfo?: ((opened: GatewayStamp, file?: Attachment) => void) | undefined;
   onProfile?: (() => void) | undefined;
+  /** Opens the bot's Rules page. */
+  onRules?: (() => void) | undefined;
   sidebar?: Sidebar | undefined;
   duo?: boolean;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
@@ -2009,6 +2026,7 @@ export function Chat({
               taskKey={task.key}
               opened={opened}
               enabled={sends && link.canApprove && fresh.current}
+              onRules={onRules}
             />
           ) : row.kind === "approval" ? (
             draw(rowKey(row), row, [], () => (

@@ -122,6 +122,7 @@ export interface EngineServerOptions {
   computer?: { host: string; os: string; arch: string };
   /** Only a Mac host with the private viewer can offer this to paired managers. */
   macComputer?: true;
+  virtualScreen?: true;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -506,6 +507,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     try {
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;
+        // "Always allow" changes what the bot does from now on, as its settings do.
+        const always = (payload.answer as { always?: unknown } | null)?.always === true;
+        if (always && !scopes.includes("manage"))
+          return { t: "result", id, ok: false, reason: "not allowed" };
         if (typeof turnId === "string" && typeof requestId === "string") {
           const permission = record.view(
             (state) => state.request(turnId, requestId)?.action?.computer,
@@ -577,7 +582,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const [needs, table] =
       frame.t === "read"
         ? [readScope(kind), readTable]
-        : [callScope(kind, options.macComputer), callers];
+        : [callScope(kind, options.macComputer, options.virtualScreen), callers];
     // A session without the scope must get the same refusal with or without the feature.
     if (needs !== undefined && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
@@ -880,6 +885,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       routineGuards: true,
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
+      ...(options.virtualScreen && scopes.includes("manage") && { virtualScreen: true as const }),
       ...welcomed,
       scopes: [...scopes],
       ...session,

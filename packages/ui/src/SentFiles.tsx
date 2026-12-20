@@ -20,8 +20,8 @@ import { useBridge, useEngineMachine } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { FileIcon } from "./icons.tsx";
 import { OpenablePicture } from "./PictureViewer.tsx";
-import { drawPieces, keptPicture } from "./reduced-picture.ts";
-import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
+import { drawPieces, keptPicture, pictureSource } from "./reduced-picture.ts";
+import { screenStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
 import { atStart } from "./format.ts";
 
@@ -130,7 +130,7 @@ function SentPicture({
   const [onScreen, setOnScreen] = useState(false);
   const placeholder = useRef<HTMLElement>(null);
   // Where this conversation was drawn: a read back goes only to that gateway.
-  const drawnOn = useRef<ShownStamp | null>(null);
+  const drawnOn = useRef<ReturnType<typeof pictureSource> | null>(null);
   useEffect(() => {
     if (onScreen || shown.status !== "loading") return;
     const element = placeholder.current;
@@ -146,7 +146,8 @@ function SentPicture({
     let current = true;
     const set = (next: SentPictureShown) => current && setShown(next);
     // A copy this device already made of a picture over 5 MB: nothing is read or decoded again.
-    const keptKey = `sent\u0000${taskKey}\u0000${messageKey}\u0000${index}`;
+    drawnOn.current ??= pictureSource(bridge.getState());
+    const keptKey = drawnOn.current.key(taskKey, messageKey, index);
     const reduced = file.sizeBytes !== null && isReducedPictureSize(file.sizeBytes);
     const known = reduced ? keptPicture(keptKey) : undefined;
     if (known !== undefined) {
@@ -155,10 +156,9 @@ function SentPicture({
         current = false;
       };
     }
-    drawnOn.current ??= shownStamp(bridge.getState().connection);
     // Each piece of a picture read a piece at a time goes to where the first was read.
     let readOn: Awaited<ReturnType<typeof screenStamp>> | undefined;
-    screenStamp(bridge, drawnOn.current)
+    screenStamp(bridge, drawnOn.current.stamp)
       .then((stamp) => {
         readOn = stamp;
         return bridge.invoke({ type: "readSentPicture", key: taskKey, messageKey, index, stamp });

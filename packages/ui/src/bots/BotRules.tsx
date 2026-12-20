@@ -1,14 +1,24 @@
 // A bot's rules, on the engine: the Permissions group's Rules row, and its page, where a person
 // adds and removes what the engine stops the bot from doing, chooses the only files it may change,
-// and sees whether each rule holds (`rule-words.ts`, the same words as the iPhone's).
+// sees whether each rule holds, and takes back an "Always allow" (`rule-words.ts`, the same words
+// as the iPhone's).
 
-import type { Bot, BotRulesChange, WorkspaceEntry, WorkspacePage } from "@clawtrate/core";
+import type {
+  AllowedAction,
+  Bot,
+  BotRulesChange,
+  WorkspaceEntry,
+  WorkspacePage,
+} from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { StateDot } from "./parts.tsx";
 import {
+  ALLOWED_LABEL,
+  allowedLead,
+  allowedRow,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
   RULES_APART,
@@ -50,6 +60,7 @@ export function BotRules({
   agent,
   admin,
   save,
+  remove,
   onBack,
 }: {
   bot: Bot;
@@ -59,6 +70,8 @@ export function BotRules({
   admin: boolean;
   /** Writes the bot's rules whole, null for none; `said` is announced once they are. */
   save: (rules: BotRulesChange | null, said: string) => Promise<void>;
+  /** Takes an action off what the bot does without asking. */
+  remove: (action: AllowedAction) => Promise<void>;
   onBack: () => void;
 }) {
   const bridge = useBridge();
@@ -79,10 +92,11 @@ export function BotRules({
     };
   }, [bridge, bot.id]);
 
-  const write = (rules: BotRulesChange | null, said: string) => {
+  const write = (rules: BotRulesChange | null, said: string) => run(() => save(rules, said));
+  const run = (change: () => Promise<void>) => {
     setBusy(true);
     setError(null);
-    save(rules, said).then(
+    change().then(
       () => {
         setBusy(false);
         setChoice("");
@@ -148,6 +162,36 @@ export function BotRules({
             </li>
           ))}
         </ul>
+      )}
+      {bot.allowed !== undefined && (
+        <>
+          <h4 className="b-group">{ALLOWED_LABEL}</h4>
+          <p className="b-hint">{allowedLead(name)}</p>
+          <ul className="facts b-rules" aria-label={ALLOWED_LABEL} data-testid="bot-allowed">
+            {bot.allowed.map((action) => {
+              const row = allowedRow(action);
+              return (
+                <li key={`${action.kind}:${row.detail}`} className="b-row">
+                  <span className="b-row-main">
+                    <span>{row.title}</span>
+                    <small className="b-allowed-call">{row.detail}</small>
+                  </span>
+                  <button
+                    type="button"
+                    className="button"
+                    data-variant="quiet"
+                    data-size="sm"
+                    aria-label={`Remove ${row.title}: ${row.detail}`}
+                    disabled={off}
+                    onClick={() => run(() => remove(action))}
+                  >
+                    Remove
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
       <h4 className="b-group">Add a rule</h4>
       <div className="b-actions">

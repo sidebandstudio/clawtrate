@@ -401,7 +401,8 @@ export function statusLineFor(
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
   const found = phraseCallOf(run, ctx);
   const call = found && options.readCall ? options.readCall(found) : found;
-  const note = options.quiet === true && !options.thinking ? liveNote(run, transcript) : null;
+  // Unset on the iPhone, which has no switches and keeps its notes in the run's work.
+  const note = options.quiet !== false && !options.thinking ? liveNote(run, transcript) : null;
   if (run.state === "stopping") {
     view = {
       state: "idle",

@@ -10,8 +10,8 @@ import { useBridge } from "./bridge.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { lookedAtWords } from "./picture-words.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
-import { drawPieces, keptPicture } from "./reduced-picture.ts";
-import { screenStamp, shownStamp } from "./stamp.ts";
+import { drawPieces, keptPicture, pictureSource } from "./reduced-picture.ts";
+import { screenStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
 import { noteRow, pictureFile } from "./work/reader-steps.ts";
 
@@ -41,7 +41,7 @@ function Picture({
 }) {
   const bridge = useBridge();
   // The gateway this picture was drawn from: it is read only while the host still has that one.
-  const [drawnOn] = useState(() => shownStamp(bridge.getState().connection));
+  const [drawnOn] = useState(() => pictureSource(bridge.getState()));
   const [shown, setShown] = useState<Shown>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const rowId = `picture-${useId().replace(/[^\w-]/g, "")}`;
@@ -53,7 +53,7 @@ function Picture({
     let current = true;
     const fail = (message: string) => current && setShown({ status: "failed", message });
     // A copy this device already made of a picture over 5 MB: nothing is read or decoded again.
-    const keptKey = `bot\u0000${taskKey}\u0000${picture.artifactId}`;
+    const keptKey = drawnOn.key(taskKey, picture.artifactId);
     const reduced = picture.sizeBytes !== null && isReducedPictureSize(picture.sizeBytes);
     const known = reduced ? keptPicture(keptKey) : undefined;
     if (known !== undefined) {
@@ -71,7 +71,7 @@ function Picture({
         ...(offset === undefined ? {} : { offset }),
       });
     let readOn: Awaited<ReturnType<typeof screenStamp>>;
-    screenStamp(bridge, drawnOn)
+    screenStamp(bridge, drawnOn.stamp)
       .then((stamp) => {
         readOn = stamp;
         return ask(stamp);
