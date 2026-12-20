@@ -198,6 +198,8 @@ The [installed app](../packages/engine/src/mac/installed.ts) starts separate dri
 
 The full paired view waits for a display event sampled after the request. An unchanged display can confirm the last complete picture. A blank display, a stalled stream or a late callback from before the request cannot make an old picture current.
 
+On a Mac without the app, the first installation uses the desktop updater’s download limits and certificate checks. The private trial requires the engine’s version, its own feed address and both Mac ZIPs on the same origin. The engine downloads only the ZIP for this Mac and follows no redirects. It checks the length and SHA-512 of the bytes read back from an unnamed file. The installer receives a read-only file descriptor and must verify the app separately. Stop cancels the download.
+
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
 
 The driver keeps a private temporary home and lets macOS handle confirmation. If the driver cannot capture the screen, the engine closes it and stops computer use for that turn. The bot gets a plain reason and instructions to stop without retrying or using a script.
