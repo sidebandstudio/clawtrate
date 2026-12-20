@@ -32,13 +32,23 @@ export function computerLaunch(
   show: NonNullable<ComputerHost["activity"]>,
   quit: () => void,
 ) {
-  const owner = computerOwner(connect, show);
   let hidden = background;
   let closed = false;
   let locked = false;
   let asleep = false;
+  let local = false;
   let inbox: ReturnType<typeof computerInbox> | undefined;
   let timer: NodeJS.Timeout | undefined;
+  const owner = computerOwner(connect, (actor) => {
+    // A claim can finish late and a directory change can arrive after Stop.
+    // Discard both on either side of the embedded engine's use of the Mac.
+    if (local !== !!actor) {
+      local = !!actor;
+      if (local) inbox?.pause();
+      else if (!closed && !locked && !asleep) inbox?.resume();
+    }
+    show(actor);
+  });
 
   function close() {
     if (closed) return;
@@ -61,7 +71,7 @@ export function computerLaunch(
       inbox?.pause();
       idle();
     } else {
-      inbox?.resume();
+      if (!local) inbox?.resume();
       owner.resume();
     }
   }
@@ -89,7 +99,7 @@ export function computerLaunch(
       if (closed) started.close();
       else {
         inbox = started;
-        if (locked || asleep) inbox.pause();
+        if (locked || asleep || local) inbox.pause();
       }
     },
     open() {

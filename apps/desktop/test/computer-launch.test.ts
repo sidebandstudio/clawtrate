@@ -30,12 +30,27 @@ function desktop(hidden = true) {
       return unwatch;
     },
   };
-  const invite = async (name = "r123456") => {
+  const arrive = (name: string) => {
     names = [name];
+  };
+  const invite = async (name = "r123456") => {
+    arrive(name);
     changed();
     await Promise.resolve();
   };
-  return { quit, connect, cancel, show, claim, host, offers, invite, end: () => done!(), unwatch };
+  return {
+    quit,
+    connect,
+    cancel,
+    show,
+    claim,
+    host,
+    offers,
+    arrive,
+    invite,
+    end: () => done!(),
+    unwatch,
+  };
 }
 
 it("#3348: only the single Mac hosting argument requests a windowless launch", () => {
@@ -193,3 +208,32 @@ it("#3348: a local app accepts new invitations only after both wake and unlock",
   f.host.close();
   expect(f.cancel).toHaveBeenCalledTimes(2);
 });
+
+it.each([false, true])(
+  "#3348: local Stop discards both pending and unseen invitations with another offer during local work (%s)",
+  async (during) => {
+    const f = desktop(false);
+    const local = f.host.embedded(() => ({ perform: vi.fn(), close: vi.fn() }));
+    const pending = Promise.withResolvers<PassThrough>();
+    f.claim.mockReturnValueOnce(pending.promise);
+    f.host.listen(f.offers);
+    await f.invite();
+    const stopped = vi.fn();
+    local.activity!({ kind: "bot", name: "Otto", stop: stopped });
+    if (during) await f.invite("rduring");
+    f.arrive("runseen");
+    f.show.mock.calls[0]![0].stop();
+    expect(stopped).toHaveBeenCalledOnce();
+    const late = new PassThrough();
+    pending.resolve(late);
+    await Promise.resolve();
+    await f.invite("runseen");
+    expect(late.destroyed).toBe(true);
+    expect(f.connect).not.toHaveBeenCalled();
+    expect(f.claim).toHaveBeenCalledOnce();
+    await f.invite("rfresh1");
+    expect(f.connect).toHaveBeenCalledOnce();
+    f.host.close();
+    expect(f.cancel).toHaveBeenCalledOnce();
+  },
+);
