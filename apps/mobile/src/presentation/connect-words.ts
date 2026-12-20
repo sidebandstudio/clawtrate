@@ -35,7 +35,7 @@ export const SETUP_CODE_WORDS = {
   address: (address: string) => `This code leads to ${address}, over an encrypted connection.`,
   /** The review's line for an address that is this device's own. */
   addressHere: (address: string) => `This code leads to ${address}, on this device.`,
-  connectTo: (host: string) => `Connect to ${host}?`,
+  connectTo: "Connect to your computer?",
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
     "unsafe-address":
@@ -86,7 +86,7 @@ export const ENGINE_CONNECT_WORDS = {
   useAnother: "Use another machine",
   anotherTitle: "Connect to another machine",
   cantReach: (name: string) => `Can't reach ${name}`,
-  cantReachLine: "Clawtrate keeps trying. Your bots keep running there.",
+  cantReachLine: "Clawtrate keeps trying.",
   check: (name: string, tailscale: boolean) =>
     tailscale
       ? `Check that ${name} is on and connected to Tailscale.`
