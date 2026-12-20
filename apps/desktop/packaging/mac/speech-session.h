@@ -15,6 +15,8 @@
 /** How many lines were queued so far. */
 @property(nonatomic, readonly) NSUInteger queued;
 - (void)send:(NSDictionary *)line;
+/** A settled call turn must never replace an earlier turn. Refuse an overflowing queue. */
+- (BOOL)utterance:(NSString *)text;
 /** Queue the last line, then exit once everything is written, or after `seconds` regardless. */
 - (void)sendLast:(NSDictionary *)line within:(double)seconds;
 @end
@@ -22,6 +24,8 @@
 @interface SpeechSession : NSObject
 /** `stopCapture` turns the microphone off; it is called before any last line is sent. */
 - (instancetype)initWithOutput:(SpeechOutput *)output stopCapture:(void (^)(void))stopCapture;
+/** In a call, ask the recognizer to settle a phrase at a pause. It alone can settle the words. */
+- (void)callWithClock:(NSTimeInterval (^)(void))clock settle:(void (^)(void))settle;
 @property(nonatomic, readonly) SpeechWords *words;
 /** "stop" came, or the listening ended: nothing new starts. */
 @property(nonatomic, readonly) BOOL over;

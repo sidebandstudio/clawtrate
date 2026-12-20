@@ -11,6 +11,10 @@ static const double FINAL_WAIT_SECONDS = 1.0;
 static const double LAST_LINE_SECONDS = 0.5;
 /** The shortest time between two levels. */
 static const double LEVEL_SECONDS = 0.05;
+/** A pause after words asks for a final result. Quiet by itself never sends a message. */
+static const double PAUSE_SECONDS = 1.2;
+/** The level meter maps -50 to 0 dB onto 0 to 1. */
+static const float SPEAKING_LEVEL = 0.30f;
 
 @implementation SpeechOutput {
     int _descriptor;
@@ -65,6 +69,12 @@ static const double LEVEL_SECONDS = 0.05;
     [self flush];
 }
 
+- (BOOL)utterance:(NSString *)text {
+    if (_ending || _lines.count >= 16) return NO;
+    [self send:@{@"utterance": text}];
+    return YES;
+}
+
 - (void)sendLast:(NSDictionary *)line within:(double)seconds {
     if (_ending) return;
     [self queue:line];
@@ -114,6 +124,13 @@ static const double LEVEL_SECONDS = 0.05;
     dispatch_source_t _commands;
     NSMutableData *_pending;
     NSTimer *_parent;
+    // Calls only. Dictate keeps its own draft across pauses in SpeechWords.
+    NSTimeInterval (^_clock)(void);
+    void (^_settle)(void);
+    NSString *_partial;
+    NSTimeInterval _lastSound;
+    NSUInteger _turn;
+    BOOL _settling;
 }
 
 - (instancetype)initWithOutput:(SpeechOutput *)output stopCapture:(void (^)(void))stopCapture {
@@ -124,6 +141,11 @@ static const double LEVEL_SECONDS = 0.05;
         _pending = [NSMutableData new];
     }
     return self;
+}
+
+- (void)callWithClock:(NSTimeInterval (^)(void))clock settle:(void (^)(void))settle {
+    _clock = [clock copy];
+    _settle = [settle copy];
 }
 
 - (void)end:(NSDictionary *)line {
@@ -176,13 +198,54 @@ static const double LEVEL_SECONDS = 0.05;
 }
 
 - (void)level:(float)level {
+    if (_over || !_capturing) return;
+    if (_settle && _partial && !_settling) {
+        NSTimeInterval now = _clock();
+        if (level >= SPEAKING_LEVEL) _lastSound = now;
+        if (now - _lastSound >= PAUSE_SECONDS) {
+            _settling = YES;
+            NSUInteger turn = _turn;
+            _settle();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC),
+                           dispatch_get_main_queue(), ^{
+                if (!self->_over && self->_settling && self->_turn == turn)
+                    [self fail:@"Speech recognition ran into a problem."];
+            });
+        }
+    }
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (_over || !_capturing || now - _lastLevel < LEVEL_SECONDS) return;
+    if (_over || now - _lastLevel < LEVEL_SECONDS) return;
     _lastLevel = now;
     [_output send:@{@"level": @(round(level * 100) / 100)}];
 }
 
+// An empty settle clears a caption. Only a nonempty final result can become a message.
+- (void)callWords:(NSString *)text final:(BOOL)final error:(NSError *)error nextPiece:(void (^)(void))nextPiece {
+    if (_over || !_capturing) return;
+    BOOL silence = [error.domain isEqualToString:@"kAFAssistantErrorDomain"] && error.code == 1110;
+    if ((error && !silence) || text.length > 32000 ||
+        (text && [text rangeOfString:@"\0"].location != NSNotFound))
+        return [self fail:@"Speech recognition ran into a problem."];
+    NSString *phrase = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!final && !silence) {
+        if (!_settling && phrase.length && ![_partial isEqualToString:phrase]) {
+            _partial = [phrase copy];
+            _lastSound = _clock();
+            [_output send:@{@"words": _partial}];
+        }
+        return;
+    }
+    if (silence || !phrase.length) phrase = @"";
+    if ((phrase.length || _partial) && ![_output utterance:phrase])
+        return [self fail:@"Speech recognition ran into a problem."];
+    _partial = nil;
+    _settling = NO;
+    _turn++;
+    nextPiece();
+}
+
 - (void)recognized:(NSString *)text final:(BOOL)final error:(NSError *)error nextPiece:(void (^)(void))nextPiece {
+    if (_settle) return [self callWords:text final:final error:error nextPiece:nextPiece];
     if (_over && !_words.stopping) return;
     SpeechOutput *output = _output;
     SpeechNext next = SpeechNextListen;
@@ -211,6 +274,11 @@ static const double LEVEL_SECONDS = 0.05;
 - (void)stop {
     if (_over) return;
     _over = YES;
+    if (_settle) {
+        // Hanging up never turns a caption into a last message.
+        _stopCapture();
+        _exit(0);
+    }
     _words.stopping = YES;
     _stopCapture();
     // Still asking or checking: nothing was heard, and a yes that comes later starts nothing.

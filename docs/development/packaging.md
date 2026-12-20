@@ -63,6 +63,14 @@ For one reply, the app starts `ClawtrateSpeech --speak` and writes one line of J
 
 Run `pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts` on a Mac to check both architectures and the conversation with a stand-in voice. The check records and plays no audio.
 
+### Checking call listening
+
+`ClawtrateSpeech --call-probe` makes the same permission-free check as `--probe`. A helper without call support refuses the new mode.
+
+In `--call-listen`, `words` revises a caption. A pause requests a final result from the on-device recognizer. Only a nonempty `utterance` can start a bot turn. An empty one clears the caption. The next phrase starts fresh. Closing the input pipe stops capture and drops unfinished words. A stalled reader cannot keep the microphone on by filling the queue.
+
+The Mac speech tests feed the session a clock and sample recognition events through a separate pipe. They never run the listening mode of the actual helper.
+
 ## The update feed
 
 The build fixes the update sources in the Electron main process. Check fetches the selected feed. Download fetches the file named by that check. Leave both addresses unset to package without an update source.
