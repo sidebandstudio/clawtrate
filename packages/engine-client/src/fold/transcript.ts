@@ -408,6 +408,7 @@ function itemOf(
     ...(answer === null ? {} : { answers: answer.answers }),
     ...(message.call === undefined ? {} : { callId: message.call.id }),
     ...(message.heardUpTo === undefined ? {} : { heardUpTo: message.heardUpTo }),
+    ...(message.progress && { progress: true }),
     ...(bot && typeof message.brief === "object" && message.brief !== null
       ? { routineBrief: routineBriefOf(message.brief) }
       : {}),
