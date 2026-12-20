@@ -9,6 +9,7 @@ const held = spawn(
     "-e",
     `setTimeout(() => process.stdout.write('{"late":true}\\n'), 100); setTimeout(() => {}, 10_000);`,
   ],
-  { stdio: ["ignore", "inherit", "ignore"] },
+  // On Windows, Node otherwise ends the child when this process exits.
+  { stdio: ["ignore", "inherit", "ignore"], detached: process.platform === "win32" },
 );
 process.stdout.write(`${JSON.stringify({ held: held.pid })}\n`, () => process.exit(0));

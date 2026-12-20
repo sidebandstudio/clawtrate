@@ -36,7 +36,13 @@ function stepText(step: Step): string {
   return [step.name, step.uses, step.with?.name, step.run].filter(Boolean).join("\n");
 }
 
-const STEPS: { step: string; uses: string[] }[] = [
+/** Vitest files appear both as command arguments and as quoted keys in the case counts. */
+function testFiles(step: Step): string[] {
+  return (step.run?.match(/[\w./-]+\.test\.ts/g) ?? []).map((file) => file.replace(/^\.\//, ""));
+}
+
+const PROCESS_STEP = "startup-processes.json";
+const STEPS: { step: string; uses: string[]; packages?: boolean }[] = [
   { step: "git config --global core.autocrlf false", uses: [] },
   { step: "actions/checkout", uses: [] },
   { step: "pnpm/action-setup", uses: ["package.json"] },
@@ -59,6 +65,21 @@ const STEPS: { step: string; uses: string[] }[] = [
     // import from test/ are named here, with the run's global setup. The engine and agents they run
     // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
+    step: PROCESS_STEP,
+    packages: true,
+    // Follow the suites through their packages too. The children and recordings are opened by
+    // path, so the import walk needs them as starting points.
+    uses: [
+      "vitest.config.ts",
+      "test/run-temp.ts",
+      "packages/engine/test/start-child.ts",
+      "packages/agents/test/codex/fake-codex.mjs",
+      "packages/agents/test/codex/outlived.mjs",
+      "packages/agents/test/acp/fake-acp.mjs",
+      "packages/agents/test/recordings/*/codex_transcript.ndjson",
+    ],
   },
   { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
@@ -119,21 +140,45 @@ describe("the windows job's gate", () => {
     }
   });
 
+  it("#2110: Windows checks each startup and stand-in agent file in full after attachments", () => {
+    const steps = workflow.jobs.windows!.steps;
+    const attachments = steps.findIndex((step) =>
+      step.run?.includes("windows-attachments.test.ts"),
+    );
+    expect(attachments).toBeGreaterThanOrEqual(0);
+    const step = steps[attachments + 1]!;
+    const run = step.run!;
+    expect(run).toContain(PROCESS_STEP);
+    expect(testFiles(step).sort()).toEqual([
+      "packages/agents/test/acp/binding.test.ts",
+      "packages/agents/test/codex/adapter.test.ts",
+      "packages/agents/test/codex/process.test.ts",
+      "packages/agents/test/stop.test.ts",
+      "packages/engine/test/start.test.ts",
+    ]);
+    expect(run).toContain("$files = @($expected.Keys)");
+    expect(run).toContain("node node_modules/vitest/vitest.mjs run @files --maxWorkers=1");
+    expect(run).not.toMatch(/\s(-t|--testNamePattern)\b/);
+    expect(run).toContain("--reporter=json");
+    expect(run).toContain("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }");
+    expect(run).toContain("$result[0].status -ne 'passed'");
+    expect(run).toContain("$_.status -eq 'passed'");
+    expect(run).toContain("$cases.Count -ne $expected[$file]");
+    expect(run).toContain("$passed -ne $expected[$file]");
+  });
+
   it("lists every file the job's steps use", () => {
     const covered = new Set(tracked(...WINDOWS_PATHS.map((path) => `:(glob)${path}`)));
     const missing = new Set<string>();
     for (const entry of STEPS) {
       const matching = windowsSteps.filter((each) => stepText(each).includes(entry.step));
-      const tests = matching.flatMap(
-        (step) =>
-          (step.run ?? "").match(/\S+\.test\.ts/g)?.map((f) => f.replace(/^\.\//, "")) ?? [],
-      );
+      const tests = matching.flatMap(testFiles);
       const files = entry.uses.flatMap((path) => {
         const found = tracked(path);
         expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
         return found;
       });
-      for (const file of reached([...tests, ...files]))
+      for (const file of reached([...tests, ...files], { packages: entry.packages ?? false }))
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
     expect([...missing], "files the windows job uses that WINDOWS_PATHS leaves out").toEqual([]);

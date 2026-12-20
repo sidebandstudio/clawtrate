@@ -4,7 +4,7 @@
 
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { OpenSessionInput, ProgramLaunch, TurnEndedEvent } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { UnsupportedVersionError } from "../../src/acp/protocol.ts";
@@ -17,6 +17,7 @@ import {
   openCodeBinding,
   openCodeOverride,
 } from "../../src/acp/opencode.ts";
+import * as stdio from "../../src/codex/transport.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   CONFIG,
@@ -384,6 +385,8 @@ describe("the model and folder a process is started with", () => {
       host: NO_FILES,
     });
     const given: OpenSessionInput = { cwd: first, env: {}, instructions: "", model: "fake/one" };
+    // Watch the real start. Injecting a start function would skip the program lookup.
+    using start = vi.spyOn(stdio, "spawnCodex");
     const opening = adapter.openSession(given);
     // Changed before anything about the program is known.
     const caller = given as { model?: string; cwd: string };
@@ -410,6 +413,9 @@ describe("the model and folder a process is started with", () => {
       expect(await ended("other", "fake/two")).toBe("model_refused");
     } finally {
       await session.close();
+      // Windows keeps the working folder locked until the child exits.
+      const child = start.mock.results[0]!.value;
+      await new Promise((resolve) => child.transport.onExit(resolve));
     }
   });
 });

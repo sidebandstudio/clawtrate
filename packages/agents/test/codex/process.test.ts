@@ -10,7 +10,7 @@ import {
   type AgentEvent,
   type ProgramExit,
 } from "../../src/index.ts";
-import { codexLaunch } from "../../src/codex/launch.ts";
+import { codexLaunch, type CodexLaunch } from "../../src/codex/launch.ts";
 import { MAX_LINE_CHARS, OUTPUT_CLOSE_WAIT_MS, spawnCodex } from "../../src/codex/transport.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-codex.mjs", import.meta.url));
@@ -18,9 +18,22 @@ const OUTLIVED = fileURLToPath(new URL("./outlived.mjs", import.meta.url));
 const HERE = realpathSync(fileURLToPath(new URL(".", import.meta.url)));
 const env = { PATH: process.env.PATH ?? "" };
 
+// Windows cannot run the fixture's shebang. Give Node the script and the app-server arguments.
+function spawnFake(launch: CodexLaunch, start?: typeof spawn) {
+  if (process.platform !== "win32") return spawnCodex(launch, start);
+  return spawnCodex(
+    { ...launch, command: process.execPath, args: [launch.command, ...launch.args] },
+    start,
+  );
+}
+
 describe("Codex's program over a real child process", () => {
   it("does the handshake and starts a conversation in the session's folder", async () => {
-    const adapter = new CodexAdapter({ version: "1.2.3", codexPath: FAKE });
+    const adapter = new CodexAdapter({
+      version: "1.2.3",
+      codexPath: FAKE,
+      ...(process.platform === "win32" ? { start: spawnFake } : {}),
+    });
     const session = await adapter.openSession({
       cwd: HERE,
       instructions: "",
@@ -37,7 +50,7 @@ describe("Codex's program over a real child process", () => {
   });
 
   it("reports the program's end when it is stopped", async () => {
-    const program = spawnCodex(codexLaunch({ cwd: HERE, instructions: "", env }, FAKE));
+    const program = spawnFake(codexLaunch({ cwd: HERE, instructions: "", env }, FAKE));
     const exited = new Promise<ProgramExit>((resolve) => program.transport.onExit(resolve));
     program.stop();
     expect(await exited).toEqual({ status: "cancelled" });
@@ -61,7 +74,7 @@ describe("the child process transport", () => {
       version: "1.2.3",
       codexPath: FAKE,
       start: (launch) =>
-        spawnCodex(launch, ((...args: Parameters<typeof spawn>) => {
+        spawnFake(launch, ((...args: Parameters<typeof spawn>) => {
           const child = spawn(...args);
           pid = child.pid ?? 0;
           return child;
@@ -120,7 +133,7 @@ describe("the child process transport", () => {
     const collect = (error: unknown) => uncaught.push(error);
     process.on("uncaughtException", collect);
     try {
-      const program = spawnCodex(codexLaunch({ cwd: HERE, instructions: "", env }, FAKE));
+      const program = spawnFake(codexLaunch({ cwd: HERE, instructions: "", env }, FAKE));
       const delivered = new Promise<unknown>((resolve) =>
         program.transport.onFrame((frame) => {
           resolve(frame);

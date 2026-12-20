@@ -1,16 +1,18 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   renameSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -39,6 +41,12 @@ import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 /** The environment the agents get in these tests. */
 const ENV = { ENGINE_TEST: "yes" };
 const CHILD = fileURLToPath(new URL("./start-child.ts", import.meta.url));
+const windows = process.platform === "win32";
+
+// Tests that open SQLite records can take over a minute on a busy Windows disk.
+// Allow for startup and cleanup without changing the engine's clock.
+const diskTests = windows ? { timeout: 90_000 } : {};
+const childTimeout = diskTests.timeout ?? 20_000;
 
 /** A home that does not exist yet, in a folder this test owns. */
 const newHome = (): string => join(tempDir("engine-start-"), "home");
@@ -106,7 +114,7 @@ async function start(home: string, agents: ReadonlyMap<string, AgentAdapter>, po
     clock,
     ...(port === undefined ? {} : { port }),
   });
-  onTestFinished(() => engine.close());
+  onTestFinished(() => engine.close(), diskTests.timeout);
   return { engine, clock };
 }
 
@@ -192,7 +200,7 @@ async function child(home: string, ending: "close" | "exit"): Promise<string> {
   return stdout.trim();
 }
 
-describe("starting the engine", () => {
+describe("starting the engine", diskTests, () => {
   it("starts on an empty folder, answers over its socket and keeps everything for the next start", async () => {
     const home = newHome();
     const first = scripted([say("Hello there")]);
@@ -367,19 +375,23 @@ describe("starting the engine", () => {
     expect(second.agent.opened).toHaveLength(1);
   });
 
-  it("runs one engine a home: refused here and in another process while it runs, free once it closes or its process ends", async () => {
-    const home = newHome();
-    const { engine } = await start(home, scripted([]).agents);
-    const options = { home, ownerSecret: SECRET, agents: new Map(), env: ENV };
-    await expect(startEngine(options)).rejects.toThrow(HomeInUseError);
-    expect(await child(home, "close")).toBe("HomeInUseError");
-    await engine.close();
-    expect(await child(home, "close")).toBe("started");
-    // A process that ends without closing its engine leaves nothing that holds the home.
-    expect(await child(home, "exit")).toBe("started");
-    const next = (await start(home, scripted([]).agents)).engine;
-    await next.close();
-  }, 20_000);
+  it(
+    "runs one engine a home: refused here and in another process while it runs, free once it closes or its process ends",
+    async () => {
+      const home = newHome();
+      const { engine } = await start(home, scripted([]).agents);
+      const options = { home, ownerSecret: SECRET, agents: new Map(), env: ENV };
+      await expect(startEngine(options)).rejects.toThrow(HomeInUseError);
+      expect(await child(home, "close")).toBe("HomeInUseError");
+      await engine.close();
+      expect(await child(home, "close")).toBe("started");
+      // A process that ends without closing its engine leaves nothing that holds the home.
+      expect(await child(home, "exit")).toBe("started");
+      const next = (await start(home, scripted([]).agents)).engine;
+      await next.close();
+    },
+    childTimeout,
+  );
 
   it("ends a name call at once when it closes, without waiting on it", async () => {
     const home = newHome();
@@ -579,29 +591,36 @@ describe("starting the engine", () => {
     expect(existsSync(home)).toBe(false);
   });
 
-  it("keeps its home to this user and refuses a home or a bots folder that is a link", async () => {
+  it("#2110: refuses linked home and bots folders and sets private modes on POSIX", async () => {
     const home = newHome();
     mkdirSync(home);
-    chmodSync(home, 0o755);
+    if (!windows) chmodSync(home, 0o755);
     const { engine } = await start(home, scripted([]).agents);
-    const mode = (path: string) => statSync(path).mode & 0o777;
-    expect(mode(home)).toBe(0o700);
-    expect(mode(join(home, "bots"))).toBe(0o700);
-    expect(mode(join(home, "record.sqlite"))).toBe(0o600);
-    expect(mode(join(home, "record.sqlite-wal"))).toBe(0o600);
+    // Windows mode bits do not describe who can access these folders and files.
+    for (const folder of [home, join(home, "bots")]) {
+      const stat = lstatSync(folder);
+      expect(stat.isDirectory()).toBe(true);
+      if (!windows) expect(stat.mode & 0o777).toBe(0o700);
+    }
+    for (const name of ["record.sqlite", "record.sqlite-wal"]) {
+      const stat = lstatSync(join(home, name));
+      expect(stat.isFile()).toBe(true);
+      if (!windows) expect(stat.mode & 0o777).toBe(0o600);
+    }
     await engine.close();
 
     const linked = join(tempDir("engine-link-"), "home");
-    symlinkSync(home, linked);
+    const linkType = windows ? "junction" : "dir";
+    symlinkSync(home, linked, linkType);
     await expect(start(linked, scripted([]).agents)).rejects.toThrow("is a link");
     const other = newHome();
     mkdirSync(other);
-    symlinkSync(join(home, "bots"), join(other, "bots"));
+    symlinkSync(join(home, "bots"), join(other, "bots"), linkType);
     await expect(start(other, scripted([]).agents)).rejects.toThrow("is a link");
   });
 });
 
-describe("check-ins in a running engine", () => {
+describe("check-ins in a running engine", diskTests, () => {
   it("fires a check-in due after start once, as a turn; nothing after the close, and no slot twice on the next start", async () => {
     const home = newHome();
     const first = scripted([say("Inbox checked")]);
@@ -655,7 +674,7 @@ describe("check-ins in a running engine", () => {
   });
 });
 
-describe("the engine's command", () => {
+describe("the engine's command", diskTests, () => {
   it("takes a home and the descriptor of the owner's secret, and nothing else", () => {
     expect(parseEngineArgs(["--home", "/engine", "--secret-fd", "3"])).toEqual({
       home: "/engine",
@@ -685,6 +704,34 @@ describe("the engine's command", () => {
     await expect(readSecret(fdOf(SECRET), () => true)).rejects.toThrow("terminal");
   });
 
+  it(
+    "#2110: a child engine accepts the owner's secret over pipe 3 and releases its home when stdin ends",
+    async () => {
+      const home = newHome();
+      const proc = spawn(process.execPath, [CHILD, "--home", home, "--secret-fd", "3"], {
+        stdio: ["pipe", "pipe", "inherit", "pipe"],
+        env: {},
+      });
+      const closed = once(proc, "close");
+      onTestFinished(async () => {
+        if (proc.exitCode === null && proc.signalCode === null) proc.kill();
+        await closed;
+      });
+      const output = createInterface({ input: proc.stdout! });
+      (proc.stdio[3] as Writable).end(`${SECRET}\n`);
+      const [line] = await Promise.race([once(output, "line"), closed]);
+      expect(line).toBeTypeOf("string");
+      const { port, engineId } = JSON.parse(line) as { port: number; engineId: string };
+      const peer = await owner(port);
+      proc.stdin!.end();
+      expect(await peer.closed).toBe(1001);
+      expect(await closed).toEqual([0, null]);
+      const { engine } = await start(home, new Map());
+      expect(engine.engineId).toBe(engineId);
+    },
+    childTimeout,
+  );
+
   async function run(stdin: PassThrough) {
     const folder = tempDir("engine-bin-");
     const home = join(folder, "home");
@@ -698,7 +745,7 @@ describe("the engine's command", () => {
       stdin,
       stdout,
     });
-    onTestFinished(() => running.engine.close());
+    onTestFinished(() => running.engine.close(), diskTests.timeout);
     return { ...running, home, printed: String(stdout.read()) };
   }
 
