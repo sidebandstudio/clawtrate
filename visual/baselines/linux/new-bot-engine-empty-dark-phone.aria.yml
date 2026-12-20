@@ -86,8 +86,7 @@
   - heading "No subscriptions yet" [level=4]
   - paragraph: To run Viral, set up an agent on this Mac.
   - button "Set up"
-  - radiogroup "Subscriptions":
-    - list
+  - radiogroup "Subscriptions"
   - contentinfo:
     - button "Create and set up" [disabled]
   - status
