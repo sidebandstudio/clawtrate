@@ -8,6 +8,8 @@ import type {
   EngineImport,
   ReadStamp,
   Task,
+  TaskAsking,
+  TaskAskingAction,
   TaskFast,
   TaskStatus,
 } from "@clawtrate/core";
@@ -108,7 +110,58 @@ function starterOf(task: ShellTask): Pick<Task, "startedByBot" | "startedBy"> {
     : { startedByBot: botId };
 }
 
+const ACTION_KINDS: readonly TaskAskingAction["kind"][] = [
+  "command",
+  "file_change",
+  "tool",
+  "access",
+];
+const COMPUTER: readonly NonNullable<TaskAskingAction["computer"]>[] = [
+  "consent",
+  "accessibility",
+  "recording",
+];
+const words = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+/**
+ * The request a waiting task waits on, as the list of what needs the person reads it: only while
+ * the task waits on it, and only the parts the engine gave of the shape this app knows.
+ */
+function askingOf(task: ShellTask): TaskAsking | undefined {
+  const asking = task.status === "waiting" ? task.asking : undefined;
+  if (
+    asking === undefined ||
+    !words(asking.requestId) ||
+    (asking.kind !== "question" && asking.kind !== "approval") ||
+    typeof asking.prompt !== "string" ||
+    !Number.isFinite(asking.createdAt)
+  )
+    return undefined;
+  const action = asking.action;
+  const kind = ACTION_KINDS.find((each) => each === action?.kind);
+  return {
+    requestId: asking.requestId,
+    kind: asking.kind,
+    prompt: asking.prompt,
+    createdAt: asking.createdAt,
+    ...(action === undefined || kind === undefined
+      ? {}
+      : {
+          action: {
+            kind,
+            ...(COMPUTER.includes(action.computer!) ? { computer: action.computer! } : {}),
+            ...(words(action.command) ? { command: action.command } : {}),
+            ...(Array.isArray(action.paths) && action.paths.every(words)
+              ? { paths: [...action.paths] }
+              : {}),
+            ...(words(action.tool) ? { tool: action.tool } : {}),
+          },
+        }),
+  };
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
+  const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
   return {
     key: task.id,
@@ -123,6 +176,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
+    ...(asking === undefined ? {} : { asking }),
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
