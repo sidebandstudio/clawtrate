@@ -328,6 +328,56 @@ describe("the composer during a run", () => {
     expect(sendName(held.mode)).toBe("Hold until you answer");
   });
 
+  it("#3735: only an explicit Queue for this question overrides Send answer", () => {
+    const typed = {
+      ...question(),
+      questions: [
+        {
+          id: "trail",
+          header: "",
+          question: "Which trail?",
+          options: [],
+          optionsOmitted: 0,
+          multiSelect: false,
+          allowsOther: true,
+        },
+      ],
+    };
+    const asking = (steerable: boolean) =>
+      transcript(
+        [
+          run({
+            state: "waiting",
+            steerable,
+            pendingCards: [{ id: typed.id, kind: "question", since: NOW }],
+          }),
+        ],
+        { questions: [typed] },
+      );
+    const engine = { ...otto, engine: true, canAnswer: true, chosen: "queue" as const };
+    const selected = { ...engine, queueFor: typed.id };
+    const answer = { mode: "hold", modeWord: "Answer", answers: typed };
+    expect(composerFor(asking(false), engine)).toMatchObject(answer);
+    expect(composerFor(asking(false), selected)).toMatchObject({
+      placeholder: "Queue a message for Otto",
+      mode: "queue",
+      modeWord: "Queue",
+      menu: "hold",
+    });
+    expect(composerFor(asking(false), { ...engine, wordsOnly: false })).toMatchObject({
+      mode: "hold",
+      answers: null,
+      queueQuestion: typed.id,
+    });
+    expect(composerFor(asking(false), { ...selected, wordsOnly: false })).toMatchObject({
+      mode: "queue",
+      modeWord: "Queue",
+      answers: null,
+    });
+    expect(composerFor(asking(false), { ...engine, queueFor: "previous" })).toMatchObject(answer);
+    expect(composerFor(asking(true), { ...selected, chosen: "steer" })).toMatchObject(answer);
+  });
+
   it("#3746: an open question that takes typed text is answered from the box; one that takes none says to pick", () => {
     const engine = { ...otto, engine: true, canAnswer: true };
     const asking = run({
