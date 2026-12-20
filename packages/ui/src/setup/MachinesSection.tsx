@@ -340,6 +340,7 @@ export function MachinePhoneRow({
   stop,
   asking,
   busy,
+  settingUp = false,
   onPress,
   children,
 }: {
@@ -347,6 +348,8 @@ export function MachinePhoneRow({
   stop: ReturnType<typeof refusalOf> | null;
   asking: boolean;
   busy: boolean;
+  /** A setup run holds the machine: the line says Make a code waits for it. */
+  settingUp?: boolean;
   onPress: () => void;
   children?: ReactNode;
 }) {
@@ -356,7 +359,7 @@ export function MachinePhoneRow({
         <span className="settings-card-text">
           <span className="settings-card-title">{OTHER_WORDS.phone}</span>
           {stop === null ? (
-            <small>{OTHER_WORDS.phoneLine(name)}</small>
+            <small>{settingUp ? W.phoneSettingUp(name) : OTHER_WORDS.phoneLine(name)}</small>
           ) : (
             <small role="alert" data-testid="machine-phone-stop">
               {stop.line.join(" ")}
@@ -416,7 +419,8 @@ function MachinePhone({
   });
   const run = connection.machine?.run;
   // Install again is a setup run: the row waits on it.
-  const busy = asking || (run?.name === name && run.status === "running");
+  const settingUp = run?.name === name && run.status === "running";
+  const busy = asking || settingUp;
   const stop = refused === null ? null : refusalOf(refused, name);
   const make = (retry: boolean) => {
     const mine = ++asked.current;
@@ -441,7 +445,8 @@ function MachinePhone({
     setRefused(null);
     void bridge.send({ type: "machineAdd", name });
   };
-  usePressOnAsk(ask, press, onAsked);
+  // Your iPhone only makes a code: Try again and Install again wait for a press of their own.
+  usePressOnAsk(ask, !busy && stop === null, () => make(false), onAsked);
   const close = () => {
     asked.current++;
     setAsking(false);
@@ -449,7 +454,14 @@ function MachinePhone({
   };
   const joined = useJoinedPhone(connection.joined, code?.codeId);
   return (
-    <MachinePhoneRow name={name} stop={stop} asking={asking} busy={busy} onPress={press}>
+    <MachinePhoneRow
+      name={name}
+      stop={stop}
+      asking={asking}
+      busy={busy}
+      settingUp={settingUp}
+      onPress={press}
+    >
       {code && (
         <Dialog
           kind="confirm"
@@ -516,8 +528,22 @@ export function MachinePage({
 }) {
   const bridge = useBridge();
   const { engineAgents } = useClawtrateState();
-  const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
   const live = machine.current && (machine.kind === "here" || machine.state === "connected");
+  const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
+  const phoneRow = !live
+    ? null
+    : machine.kind === "code" && other
+      ? "code"
+      : machine.kind === "here" && wifiOffered(bridge.info, connection)
+        ? "here"
+        : machine.kind === "ssh"
+          ? "ssh"
+          : null;
+  // An ask with no row to make its code is dropped: a row that comes later never makes one.
+  useEffect(() => {
+    if (phoneAsk !== 0 && phoneRow === null) onPhoneAsked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phoneAsk, phoneRow]);
   const card = { name: machine.name, here };
   const state =
     machine.kind === "here" ? (
@@ -564,9 +590,9 @@ export function MachinePage({
       {live && (
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
-          {machine.kind === "code" && other ? (
+          {phoneRow === "code" && other ? (
             <OtherPhone other={other} {...asked} />
-          ) : machine.kind === "here" && wifiOffered(bridge.info, connection) ? (
+          ) : phoneRow === "here" ? (
             // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
             <>
               <ThisMacPhoneCards
@@ -577,7 +603,7 @@ export function MachinePage({
               />
               <ThisMacSharing connection={connection} />
             </>
-          ) : machine.kind === "ssh" ? (
+          ) : phoneRow === "ssh" ? (
             <MachinePhone
               key={phoneRowKey(connection, machine.name)}
               name={machine.name}
@@ -786,8 +812,8 @@ export function RemoveSheet({
 
 type At =
   | { page: "list" }
-  /** `phone`: Settings › Your iPhone's press, until its row takes it. */
-  | { page: "machine"; kind: Machine["kind"]; phone?: number }
+  /** `phone`: Settings › Your iPhone's ask, for the machine named, until its row takes it. */
+  | { page: "machine"; kind: Machine["kind"]; phone?: { ask: number; name: string } }
   | { page: "details"; kind: Machine["kind"] };
 
 /**
@@ -853,9 +879,19 @@ export function useEngineMachines({
   if (phoneAsked !== phoneAsk) {
     setPhoneAsked(phoneAsk);
     setRemoved(null);
-    setAt({ page: "machine", kind: machines.find((each) => each.current)!.kind, phone: phoneAsk });
+    const current = machines.find((each) => each.current)!;
+    setAt({ page: "machine", kind: current.kind, phone: { ask: phoneAsk, name: current.name } });
   }
   const shown = at.page === "list" ? null : machines.find((each) => each.kind === at.kind);
+  // The ask is for the computer current at the press: away from it, or once another is current, it
+  // is dropped, never kept for later.
+  if (
+    at.page === "machine" &&
+    at.phone &&
+    !(active && shown?.current && shown.name === at.phone.name)
+  ) {
+    setAt({ page: "machine", kind: at.kind });
+  }
   // A machine no longer listed (removed, or forgotten) takes the page back to the list.
   const page = shown ? at : ({ page: "list" } as const);
   const other = connection.otherComputer ?? null;
@@ -964,7 +1000,7 @@ export function useEngineMachines({
           onRemove={() => setRemoving(true)}
           onClose={onClose}
           announce={announce}
-          phoneAsk={page.phone ?? 0}
+          phoneAsk={page.phone?.ask ?? 0}
           onPhoneAsked={() => setAt({ page: "machine", kind: shown.kind })}
         />
         {sheets}

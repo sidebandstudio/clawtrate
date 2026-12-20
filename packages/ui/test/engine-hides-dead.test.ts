@@ -601,7 +601,7 @@ describe("Settings' parts on the engine", () => {
       "pair",
       "devices",
     ]);
-    expect(settingEntries(false)).toEqual(SETTINGS_SECTIONS);
+    expect(settingEntries(false).map((entry) => entry.slice(0, 3))).toEqual(SETTINGS_SECTIONS);
   });
 });
 

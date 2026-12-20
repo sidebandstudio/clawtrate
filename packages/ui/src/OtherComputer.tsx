@@ -1068,14 +1068,22 @@ export function OtherPhone({
 }) {
   const bridge = useBridge();
   const [code, setCode] = useState<{ link: string } | "asking" | "failed" | null>(null);
+  // One ask at a time, from the button or Your iPhone, until it settles: state alone lags a render.
+  const asking = useRef(false);
   const make = () => {
+    if (asking.current) return;
+    asking.current = true;
     setCode("asking");
+    const settled = (next: typeof code) => {
+      asking.current = false;
+      setCode(next);
+    };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
-      (answer) => setCode(answer.kind === "made" ? { link: answer.link } : "failed"),
-      () => setCode("failed"),
+      (answer) => settled(answer.kind === "made" ? { link: answer.link } : "failed"),
+      () => settled("failed"),
     );
   };
-  usePressOnAsk(ask, make, onAsked);
+  usePressOnAsk(ask, code === null || code === "failed", make, onAsked);
   return (
     <>
       <div className="facts settings-card" data-testid="other-phone">
@@ -1090,7 +1098,7 @@ export function OtherPhone({
               className="button"
               data-variant="primary"
               aria-disabled={code === "asking" || undefined}
-              onClick={() => code !== "asking" && make()}
+              onClick={make}
             >
               {OTHER_WORDS.makeCode}
             </button>

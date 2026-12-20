@@ -221,7 +221,7 @@ export function ThisMacPhoneCards({
       setOpened(screen);
     });
   };
-  usePressOnAsk(ask, press, onAsked);
+  usePressOnAsk(ask, !making, press, onAsked);
   return (
     <PhoneRow making={making} onPress={press}>
       {opened && (

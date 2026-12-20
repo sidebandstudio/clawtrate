@@ -17,6 +17,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { settingEntries } from "../src/search/SearchPalette.tsx";
+import { findIn } from "../src/search/match.ts";
 import { Settings, type SettingsSection } from "../src/Settings.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -327,4 +329,19 @@ describe("#3737: Settings in plain words", () => {
     for (const section of ["general", "gateway", "usage"] as const)
       expect(draw(section, true).replace(/<[^>]*>/g, " ")).not.toMatch(/machine/i);
   });
+
+  it.each(["time limit", "turn"])(
+    "#3737: searching %s still finds General, on the engine and on a gateway",
+    (query) => {
+      for (const engine of [true, false]) {
+        const found = settingEntries(engine).filter(
+          ([, name, line, also = []]) =>
+            findIn(name, query) ||
+            (line !== null && findIn(line, query)) ||
+            also.some((word) => findIn(word, query)),
+        );
+        expect(found.map(([section]) => section)).toEqual(["general"]);
+      }
+    },
+  );
 });
