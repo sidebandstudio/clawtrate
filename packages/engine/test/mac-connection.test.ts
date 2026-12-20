@@ -163,6 +163,62 @@ describe.runIf(process.platform !== "win32")("the private Mac child", () => {
     expect(f.calls()).toEqual(["--inspect", "--install"]);
   });
 
+  it("#3348: a later refusal retires a pending installation before the archive is handed over", async () => {
+    const f = fixture();
+    f.status("missing\n");
+    expect(await f.inspect(f.signal)).toBe("missing");
+    const waiting = Promise.withResolvers<void>();
+    f.verify.mockImplementationOnce(() => waiting.promise);
+    const install = f.install(f.archive(), f.signal);
+    f.status("locked\n");
+    expect(await f.inspect(new AbortController().signal)).toBe("locked");
+    waiting.resolve();
+    await expect(install).rejects.toThrow(unavailable);
+    expect(f.calls()).toEqual(["--inspect", "--inspect"]);
+  });
+
+  it("#3348: a stale absence cannot offer an installation after the app is found", async () => {
+    const f = fixture();
+    const waiting = Promise.withResolvers<void>();
+    f.verify.mockImplementationOnce(() => waiting.promise);
+    const previous = f.inspect(f.signal);
+    expect(await f.inspect(new AbortController().signal)).toBe("ready");
+    f.status("missing\n");
+    waiting.resolve();
+    expect(await previous).toBe("failed");
+    await expect(f.install(f.archive(), f.signal)).rejects.toThrow(unavailable);
+    expect(f.calls()).toEqual(["--inspect", "--inspect"]);
+  });
+
+  it("#3348: competing approvals cannot send two installers or queue one behind the first", async () => {
+    const f = fixture();
+    f.status("missing\n");
+    const other = new AbortController().signal;
+    expect(await f.inspect(f.signal)).toBe("missing");
+    expect(await f.inspect(other)).toBe("missing");
+    const results = await Promise.allSettled([
+      f.install(f.archive(), f.signal),
+      f.install(f.archive(), other),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(f.calls()).toEqual(["--inspect", "--inspect", "--install"]);
+  });
+
+  it("#3348: a failed installation needs a new check and leaves that check usable", async () => {
+    const f = fixture();
+    f.status("missing\n");
+    expect(await f.inspect(f.signal)).toBe("missing");
+    const other = new AbortController().signal;
+    expect(await f.inspect(other)).toBe("missing");
+    f.status("", 1);
+    await expect(f.install(f.archive(), f.signal)).rejects.toThrow(unavailable);
+    f.status("missing\n");
+    await expect(f.install(f.archive(), other)).rejects.toThrow(unavailable);
+    expect(await f.inspect(other)).toBe("missing");
+    await expect(f.install(f.archive(), other)).resolves.toBeUndefined();
+    expect(f.calls()).toEqual(["--inspect", "--inspect", "--install", "--inspect", "--install"]);
+  });
+
   it("#3348: Stop closes the installer’s lifetime descriptor before it can finish", async () => {
     const f = fixture();
     f.status("missing\n");

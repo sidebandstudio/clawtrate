@@ -119,9 +119,11 @@ function offer(file: string, signal: AbortSignal): Duplex {
  * or environment setting comes from the tool, the app or a paired device. */
 export function macConnection(lib: string, team: string, check: Check = verify) {
   const file = join(lib, "ClawtrateLink");
-  const missing = new WeakMap<AbortSignal, string>();
+  const missing = new WeakMap<AbortSignal, { id: number; file: string }>();
   let sequence = 0;
   let invalidThrough = 0;
+  let missingInvalidThrough = 0;
+  let installing = false;
   let openedThrough = 0;
   let ready: { id: number; file: string; request: AbortSignal } | undefined;
 
@@ -152,6 +154,9 @@ export function macConnection(lib: string, team: string, check: Check = verify) 
         // Signing, filesystem and child errors may contain private paths.
       }
       if (signal.aborted) return "failed";
+      // A later check that finds an app or a reason to stop also retires an
+      // earlier absence, even while the download or signature check is pending.
+      if (result !== "missing\n") missingInvalidThrough = Math.max(missingInvalidThrough, id);
       if (expected && result === "ready\n") {
         // A second viewer can join a connection opened while its check was in
         // flight. That answer cannot reopen it or override a later refusal.
@@ -163,7 +168,8 @@ export function macConnection(lib: string, team: string, check: Check = verify) 
       invalidThrough = Math.max(invalidThrough, id);
       if (ready && ready.id <= id) ready = undefined;
       if (expected && result === "missing\n") {
-        missing.set(signal, expected);
+        if (installing || id <= missingInvalidThrough) return "failed";
+        missing.set(signal, { id, file: expected });
         return "missing";
       }
       if (result === "display\n") return "display";
@@ -181,10 +187,20 @@ export function macConnection(lib: string, team: string, check: Check = verify) 
           expected &&
           Number.isSafeInteger(fd) &&
           fd > 2 &&
-          expected === (await checked(signal)) &&
-          (await command(file, signal, fd)) === ""
-        )
-          return;
+          expected.file === (await checked(signal)) &&
+          !installing &&
+          expected.id > missingInvalidThrough
+        ) {
+          installing = true;
+          try {
+            if ((await command(file, signal, fd)) === "") return;
+          } finally {
+            // A concurrent request needs a fresh inspection, never a second
+            // attempt queued behind an installation, successful or otherwise.
+            missingInvalidThrough = sequence;
+            installing = false;
+          }
+        }
       } catch {
         // Report no child output or paths, even when the file disappeared.
       }
