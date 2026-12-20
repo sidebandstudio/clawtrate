@@ -375,6 +375,17 @@ export function usageCommand(
       );
     case "refreshUsage":
       return Promise.resolve();
+    // On the engine, the runs counted in the last week: a few, by the sample bots.
+    case "readWorkCounts":
+      return Promise.resolve({
+        since: command.since,
+        rows: [
+          { botId: "otto", routineId: null, source: "person", runs: 6 },
+          { botId: "otto", routineId: "weekly-cleanup", source: "routine", runs: 3 },
+          { botId: "pip", routineId: null, source: "person", runs: 2 },
+          { botId: "marlow", routineId: null, source: "bot", runs: 1 },
+        ],
+      });
     case "listRoutines":
       routineReads += 1;
       if (params.usage === "routinesfail" && routineReads === 1)
