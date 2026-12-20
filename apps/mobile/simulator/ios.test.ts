@@ -9532,10 +9532,11 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-join-settings-${tag}`, [
             ...openSettings,
-            see({
-              id: "gateway-details-open",
-              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
-            }),
+            // Your plan comes first: at the largest text size Computers is below it, out of view.
+            scrollTo(
+              { id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` },
+              "DOWN",
+            ),
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
@@ -9816,10 +9817,11 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
-            see({
-              id: "gateway-details-open",
-              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
-            }),
+            // Your plan comes first: at the largest text size Computers is below it, out of view.
+            scrollTo(
+              { id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` },
+              "DOWN",
+            ),
           ]);
           await shoot(`engine-machines-settings-${tag}`, "dark");
           await steps(`engine-machines-list-${tag}`, [
