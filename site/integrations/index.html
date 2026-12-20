@@ -1,0 +1,1214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clawtrate integrations · Slack, Discord, Gmail and Calendar</title>
+    <meta
+      name="description"
+      content="Mention a bot in Slack or Discord, draft a Gmail reply or prepare for a calendar event. Choose a provider for each bot on your machine."
+    />
+    <link rel="canonical" href="https://clawtrate.dev/integrations/" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#000000" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Clawtrate" />
+    <meta property="og:url" content="https://clawtrate.dev/integrations/" />
+    <meta
+      property="og:title"
+      content="Clawtrate integrations · Slack, Discord, Gmail and Calendar"
+    />
+    <meta
+      property="og:description"
+      content="Mention a bot in Slack or Discord, draft a Gmail reply or prepare for a calendar event. Choose a provider for each bot on your machine."
+    />
+    <meta property="og:image" content="https://clawtrate.dev/media/social-integrations.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Clawtrate. Ask in Slack or Discord. Two Claws share a tin can telephone."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="Clawtrate integrations · Slack, Discord, Gmail and Calendar"
+    />
+    <meta
+      name="twitter:description"
+      content="Mention a bot in Slack or Discord, draft a Gmail reply or prepare for a calendar event. Choose a provider for each bot on your machine."
+    />
+    <meta name="twitter:image" content="https://clawtrate.dev/media/social-integrations.png" />
+    <meta
+      name="twitter:image:alt"
+      content="Clawtrate. Ask in Slack or Discord. Two Claws share a tin can telephone."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "url": "https://clawtrate.dev/integrations/",
+        "name": "Clawtrate integrations · Slack, Discord, Gmail and Calendar",
+        "description": "Mention a bot in Slack or Discord, draft a Gmail reply or prepare for a calendar event. Choose a provider for each bot on your machine.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "Clawtrate",
+          "url": "https://clawtrate.dev/"
+        }
+      }
+    </script>
+    <link rel="icon" href="../favicon.png" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+
+    <link rel="stylesheet" href="../public.css" />
+    <script>
+      try {
+        if (localStorage.getItem("theme") === "light")
+          document.documentElement.dataset.theme = "light";
+      } catch {}
+      document.documentElement.classList.add("js");
+    </script>
+  </head>
+  <body class="campaign integrations">
+    <a class="jumper" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="lockup" href="../" aria-label="Clawtrate home"
+          ><img
+            class="symbol"
+            src="../logo.webp"
+            alt=""
+            width="36"
+            height="36"
+            fetchpriority="high"
+          /><span>Clawtrate</span></a
+        >
+        <nav id="links" aria-label="Main">
+          <a href="../integrations/" aria-current="page">Integrations</a
+          ><a href="../use-cases/">Use cases</a><a href="../pricing/">Pricing</a
+          ><a href="../docs/">Docs</a
+          ><a class="mobile-get" href="../download/mac/">Download for Mac</a>
+          <a class="mobile-get" href="https://testflight.apple.com/join/eHGeScRV"
+            >iPhone on TestFlight</a
+          >
+        </nav>
+        <div class="nav-actions">
+          <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
+            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <path
+                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+              /></svg
+            ><span class="git-label">GitHub</span
+            ><span class="star-figure"
+              ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path
+                    d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"
+                  />
+                </g></svg
+              ><span data-gh-count>39</span></span
+            ><span class="screenreader"> stars on GitHub</span></a
+          >
+          <button type="button" class="circle theme-switch" aria-label="Switch to light" data-mode>
+            <svg class="ico i-sun" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </g></svg
+            ><svg class="ico i-moon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path
+                  d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+                />
+              </g>
+            </svg>
+          </button>
+          <a href="../download/mac/" class="pill navget">Download</a>
+          <button
+            type="button"
+            class="circle navtoggle"
+            aria-expanded="false"
+            aria-controls="links"
+            aria-label="Menu"
+            data-nav
+          >
+            <svg class="ico i-menu" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M4 5h16" />
+                <path d="M4 12h16" />
+                <path d="M4 19h16" />
+              </g></svg
+            ><svg class="ico i-x" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </g>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main id="main">
+      <section class="wire">
+        <div class="wrap">
+          <h1>Talk to your bots</h1>
+          <p class="standfirst">
+            Start a task in Slack or Discord. Follow the work in Clawtrate and get the answer back
+            in the thread.
+          </p>
+          <img
+            class="line-art"
+            src="../media/channels.webp"
+            alt="A Lantern and a Clawling share a tin can telephone."
+            width="1774"
+            height="887"
+            fetchpriority="high"
+          />
+        </div>
+      </section>
+      <section class="connections" id="tools">
+        <div class="wrap">
+          <div class="switch integration-tabs" data-switch="connect">
+            <div class="options" aria-label="Integrations" data-options>
+              <button type="button" id="slack-tab" data-key="slack" aria-controls="slack">
+                <svg class="ico i-slack" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                  <path
+                    fill="#E01E5A"
+                    d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z"
+                  />
+                  <path
+                    fill="#36C5F0"
+                    d="M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z"
+                  />
+                  <path
+                    fill="#2EB67D"
+                    d="M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312z"
+                  />
+                  <path
+                    fill="#ECB22E"
+                    d="M15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"
+                  /></svg
+                >Slack</button
+              ><button type="button" id="discord-tab" data-key="discord" aria-controls="discord">
+                <svg
+                  class="ico i-discord"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <path
+                    d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"
+                  /></svg
+                >Discord</button
+              ><button type="button" id="gmail-tab" data-key="gmail" aria-controls="gmail">
+                <img
+                  class="mark-img gmail-mark"
+                  src="../assets/logos/gmail.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                />Gmail</button
+              ><button type="button" id="calendar-tab" data-key="calendar" aria-controls="calendar">
+                <img
+                  class="mark-img googlecalendar-mark"
+                  src="../assets/logos/calendar.png"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                />Google Calendar
+              </button>
+            </div>
+            <div class="outcomes">
+              <div class="choice slack" data-panel="slack" id="slack" aria-labelledby="slack-tab">
+                <div class="integration-slide">
+                  <div>
+                    <h2>Can we take the order?</h2>
+                    <p class="lede">
+                      A café asks for 40 more guava rolls. Mention Otto in the bakery’s Slack thread
+                      to check the order sheet and the production plan.
+                    </p>
+                    <a href="../#task-slack" class="textlink"
+                      >Try the Slack example
+                      <svg
+                        class="ico i-arrow-right"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        fill="currentColor"
+                      >
+                        <g
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          fill="none"
+                        >
+                          <path d="M5 12h14" />
+                          <path d="m12 5 7 7-7 7" />
+                        </g></svg
+                    ></a>
+                  </div>
+                  <div>
+                    <div class="channel-ui slack-ui" data-ui>
+                      <div class="channel-top">
+                        <svg
+                          class="ico i-slack"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                          fill="currentColor"
+                        >
+                          <path
+                            fill="#E01E5A"
+                            d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z"
+                          />
+                          <path
+                            fill="#36C5F0"
+                            d="M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z"
+                          />
+                          <path
+                            fill="#2EB67D"
+                            d="M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312z"
+                          />
+                          <path
+                            fill="#ECB22E"
+                            d="M15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"
+                          /></svg
+                        ><strong>Slack</strong><span>#morning-bake</span>
+                      </div>
+                      <div class="thread-ui">
+                        <div class="msg">
+                          <span class="you-icon"
+                            ><svg
+                              class="ico i-user-round"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                              fill="currentColor"
+                            >
+                              <g
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                fill="none"
+                              >
+                                <circle cx="12" cy="8" r="5" />
+                                <path d="M20 21a8 8 0 0 0-16 0" />
+                              </g></svg
+                          ></span>
+                          <div>
+                            <b>You</b><time>3:01 PM</time>
+                            <p>
+                              <span class="handle">@Otto</span> Can we add 40 guava rolls to the
+                              café delivery tomorrow? The bake sheet is attached.
+                            </p>
+                          </div>
+                        </div>
+                        <div class="msg">
+                          <img
+                            class="face"
+                            src="../assets/bots/teal-headphones.svg"
+                            alt=""
+                            width="40"
+                            height="40"
+                          />
+                          <div>
+                            <b>Otto</b><span class="app-tag">APP</span><time>3:02 PM</time>
+                            <p>
+                              <strong>Yes, if we bake one extra tray.</strong> The plan has 28 rolls
+                              to spare. One more tray gives us the other 12.
+                            </p>
+                            <p>There’s a free oven slot at 7:15, before the sourdough goes in.</p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div
+                class="choice discord"
+                data-panel="discord"
+                id="discord"
+                aria-labelledby="discord-tab"
+              >
+                <div class="integration-slide">
+                  <div>
+                    <h2>Who can cover Saturday?</h2>
+                    <p class="lede">
+                      Your community bike shop runs on volunteers. Ask Otto to turn the sign-up
+                      thread into a short request for the one shift that’s still open.
+                    </p>
+                    <a href="../#task-discord" class="textlink"
+                      >Try the Discord example
+                      <svg
+                        class="ico i-arrow-right"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        fill="currentColor"
+                      >
+                        <g
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          fill="none"
+                        >
+                          <path d="M5 12h14" />
+                          <path d="m12 5 7 7-7 7" />
+                        </g></svg
+                    ></a>
+                  </div>
+                  <div>
+                    <div class="channel-ui discord-ui" data-ui>
+                      <div class="channel-top">
+                        <svg
+                          class="ico i-discord"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                          fill="currentColor"
+                        >
+                          <path
+                            d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"
+                          /></svg
+                        ><strong>Discord</strong><span>#bike-clinic</span>
+                      </div>
+                      <div class="thread-ui">
+                        <div class="msg">
+                          <span class="you-icon"
+                            ><svg
+                              class="ico i-user-round"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                              fill="currentColor"
+                            >
+                              <g
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                fill="none"
+                              >
+                                <circle cx="12" cy="8" r="5" />
+                                <path d="M20 21a8 8 0 0 0-16 0" />
+                              </g></svg
+                          ></span>
+                          <div>
+                            <b>You</b><time>3:01 PM</time>
+                            <p>
+                              <span class="handle">@Otto</span> Who’s missing from Saturday’s repair
+                              clinic? Draft a note for the group.
+                            </p>
+                          </div>
+                        </div>
+                        <div class="msg">
+                          <img
+                            class="face"
+                            src="../assets/bots/teal-headphones.svg"
+                            alt=""
+                            width="40"
+                            height="40"
+                          />
+                          <div>
+                            <b>Otto</b><span class="app-tag">APP</span><time>3:02 PM</time>
+                            <p>
+                              <strong>We need one more mechanic from 2 to 4.</strong> Check-in and
+                              the morning bench are covered.
+                            </p>
+                            <p>
+                              “Can anyone take the 2–4 shift on Saturday? We have three flat tires
+                              booked and a spare repair stand.”
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="choice gmail" data-panel="gmail" id="gmail" aria-labelledby="gmail-tab">
+                <div class="integration-slide">
+                  <div>
+                    <h2>Follow up after a tour</h2>
+                    <p class="lede">
+                      Give a bot access to draft email for one account. Review the wording and
+                      recipients before sending. The account holder approves each send on their
+                      paired device.
+                    </p>
+                    <a href="../#job-inbox-triage" class="textlink"
+                      >Explore the starter bot
+                      <svg
+                        class="ico i-arrow-right"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        fill="currentColor"
+                      >
+                        <g
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          fill="none"
+                        >
+                          <path d="M5 12h14" />
+                          <path d="m12 5 7 7-7 7" />
+                        </g></svg
+                    ></a>
+                  </div>
+                  <div>
+                    <div class="doc-art mail-ui" data-ui>
+                      <div class="mailbar">
+                        <img
+                          class="mark-img gmail-mark"
+                          src="../assets/logos/gmail.svg"
+                          alt=""
+                          width="40"
+                          height="40"
+                          loading="lazy"
+                          decoding="async"
+                        /><b>Gmail</b><span>Draft</span>
+                      </div>
+                      <p class="to">To &nbsp; Maya</p>
+                      <h3>A second look at 4B</h3>
+                      <p>Hi Maya,</p>
+                      <p>
+                        I’ll send the bedroom measurements today. Would Thursday at 5:45 work for
+                        you and Sam? I’ll check the schedule and make sure we can see the bike room.
+                      </p>
+                      <div class="dstatus">
+                        <svg
+                          class="ico i-file-pen-line"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                          fill="currentColor"
+                        >
+                          <g
+                            stroke="currentColor"
+                            stroke-width="1.8"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            fill="none"
+                          >
+                            <path
+                              d="M14.364 13.634a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506l4.013-4.009a1 1 0 0 0-3.004-3.004z"
+                            />
+                            <path d="M14.487 7.858A1 1 0 0 1 14 7V2" />
+                            <path
+                              d="M20 19.645V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l2.516 2.516"
+                            />
+                            <path d="M8 18h1" />
+                          </g></svg
+                        >Saved as a draft
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div
+                class="choice calendar"
+                data-panel="calendar"
+                id="calendar"
+                aria-labelledby="calendar-tab"
+              >
+                <div class="integration-slide">
+                  <div>
+                    <h2>Plan the shoot</h2>
+                    <p class="lede">
+                      Let a bot read your calendar and flag timing problems before you confirm with
+                      a client. You decide what to move.
+                    </p>
+                    <a href="../#job-meeting-prep" class="textlink"
+                      >Explore the starter bot
+                      <svg
+                        class="ico i-arrow-right"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        fill="currentColor"
+                      >
+                        <g
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          fill="none"
+                        >
+                          <path d="M5 12h14" />
+                          <path d="m12 5 7 7-7 7" />
+                        </g></svg
+                    ></a>
+                  </div>
+                  <div>
+                    <div class="doc-art cal-ui" data-ui>
+                      <div class="mailbar">
+                        <img
+                          class="mark-img googlecalendar-mark"
+                          src="../assets/logos/calendar.png"
+                          alt=""
+                          width="40"
+                          height="40"
+                          loading="lazy"
+                          decoding="async"
+                        /><b>Google Calendar</b><span>Thursday</span>
+                      </div>
+                      <div class="agenda">
+                        <div>
+                          <time>1:00</time><strong>Pick up the lens</strong><span>30 min</span>
+                        </div>
+                        <div>
+                          <time>2:30</time><strong>Set up lights</strong><span>30 min</span>
+                        </div>
+                        <div><time>3:00</time><strong>Menu shoot</strong><span>2 hours</span></div>
+                      </div>
+                      <div class="mini-note">
+                        <img
+                          class="face"
+                          src="../assets/bots/yellow-glasses.svg"
+                          alt=""
+                          width="40"
+                          height="40"
+                        />
+                        <div>
+                          <b>Kit</b>
+                          <p>
+                            You have 15 minutes per dish. Ask the kitchen to plate the first dish at
+                            3 so you can finish before service.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="iphone-section" id="iphone">
+        <div class="wrap two">
+          <div>
+            <h2 data-enter>Take the task with you</h2>
+            <p class="lede">
+              <a class="pair-guide" href="../docs/#iphone-beta">Pair your iPhone</a> with the
+              computer running your bots. Read the latest answer, respond to a question or steer a
+              run on your way out.
+            </p>
+            <div class="actions">
+              <a class="pill primary" href="https://testflight.apple.com/join/eHGeScRV"
+                >iPhone on TestFlight</a
+              >
+              <a class="out-link" href="../#task-iphone"
+                >See the iPhone example
+                <svg
+                  class="ico i-arrow-right"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M5 12h14" />
+                    <path d="m12 5 7 7-7 7" />
+                  </g></svg
+              ></a>
+            </div>
+          </div>
+          <div class="phone-hold">
+            <div class="phone-ui" data-ui>
+              <div class="statusbar">
+                3:02 <span></span
+                ><svg class="ico i-wifi" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M12 20h.01" />
+                    <path d="M2 8.82a15 15 0 0 1 20 0" />
+                    <path d="M5 12.859a10 10 0 0 1 14 0" />
+                    <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+                  </g></svg
+                ><svg
+                  class="ico i-battery-full"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="M10 10v4" />
+                    <path d="M14 10v4" />
+                    <path d="M22 14v-4" />
+                    <path d="M6 10v4" />
+                    <rect x="2" y="6" width="16" height="12" rx="2" />
+                  </g>
+                </svg>
+              </div>
+              <div class="midbar">
+                <svg
+                  class="ico i-chevron-left"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="m15 18-6-6 6-6" />
+                  </g></svg
+                ><span class="actor"
+                  ><img
+                    class="face"
+                    src="../assets/bots/teal-headphones.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                  />Otto</span
+                ><svg
+                  class="ico i-ellipsis"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <circle cx="12" cy="12" r="1" />
+                    <circle cx="19" cy="12" r="1" />
+                    <circle cx="5" cy="12" r="1" />
+                  </g>
+                </svg>
+              </div>
+              <div class="discussion">
+                <p class="you-ui">
+                  <span class="" data-field="question"
+                    >We’ve got 18 guava rolls, 6 prepaid. Two for $8. What should we post on
+                    Instagram before we close at 5?</span
+                  >
+                </p>
+                <div class="request-ui">
+                  <div class="actor-label">
+                    <span class="actor"
+                      ><img
+                        class="face"
+                        src="../assets/bots/teal-headphones.svg"
+                        alt=""
+                        width="40"
+                        height="40"
+                      />Otto</span
+                    >
+                  </div>
+                  <div class="verdict">
+                    <strong class="" data-field="answer">You can sell six boxes at $8 each.</strong>
+                    <span class="" data-field="reason"
+                      >Set 6 rolls aside for pickup. The other 12 could bring in $48.</span
+                    >
+                  </div>
+                  <p class="phone-caption" data-field="caption">
+                    One for you, one for the walk home. Six boxes of guava rolls left today, two for
+                    $8. Swing by the bakery before 5!
+                  </p>
+                </div>
+              </div>
+              <div class="compose-ui">
+                Message Otto
+                <svg
+                  class="ico i-arrow-up"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <g
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    fill="none"
+                  >
+                    <path d="m5 12 7-7 7 7" />
+                    <path d="M12 19V5" />
+                  </g>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="platforms" class="native">
+        <div class="wrap">
+          <h2 data-enter>Bring your own setup</h2>
+          <p class="lede">
+            Give each bot its own provider and model. Pick a provider to see how to connect it.
+          </p>
+          <div class="switch provider-examples" data-switch="provider">
+            <div class="options" aria-label="Choose a provider" data-options>
+              <button
+                type="button"
+                id="provider-claude-tab"
+                data-key="claude"
+                aria-controls="provider-claude"
+              >
+                <img
+                  class="mark-img claudecode-mark"
+                  src="../assets/logos/claude-code.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><span>Claude Code</span></button
+              ><button
+                type="button"
+                id="provider-codex-tab"
+                data-key="codex"
+                aria-controls="provider-codex"
+              >
+                <img
+                  class="mark-img codex-mark"
+                  src="../assets/logos/codex.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><span>Codex</span></button
+              ><button
+                type="button"
+                id="provider-gemini-tab"
+                data-key="gemini"
+                aria-controls="provider-gemini"
+              >
+                <img
+                  class="mark-img gemini-mark"
+                  src="../assets/logos/gemini.png"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><span>Gemini</span></button
+              ><button
+                type="button"
+                id="provider-opencode-tab"
+                data-key="opencode"
+                aria-controls="provider-opencode"
+              >
+                <img
+                  class="mark-img opencode-mark"
+                  src="../assets/logos/opencode.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><span>OpenCode</span></button
+              ><button
+                type="button"
+                id="provider-kiro-tab"
+                data-key="kiro"
+                aria-controls="provider-kiro"
+              >
+                <img
+                  class="mark-img kiro-mark"
+                  src="../assets/logos/kiro.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><span>Kiro</span></button
+              ><button
+                type="button"
+                id="provider-copilot-tab"
+                data-key="copilot"
+                aria-controls="provider-copilot"
+              >
+                <img
+                  class="mark-img copilot-mark"
+                  src="../assets/logos/github-copilot.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><span>GitHub Copilot</span>
+              </button>
+            </div>
+            <div class="outcomes">
+              <div
+                class="choice claude"
+                data-panel="claude"
+                id="provider-claude"
+                aria-labelledby="provider-claude-tab"
+              >
+                <div class="provider-copy">
+                  <h3>Claude Code</h3>
+                  <p>
+                    Open Clawtrate and choose <b>Set up</b> under Claude Code. Sign in with your
+                    Claude account, then pick that account when you create a bot.
+                  </p>
+                </div>
+              </div>
+              <div
+                class="choice codex"
+                data-panel="codex"
+                id="provider-codex"
+                aria-labelledby="provider-codex-tab"
+              >
+                <div class="provider-copy">
+                  <h3>Codex</h3>
+                  <p>
+                    Choose <b>Set up</b> under Codex and sign in with ChatGPT. You can use the same
+                    account for several bots and choose a model for each.
+                  </p>
+                </div>
+              </div>
+              <div
+                class="choice gemini"
+                data-panel="gemini"
+                id="provider-gemini"
+                aria-labelledby="provider-gemini-tab"
+              >
+                <div class="provider-copy">
+                  <h3>Gemini</h3>
+                  <p>
+                    Connect Google in OpenCode on the computer running your bots. In Clawtrate,
+                    choose OpenCode for your bot and pick a Gemini model.
+                  </p>
+                </div>
+              </div>
+              <div
+                class="choice opencode"
+                data-panel="opencode"
+                id="provider-opencode"
+                aria-labelledby="provider-opencode-tab"
+              >
+                <div class="provider-copy">
+                  <h3>OpenCode</h3>
+                  <p>
+                    Connect a provider in OpenCode on the computer running your bots. In Clawtrate,
+                    choose <b>Check again</b> and select a model from that provider.
+                  </p>
+                </div>
+              </div>
+              <div
+                class="choice kiro"
+                data-panel="kiro"
+                id="provider-kiro"
+                aria-labelledby="provider-kiro-tab"
+              >
+                <div class="provider-copy">
+                  <h3>Kiro</h3>
+                  <p>
+                    Install the Kiro CLI and sign in on the computer where the bot will run. Choose
+                    <b>Check again</b> in Clawtrate, then select Kiro for your bot.
+                  </p>
+                </div>
+              </div>
+              <div
+                class="choice copilot"
+                data-panel="copilot"
+                id="provider-copilot"
+                aria-labelledby="provider-copilot-tab"
+              >
+                <div class="provider-copy">
+                  <h3>GitHub Copilot</h3>
+                  <p>
+                    Sign in to the GitHub Copilot CLI with your GitHub account on the computer that
+                    runs your bots. Choose <b>Check again</b> in Clawtrate, then select GitHub
+                    Copilot.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="native-list">
+            <a href="../use-cases/#coding"
+              ><span class="partner"
+                ><img
+                  class="mark-img t3-mark"
+                  src="../assets/logos/t3code.png"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async" /></span
+              ><span
+                ><b>T3 Code</b>Hand a bug to T3 Code through MCP. Read the test result in your
+                Clawtrate task.</span
+              ><svg
+                class="ico i-arrow-up-right"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M7 7h10v10" />
+                  <path d="M7 17 17 7" />
+                </g></svg></a
+            ><a href="../docs/#import-bots"
+              ><span class="partner"
+                ><img
+                  class="mark-img openclaw-mark"
+                  src="../assets/logos/openclaw.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async" /></span
+              ><span
+                ><b>OpenClaw</b>Bring over bots, chats, memory, skills, files and routines. Keep the
+                originals where they are.</span
+              ><svg
+                class="ico i-arrow-up-right"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M7 7h10v10" />
+                  <path d="M7 17 17 7" />
+                </g></svg></a
+            ><a href="../docs/#import-bots"
+              ><span class="partner"
+                ><img
+                  class="mark-img hermes-mark"
+                  src="../assets/logos/hermes.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async" /></span
+              ><span
+                ><b>Hermes Agent</b>Choose the Hermes profiles you want to bring over. Sign-ins and
+                keys stay behind.</span
+              ><svg
+                class="ico i-arrow-up-right"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M7 7h10v10" />
+                  <path d="M7 17 17 7" />
+                </g></svg></a
+            ><a href="../docs/#other-machines"
+              ><span class="partner"
+                ><span class="os-pair"
+                  ><svg
+                    class="ico i-apple"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="currentColor"
+                  >
+                    <path
+                      d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"
+                    /></svg
+                  ><img
+                    class="mark-img linux-mark"
+                    src="../assets/logos/linux.png"
+                    alt=""
+                    width="40"
+                    height="40"
+                    loading="lazy"
+                    decoding="async" /></span></span
+              ><span
+                ><b>Mac and Linux</b>Connect another computer over SSH. Keep your bots close to the
+                files they need.</span
+              ><svg
+                class="ico i-arrow-up-right"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path d="M7 7h10v10" />
+                  <path d="M7 17 17 7" />
+                </g></svg
+            ></a>
+          </div>
+        </div>
+      </section>
+      <section id="get" class="closeout">
+        <div class="wrap">
+          <div class="last-action">
+            <h2 data-enter>Give your bots a job</h2>
+            <a href="../download/mac/" class="pill primary"
+              ><svg class="ico i-apple" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <path
+                  d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"
+                /></svg
+              >Download for Mac</a
+            ><a href="https://testflight.apple.com/join/eHGeScRV" class="out-link"
+              ><svg
+                class="ico i-smartphone"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="6" y="2" width="12" height="20" rx="2" />
+                <path d="M12 18h.01" /></svg
+              >iPhone on TestFlight</a
+            ><a href="https://github.com/sidebandstudio/clawtrate" class="out-link"
+              ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <path
+                  d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+                /></svg
+              >View on GitHub</a
+            >
+          </div>
+          <img
+            class=""
+            src="../media/encore.webp"
+            alt="A blue Lantern and an orange Claw look in from each side."
+            width="2172"
+            height="724"
+            loading="lazy"
+            decoding="async"
+          />
+        </div>
+      </section>
+    </main>
+    <footer class="bottom">
+      <div class="wrap">
+        <div class="low">
+          <div>
+            <a class="lockup" href="../" aria-label="Clawtrate home"
+              ><img
+                class="symbol"
+                src="../logo.webp"
+                alt=""
+                width="36"
+                height="36"
+                fetchpriority="high"
+              /><span>Clawtrate</span></a
+            >
+            <p>Your agents, orchestrated.</p>
+          </div>
+          <nav aria-label="Get Clawtrate">
+            <strong>Clawtrate</strong><a href="../download/mac/">Download for Mac</a
+            ><a href="https://testflight.apple.com/join/eHGeScRV">iPhone on TestFlight</a
+            ><a href="../download/mac/#terminal">Install in Terminal</a
+            ><a href="../integrations/">Integrations</a><a href="../use-cases/">Use cases</a
+            ><a href="../pricing/">Pricing</a>
+          </nav>
+          <nav aria-label="Learn">
+            <strong>Resources</strong><a href="../docs/">Documentation</a
+            ><a href="../docs/#import-bots">Import bots</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/releases">Release notes</a
+            ><a href="../#engine">Providers</a><a href="../#jobs">Starter bots</a
+            ><a href="../#claws">Bots at work</a><a href="../#faq">FAQ</a>
+          </nav>
+          <nav aria-label="Community">
+            <strong>Project</strong><a href="https://github.com/sidebandstudio/clawtrate">GitHub</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CONTRIBUTING.md"
+              >Contribute</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/issues">Issues</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md"
+              >Security</a
+            >
+          </nav>
+        </div>
+        <div class="colophon">
+          <p>Independent of OpenClaw, OpenAI and Anthropic.</p>
+          <nav aria-label="Legal">
+            <a href="../privacy/">Privacy</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
+              >Notices</a
+            ><a href="../fonts/OFL.txt">Font license</a><a href="../icons.txt">Icons</a>
+          </nav>
+        </div>
+      </div>
+    </footer>
+    <script src="../public.js"></script>
+  </body>
+</html>
