@@ -252,7 +252,7 @@ it("#3634: a grant set before the bot changed agent is stale until the owner set
   ]);
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `Your access to read Gmail on ${DESK} was set before you last changed, so it no longer applies. Only the owner can allow it again.`,
+    text: `Your permission to read Gmail on ${DESK} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can allow it again.`,
   });
   s.written();
   expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
@@ -266,7 +266,7 @@ it("#3634: Ask is not a grant to use the account", async () => {
   expect(s.grant(desk, "bot-1", "read", "ask")).toBe("accepted");
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `The owner chose to be asked before you read Gmail on ${DESK}, and asking is not available yet.`,
+    text: `The owner set ${DESK} to ask before you read Gmail. Clawtrate can't ask yet, so this was refused.`,
   });
   expect(s.fake.api).toEqual([]);
 });
@@ -288,7 +288,7 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   const saved = await s.call("bot-1", "save_gmail_draft", draft);
   expect(saved).toEqual({
     refused: false,
-    text: `Saved a draft on ${DESK}. It is not sent: the person can review and send it from Gmail.`,
+    text: `Saved a draft on ${DESK}. It is not sent. The owner can review and send it in Gmail.`,
   });
   expect(s.fake.api).toEqual(["POST /gmail/v1/users/me/drafts"]);
   expect(s.fake.paths.filter((path) => /send/i.test(path))).toEqual([]);
@@ -367,7 +367,7 @@ it("#3634: Google's refusal fails the attempt with plain words and none of its r
   s.fake.apiStatus = 200;
   expect(await s.call("bot-1", "read_calendar", { account: DESK, event_id: "../send" })).toEqual({
     refused: true,
-    text: `That is not on ${DESK}.`,
+    text: `Nothing with that ID is on ${DESK}.`,
   });
   expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "failed"]);
 });
