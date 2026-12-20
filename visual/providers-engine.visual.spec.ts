@@ -1296,14 +1296,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(view).toHaveAttribute("data-account", "claude:claude");
       const settings = settingsPage(page);
       const kinds = async () => (await commands(page)).map((each) => each.type).sort();
-      // What Settings sends of its own as it opens, opened the usual way first.
+      // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
       await expect(settings.first()).toBeVisible();
+      await settings
+        .getByRole("button", { name: /^Subscriptions/ })
+        .first()
+        .click();
       await expect.poll(kinds).not.toEqual([]);
       const settingsOwn = await kinds();
-      await page.keyboard.press("Escape");
-      await expect(settings).toHaveCount(0);
+      await escapeSettings(page);
       await frames(page);
 
       await keepEveryCommand(page);
@@ -1336,14 +1339,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(view).toHaveAttribute("data-account", "claude:work");
       const settings = settingsPage(page);
       const kinds = async () => (await commands(page)).map((each) => each.type).sort();
-      // What Settings sends of its own as it opens, opened the usual way first.
+      // What Settings sends of its own as Subscriptions opens, opened the usual way first.
       await keepEveryCommand(page);
       await page.keyboard.press("ControlOrMeta+,");
       await expect(settings.first()).toBeVisible();
+      await settings
+        .getByRole("button", { name: /^Subscriptions/ })
+        .first()
+        .click();
       await expect.poll(kinds).not.toEqual([]);
       const settingsOwn = await kinds();
-      await page.keyboard.press("Escape");
-      await expect(settings).toHaveCount(0);
+      await escapeSettings(page);
       await frames(page);
 
       await keepEveryCommand(page);
