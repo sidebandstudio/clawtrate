@@ -474,10 +474,14 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
+    // While reply text arrives and the reply waits behind its dots, the bot is writing (#3080).
+    const writing = run.text.trim() !== "" && !run.textComplete;
     view = {
       state: "thinking",
       badge: null,
-      phrase: note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking,
+      phrase: writing
+        ? actionWords.PHRASES.writing
+        : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
       startedAt: null,
       callId: null,
