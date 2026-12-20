@@ -52,15 +52,23 @@ function readers(file: string): string[] {
   const workflow = /^\.github\/workflows\/(.+\.ya?ml)$/.exec(file);
   if (workflow)
     return ["test/no-machine-openclaw.test.ts", ...(WORKFLOW_TESTS.get(workflow[1]!) ?? [])];
-  if (file === "site/index.html")
-    return ["test/site-docs.test.ts", "test/site-install-command.test.ts"];
-  if (file === "site/install.sh") return ["test/site-install-command.test.ts"];
-  if (
-    file.startsWith("site/docs/") ||
-    file === "site/download/mac/index.html" ||
-    file === "site/claw-draw.js"
-  )
-    return ["test/site-docs.test.ts"];
+  if (file === "site/install.sh")
+    return [
+      "test/site-install-command.test.ts",
+      "test/site-install-animation.test.ts",
+      "apps/desktop/test/site-feed.test.ts",
+    ];
+  // The pages link to one another and their assets. Check the linked destinations too.
+  if (file.startsWith("site/"))
+    return [
+      "test/site-docs.test.ts",
+      "test/site-seo.test.ts",
+      "test/site-studio.test.ts",
+      "test/site-use-cases.test.ts",
+      "tools/brand/test/cards.test.ts",
+      "tools/credits/test/credits.test.ts",
+      ...(file === "site/index.html" ? ["test/site-install-command.test.ts"] : []),
+    ];
   return [];
 }
 

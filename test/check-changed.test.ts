@@ -272,3 +272,19 @@ test("#2761: previewing local checks neither runs tools nor saves or revokes a p
     log.mockRestore();
   }
 });
+
+test("#2761: website edits check links, metadata, notices and installer behavior", async () => {
+  const { put, run } = repository();
+  put("site/index.html");
+  const { vitest } = await run();
+  expect(vitest).toContain("./test/site-seo.test.ts");
+  expect(vitest).toContain("./test/site-studio.test.ts");
+  expect(vitest).toContain("./tools/credits/test/credits.test.ts");
+  expect(vitest).toContain("./tools/brand/test/cards.test.ts");
+  expect(vitest).not.toContain("./test/site-install-animation.test.ts");
+  put("site/install.sh");
+  const edited = await run();
+  expect(edited.vitest).toContain("./apps/desktop/test/site-feed.test.ts");
+  expect(edited.vitest).toContain("./test/site-install-animation.test.ts");
+  expect(edited.vitest?.filter((file) => file.includes("site-install-command"))).toHaveLength(1);
+});
