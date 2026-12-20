@@ -7,6 +7,7 @@
 typedef struct {
     pid_t pid;
     __strong NSString *desktop;
+    __strong NSRunningApplication *recipient;
 } Connection;
 
 static bool engine(void *raw) {
@@ -39,19 +40,32 @@ static bool installed(void *raw) {
     return supportsLink(info, @APP_ID);
 }
 
-static bool wake(void *raw) {
-    Connection *connection = raw;
-    NSURL *url = [NSURL fileURLWithPath:connection->desktop isDirectory:YES];
+// Pin a running recipient before the marker becomes visible. If it quits,
+// the same installed program in a new process cannot inherit its invitation.
+static bool selectRecipient(Connection *connection) {
+    if (connection->recipient) return !connection->recipient.terminated;
     NSArray *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:@APP_ID];
-    if (running.count) {
-        NSRunningApplication *app = running.firstObject;
-        return running.count == 1 && [app.bundleURL.path isEqual:url.path];
-    }
+    if (!running || running.count > 1) return false;
+    NSRunningApplication *app = running.firstObject;
+    if (app && (app.terminated || ![app.bundleURL.path isEqual:connection->desktop])) return false;
+    connection->recipient = app;
+    return true;
+}
+
+static bool prepare(void *raw) {
+    return installed(raw) && selectRecipient(raw);
+}
+
+static bool wake(void *raw, const char *marker) {
+    Connection *connection = raw;
+    if (!selectRecipient(connection)) return false;
+    if (connection->recipient) return true;
+    NSURL *url = [NSURL fileURLWithPath:connection->desktop isDirectory:YES];
     NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
     config.activates = config.addsToRecentItems = config.promptsUserIfNeeded = NO;
     config.allowsRunningApplicationSubstitution = NO;
     config.hides = YES;
-    config.arguments = @[@"--computer-link"];
+    config.arguments = @[[NSString stringWithFormat:@"--computer-link=%s", marker]];
     [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:config completionHandler:nil];
     return true;
 }
@@ -59,14 +73,19 @@ static bool wake(void *raw) {
 static bool desktop(int fd, void *raw) {
     Connection *connection = raw;
     NSString *expected = [connection->desktop stringByAppendingPathComponent:@"Contents/MacOS/Clawtrate"];
-    return [signedPeer(fd, @APP_ID) isEqualToString:expected];
+    pid_t pid = 0;
+    NSString *path = signedPeerProcess(fd, @APP_ID, &pid);
+    if (!path || connection->recipient.terminated) return false;
+    NSRunningApplication *peer = connection->recipient
+        ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
+    return matchingDesktop(expected, path, connection->recipient, peer);
 }
 
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (!linkEnabled || argc != 1 || !getuid() || getuid() != geteuid()) return 1;
         Connection connection = { .pid = getppid() };
-        LinkChecks checks = {&connection, engine, installed, wake, desktop};
+        LinkChecks checks = {&connection, engine, prepare, wake, desktop};
         // stdin ends the wait on cancellation. Descriptor 3 is the engine's private socket pair.
         return offerLink(inbox().fileSystemRepresentation, STDIN_FILENO, 3, 8000, &checks) ? 0 : 1;
     }

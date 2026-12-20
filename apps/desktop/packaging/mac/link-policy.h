@@ -25,6 +25,12 @@ static inline BOOL servingArguments(char *start, size_t size, NSString *script) 
     return NO;
 }
 
+// NSRunningApplication equality distinguishes a replacement even at the same path.
+static inline BOOL matchingDesktop(NSString *expected, NSString *signedPath,
+                                   NSObject *intended, NSObject *peer) {
+    return [signedPath isEqualToString:expected] && (!intended || [intended isEqual:peer]);
+}
+
 static inline bool matchingEngine(NSString *program, NSString *node, NSString *digestText) {
     NSString *lib = program.stringByDeletingLastPathComponent;
     NSString *script = [lib stringByAppendingPathComponent:@"engine.mjs"];

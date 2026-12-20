@@ -10,7 +10,7 @@ typedef struct {
     void *context;
     bool (*parent)(void *);
     bool (*installed)(void *);
-    bool (*wake)(void *);
+    bool (*wake)(void *, const char *marker);
     CheckPeer desktop;
 } LinkChecks;
 
