@@ -55,6 +55,7 @@ function readsCalendar(): AgentAdapter {
 test("#3635: the owner allows one bot one ability, sees today's attempts, turns it off and disconnects, each naming who loses access", async ({
   page,
 }) => {
+  const errors: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "google-access-"));
   const home = join(dir, "engine");
   const remote = await googleServer();
@@ -150,6 +151,11 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     });
     await new Promise((listening) => web!.server.once("listening", listening));
     const { port } = web.server.address() as AddressInfo;
+    // The page's day ends two minutes after it opens: what Today shows goes with it (#3881 review).
+    const lateToday = new Date();
+    lateToday.setHours(23, 58, 0, 0);
+    await page.clock.install({ time: lateToday });
+    page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
     await expect(
       page.getByTestId("bot-list").getByRole("button", { name: "Wren", exact: true }),
@@ -218,6 +224,18 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
       "aria-selected",
       "true",
     );
+    // The arrow keys move between the tabs, and focus with them.
+    await access.getByRole("tab", { name: "Access" }).click();
+    await access.getByRole("tab", { name: "Access" }).press("ArrowRight");
+    await expect(access.getByRole("tab", { name: /^Today/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(access.getByRole("tab", { name: /^Today/ })).toBeFocused();
+    // Past midnight here, yesterday's attempts leave Today, though nothing was read again.
+    await page.clock.fastForward("03:00");
+    await expect(today).toHaveCount(0);
+    expect(errors).toEqual([]);
 
     // Turning Wren's access off asks first, naming Wren, then Wren is refused.
     await access.getByRole("tab", { name: "Access" }).click();
@@ -246,6 +264,14 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     ).toBeVisible();
     const grant = () => owner.state.connections!.accounts.find((each) => each.id === desk)!;
     expect(grant().renew).toEqual([{ botId: moss, ability: "read" }]);
+    // Remove takes every grant Moss has here, the stale one included (#3881 review).
+    await ability("Read calendar").click();
+    await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "true");
+    await access.getByRole("button", { name: "Remove Moss's access" }).click();
+    await ask.getByRole("button", { name: "Remove access" }).click();
+    await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "false");
+    await expect.poll(() => grant()).toMatchObject({ allowed: [], renew: [] });
+    await expect(access.getByTestId("access-bot-line")).not.toHaveText(/to turn on again/);
     // The bot's settings are written after the change; until then the engine takes no new Allow.
     await expect(async () => {
       if ((await ability("Read Gmail").getAttribute("aria-checked")) === "false")

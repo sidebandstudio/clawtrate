@@ -34,6 +34,7 @@ import {
   turnOffWords,
 } from "./words.ts";
 import "./app-access.css";
+import { useMinuteClock } from "../cards/context.tsx";
 
 const ICONS: Record<GoogleAbility, ReactNode> = {
   read: <MailIcon />,
@@ -96,6 +97,10 @@ export function useAppAccessSection({
   const allowed = account && bot ? allowedFor(account, bot.id) : [];
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = account && bot ? renewFor(account, bot.id) : [];
+  // What Remove takes: every grant the bot has on the account, a stale one turned off included.
+  const grantsHeld = ABILITY_ORDER.filter(
+    (ability) => allowed.includes(ability) || renew.includes(ability),
+  );
   const canGrant = !!account && account.state === "connected" && account.confirmed;
   const losing = account ? losingNames(account, bots) : [];
 
@@ -107,7 +112,7 @@ export function useAppAccessSection({
     (asking.kind === "disconnect"
       ? account.state !== "disconnected"
       : asking.kind === "remove"
-        ? allowed.length > 0
+        ? grantsHeld.length > 0
         : allowed.includes(asking.ability));
   useEffect(() => {
     if (asking && !stillAsking) setAsking(null);
@@ -116,8 +121,8 @@ export function useAppAccessSection({
     if (stillAsking) askRef.current?.querySelector<HTMLElement>("button")?.focus();
   }, [stillAsking, asking?.kind]);
 
-  // Today's attempts: read for the account shown, again each time Today opens.
-  const accountShown = shown ? account?.id : undefined;
+  // Today's attempts: read for the account shown when Today opens, again each time it does.
+  const accountShown = shown && tab === "today" ? account?.id : undefined;
   useEffect(() => {
     if (!accountShown) return;
     let current = true;
@@ -140,7 +145,9 @@ export function useAppAccessSection({
     };
   }, [bridge, accountShown, gatewayId, target, hello, reads]);
   const read = activity?.of === account?.id ? activity?.read : undefined;
-  const today = read?.status === "read" ? todays(read.rows, read.at) : null;
+  // Today as it is now on this device: an attempt from before midnight goes as the day turns.
+  const now = useMinuteClock();
+  const today = read?.status === "read" ? todays(read.rows, now) : null;
 
   const close = () => {
     setAsking(null);
@@ -246,12 +253,12 @@ export function useAppAccessSection({
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
             const next = tab === "access" ? "today" : "access";
+            // Read now: the event's target is gone by the time the frame comes.
+            const list = event.currentTarget.parentElement;
             setTab(next);
             if (next === "today") setReads((n) => n + 1);
             requestAnimationFrame(() =>
-              event.currentTarget.parentElement
-                ?.querySelector<HTMLElement>('[aria-selected="true"]')
-                ?.focus(),
+              list?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(),
             );
           }}
         >
@@ -381,9 +388,9 @@ export function useAppAccessSection({
       asking?.kind === "remove" &&
       stillAsking &&
       (() => {
-        const words = removeWords(bot.name, allowed, account.address);
+        const words = removeWords(bot.name, grantsHeld, account.address);
         return question(words.title, words.body, ACCESS_WORDS.removeAccess, () =>
-          run(() => setAccess(allowed, "off"), `${bot.name}'s access removed`),
+          run(() => setAccess(grantsHeld, "off"), `${bot.name}'s access removed`),
         );
       })();
     accessBody = (
@@ -464,7 +471,7 @@ export function useAppAccessSection({
             type="button"
             className="button"
             data-tone="danger"
-            disabled={allowed.length === 0 || busy}
+            disabled={grantsHeld.length === 0 || busy}
             onClick={(event) => ask({ kind: "remove" }, event.currentTarget)}
           >
             {ACCESS_WORDS.remove(bot.name)}

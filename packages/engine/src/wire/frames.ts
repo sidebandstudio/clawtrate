@@ -1960,8 +1960,11 @@ export interface ShellConnection {
   scopes: ConnectionScope[];
   scopeLoss?: { scope: ConnectionScope; reason: "not-granted" | "removed" }[];
   connectedAt: number;
-  /** Set once the engine has verified the account's Google identity. Until then no bot can use it. */
-  confirmed?: true;
+  /**
+   * Whether the engine has verified the account's Google identity; until then no bot can use it.
+   * An engine from before this check sends none, and its accounts are confirmed.
+   */
+  confirmed?: boolean;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
 }

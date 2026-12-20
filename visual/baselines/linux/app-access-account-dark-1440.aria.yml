@@ -35,7 +35,7 @@
     - option "Quartermaster of the Family Calendar and Errands"
   - tablist "App access":
     - tab "Access" [selected]
-    - tab "Today · 2"
+    - tab "Today"
   - tabpanel "Access":
     - heading "Allow Otto to" [level=4]
     - text: Read Gmail Find and read email.

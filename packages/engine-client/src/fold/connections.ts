@@ -44,7 +44,8 @@ export function connectionsOf(state: ClawtrateState, shell: Shell): ConnectionsS
       id: row.id,
       address: row.address,
       state: row.state,
-      confirmed: row.confirmed === true,
+      // An engine from before the identity check sends no `confirmed`: its accounts are confirmed.
+      confirmed: row.confirmed !== false,
       offered,
       allowed: allowed.slice(0, 3 * MAX_BOTS),
       renew: renew.slice(0, 3 * MAX_BOTS),

@@ -226,7 +226,11 @@ it("#3634: an account whose identity is not confirmed refuses, even with a grant
   });
   const desk = s.idOf(DESK);
   // The owner's app is told, so it offers no grant on it.
-  expect(s.record.shell().connections?.find((c) => c.id === desk)).not.toHaveProperty("confirmed");
+  // Said as not confirmed: an engine that says nothing means confirmed.
+  expect(s.record.shell().connections?.find((c) => c.id === desk)).toHaveProperty(
+    "confirmed",
+    false,
+  );
   expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,

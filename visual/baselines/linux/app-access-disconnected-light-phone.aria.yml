@@ -16,7 +16,7 @@
     - option "Quartermaster of the Family Calendar and Errands"
   - tablist "App access":
     - tab "Access" [selected]
-    - tab "Today · 2"
+    - tab "Today"
   - tabpanel "Access":
     - heading "Account disconnected" [level=4]
     - paragraph: No bot has access to desk@example.com. Other accounts are unchanged.

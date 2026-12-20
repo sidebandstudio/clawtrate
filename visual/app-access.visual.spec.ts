@@ -26,7 +26,8 @@ async function appAccess(page: Page, scene: string, theme: "dark" | "light") {
   const access = page.getByTestId("app-access");
   await expect(access).toBeVisible();
   await access.getByRole("combobox", { name: "Bot" }).selectOption({ label: "Otto" });
-  await expect(access.getByRole("tab", { name: "Today · 2" })).toBeVisible();
+  // Today's attempts are read once Today opens: until then its tab is named alone.
+  await expect(access.getByRole("tab", { name: /^Today/ })).toBeVisible();
   return access;
 }
 
@@ -63,7 +64,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(calendar).toHaveAttribute("aria-checked", "true");
         await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
         await picture(page, name("granted"));
-        await access.getByRole("tab", { name: "Today · 2" }).click();
+        await access.getByRole("tab", { name: /^Today/ }).click();
+        await expect(access.getByRole("tab", { name: "Today · 2" })).toBeVisible();
         const rows = access.getByTestId("access-today").getByRole("listitem");
         await expect(rows).toHaveCount(2);
         await expect(rows.first()).toContainText("Refused");

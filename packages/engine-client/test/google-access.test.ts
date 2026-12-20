@@ -22,8 +22,10 @@ const account = (more: Partial<ShellConnection> = {}): ShellConnection => ({
   grants: [],
   ...more,
 });
-/** An account the engine never confirmed: no `confirmed` at all. */
-const unconfirmed = ({ confirmed: _confirmed, ...rest }: ShellConnection): ShellConnection => rest;
+/** An account the engine never confirmed: `confirmed` false. */
+const unconfirmed = (row: ShellConnection): ShellConnection => ({ ...row, confirmed: false });
+/** An account as an engine from before the identity check sends it: no `confirmed`, meaning so. */
+const fromBefore = ({ confirmed: _confirmed, ...rest }: ShellConnection): ShellConnection => rest;
 const shellWith = (connections?: ShellConnection[], sequence = 7) =>
   ({
     sequence,
@@ -83,6 +85,14 @@ describe("the owner's Google accounts in the state", () => {
     // A disconnected account offers nothing.
     const gone = connectionsOf(as(["owner"]), shellWith([account({ state: "disconnected" })]))!;
     expect(gone.accounts[0]!.offered).toEqual([]);
+  });
+
+  it("#3881 review: an account from an engine that sends no confirmed is confirmed, as that engine means it", () => {
+    const shell = shellWith([fromBefore(account({ id: "desk" }))]);
+    expect(connectionsOf(as(["owner"]), shell)!.accounts[0]).toMatchObject({
+      id: "desk",
+      confirmed: true,
+    });
   });
 
   it("names each bot with access once", () => {

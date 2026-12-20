@@ -35,7 +35,7 @@
     - option "Quartermaster of the Family Calendar and Errands"
   - tablist "App access":
     - tab "Access" [selected]
-    - tab "Today · 0"
+    - tab "Today"
   - tabpanel "Access":
     - heading "Waiting to confirm this account" [level=4]
     - paragraph: No bot gets access to club@example.com until Google confirms whose account it is.

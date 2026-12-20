@@ -91,7 +91,10 @@ it("#3616: migrates an existing record with its tasks intact and every account g
   expect(after.shell().tasks.map((t) => t.id)).toContain(task);
   expect(after.shell().connections).toEqual([]);
   const { account: added, connectionId } = testConnection(after);
-  expect(after.shell().connections).toEqual([{ ...added, id: connectionId, grants: [] }]);
+  // Not confirmed, and said so: an engine from before sent nothing, meaning confirmed.
+  expect(after.shell().connections).toEqual([
+    { ...added, id: connectionId, confirmed: false, grants: [] },
+  ]);
 });
 
 it("#3616: keeps only the named bot's grants on the named account, including after reopening", () => {
@@ -237,7 +240,9 @@ it("#3616: keeps only account metadata, grants and access counts and ids in stor
     { ...account, id: idOf(record), connectedBy: expect.any(String) },
     { ...read, connectionId: idOf(record) },
   ]);
-  expect(record.shell().connections).toEqual([{ ...account, id: idOf(record), grants: [read] }]);
+  expect(record.shell().connections).toEqual([
+    { ...account, id: idOf(record), confirmed: false, grants: [read] },
+  ]);
   const logged = {
     ...accessFor(record),
     id: 1,
