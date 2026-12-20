@@ -91,9 +91,9 @@
   - text: Juniper asked you a question
   - button "Review"
   - button "Attach files"
-  - textbox "Answer above, or message Juniper"
+  - textbox "Type your answer, or pick one above"
   - button "Stop Juniper"
-  - button "Hold until you answer" [disabled]
+  - button "Send answer" [disabled]
   - status
 - complementary "Work":
   - separator "Work pane width"
