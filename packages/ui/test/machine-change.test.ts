@@ -66,8 +66,8 @@ describe("a live region across a change of machine", () => {
     // A reconnect: the same id again, at any address.
     await to("engine-a");
     expect(now().words).toBe("Started as a new task");
-    await say(now().say, "Queued");
-    expect(now().words).toBe("Queued");
+    await say(now().say, "Sends when it's done");
+    expect(now().words).toBe("Sends when it's done");
   });
 
   it("says nothing of a write from a render of the machine before; the new machine's own are said", async () => {
@@ -77,8 +77,8 @@ describe("a live region across a change of machine", () => {
     await to("engine-b");
     await say(late, "Started as a new task");
     expect(now().words).toBe("");
-    await say(now().say, "Queued");
-    expect(now().words).toBe("Queued");
+    await say(now().say, "Sends when it's done");
+    expect(now().words).toBe("Sends when it's done");
   });
 
   it("A to B to A: what A said before does not come back, and a write from B's render says nothing on A", async () => {
@@ -88,7 +88,7 @@ describe("a live region across a change of machine", () => {
     const onB = now().say;
     await to("engine-a");
     expect(now().words).toBe("");
-    await say(onB, "Queued");
+    await say(onB, "Sends when it's done");
     expect(now().words).toBe("");
   });
 
@@ -97,9 +97,9 @@ describe("a live region across a change of machine", () => {
     const firstA = now().say;
     await to("engine-b");
     await to("engine-a");
-    await say(now().say, "Queued");
+    await say(now().say, "Sends when it's done");
     await say(firstA, "Started as a new task");
-    expect(now().words).toBe("Queued");
+    expect(now().words).toBe("Sends when it's done");
   });
 
   it("a write made before the first machine is verified is said once it is", async () => {
