@@ -759,7 +759,8 @@ export function createBot(
         (CHOICE_REQUIRED[agent] ? startingModel(state, subscription) : null),
       effort: checkSetting(payload.effort ?? null, "effort"),
       fast: checkFast(payload.fast ?? false),
-      permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "full", "permissions"),
+      // A new bot asks first unless the command says otherwise.
+      permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "ask", "permissions"),
       createdAt: command.at,
     };
     // The job, the instructions and the soul stay in the work's payload until it settles, never

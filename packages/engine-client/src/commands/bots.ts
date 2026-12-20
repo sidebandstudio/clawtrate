@@ -188,6 +188,7 @@ export const BOT_COMMANDS = {
       model: modelOf(command.model),
       effort: command.effort,
       picture: pictureOf(command.avatar),
+      ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
     });
     const botId = ids[0]!;
     // The reservation survives a failed folder write or a lost connection while waiting for it.
