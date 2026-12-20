@@ -451,13 +451,13 @@ jobs:
           $ran = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
           $cases = $ran.testResults.assertionResults
           Assert-Passed @($cases | Where-Object { $_.fullName -cmatch $attachments }) 20 'attachments'
-          Assert-Passed @($cases | Where-Object { $_.ancestorTitles -ccontains $unfinished }) 56 $unfinished
+          Assert-Passed @($cases | Where-Object { $_.ancestorTitles -ccontains $unfinished }) 62 $unfinished
 
           $report = Join-Path $env:RUNNER_TEMP 'windows-files.json'
           pnpm exec vitest run ./packages/engine/test/windows-files.test.ts --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$report"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $workers = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-          Assert-Passed $workers.testResults.assertionResults 16 'Windows file worker'
+          Assert-Passed $workers.testResults.assertionResults 23 'Windows file worker'
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

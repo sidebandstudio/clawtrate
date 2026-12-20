@@ -26,14 +26,7 @@ Declare CreateFileW ([IntPtr]) @([string],[int],[int],[IntPtr],[int],[int],[IntP
 Declare GetFileInformationByHandle ([bool]) @([IntPtr],[byte[]])
 Declare SetFileInformationByHandle ([bool]) @([IntPtr],[int],[byte[]],[int])
 $kernel = $api.CreateType()
-function OpenChecked($path, $id, $directory) {
-  # Open the reparse point itself. Deny renames and deletes until the operation ends.
-  $access = if ($directory) { 0x81 } elseif ($expected) { 0x10081 } else { 0x10080 }
-  $share = if ($expected -and -not $directory) { 1 } else { 3 }
-  $raw = $kernel::CreateFileW($path,$access,$share,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero)
-  $file = [Microsoft.Win32.SafeHandles.SafeFileHandle]::new($raw,$true)
-  $handles.Add($file)
-  if ($file.IsInvalid) { throw 'Unavailable' }
+function Identity($raw, $directory) {
   $info = [byte[]]::new(52)
   if (-not $kernel::GetFileInformationByHandle($raw,$info)) { throw 'No file information' }
   $flags = [BitConverter]::ToUInt32($info,0)
@@ -42,7 +35,18 @@ function OpenChecked($path, $id, $directory) {
   $volume = [BitConverter]::ToUInt32($info,28)
   $index = ([uint64][BitConverter]::ToUInt32($info,44) -shl 32) -bor [BitConverter]::ToUInt32($info,48)
   $birth = ([BitConverter]::ToInt64($info,4) - 116444736000000000L) * 100L
-  if ($id -cne ('{0}:{1}:{2}' -f $volume,$index,$birth)) { throw 'File changed' }
+  if ($birth -eq 0) { throw 'Missing creation time' }
+  return ('{0}:{1}:{2}' -f $volume,$index,$birth)
+}
+function OpenChecked($path, $id, $directory) {
+  # Open the reparse point itself. Deny renames and deletes until the operation ends.
+  $access = if ($directory) { 0x81 } elseif ($expected) { 0x10081 } else { 0x10080 }
+  $share = if ($expected -and -not $directory) { 1 } else { 3 }
+  $raw = $kernel::CreateFileW($path,$access,$share,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero)
+  $file = [Microsoft.Win32.SafeHandles.SafeFileHandle]::new($raw,$true)
+  $handles.Add($file)
+  if ($file.IsInvalid) { throw 'Unavailable' }
+  if ($id -cne (Identity $raw $directory)) { throw 'File changed' }
   return $file
 }
 # Return 1 for success, 2 for an unavailable handle and 3 for refusal.
@@ -76,6 +80,14 @@ function Change($fields) {
       [BitConverter]::GetBytes($name.Length).CopyTo($info,$lengthAt)
       $name.CopyTo($info,$lengthAt + 4)
       if (-not $kernel::SetFileInformationByHandle($handle,3,$info,$info.Length)) { throw 'Cannot move' }
+      if ($expected) {
+        # A recently deleted destination can lend its creation time to the new
+        # file. Read it through the same handle before releasing the name.
+        $before = $fields[3].Split(':')
+        $after = (Identity $handle $false).Split(':')
+        if ($after[0] -cne $before[0] -or $after[1] -cne $before[1]) { throw 'File changed' }
+        return ('1:' + $after[2])
+      }
     }
     return 1
   } catch {
@@ -141,7 +153,15 @@ function answer(line) {
     else clearTimeout(deadline);
     return;
   }
-  if (!pending || performance.now() >= pending.until || !/^[123]$/.test(line)) return stop();
+  if (!pending || performance.now() >= pending.until) return stop();
+  if (pending.birth && line !== "2" && line !== "3") {
+    const match = /^1:(-?[1-9]\d{0,18})$/.exec(line);
+    if (!match) return stop();
+    const birth = BigInt(match[1]);
+    if (BigInt.asIntN(64, birth) !== birth) return stop();
+    Atomics.store(pending.birth, 0, birth);
+    line = "1";
+  } else if (!/^[123]$/.test(line)) return stop();
   clearTimeout(deadline);
   pending = undefined;
   if (Atomics.compareExchange(status, 0, 0, Number(line)) !== 0) return stop();
@@ -162,6 +182,12 @@ parentPort.on("message", request => {
   clearTimeout(deadline);
   deadline = setTimeout(stop, left);
   if (!child) {
+    // Claim the child before spawn. A missed stop message must not leave it
+    // running after the worker that owns its handle has gone away.
+    if (Atomics.compareExchange(status, 1, 0, 1) !== 0) return stop();
+    const cancelled = Atomics.waitAsync(status, 1, 1);
+    if (!cancelled.async) return stop();
+    cancelled.value.then(stop);
     startupUntil = until;
     try {
       child = spawn(shell, args, { env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
@@ -183,7 +209,8 @@ function start() {
   const root = realpathSync.native("\\\\?\\GLOBALROOT\\SystemRoot");
   const shell = join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   // A single synchronous caller. Zero means waiting, -1 permanently retires this worker.
-  const status = new Int32Array(new SharedArrayBuffer(4));
+  // The second word records whether the worker can have a live child.
+  const status = new Int32Array(new SharedArrayBuffer(8));
   const worker = new Worker(PIPE, {
     eval: true,
     execArgv: [],
@@ -246,9 +273,11 @@ function stop(): void {
   worker.ref();
   const closed = new Promise<void>((done) => {
     const limit = setTimeout(() => {
-      void worker.terminate();
-      worker.unref();
-      done();
+      // Once it owns a child, only the worker can stop it by handle. Wake
+      // that worker independently of the message port. Otherwise prevent it
+      // from ever spawning and terminate it. In both cases wait for exit.
+      if (Atomics.exchange(status, 1, -1) === 1) Atomics.notify(status, 1);
+      else void worker.terminate();
     }, GUARD_MS);
     worker.once("exit", () => {
       clearTimeout(limit);
@@ -315,7 +344,7 @@ export function checkWindowsFiles(): void {
   if (!helper?.ready || Atomics.load(helper.status, 0) === -1) throw changeError(-1);
 }
 
-function request(line: string): number {
+function request(line: string, birth?: BigInt64Array): number {
   if (retry) return -1;
   clearTimeout(timer);
   const until = performance.now() + (helper?.ready ? CHANGE_MS : SYNC_START_MS);
@@ -323,7 +352,7 @@ function request(line: string): number {
     const current = (helper ??= start());
     const { worker, status } = current;
     if (Atomics.exchange(status, 0, 0) !== -1) {
-      worker.postMessage({ line, until });
+      worker.postMessage({ line, until, birth });
       Atomics.wait(status, 0, 0, until + GUARD_MS - performance.now());
       const result = Atomics.compareExchange(status, 0, 0, -1);
       if (result > 0) {
@@ -345,12 +374,13 @@ function changeError(result: number): Error {
   });
 }
 
-/** Without a destination, discard the source. With a hash, exclude writers through publication. */
+/** Discard or move the file. Publishing excludes writers and returns the file
+ * identity read through the held handle after the move. */
 export function changeWindowsFile(
   source: WindowsFile,
   target?: { path: string; folder: string },
   expected?: { hash: string; size: number },
-): void {
+): string | void {
   // Windows paths cannot contain NUL. Send a single line even for non-ASCII paths.
   const from = resolve(source.path);
   const to = target && resolve(target.path);
@@ -366,6 +396,12 @@ export function changeWindowsFile(
     expected?.size,
   ];
   const line = Buffer.from(fields.join("\0")).toString("base64");
-  const result = request(line);
+  const birth = target && expected ? new BigInt64Array(new SharedArrayBuffer(8)) : undefined;
+  const result = request(line, birth);
   if (result !== 1) throw changeError(result);
+  if (birth) {
+    const time = Atomics.load(birth, 0);
+    if (!time) throw changeError(-1);
+    return source.file.slice(0, source.file.lastIndexOf(":") + 1) + time;
+  }
 }

@@ -125,8 +125,8 @@ describe("the windows job's gate", () => {
     expect(run.match(/if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/g)).toHaveLength(2);
     expect(run).toContain("$unfinished = 'unfinished attachments on Windows'");
     expect(run).toContain("$_.fullName -cmatch $attachments }) 20 'attachments'");
-    expect(run).toContain("$_.ancestorTitles -ccontains $unfinished }) 56 $unfinished");
-    expect(run).toContain("Assert-Passed $workers.testResults.assertionResults 16 ");
+    expect(run).toContain("$_.ancestorTitles -ccontains $unfinished }) 62 $unfinished");
+    expect(run).toContain("Assert-Passed $workers.testResults.assertionResults 23 ");
     expect(run).toContain("$_.status -eq 'passed'");
     expect(run).toContain("$cases.Count -ne $expected -or $passed -ne $expected");
   });

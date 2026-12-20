@@ -275,6 +275,34 @@ it.runIf(process.platform === "win32")(
   },
 );
 
+const publish = () =>
+  changeWindowsFile(
+    { path: "temporary", folder: "folder", file: "1:2:123456700" },
+    { path: "published", folder: "store" },
+    { hash: "f".repeat(64), size: 1 },
+  );
+
+it("#2112: publication uses the creation time reported by the original file handle", async () => {
+  const release = ownHelper();
+  const stopped = helper(["1:1714147023123456700"]);
+  expect(publish()).toBe("1:2:1714147023123456700");
+  await release();
+  stopped();
+});
+
+it.each(["1", "1:0", "1:1234567890123456789012", "1:2:3"])(
+  "#2112: the worker refuses a publication result with a missing or invalid creation time (%s)",
+  async (answer) => {
+    const release = ownHelper();
+    const stopped = helper([answer, "1:1714147023123456700"]);
+    expect(publish).toThrow(unavailable);
+    expect(publish).toThrow(unavailable);
+    expect(stopped.requests()).toBe(1);
+    await release();
+    stopped();
+  },
+);
+
 it("#2112: a result before READY cannot authorize a change", async () => {
   const release = ownHelper();
   const child = helper([1], { ready: "1" });
@@ -318,6 +346,30 @@ it.runIf(process.platform === "win32")(
     expect(child.requests()).toBe(1);
   },
 );
+
+it("#2112: shutdown still stops a live file helper if the worker misses its stop message", async () => {
+  const release = ownHelper();
+  const stopped = helper([1]);
+  change();
+  expect(stopped.requests()).toBe(1);
+  vi.spyOn(workers[0]!, "postMessage").mockImplementation(() => {});
+  await release();
+  stopped();
+});
+
+it("#2112: a stuck worker must exit before the last release finishes", async () => {
+  const release = ownHelper();
+  // Hold the startup and stop messages. No child is started in this worker.
+  vi.spyOn(Threads.Worker.prototype, "postMessage").mockImplementation(() => {});
+  vi.spyOn(Atomics, "wait").mockReturnValueOnce("timed-out");
+  expect(change).toThrow(unavailable);
+  const worker = workers[0]!;
+  const exited = vi.fn();
+  worker.once("exit", exited);
+  await release();
+  expect(exited).toHaveBeenCalledOnce();
+  expect(worker.threadId).toBe(-1);
+});
 
 it("#2112: a failed launch wakes the caller and a batch waits only once", async () => {
   const release = ownHelper();

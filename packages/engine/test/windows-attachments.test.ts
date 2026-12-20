@@ -843,6 +843,51 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     expect(readFileSync(other, "utf8")).toBe("keep");
   }, 60_000);
 
+  it.each(["ready", "failed", "closed"])(
+    "#2112: startup protects abandoned uploads while the Windows helper is %s",
+    async (state) => {
+      const home = tempDir("engine-uploads-");
+      const [path] = await interrupted(home, 1);
+      const start = Promise.withResolvers<void>();
+      const prepare = vi
+        .spyOn(windowsFiles, "prepareWindowsFiles")
+        .mockReturnValueOnce(start.promise);
+      const change = vi.spyOn(windowsFiles, "changeWindowsFile");
+      try {
+        const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
+        const open = new Map();
+        expect(change).not.toHaveBeenCalled();
+        expect(readFileSync(path!)).toEqual(bytes);
+        staging.retry();
+        expect(staging.fits(bytes.length, open)).toBe(false);
+        expect(change).not.toHaveBeenCalled();
+        if (state === "closed") staging.close();
+        if (state === "failed") start.reject(new Error("No helper"));
+        else start.resolve();
+        await start.promise.catch(() => {});
+        if (state === "closed") {
+          expect(prepare.mock.calls[0]![0].aborted).toBe(true);
+          expect(change).not.toHaveBeenCalled();
+          expect(readFileSync(path!)).toEqual(bytes);
+          return;
+        }
+        if (state === "failed") {
+          expect(change).not.toHaveBeenCalled();
+          expect(staging.fits(bytes.length - 1, open)).toBe(false);
+          expect(staging.fits(bytes.length, open)).toBe(true);
+          staging.retry();
+        }
+        expect(change).toHaveBeenCalledOnce();
+        expect(existsSync(path!)).toBe(false);
+        expect(staging.fits(0, open)).toBe(true);
+        staging.close();
+      } finally {
+        change.mockRestore();
+        prepare.mockRestore();
+      }
+    },
+  );
+
   it("#2112: startup continues past an EPERM and retries only the refused upload", async () => {
     const home = tempDir("engine-uploads-");
     const folder = join(home, "uploads");
@@ -878,8 +923,10 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
       expect(readdirSync(folder)).toEqual([id]);
       expect(readFileSync(join(folder, id))).toEqual(bytes);
       lock.lift();
-      if (when === "shutdown") await engine(home);
-      else {
+      if (when === "shutdown") {
+        await engine(home);
+        await vi.waitFor(() => expect(contents(folder)).toEqual([]), { timeout: 20_000 });
+      } else {
         clock.advance(60_000);
         expect(await putFile(peer, taskId, "new.txt", bytes)).toBeTruthy();
       }
@@ -949,6 +996,72 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     expect(readFileSync(old)).toEqual(bytes);
   });
 
+  it("#2112: a new upload can reuse a deleted hash immediately", async () => {
+    const { peer, taskId, home } = await uploadTask();
+    const stored = join(home, "files", sha256(bytes));
+    const first = await putFile(peer, taskId, "first.txt", bytes);
+    expect(await ask(peer, "call", "file.drop", { fileId: first })).toMatchObject({ ok: true });
+    expect(existsSync(stored)).toBe(false);
+    const second = await putFile(peer, taskId, "second.txt", bytes);
+    expect(second).not.toBe(first);
+    expect(readFileSync(stored)).toEqual(bytes);
+  });
+
+  it.each(["kept", "discarded"])(
+    "#2112: a published file with a restored creation time is %s after the final read",
+    async (outcome) => {
+      const { peer, taskId, home } = await uploadTask();
+      const stored = join(home, "files", sha256(bytes));
+      const uploadId = await beginFile(peer, taskId, "again.txt", bytes);
+      const change = windowsFiles.changeWindowsFile;
+      // Model the identity the held handle reports when Windows restores the
+      // creation time from the previous use of the same destination name.
+      let sameIndex = false;
+      let newTime = false;
+      const move = vi
+        .spyOn(windowsFiles, "changeWindowsFile")
+        .mockImplementation((from, to, expected) => {
+          const result = change(from, to, expected);
+          if (to?.path !== stored) return result;
+          powershell(
+            "[IO.File]::SetCreationTimeUtc($env:CLAWTRATE_FILE,[datetime]::new(2001,1,1))",
+            {
+              CLAWTRATE_FILE: stored,
+            },
+          );
+          const info = lstatSync(stored, { bigint: true });
+          const after = [info.dev, info.ino, info.birthtimeNs].join(":");
+          sameIndex = from.file.startsWith([info.dev, info.ino, ""].join(":"));
+          newTime = after !== from.file;
+          return after;
+        });
+      const open = fs.openSync;
+      let checked = false;
+      fs.openSync = (path, flags, mode) => {
+        if (path === stored && flags === "r") {
+          checked = true;
+          if (outcome === "discarded")
+            throw Object.assign(new Error("Read failed"), { code: "EACCES" });
+        }
+        return open(path, flags, mode);
+      };
+      syncBuiltinESMExports();
+      let answer;
+      try {
+        answer = await ask(peer, "call", "file.put.end", { uploadId });
+      } finally {
+        fs.openSync = open;
+        syncBuiltinESMExports();
+        move.mockRestore();
+      }
+      expect(sameIndex && newTime).toBe(true);
+      expect(checked).toBe(true);
+      expect(answer).toMatchObject({ ok: outcome === "kept" });
+      if (outcome === "kept") expect(readFileSync(stored)).toEqual(bytes);
+      else expect(existsSync(stored)).toBe(false);
+    },
+  );
+
   it.each(["free", "busy", "replaced"])(
     "#2112: a failed final read sweeps only the unclaimed original when the hash is %s",
     async (state) => {
@@ -1013,7 +1126,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
             writeFileSync(stored, other, { flag: "wx" });
             arrived = lstatSync(stored, { bigint: true }).ino;
           }
-          change(from, to, expected);
+          return change(from, to, expected);
         });
       try {
         if (kind === "an upload") {
@@ -1066,13 +1179,14 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
       const move = vi
         .spyOn(windowsFiles, "changeWindowsFile")
         .mockImplementation((from, to, expected) => {
-          change(from, to, expected);
-          if (to?.path !== stored) return;
+          const result = change(from, to, expected);
+          if (to?.path !== stored) return result;
           if (kind === "another name") linkSync(stored, other);
           else if (kind === "another file") {
             fs.renameSync(stored, other);
             writeFileSync(stored, bytes);
           } else writeFileSync(stored, Buffer.alloc(bytes.length, 1));
+          return result;
         });
       try {
         expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
@@ -1474,8 +1588,9 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
         .spyOn(windowsFiles, "changeWindowsFile")
         .mockImplementation((from, to, expected) => {
           if (from.path === path && to) writeFileSync(path, Buffer.alloc(bytes.length, 1));
-          change(from, to, expected);
+          const result = change(from, to, expected);
           if (from.path === path && to) moved = true;
+          return result;
         });
       try {
         expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
@@ -1503,7 +1618,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
           writeFileSync(from.path, Buffer.alloc(bytes.length, 1));
           changed = true;
         }
-        change(from, to, expected);
+        return change(from, to, expected);
       });
     try {
       expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
@@ -1549,7 +1664,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     expect(await twoPieces(peer, taskId, home)).not.toBe(join(home, "uploads"));
     await running.engine.close();
     await engine(home);
-    expect(existsSync(path)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(path)).toBe(false), { timeout: 20_000 });
   }, 60_000);
 
   it("#2112: locked uploads, including overflow and exhausted retries, count toward the waiting limit", async () => {
@@ -1599,7 +1714,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
           fs.renameSync(path, join(home, "moved"));
           writeFileSync(path, "replacement");
         }
-        change(from, to, expected);
+        return change(from, to, expected);
       });
     try {
       expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
@@ -1686,7 +1801,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     await first.engine.close();
     expect(readdirSync(folder)).toHaveLength(2);
     await engine(home);
-    expect(contents(folder)).toEqual([]);
+    await vi.waitFor(() => expect(contents(folder)).toEqual([]), { timeout: 20_000 });
   });
 
   it("#2112: expiring or finishing an upload leaves its replacement alone", async () => {
@@ -1903,7 +2018,7 @@ describe.runIf(process.platform === "win32")("unfinished attachments on Windows"
     // A crash may also leave an ordinary upload behind.
     fs.renameSync(join(home, other), join(folder, other));
     const second = await engine(home);
-    expect(readdirSync(folder)).toEqual([uploadId]);
+    await vi.waitFor(() => expect(readdirSync(folder)).toEqual([uploadId]), { timeout: 20_000 });
     expect(await ask(second.peer, "call", "file.put.end", { uploadId })).toMatchObject({
       ok: false,
       reason: "That upload is not open.",

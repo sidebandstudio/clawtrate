@@ -529,7 +529,10 @@ describe("putting a file", () => {
     renameSync(join(home, id), path);
     expect(readFileSync(path)).toEqual(TEXT.subarray(0, 4));
     await engine({ home });
-    expect(listed(join(home, "uploads"))).toEqual([]);
+    // On Windows the engine can answer while the cleanup helper starts.
+    const cleaned = () => expect(listed(join(home, "uploads"))).toEqual([]);
+    if (process.platform === "win32") await vi.waitFor(cleaned, { timeout: 20_000 });
+    else cleaned();
   });
 
   it("removes a file put and never sent after its time, or at once with file.drop", async () => {

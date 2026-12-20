@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { FileStore } from "./files.ts";
-import { changeWindowsFile, type WindowsFile } from "./windows-files.ts";
+import { changeWindowsFile, prepareWindowsFiles, type WindowsFile } from "./windows-files.ts";
 
 const RETRIES_PER_MINUTE = 4;
 const RETRIES_PER_FILE = 10;
@@ -114,17 +114,21 @@ export function storeWindowsBytes(
   }
 
   const candidate = staging.create();
+  const published = { path: to, folder, file: candidate.file };
   try {
     append(candidate, bytes, true);
-    staging.publishing({ path: to, folder, file: candidate.file });
-    changeWindowsFile(candidate, { path: to, folder }, { hash, size: bytes.length });
+    // If the reply is lost, only the original identity can authorize a sweep.
+    staging.publishing(published);
+    const moved = changeWindowsFile(candidate, { path: to, folder }, { hash, size: bytes.length });
+    if (!moved) throw new Error(NOT_OPEN);
+    published.file = moved;
   } catch (error) {
     staging.discard(candidate, bytes.length);
     throw error;
   }
   // After the move only a reference-aware store sweep can delete the hash. Even
   // if this read fails, another task may successfully reuse it before a retry.
-  readVerified({ path: to, folder, file: candidate.file }, bytes, hash);
+  readVerified(published, bytes, hash);
 }
 
 function emptyFile(path: string, folder: string): WindowsFile {
@@ -158,6 +162,10 @@ export function windowsUploads(home: string, maxRetriesQueued: number) {
   type Pending = WindowsUpload & { movedTo?: string };
   const busy: { upload: Pending; remaining: number; size: number }[] = [];
   let waiting = 0;
+  const keep = (upload: Pending, size: number, remaining: number) => {
+    waiting += size;
+    if (remaining && busy.length < maxRetriesQueued) busy.push({ upload, remaining, size });
+  };
   const discard = (upload: Pending, size: number, remaining = RETRIES_PER_FILE): boolean => {
     // Start with the bytes already received. Even looking up a busy file or its
     // parent can fail, including on the very first attempt to remove it.
@@ -177,8 +185,7 @@ export function windowsUploads(home: string, maxRetriesQueued: number) {
       // Keep the last known charge until we can check the file again. The
       // Windows helper bounds the wait for its own failure across the batch.
     }
-    waiting += size;
-    if (remaining && busy.length < maxRetriesQueued) busy.push({ upload, remaining, size });
+    keep(upload, size, remaining);
     return false;
   };
   let nextScan: "count" | "reclaim" | undefined;
@@ -203,11 +210,36 @@ export function windowsUploads(home: string, maxRetriesQueued: number) {
     }
   };
 
+  const startup = new AbortController();
+  let recovering = false;
+  // Wait only when the scan finds an abandoned file. A cold start must not
+  // hold up the engine or use a file operation's shorter deadline.
+  function startRecovery(): "reclaim" | "count" | "waiting" {
+    const resume = (mode: "reclaim" | "count") => {
+      recovering = false;
+      if (!startup.signal.aborted) accounted = scan(mode);
+    };
+    try {
+      const ready = prepareWindowsFiles(startup.signal);
+      if (!ready) return "reclaim";
+      // Nothing has been discarded or admitted yet. Check all names and
+      // identities again after the wait, even on a launch failure.
+      recovering = true;
+      void ready.then(
+        () => resume("reclaim"),
+        () => resume("count"),
+      );
+      return "waiting";
+    } catch {
+      return "count";
+    }
+  }
+
   // At startup check every abandoned upload. At the limit, use an otherwise idle
   // minute's four retries to reclaim space from files outside the queue. Rotate so a
   // permanent lock can't hide a released file, and never touch a live upload.
   let cursor = 0;
-  function scan(open?: ReadonlyMap<string, unknown>, reclaim = true) {
+  function scan(mode: "startup" | "count" | "reclaim", open?: ReadonlyMap<string, unknown>) {
     let index = 0;
     let nextCursor = cursor;
     let complete = true;
@@ -243,8 +275,15 @@ export function windowsUploads(home: string, maxRetriesQueued: number) {
         if (id !== nameOf(nonce, upload)) continue;
         owned = true;
         const size = Number(info.size);
-        if (!open) discard(upload, size);
-        else if (!reclaim) {
+        if (mode === "startup") {
+          const action = startRecovery();
+          if (action === "waiting") return false;
+          mode = action;
+        }
+        if (!open) {
+          if (mode === "reclaim") discard(upload, size);
+          else keep(upload, size, RETRIES_PER_FILE);
+        } else if (mode === "count") {
           // The queue retains its charge even if a file has disappeared since
           // the last retry. Count a visible queued file just once, at its new size.
           const queued = busy.find((item) => item.upload.path === source);
@@ -266,9 +305,10 @@ export function windowsUploads(home: string, maxRetriesQueued: number) {
     cursor = cursor + RETRIES_PER_MINUTE < index ? nextCursor : 0;
     return complete;
   }
-  let accounted = scan();
+  let accounted = scan("startup");
 
   function fits(room: number, open: ReadonlyMap<string, unknown>): boolean {
+    if (recovering) return false;
     const reclaim = nextScan === "reclaim" && !busy.length;
     if (room >= 0 && nextScan && (!accounted || (reclaim && waiting > room))) {
       nextScan = undefined;
@@ -276,13 +316,14 @@ export function windowsUploads(home: string, maxRetriesQueued: number) {
       waiting = busy.reduce((sum, item) => sum + item.size, 0);
       // Only a full scan establishes the initial count. Later partial scans
       // cannot establish that a previously charged file is gone.
-      if (scan(open, reclaim)) accounted = true;
+      if (scan(reclaim ? "reclaim" : "count", open)) accounted = true;
       else waiting = Math.max(before, waiting);
     }
     return accounted && waiting <= room;
   }
 
   function close(): void {
+    startup.abort();
     if (folder !== usual && parent) removeEmpty(folder, parent);
   }
 
