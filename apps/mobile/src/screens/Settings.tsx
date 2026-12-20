@@ -92,6 +92,12 @@ import {
   type UpdatePress,
 } from "../presentation/engine-update.ts";
 import { Usage, USAGE_TITLE } from "./Usage.tsx";
+import {
+  noPlanLimits,
+  planCard,
+  plansOf,
+  PLAN_SECTION,
+} from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, type Appearance, useTheme } from "../theme/index.ts";
@@ -644,6 +650,7 @@ export function Settings({
     | "accounts"
     | "engineAgents"
     | "engineUpdate"
+    | "usage"
     | DeviceSwitch["stateKey"]
   >;
   now: number;
@@ -780,8 +787,30 @@ export function Settings({
     </RNHostView>
   );
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
+  // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
+  const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
+  const plans = engine && !sample ? plansOf(state.accounts.accounts, state.usage?.limits) : [];
   const index = (
     <Form testID="settings" modifiers={look}>
+      {engine && !sample && (
+        <Group>
+          {plans.map(({ account, name, windows }, at) => {
+            const card = planCard(redact(name), windows, now);
+            return (
+              <LinkRow
+                key={account.id}
+                to="usage"
+                testID={at === 0 ? "usage-open" : `usage-open-${account.id}`}
+                label={redact(name)}
+                line={card?.summary ?? noPlanLimits(account.provider)}
+                lineID={`plan-line-${account.id}`}
+              />
+            );
+          })}
+          {plans.length === 0 && <LinkRow to="usage" label={usageTitle} testID="usage-open" />}
+          <LinkRow to="providers" label={PROVIDERS_TITLE} testID="providers-open" />
+        </Group>
+      )}
       <Group title={engine ? undefined : W.gateway}>
         {sample ? (
           <Words weight="semibold" testID="gateway-details-open">
@@ -825,12 +854,11 @@ export function Settings({
           />
         )}
       </Group>
-      <Group title="Tools">
-        <LinkRow to="usage" label={USAGE_TITLE} testID="usage-open" />
-        {engine && !sample && (
-          <LinkRow to="providers" label={PROVIDERS_TITLE} testID="providers-open" />
-        )}
-      </Group>
+      {(!engine || sample) && (
+        <Group title="Tools">
+          <LinkRow to="usage" label={USAGE_TITLE} testID="usage-open" />
+        </Group>
+      )}
       <Group title="Appearance">
         <LinkRow
           to="messages"
@@ -1008,8 +1036,8 @@ export function Settings({
           />,
         ),
       ),
-    usage: () => usage && titled(USAGE_TITLE, usageBody(usage, null), false, true),
-    "usage-bot": () => usage && titled(USAGE_TITLE, usageBody(usage, usage.botId), false, true),
+    usage: () => usage && titled(usageTitle, usageBody(usage, null), false, true),
+    "usage-bot": () => usage && titled(usageTitle, usageBody(usage, usage.botId), false, true),
   };
   const stack = (
     shown: string[],
@@ -1050,7 +1078,7 @@ export function Settings({
     providers: "providers-back",
   };
   const backAction = usage
-    ? barBack(usage.botId === null ? W.title : USAGE_TITLE, backFromUsage, "usage-back")
+    ? barBack(usage.botId === null ? W.title : usageTitle, backFromUsage, "usage-back")
     : page
       ? barBack(backLabel[page] ?? W.title, goBack, backId[page])
       : null;
