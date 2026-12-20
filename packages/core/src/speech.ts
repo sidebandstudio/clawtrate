@@ -43,6 +43,8 @@ export type SpeechSource = {
    * Everything heard comes to `report`, until the listening is finished or cancelled.
    */
   listen(report: (event: SpeechEvent) => void): SpeechListening;
+  /** Native hide or minimize. Where present this replaces document visibility, which includes occlusion. */
+  onWindowHidden?(listener: () => void): () => void;
   /** Open the system's privacy settings for what was refused. Absent where there are none. */
   openSettings?(what: SpeechAccess): void;
 };
