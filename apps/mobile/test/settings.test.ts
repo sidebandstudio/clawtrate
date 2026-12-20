@@ -19,6 +19,7 @@ import {
   type BotBinding,
   type EngineAgent,
   type GatewayAccount,
+  type ProviderLimits,
   type UsageReport,
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
@@ -35,6 +36,7 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { USAGE_TITLE } from "../src/screens/Usage.tsx";
+import { PLAN_SECTION } from "../../../packages/ui/src/usage/words.ts";
 import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
@@ -180,6 +182,7 @@ function settings(
   more: Partial<Runtime> = {},
   extra: Partial<ClawtrateState> = {},
   onOpenBot: (botId: string) => void = () => {},
+  onAddMachine?: () => void,
 ) {
   const redact = (text: string) => text;
   const runtime = {
@@ -205,6 +208,7 @@ function settings(
           fullScreen: shape?.hasHinge === true,
           onClose,
           onOpenBot,
+          onAddMachine,
         }),
       ),
     );
@@ -602,6 +606,57 @@ describe("Settings' device switches on iPhone", () => {
     });
 });
 
+it("#3721: Machines reconnects only the chosen computer and can add another pairing", () => {
+  const machines = createStore<readonly Runtime[]>([]);
+  const add = vi.fn();
+  const session = {
+    computer: "Garden Mac",
+    host: "garden.example",
+    name: "iPhone",
+    forget: vi.fn(),
+  };
+  const connection = {
+    ...initialState.connection,
+    computer: session.computer,
+    status: "disconnected" as const,
+    gatewayUrl: "wss://garden.example/ws",
+  };
+  const row = (generation: number) =>
+    ({
+      generation,
+      engine: true,
+      engineSession: session,
+      machines,
+      client: { state: { connection } },
+      send: vi.fn(async () => {}),
+      redact: (s: string) => s,
+    }) as unknown as Runtime;
+  const one = row(1),
+    two = row(2);
+  machines.set([one, two]);
+  const { renderer } = settings(
+    vi.fn(),
+    connection,
+    null,
+    () => {},
+    undefined,
+    true,
+    one,
+    {},
+    undefined,
+    add,
+  );
+  press(renderer, "gateway-details-open");
+  press(renderer, "machine-open-2");
+  expect(titles(renderer)).toEqual(["Garden Mac 2"]);
+  press(renderer, "reconnect");
+  expect(two.send).toHaveBeenCalledWith(expect.objectContaining({ type: "retry" }));
+  expect(one.send).not.toHaveBeenCalled();
+  back(renderer);
+  press(renderer, "add-machine");
+  expect(add).toHaveBeenCalledOnce();
+});
+
 it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machines leads to the machine's connection state, details, actual access and Forget (Simulator: the engine's F-002 join and F-003 F-009 Machines checks)", async () => {
   const session = { computer: "Garden Mac", host: "garden.example:4410", name: "Pip's iPhone" };
   const { renderer } = settings(
@@ -639,9 +694,9 @@ it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machine
     "gateway-version": "Clawtrate 0.4.0",
   };
   expect(rows()).toEqual([
-    "gateway-details-open",
     "usage-open",
     "providers-open",
+    "gateway-details-open",
     "bubbles-open",
     "licenses-open",
     "settings-close",
@@ -990,6 +1045,7 @@ async function usageSettings(
       bots?: ClawtrateState["bots"];
       connection?: Partial<ClawtrateState["connection"]>;
       engineAgents?: EngineAgent[];
+      accounts?: ClawtrateState["accounts"];
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -1000,6 +1056,7 @@ async function usageSettings(
         bots: next.bots ?? state.bots,
         connection: { ...state.connection, ...next.connection },
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
+        ...(next.accounts && { accounts: next.accounts }),
       };
       await act(async () => renderer.update(tree()));
     },
@@ -1019,10 +1076,10 @@ it("F-664: Machines under full-screen Usage leaves VoiceOver until it is visible
     await screen.render({ layout: wide });
     await screen.button("usage-open");
     await screen.button("gateway-details-open");
-    expect(titles(screen.renderer)).toEqual(["Machines", USAGE_TITLE]);
+    expect(titles(screen.renderer)).toEqual(["Machines", PLAN_SECTION]);
     expect(hidden(screen.byId("machine-open"))).toBe(false);
     await screen.render({ layout: { kind: "stack" } });
-    expect(titles(screen.renderer)).toEqual([USAGE_TITLE]);
+    expect(titles(screen.renderer)).toEqual([PLAN_SECTION]);
     expect(() => screen.byId("machine-open")).toThrow();
     expect(hidden(screen.byId("usage-screen"))).toBe(false);
     await screen.back();
@@ -1079,7 +1136,7 @@ it.each(["horizontal", "vertical"] as const)(
       // With no vertical bar, Usage's Back is the system's on its pane, and it says Settings.
       if (vertical) await pressBar("usage-back");
       else {
-        expect(titles(renderer)).toEqual([expect.any(String), USAGE_TITLE]);
+        expect(titles(renderer)).toEqual([expect.any(String), PLAN_SECTION]);
         const under = right!.findAll((node) => (node.type as string) === "Toolbar")[0]!;
         expect(modifierOf(under.props, "navigationTitle")).toBe(SETTINGS_WORDS.title);
         await screen.back();
@@ -1194,7 +1251,10 @@ describe("Usage in iPhone Settings", () => {
         node.props.accessibilityLabel?.startsWith("Example provider's weekly limit"),
       );
       expect(limit.props.accessible).toBe(true);
-      expect(limit.props.accessibilityLabel).toMatch(/80% used, as of .+, resets Nov 20\./);
+      // A window that resets within a day says the time.
+      expect(limit.props.accessibilityLabel).toMatch(
+        /80% used, as of .+, resets (?:today|tomorrow) at \d+:\d\d\s[AP]M\./,
+      );
       const bar = (inRow: ReactTestInstance) =>
         inRow.find((node) => ["Gauge", "ProgressView"].includes(node.type as string));
       const limitBar = bar(limit);
@@ -1546,7 +1606,7 @@ describe("iPhone Settings on the engine", () => {
       )
       .map((node) => node.props.testID);
 
-  it("has no Home and chats page, and keeps Usage; a gateway still has them", () => {
+  it("#3706: has no Home and chats page, and opens on the plans with Subscriptions; a gateway still has them", () => {
     const store = { get: () => null, set: () => {} };
     const gateway = settings(vi.fn(), connected).renderer;
     expect(rows(gateway)).toContain("conversation-open");
@@ -1555,7 +1615,72 @@ describe("iPhone Settings on the engine", () => {
     expect(rows(engine)).not.toContain("conversation-open");
     expect(rows(engine)).toContain("usage-open");
     expect(sectionTitles(engine)).not.toContain("Chats");
-    expect(sectionTitles(engine)).toContain("Tools");
+    expect(sectionTitles(engine)).not.toContain("Tools");
+    expect(rows(engine)).toContain("providers-open");
+    expect(rows(engine).indexOf("usage-open")).toBeLessThan(rows(engine).indexOf("providers-open"));
+  });
+
+  it("#3706: a row a plan on top of Settings, by its one name, with its share, its reset as a time, or plain words", () => {
+    const account = (id: string, title: string): GatewayAccount => ({
+      id,
+      provider: id.split(":")[0]!,
+      label: null,
+      type: null,
+      status: "ok",
+      expiresAt: null,
+      kind: "subscription",
+      made: null,
+      keptBy: null,
+      logoutSupported: false,
+      title,
+    });
+    // An hour after the epoch, as the sheet's clock is 0.
+    const resetAt = 3_600_000;
+    const extra = {
+      accounts: {
+        ...initialState.accounts,
+        status: "ready" as const,
+        accounts: [
+          account("codex:codex", "Your ChatGPT plan"),
+          account("claude:claude", "Your Claude plan"),
+        ],
+      },
+      usage: {
+        ...initialState.usage!,
+        limits: {
+          status: "ok" as const,
+          updatedAt: null,
+          refreshing: false,
+          providers: [
+            {
+              provider: "codex",
+              displayName: "Codex",
+              account: "codex:codex",
+              error: null,
+              windows: [{ label: "5-hour", usedPercent: 42, resetAt }],
+            },
+          ],
+        },
+      },
+    };
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, {}, extra);
+    const label = (id: string) =>
+      modifierOf(
+        renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id)
+          .props,
+        "accessibilityLabel",
+      ) as string;
+    expect(label("usage-open")).toBe(
+      `Your ChatGPT plan, 42% used · resets ${new Date(resetAt).toDateString() === new Date(0).toDateString() ? "today" : "tomorrow"} at ${new Date(resetAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
+    );
+    expect(label("usage-open-claude:claude")).toBe(
+      "Your Claude plan, Claude hasn't shared this plan's limits yet.",
+    );
+    expect(rows(renderer).slice(0, 3)).toEqual([
+      "usage-open",
+      "usage-open-claude:claude",
+      "providers-open",
+    ]);
   });
 
   it("Machines: the row names the machine and its state, its page how it's reached with no Add, and the machine's page Forget it", () => {
@@ -1790,7 +1915,7 @@ describe("iPhone Settings on the engine", () => {
     }
   });
 
-  it("#3064: on the engine, Usage names only the installed agents that never report limits, as the desktop does", async () => {
+  it("#3064 #3706: on the engine, Usage names each plan, says plainly where one has no limits, and names only the installed agents that never report them", async () => {
     const read = async (command: BridgeCommand) =>
       command.type === "readUsageLimits"
         ? parseLimits({
@@ -1807,6 +1932,19 @@ describe("iPhone Settings on the engine", () => {
             ],
           })
         : readUsage(command);
+    // The engine names the subscription each entry is of.
+    const engineRead = async (command: BridgeCommand) => {
+      const answer = await read(command);
+      return command.type === "readUsageLimits"
+        ? {
+            ...(answer as ProviderLimits),
+            providers: (answer as ProviderLimits).providers.map((each) => ({
+              ...each,
+              account: `${each.provider}:${each.provider}`,
+            })),
+          }
+        : answer;
+    };
     const agent = (agent: string, state: EngineAgent["state"]) => ({ agent, state }) as EngineAgent;
     for (const [agents, line] of [
       [[], null],
@@ -1819,15 +1957,29 @@ describe("iPhone Settings on the engine", () => {
         "OpenCode and Kiro don't report their limits.",
       ],
     ] as const) {
-      const screen = await usageSettings(read, undefined, undefined, true);
+      const screen = await usageSettings(engineRead, undefined, undefined, true);
       try {
+        const own = (agent: string): GatewayAccount => ({
+          id: `${agent}:${agent}`,
+          provider: agent,
+          label: null,
+          type: null,
+          status: "ok",
+          expiresAt: null,
+          kind: "subscription",
+          made: null,
+          keptBy: null,
+          logoutSupported: false,
+        });
         await screen.render({
           connection: { engine: true, computer: "Garden Mac" },
           engineAgents: [...agents],
+          accounts: { ...initialState.accounts, accounts: [own("codex"), own("claude")] },
         });
         await screen.button("usage-open");
-        expect(textOf(screen.byId("usage-limits-silent"))).toBe(
-          "No limits reported for Claude Code.",
+        expect(textOf(screen.byId("usage-plan-codex:codex"))).toBe("Your ChatGPT plan40% used");
+        expect(textOf(screen.byId("usage-plan-claude:claude"))).toBe(
+          "Your Claude planClaude hasn't shared this plan's limits yet.",
         );
         const never = screen.renderer.root.findAll(
           (node) => typeof node.type === "string" && node.props.testID === "usage-limits-never",
@@ -1909,12 +2061,14 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(byRole(renderer, "header", "Claude Code")).toHaveLength(1);
     expect(byRole(renderer, "header", "Codex")).toHaveLength(1);
     expect(line(renderer, "claude:claude")).toBe(
-      "Claude Code\u00a0·\u00a0Max, 1 bot · New bots start here",
+      "Your Claude plan\u00a0·\u00a0Max, Claude Code · 1 bot · New bots start here, Signed in",
     );
-    expect(line(renderer, "claude:work")).toBe("Claude Code\u00a0·\u00a0Work, 1 bot");
-    expect(line(renderer, "codex:codex")).toBe("Codex\u00a0·\u00a0Default, Signed out.");
+    expect(line(renderer, "claude:work")).toBe(
+      "Your Claude plan\u00a0·\u00a0Work, Claude Code · 1 bot, Signed in",
+    );
+    expect(line(renderer, "codex:codex")).toBe("Your ChatGPT plan, Signed out.");
     expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
-      "To sign in, open Providers in Clawtrate on your computer.",
+      "To sign in, open Subscriptions in Clawtrate on your computer.",
     );
     // An agent's own takes no name; an added one does.
     expect(
@@ -2917,7 +3071,7 @@ describe("#3453: Settings as a system grouped list", () => {
     const engine = pages(true);
     opens(engine, [
       ["gateway-details-open", "Machines"],
-      ["providers-open", "Providers"],
+      ["providers-open", "Subscriptions"],
     ]);
     press(engine, "gateway-details-open");
     opens(engine, [["machine-open", "Garden Mac"]], ["Machines"]);

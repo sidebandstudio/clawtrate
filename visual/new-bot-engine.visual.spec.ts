@@ -18,6 +18,9 @@ import {
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
+/** Codex's own subscription, by its one name: "Your ChatGPT plan", or beside Work its "· Default". */
+const CHATGPT = /^Your ChatGPT plan(\s·\sDefault)?,/;
+
 /** New bot's Runs on step on the engine, with "Your ChatGPT plan" chosen: its radio group. */
 async function accountStep(page: Page, theme: Theme = "dark") {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, theme);
@@ -28,13 +31,13 @@ async function accountStep(page: Page, theme: Theme = "dark") {
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
-  await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
-  await expect(choices.getByRole("radio", { name: /^Your ChatGPT plan/ })).toBeChecked();
+  await choices.getByRole("radio", { name: CHATGPT }).click();
+  await expect(choices.getByRole("radio", { name: CHATGPT })).toBeChecked();
   // Each account beside its agent's logo, one that can't answer too; its name is its own.
   for (const [name, logo] of [
-    [/^Your ChatGPT plan/, "codex"],
-    [/^Your Claude Max plan/, "claude-code"],
-    [/^Work/, "codex"],
+    [CHATGPT, "codex"],
+    [/^Your Claude plan,/, "claude-code"],
+    [/^Your ChatGPT plan\s·\sWork,/, "codex"],
   ] as const)
     await expect(
       choices.getByRole("radio", { name }).locator(`.agent-tile[data-logo="${logo}"] svg`),
@@ -221,7 +224,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
-      await choices.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
+      await choices.getByRole("radio", { name: CHATGPT }).click();
       await expect(newBot(page).getByTestId("model-plain")).toHaveCount(0);
       await expect(newBot(page).getByTestId("model-select")).toHaveAccessibleName(
         "Model: Codex's default",
@@ -259,7 +262,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(
         newBot(page)
           .getByRole("radiogroup", { name: "Subscriptions" })
-          .getByRole("radio", { name: /^Your ChatGPT plan/ }),
+          .getByRole("radio", { name: CHATGPT }),
       ).toBeVisible();
       await page.mouse.move(0, 0);
       await settle(page);
@@ -324,7 +327,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const dialog = newBot(page);
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
       const choices = dialog.getByRole("radiogroup", { name: "Subscription" });
-      await expect(choices.getByRole("radio", { name: /^Your ChatGPT plan/ })).toBeChecked();
+      await expect(choices.getByRole("radio", { name: CHATGPT })).toBeChecked();
       for (const name of [/Not on this Mac$/, /Not signed in$/])
         await expect(choices.getByRole("radio", { name })).toBeDisabled();
       await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
