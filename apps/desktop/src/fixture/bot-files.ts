@@ -18,7 +18,7 @@ import {
   type HandedSaveResult,
   type SaveResult,
 } from "@clawtrate/core";
-import { reviewsDraftPdf } from "../../../../tools/dev-gateway/src/scripted-files.ts";
+import { reviewsDraftPdf } from "../../../../tools/scripted-files.ts";
 import {
   KINDS_BROKEN_JSON,
   KINDS_DEEP_JSON,

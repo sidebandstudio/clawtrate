@@ -6,8 +6,8 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
+    - button "Your plan"
+    - button "Subscriptions"
     - button "Machines"
     - button "General"
     - button "Appearance"
@@ -23,5 +23,8 @@
   - text: Running
   - button "Add a machine Over SSH, or with a setup code"
   - button "Phones and other apps Connect a phone to this Mac"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
   - status
 - status

@@ -4,7 +4,7 @@
 // nothing newer began after it was sent; an unknown outcome stays unknown
 // until a read-back sent after it returns. At most one decision is on its way,
 // except that a Deny may follow an allow.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession } from "../src/bridge.ts";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
 import { GatewayError, until, type FakeGateway } from "./fake-gateway.ts";
@@ -455,10 +455,18 @@ const STEPS = 18;
 
 describe("F-163: decision attempts over interleavings", () => {
   it(`hold over ${SEQUENCES} seeded interleavings of ${STEPS} steps`, async () => {
-    for (let seed = 1; seed <= SEQUENCES; seed += 1) {
-      await interleaving(seed);
+    // Both ends use timers. Advance to each reply or reconnect in order,
+    // letting pending promises settle between timers.
+    vi.useFakeTimers();
+    try {
+      vi.setTimerTickMode("nextTimerAsync");
+      for (let seed = 1; seed <= SEQUENCES; seed += 1) {
+        await interleaving(seed);
+      }
+    } finally {
+      vi.useRealTimers();
     }
-  }, 240_000);
+  });
 });
 
 /**

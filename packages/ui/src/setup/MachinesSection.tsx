@@ -14,7 +14,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
+import {
+  PhoneCodeSheet,
+  PhoneQr,
+  PHONE_SHEET_WORDS,
+  type ShownPhoneCode,
+} from "../PhoneCodeSheet.tsx";
 import { useMachineChange } from "../machine-change.ts";
 import {
   phoneRowKey,
@@ -177,6 +182,36 @@ function listState(machine: Machine, waiting: string | null) {
   return null;
 }
 
+const TESTFLIGHT = "https://testflight.apple.com/join/eHGeScRV";
+
+function IPhoneDownload() {
+  const [shown, setShown] = useState(false);
+  const codeId = useId();
+  return (
+    <div className="facts settings-card">
+      <div className="settings-card-row mh-iphone">
+        <a href={TESTFLIGHT} target="_blank" rel="noopener noreferrer">
+          {W.iphone}
+        </a>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          aria-controls={codeId}
+          aria-expanded={shown}
+          onClick={() => setShown(!shown)}
+        >
+          {shown ? W.hideDownload : W.showDownload}
+        </button>
+      </div>
+      <section id={codeId} className="mh-iphone-code" hidden={!shown}>
+        {shown && <PhoneQr text={TESTFLIGHT} label={W.downloadQr} />}
+        {W.scanDownload}
+      </section>
+    </div>
+  );
+}
+
 /** Panel 9: the machines, Add a machine, and a phone for where the bots live. */
 function MachinesList({
   machines,
@@ -318,6 +353,7 @@ function MachinesList({
           </div>
         </div>
       )}
+      <IPhoneDownload />
     </div>
   );
 }
