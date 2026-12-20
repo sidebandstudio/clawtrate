@@ -154,7 +154,7 @@
   - button "Fill in an example"
   - textbox "First request":
     - /placeholder: Something for Viral to do now
-  - paragraph: Optional. With nothing here, Create opens Viral's chat and sends nothing.
+  - paragraph: Optional. Leave it empty and Create just opens Viral's chat.
   - contentinfo:
     - button "Create"
   - status

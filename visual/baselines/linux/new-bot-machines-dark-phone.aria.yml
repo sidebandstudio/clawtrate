@@ -21,12 +21,13 @@
       - listitem:
         - radio "Your ChatGPT plan · Work, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Work Through Codex on this Mac. Not signed in
   - heading "Model" [level=4]
-  - 'button "Model: Codex picks"': Model Codex picks
-  - 'button "How hard it thinks: Medium"': How hard it thinks Medium
-  - heading "Ask before changes" [level=4]
-  - radiogroup "Ask before changes":
-    - radio "Ask me first" [checked]
-    - radio "Let it work without asking"
+  - 'button "Model: Codex''s default"': Model Codex's default
+  - 'button "Effort: Medium"': Effort Medium
+  - text: First request
+  - button "Fill in an example"
+  - textbox "First request":
+    - /placeholder: Something for Wren to do now
+  - paragraph: Optional. Leave it empty and Create just opens Wren's chat.
   - contentinfo:
-    - button "Create and set up"
+    - button "Create"
   - status

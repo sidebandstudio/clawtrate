@@ -1,6 +1,6 @@
-// New bot's optional first request (#3734): kept apart from the job and the subscription, sent
-// only by Create and ask, exactly as written, once; and a Create whose answer was lost tried
-// again under the same id, with what it sent kept as it was shown.
+// New bot's optional first request (#3734), and first setup's: kept apart from the job and the
+// subscription, sent only by Create and ask, exactly as written, once; and a Create whose answer
+// was lost tried again under the same id, with what it sent kept as it was shown.
 import {
   CHANGED_WHILE_CHOOSING,
   HostReplyLost,
@@ -27,6 +27,7 @@ import {
   FIRST_REQUEST_EXAMPLE,
   firstRequestAsk,
   keptAttempt,
+  listedSince,
   requestLine,
   unconfirmedWords,
 } from "../src/bots/first-request.ts";
@@ -96,33 +97,48 @@ const connection: ConnectionState = {
   computer: "this Mac",
 };
 
-/** New bot drawn on its Runs on step, with Ada's job, the plan chosen and `request` typed. */
-function draw(request: string | undefined) {
-  remember("new-bot", {
-    draft: {
-      name: "Ada",
+/**
+ * New bot drawn on its Runs on step, with Ada's job, the plan chosen and `request` typed; or, with
+ * `first`, first setup with Juniper's job and the plan chosen.
+ */
+function draw(request: string | undefined, first = false) {
+  const typed = request === undefined ? {} : { request };
+  if (first)
+    remember("first-bot", {
+      target: READ.target,
+      url: connection.gatewayUrl,
+      gatewayId: READ.gatewayId,
+      name: "Juniper",
       job: "Keeps my reading list.",
-      picture: null,
       account: CODEX.id,
-      model: "default",
-      effort: null,
-      ...(request === undefined ? {} : { request }),
-    },
-    step: "account",
-  });
+      ...typed,
+    });
+  else
+    remember("new-bot", {
+      draft: {
+        name: "Ada",
+        job: "Keeps my reading list.",
+        picture: null,
+        account: CODEX.id,
+        model: "default",
+        effort: null,
+        ...typed,
+      },
+      step: "account",
+    });
+  const state = { ...initialState, accounts, connection };
   const bridge = {
     send: () => Promise.resolve(),
     invoke: () => new Promise(() => {}),
-    getState: () => ({ ...initialState, accounts, connection }),
+    getState: () => state,
     subscribe: () => () => {},
   } as unknown as ClawtrateBridge;
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(NewBot, {
-        accounts,
-        bots: [],
-        connection,
+        state,
+        first,
         onClose: () => {},
         onCreated: () => {},
       }),
@@ -144,6 +160,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   remember("new-bot", null);
+  remember("first-bot", null);
   attemptDone();
 });
 
@@ -154,9 +171,7 @@ describe("New bot's first request", () => {
       expect(button(html, "create")?.[1]).toBe(CREATE);
       expect(button(html, "create-only")).toBeNull();
       expect(text(html)).toContain(requestLine("Ada", ""));
-      expect(text(html)).toContain(
-        "Optional. With nothing here, Create opens Ada's chat and sends nothing.",
-      );
+      expect(text(html)).toContain("Optional. Leave it empty and Create just opens Ada's chat.");
       // The example is one press away; there is no ask to set up.
       expect(text(html)).toContain(FILL_EXAMPLE);
       expect(text(html)).not.toContain("Create and set up");
@@ -168,9 +183,7 @@ describe("New bot's first request", () => {
     expect(button(html, "create")?.[1]).toBe(CREATE_AND_ASK);
     expect(button(html, "create-only")?.[1]).toBe(CREATE);
     expect(html).toContain(`>${FIRST_REQUEST_EXAMPLE.replaceAll("'", "&#x27;")}</textarea>`);
-    expect(text(html)).toContain(
-      "Create and ask sends exactly this to Ada, once. Create sends nothing.",
-    );
+    expect(text(html)).toContain("Create and ask sends this to Ada once. Create sends nothing.");
     // A filled field offers no example over what was written.
     expect(text(html)).not.toContain(FILL_EXAMPLE);
     // The job and the subscription are their own: the request is neither.
@@ -219,33 +232,53 @@ describe("New bot's first request", () => {
   });
 
   it("#3734: every try of a Create goes under its id until the engine answers it", () => {
-    const first = attemptFor(null);
-    expect(first.unconfirmed).toBe(false);
+    const first = attemptFor(null, true, ["otto"]);
+    expect(first).toMatchObject({ unconfirmed: false, ask: true, listed: ["otto"] });
     expect(keptAttempt()).toEqual(first);
-    // Its answer was lost: the next try is the same Create.
+    // Its answer was lost: the next try is the same Create, now Create alone if so pressed.
     const lost = attemptAfter(first, new Error("The engine didn't confirm it."));
-    expect(lost).toEqual({ id: first.id, unconfirmed: true });
-    expect(attemptFor(lost).id).toBe(first.id);
+    expect(lost).toEqual({ ...first, unconfirmed: true });
+    expect(attemptFor(lost, false, ["otto"])).toEqual({
+      id: first.id,
+      unconfirmed: true,
+      ask: false,
+      listed: ["otto"],
+    });
     // A try that never went says nothing new of the first: still the same Create, unconfirmed.
     const unsent = attemptAfter(lost!, new Error("Not connected to the engine."));
-    expect(unsent).toEqual({ id: first.id, unconfirmed: true });
+    expect(unsent).toEqual({ ...first, unconfirmed: true });
     expect(keptAttempt()).toEqual(unsent);
     // The engine answered: refused, the next press is a new Create.
     expect(attemptAfter(unsent!, new Error("A bot is already called Ada."))).toBeNull();
     expect(keptAttempt()).toBeNull();
-    expect(attemptFor(null).id).not.toBe(first.id);
+    expect(attemptFor(null, false, []).id).not.toBe(first.id);
     // Made: the next New bot is a new Create.
     attemptDone();
     expect(keptAttempt()).toBeNull();
   });
 
+  it("#3734: an unconfirmed Create is tried again by itself only once a bot is listed that wasn't when it went", () => {
+    const went = attemptFor(null, true, ["otto"]);
+    const lost = attemptAfter(went, new Error("The engine didn't confirm it."));
+    // Nothing new listed, or a confirmed Create: nothing goes by itself.
+    expect(listedSince(lost, [{ id: "otto" }])).toBe(false);
+    expect(listedSince(went, [{ id: "otto" }, { id: "ada" }])).toBe(false);
+    expect(listedSince(null, [{ id: "ada" }])).toBe(false);
+    // A bot listed since, whatever its name: the engine is asked, under the Create's id.
+    expect(listedSince(lost, [{ id: "otto" }, { id: "ada" }])).toBe(true);
+    // Its try lists that bot as seen: it isn't tried again for the same bot.
+    const again = attemptFor(lost, true, ["otto", "ada"]);
+    expect(again.id).toBe(went.id);
+    expect(listedSince(again, [{ id: "otto" }, { id: "ada" }])).toBe(false);
+  });
+
   it("#3734: a Create found waiting on opening is shown unconfirmed, with what it sent held", () => {
-    const kept = attemptFor(null);
+    const kept = attemptFor(null, true, []);
     const html = draw("Plan my week.");
     expect(keptAttempt()).toEqual(kept);
     expect(text(html)).toContain(unconfirmedWords("Ada"));
     expect(text(html)).toContain(
-      "Clawtrate couldn't confirm that Ada was made. Try again: if it was, it opens, and no second one is made.",
+      "Couldn't confirm Ada was made. Try again: if it was, Ada opens and no second one is made.",
     );
     expect(html).toContain('data-testid="create-unconfirmed"');
     // What the Create sent stays as shown: no way back to the name and job, the plan held.
@@ -255,5 +288,24 @@ describe("New bot's first request", () => {
     // The request is not part of the Create: it can still be changed, and is still offered.
     expect(html).not.toMatch(/<textarea[^>]*id="b-request"[^>]*disabled/);
     expect(button(html, "create")?.[1]).toBe(CREATE_AND_ASK);
+  });
+
+  it("#3734: first setup has the same first request, and with a job it offers no ask to set up", () => {
+    const blank = draw(undefined, true);
+    expect(text(blank)).toContain("Make your first bot");
+    expect(button(blank, "create")?.[1]).toBe("Create bot");
+    expect(button(blank, "create-only")).toBeNull();
+    expect(text(blank)).toContain(FILL_EXAMPLE);
+    expect(text(blank)).toContain(requestLine("Juniper", "", "Create bot"));
+    expect(text(blank)).toContain(
+      "Optional. Leave it empty and Create bot just opens Juniper's chat.",
+    );
+    expect(text(blank)).not.toContain("Create and set up");
+    const asked = draw("Plan my week.", true);
+    expect(button(asked, "create")?.[1]).toBe(CREATE_AND_ASK);
+    expect(button(asked, "create-only")?.[1]).toBe("Create bot");
+    expect(text(asked)).toContain(
+      "Create and ask sends this to Juniper once. Create bot sends nothing.",
+    );
   });
 });

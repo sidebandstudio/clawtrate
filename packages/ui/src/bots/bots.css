@@ -125,6 +125,11 @@
   flex: 1;
 }
 
+/* The line under the first request, scrolled into view, stays whole and clear of the edge. */
+#b-request-line {
+  scroll-margin-block: 12px;
+}
+
 /* A sentence under a title, or between blocks. */
 .b-lead {
   margin: 0 0 var(--space-4);

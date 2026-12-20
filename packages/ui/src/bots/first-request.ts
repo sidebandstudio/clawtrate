@@ -1,8 +1,9 @@
-// New bot's optional first request (#3734): something for the new bot to do now, apart from its
-// job (what it does over time, kept as its instructions) and from the subscription it runs on.
-// Create makes the bot and sends nothing; Create and ask makes it and sends the request, exactly
-// as written, once, in its main conversation. A Create whose answer was lost is tried again under
-// the same id, so the engine answers it with the bot it made, never a second one.
+// New bot's optional first request (#3734), and first setup's: something for the new bot to do
+// now, apart from its job (what it does over time, kept as its instructions) and from the
+// subscription it runs on. Create makes the bot and sends nothing; Create and ask makes it and
+// sends the request, exactly as written, once, in its main conversation. A Create whose answer was
+// lost is tried again under the same id, so the engine answers it with the bot it made, never a
+// second one.
 
 import {
   CHANGED_WHILE_CHOOSING,
@@ -18,7 +19,7 @@ export const FIRST_REQUEST = "First request";
 export const FILL_EXAMPLE = "Fill in an example";
 /** The one example a press fills in: useful whatever the bot's job is, and safe to send as is. */
 export const FIRST_REQUEST_EXAMPLE =
-  "Tell me what you'll do first, and what you need from me to start.";
+  "Tell me what you'll do first and what you need from me to start. Keep it short.";
 export const CREATE = "Create";
 export const CREATE_AND_ASK = "Create and ask";
 /** As long as a message the composer sends. */
@@ -26,15 +27,15 @@ export const MAX_FIRST_REQUEST_CHARS = MAX_MESSAGE_CHARS;
 
 export const requestPlaceholder = (bot: string) => `Something for ${bot} to do now`;
 
-/** The line under the field: what each button sends. */
-export const requestLine = (bot: string, request: string) =>
+/** The line under the field: what each button sends. `plain`: the button that sends nothing. */
+export const requestLine = (bot: string, request: string, plain = CREATE) =>
   requestGiven(request)
-    ? `${CREATE_AND_ASK} sends exactly this to ${bot}, once. ${CREATE} sends nothing.`
-    : `Optional. With nothing here, ${CREATE} opens ${bot}'s chat and sends nothing.`;
+    ? `${CREATE_AND_ASK} sends this to ${bot} once. ${plain} sends nothing.`
+    : `Optional. Leave it empty and ${plain} just opens ${bot}'s chat.`;
 
 /** Said above Create when the last Create's answer never came. */
 export const unconfirmedWords = (bot: string) =>
-  `Clawtrate couldn't confirm that ${bot} was made. Try again: if it was, it opens, and no second one is made.`;
+  `Couldn't confirm ${bot} was made. Try again: if it was, ${bot} opens and no second one is made.`;
 
 /** The new bot's chat, when its first request couldn't be sent: the request is kept, to send. */
 export const requestNotSentWords = (bot: string) => `Your first request to ${bot} wasn't sent.`;
@@ -73,18 +74,43 @@ export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "ref
  * sends, and whether an answer was lost (`unconfirmed`). Kept until the app quits, as the draft
  * is, so a dialog closed while it waits tries the same Create when it opens again.
  */
-export type CreateAttempt = { id: string; unconfirmed: boolean };
+export type CreateAttempt = {
+  id: string;
+  unconfirmed: boolean;
+  /** Its last try was Create and ask: the request goes once the bot is made. */
+  ask: boolean;
+  /** The bots listed when its last try went. */
+  listed: readonly string[];
+};
 
 const KEPT = "new-bot-create";
 
 export const keptAttempt = () => recall<CreateAttempt>(KEPT);
 
-/** The attempt a press sends under: the one standing, or a new one. */
-export function attemptFor(standing: CreateAttempt | null): CreateAttempt {
-  const attempt = standing ?? { id: randomId(), unconfirmed: false };
+/** The attempt a try sends under: the one standing, or a new one; Create and ask or not. */
+export function attemptFor(
+  standing: CreateAttempt | null,
+  ask: boolean,
+  listed: readonly string[],
+): CreateAttempt {
+  const attempt = {
+    id: standing?.id ?? randomId(),
+    unconfirmed: standing?.unconfirmed ?? false,
+    ask,
+    listed,
+  };
   remember(KEPT, attempt);
   return attempt;
 }
+
+/**
+ * Whether an unconfirmed Create should be tried again by itself: a bot is listed that wasn't when
+ * its last try went, so it may be the one it made. Nothing listed says which Create made a bot, so
+ * the try asks the engine, under the Create's own id: the engine answers with the bot that id
+ * made, never one matched by name.
+ */
+export const listedSince = (attempt: CreateAttempt | null, bots: readonly { id: string }[]) =>
+  attempt?.unconfirmed === true && bots.some((bot) => !attempt.listed.includes(bot.id));
 
 /**
  * What stands after a Create failed: nothing once the engine refused it, so the next press is a

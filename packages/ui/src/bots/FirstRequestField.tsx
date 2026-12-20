@@ -1,6 +1,7 @@
-// New bot's optional first request (#3734), on its Runs on step above Create: the field, the
-// example a press fills in, and the line that says what each button sends.
+// New bot's optional first request (#3734), on its Runs on step above Create, and first setup's:
+// the field, the example a press fills in, and the line that says what each button sends.
 
+import { useLayoutEffect, useRef } from "react";
 import {
   FILL_EXAMPLE,
   FIRST_REQUEST,
@@ -14,20 +15,37 @@ import {
 export function FirstRequestField({
   bot,
   request,
+  plain,
   disabled,
   onChange,
 }: {
   /** The new bot's name, as the dialog shows it. */
   bot: string;
   request: string;
+  /** The button beside Create and ask, which sends nothing; Create unless it says more. */
+  plain?: string;
   disabled: boolean;
   onChange: (request: string) => void;
 }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const line = useRef<HTMLParagraphElement>(null);
+  const given = requestGiven(request);
+  // While a request is typed the field grows: the line under it, which says what each button
+  // sends, stays in view with it.
+  useLayoutEffect(() => {
+    if (given && document.activeElement === field.current)
+      line.current?.scrollIntoView?.({ block: "nearest" });
+  }, [request, given]);
+  // Arriving with a request already written, as on again from the step before: its line in view.
+  useLayoutEffect(() => {
+    if (given) line.current?.scrollIntoView?.({ block: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <>
       <div className="b-job-label">
         <label htmlFor="b-request">{FIRST_REQUEST}</label>
-        {!requestGiven(request) && (
+        {!given && (
           <button
             type="button"
             className="button"
@@ -38,12 +56,12 @@ export function FirstRequestField({
               onChange(FIRST_REQUEST_EXAMPLE);
               // Ready to edit, at its end.
               requestAnimationFrame(() => {
-                const field = document.getElementById("b-request");
-                if (!(field instanceof HTMLTextAreaElement)) return;
-                field.focus();
-                field.setSelectionRange(field.value.length, field.value.length);
+                const filled = field.current;
+                if (!filled) return;
+                filled.focus();
+                filled.setSelectionRange(filled.value.length, filled.value.length);
                 // The line under it says what each button sends: keep it in view too.
-                document.getElementById("b-request-line")?.scrollIntoView?.({ block: "nearest" });
+                line.current?.scrollIntoView?.({ block: "nearest" });
               });
             }}
           >
@@ -52,6 +70,7 @@ export function FirstRequestField({
         )}
       </div>
       <textarea
+        ref={field}
         className="input b-job"
         id="b-request"
         data-testid="first-request"
@@ -63,8 +82,8 @@ export function FirstRequestField({
         aria-describedby="b-request-line"
         onChange={(event) => onChange(event.target.value)}
       />
-      <p className="b-hint" id="b-request-line" data-testid="first-request-line">
-        {requestLine(bot, request)}
+      <p className="b-hint" id="b-request-line" data-testid="first-request-line" ref={line}>
+        {requestLine(bot, request, plain)}
       </p>
     </>
   );

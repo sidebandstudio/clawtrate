@@ -11,11 +11,12 @@
       - listitem:
         - radio "Your ChatGPT plan, Through Codex on Studio" [checked]: Your ChatGPT plan Through Codex on Studio.
   - heading "Model" [level=4]
-  - paragraph: Codex picks
-  - heading "Ask before changes" [level=4]
-  - radiogroup "Ask before changes":
-    - radio "Ask me first" [checked]
-    - radio "Let it work without asking"
+  - paragraph: Codex's default
+  - text: First request
+  - button "Fill in an example"
+  - textbox "First request":
+    - /placeholder: Something for Wren to do now
+  - paragraph: Optional. Leave it empty and Create just opens Wren's chat.
   - contentinfo:
-    - button "Create and set up"
+    - button "Create"
   - status

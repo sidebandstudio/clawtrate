@@ -550,7 +550,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await plan.click();
       await expect(dialog.getByTestId("model-select")).toHaveCount(0);
       await picture(dialog, `new-bot-studio-dark-${size.name}.png`);
-      await dialog.getByTestId("create").click();
+      // A first request, so Create and ask has something to send on the chosen machine.
+      await dialog.getByRole("textbox", { name: "First request" }).fill("Start my reading list.");
+      await dialog.getByRole("button", { name: "Create and ask" }).click();
       await reconnect(page, "dropped");
       await reconnect(page, "greeted");
       await reconnect(page, "read");
@@ -559,7 +561,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Wren/);
       await expect
         .poll(async () => (await commands(page)).filter((c) => c.type === "sendSetupMessage"))
-        .toMatchObject([{ stamp: { gatewayId: "studio-engine", target: 12 } }]);
+        .toMatchObject([
+          { text: "Start my reading list.", stamp: { gatewayId: "studio-engine", target: 12 } },
+        ]);
       const sent = await commands(page);
       expect(sent.filter((c) => c.type === "useBotHome")).toEqual([
         { type: "useBotHome", homeId: "remote" },
@@ -760,14 +764,15 @@ test("#3721: missing access hides subscriptions, and Set up stays on the chosen 
   ]);
 });
 
-test("#3721: a setup message that failed on one machine is never offered to a matching bot on another", async ({
+test("#3721: a first request that failed on one machine is never offered to a matching bot on another", async ({
   page,
 }) => {
   await chooseMachine(page, { refuseSetup: true });
   await page.keyboard.press("Escape");
-  await newBot(page).getByTestId("create").click();
+  await newBot(page).getByRole("textbox", { name: "First request" }).fill("Start my reading list.");
+  await newBot(page).getByRole("button", { name: "Create and ask" }).click();
   await page.evaluate(() => (window as unknown as HomesFixture).releaseCreate());
-  const ask = page.getByRole("button", { name: "Ask Wren to set up" });
+  const ask = page.getByRole("button", { name: "Ask Wren", exact: true });
   await expect(ask).toBeVisible();
   await page.evaluate(() => {
     (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
