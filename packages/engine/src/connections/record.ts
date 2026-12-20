@@ -36,7 +36,7 @@ export function connectionHash(kind: string, payload: Payload): string | null {
 }
 
 // Only simple mailbox addresses. In particular, never accept a URL or its user information.
-function mailbox(address: unknown): address is string {
+export function mailbox(address: unknown): address is string {
   if (typeof address !== "string" || address.length > 254) return false;
   const [local, domain, extra] = address.split("@");
   return (
@@ -59,9 +59,16 @@ export class ConnectionPerson {
   }
 }
 
+/** Reserve the keychain entry before publishing the first connected report. */
+export class NewConnection extends ConnectionPerson {
+  readonly connectionId = randomUUID();
+}
+
 export interface ConnectionView {
   grantCurrent(connectionId: string, botId: string, reviewed: number): boolean;
   connection(id: string): ShellConnection | undefined;
+  connectionReport(id: string): number | undefined;
+  connectionBySubject(key: string): { id: string; reported: number } | undefined;
   connectionFor(address: string): { id: string; reported: number } | undefined;
 }
 
@@ -76,6 +83,7 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
       address: String(row.address),
       state: row.state as ShellConnection["state"],
       scopes: JSON.parse(String(row.scopes_json)) as ConnectionScope[],
+      ...(row.scope_loss_json !== "[]" && { scopeLoss: JSON.parse(String(row.scope_loss_json)) }),
       connectedAt: Number(row.connected_at),
       grants: [],
     });
@@ -104,19 +112,47 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
       AND (SELECT seq FROM sqlite_sequence WHERE name = 'events')`)
       .get(connectionId, botId, reviewed) !== undefined,
   connection: (id) => shellConnections(db, id)[0],
+  connectionReport: (id) => {
+    const row = db.prepare("SELECT reported FROM connections WHERE id = ?").get(id);
+    return row && Number(row.reported);
+  },
+  connectionBySubject: (key) => {
+    const row = db.prepare("SELECT id, reported FROM connections WHERE subject_key = ?").get(key);
+    return row && { id: String(row.id), reported: Number(row.reported) };
+  },
   connectionFor: (address) => {
     const row = db.prepare("SELECT id, reported FROM connections WHERE address = ?").get(address);
     return row && { id: String(row.id), reported: Number(row.reported) };
   },
 });
 
+/** Called in the same transaction after projection. The subject key stays out of the event. */
+export function bindConnectionSubject(db: DatabaseSync, payload: Payload) {
+  if (payload.connectedBy instanceof NewConnection && typeof payload.subjectKey === "string") {
+    db.prepare("UPDATE connections SET subject_key = ? WHERE id = ?").run(
+      payload.subjectKey,
+      payload.connectedBy.connectionId,
+    );
+  }
+}
+
+const unavailable = { refused: "group-unavailable", refusedKind: "group-unavailable" } as const;
+
 export const CONNECTION_DECIDERS: Record<string, Decider> = {
+  // Keep a refusal receipt even when sign-in stopped before there was an account.
+  "connection.unavailable": () => unavailable,
+
   // The engine's own report of the scopes actually held, never a client command.
   "connection.record"(state, { payload }, newId) {
     const { id, provider, address, state: status, scopes, connectedAt } = payload;
     const connectedBy = ConnectionPerson.idOf(payload.connectedBy);
+    const loss = "scopeLoss" in payload ? payload.scopeLoss : [];
+    const { subjectKey } = payload;
+    const extra = ("scopeLoss" in payload ? 1 : 0) + (subjectKey === undefined ? 0 : 1);
     if (
-      Object.keys(payload).length !== (id === undefined ? 6 : 7) ||
+      Object.keys(payload).length !== (id === undefined ? 6 : 7) + extra ||
+      (subjectKey !== undefined &&
+        (typeof subjectKey !== "string" || !/^[a-f0-9]{64}$/.test(subjectKey))) ||
       (id === undefined ? !connectedBy : "connectedBy" in payload) ||
       (id !== undefined && typeof id !== "string") ||
       provider !== "google" ||
@@ -126,20 +162,45 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       scopes.length > supportedScopes.size ||
       new Set(scopes).size !== scopes.length ||
       !scopes.every((scope) => supportedScopes.has(scope)) ||
+      !Array.isArray(loss) ||
+      loss.length > supportedScopes.size ||
+      loss.some(
+        (item) =>
+          !item ||
+          Object.keys(item).length !== 2 ||
+          !supportedScopes.has(item.scope) ||
+          scopes.includes(item.scope) ||
+          (item.reason !== "not-granted" && item.reason !== "removed"),
+      ) ||
+      new Set(loss.map((item) => item.scope)).size !== loss.length ||
       typeof connectedAt !== "number" ||
       !Number.isSafeInteger(connectedAt) ||
       connectedAt < 0
     )
       return { refused: "Invalid account." };
-    const known = state.connectionFor(address);
-    if (known?.id !== id || known?.reported !== payload.ifChange)
+    // Address uniqueness prevents a collision. Only the signed subject authorizes a rename.
+    const occupied = state.connectionFor(address);
+    if (occupied && occupied.id !== id) return { refused: "account-mismatch" };
+    if (subjectKey !== undefined) {
+      const known = state.connectionBySubject(subjectKey);
+      if (known?.id !== id || (id === undefined && !(payload.connectedBy instanceof NewConnection)))
+        return { refused: "account-mismatch" };
+    } else if (id !== undefined && state.connection(id)?.address !== address.toLowerCase()) {
+      return { refused: "The account does not match." };
+    }
+    if ((id === undefined ? undefined : state.connectionReport(id)) !== payload.ifChange)
       return { refused: "The account does not match." };
     return {
       events: [
         {
           kind: "connection.recorded",
           payload: {
-            id: known?.id ?? newId(),
+            id:
+              id ??
+              (payload.connectedBy instanceof NewConnection
+                ? payload.connectedBy.connectionId
+                : newId()),
+            ...(loss.length && { scopeLoss: loss.map(({ scope, reason }) => ({ scope, reason })) }),
             ...(connectedBy && { connectedBy }),
             provider,
             address: address.toLowerCase(),
@@ -174,11 +235,9 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       (mode !== "off" && (bot.status !== "ready" || bot.pending > 0 || state.botWorkWaiting(botId)))
     )
       return { refused: "The account or bot is unavailable." };
-    if (
-      mode !== "off" &&
-      (account.state !== "connected" || !account.scopes.includes(required[capability]))
-    )
+    if (mode !== "off" && account.state !== "connected")
       return { refused: "The account lacks this permission." };
+    if (mode !== "off" && !account.scopes.includes(required[capability])) return unavailable;
     if (!state.grantCurrent(connectionId, botId, reviewed))
       return { refused: "The bot or account has changed." };
     // Even an explicit Off with no grant row supersedes earlier choices.
@@ -195,14 +254,21 @@ export const CONNECTION_PROJECTORS: Record<string, Projector> = {
       ShellConnection,
       "grants"
     > & { connectedBy?: string };
-    const report = [state, JSON.stringify(scopes), connectedAt, sequence, sequence];
+    const report = [
+      state,
+      JSON.stringify(scopes),
+      JSON.stringify(payload.scopeLoss ?? []),
+      connectedAt,
+      sequence,
+      sequence,
+    ];
     if (connectedBy) {
       db.prepare(`INSERT INTO connections
-        (id, provider, address, connected_by, state, scopes_json, connected_at, revision, reported)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, connectedBy, ...report);
+        (id, provider, address, connected_by, state, scopes_json, scope_loss_json, connected_at, revision, reported)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, connectedBy, ...report);
     } else {
-      db.prepare(`UPDATE connections SET state = ?, scopes_json = ?, connected_at = ?, revision = ?, reported = ?
-        WHERE id = ?`).run(...report, id);
+      db.prepare(`UPDATE connections SET address = ?, state = ?, scopes_json = ?, scope_loss_json = ?, connected_at = ?, revision = ?, reported = ?
+        WHERE id = ?`).run(address, ...report, id);
     }
     const drop = db.prepare(
       "DELETE FROM connection_grants WHERE connection_id = ? AND capability = ?",

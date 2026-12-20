@@ -329,7 +329,7 @@ export function DeleteBot({
       <Note tone="warn" testId="delete-elsewhere">
         <p>
           {elsewhere === "gateway"
-            ? `Clawtrate is now connected to another ${on === undefined ? "gateway" : "machine"}, so this dialog no longer applies. Nothing more was sent.`
+            ? `Clawtrate is now connected to another ${on === undefined ? "gateway" : "computer"}, so this dialog no longer applies. Nothing more was sent.`
             : `The connection to ${on ?? "the gateway"} changed since this dialog opened, so it no longer applies. Nothing more was sent.`}
         </p>
       </Note>

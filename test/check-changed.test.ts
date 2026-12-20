@@ -38,6 +38,7 @@ function repository() {
   put("packages/sample/src/sample-data.ts", "export const marker = 1;");
   put("test/data.test.ts", 'import "../packages/sample/src/sample-data.ts";');
   put("docs/development/releases.md");
+  put("packages/ui/src/styles/tokens.css");
   put("node_modules/.modules.yaml");
   put("node_modules/.pnpm/lock.yaml");
   git("add", ".");
@@ -159,6 +160,32 @@ test("#2761: project settings check the full graph and test exclusions never see
 
 test("#2761: an unknown typecheck filter cannot pass by running zero projects", () => {
   expect(() => discoverConfigs(["packages/missing/"])).toThrow("No typecheck config");
+});
+
+test("#2761: editing DOCX styles checks page layout and tables without a TypeScript build", async () => {
+  const { put, run } = repository();
+  put("packages/ui/src/work/docx/docx.css");
+  const checks = await run();
+  expect(checks.typecheck).toBeUndefined();
+  expect(checks.vitest).toEqual([
+    "run",
+    "./packages/ui/test/colour-literals.test.ts",
+    "./packages/ui/test/docx-pages.test.ts",
+    "./packages/ui/test/docx-styles.test.ts",
+  ]);
+});
+
+test("#2761: removed tokens and edited styles run shared readers once, including the phone palette", async () => {
+  const { git, put, run } = repository();
+  git("rm", "packages/ui/src/styles/tokens.css");
+  put("packages/ui/src/styles/app.css");
+  const { vitest } = await run();
+  expect(vitest).toContain("./apps/mobile/test/design.test.ts");
+  expect(vitest).toContain("./packages/ui/test/contrast.test.ts");
+  expect(vitest).toContain("./packages/ui/test/appearance-paint.test.ts");
+  expect(vitest).toContain("./packages/ui/test/edge-widths.test.ts");
+  expect(vitest?.filter((path) => path.includes("secondary-button"))).toHaveLength(1);
+  expect(vitest?.filter((path) => path.includes("colour-literals"))).toHaveLength(1);
 });
 
 test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {

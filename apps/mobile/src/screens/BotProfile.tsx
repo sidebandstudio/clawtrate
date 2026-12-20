@@ -59,6 +59,7 @@ import {
 import {
   ASK_FIRST_LABEL,
   askFirstLine,
+  EFFORT_LABEL,
   levelWord,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
@@ -685,7 +686,7 @@ export function BotProfile({
       : null;
   const model = details.status === "ready" ? details.value?.name?.trim() : null;
   const namedModel = model ? clean(model) : null;
-  // On the engine a model that reports no effort has no Effort at all.
+  // On the engine a model that reports no effort has no row for it at all.
   const noEffort = engine && details.status === "ready" && !details.value?.levels.length;
   const modelName =
     namedModel ??
@@ -1016,7 +1017,7 @@ export function BotProfile({
                     valueId="profile-model-value"
                   />
                   {!noEffort && (offline || settings.status !== "ready") && (
-                    <ValueRow name="Effort" />
+                    <ValueRow name={EFFORT_LABEL} />
                   )}
                   {!noEffort && !offline && (
                     <RowResult
@@ -1054,7 +1055,11 @@ export function BotProfile({
                             }}
                           />
                         ) : (
-                          <ValueRow name="Effort" value={level} valueId="profile-effort-value" />
+                          <ValueRow
+                            name={EFFORT_LABEL}
+                            value={level}
+                            valueId="profile-effort-value"
+                          />
                         );
                       }}
                     </RowResult>

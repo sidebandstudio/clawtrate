@@ -264,7 +264,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await notice.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await shoot(page, `engine-question-${scene}-composer-dark-${size.name}.png`);
         if (scene === "asking") {
-          await page.getByRole("button", { name: "How to send: Hold" }).click();
+          await page.getByRole("button", { name: "How to send: Answer" }).click();
           await expect(page.getByRole("menu", { name: "How to send" })).toBeVisible();
           await shoot(page, `engine-question-menu-dark-${size.name}.png`);
         }

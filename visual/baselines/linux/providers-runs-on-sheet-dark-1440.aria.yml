@@ -176,7 +176,7 @@
             - listitem:
               - radio "Your ChatGPT plan · Side project"
         - paragraph: Otto moves from its next task. A task that's running finishes where it started.
-      - 'button "Model: Claude Code''s default"': Claude Code's default
+      - 'button "Model: Claude Code picks"': Claude Code picks
     - region "Routines":
       - button "Routines"
     - heading "More" [level=3]

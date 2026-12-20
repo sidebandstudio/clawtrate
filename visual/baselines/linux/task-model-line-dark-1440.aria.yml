@@ -126,7 +126,7 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
-    - paragraph: Effort changed to High · from the next turn
+    - paragraph: How hard it thinks changed to High · from the next turn
     - status
   - button "Attach files"
   - textbox "Message Otto"
@@ -149,10 +149,10 @@
       - text: Model
       - button "About this task's model"
     - 'button "Model: dev-1"': dev-1
-    - 'button "Effort: High"': Effort High
+    - 'button "How hard it thinks: High"': How hard it thinks High
     - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode"
     - term: Last activity
     - definition: Today 5:36 PM
-  - status: Effort changed for this task
+  - status: How hard it thinks changed for this task
 - status

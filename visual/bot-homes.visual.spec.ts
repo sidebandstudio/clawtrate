@@ -153,7 +153,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
       await settings
-        .getByRole("button", { name: /^Machines/ })
+        .getByRole("button", { name: /^Computers/ })
         .first()
         .click();
       const list = page.getByTestId("machines");
@@ -319,7 +319,7 @@ test("#3721: the SSH removal sheet keeps its recovery actions when the client st
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.getByRole("button", { name: /^Workshop/ }).click();

@@ -225,13 +225,24 @@ const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
 export function settingEntries(
   engine: boolean,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
-  if (!engine) return SETTINGS_SECTIONS;
+  if (!engine)
+    return SETTINGS_SECTIONS.map(([section, name, line]) =>
+      section === "general" ? [section, name, line, GENERAL_FOUND_BY] : [section, name, line],
+    );
   return sectionsOn(true).map(([section, name, line]) =>
     section === "gateway"
       ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
-      : [section, sectionNameOn(true, section, name), ENGINE_NAME_ONLY.has(section) ? null : line],
+      : [
+          section,
+          sectionNameOn(true, section, name),
+          ENGINE_NAME_ONLY.has(section) ? null : line,
+          section === "general" ? GENERAL_FOUND_BY : [],
+        ],
   );
 }
+
+/** General's long-reply row went by Turn time limit: those words still find it. */
+const GENERAL_FOUND_BY = ["time limit", "turn"];
 
 /** The connection as a read's stamp, once an engine has welcomed it; else null. */
 const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>

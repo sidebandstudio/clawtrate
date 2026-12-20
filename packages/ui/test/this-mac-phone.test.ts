@@ -211,6 +211,8 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
             key: 1,
             connection: owner({ lan }),
             owner: "engine-a",
+            ask: 0,
+            onAsked: () => {},
           }),
           createElement(ThisMacSharing, { key: 2, connection: owner({ lan }) }),
         ]),

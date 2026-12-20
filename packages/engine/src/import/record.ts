@@ -493,7 +493,15 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, agent, picture } = command.payload;
-    const payload = { name, label: label ?? null, job: "", agent, picture: picture ?? null };
+    // A bot brought over works as it did, without asking first.
+    const payload = {
+      name,
+      label: label ?? null,
+      job: "",
+      agent,
+      picture: picture ?? null,
+      permissions: "full",
+    };
     // A bot comes in with its name, even one another bot has.
     const decided = createBot(state, { ...command, payload }, newId, true);
     if ("refused" in decided) return decided;

@@ -255,7 +255,7 @@ describe("the app on an engine", () => {
         account: null,
       }),
     ).toMatchObject({
-      name: "Codex's default",
+      name: "Codex picks",
       today: "Garden Large",
       levels: ["low", "medium", "high"],
       supportsFast: true,

@@ -225,12 +225,12 @@ async function waitFor(check: () => boolean) {
 }
 
 describe("a bot's profile on the engine", () => {
-  it("F-005: Ask before changes starts off and saves both choices to the bot", async () => {
+  it("F-005: Ask before changes starts on and saves both choices to the bot", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
     const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
-    expect(toggle().props.value).toBe(false);
-    for (const on of [true, false]) {
+    expect(toggle().props.value).toBe(true);
+    for (const on of [false, true]) {
       await act(async () => toggle().props.onValueChange(on));
       await waitFor(() => chosen.client.state.bots[0]?.permissions === (on ? "ask" : "full"));
       expect(toggle().props.value).toBe(on);
@@ -356,7 +356,7 @@ describe("a bot's profile on the engine", () => {
       (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
     );
     expect(value.findByType("Text" as never).children).toEqual(["Garden Small"]);
-    expect(tree(view)).not.toContain('"Effort"');
+    expect(tree(view)).not.toContain('"How hard it thinks"');
     expect(tree(view)).not.toContain("bot-fast-mode");
     const press = (match: (node: ReactTestInstance) => boolean) =>
       act(async () => view.root.find(match).props.onPress({ nativeEvent: {} }));

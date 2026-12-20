@@ -13,7 +13,7 @@ import {
 import { lstatSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
-import { type LINK_FILE, LINK_IDENTIFIER, NODE_IDENTIFIER } from "./computer-link.ts";
+import { LINK_FILE, LINK_IDENTIFIER, NODE_IDENTIFIER } from "./computer-link.ts";
 import { TEAM_ID } from "./beta-files.ts";
 import type { EngineSession } from "./engine-package.ts";
 import type { EngineTarget } from "./engine-pins.ts";
@@ -78,6 +78,7 @@ export function signFeed(
 }
 
 export { NODE_IDENTIFIER };
+export const CONNECTIONS_IDENTIFIER = "dev.clawtrate.engine.connections";
 /** The entitlements V8 needs under the hardened runtime. */
 export const NODE_ENTITLEMENTS = join(import.meta.dirname, "mac/engine-node.entitlements.plist");
 const ENTITLEMENT_KEYS = [
@@ -89,7 +90,7 @@ const DITTO = "/usr/bin/ditto";
 /** Apple's notary service can take a while; past an hour the run gives up. */
 const NOTARY_TIMEOUT = 60 * 60 * 1000;
 
-/** Both programs need the same team and runtime. Only Node needs entitlements. */
+/** All programs need the same team and runtime. Only Node needs entitlements. */
 function verifyProgram(runner: Run, file: string, teamId: string, identifier: string): void {
   const tool = (args: string[]) => {
     const result = runner(CODESIGN, [...args, file]);
@@ -107,7 +108,7 @@ function verifyProgram(runner: Run, file: string, teamId: string, identifier: st
   if (!/flags=0x[0-9a-f]+\([^)]*\bruntime\b/.test(shown))
     stop(`${file} is not signed with the hardened runtime.`);
   const entitlements = tool(["--display", "--entitlements", "-", "--xml"]);
-  if (identifier === LINK_IDENTIFIER) {
+  if (identifier !== NODE_IDENTIFIER) {
     const emptyPlist =
       /^(?:<\?xml[^>]*>\s*)?(?:<!DOCTYPE[^>]*>\s*)?<plist(?:\s[^>]*)?>\s*<dict\s*(?:\/>|>\s*<\/dict>)\s*<\/plist>$/;
     if (entitlements.trim() && !emptyPlist.test(entitlements.trim()))
@@ -121,7 +122,7 @@ function verifyProgram(runner: Run, file: string, teamId: string, identifier: st
 /** Pin the output of each build step. A later step can never silently substitute a file. */
 export type MacProgram = {
   target: EngineTarget;
-  name: "node" | typeof LINK_FILE;
+  name: "node" | typeof LINK_FILE | "connections.node";
   file: string;
   digest: string;
 };
@@ -149,8 +150,11 @@ export function checkedBytes(program: MacProgram, file = program.file) {
   return data;
 }
 
-const identifierOf = (program: MacProgram) =>
-  program.name === "node" ? NODE_IDENTIFIER : LINK_IDENTIFIER;
+const identifiers: Record<MacProgram["name"], string> = {
+  node: NODE_IDENTIFIER,
+  [LINK_FILE]: LINK_IDENTIFIER,
+  "connections.node": CONNECTIONS_IDENTIFIER,
+};
 
 /** The shared release session and a standalone run sign exactly the same binaries. */
 export async function codesignPrograms(
@@ -171,7 +175,7 @@ export async function codesignPrograms(
       "--keychain",
       signing.keychain,
       "--identifier",
-      identifierOf(program),
+      identifiers[program.name],
       "--options",
       "runtime",
       "--timestamp",
@@ -233,7 +237,7 @@ export async function notarizePrograms(
     );
   for (const program of programs) {
     checkedBytes(program, join(notarize, program.target, program.name));
-    verifyProgram(runner, program.file, team, identifierOf(program));
+    verifyProgram(runner, program.file, team, identifiers[program.name]);
     checkedBytes(program);
     await stopping.checkpoint();
     console.log(`${program.target}: ${program.name} signed by team ${team} and notarized.`);

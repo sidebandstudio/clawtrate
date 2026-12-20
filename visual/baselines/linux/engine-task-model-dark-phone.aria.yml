@@ -93,8 +93,8 @@
     - heading "Model About this task's model" [level=3]:
       - text: Model
       - button "About this task's model"
-    - 'button "Model: Codex''s default"': Codex's default
-    - 'button "Effort: Otto''s own"': Effort Otto's own
+    - 'button "Model: Codex picks"': Codex picks
+    - 'button "How hard it thinks: Otto''s own"': How hard it thinks Otto's own
     - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode"
     - term: Last activity

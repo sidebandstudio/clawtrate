@@ -27,7 +27,7 @@ export const RUNS_ON_WORDS = {
   removeTitle: (name: string) => `Remove ${name}?`,
   /** Asked before a subscription is removed: what it leaves on the computer. */
   keepsFolders:
-    "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+    "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.",
   /**
    * Once a subscription's removal is confirmed, what became of its folder on the machine it was
    * removed from, one line an outcome; none says the person is signed out.
