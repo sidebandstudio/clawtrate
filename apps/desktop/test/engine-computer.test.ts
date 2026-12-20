@@ -32,9 +32,30 @@ it("#3348: the native Mac computer code never accesses the keychain", () => {
     "link-trust.h",
     "link-policy.h",
     "link-module.m",
+    "permission-probe.h",
+    "paired-frame.h",
   ]) {
     expect(native(name)).not.toMatch(/keychain|SecItem|SecAccessControl|dlsym|dlopen/i);
   }
+});
+
+it("#3348: paired checks and previews require the signed parent even in a build with hosting", () => {
+  const consoleSource = native("console.m");
+  expect(consoleSource).toMatch(
+    /getppid\(\).*MacOS\/Clawtrate.*signedGuest\(.*kSecGuestAttributePid.*@APP_ID.*getppid\(\) == parent/s,
+  );
+  expect(consoleSource).toMatch(
+    /if \(paired\).*#if LINK_ENABLED.*if \(!desktopParent\(\)\) return 1;.*return probe\(\);.*#else\s+return 1;.*CGMainDisplayID\(\)/s,
+  );
+  expect(consoleSource).toContain("watchDisplay(display, full, paired)");
+  const preview = native("preview.m");
+  expect(preview).toMatch(/if \(!includeApp\).*app\.processID == parent.*addObject:app/s);
+  expect(consoleSource).toContain("if (includeApp) return check(display);");
+  expect(native("permission-probe.h")).toContain("AXIsProcessTrusted()");
+  expect(preview).toMatch(/while \(getchar.*previewBlocked\(display, includeApp\).*puts\(blocked/s);
+  expect(preview).toContain("if (includeApp && full) output.paired = [PairedFrame new]");
+  expect(preview).toMatch(/SCStreamFrameInfoDisplayTime.*receive:frame idle:NO sampled:sampled/s);
+  expect(preview).toMatch(/while \(getchar.*after:mach_absolute_time\(\).*: output.frame/s);
 });
 
 it("#3348: only the embedded child can ask macOS for confirmation in its private home", () => {
@@ -49,7 +70,7 @@ it("#3348: only the embedded child can ask macOS for confirmation in its private
 });
 
 it("#3348: only the bot input probe checks dialog focus, without reading or answering prompts", () => {
-  const source = native("engine-host.m");
+  const source = native("permission-probe.h");
   const guard = source.slice(
     source.indexOf("static id attribute("),
     source.indexOf("static void finishSetup("),
@@ -70,7 +91,7 @@ it("#3348: only the bot input probe checks dialog focus, without reading or answ
 });
 
 it("#3348: a separate setup command captures a single small frame and returns only status", () => {
-  const source = native("engine-host.m");
+  const source = native("permission-probe.h");
   const setup = source.slice(
     source.indexOf("static void prepareCapture("),
     source.indexOf("static int probe("),
