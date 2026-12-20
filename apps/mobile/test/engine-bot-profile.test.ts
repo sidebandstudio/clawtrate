@@ -225,12 +225,12 @@ async function waitFor(check: () => boolean) {
 }
 
 describe("a bot's profile on the engine", () => {
-  it("F-005: Ask before changes starts off and saves both choices to the bot", async () => {
+  it("F-005: Ask before changes starts on and saves both choices to the bot", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
     const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
-    expect(toggle().props.value).toBe(false);
-    for (const on of [true, false]) {
+    expect(toggle().props.value).toBe(true);
+    for (const on of [false, true]) {
       await act(async () => toggle().props.onValueChange(on));
       await waitFor(() => chosen.client.state.bots[0]?.permissions === (on ? "ask" : "full"));
       expect(toggle().props.value).toBe(on);

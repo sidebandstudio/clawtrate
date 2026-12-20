@@ -23,6 +23,12 @@ export const FIRST_BOT_NAME = "Juniper";
 
 export const ASK_FIRST_LABEL = "Ask before changes";
 
+/** New bot's choice of whether the bot asks before changes; a new bot asks unless told not to. */
+export const ASK_FIRST_CHOICES = [
+  { id: "ask", name: "Ask me first" },
+  { id: "full", name: "Let it work without asking" },
+] as const;
+
 export const askFirstLine = (name: string): string =>
   `${name} asks you before it changes anything or runs a command that changes something.`;
 

@@ -71,13 +71,13 @@ function setUpStand() {
   };
 }
 
-async function engineWith(adapter: AgentAdapter) {
+async function engineWith(adapter: AgentAdapter, others: [string, AgentAdapter][] = []) {
   const setUp = setUpStand();
   const fetched: string[] = [];
   const engine = await startEngine({
     home: join(tempDir("engine-kiro-"), "home"),
     ownerSecret: SECRET,
-    agents: new Map([["kiro", adapter]]),
+    agents: new Map([["kiro", adapter], ...others]),
     env: { PATH: tempDir("path-") },
     clock: manualClock(),
     setUp: {
@@ -252,6 +252,24 @@ describe("Kiro, offered", () => {
     (frame.events as { kind: string; payload: Frame }[]).find(
       (event) => event.kind === "turn.ended",
     )!.payload;
+
+  it("#3747: a new bot that names no permissions asks first on Claude Code, and on Kiro, which can't ask first, is full", async () => {
+    const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
+    const claude = new ScriptedAgent({ turns: [] });
+    const { peer } = await engineWith(adapter, [["claude", claude]]);
+    await shellWith(peer, settled);
+    const made = async (name: string, agent: string) => {
+      const answer = await send(peer, "command", "bot.create", { name, job: "Helps.", agent });
+      expect(answer).toMatchObject({ ok: true });
+      const botId = (answer.made as string[])[0]!;
+      const shell = await shellWith(peer, (frame) =>
+        (frame.bots as Frame[]).some((bot) => bot.id === botId),
+      );
+      return (shell.bots as Frame[]).find((bot) => bot.id === botId)!.permissions;
+    };
+    expect(await made("Cora", "claude")).toBe("ask");
+    expect(await made("Kira", "kiro")).toBe("full");
+  });
 
   it("a new bot starts on Kiro's own model, is given no permission mode and isn't told it asks first", async () => {
     const { adapter, opened, agent } = kiro({ found: true, signedIn: true, models: MODELS }, [
