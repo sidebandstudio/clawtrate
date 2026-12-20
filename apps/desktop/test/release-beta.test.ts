@@ -43,6 +43,7 @@ vi.mock("node:fs", async (importOriginal) => {
 const realFs = await vi.importActual<typeof Fs>("node:fs");
 import {
   buildEnvironment,
+  engineConnections,
   main,
   nextBeta,
   NOTARY_PROFILE,
@@ -58,6 +59,7 @@ import {
   releaseFiles,
   releaseNotes,
   requireNewest,
+  requireSameConnections,
   run,
   SECRET_NAMES,
   SECURITY,
@@ -76,6 +78,7 @@ import {
   type StartBuild,
 } from "../packaging/release-beta.ts";
 import {
+  connectionsModule,
   enginePackageText,
   engineFeedText,
   standInEngine,
@@ -83,6 +86,12 @@ import {
   type Packed,
 } from "./fixtures/engine-stand-in.ts";
 import { signingPlan, signingProblems } from "../packaging/signing.ts";
+import {
+  buildConnections,
+  carriedConnections,
+  RELEASE_CONNECTION_VARIABLES,
+  releaseConnections,
+} from "../packaging/connections.ts";
 import { parseFeed } from "../src/main/update/feed.ts";
 import {
   BETA_FEED_URL,
@@ -483,6 +492,121 @@ describe("the build's environment", () => {
     });
     expect(signingProblems(env, "mac")).toEqual([]);
   });
+
+  const signing = { keychain: "/private/k/release.keychain-db", identity: IDENTITY, teamId: TEAM };
+
+  it("#3679: without the release's sign-in settings, the app build gets neither and sign-in stays off", () => {
+    const env = buildEnvironment({ PATH: "/usr/bin" }, signing, 1_790_000_000);
+    expect(env).not.toHaveProperty("CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID");
+    expect(env).not.toHaveProperty("CLAWTRATE_RELEASE_GOOGLE_GROUPS");
+    expect(JSON.parse(releaseConnections(env))).toEqual({ clientId: "", groups: [] });
+  });
+
+  it("#3679: passes the two public sign-in settings to the app build, and nothing else", () => {
+    expect(RELEASE_CONNECTION_VARIABLES).toEqual([
+      "CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID",
+      "CLAWTRATE_RELEASE_GOOGLE_GROUPS",
+    ]);
+    const env = buildEnvironment(
+      {
+        PATH: "/usr/bin",
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+        CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar,drive",
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_SECRET: "made-up-secret",
+        GOOGLE_APPLICATION_CREDENTIALS: "/elsewhere/credentials.json",
+        CLAWTRATE_GOOGLE_CLIENT_ID: "runtime-client",
+        UNRELATED: "ignored",
+      },
+      signing,
+      1_790_000_000,
+    );
+    expect(env).toEqual({
+      PATH: "/usr/bin",
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar,drive",
+      CSC_KEYCHAIN: signing.keychain,
+      CSC_NAME: IDENTITY,
+      APPLE_KEYCHAIN: signing.keychain,
+      APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE,
+      CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: BETA_FEED_URL,
+      SOURCE_DATE_EPOCH: "1790000000",
+    });
+    expect(JSON.stringify(env)).not.toContain("made-up-secret");
+    expect(JSON.parse(releaseConnections(env))).toEqual({
+      clientId: "test-desktop-client",
+      groups: ["mail", "calendar"],
+    });
+  });
+});
+
+describe("#3679: the app and the engine carry the same sign-in settings", () => {
+  const settings = releaseConnections({
+    CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+    CLAWTRATE_RELEASE_GOOGLE_GROUPS: "calendar",
+  });
+  const off = releaseConnections({});
+  /** An app whose helpers hold `module` as connections.node. */
+  const appWith = (module: Buffer) => {
+    const app = join(tempDir("clawtrate-connections-"), "Clawtrate.app");
+    mkdirSync(join(app, "Contents", "Helpers"), { recursive: true });
+    writeFileSync(join(app, "Contents", "Helpers", "connections.node"), module);
+    return app;
+  };
+
+  it("reads the settings a module carries, once for a universal module", () => {
+    expect(
+      carriedConnections(Buffer.concat([connectionsModule(settings), connectionsModule(settings)])),
+    ).toEqual([settings]);
+    expect(carriedConnections(Buffer.from("module\0"))).toEqual([]);
+  });
+
+  it("passes an app that carries the engine's settings", () => {
+    expect(() =>
+      requireSameConnections(appWith(connectionsModule(settings)), settings),
+    ).not.toThrow();
+    expect(() => requireSameConnections(appWith(connectionsModule(off)), off)).not.toThrow();
+  });
+
+  it("stops on an app that carries other settings, none, or no module", async () => {
+    for (const app of [
+      appWith(connectionsModule(off)),
+      appWith(Buffer.from("module\0")),
+      appWith(Buffer.concat([connectionsModule(settings), connectionsModule(off)])),
+    ])
+      expect(await stopped(() => requireSameConnections(app, settings))).toBe(
+        `${app} does not carry the engine's Google sign-in settings.`,
+      );
+    const missing = join(tempDir("clawtrate-connections-"), "Clawtrate.app");
+    expect(await stopped(() => requireSameConnections(missing, settings))).toBe(
+      `${missing}: its connections.node could not be read.`,
+    );
+  });
+
+  it("reads the engine's settings from both Mac tarballs", async () => {
+    const out = tempDir("clawtrate-engine-");
+    await standInEngine(TEAM)(vi.fn(), VERSION, out, {} as never);
+    expect(engineConnections(out, VERSION)).toBe(off);
+    // One Mac tarball without its module.
+    writeFileSync(join(out, `clawtrate-engine-${VERSION}-darwin-x64.tar.gz`), "not a tarball");
+    expect(await stopped(() => engineConnections(out, VERSION))).toBe(
+      `clawtrate-engine-${VERSION}-darwin-x64.tar.gz could not be read for its Google sign-in settings.`,
+    );
+  });
+
+  it.skipIf(process.platform !== "darwin")("finds the settings a real build compiles in", () => {
+    const file = join(tempDir("clawtrate-connections-"), "connections.node");
+    // clang leaves an empty folder in TMPDIR for each architecture: here, the test's own.
+    vi.stubEnv("TMPDIR", tempDir("clawtrate-connections-tmp-"));
+    try {
+      buildConnections(file, {
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+        CLAWTRATE_RELEASE_GOOGLE_GROUPS: "calendar",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(carriedConnections(realFs.readFileSync(file))).toEqual([settings]);
+  });
 });
 
 describe("versions", () => {
@@ -633,11 +757,14 @@ async function compiledAsar(feeds: string[]): Promise<string> {
 }
 const BUILT_ASAR = await compiledAsar([BETA_FEED_URL, enginePackageText("0.2.0")]);
 
-/** Puts `asar` into `app`'s resources. */
-function placeAsar(app: string, asar = BUILT_ASAR) {
+/** Puts `asar` into `app`'s resources, and `connections` into its helpers. */
+function placeAsar(app: string, asar = BUILT_ASAR, connections = connectionsModule()) {
   const resources = join(app, "Contents", "Resources");
   mkdirSync(resources, { recursive: true });
   copyFileSync(asar, join(resources, "app.asar"));
+  const helpers = join(app, "Contents", "Helpers");
+  mkdirSync(helpers, { recursive: true });
+  writeFileSync(join(helpers, "connections.node"), connections);
 }
 
 /** The beta these tests prepare: the first of 0.2, after the dated betas the remote has. */
@@ -672,6 +799,8 @@ function tools(
   overrides: Record<string, RunResult> = {},
   /** The app.asar each unpacked app holds. */
   asar = BUILT_ASAR,
+  /** The connections.node each unpacked app holds. */
+  connections = connectionsModule(),
 ) {
   const calls: Call[] = [];
   let current = "";
@@ -703,7 +832,7 @@ function tools(
     if (basename(command) === "check-zip") return overrides["check-zip"] ?? ok("ok\n");
     if (command === "ditto" && overrides[`ditto ${args[0]}`]) return overrides[`ditto ${args[0]}`]!;
     if (command === "ditto") {
-      if (args[0] === "-x") placeAsar(join(args.at(-1)!, "Clawtrate.app"), asar);
+      if (args[0] === "-x") placeAsar(join(args.at(-1)!, "Clawtrate.app"), asar, connections);
       return ok();
     }
     return mac(command, args, options);
@@ -855,7 +984,7 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       });
     }
     const linux = plan.files.find((file) => file.name === ENGINE_FILES[2])!;
-    expect(linux.sha256).toBe(sha256(tarballBytes("linux-x64")));
+    expect(linux.sha256).toBe(sha256(tarballBytes(VERSION, "linux-x64")));
     // The Mac files are as they were: the notes name the zips alone.
     expect(readFileSync(join(out, "notes.md"), "utf8")).not.toContain("clawtrate-engine");
   });
@@ -870,6 +999,19 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       expect(text).toMatch(/Clawtrate\.app is not built with this release's engine package\.$/);
       expect(existsSync(join(place.staging, VERSION))).toBe(false);
     }
+  });
+
+  it("#3679: stages nothing from an app whose sign-in settings are not the engine's", async () => {
+    const app = connectionsModule(
+      releaseConnections({
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+        CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail",
+      }),
+    );
+    const { runner } = tools(builds(place.appDir), {}, BUILT_ASAR, app);
+    const text = await stopped(() => prepare(runner, NOW, place));
+    expect(text).toMatch(/Clawtrate\.app does not carry the engine's Google sign-in settings\.$/);
+    expect(existsSync(join(place.staging, VERSION))).toBe(false);
   });
 
   it("builds nothing when the engine's feed is not this release's", async () => {
