@@ -284,7 +284,7 @@ export interface ToolGrants {
   /**
    * A new token for one agent session of the bot's task, with the endpoint's address; undefined
    * when the endpoint has no address. `revoke` ends it. `redeem` takes a receipt once: the call it
-   * was made for, when made in `turnId`.
+   * was made for, when made in `turnId`, and tells its tool the call's work item `itemId`.
    */
   grant(
     botId: string,
@@ -295,7 +295,11 @@ export interface ToolGrants {
         toolServer: ToolServer;
         revoke(): void;
         card?: EngineToolCard;
-        redeem?(turnId: string, receipt: string): Omit<EngineCall, "itemId"> | undefined;
+        redeem?(
+          turnId: string,
+          receipt: string,
+          itemId: string,
+        ): Omit<EngineCall, "itemId"> | undefined;
         /** Whether a request has come with this session's token: its program reached the tools. */
         heard?(): boolean;
       }
@@ -343,6 +347,7 @@ const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
   home_changed: "home-changed",
   choice_needed: "choice-needed",
   auth_required: "auth-required",
+  busy: "busy",
   usage_limit: "usage-limit",
   not_found: "not-found",
   not_signed_in: "not-signed-in",
@@ -378,11 +383,9 @@ function choiceFor(
   };
 }
 
-/**
- * The engine's line for a turn its agent refused for want of a sign-in, where the person signs in
- * to that agent in a terminal of their own: what to run. None for any other.
- */
-function signInLine(agent: string, failure: Failure | undefined): string | undefined {
+/** Name the agent that ran this turn even if the bot later changes subscriptions. */
+function failureLine(agent: string, failure: Failure | undefined): string | undefined {
+  if (failure?.kind === "busy") return `${agentNames[agent] ?? "The agent"} is busy right now`;
   if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
     return undefined;
   return signInNeededLine(agent);
@@ -551,7 +554,7 @@ interface Held {
   revoke?: () => void;
   /** Takes a receipt once: the call of the engine's tool it was made for. */
   redeem?:
-    | ((turnId: string, receipt: string) => Omit<EngineCall, "itemId"> | undefined)
+    | ((turnId: string, receipt: string, itemId: string) => Omit<EngineCall, "itemId"> | undefined)
     | undefined;
   /** The session's own engine calls are this mark's: a call of another session is not taken. */
   readonly calls: object;
@@ -882,8 +885,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.delegated?.cancel();
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
-    // A refused model's own words, beside the engine's line, so a wrong reading of them shows.
-    const detail = failure?.kind === "model_refused" ? failureText(failure.message) : null;
+    const detail =
+      failure?.kind === "model_refused" || failure?.kind === "busy"
+        ? failureText(failure.message)
+        : null;
     // The model choice an authentication is asked for, or the one refused, one line.
     const choice =
       failure?.kind === "auth_required"
@@ -1284,7 +1289,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : { changes: changes.slice(0, ITEM_CHANGES_MAX), changesTotal: changes.length };
         // A done call whose answer carried the engine's receipt is the engine's own, from now.
         if (event.engineReceipt !== undefined && status !== "running" && held.shadowed !== true) {
-          const call = held.redeem?.(turn.id, event.engineReceipt);
+          const call = held.redeem?.(turn.id, event.engineReceipt, itemId);
           if (call !== undefined) markEngine(turn, { ...call, itemId }, false);
         }
         const shown: Payload = {
@@ -1332,7 +1337,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turn,
           event.outcome,
           event.outcome === "failed" ? event.failure : undefined,
-          event.outcome === "failed" ? signInLine(held.agent, event.failure) : undefined,
+          event.outcome === "failed" ? failureLine(held.agent, event.failure) : undefined,
         );
     }
   };
@@ -1517,7 +1522,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =
         error instanceof SignInNeededError
-          ? signInLine(bot.agent, { kind: "auth_required" })
+          ? failureLine(bot.agent, { kind: "auth_required" })
           : undefined;
       throw line === undefined ? error : new SignInLineError(line);
     });

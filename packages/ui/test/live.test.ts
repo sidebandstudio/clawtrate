@@ -551,6 +551,26 @@ describe("how a run ends", () => {
     expect(gateway.title).toBe("Otto's turn reached its 10 minute limit");
   });
 
+  it("#3828: only a busy engine failure names the agent and leads with Try again", () => {
+    const message = "Claude Code is busy right now";
+    const card = (kind: string | null) => {
+      const failed = run({
+        state: "failed",
+        anchorKeyed: true,
+        error: { message, kind, detail: "Overloaded" },
+      });
+      const ending = { kind: "failed", reason: message } as const;
+      return turnErrorOf(failed, ending, transcript([failed]), "task", "Otto", { engine: true });
+    };
+    expect(card("busy")).toMatchObject({
+      title: message,
+      reason: "Try again in a moment.",
+      details: "Overloaded",
+      retryLeads: true,
+    });
+    expect(card(null).title).toBe("Otto couldn't finish this turn");
+  });
+
   it("#3774: Try again leads a failed card unless its kind asks for a change first", () => {
     const leads = (kind: string) => {
       const failed = run({ state: "failed", error: { message: "It failed.", kind } });

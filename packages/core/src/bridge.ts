@@ -18,6 +18,7 @@ import { MAX_PICTURE_CHARS } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 import {
   MAX_MEMORY_BYTES,
+  type MemoryChange,
   type MemoryDocument,
   type MemoryItems,
   type MemoryList,
@@ -1183,6 +1184,23 @@ export type BridgeCommand =
       stamp: GatewayStamp;
     }
   /**
+   * On the engine: the item a bot replaced in its turn `turnId` (`replace_memory`) in the call of
+   * work item `itemId`, `text` being what it replaced it with, or its start, as its row has it.
+   */
+  | { type: "readMemoryChange"; botId: string; turnId: string; itemId: string; text: string }
+  /**
+   * On the engine: Undo of that replacement, which puts back what the item was only while the very
+   * item the bot wrote is there. Refused, saying what it reads now, once it changed since.
+   */
+  | {
+      type: "undoMemoryChange";
+      botId: string;
+      turnId: string;
+      itemId: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /**
    * The person's own edits where a bot is shown (bots.md section 25): a name, through the one
    * rename path with its record and Undo, and a label (empty takes it away). `seen` is what the
    * field started from: nothing is sent once the gateway holds another.
@@ -1730,6 +1748,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoModelAllowed: void;
   undoBotName: void;
   undoForgottenMemory: void;
+  readMemoryChange: MemoryChange;
+  undoMemoryChange: void;
   undoLearnedSkill: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
@@ -3581,6 +3601,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoForgottenMemory",
         botId: botId(command.botId),
         turnId: id(command.turnId, "turn"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readMemoryChange":
+      return {
+        type: "readMemoryChange",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
+        text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
+      };
+    case "undoMemoryChange":
+      return {
+        type: "undoMemoryChange",
+        botId: botId(command.botId),
+        turnId: id(command.turnId, "turn"),
+        itemId: id(command.itemId, "item id"),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -5511,6 +5548,8 @@ class ViewerSession implements BridgeSession {
       case "readTurnContext":
       case "changeMemoryItem":
       case "undoForgottenMemory":
+      case "readMemoryChange":
+      case "undoMemoryChange":
       case "addMemoryItem":
       case "undoLearnedSkill":
       case "listBotSkills":
