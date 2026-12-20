@@ -3,178 +3,309 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Page not found · Clawtrate</title>
     <meta name="robots" content="noindex" />
+    <title>Page not found · Clawtrate</title>
+    <meta name="description" content="Return to Clawtrate or open the documentation." />
+    <link rel="canonical" href="https://clawtrate.dev/404.html" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#101112" />
-    <link rel="icon" href="/favicon.png" sizes="32x32" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link
-      rel="preload"
-      href="/fonts/figtree-latin-wght-normal.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
+    <meta name="theme-color" content="#000000" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Clawtrate" />
+    <meta property="og:url" content="https://clawtrate.dev/404.html" />
+    <meta property="og:title" content="Page not found · Clawtrate" />
+    <meta property="og:description" content="Return to Clawtrate or open the documentation." />
+    <meta property="og:image" content="https://clawtrate.dev/social.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Clawtrate. Your agents, orchestrated. Three Claws at a laptop."
     />
-    <link rel="stylesheet" href="/style.css" />
-    <style>
-      body {
-        display: flex;
-        flex-direction: column;
-        min-height: 100vh;
-        min-height: 100svh;
-      }
-      .missing {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 40px var(--edge) max(48px, 12svh);
-        text-align: center;
-      }
-      .missing-art {
-        width: min(100%, 720px, 86svh);
-        height: auto;
-        color: var(--text);
-      }
-      .missing h1 {
-        margin: clamp(28px, 4svh, 44px) 0 0;
-        font-size: clamp(34px, 4.1vw, 64px);
-        line-height: 1.05;
-        letter-spacing: -0.055em;
-        font-weight: 600;
-      }
-      .missing .btn {
-        margin-top: clamp(24px, 4svh, 36px);
-        background: var(--accent);
-        color: var(--accent-ink);
-        font-weight: 600;
-      }
-      .missing .btn:hover {
-        background: var(--bg-inverse);
-        color: var(--text-inverse);
-      }
-      @media (prefers-reduced-motion: no-preference) {
-        .peek {
-          transform-origin: 360px 136px;
-          animation: peek 800ms var(--ease);
-        }
-        @keyframes peek {
-          from {
-            transform: rotate(-20deg);
-          }
-          65% {
-            transform: rotate(3deg);
-          }
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Page not found · Clawtrate" />
+    <meta name="twitter:description" content="Return to Clawtrate or open the documentation." />
+    <meta name="twitter:image" content="https://clawtrate.dev/social.png" />
+    <meta
+      name="twitter:image:alt"
+      content="Clawtrate. Your agents, orchestrated. Three Claws at a laptop."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "url": "https://clawtrate.dev/404.html",
+        "name": "Page not found · Clawtrate",
+        "description": "Return to Clawtrate or open the documentation.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "Clawtrate",
+          "url": "https://clawtrate.dev/"
         }
       }
-      @media (max-height: 480px) {
-        .missing {
-          padding-block: 20px 32px;
-        }
-        .missing-art {
-          width: min(100%, 70svh);
-        }
-        .missing h1 {
-          margin-top: 16px;
-        }
-        .missing .btn {
-          margin-top: 18px;
-        }
-      }
-    </style>
+    </script>
+    <link rel="icon" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <link rel="stylesheet" href="/public.css" />
     <script>
-      // Dark unless this visitor chose light on the site.
       try {
         if (localStorage.getItem("theme") === "light")
           document.documentElement.dataset.theme = "light";
-      } catch (e) {}
+      } catch {}
       document.documentElement.classList.add("js");
     </script>
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to the content</a>
-
-    <header class="bar">
-      <div class="bar-inner">
-        <a class="brand" href="/" aria-label="Clawtrate, home">
-          <img src="/logo.webp" width="32" height="32" alt="" />
-          <span>Clawtrate</span>
-        </a>
-        <nav aria-label="Sections">
-          <a href="/">Overview</a>
-          <a href="/use-cases/">Use cases</a>
-          <a href="/docs/">Docs</a>
-          <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
+  <body class="campaign error-page">
+    <a class="jumper" href="#main">Skip to content</a>
+    <header class="mast">
+      <div class="wrap mastin">
+        <a class="lockup" href="/" aria-label="Clawtrate home"
+          ><img
+            class="symbol"
+            src="/logo.webp"
+            alt=""
+            width="36"
+            height="36"
+            fetchpriority="high"
+          /><span>Clawtrate</span></a
+        >
+        <nav id="links" aria-label="Main">
+          <a href="/integrations/">Integrations</a><a href="/use-cases/">Use cases</a
+          ><a href="/pricing/">Pricing</a><a href="/docs/">Docs</a
+          ><a class="mobile-get" href="/download/mac/">Download for Mac</a>
+          <a class="mobile-get" href="https://testflight.apple.com/join/eHGeScRV"
+            >iPhone on TestFlight</a
+          >
         </nav>
-        <div class="bar-end">
-          <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
-            <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r="2.75" />
+        <div class="nav-actions">
+          <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
+            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
               <path
-                d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"
-              />
-            </svg>
-            <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />
+                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+              /></svg
+            ><span class="git-label">GitHub</span
+            ><span class="star-figure"
+              ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                <g
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  fill="none"
+                >
+                  <path
+                    d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"
+                  />
+                </g></svg
+              ><span data-gh-count>39</span></span
+            ><span class="screenreader"> stars on GitHub</span></a
+          >
+          <button type="button" class="circle theme-switch" aria-label="Switch to light" data-mode>
+            <svg class="ico i-sun" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </g></svg
+            ><svg class="ico i-moon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path
+                  d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+                />
+              </g>
             </svg>
           </button>
-          <a class="btn btn-small" href="/download/mac/">Download</a>
+          <a href="/download/mac/" class="pill navget">Download</a>
+          <button
+            type="button"
+            class="circle navtoggle"
+            aria-expanded="false"
+            aria-controls="links"
+            aria-label="Menu"
+            data-nav
+          >
+            <svg class="ico i-menu" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M4 5h16" />
+                <path d="M4 12h16" />
+                <path d="M4 19h16" />
+              </g></svg
+            ><svg class="ico i-x" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </g>
+            </svg>
+          </button>
         </div>
       </div>
     </header>
-
-    <main id="main" class="missing">
-      <svg class="missing-art" viewBox="0 0 720 272" overflow="visible" aria-hidden="true">
-        <defs>
-          <path
-            id="four"
-            fill-rule="evenodd"
-            d="M124 10H178V168H208V210H178V262H130V210H12V172ZM130 81 65 168H130Z"
-          />
-          <!-- The Lantern looks through the zero. Leave room above the rim for its lamp. -->
-          <clipPath id="opening">
-            <circle cx="360" cy="136" r="87" />
-            <path d="M343 100V-28H520V125H410V100Z" />
-          </clipPath>
-          <clipPath id="lantern">
+    <main id="main">
+      <div class="wrap missing">
+        <svg class="missing-art" viewBox="0 0 720 272" overflow="visible" aria-hidden="true">
+          <defs>
             <path
-              d="M0 100Q53 64 119 81C137 15 198 -5 235 46L244 46 255 68A25.5 25.5 0 1 1 231 74L217 55 220 52C193 21 151 48 140 87C255 135 257 323 90 343H0Z"
+              id="four"
+              fill-rule="evenodd"
+              d="M124 10H178V168H208V210H178V262H130V210H12V172ZM130 81 65 168H130Z"
             />
-          </clipPath>
-          <radialGradient id="glow">
-            <stop offset=".3" stop-color="#ffb251" stop-opacity=".48" />
-            <stop offset="1" stop-color="#ff9f3b" stop-opacity="0" />
-          </radialGradient>
-        </defs>
-        <g fill="currentColor">
-          <use href="#four" />
-          <circle cx="360" cy="136" r="130" />
-          <use href="#four" x="500" />
-        </g>
-        <circle cx="360" cy="136" r="87" fill="var(--bg)" />
-        <g class="peek" clip-path="url(#opening)">
-          <g transform="translate(247 -12) scale(.82)">
-            <circle fill="url(#glow)" cx="249" cy="93" r="56" />
-            <image
-              href="/media/encore.webp"
-              width="1100"
-              height="366.67"
-              clip-path="url(#lantern)"
-            />
+            <!-- The Lantern looks through the zero. Leave room above the rim for its lamp. -->
+            <clipPath id="opening">
+              <circle cx="360" cy="136" r="87" />
+              <path d="M343 100V-28H520V125H410V100Z" />
+            </clipPath>
+            <clipPath id="lantern">
+              <path
+                d="M0 100Q53 64 119 81C137 15 198 -5 235 46L244 46 255 68A25.5 25.5 0 1 1 231 74L217 55 220 52C193 21 151 48 140 87C255 135 257 323 90 343H0Z"
+              />
+            </clipPath>
+            <radialGradient id="glow">
+              <stop offset=".3" stop-color="#ffb251" stop-opacity=".48" />
+              <stop offset="1" stop-color="#ff9f3b" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <g fill="currentColor">
+            <use href="#four" />
+            <circle cx="360" cy="136" r="130" />
+            <use href="#four" x="500" />
           </g>
-        </g>
-      </svg>
-      <h1><span class="read">404. </span>Page not found</h1>
-      <a class="btn" href="/">
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <path d="M16.5 10h-13M9 4.5 3.5 10 9 15.5" />
+          <circle cx="360" cy="136" r="87" fill="var(--bg)" />
+          <g class="peek" clip-path="url(#opening)">
+            <g transform="translate(247 -12) scale(.82)">
+              <circle fill="url(#glow)" cx="249" cy="93" r="56" />
+              <image
+                href="/media/encore.webp"
+                width="1100"
+                height="366.67"
+                clip-path="url(#lantern)"
+              />
+            </g>
+          </g>
         </svg>
-        Back home
-      </a>
+        <h1><span class="screenreader">404 </span>Page not found</h1>
+        <p class="lede">The page may have moved. Try the homepage or look in the docs.</p>
+        <div class="actions">
+          <a class="pill primary" href="/"
+            ><svg
+              class="ico i-arrow-left"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              fill="currentColor"
+            >
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="m12 19-7-7 7-7" />
+                <path d="M19 12H5" />
+              </g></svg
+            >Back home</a
+          ><a class="out-link" href="/docs/"
+            >Open docs
+            <svg class="ico i-book-open" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+              <g
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M12 5v16" />
+                <path
+                  d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"
+                />
+              </g></svg
+          ></a>
+        </div>
+      </div>
     </main>
-
-    <script src="/theme.js" defer></script>
+    <footer class="bottom">
+      <div class="wrap">
+        <div class="low">
+          <div>
+            <a class="lockup" href="/" aria-label="Clawtrate home"
+              ><img
+                class="symbol"
+                src="/logo.webp"
+                alt=""
+                width="36"
+                height="36"
+                fetchpriority="high"
+              /><span>Clawtrate</span></a
+            >
+            <p>Your agents, orchestrated.</p>
+          </div>
+          <nav aria-label="Get Clawtrate">
+            <strong>Clawtrate</strong><a href="/download/mac/">Download for Mac</a
+            ><a href="https://testflight.apple.com/join/eHGeScRV">iPhone on TestFlight</a
+            ><a href="/download/mac/#terminal">Install in Terminal</a
+            ><a href="/integrations/">Integrations</a><a href="/use-cases/">Use cases</a
+            ><a href="/pricing/">Pricing</a>
+          </nav>
+          <nav aria-label="Learn">
+            <strong>Resources</strong><a href="/docs/">Documentation</a
+            ><a href="/docs/#import-bots">Import bots</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/releases">Release notes</a
+            ><a href="/#engine">Providers</a><a href="/#jobs">Starter bots</a
+            ><a href="/#claws">Bots at work</a><a href="/#faq">FAQ</a>
+          </nav>
+          <nav aria-label="Community">
+            <strong>Project</strong><a href="https://github.com/sidebandstudio/clawtrate">GitHub</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CONTRIBUTING.md"
+              >Contribute</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/issues">Issues</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md"
+              >Security</a
+            >
+          </nav>
+        </div>
+        <div class="colophon">
+          <p>Independent of OpenClaw, OpenAI and Anthropic.</p>
+          <nav aria-label="Legal">
+            <a href="/privacy/">Privacy</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a
+            ><a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
+              >Notices</a
+            ><a href="/fonts/OFL.txt">Font license</a><a href="/icons.txt">Icons</a>
+          </nav>
+        </div>
+      </div>
+    </footer>
+    <script src="/public.js"></script>
   </body>
 </html>

@@ -22,6 +22,7 @@ export function ZoneSelect({
   value,
   botName,
   zones,
+  disabled,
   onChange,
 }: {
   id: string;
@@ -31,6 +32,7 @@ export function ZoneSelect({
   value: string;
   botName: string;
   zones: string[];
+  disabled?: boolean;
   onChange: (tz: string) => void;
 }) {
   const all = Intl.supportedValuesOf("timeZone");
@@ -39,6 +41,7 @@ export function ZoneSelect({
       className={className}
       id={id}
       aria-label={label}
+      disabled={disabled}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     >

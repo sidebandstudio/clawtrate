@@ -119,7 +119,7 @@ import {
   type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
-import { phoneMachine } from "./presentation/gateway-state.ts";
+import { connectingMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
@@ -133,7 +133,7 @@ import {
 } from "./lists.ts";
 import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
-import { usePhoneReads } from "./reads.ts";
+import { loadReads, readsOn, usePhoneReads } from "./reads.ts";
 import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
   RuntimeContext,
@@ -143,6 +143,9 @@ import {
   useRuntime,
   type Runtime,
 } from "./runtime.ts";
+import { machineLabel, useMachines } from "./machine.ts";
+import { dismissSheet, showSheet } from "./system-sheet.ts";
+import type { Tap } from "./host/push.ts";
 import type { SetupCodeSource } from "./engine-join.ts";
 import { ThemeContext, themeFor, useAppearance, useTheme, type Appearance } from "./theme/index.ts";
 import { useWindowShape, WindowShapeProvider } from "./window-shape.tsx";
@@ -254,7 +257,62 @@ function screenGone(route: StackRoute, state: ClawtrateState): boolean {
   );
 }
 
-function Screens({ appearance, openSample }: { appearance: Appearance; openSample: () => void }) {
+type Destination =
+  | Route
+  | { name: "newBot" }
+  | { name: "duplicate"; bot: Bot }
+  | { name: "tap"; tap: Tap };
+type VisitMachine = (machine: Runtime, destination: Destination) => void;
+
+function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
+  return row.task
+    ? {
+        ...conversationRoute(state, row.task, from),
+        ...("question" in row ? { question: row.question } : {}),
+      }
+    : { name: "new", botId: row.bot.id, key: null, from };
+}
+
+function useWaitingTasks(state: ClawtrateState, workClient: Runtime["work"]) {
+  const following = useRef(new Set<string>());
+
+  // A task can have several requests, including an older one while a newer turn runs.
+  // The engine client counts these follows separately from the viewer's open chats.
+  useEffect(() => {
+    if (!workClient) return;
+    const keys = new Set(
+      Object.values(state.tasksByBot).flatMap((tasks) =>
+        tasks.filter((t) => ["waiting", "running", "queued"].includes(t.status)).map((t) => t.key),
+      ),
+    );
+    for (const key of following.current) if (!keys.has(key)) workClient.unfollow(key);
+    for (const key of keys) if (!following.current.has(key)) workClient.follow(key);
+    following.current = keys;
+  }, [state.tasksByBot, workClient]);
+  useEffect(
+    () => () => {
+      for (const key of following.current) workClient?.unfollow(key);
+      following.current.clear();
+    },
+    [workClient],
+  );
+}
+
+function Screens({
+  appearance,
+  openSample,
+  machines,
+  visitMachine,
+  destination,
+}: {
+  appearance: Appearance;
+  openSample: () => void;
+  machines: readonly Runtime[];
+  visitMachine: VisitMachine;
+  destination: Destination | undefined;
+}) {
+  const runtime = useRuntime();
+  const multiple = machines.length > 1;
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
   const {
@@ -271,7 +329,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     redactExcerpt,
     arrangements,
     taps,
-  } = useRuntime();
+  } = runtime;
   const [adding, setAdding] = useState(false);
   const now = useMinuteClock();
   const theme = useTheme();
@@ -301,37 +359,14 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   const visit = useTaskVisit(shown);
   const visiting = visit?.key;
   if (engine && visiting && visits[0] !== visiting) setVisits(recentVisits(visits, visiting));
-  const following = useRef(new Set<string>());
-
-  // A task can have several requests, including an older one while a newer turn runs.
-  // The engine client counts these follows separately from the viewer's open chats.
-  useEffect(() => {
-    if (!workClient) return;
-    const keys = new Set(
-      workFirst
-        ? Object.values(state.tasksByBot).flatMap((tasks) =>
-            tasks
-              .filter((t) => ["waiting", "running", "queued"].includes(t.status))
-              .map((t) => t.key),
-          )
-        : [],
-    );
-    for (const key of following.current) if (!keys.has(key)) workClient.unfollow(key);
-    for (const key of keys) if (!following.current.has(key)) workClient.follow(key);
-    following.current = keys;
-  }, [workFirst, state.tasksByBot, workClient]);
-  useEffect(
-    () => () => {
-      for (const key of following.current) workClient?.unfollow(key);
-      following.current.clear();
-    },
-    [workClient],
-  );
+  useWaitingTasks(state, workClient);
   const [readProfile] = useState(createProfileReader);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Held here, not in Home: folding the Duo swaps Home's screen, and the sheet stays open.
-  const [duplicating, setDuplicating] = useState<Bot | null>(null);
+  const [duplicating, setDuplicating] = useState<Bot | null>(
+    destination?.name === "duplicate" ? destination.bot : null,
+  );
   const [, updateSetup] = useReducer((version: number) => version + 1, 0);
   const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
   useEffect(() => {
@@ -517,11 +552,34 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     goTo(mainRoute(client.store.get(), botId));
   });
   // A tapped notification waits for the engine's welcome and its task list (`tappedRoute`).
-  const [tap, setTap] = useState(() => taps?.launched() ?? null);
+  const [tap, setTap] = useState(() =>
+    destination?.name === "tap" ? destination.tap : (taps?.launched() ?? null),
+  );
   useEffect(() => taps?.listen(setTap), [taps]);
   // Delete Bot stays over a tap to say how the delete went: the tap lands once it closes.
+  const target =
+    tap &&
+    machines.find(
+      (each) =>
+        (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === tap.engineId,
+    );
+  const waitingForIdentity =
+    multiple &&
+    !target &&
+    machines.some(
+      (each) => !each.engineSession?.engineId && !each.client.state.connection.gatewayId,
+    );
+  const receiveTap = tap && stackName !== "deleteBot" && !waitingForIdentity;
+  useEffect(() => {
+    if (receiveTap && tap && target && target !== runtime) {
+      setTap(null);
+      visitMachine(target, { name: "tap", tap });
+    }
+  }, [receiveTap, tap, target, runtime, visitMachine]);
   const tappedTo =
-    tap && ready && nav.isReady() && stackName !== "deleteBot" ? tappedRoute(tap, state) : null;
+    receiveTap && tap && (!target || target === runtime) && ready && nav.isReady()
+      ? tappedRoute(tap, state)
+      : null;
   useEffect(() => {
     if (!tappedTo) return;
     setTap(null);
@@ -576,9 +634,15 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
     if (left.some((page) => leftPageGone(page, state, visiting ?? null))) navigateLeft("home");
   });
 
+  const sheet = useRef({});
+  useEffect(() => {
+    const owner = sheet.current;
+    return () => dismissSheet(owner);
+  }, []);
+  const arriving = useRef(destination);
   // An ended engine session leaves the shell: nothing it holds can be reached again.
   const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
-  if (adding || ended || !inShell(state, keptMismatchNow)) {
+  if (adding || ended || (!multiple && !inShell(state, keptMismatchNow))) {
     // Back from connecting another machine: to the one in use.
     const leaveAdd = () => {
       leaveCode();
@@ -593,9 +657,8 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
             onScan={() => setCodeSource("scan")}
           />
         );
-      // On the engine; another machine replaces this one only once its code connects.
       if (engineView && !adding && !codeSource) {
-        const machine = phoneMachine(connection, engineSession);
+        const machine = connectingMachine(connection, engineSession);
         const onAnother = setupCodes
           ? () => {
               leaveCode();
@@ -613,7 +676,6 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           />
         );
       }
-      // A code joins another machine, which replaces this one once it lets the phone in.
       if (codeSource)
         return <SetupCodeEntry source={codeSource} onBack={leaveCode} onSwipeCancel={endCode} />;
       return (
@@ -642,7 +704,12 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   }
   if (codeSource) setCodeSource(null);
 
-  const openProfile = (botId: string, fromHome?: true, fromChat?: ProfileRoute["fromChat"]) => {
+  const openProfile = (
+    botId: string,
+    fromHome?: true,
+    fromChat?: ProfileRoute["fromChat"],
+    rules?: true,
+  ) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     (fromChat ? push : open)({
       name: "profile",
@@ -650,6 +717,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       page: "overview",
       ...(fromHome ? { fromHome } : {}),
       ...(fromChat ? { fromChat } : {}),
+      ...(rules ? { rules } : {}),
       target: state.connection.target,
       gatewayId: state.connection.gatewayId,
     });
@@ -674,13 +742,6 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       else open(next);
     }
   };
-  const workRoute = (row: WorkRow, from: WorkList): Route =>
-    row.task
-      ? {
-          ...conversationRoute(state, row.task, from),
-          ...("question" in row ? { question: row.question } : {}),
-        }
-      : { name: "new", botId: row.bot.id, key: null, from };
   const work = workFirst ? homeWork(state, seen, drafts.list(state.connection.gatewayId)) : null;
   const previous = visits
     .filter((key) => key !== visiting)
@@ -713,7 +774,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
             return nav.dispatch(StackActions.popToTop());
           }
           const other = previous.find((row) => id === `visit:${row.key}`);
-          if (other) goTo(workRoute(other, "home"));
+          if (other) goTo(workRoute(state, other, "home"));
         },
       }
     : undefined;
@@ -794,10 +855,56 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
   };
   const listLeft = split ? layout.list.x : 0;
   const chatLeft = split ? chatPane(layout, hidden).x : 0;
+  const newBot = () => {
+    if (!multiple) return nav.dispatch(StackActions.push("newBot"));
+    const available = (each: Runtime) => {
+      const { connection } = each.client.state;
+      return connection.status === "connected" && canWrite(connection);
+    };
+    const choices = machines.filter(available);
+    if (!choices.length) return;
+    showSheet(
+      sheet.current,
+      {
+        title: "Where should the new bot live?",
+        options: [...choices.map(machineLabel), "Cancel"],
+        cancelButtonIndex: choices.length,
+        userInterfaceStyle: theme.scheme,
+      },
+      (index) => {
+        const chosen = choices[index];
+        if (!chosen || !available(chosen)) return;
+        if (chosen === runtime) nav.dispatch(StackActions.push("newBot"));
+        else visitMachine(chosen, { name: "newBot" });
+      },
+    );
+  };
+  const addMachine = setupCodes
+    ? () => {
+        setAdding(true);
+        setSettingsOpen(false);
+      }
+    : undefined;
   const showHome = (all: boolean, active: boolean) => (
     <Home
       state={state}
-      firstBot={all ? undefined : firstBot}
+      firstBot={all || multiple ? undefined : firstBot}
+      {...(multiple &&
+        !all && {
+          otherMachines: machines
+            .filter((each) => each !== runtime)
+            .map((other) => (
+              <RuntimeContext.Provider value={other} key={other.generation}>
+                <OtherHome
+                  active={active && !settingsOpen}
+                  now={now}
+                  recent={appearance.recent}
+                  onNewBot={newBot}
+                  visitMachine={visitMachine}
+                />
+              </RuntimeContext.Provider>
+            )),
+        })}
       seen={seen}
       now={now}
       kept={keptBot}
@@ -815,7 +922,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
               ...work,
               recent: appearance.recent ? work.recent : [],
               allTasks: all,
-              open: (row) => open(workRoute(row, all ? "all" : "home")),
+              open: (row) => open(workRoute(state, row, all ? "all" : "home")),
               start: (botId) => open({ name: "new", botId, key: null, from: all ? "all" : "home" }),
               toggle: () =>
                 split ? pushLeft({ name: "all" }) : all ? nav.goBack() : push({ name: "all" }),
@@ -826,7 +933,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       onOpenBot={openBot}
       onDuplicate={setDuplicating}
       onOpenChat={(target) => selectTask(target, "home")}
-      onNewBot={() => nav.dispatch(StackActions.push("newBot"))}
+      onNewBot={newBot}
       onProfile={(botId) => openProfile(botId, true)}
       onNewTask={(botId) => newForBot(botId)}
       onSettings={() =>
@@ -951,6 +1058,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
             } else push(next);
           }}
           onProfile={() => openProfile(bot.id, undefined, route)}
+          onRules={() => openProfile(bot.id, undefined, route, true)}
           setupAsk={setupAsks.forTask(task, state)}
           sidebar={split ? { hidden: listHidden, toggle: toggleList } : undefined}
           onInfo={
@@ -1247,6 +1355,10 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
           {...(kept.current ? { initialState: kept.current } : {})}
           onReady={() => {
             becameReady();
+            const to = arriving.current;
+            arriving.current = undefined;
+            if (to?.name === "newBot") nav.dispatch(StackActions.push("newBot"));
+            else if (to && to.name !== "duplicate" && to.name !== "tap") goTo(to);
             followShown();
           }}
           onStateChange={(next) => {
@@ -1465,6 +1577,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                         bot={profileBot}
                         state={state}
                         stamp={profile}
+                        {...(profile.rules ? { opensOn: "rules" as const } : {})}
                         left={chatLeft}
                         rail={profileUsesRail}
                         reader={readProfile}
@@ -1575,6 +1688,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
                   () => (
                     <Settings
                       onStack
+                      onAddMachine={addMachine}
                       appearance={appearance}
                       state={state}
                       now={now}
@@ -1655,6 +1769,7 @@ function Screens({ appearance, openSample }: { appearance: Appearance; openSampl
       </View>
       {!settingsOnStack && show.list === "home" && (
         <Settings
+          onAddMachine={addMachine}
           appearance={appearance}
           state={state}
           now={now}
@@ -1736,18 +1851,91 @@ function withLabel(backLabel: string | undefined) {
   return backLabel === undefined ? {} : { backLabel };
 }
 
+function OtherHome({
+  now,
+  active,
+  recent,
+  onNewBot,
+  visitMachine,
+}: {
+  now: number;
+  active: boolean;
+  recent: boolean;
+  onNewBot: () => void;
+  visitMachine: VisitMachine;
+}) {
+  const machine = useRuntime();
+  const state = useClawtrateState();
+  useWaitingTasks(state, machine.work);
+  const { drafts } = machine;
+  const { target, gatewayId } = state.connection;
+  useSyncExternalStore(drafts.subscribe, drafts.revision);
+  const seen = readsOn(loadReads(READS_STORE), gatewayId);
+  const work = homeWork(state, seen, drafts.list(gatewayId));
+  const open = (route: Destination) => visitMachine(machine, route);
+  const start = (botId: string) => open({ name: "new", botId, key: null, from: "home" });
+  return (
+    <Home
+      embedded
+      state={state}
+      seen={seen}
+      now={now}
+      active={active}
+      kept={null}
+      work={{
+        ...work,
+        recent: recent ? work.recent : [],
+        allTasks: false,
+        open: (row) => open(workRoute(state, row, "home")),
+        start,
+        toggle: () => open({ name: "all" }),
+      }}
+      onOpenBot={(id) => open(mainRoute(state, id))}
+      onOpenChat={(task) => open(conversationRoute(state, task, "home"))}
+      onDuplicate={(bot) => open({ name: "duplicate", bot })}
+      onProfile={(botId) =>
+        open({ name: "profile", page: "overview", botId, fromHome: true, target, gatewayId })
+      }
+      onNewTask={start}
+      onNewBot={onNewBot}
+      onRoutines={() => open({ name: "routines", botId: null, id: null, target, gatewayId })}
+      onSettings={() => open(HOME)}
+      onSearch={() => open(HOME)}
+    />
+  );
+}
+
 const ROOT: ViewStyle = { flex: 1 };
 
 export function App() {
   // A sheet takes its motion as it appears: Reduce Motion is known by then.
   useEffect(keepSheetMotion, []);
-  const runtime = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
+  const base = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
+  const machines = useMachines(base);
+  const [selected, setSelected] = useState<{
+    base: Runtime;
+    machine: Runtime;
+    destination: Destination;
+  } | null>(null);
+  const current =
+    selected && selected.base.generation >= base.generation && machines.includes(selected.machine)
+      ? selected
+      : null;
+  if (selected && !current) setSelected(null);
+  const runtime = current?.machine ?? base;
+  const visitMachine = useCallback<VisitMachine>(
+    (machine, destination) => {
+      if (base.machines?.get().includes(machine)) setSelected({ base, machine, destination });
+    },
+    [base],
+  );
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (status) => {
-      if (status === "background" || status === "active") runtime.away?.(status === "background");
+      if (status === "background" || status === "active")
+        for (const each of base.machines?.get() ?? [base]) each.away?.(status === "background");
     });
     return () => subscription.remove();
-  }, [runtime]);
+  }, [base]);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
     if (runtime.engine) return;
@@ -1771,6 +1959,9 @@ export function App() {
                     key={sample ? "sample" : runtime.generation}
                     appearance={appearance}
                     openSample={openSample}
+                    machines={machines}
+                    visitMachine={visitMachine}
+                    destination={current?.destination}
                   />
                 </StatusAnnouncement.Provider>
               </WindowShapeProvider>

@@ -221,11 +221,15 @@ describe("official credits and third-party notices", () => {
     ];
     for (const [pagePath, fontHref] of sitePages) {
       const html = readFileSync(join(REPO_ROOT, pagePath), "utf8");
-      expect(html, `${pagePath} links CREDITS.md`).toContain("/blob/main/CREDITS.md");
-      expect(html, `${pagePath} links THIRD_PARTY_NOTICES.md`).toContain(
+      const links = [
+        "/blob/main/CREDITS.md",
         "/blob/main/THIRD_PARTY_NOTICES.md",
-      );
-      expect(html, `${pagePath} links ${fontHref}`).toContain(`href="${fontHref}"`);
+        `href="${fontHref}"`,
+      ];
+      expect(
+        links.filter((link) => !html.includes(link)),
+        `Missing links in ${pagePath}`,
+      ).toEqual([]);
     }
   });
 });

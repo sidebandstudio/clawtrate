@@ -738,12 +738,7 @@ describe("approvals", () => {
 
   it("offers only the decisions an agent's own options have, and sends that option", () => {
     const codex = ask(o("accept", "acceptForSession", "decline", "cancel"));
-    expect(approvalCard(codex, null).allowedDecisions).toEqual([
-      "allow-once",
-      "allow-always",
-      "deny",
-    ]);
-    expect(optionFor(codex, "allow-always")).toBe("acceptForSession");
+    expect(approvalCard(codex, null).allowedDecisions).toEqual(["allow-once", "deny"]);
     const older = ask(o("approved", "approved_for_session", "denied", "abort"));
     expect(optionFor(older, "deny")).toBe("denied");
     const elicitation = ask(o("accept", "decline", "cancel"));
@@ -753,6 +748,48 @@ describe("approvals", () => {
       "allow-once",
       "deny",
     ]);
+  });
+
+  it("#3705: a connector approval from an older engine offers only Allow once and Deny", () => {
+    const request = ask(o("allow_once", "always_allow", "decline"), {
+      action: { kind: "tool", tool: "mcp__mail__send", exact: true },
+    });
+    expect(approvalCard(request, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(optionFor(request, "allow-always")).toBeUndefined();
+    expect(optionFor(request, "allow-once")).toBe("allow_once");
+    expect(optionFor(request, "deny")).toBe("decline");
+  });
+
+  it("#3705: offers Always allow, the engine's own, only for an exact action, sent as the option that allows once", () => {
+    const action = { kind: "command" as const, command: "git status", exact: true as const };
+    const exact = ask(o("accept", "acceptForSession", "decline", "cancel"), { action });
+    expect(approvalCard(exact, null).allowedDecisions).toEqual([
+      "allow-once",
+      "allow-always",
+      "deny",
+    ]);
+    expect(optionFor(exact, "allow-always")).toBe("accept");
+    expect(
+      optionFor(ask(o("allow_once", "always_allow", "decline"), { action }), "allow-always"),
+    ).toBe("allow_once");
+    const loose = ask(o("allow_once", "always_allow", "decline"), {
+      action: { kind: "command", command: "ls" },
+    });
+    expect(approvalCard(loose, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    // Answered "Always allow", and answered by the engine from the list without a card.
+    const answered = ask(o("accept", "decline"), {
+      action,
+      status: "answered",
+      answer: { optionId: "accept", always: true },
+    });
+    expect(approvalCard(answered, null).decision).toBe("allow-always");
+    const standing = ask(o("accept", "decline"), {
+      action,
+      status: "answered",
+      answer: { optionId: "accept", standing: true },
+    });
+    const record: TaskRecord = { ...empty, requests: [standing] };
+    expect(transcriptOf("t1", record, 1).approvals).toEqual([]);
   });
 
   it("shows allowed or denied from the option chosen", () => {
@@ -902,6 +939,16 @@ describe("the shell and the connection", () => {
     });
     const manager = welcomed(connection, { ...welcome, scopes: ["manage"], macComputer: true }, 10);
     expect(manager.macComputer).toBe(true);
+    const screen = welcomed(
+      connection,
+      { ...welcome, scopes: ["manage"], virtualScreen: true },
+      10,
+    );
+    expect(screen.virtualScreen).toBe(true);
+    expect(welcomed(screen, { ...welcome, scopes: ["manage"] }, 11).virtualScreen).toBe(false);
+    expect(
+      welcomed(screen, { ...welcome, scopes: ["read"], virtualScreen: true }, 11).virtualScreen,
+    ).toBe(false);
     expect(welcomed(manager, { ...welcome, scopes: ["manage"] }, 11).macComputer).toBe(false);
     expect(
       welcomed(manager, { ...welcome, scopes: ["read"], macComputer: true }, 11).macComputer,

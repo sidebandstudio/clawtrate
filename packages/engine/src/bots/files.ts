@@ -193,7 +193,7 @@ function withPlainFile<T>(
   const path = join(lastOf(folders).path, name);
   const entry = entryAt(path);
   if (entry === undefined) return undefined;
-  if (!entry.isFile()) throw new BotError("invalid", "not a plain file");
+  if (!entry.isFile() || entry.nlink !== 1) throw new BotError("invalid", "not a plain file");
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

@@ -56,7 +56,7 @@ export async function keptCheck(
     pkg: null,
     deviceName: "Clawtrate check",
   });
-  if (link !== undefined && computers.paired() === null) {
+  if (link !== undefined && computers.pairings().size === 0) {
     const answer = await runtime.connect(link);
     if (answer.kind !== "connected") throw new Error(`The check couldn't pair: ${answer.kind}.`);
   }

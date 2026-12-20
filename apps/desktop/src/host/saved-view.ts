@@ -80,7 +80,7 @@ export type SavedView = {
 
 export interface SavedViews {
   /** The pairing's sidebar and the one chat it had open: nothing else is read. */
-  load(pairing: Pairing): Promise<SavedView | null>;
+  load(pairing: Pairing, only?: "sidebar"): Promise<SavedView | null>;
   /** Keeps the live state of the pairing, a while later and with the changes after it. */
   keep(
     pairing: Pairing,
@@ -99,7 +99,8 @@ export interface SavedViews {
 }
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
-export const pairingId = ({ kind, device }: Pairing) => hash(`${kind}\n${device}`);
+export const pairingId = ({ kind, device }: Pairing | { kind: "local"; device: string }) =>
+  hash(`${kind}\n${device}`);
 const taskFile = (key: string) => `t-${hash(key)}`;
 
 /** The text a person saw of one message: its words, whole, or the start of them, marked. */
@@ -230,7 +231,7 @@ export function chatItems(items: SavedItem[], from: string | undefined): SavedIt
 }
 
 /** A bot as the sidebar keeps it: its name, label and built-in avatar, never a picture of its own. */
-const savedBot = (bot: Bot): Bot => ({
+export const savedBot = (bot: Bot): Bot => ({
   id: bot.id,
   name: bot.name,
   emoji: null,
@@ -246,7 +247,7 @@ const savedBot = (bot: Bot): Bot => ({
 });
 
 /** A task as the sidebar keeps it: its place and title; no status, unread mark or preview. */
-const savedTask = (task: Task): Task => ({
+export const savedTask = (task: Task): Task => ({
   key: task.key,
   botId: task.botId,
   sessionId: null,
@@ -607,7 +608,7 @@ export function savedViews(
   };
 
   return {
-    async load(pairing) {
+    async load(pairing, only) {
       if (!(await sealed())) return null;
       const id = pairingId(pairing);
       if (gone.has(id)) return null;
@@ -639,7 +640,7 @@ export function savedViews(
       const engineId = kept.engine as string;
       let chat: Transcript | null = null;
       let place: ReadingPlace | null = null;
-      if (selected !== null) {
+      if (selected !== null && only !== "sidebar") {
         const path = join(folder, taskFile(selected));
         const record = await unseal(path, id, "chat");
         const items =

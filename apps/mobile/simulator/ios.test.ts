@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { connect as connectTcp, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -52,7 +53,7 @@ import {
   ATTACH_PDF_PATH,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
-} from "../../../tools/dev-gateway/src/scripted-files.ts";
+} from "../../../tools/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { conversationLine, MESSAGED_STATES } from "../../../packages/ui/src/cards/model.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -260,6 +261,7 @@ import {
   refusedLink,
   revokeDevices,
   ENGINE_APPROVER,
+  ENGINE_APPROVE_REASON,
   ENGINE_TO_APPROVE,
   ENGINE_BED,
   ENGINE_FOLDER,
@@ -278,6 +280,9 @@ import {
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
   ENGINE_WORKER,
+  ENGINE_NARRATED,
+  ENGINE_NARRATOR,
+  ENGINE_NOTES,
   engineLeave,
   ENGINE_THINKER,
   ENGINE_THOUGHT,
@@ -1193,7 +1198,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-235: on iPhone, Settings names each limit in the app's words, not the agent's own",
+    "on the engine: F-235: on iPhone, Settings names each limit by its plan and in the app's words, not the agent's own, a short window's reset as a time",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -1209,9 +1214,10 @@ describe("the iOS app", () => {
           (task) => task.key === key && task.status === "done",
         ),
       );
-      // Each row reads as one element, its name in a sentence: "Codex's 5-hour limit: 42% used, …".
-      const row = (name: string, percent: number) =>
-        `Codex's ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
+      // The plan reads as one element, by its name, the window with the least left first and the
+      // other after it: "Your ChatGPT plan: 42% used, resets today at 3:40 PM, weekly limit 18% used."
+      const plan =
+        "Your ChatGPT plan[^:]*: 42% used, (resets (today|tomorrow) at \\d{1,2}:\\d{2}.[AP]M, )?weekly limit 18% used\\.";
       launch({ fresh: true, engine: true });
       await steps("engine-usage-limit-words", [
         waitFor({ id: "home" }, 120_000),
@@ -1220,8 +1226,7 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-open" }, 20_000),
         tap({ id: "usage-open" }),
         waitFor({ id: "usage-screen" }, 20_000),
-        waitFor(row("5-hour", 42), 60_000),
-        see(row("weekly", 18)),
+        waitFor(plan, 60_000),
         still,
       ]);
       // No window is named by the agent's own id, as a heading or in its sentence.
@@ -3797,7 +3802,7 @@ describe("the iOS app", () => {
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
-      // An added subscription, which Providers can rename.
+      // An added subscription, which Subscriptions can rename.
       const subscriptionHome = mkdtempSync(join(tmpdir(), "clawtrate-ios-frame-"));
       onTestFinished(() => rmSync(subscriptionHome, { recursive: true, force: true }));
       const {
@@ -4388,9 +4393,19 @@ describe("the iOS app", () => {
         still,
       ]);
       await shoot("engine-update-ready", "dark");
-      // The update goes to the engine, whose program refuses it: not installed from a release.
-      await steps("engine-update-not-packaged", [
+      // Hold the engine's answer until the in-progress sheet has been read, including
+      // across a change of display. The app never gets an invented percentage or timeout.
+      await steps("engine-update-running", [
         tap({ id: "engine-update-start" }),
+        waitFor({ id: "engine-update-title", text: `${lit("Updating the engine on ")}.*` }, 30_000),
+        see({ id: "engine-update-line", text: lit("Downloading and checking the new version.") }),
+        notSee({ id: "engine-update-start" }),
+      ]);
+      await shootPostures("engine-update-running");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      behind.finishUpdate();
+      // The stand-in refuses the update as an engine not installed from a release would.
+      await steps("engine-update-not-packaged", [
         waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
         see({
           id: "engine-update-line",
@@ -7500,7 +7515,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-476 F-477: on iPhone, Settings › Providers lists each subscription with its state and the bots on it, renames an added one, and a bot opens",
+    "on the engine: F-476 F-477: on iPhone, Settings › Subscriptions lists each plan with its state and the bots on it, renames an added one, and a bot opens",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7524,7 +7539,10 @@ describe("the iOS app", () => {
         scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "providers-open" }),
         waitFor({ id: "providers" }, 20_000),
-        waitFor({ id: "provider-codex:codex", text: "Codex.*" }, 30_000),
+        waitFor(
+          { id: "provider-codex:codex", text: "Your ChatGPT plan.*Codex.*Signed in" },
+          30_000,
+        ),
         scrollTo({ id: `provider-bot-${valerian}`, text: "Valerian" }, "DOWN"),
         scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
       ]);
@@ -7992,10 +8010,9 @@ describe("the iOS app", () => {
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
             waitFor({ text: "Limits" }, 20_000),
-            waitFor({ text: "Codex.s .*limit: 42% used.*" }, 20_000),
-            scrollTo({ text: "Codex.s .*limit: 18% used.*" }, "DOWN"),
-            // Another check's silent subscription may be listed with it, in the same line.
-            scrollTo({ text: "No limits reported for .*Work.*" }, "DOWN"),
+            waitFor({ text: "Your ChatGPT plan.*: 42% used.*limit 18% used.*" }, 20_000),
+            // Another check's silent subscription says its plan's limits aren't shared yet.
+            scrollTo({ text: ".*Work\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
             notSee({ id: "usage-limits-retry" }),
             notSee({ id: "usage-limits-not-yet" }),
           ]);
@@ -8035,7 +8052,7 @@ describe("the iOS app", () => {
           ...fromScan,
           ...enter(`clawtrate://pair?host=${host}&code=ABCDEFGHIJKLMNOPQRST`),
           scrollTo({ id: "setup-code-back" }, "UP"),
-          see(lit(SETUP_CODE_WORDS.connectTo(host))),
+          see(lit(SETUP_CODE_WORDS.connectTo)),
         ]);
         await shoot("engine-not-yet-long-host-ax5", "dark");
         await steps("engine-not-yet-refused", [
@@ -8305,7 +8322,7 @@ describe("the iOS app", () => {
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
             // Spare was never read, so no time is said of it (#2211).
-            scrollTo({ text: "No limits reported for (.* and )?Spare\\." }, "DOWN"),
+            scrollTo({ text: ".*Spare\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);
@@ -9474,7 +9491,7 @@ describe("the iOS app", () => {
               scrollTo({ id: "paste-setup-code" }, "UP"),
               tap({ id: "paste-setup-code" }),
               ...enter(tag, link),
-              see(lit(SETUP_CODE_WORDS.connectTo(host))),
+              see(lit(SETUP_CODE_WORDS.connectTo)),
               // At the largest text size the lines are under the fold.
               scrollTo(
                 { id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) },
@@ -9631,6 +9648,82 @@ describe("the iOS app", () => {
         }
       } finally {
         textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "#3748: on the engine: joining names your computer: the review asks Connect to your computer? with the address under it, Can't reach says your computer until a name is kept, and a reinstall starts at the welcome",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // Lets the join's socket through to the engine and drops every later one, so the phone has
+      // joined but never been told the machine's name.
+      let upgrades = 0;
+      const relay = createTcpServer((client) => {
+        client.once("data", (head) => {
+          if (/\r\nupgrade:[ \t]*websocket/i.test(head.toString("latin1")) && upgrades++ > 0)
+            return void client.destroy();
+          const upstream = connectTcp(Number(new URL(engine.url).port), "127.0.0.1");
+          upstream.write(head);
+          client.pipe(upstream).pipe(client);
+          for (const socket of [client, upstream])
+            socket.on("error", () => {
+              client.destroy();
+              upstream.destroy();
+            });
+        });
+      });
+      await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+      onTestFinished(() => new Promise<void>((resolve) => relay.close(() => resolve())));
+      const host = `127.0.0.1:${(relay.address() as { port: number }).port}`;
+      const computer = ENGINE_CONNECT_WORDS.cantReach("your computer");
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: "joined" });
+        await steps("join-words-paste", [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "paste-setup-code" }, "DOWN"),
+          tap({ id: "paste-setup-code" }),
+          waitFor({ id: "setup-code-field" }),
+        ]);
+        const { link } = await engineLinkExpiring(engine.url, engine.credential, host);
+        await withSetupCode("join-words-review", link, () =>
+          steps("join-words-review", [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            see(lit(SETUP_CODE_WORDS.connectTo)),
+            see({ id: "setup-code-address", text: lit(SETUP_CODE_WORDS.addressHere(host)) }),
+          ]),
+        );
+        await shoot("join-words-review", "dark");
+        await steps("join-words-cant-reach", [
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: "cant-reach-title", text: lit(computer) }, 180_000),
+          see(lit(ENGINE_CONNECT_WORDS.cantReachLine)),
+          scrollTo(
+            {
+              id: "cant-reach-check",
+              text: lit(ENGINE_CONNECT_WORDS.check("your computer", false)),
+            },
+            "DOWN",
+          ),
+          notSee({ text: `.*${host.replaceAll(".", "\\.")}.*` }),
+        ]);
+        await shoot("join-words-cant-reach", "dark");
+        // iOS keeps the joined session in the Keychain after the app is deleted.
+        reinstall();
+        launch({ engine: "joined" });
+        await steps("join-words-reinstalled", [
+          waitFor({ id: "welcome" }, 120_000),
+          notSee({ id: "engine-cant-reach" }),
+        ]);
+        await shoot("join-words-reinstalled", "dark");
+      } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
@@ -10046,6 +10139,8 @@ describe("the iOS app", () => {
         tap({ id: `need-${approval}` }),
         waitFor({ id: "approval-card" }, 60_000),
         see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        tap({ id: "approval-details" }),
         see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
       ]);
       await shoot("home-approval", "dark");
@@ -10420,9 +10515,13 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field" }, 120_000),
         waitFor({ id: "approval-card" }, 180_000),
         see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        notSee({ id: "approval-call" }),
+        see({ id: "approval-approve", text: "Allow once" }),
+        see({ id: "approval-always", text: "Always allow" }),
+        see({ id: "approval-deny", text: "Don't allow" }),
+        tap({ id: "approval-details" }),
         see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
-        see({ id: "approval-approve", text: "Approve" }),
-        see({ id: "approval-deny", text: "Deny" }),
         notSee({ id: "pending-approval" }),
         notSee({ id: "action-line" }),
         still,
@@ -10445,6 +10544,66 @@ describe("the iOS app", () => {
       expect(await engineRequests(url, credential, approvalTask)).toMatchObject([
         { kind: "approval", status: "answered", answer: { optionId: "accept" } },
       ]);
+    },
+  );
+
+  it(
+    "on the engine: #3705: iPhone asks for approval in plain words, answers Always allow, and lists it under Rules",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Bracken"]));
+      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
+      onTestFinished(() => engineLeave(url, credential, bracken!));
+      const task = await engineTask(
+        url,
+        credential,
+        bracken!,
+        "Tidy the shed",
+        "Always allow check",
+      );
+      launch({ fresh: true, engine: true });
+      await steps("engine-always-ask", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${task}` }, 120_000),
+        tap({ id: `need-${task}` }),
+        waitFor({ id: "approval-card" }, 180_000),
+        see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        notSee({ id: "approval-call" }),
+        see({ id: "approval-approve", text: "Allow once" }),
+        see({ id: "approval-always", text: "Always allow" }),
+        see({ id: "approval-deny", text: "Don't allow" }),
+        still,
+      ]);
+      await shootPostures("engine-always-ask");
+      await steps("engine-always-details", [
+        tap({ id: "approval-details" }),
+        see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
+        still,
+      ]);
+      await shootPostures("engine-always-details");
+      await steps("engine-always-allow", [
+        tap({ id: "approval-always" }),
+        waitFor(
+          {
+            id: "approval-always-line",
+            text: lit(`Always allowed. Bracken runs ${ENGINE_TO_APPROVE} without asking.`),
+          },
+          60_000,
+        ),
+        notSee({ id: "approval-approve" }),
+        waitGone({ id: "running" }, 120_000),
+      ]);
+      await shootPostures("engine-always-allowed");
+      expect(await engineRequests(url, credential, task)).toMatchObject([
+        { kind: "approval", status: "answered", answer: { optionId: "accept", always: true } },
+      ]);
+      await steps("engine-always-rules", [
+        tap({ id: "approval-rules" }),
+        waitFor({ id: "profile-allowed-0", text: `.*${lit(ENGINE_TO_APPROVE)}.*` }, 60_000),
+      ]);
+      await shootPostures("engine-always-rules");
     },
   );
 
@@ -10770,6 +10929,55 @@ describe("the iOS app", () => {
         waitFor({ id: "question-quote", text: lit(`Answer to: ${ENGINE_BED}`) }, 60_000),
         waitGone({ id: "running" }, 120_000),
       ]);
+    },
+  );
+
+  it(
+    "#3742: on the engine: on iPhone, a reply shows the answer, and the bot's progress notes fold into its run's work between its actions",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Wren"]));
+      const [wren] = await engineBots(url, credential, ["Wren"], ENGINE_NARRATOR);
+      const key = await engineTask(url, credential, wren!, "Talk me through it", "Narrated");
+      const task = { id: `task-${key}` };
+      const line = { id: "run-line", text: "Worked.* · 2 actions.*" };
+      const reply = { text: lit(ENGINE_NARRATED) };
+      launch({ fresh: true, engine: true });
+      await steps("engine-notes-closed", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${wren}` }),
+        ...openBotTasks(wren!),
+        waitFor(task, 60_000),
+        tap(task),
+        waitFor(reply, 120_000),
+        scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+        still,
+        see(reply),
+        notSee({ id: "progress-note" }),
+        notSee({ text: lit(ENGINE_NOTES[0]) }),
+      ]);
+      // The answer is the run's only reply, under its closed line.
+      const closed = await layout();
+      expect(closed.get("turn-bot")).toHaveLength(1);
+      expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1);
+      await shoot("engine-notes-closed");
+      await steps("engine-notes-open", [
+        tap(line),
+        waitFor({ id: "progress-note", text: lit(ENGINE_NOTES[0]) }),
+        see({ id: "progress-note", text: lit(ENGINE_NOTES[1]) }),
+        still,
+      ]);
+      // Opened: each note above the action it led to, and the answer under them all.
+      const open = await layout();
+      const [first, second] = open.get("progress-note")!;
+      const [read, listed] = open.get("action-line")!;
+      const order = [first!, read!, second!, listed!, open.get("turn-bot")![0]!];
+      for (let i = 1; i < order.length; i += 1)
+        expect(order[i - 1]!.y2).toBeLessThanOrEqual(order[i]!.y1 + 1);
+      await shoot("engine-notes-open");
     },
   );
 

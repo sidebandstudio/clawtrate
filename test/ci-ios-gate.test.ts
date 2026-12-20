@@ -39,7 +39,14 @@ const workflow = yaml.load(TEXT) as {
   } & Record<string, Job>;
 };
 const PATHS = workflow.on.pull_request.paths;
-const covered = new Set(tracked(...PATHS.map((path) => `:(glob)${path}`)));
+const included = PATHS.filter((path) => !path.startsWith("!"));
+const covered = new Set(
+  tracked(
+    ...PATHS.map((path) =>
+      path.startsWith("!") ? `:(glob,exclude)${path.slice(1)}` : `:(glob)${path}`,
+    ),
+  ),
+);
 const SCRIPTS = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts as Record<
   string,
   string
@@ -124,6 +131,12 @@ describe("the iOS workflow's gate", () => {
     expect(SCRIPTS["mobile:check"]).toBe("node apps/mobile/scripts/check.ts");
   });
 
+  it("#2337: the phone's engine fixture builds its files without loading the development gateway", () => {
+    const files = reached(["apps/mobile/simulator/engine-fixture.ts"]);
+    expect([...files].filter((file) => file.startsWith("tools/dev-gateway/"))).toEqual([]);
+    expect(files.has("tools/scripted-files.ts")).toBe(true);
+  });
+
   it("follows the development gateway and the scripts it starts", () => {
     const files = reachedByChecks();
     for (const file of [
@@ -146,10 +159,21 @@ describe("the iOS workflow's gate", () => {
       expect(covered.has(file), file).toBe(true);
   });
 
+  it("#2761: Simulator runs exclude only standalone tests in the engine packages", () => {
+    expect(PATHS.indexOf("!packages/engine*/test/**/*.test.ts")).toBeGreaterThan(
+      PATHS.indexOf("packages/engine*/**"),
+    );
+    const tests = tracked(":(glob)packages/engine*/test/**/*.test.ts");
+    expect(tests.length).toBeGreaterThan(0);
+    expect(tests.filter((file) => covered.has(file))).toEqual([]);
+    const imports = reached([...stepFiles, APP_ENTRY, ...tracked(SIMULATOR)], { packages: true });
+    expect(tests.filter((file) => imports.has(file))).toEqual([]);
+  });
+
   it("lists nothing else that a pull request's checks don't import", () => {
     const imported = importedByChecks();
     const own = [".github/workflows/ios.yml", "apps/mobile/**", "packages/engine*/**"];
-    for (const path of PATHS.filter((path) => !own.includes(path)))
+    for (const path of included.filter((path) => !own.includes(path)))
       expect(
         tracked(`:(glob)${path}`).some((file) => imported.has(file)),
         `${path} holds a file the checks import`,
@@ -157,7 +181,7 @@ describe("the iOS workflow's gate", () => {
   });
 
   it("lists no path that matches nothing", () => {
-    for (const path of PATHS)
+    for (const path of included)
       expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
   });
 });

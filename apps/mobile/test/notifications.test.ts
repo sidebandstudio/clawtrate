@@ -66,7 +66,11 @@ vi.mock("expo-crypto", () => ({ randomUUID, getRandomBytes: randomBytes }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-file-system", () => ({ Directory: class {}, Paths: {} }));
 vi.mock("expo-image-picker", () => ({}));
-vi.mock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }));
+vi.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+  getItem: () => null,
+  deleteItemAsync: async () => {},
+}));
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
@@ -109,7 +113,7 @@ vi.mock("../src/host/index.ts", () => {
     devEngine: null,
     keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
     engineSessions: {
-      read: () => host.session,
+      read: () => (host.session ? [host.session] : []),
       save: async (session) => {
         host.session = session;
       },

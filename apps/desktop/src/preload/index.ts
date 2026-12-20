@@ -18,13 +18,16 @@ import type {
   OpenPictureResult,
   SaveResult,
   StatePatch,
+  SpeechSource,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
+import { desktopSpeech, dictatePress } from "./dictate.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
   desktopUpdates: DesktopUpdates;
   platform: string;
+  speech?: SpeechSource;
   /** The page's zoom: 2 after zooming in to 200%. */
   zoomFactor(): number;
   hello(): Promise<{ info: HostInfo; state: ClawtrateState }>;
@@ -157,13 +160,19 @@ function invokeUpdateTrack(
     : ipcRenderer.invoke(channel);
 }
 
+// Keep the stamp delivered with this page's last state, including patches that beat hello.
+let origin: string | undefined;
+let homeId: string | undefined;
 const api: DesktopHostApi = {
   platform: process.platform,
+  ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
+    ? { speech: desktopSpeech(ipcRenderer, dictatePress()) }
+    : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
     setEnabled: (on) => ipcRenderer.invoke("clawtrate:notifications:enabled", on),
-    setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on),
+    setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
     setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
     setTask: (task, choice) => ipcRenderer.invoke("clawtrate:notifications:task", task, choice),
     subscribe(listener) {
@@ -214,9 +223,14 @@ const api: DesktopHostApi = {
       return () => ipcRenderer.removeListener("clawtrate:update:changed", changed);
     },
   },
-  hello: () => ipcRenderer.invoke("clawtrate:hello"),
-  send: (command) => ipcRenderer.invoke("clawtrate:command", command),
-  attach: (file) => ipcRenderer.invoke("clawtrate:attach", file),
+  async hello() {
+    const reply = await ipcRenderer.invoke("clawtrate:hello");
+    origin ??= reply.origin;
+    homeId ??= reply.state.botHomeId;
+    return { info: reply.info, state: reply.state };
+  },
+  send: (command) => ipcRenderer.invoke("clawtrate:command", command, origin),
+  attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
@@ -229,7 +243,11 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state", handler);
   },
   onStatePatch(listener) {
-    const handler = (_event: IpcRendererEvent, patch: StatePatch) => listener(patch);
+    const handler = (_event: IpcRendererEvent, patch: StatePatch, stamp: string) => {
+      origin = stamp;
+      homeId = patch.set?.botHomeId ?? homeId;
+      listener(patch);
+    };
     ipcRenderer.on("clawtrate:state-patch", handler);
     return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
   },
