@@ -917,7 +917,10 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     await until(() => made.t().runs[0]?.state === "failed");
     const drawn = await drawEngine(made);
     expect(textOf(one(drawn, "turn-error-title"))).toBe("Codex is busy right now");
-    expect(textOf(one(drawn, "turn-error"))).toMatch(/Try again.*Details/);
+    const buttons = one(drawn, "turn-error").findAll(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "button",
+    );
+    expect(buttons.map(textOf).filter(Boolean)).toEqual(["Try again", "Details"]);
     await press(one(drawn, "turn-error-raw-toggle"));
     expect(textOf(one(drawn, "turn-error-raw"))).toContain("Overloaded");
   });
