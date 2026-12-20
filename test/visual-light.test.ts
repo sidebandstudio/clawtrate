@@ -1,6 +1,5 @@
-// The screenshot tests' light scenes on a pull request (CLAWTRATE_VISUAL_LIGHT=twinless in
-// playwright.visual.config.ts): a pull request's run lists no light test that has a dark twin,
-// and main's push run, which sets nothing, lists every test. Listing loads no browser.
+// The planner chooses whether to omit light scenes. Check the actual titles
+// Playwright selects with and without that filter. Listing loads no browser.
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,7 +41,7 @@ const isLight = (title: string) => /\blight\b/.test(title);
 const twin = (title: string) => title.replace(/\blight\b/g, "dark");
 
 describe("the screenshot tests' light scenes", () => {
-  it("a pull request lists no light test with a dark twin; a push lists every test", async () => {
+  it("twinless omits only light tests with a dark twin", async () => {
     const [every, twinless] = await Promise.all([list(""), list("twinless")]);
     const all = new Set(every);
     const twins = every.filter((title) => isLight(title) && all.has(twin(title)));

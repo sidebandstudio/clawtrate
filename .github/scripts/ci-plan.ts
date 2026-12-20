@@ -10,8 +10,8 @@
 // not shown, the job runs: a path the plan does not recognise runs everything, and so does a diff
 // that cannot be computed. test/ci-plan.test.ts and the gate tests beside it hold each list to
 // what its job runs.
-import { appendFileSync } from "node:fs";
-import { changes, diffNames } from "./changed-files.ts";
+import { appendFileSync, existsSync } from "node:fs";
+import { changes, diffNames, visualRecords } from "./changed-files.ts";
 
 /** ci.yml's jobs besides `changes` and `check`, each with the changes job's output that switches it. */
 export const SWITCHES = {
@@ -398,6 +398,21 @@ export interface Run {
   inputs?: { keychain?: boolean; macos?: boolean; visual?: boolean };
 }
 
+// A PR can leave out a light scene with a dark twin only if the recorded
+// pair was updated together. An unchanged light record can otherwise go stale.
+export function visualLight({ event, files }: Run, exists: (path: string) => boolean = existsSync) {
+  if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return "";
+  const changed = new Set(files);
+  for (const file of files) {
+    if (!file.startsWith("visual/baselines/") || !file.endsWith(".aria.yml")) continue;
+    const dark = file.replace(/\blight\b/g, "dark");
+    if (dark !== file && (!changed.has(dark) || !exists(file))) return "";
+    const light = file.replace(/\bdark\b/g, "light");
+    if (light !== file && !changed.has(light) && exists(light)) return "";
+  }
+  return "twinless";
+}
+
 export interface Decision {
   plan: Plan;
   /** Why each switch is what it is, one line each. */
@@ -533,13 +548,21 @@ function changed(read: () => string[]): string[] | null {
   }
 }
 
-function print(decided: Decision, files: readonly string[] | null | undefined): void {
+function print(run: Run, records?: ReadonlySet<string>) {
+  const decided = plan(run);
+  const { files } = run;
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
   for (const output of OUTPUTS)
     console.log(
       `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
     );
+  const light = visualLight(run, records && ((path) => records.has(path)));
+  if (decided.plan.visual)
+    console.log(
+      light ? "Visual checks omit light scenes with dark twins" : "Visual checks run both themes",
+    );
+  return { decided, light };
 }
 
 function main(args: string[]): void {
@@ -555,30 +578,36 @@ function main(args: string[]): void {
       const { files, deleted } = changes(process.cwd(), args[0] ?? "origin/main");
       return [...files, ...deleted].sort();
     });
-    print(plan({ event: "pull_request", files }), files);
+    print({ event: "pull_request", files });
     return;
   }
   const event = env.GITHUB_EVENT_NAME ?? "";
-  const committed = (...revisions: string[]) =>
-    changed(() => diffNames(process.cwd(), ...revisions));
+  const committed = (base: string | undefined, head: string | undefined) =>
+    base && head ? changed(() => diffNames(process.cwd(), base, head)) : null;
   const files =
     event === "pull_request"
-      ? committed(`origin/${env.BASE}...HEAD`)
+      ? committed(env.PR_BASE, "HEAD")
       : event === "merge_group"
-        ? committed(`${env.MERGE_GROUP_BASE}...${env.MERGE_GROUP_HEAD}`)
-        : event === "push" && env.PUSH_BASE
+        ? committed(env.MERGE_GROUP_BASE, env.MERGE_GROUP_HEAD)
+        : event === "push"
           ? committed(env.PUSH_BASE, "HEAD")
           : undefined;
-  const decided = plan({
-    event,
-    files,
-    inputs: {
-      keychain: env.KEYCHAIN_ONLY === "true",
-      macos: env.MACOS_INPUT === "true",
-      visual: env.VISUAL_INPUT !== "false",
+  const records = files?.some((file) => file.startsWith("visual/baselines/"))
+    ? changed(() => visualRecords(process.cwd()))
+    : [];
+  const { decided, light } = print(
+    {
+      event,
+      files: records === null ? null : files,
+      inputs: {
+        keychain: env.KEYCHAIN_ONLY === "true",
+        macos: env.MACOS_INPUT === "true",
+        visual: env.VISUAL_INPUT !== "false",
+      },
     },
-  });
-  print(decided, files);
+    new Set(records),
+  );
+  appendFileSync(env.GITHUB_OUTPUT!, `visual-light=${light}\n`);
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);
 }
