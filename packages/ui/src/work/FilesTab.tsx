@@ -14,6 +14,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -362,11 +363,12 @@ export function FilesTab({
     ]);
   }, [artifactRequest, taskKey]);
 
-  // The whole window ends when the handed-over file is closed; Previous and Next keep it.
+  // Docking or undocking Work changes onWide. Only leaving the reader gives the window back.
   const reading = level.kind === "artifact";
+  const onReaderExit = useEffectEvent(() => onWide(false));
   useEffect(() => {
-    if (reading) return () => onWide(false);
-  }, [reading, onWide]);
+    if (reading) return onReaderExit;
+  }, [reading]);
 
   // "Sent in chat": the files the bot handed over in this task, newest first (F-635).
   const sent = useSentInChat({ bridge, taskKey, transcript, visible, online, connectedAt });
@@ -495,6 +497,7 @@ export function FilesTab({
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
       event.key === "Escape" &&
+      !event.repeat &&
       !drawer &&
       stack.length > 1 &&
       shortcutAvailable(event.nativeEvent)

@@ -26,7 +26,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isMac, plainTabKey } from "../history.ts";
+import { isMac, plainTabKey, shortcutAvailable } from "../history.ts";
 import { flushSync } from "react-dom";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -604,6 +604,8 @@ export function ArtifactReader({
         data-body={content?.body}
         data-zoom={content?.body === "pdf" ? zoomWords(zoom, scale) : undefined}
         onKeyDown={(event) => {
+          if (event.key === "Escape" && (event.repeat || !shortcutAvailable(event.nativeEvent)))
+            return;
           // A PDF's zoom keys, from anywhere in the reader: ⌘ or Ctrl with +, - and 0.
           const key = content?.body === "pdf" ? zoomKey(event) : null;
           if (key) {

@@ -403,10 +403,6 @@ export function Shell({
   // While a file is open in a reader, the pane's reading width, kept apart from its own (#1370).
   const [readingKept, setReadingKept] = useState(readReadingWidth);
   const [readerOpen, setReaderOpen] = useState(false);
-  // While the offer of full control or a waiting device's sheet is open, its dialog keeps the
-  // keyboard, not the drawer behind.
-  // Settings over the shell (`inert`) keeps it too.
-  const drawerKeys = drawerOpen && !offerOpen && !deviceSheetOpen && !inert;
 
   const setPanel = useCallback((open: boolean) => {
     if (open) {
@@ -666,7 +662,6 @@ export function Shell({
   const [deleting, setDeleting] = useState<{ id: string; name: string; isDefault: boolean } | null>(
     null,
   );
-  const deletingOpen = deleting !== null;
   // Duplicate <Bot>: the bot as it was when chosen.
   const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
   // Export <Bot> and Import a bot.
@@ -679,7 +674,7 @@ export function Shell({
     shortcuts ||
     searchOpen ||
     newBot !== null ||
-    deletingOpen ||
+    deleting !== null ||
     duplicating !== null ||
     exporting !== null ||
     importing ||
@@ -765,21 +760,34 @@ export function Shell({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [interactive, inert, shellDialogOpen, openNewBot]);
-  useEffect(() => {
+  // The whole window is the pane's only while it shows a handed-over file in Files.
+  const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
+  // A resize can turn Work into a drawer. Its keys must change with the dialog role.
+  useLayoutEffect(() => {
+    if (inert || (dialogShown && !shortcuts)) return;
     const onKey = (event: KeyboardEvent) => {
       if (!shortcutAvailable(event)) return;
       // Windows also reports AltGr characters as Ctrl+Alt, including / and \.
       const command = (event.metaKey || event.ctrlKey) && !event.altKey;
-      if (command && event.key === "/") {
+      const help = command && event.key === "/";
+      const work = command && event.key === "\\";
+      const escape = event.key === "Escape" && !event.repeat && (wideShown || drawerOpen);
+      const tab = event.key === "Tab" && drawerOpen;
+      if (!help && !work && !escape && !tab) return;
+      // Work can also open a native dialog of its own, such as Runs on.
+      if (document.querySelector("dialog:modal")) return;
+      if (help) {
         event.preventDefault();
         setShortcuts((open) => !open);
-      } else if (command && event.key === "\\") {
+      } else if (work) {
         event.preventDefault();
         togglePanel();
-      } else if (event.key === "Escape" && drawerKeys && !deletingOpen) {
-        setPanel(false);
-      } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
-        // (The delete dialog, opened from the drawer, keeps Tab and Escape to itself.)
+      } else if (escape && !shortcuts) {
+        // The floating composer gives the window back first. A second press closes the drawer.
+        event.preventDefault();
+        if (wideShown) setWorkWide(false);
+        else setPanel(false);
+      } else if (tab && !shortcuts && panelRef.current) {
         // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
         // (a select still loading) is never its first or last stop.
         const items = [
@@ -805,7 +813,7 @@ export function Shell({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel, drawerKeys, setPanel, deletingOpen]);
+  }, [inert, dialogShown, shortcuts, togglePanel, drawerOpen, wideShown, setPanel]);
 
   const [commandsShown] = useShowCommands();
 
@@ -1809,8 +1817,6 @@ export function Shell({
     },
     [drawerOpen, setPanel],
   );
-  // The whole window is the pane's only while it shows a handed-over file in Files.
-  const wideShown = workWide && panelOpen && !routines && !settingsShown && workTab === "files";
   const reading = readerOpen && workTab === "files";
   // CSS fits a kept width to the available space. A reader without one follows half
   // of the main pane as it changes. Only the separator needs the exact pixels.
@@ -1826,21 +1832,6 @@ export function Shell({
       writePanelWidth(width);
     }
   };
-  // Escape anywhere gives the window back (the reader's own Escape comes first, and stops there).
-  useEffect(() => {
-    if (!wideShown) return;
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      // An Escape an input method took (ending its composition), or one held down, is not a press
-      // to give the window back: the composer floats over the view, and leaves those alone too.
-      if (event.isComposing || event.keyCode === 229 || event.repeat) return;
-      event.preventDefault();
-      setWorkWide(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [wideShown]);
-
   // Settings' two places: the rail's, where the bots were, and the main pane's, over the chat.
   // Settings is drawn once both are there.
   const [settingsNav, setSettingsNav] = useState<HTMLElement | null>(null);
