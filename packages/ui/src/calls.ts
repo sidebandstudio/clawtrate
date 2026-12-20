@@ -4,7 +4,8 @@
 // any message, under no row. Messages typed during a call carry no call and stay where they are.
 // What the row says comes from the call's record only, never from the words of a message, except
 // a call with no subject yet, which shows its first words as the engine would name it meanwhile.
-import type { ConnectionState, TaskCall, TranscriptItem } from "@clawtrate/core";
+import type { ConnectionState, Run, TaskCall, TranscriptItem } from "@clawtrate/core";
+import type { CallPhase } from "./call-session.ts";
 
 /** Where each held call's row goes, and which messages fold under one. */
 export type CallFold = {
@@ -196,6 +197,19 @@ export const CALL_SCREEN_WORDS = {
   ended: "Call ended. The microphone is off.",
   failed: (reason: string) => `Call ended. ${reason}`,
 } as const;
+
+/**
+ * Whether the bot still answers during a call, for the muted line: it is reading a reply aloud, or
+ * the task's record has its turn queued or running, whatever started it, something said in the
+ * call or something typed. A turn waiting on the person, or stopping, is not answering. Something
+ * said and sent whose turn isn't in the record yet is.
+ */
+export function botAnswering(phase: CallPhase, runs: readonly Pick<Run, "state">[]): boolean {
+  if (phase === "speaking") return true;
+  if (runs.some((run) => run.state === "running" || run.state === "queued")) return true;
+  if (runs.some((run) => run.state === "waiting" || run.state === "stopping")) return false;
+  return phase === "working";
+}
 
 /** What Call is here: not shown, or shown and pressable, or shown disabled with why (or no words). */
 export type CallOffer =

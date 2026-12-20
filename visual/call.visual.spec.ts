@@ -11,6 +11,7 @@ import {
   expect,
   NOW,
   OTTO_DISK,
+  pictureOnly,
   settle,
   SIZES,
   THEMES,
@@ -1337,6 +1338,25 @@ for (const theme of THEMES)
         await mute(page).click();
         await expect(hears(page)).toHaveText("You're muted · Otto waits for you");
         await shoot(page, "muted");
+      });
+
+      // The same words as muted, but for the line: a picture only. The turn's end, and the line
+      // going back to "waits for you", is checked on a real engine (e2e-engine/call-turns.spec.ts).
+      test(`#3878: a call muted while Otto works on a typed message, ${theme}, ${size.name}`, async ({
+        page,
+      }) => {
+        await open(page, undefined, SCENE, theme);
+        await callOn(page);
+        await mute(page).click();
+        await field(page).fill("Typed while muted");
+        await composer(page).getByTestId("send").click();
+        await run(page, 200);
+        await expect(composer(page).getByRole("button", { name: "Stop Otto" })).toBeVisible();
+        await expect(state(page)).toContainText("Muted");
+        await expect(hears(page)).toHaveText("You're muted · Otto can still answer");
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(name("muted-working"));
       });
 
       test(`#3878: a call ended, ${theme}, ${size.name}`, async ({ page }) => {

@@ -679,3 +679,40 @@ test("#3878: with the microphone refused, Dictate and Call say so, start nothing
     await engine.remove();
   }
 });
+
+test("#3878: muted while a typed message's turn runs, the strip says the bot can still answer, and once the turn ends that it waits", async ({
+  page,
+}) => {
+  const reply = Promise.withResolvers<void>();
+  const engine = await callEngine(reply.promise);
+  try {
+    const bot = "Penhallow";
+    await openToday(engine, page, bot);
+    const composer = page.getByTestId("composer");
+    const state = page.getByTestId("call-state");
+    const hears = page.getByTestId("call-hears");
+    await composer.getByTestId("call").click();
+    await expect(state).toContainText("Listening", { timeout: 20_000 });
+    await page.getByTestId("call-strip").getByRole("button", { name: "Mute" }).click();
+    await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+    // A typed message starts the bot's turn, which the engine holds: the bot is working on it.
+    await composer.getByTestId("composer-input").fill("Check the gutters before the rain");
+    await composer.getByTestId("send").click();
+    await expect.poll(() => engine.given.length, { timeout: 20_000 }).toBe(1);
+    const stop = composer.getByRole("button", { name: `Stop ${bot}` });
+    await expect(stop).toBeVisible();
+    await expect(state).toContainText("Muted");
+    await expect(hears).toHaveText(`You're muted · ${bot} can still answer`);
+    expect(await microphoneOn(page)).toBe(false);
+    // The turn ends: the bot is no longer working, and waits for the person.
+    reply.resolve();
+    await expect(stop).toHaveCount(0, { timeout: 20_000 });
+    await expect(hears).toHaveText(`You're muted · ${bot} waits for you`);
+    expect(await microphoneOn(page)).toBe(false);
+    await page.getByTestId("call-strip").getByRole("button", { name: "Hang up" }).click();
+    await expect(page.getByTestId("call-strip")).toHaveCount(0);
+  } finally {
+    reply.resolve();
+    await engine.remove();
+  }
+});
