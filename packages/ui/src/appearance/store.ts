@@ -15,7 +15,6 @@
 
 import { useSyncExternalStore } from "react";
 import { paletteFrom, type Mode, type Palette } from "./colour.ts";
-import { sameColors } from "./editor-colors.ts";
 import {
   disabledLabel,
   primaryHover,
@@ -536,12 +535,16 @@ export function createAppearanceStore(host: AppearanceHost) {
     const picks = theme[side].tokens;
     // Code the theme doesn't color itself takes the borrowed color where it is drawn (app.css).
     for (const key of Object.keys(CODE_BORROWS)) if (!picks?.[key as TokenName]) delete colors[key];
-    // Untouched built-in themes keep their colors. Edited or custom themes lift a disabled
-    // button's label when Muted text falls under 4.5:1 on Bot messages mixed with 10% Text.
-    const untouched = !picks && THEMES.some((each) => sameColors(each[side], theme[side]));
+    // Untouched built-in themes keep their colors. Lift a disabled button's label only when an
+    // edit can affect its contrast (Bot messages, Background, Text, Muted text, or custom roles).
+    const builtInRoles = THEMES.some((each) =>
+      (["canvas", "sidebar", "raised", "text", "muted"] as const).every(
+        (role) => each[side][role] === theme[side][role],
+      ),
+    );
     if (picks?.["--bg-bubble"]) {
       colors["--button-disabled-label"] = disabledLabel(colors);
-    } else if (!untouched) {
+    } else if (!builtInRoles || picks?.["--bg"] || picks?.["--text"] || picks?.["--text-muted"]) {
       const label = disabledLabel(colors);
       if (label !== colors["--text-muted"]) colors["--button-disabled-label"] = label;
     }

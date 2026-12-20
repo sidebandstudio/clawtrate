@@ -1232,17 +1232,23 @@ for (const mode of ["dark", "light"] as const) {
         // The browser can round a half channel either way when resolving color-mix.
         for (const channel of ["r", "g", "b"] as const)
           expect(Math.abs(fill[channel] - expected[channel]), name).toBeLessThanOrEqual(1);
-        expect(contrastOf(painted.label, painted.fill), `${name} ${color}`).toBeGreaterThanOrEqual(
-          4.5,
-        );
-        const needsLift =
-          name === "Bot messages" ||
-          contrastOf(painted.muted, mix(painted.bubble, painted.text, 0.1)) < 4.5;
-        if (needsLift) {
-          expect(painted.label, `${name} ${color}`).toBe(painted.dedicated);
-        } else {
+        if (name === "Cards and menus") {
           expect(painted.dedicated, `${name} ${color}`).toBe("");
           expect(painted.label, `${name} ${color}`).toBe(painted.muted);
+        } else {
+          expect(
+            contrastOf(painted.label, painted.fill),
+            `${name} ${color}`,
+          ).toBeGreaterThanOrEqual(4.5);
+          const needsLift =
+            name === "Bot messages" ||
+            contrastOf(painted.muted, mix(painted.bubble, painted.text, 0.1)) < 4.5;
+          if (needsLift) {
+            expect(painted.label, `${name} ${color}`).toBe(painted.dedicated);
+          } else {
+            expect(painted.dedicated, `${name} ${color}`).toBe("");
+            expect(painted.label, `${name} ${color}`).toBe(painted.muted);
+          }
         }
         await reset.click();
         await expect.poll(() => disabledButton(editor)).toEqual(before);

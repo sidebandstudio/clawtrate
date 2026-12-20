@@ -600,6 +600,20 @@ describe("F-774: themes made on this device", () => {
       store.chooseTheme(theme.id, "dark");
       expect(page.style.has(key), theme.id).toBe(false);
     }
+    const clawtrate = THEMES.find((theme) => theme.id === "clawtrate")!;
+    for (const token of ["--border", "--button-line", "--bg-raised"] as const) {
+      store.previewTheme(
+        {
+          id: "",
+          name: "Clawtrate 2",
+          light: clawtrate.light,
+          dark: { ...clawtrate.dark, tokens: { [token]: "#12345678" } },
+        },
+        "dark",
+      );
+      expect(page.style.has(key), `unrelated pick ${token}`).toBe(false);
+    }
+    store.previewTheme(null);
     for (const token of ["--bg-bubble", "--bg", "--bg-rail", "--text", "--text-muted", undefined]) {
       const colors = {
         background: "#101112",
