@@ -45,6 +45,19 @@ export function receiptLine(
 }
 
 /**
+ * Under a change that kept the item's words, while it stands as the bot left it: what changed
+ * instead, never a link's address. Null otherwise: undone, changed since or gone, the receipt's
+ * own line says where it stands.
+ */
+export function differsLine(change: Pick<MemoryChange, "state" | "differs">): string | null {
+  if (change.state !== "done") return null;
+  if (change.differs === "link") return "Only its link changed.";
+  if (change.differs === "formatting") return "Only its formatting changed.";
+  if (change.differs === "both") return "Only its link and formatting changed.";
+  return null;
+}
+
+/**
  * Who saved what the item was, and when, said under it: "You saved this today.", "Pip saved this
  * yesterday.", "Pip saved this on Dec 18.". Null for an item from earlier, or a bot no longer
  * listed (`botName` gives null).

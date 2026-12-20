@@ -2543,6 +2543,13 @@ button.reaction {
   color: var(--text-muted);
 }
 
+/* Under the same words in another form: what changed instead, as quiet as who saved it. */
+.memory-receipt-differs {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .composer-menu-note {
   margin: 0;
   padding: 8px 10px;

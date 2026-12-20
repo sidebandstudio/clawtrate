@@ -67,7 +67,8 @@ export const FORGOTTEN_PUT_BACK = "Put back.";
  * `changed` by a newer edit since, or `gone`. `current` is what the item reads now: `text` while it
  * holds it, `was.text` once undone, another text when it was changed since, null when it is gone.
  * `reaches`: the next turn of the task it was replaced in is given `current`, as the turn builds
- * its start text.
+ * its start text. `differs`, for a change that kept the item's words: what it changed in how the
+ * file holds it, its link addresses, its other marks, or both; left out for a change of words.
  */
 export type MemoryChange = {
   scope: MemoryScope;
@@ -80,6 +81,7 @@ export type MemoryChange = {
   state: "done" | "undone" | "changed" | "gone";
   current: string | null;
   reaches: boolean;
+  differs?: "link" | "formatting" | "both";
 };
 
 /**

@@ -3,7 +3,13 @@
 
 import type { MemoryChange } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { botList, receiptLine, receiptTitle, savedLine } from "../src/memory/receipt-words.ts";
+import {
+  botList,
+  differsLine,
+  receiptLine,
+  receiptTitle,
+  savedLine,
+} from "../src/memory/receipt-words.ts";
 
 const change = (fields: Partial<MemoryChange> = {}): MemoryChange => ({
   scope: "bot",
@@ -86,5 +92,21 @@ describe("a memory receipt", () => {
     );
     expect(savedLine(was({ by: "earlier" }, now), names, now)).toBeNull();
     expect(savedLine(was({ ...pip, botId: "gone" }, now), names, now)).toBeNull();
+  });
+  it("#3736: says in one line when only the link or formatting changed, never an address, and only while it stands", () => {
+    const same = { was: { ...change().was, text: "Route" }, text: "Route", current: "Route" };
+    expect(differsLine(change({ ...same, differs: "link" }))).toBe("Only its link changed.");
+    expect(differsLine(change({ ...same, differs: "formatting" }))).toBe(
+      "Only its formatting changed.",
+    );
+    expect(differsLine(change({ ...same, differs: "both" }))).toBe(
+      "Only its link and formatting changed.",
+    );
+    // A change of words says nothing more.
+    expect(differsLine(change())).toBeNull();
+    // Once undone, changed since or gone, the receipt's own line says where it stands.
+    for (const state of ["undone", "changed", "gone"] as const) {
+      expect(differsLine(change({ ...same, differs: "link", state }))).toBeNull();
+    }
   });
 });

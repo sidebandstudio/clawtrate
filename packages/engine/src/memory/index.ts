@@ -797,7 +797,8 @@ function changeOf(
  * Where the item a replacement wrote stands in `content`, the file's text the engine last looked
  * at: `done` while that very item is there, `changed` when a newer edit since left another, `gone`
  * when it was removed. An item is followed by who saved it and when, never found again by its
- * words: one removed and saved again with the same words is not it.
+ * words: one removed and saved again with the same words is not it, and nor is one a later change
+ * replaced, even when it reads as it did again.
  */
 function standing(
   place: MemoryPlace,
@@ -809,28 +810,38 @@ function standing(
   const items = memoryItems(content);
   const kept = place.record.memoryRows().kept(keyOf(botId, file));
   const lineage = replacements(place, botId, file);
-  const passed = new Set<Archived>();
-  let at = { text: entry.replacedBy, saved: wroteOf(entry) };
-  for (;;) {
-    const { text, saved } = at;
-    const item = items.find(
-      (each) => oneLine(each.text) === oneLine(text) && sameKept(kept.get(each.text), saved),
+  // Each write is followed by the next entry the archive gained after it that replaced the item it
+  // wrote, by its words and who saved it: the archive is written in order, and two calls can share
+  // a millisecond. A write replaced since is never its own again, even once it reads the same.
+  const later = (index: number, time: number) => (each: Archived, at: number) =>
+    index === -1 ? each.forgotAt > time : at > index;
+  let at = {
+    text: entry.replacedBy,
+    saved: wroteOf(entry),
+    after: later(
+      lineage.findIndex((each) => entry.id !== undefined && each.id === entry.id),
+      entry.forgotAt,
+    ),
+  };
+  for (let passed = 0; ; passed++) {
+    const { text, saved, after } = at;
+    const next = lineage.findIndex(
+      (each, index) =>
+        after(each, index) && oneLine(each.text) === oneLine(text) && sameKept(each.saved, saved),
     );
-    if (item !== undefined) {
+    if (next === -1) {
+      const item = items.find(
+        (each) => oneLine(each.text) === oneLine(text) && sameKept(kept.get(each.text), saved),
+      );
+      if (item === undefined) return { state: "gone" };
       // The same words can hold another link address: done only while it holds what was written.
       const held = entry.held?.now;
       const same = held === undefined || content.slice(item.start, item.end) === held;
-      return { state: passed.size === 0 && same ? "done" : "changed", item };
+      return { state: passed === 0 && same ? "done" : "changed", item };
     }
-    const next = lineage
-      .filter((each) => oneLine(each.text) === oneLine(text) && sameKept(each.saved, saved))
-      .reduce<Archived | undefined>(
-        (last, each) => (last === undefined || each.forgotAt >= last.forgotAt ? each : last),
-        undefined,
-      );
-    if (next?.replacedBy === undefined || passed.has(next)) return { state: "gone" };
-    passed.add(next);
-    at = { text: next.replacedBy, saved: wroteOf(next) };
+    const { replacedBy, forgotAt } = lineage[next]!;
+    if (replacedBy === undefined) return { state: "gone" };
+    at = { text: replacedBy, saved: wroteOf(lineage[next]!), after: later(next, forgotAt) };
   }
 }
 
@@ -966,10 +977,40 @@ export function revert(
   return { was: entry.replacedBy, text: back! };
 }
 
+/** A link as `memoryItems` reads one: its words, then its address. */
+const LINK = /!?\[([^\]]*)\]\(([^)]*)\)/g;
+const LIST_MARK = /^(?:[-*+]|\d+[.)])[ \t]+/;
+
+/**
+ * What a correction that kept the item's words changed in how the file holds it: its link
+ * addresses, its other marks and line breaks, or both. Undefined for a change of words.
+ */
+function differsOf(entry: Replaced): MemoryChange["differs"] {
+  const { held } = entry;
+  if (
+    held === undefined ||
+    held.was === held.now ||
+    oneLine(entry.text) !== oneLine(entry.replacedBy)
+  )
+    return undefined;
+  const parts = (source: string) => {
+    const own = source.replace(LIST_MARK, "");
+    return {
+      links: [...own.matchAll(LINK)].map((link) => link[2]).join("\n"),
+      marks: own.replace(LINK, "$1"),
+    };
+  };
+  const was = parts(held.was);
+  const now = parts(held.now);
+  const link = was.links !== now.links;
+  return link && was.marks !== now.marks ? "both" : link ? "link" : "formatting";
+}
+
 /**
  * The replacement a bot made that `ref` names: what the item was and who saved that, what the bot
- * replaced it with, where that stands now (`standing`) and what the item reads, and whether the
- * next turn of the task the bot replaced it in gets that.
+ * replaced it with, where that stands now (`standing`) and what the item reads, whether the next
+ * turn of the task the bot replaced it in gets that, and, when it kept the item's words, what it
+ * changed instead (`differsOf`).
  */
 export function memoryChange(place: MemoryPlace, botId: string, ref: ChangeRef): MemoryChange {
   const { entry, file } = changeOf(place, botId, ref);
@@ -1008,6 +1049,7 @@ export function memoryChange(place: MemoryPlace, botId: string, ref: ChangeRef):
       // Its folder is gone: no turn of it starts.
     }
   }
+  const differs = differsOf(entry);
   return {
     scope: file.scope,
     ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
@@ -1023,6 +1065,7 @@ export function memoryChange(place: MemoryPlace, botId: string, ref: ChangeRef):
     state: now,
     current,
     reaches,
+    ...(differs === undefined ? {} : { differs }),
   };
 }
 

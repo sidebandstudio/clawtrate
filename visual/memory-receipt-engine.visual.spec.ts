@@ -1,6 +1,7 @@
 // The receipt a bot's `replace_memory` leaves under its run on the engine (#3736), at 1440 and at
 // phone width, dark then light: an update of what the bot remembers, one of the person's profile
-// with the bots that use it, and one changed since on another device, whose Undo is refused. Under
+// with the bots that use it, one that changed only the item's link, and one changed since on
+// another device, whose Undo is refused. Under
 // the old text, who saved it and when: the person, or a bot. The
 // transcript is the engine client's fold of a made-up record (packages/engine-client/src/fold/
 // transcript.ts): one turn whose `replace_memory` call replaced an item, then the bot's reply. The
@@ -120,7 +121,10 @@ async function onReceipt(
 ) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
-  const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
+  // The row is titled by what the bot set, as the engine records it.
+  const items = held.items.map((item) => ({ ...item, engineTitle: answer.text }));
+  const record = { ...held, items, task: { botId: "otto" } as TaskRecord["task"] };
+  const folded = transcriptOf(TASK, record, AT);
   await page.evaluate(
     ({ task, folded, answer, undo, newer }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -187,6 +191,23 @@ for (const theme of ["dark", "light"] as const) {
         await undo.click();
         await expect(card.getByRole("status")).toHaveText("Undone. It's back to what it was.");
         await expect(card.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
+      });
+
+      test("#3736: says in one quiet line when only the item's link changed, and never the address", async ({
+        page,
+      }) => {
+        const was = { ...change("bot").was, text: "Route" };
+        const link = { ...change("bot"), was, text: "Route", current: "Route" };
+        await onReceipt(page, theme, { ...link, differs: "link" }, "put back");
+        const card = receipt(page);
+        await expect(card.locator(".memory-receipt-differs")).toHaveText("Only its link changed.");
+        await expect(card.getByRole("status")).toHaveText(
+          "Only Otto gets this, from its next run.",
+        );
+        await expect(card.getByRole("button", { name: "Undo: Otto updated Route" })).toBeVisible();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`memory-receipt-link-${theme}-${size.name}.png`);
       });
 
       test("#3736: names the bots that use the profile for an update of it", async ({ page }) => {

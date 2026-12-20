@@ -8,7 +8,7 @@ import { gatewayStamp, replacedItem, type MemoryChange, type Run } from "@clawtr
 import { useContext, useEffect, useState } from "react";
 import { ActionEnvContext } from "../actions/ActionCards.tsx";
 import { useBridgeIfAny } from "../bridge.tsx";
-import { receiptLine, receiptTitle, savedLine } from "./receipt-words.ts";
+import { differsLine, receiptLine, receiptTitle, savedLine } from "./receipt-words.ts";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -64,6 +64,7 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
   const profileBots = bots.filter((each) => each.usesProfile !== false).map((each) => each.name);
   const now = change.state;
   const saved = savedLine(change.was, (id) => bots.find((each) => each.id === id)?.name ?? null);
+  const differs = differsLine(change);
   const canUndo = now === "done" && !env?.readOnly && state.connection.canAdmin === true;
   const undo = () => {
     setBusy(true);
@@ -111,6 +112,8 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
             </div>
           ))}
         </dl>
+        {/* The same words in another form: what changed instead, quiet. */}
+        {differs !== null && <p className="memory-receipt-differs">{differs}</p>}
         {/* One line: the engine's refusal of an Undo takes its place, never beside it. */}
         {refused === null ? (
           <p className="memory-receipt-line" role="status">

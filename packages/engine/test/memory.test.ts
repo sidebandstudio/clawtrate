@@ -903,4 +903,21 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
       expect(rowTitle(text)).toBe(engineRowTitle(text));
     }
   });
+  it("#3736: says when a correction kept the item's words and changed only its link, its formatting or both", () => {
+    const cases = [
+      ["[Route](https://example.com/first)", "[Route](https://example.com/second)", "link"],
+      ["Route", "**Route**", "formatting"],
+      ["[Route](https://example.com/first)", "**[Route](https://example.com/second)**", "both"],
+      ["Route", "Another route", undefined],
+    ] as const;
+    for (const [saved, text, differs] of cases) {
+      const { place, id } = setUp();
+      addItem(place, id, "bot", saved, undefined, 1000);
+      const receipt = correct(place, id, "bot", "Route", text, "turn-2", 2000);
+      const change = read(place, id, receipt);
+      expect(change.state).toBe("done");
+      expect(change.differs).toBe(differs);
+      expect("differs" in change).toBe(differs !== undefined);
+    }
+  });
 });

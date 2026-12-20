@@ -1362,6 +1362,11 @@ export interface MemoryChange {
    * start text: false when the size limit leaves it out, or the bot no longer uses the profile.
    */
   reaches: boolean;
+  /**
+   * For a change that kept the item's words: what it changed in how the file holds the item, its
+   * link addresses, its other marks, or both. Left out for a change of words.
+   */
+  differs?: "link" | "formatting" | "both";
 }
 
 /** What the shell carries of a bot. */

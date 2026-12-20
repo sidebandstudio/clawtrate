@@ -3774,4 +3774,52 @@ describe("proof that a call is the engine's own", () => {
       expect(memoryChange(place, "ada", ref)).toMatchObject({ state: "undone", current: "Route" });
     }
   });
+  it("#3736: a correction whose write a later one replaced reads changed even once the item reads as it wrote it, and only the latest Undo works", async () => {
+    const one = "[Route](https://example.com/one)";
+    const two = "[Route](https://example.com/two)";
+    const three = "[Route](https://example.com/three)";
+    for (const away of [three, "**Route**"]) {
+      const e = await engine();
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      const { mcp, call } = await e.client(token);
+      await call("remember", { scope: "bot", text: one });
+      const memory = join(e.root, "ada", "MEMORY.md");
+      const fix = async (itemId: string, text: string) => {
+        report({ id: itemId, status: "running", title: "clawtrate: replace_memory" });
+        await mcp.callTool({
+          name: "replace_memory",
+          arguments: {
+            scope: "bot",
+            item: "Route",
+            text,
+            [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, itemId),
+          },
+        });
+        return { turnId, itemId, title: "Route" };
+      };
+      // Away and back to what the first wrote: the same bytes, by the same saved item.
+      const first = await fix("fix-first", two);
+      await fix("fix-away", away);
+      const last = await fix("fix-back", two);
+      expect(readFileSync(memory, "utf8")).toBe(`- ${two}\n`);
+      const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+      expect(memoryChange(place, "ada", first)).toMatchObject({
+        state: "changed",
+        current: "Route",
+      });
+      expect(() => revert(place, "ada", first, Date.now())).toThrow(
+        "that memory changed since: it now says “Route”, so nothing was put back",
+      );
+      expect(readFileSync(memory, "utf8")).toBe(`- ${two}\n`);
+      expect(memoryChange(place, "ada", last)).toMatchObject({
+        state: "done",
+        differs: away === three ? "link" : "both",
+      });
+      revert(place, "ada", last, Date.now());
+      expect(readFileSync(memory, "utf8")).toBe(`- ${away}\n`);
+      expect(memoryChange(place, "ada", last)).toMatchObject({ state: "undone" });
+      expect(memoryChange(place, "ada", first)).toMatchObject({ state: "changed" });
+    }
+  });
 });

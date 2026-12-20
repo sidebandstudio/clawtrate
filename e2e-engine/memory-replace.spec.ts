@@ -181,3 +181,26 @@ test("#3736: after a newer edit from another device the receipt keeps the bot's 
   await expect(again.getByRole("alert")).toHaveCount(0);
   await expect(again.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
 });
+
+test("#3736: a correction that changes only an item's link says so in one quiet line, and never the address", async ({
+  page,
+}) => {
+  await openBot(page, "Cy");
+  await send(page, "remember for you: [Route](https://example.com/one)", REMEMBERED);
+  await send(page, "correct for you: Route => [Route](https://example.com/two)", CORRECTED);
+  const card = receipt(page, "Route");
+  await expect(card).toHaveAttribute("data-state", "done");
+  await expect(card.locator(".memory-receipt-values dd")).toHaveText([
+    "Route",
+    "Cy saved this today.",
+    "Route",
+  ]);
+  await expect(card.locator(".memory-receipt-differs")).toHaveText("Only its link changed.");
+  await expect(card).not.toContainText("example.com");
+  await expect(card.getByRole("status")).toHaveText("Only Cy gets this, from its next run.");
+
+  // Undone, the receipt's own line says where it stands, and the quiet line goes.
+  await card.getByRole("button", { name: "Undo: Cy updated Route" }).click();
+  await expect(card.getByRole("status")).toHaveText("Undone. It's back to what it was.");
+  await expect(card.locator(".memory-receipt-differs")).toHaveCount(0);
+});
