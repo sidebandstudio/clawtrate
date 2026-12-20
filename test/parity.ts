@@ -2,7 +2,7 @@
 // Existing tests keep their F-NNN ids as plain names, and new tests start with their issue
 // number (`#3035: ...`).
 //
-// Two rules hold across every test file in the repository:
+// Check that each test file is collected. Two rules hold for its titles:
 // 1. A test file whose titles name an id (F-NNN or #NNN) may not call `skip`, `fixme`, `todo`
 //    or `only` on its test or describe objects in any form.
 // 2. A title that starts with ids does not repeat an id in its own prefix or leave the
@@ -65,10 +65,13 @@ const ROOTS = ["e2e-engine", "e2e-updates", "visual", "test", "packages", "apps"
 const SKIP_DIRS =
   /(?:^|\/)(?:node_modules|\.cache|dist|out|\.run|test-results|baselines|apps\/mobile\/(?:ios|android|build|\.expo))(?:\/|$)/;
 
+export const unitTestFile = (file: string) =>
+  /^(?:(?:packages|apps|tools)\/[^/]+\/)?test\/.*\.test\.ts$/.test(file);
+
 /** Git paths use forward slashes, including on Windows. */
 export function checkedTest(file: string): boolean {
   return (
-    /\.(test|spec)\.ts$/.test(file) &&
+    /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) &&
     ROOTS.includes(file.split("/")[0]!) &&
     !SKIP_DIRS.test(file) &&
     file !== "test/parity.test.ts"
@@ -90,6 +93,18 @@ export function checkTitles(
   files = ROOTS.flatMap((dir) => testFiles(root, dir)),
 ): string[] {
   return files.flatMap((file) => {
+    // Browser shards and the Simulator each have their own file patterns.
+    if (/^(?:visual|e2e-engine)\//.test(file)) {
+      if (!file.endsWith(".spec.ts"))
+        return [file + ": browser shards collect only files ending in .spec.ts"];
+      if (/^(?:visual|e2e-engine)\/linux\//.test(file))
+        return [file + ": browser shards skip the linux/ directory"];
+    } else if (file.startsWith("apps/mobile/simulator/")) {
+      if (!/^apps\/mobile\/simulator\/[^/]+\.test\.ts$/.test(file))
+        return [file + ": put Simulator tests directly under simulator/ and use .test.ts"];
+    } else if (!unitTestFile(file) && !file.startsWith("e2e-updates/")) {
+      return [file + ": put unit tests under test/ and end their names with .test.ts"];
+    }
     const source = readFileSync(join(root, file), "utf8");
     return [...skipProblems(file, source), ...titleProblems(file, source)];
   });
