@@ -1179,6 +1179,73 @@ test("#3734: a Create answered after a switch to another engine stays with its o
   }
 });
 
+test("#3762 review: a New bot left open across the switch and back says to open it again, and opened again it finishes the Create", async ({
+  page,
+}) => {
+  const one = await startAccountsEngine({ claude: true, codex: true });
+  const two = await startAccountsEngine({ claude: true, codex: true });
+  const ids: (string | undefined)[] = [];
+  let release: (() => void) | undefined;
+  try {
+    await page.routeWebSocket(/\/bridge(\?|$)/, (ws: WebSocketRoute) => {
+      const server = ws.connectToServer();
+      const creates = new Set<string>();
+      ws.onMessage((message) => {
+        const sent = JSON.parse(String(message)) as BridgeClientMessage;
+        if (sent.command.type === "createBot") {
+          creates.add(sent.id);
+          ids.push(sent.command.commandId);
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const answered = JSON.parse(String(message)) as BridgeServerMessage;
+        // The first Create's answer, the bot made, waits until the window is on the other engine.
+        if (answered.type === "result" && creates.has(answered.id) && release === undefined) {
+          release = () => ws.send(message);
+          return;
+        }
+        ws.send(message);
+      });
+    });
+    const other = await page.context().newPage();
+    await makeBot(await two.openAsOwner(other), "Brisket");
+    const url = await one.openAsOwner(page);
+    await makeBot(url, "Thornby");
+    const dialog = await toRunsOn(page, "Quillan");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    const botId = await madeOnClaude(one, "Quillan");
+    await expect.poll(() => release !== undefined).toBe(true);
+    await one.reconnect(two.address);
+    await expect(listed(page, "Brisket")).toBeVisible();
+    release!();
+    await expect(dialog.getByTestId("create")).not.toHaveText("Creating…");
+    // Back on its engine with the dialog still open: it can't send the Create again, and says so.
+    await one.reconnect();
+    await expect(listed(page, "Thornby")).toBeVisible();
+    await expect(
+      dialog.getByText("Close New bot and open it again to finish making Quillan."),
+    ).toBeVisible();
+    await expect(dialog.getByText("Reconnecting. This carries on by itself.")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+n");
+    // Back on its engine, the Create goes again by itself under its id, and finishes there.
+    await expect(dialog).toHaveCount(0);
+    await inItsChat(page, "Quillan");
+    await chatHolds(page, one, botId, ASKED, "Send a message to start");
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+    expect(two.turns).toHaveLength(0);
+    await one.close();
+    recordHolds(one, "Quillan", botId, ASKED);
+  } finally {
+    await two.remove();
+    await one.remove();
+  }
+});
+
 test("#3734: a refused first request stays offered to its bot after another bot is made with nothing to send", async ({
   page,
 }) => {

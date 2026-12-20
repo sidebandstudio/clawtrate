@@ -81,6 +81,7 @@ import {
   engineCreateLine,
   engineState,
   engineWaitLine,
+  reopenToFinishLine,
   FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
@@ -1568,7 +1569,14 @@ export function NewBot({
           </p>
         )}
         {!loading && accounts.accounts.length > 0 && !anyReady && setUpAgents}
-        {!canSubmitHere && engineWait("reconnecting")}
+        {!canSubmitHere &&
+          (own?.unconfirmed === true &&
+          connection.status === "connected" &&
+          connection.gatewayId === openedOn ? (
+            <Wait>{reopenToFinishLine(own.choices.name)}</Wait>
+          ) : (
+            engineWait("reconnecting")
+          ))}
       </>
     );
   }
