@@ -132,6 +132,14 @@ const MAC_CALLS = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
+  "connection.connect": "owner",
+  "connection.reconnect": "owner",
+  "connection.scope.add": "owner",
+  "connection.scope.remove": "owner",
+  "connection.finish": "owner",
+  "connection.cancel": "owner",
+  "connection.disconnect": "owner",
+  "connection.refresh": "owner",
   ...MAC_CALLS,
   "bot.file.write": "manage",
   // One memory item changed or removed, saved as the person's.

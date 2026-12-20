@@ -8,6 +8,8 @@ pnpm check:packaged   # builds and launches a disposable macOS app, or launches 
 
 The output goes to `apps/desktop/dist`, which git ignores. Each command packages only on its own operating system. The icons come from `assets/brand/logo.png` through `pnpm brand:icons`; packaging refuses icons older than the logo. The owner publishes releases separately. Enabled macOS notarization submits the build to Apple. A packaged app does not offer the development gateway.
 
+Mac builds ship with [Google sign-in](../engine-v2.md#google-sign-in) off by default. To enable it, supply `CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID` and `CLAWTRATE_RELEASE_GOOGLE_GROUPS` to the Mac app and standalone Mac engine packaging commands. The first is a public desktop client id. The second is a comma-separated list of permitted groups, `calendar` or `mail` or both. Packaging embeds these settings in the native module before signing. The engine ignores runtime environment variables. An empty id or no recognized group leaves sign-in off.
+
 The Mac app carries the computer driver and a universal `ClawtrateLink.node` module in `Contents/Helpers`. Packaging verifies the module and loads it without starting a connection. The app leaves it unloaded at startup.
 
 On a Mac, `pnpm engine:package` builds a bare `lib/ClawtrateLink` beside Node for each Mac target. A missing or changed executable stops the build. An unsigned build on another operating system keeps the command-line package for Mac targets and needs no Apple tools. Linux packages keep their existing files. The connection stays disabled in all builds.

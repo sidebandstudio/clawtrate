@@ -1,0 +1,400 @@
+import {
+  createHash,
+  generateKeyPair,
+  privateDecrypt,
+  randomBytes,
+  randomUUID,
+  type KeyObject,
+} from "node:crypto";
+import { promisify } from "node:util";
+import type { EngineRecord } from "../record.ts";
+import type { DirectCall } from "../server.ts";
+import type { Payload } from "../types.ts";
+import {
+  googleGroup,
+  googleScopes,
+  isGoogleGroup,
+  isGoogleScope,
+  type GoogleGroup,
+  type GoogleScope,
+  type ShellConnection,
+} from "../wire/frames.ts";
+import { googleProvider, Revoked, validToken, type GoogleToken } from "./google.ts";
+import { IdentityUnavailable } from "./identity.ts";
+import type { ConnectionKeychain } from "./keychain.ts";
+import { NewConnection } from "./record.ts";
+
+export interface GoogleOptions {
+  clientId: string;
+  groups: readonly GoogleGroup[];
+  keychain: ConnectionKeychain<GoogleToken>;
+  /** Only an engine started by a check supplies its local provider. */
+  testOrigin?: string;
+}
+
+type Account = ShellConnection & { reported: number };
+type Attempt = {
+  id: string;
+  socket: AbortSignal;
+  cancel: AbortController;
+  verifier: string;
+  nonce: string;
+  redirect: string;
+  scopes: GoogleScope[];
+  adding: boolean;
+  account?: Account;
+  privateKey?: KeyObject;
+};
+
+const keys = promisify(generateKeyPair);
+const unavailable = "Connections cannot sign in yet.";
+const failed = "The account could not be updated.";
+const stale = "The account has changed.";
+
+/** The socket's signal is also its identity. Only one live browser return can be spent. */
+export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
+  const clientId = options?.clientId.trim() ?? "";
+  const allowed = options?.groups.filter(isGoogleGroup) ?? [];
+  const store = options?.keychain;
+  const provider = googleProvider(clientId, options?.testOrigin);
+  const closing = new AbortController();
+  let pending: Attempt | undefined;
+  let busy: Promise<unknown> | undefined;
+
+  function account(id: unknown): Account {
+    if (typeof id !== "string") throw new Error();
+    return record.view((state) => {
+      const row = state.connection(id);
+      if (!row) throw new Error();
+      return { ...row, reported: state.connectionReport(row.id)! };
+    });
+  }
+
+  function report(
+    previous: Account | undefined,
+    data: Pick<ShellConnection, "address" | "scopes" | "state" | "connectedAt" | "scopeLoss">,
+    created?: NewConnection,
+    subjectKey?: string,
+  ) {
+    const { receipt } = record.commit({
+      id: randomUUID(),
+      kind: "connection.record",
+      at: Date.now(),
+      payload: {
+        provider: "google",
+        ...(subjectKey && { subjectKey }),
+        address: data.address,
+        state: data.state,
+        connectedAt: data.connectedAt,
+        scopes: data.scopes,
+        ...(data.scopeLoss?.length && { scopeLoss: data.scopeLoss }),
+        ...(previous ? { id: previous.id, ifChange: previous.reported } : { connectedBy: created }),
+      },
+    });
+    if (receipt.status !== "accepted") throw new Error();
+  }
+
+  async function save(
+    previous: Account | undefined,
+    value: GoogleToken,
+    scopes: GoogleScope[],
+    requested: GoogleScope[],
+    signal: AbortSignal,
+    subjectKey?: string,
+    refreshing = false,
+  ) {
+    const created = previous ? undefined : new NewConnection();
+    const id = previous?.id ?? created!.connectionId;
+    const loss =
+      previous?.scopeLoss?.filter((item) => !requested.some((scope) => scope === item.scope)) ?? [];
+    for (const scope of previous?.scopes ?? []) {
+      if (!requested.some((s) => s === scope)) loss.push({ scope, reason: "removed" });
+    }
+    for (const scope of requested) {
+      if (!scopes.includes(scope)) loss.push({ scope, reason: "not-granted" });
+    }
+    const old = previous && (await store!.get(id));
+    signal.throwIfAborted();
+    await store!.set(id, value);
+    try {
+      signal.throwIfAborted();
+      if (!refreshing || scopes.length !== previous?.scopes.length) {
+        report(
+          previous,
+          {
+            address: value.address,
+            scopes,
+            state: "connected",
+            scopeLoss: loss,
+            connectedAt: refreshing ? previous!.connectedAt : Date.now(),
+          },
+          created,
+          subjectKey,
+        );
+      }
+    } catch {
+      if (old) await store!.set(id, old);
+      else await store!.delete(id);
+      throw new Error();
+    }
+    return { value: { connectionId: id } };
+  }
+
+  function stop(attempt: Attempt) {
+    if (pending === attempt) pending = undefined;
+    attempt.cancel.abort();
+  }
+
+  function refuseGroup(reason = "group-unavailable") {
+    const { receipt } = record.commit({
+      id: randomUUID(),
+      kind: "connection.unavailable",
+      at: Date.now(),
+      payload: {},
+    });
+    return { refused: reason, kind: receipt.refusedKind! };
+  }
+
+  function begin(kind: string): DirectCall {
+    return async (payload, socket) => {
+      if (!store || !clientId || !allowed.length) return refuseGroup(unavailable);
+      if (pending || busy || closing.signal.aborted || socket.aborted) return { refused: failed };
+      const { port, connectionId, scope, group, groups } = payload;
+      if (typeof port !== "number" || !Number.isInteger(port) || port < 1024 || port > 65535)
+        return { refused: failed };
+      const previous = kind === "connection.connect" ? undefined : account(connectionId);
+      let scopes: GoogleScope[];
+      if (kind === "connection.scope.add" || kind === "connection.scope.remove") {
+        if (previous?.state !== "connected" || !previous.scopes.every(isGoogleScope))
+          return { refused: failed };
+        const selected =
+          isGoogleGroup(group) && scope === undefined
+            ? googleScopes.filter((s) => googleGroup(s) === group)
+            : isGoogleScope(scope) && group === undefined
+              ? [scope]
+              : [];
+        if (!selected.length) return { refused: failed };
+        // Installed apps need fresh consent to the union. Keep only the scopes
+        // actually held, so adding Calendar cannot restore a declined mail scope.
+        const adding = kind === "connection.scope.add";
+        const held = previous.scopes;
+        scopes = googleScopes.filter((s) => (selected.includes(s) ? adding : held.includes(s)));
+        if (scopes.length === held.length) return { refused: stale };
+      } else {
+        if (
+          !Array.isArray(groups) ||
+          !groups.length ||
+          groups.length > 2 ||
+          !groups.every(isGoogleGroup) ||
+          new Set(groups).size !== groups.length
+        )
+          return { refused: failed };
+        scopes = googleScopes.filter((s) => groups.includes(googleGroup(s)));
+      }
+      if (!scopes.length) return { refused: failed };
+      if (scopes.some((s) => !allowed.includes(googleGroup(s)))) return refuseGroup();
+      const attempt: Attempt = {
+        id: randomUUID(),
+        socket,
+        cancel: new AbortController(),
+        nonce: randomBytes(32).toString("base64url"),
+        verifier: randomBytes(32).toString("base64url"),
+        redirect: "http://127.0.0.1:" + port + "/",
+        scopes,
+        adding: kind === "connection.scope.add",
+        ...(previous && { account: previous }),
+      };
+      pending = attempt;
+      const timeout = setTimeout(() => stop(attempt), 300_000).unref();
+      const abort = () => stop(attempt);
+      socket.addEventListener("abort", abort, { once: true });
+      attempt.cancel.signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timeout);
+          socket.removeEventListener("abort", abort);
+        },
+        { once: true },
+      );
+      try {
+        const pair = await keys("rsa", { modulusLength: 3072 });
+        attempt.cancel.signal.throwIfAborted();
+        attempt.privateKey = pair.privateKey;
+        return {
+          value: {
+            id: attempt.id,
+            nonce: attempt.nonce,
+            ...(previous && { loginHint: previous.address }),
+            clientId,
+            scopes,
+            challenge: createHash("sha256").update(attempt.verifier).digest("base64url"),
+            publicKey: pair.publicKey.export({ format: "pem", type: "spki" }),
+          },
+        };
+      } catch {
+        stop(attempt);
+        return { refused: failed };
+      }
+    };
+  }
+
+  const finish: DirectCall = async ({ id, sealed }, socket) => {
+    const attempt = pending;
+    if (!attempt?.privateKey || attempt.socket !== socket || attempt.id !== id)
+      return { refused: failed };
+    const key = attempt.privateKey;
+    delete attempt.privateKey;
+    try {
+      if (typeof sealed !== "string" || sealed.length !== 512) return { refused: failed };
+      const code = privateDecrypt(
+        { key, oaepHash: "sha256" },
+        Buffer.from(sealed, "base64"),
+      ).toString();
+      if (!code) return { refused: failed };
+      const { account: previous, redirect, verifier, scopes: requested } = attempt;
+      const signal = attempt.cancel.signal;
+      if (previous && account(previous.id).reported !== previous.reported)
+        return { refused: stale };
+      const { value, scopes, subjectKey } = await provider.exchange(
+        code,
+        verifier,
+        attempt.nonce,
+        redirect,
+        requested,
+        signal,
+      );
+      signal.throwIfAborted();
+      const { known, occupied } = record.view((state) => ({
+        known: state.connectionBySubject(subjectKey),
+        occupied: state.connectionFor(value.address),
+      }));
+      if ((previous && known?.id !== previous.id) || (occupied && occupied.id !== known?.id))
+        return { refused: "account-mismatch", kind: "account-mismatch" };
+      if (!previous && known) return { refused: stale };
+      // Adding access cannot trade away the credential that still serves the existing grants.
+      if (attempt.adding && previous?.scopes.some((s) => !isGoogleScope(s) || !scopes.includes(s)))
+        return { refused: failed };
+      return await save(previous, value, scopes, requested, signal, subjectKey);
+    } catch (error) {
+      if (error instanceof IdentityUnavailable)
+        return { refused: "identity-unavailable", kind: "identity-unavailable" };
+      throw error;
+    } finally {
+      stop(attempt);
+    }
+  };
+
+  async function update(payload: Payload, disconnect: boolean) {
+    const previous = account(payload.connectionId);
+    if (!store || (!disconnect && (!clientId || !allowed.length))) return { refused: unavailable };
+    if (
+      !disconnect &&
+      previous.scopes.some((s) => !isGoogleScope(s) || !allowed.includes(googleGroup(s)))
+    )
+      return refuseGroup();
+    if (disconnect && payload.confirmed !== true) return { refused: failed };
+    if (previous.state === "disconnected" || (!disconnect && previous.state !== "connected"))
+      return { refused: stale };
+    const id = previous.id;
+    const signal = closing.signal;
+    const read = async () => {
+      const value = await store.get(id);
+      signal.throwIfAborted();
+      if (value && (!validToken(value) || value.address !== previous.address)) throw new Error();
+      return value;
+    };
+    if (disconnect) {
+      // Stop local access even if Google or the keychain is unavailable. Keep the
+      // credential for a retry until revocation has succeeded.
+      try {
+        const value = await read();
+        if (value) await provider.revoke(value, signal);
+        await store.delete(id);
+      } catch {
+        report(previous, { ...previous, state: "needs-reconnect" });
+        throw new Error();
+      }
+      report(previous, {
+        address: previous.address,
+        connectedAt: previous.connectedAt,
+        state: "disconnected",
+        scopes: [],
+      });
+      return { value: {} };
+    }
+    const value = await read();
+    if (value && value.clientId === clientId) {
+      if (value.expires > Date.now() + 60_000) return { value: { connectionId: id } };
+      try {
+        const next = await provider.refresh(value, previous.scopes, signal);
+        if (!next.scopes.length) {
+          report(previous, {
+            ...previous,
+            state: "needs-reconnect",
+            scopes: [],
+            scopeLoss: [
+              ...(previous.scopeLoss ?? []),
+              ...previous.scopes.map((scope) => ({ scope, reason: "not-granted" as const })),
+            ],
+          });
+          return { refused: "Reconnect this account." };
+        }
+        return await save(
+          previous,
+          next.value,
+          next.scopes,
+          previous.scopes.filter(isGoogleScope),
+          signal,
+          undefined,
+          true,
+        );
+      } catch (error) {
+        if (!(error instanceof Revoked)) throw error;
+      }
+    }
+    report(previous, { ...previous, state: "needs-reconnect" });
+    return { refused: "Reconnect this account." };
+  }
+
+  // Never queue a second mutation behind one for an older version of the account.
+  function exclusive(call: DirectCall): DirectCall {
+    return async (payload, signal) => {
+      if (busy || closing.signal.aborted || signal.aborted) return { refused: failed };
+      try {
+        const work = Promise.resolve().then(() => call(payload, signal));
+        busy = work;
+        return await work;
+      } finally {
+        busy = undefined;
+      }
+    };
+  }
+  const handlers: Record<string, DirectCall> = {
+    "connection.connect": begin("connection.connect"),
+    "connection.reconnect": begin("connection.reconnect"),
+    "connection.scope.add": begin("connection.scope.add"),
+    "connection.scope.remove": begin("connection.scope.remove"),
+    "connection.finish": exclusive(finish),
+    "connection.cancel": async ({ id }, socket) => {
+      if (!pending || pending.socket !== socket || pending.id !== id) return { refused: failed };
+      stop(pending);
+      return { value: {} };
+    },
+    "connection.disconnect": exclusive(async (payload) => update(payload, true)),
+    "connection.refresh": exclusive(async (payload) => update(payload, false)),
+  };
+  // No provider response, keychain exception or callback detail reaches the socket or lastError.
+  const callers: Record<string, DirectCall> = {};
+  for (const [kind, handler] of Object.entries(handlers)) {
+    callers[kind] = (payload, socket) =>
+      handler(payload, socket).catch(() => ({ refused: failed }));
+  }
+  return {
+    callers,
+    async close() {
+      closing.abort();
+      if (pending) stop(pending);
+      await busy?.catch(() => {});
+    },
+  };
+}
