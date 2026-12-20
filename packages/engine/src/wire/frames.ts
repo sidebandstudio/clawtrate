@@ -965,6 +965,13 @@ export interface HandoffOutcome {
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
+/** `WorkItem.asked` is at most this long: what `message_bot` takes as a message. */
+export const MAX_ASKED_CHARS = 20_000;
+/** `WorkItem.askedBot` is at most this long: what `message_bot` takes as a bot. */
+export const MAX_ASKED_BOT_CHARS = 256;
+/** `WorkItem.answer` is at most this long: what a waiting `message_bot` call returns of a reply. */
+export const MAX_ANSWER_CHARS = 8000;
+
 /**
  * An engine call's tool name, as `WorkItem.engineTool` gives it: the engine's own name for one of
  * its tools. A client drops one that is not.
@@ -1001,6 +1008,20 @@ export interface WorkItem {
   /** The message_bot handoff survives the removal of its destination. */
   messagedBotId?: string;
   targetState?: "open" | "archived" | "gone";
+  /**
+   * On a call of the engine's `message_bot`: what it asked, word for word. Once it started a task,
+   * the message that task was given; before that, or when it was refused, the message the call
+   * named. At most `MAX_ASKED_CHARS`; a client drops a longer one.
+   */
+  asked?: string;
+  /** With `asked`, on such a call that started no task: the bot as the call named it. */
+  askedBot?: string;
+  /**
+   * On such a call that waited and was given the other bot's reply: that reply, as the call
+   * returned it. None while it waits, for a call that did not wait, or one whose wait ended first;
+   * such a reply comes back to the task as a message of its own.
+   */
+  answer?: string;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.

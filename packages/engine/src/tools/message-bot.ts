@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { sameName } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
+import { MAX_ANSWER_CHARS, MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../wire/frames.ts";
 import { MAX_TASK_CHAIN } from "./record.ts";
 import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted } from "./tool.ts";
 
 /** The other bot's reply that `message_bot` returns is cut to this many characters. */
-export const MAX_REPLY_CHARS = 8000;
+export const MAX_REPLY_CHARS = MAX_ANSWER_CHARS;
 /**
  * At most this many `message_bot` calls wait for a reply at once, across the engine. Each holds
  * the lane of the turn that made it while the task it waits on needs a lane of its own, so this
@@ -39,8 +40,8 @@ export const messageBot = defineTool({
     `against the ${MAX_TASKS_PER_TURN} tasks one turn can start; tasks started from tasks go at ` +
     `most ${MAX_TASK_CHAIN} deep.`,
   input: {
-    bot: z.string().min(1).max(256).describe("The other bot's name or id."),
-    message: z.string().min(1).max(20_000).describe("What to say to it."),
+    bot: z.string().min(1).max(MAX_ASKED_BOT_CHARS).describe("The other bot's name or id."),
+    message: z.string().min(1).max(MAX_ASKED_CHARS).describe("What to say to it."),
     wait: z.boolean().optional().describe("Whether to wait for its reply."),
   },
   async run({ bot, message, wait = false }, context) {

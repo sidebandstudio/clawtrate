@@ -303,19 +303,14 @@ const quoted = (text: string): string => `"${named(text)}"`;
 const botWho = (name: string | undefined): string =>
   name === undefined ? "A bot since removed" : `The bot ${named(name)}`;
 
-/** The intro of a brief another bot sent with `message_bot`, which a task it started opens with. */
-export const briefIntro = (
-  bot: string | undefined,
-  title: string,
-  taskId: string,
-  read: boolean,
-): string =>
-  `${botWho(bot)} started this task for you from its task ${quoted(title)} (task_id ${taskId}). ` +
-  "This is its brief: the message it chose to send you. You are not given its conversation." +
-  (read
-    ? ` When the brief is not enough, ${readTask.name} with that task_id reads that task, and ` +
-      "no other of its tasks."
-    : "");
+/**
+ * The intro of a brief another bot sent with `message_bot`, which a task it started opens with. It
+ * names nothing of the sender's task, neither its name, often made from what the person said
+ * there, nor a way to read it: only the brief travels.
+ */
+export const briefIntro = (bot: string | undefined): string =>
+  `${botWho(bot)} started this task for you. ` +
+  "This is its brief: the message it chose to send you. You are not given its conversation.";
 
 /** The intro of a reply that came back to the task whose `message_bot` call started its task. */
 export const replyIntro = (
@@ -354,8 +349,14 @@ export function briefHandoff(
   if (fromTask === undefined || task === undefined) return undefined;
   if (!reply && task.startedBy?.botId !== sender) return undefined;
   const name = record.view((state) => state.bot(sender))?.name;
-  const title = record.view((state) => state.task(fromTask))?.title ?? "";
-  const intro = (reply ? replyIntro : briefIntro)(name, title, fromTask, input.readTask);
+  const intro = reply
+    ? replyIntro(
+        name,
+        record.view((state) => state.task(fromTask))?.title ?? "",
+        fromTask,
+        input.readTask,
+      )
+    : briefIntro(name);
   const handoff = buildHandoff({
     intro,
     entries: [

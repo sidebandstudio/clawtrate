@@ -194,6 +194,11 @@ export interface StateView
   /** The task's own binding, if a tool started it. */
   handoffOf(taskId: string): Handoff | undefined;
   /**
+   * The call an item's agent program gave, as kept: undefined when none was kept, null when it did
+   * not fit.
+   */
+  itemInput(turnId: string, itemId: string): unknown;
+  /**
    * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
    * The same condition the reach of its links goes by.
    */

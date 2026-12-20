@@ -581,7 +581,7 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
 
 describe("a task one bot starts on another", () => {
   it("opens with the sender's brief and none of its conversation; the reply comes back to the sender as a brief, with the task it came from", async () => {
-    const adaTurns: ScriptStep[][] = [[], [say("Thanks, Bo says 42.")]];
+    const adaTurns: ScriptStep[][] = [[], [say("Thanks, Bo says 42.")], []];
     const boTurns: ScriptStep[][] = [[]];
     const ada = agent([adaTurns]);
     const bo = agent([boTurns]);
@@ -609,7 +609,11 @@ describe("a task one bot starts on another", () => {
     // Bo's first turn is the brief, handed over with its own intro, and the sender's words only.
     const prompt = bo.prompts[0]!;
     const handed = handedIn(prompt)!;
-    expect(handed).toContain(briefIntro("Ada", "Launch", adaTask, true));
+    expect(handed).toContain(briefIntro("Ada"));
+    // Nothing of Ada's task: not its name, made from what the person said there, nor a way to read it.
+    expect(handed).not.toContain('"Launch"');
+    expect(handed).not.toContain(adaTask);
+    expect(handed).not.toContain("read_task");
     expect(handed).toMatch(
       /\[The bot Ada, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]\nWhat is six times seven/,
     );
@@ -620,9 +624,10 @@ describe("a task one bot starts on another", () => {
     const first = (boShown.messages as Frame[])[0]!;
     expect(first).toMatchObject({ text: BRIEF, fromBot: e.adaId });
     expect(first).not.toHaveProperty("fromTask");
-    // read_task reaches Ada's task from the task it started.
+    // read_task refuses Bo Ada's task, even from the task Ada's call started: only the brief travels.
     const read = (boShown.items as Frame[]).find((item) => item.title === "clawtrate: read_task");
-    expect(read?.status).toBe("completed");
+    expect(read?.status).toBe("failed");
+    expect(String(read?.detail)).toContain("That is not a task of yours or one you started.");
 
     // The reply in Ada's task: from Bo, with Bo's task, and Ada's agent given it as a brief.
     const reply = (after.messages as Frame[]).find((message) => message.fromBot === e.boId);
@@ -633,9 +638,19 @@ describe("a task one bot starts on another", () => {
     expect(handedIn(back)).toMatch(/\[The bot Bo, [^\]]+\]\n42/);
     expect(back.endsWith(replyTurnText)).toBe(true);
     expect((after.turns as Frame[]).map((turn) => turn.status)).toEqual(["finished", "finished"]);
+
+    // The way back: Ada reads the task its call started.
+    adaTurns[2]!.push(
+      { type: "tool", id: "back", tool: "read_task", input: { task_id: boTask } },
+      say("Read it."),
+    );
+    await command(e.peer, "message.send", { taskId: adaTask, text: "Read Bo's task." });
+    const later = await e.settled(adaTask, 3);
+    const readBack = (later.items as Frame[]).find((item) => item.title === "clawtrate: read_task");
+    expect(readBack?.status).toBe("completed");
   });
 
-  it("lets the receiving bot read the sender's task only from the task it started", async () => {
+  it("refuses the receiving bot the sender's task from any of its tasks", async () => {
     const adaTurns: ScriptStep[][] = [[], [say("Noted.")]];
     const boLinked: ScriptStep[][] = [[say("42")]];
     const boOther: ScriptStep[][] = [[]];

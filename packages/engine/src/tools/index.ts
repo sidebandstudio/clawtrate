@@ -52,7 +52,7 @@ export const TOOLS_RULES =
   "name and picture; send_file hands the person a file from your folder in this task; " +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +
-  "a task you started, the task another bot started yours from, or one the person linked, and " +
+  "a task you started, or one the person linked, and " +
   "its earlier messages and long replies too; " +
   "remember saves something to the person's profile (personal), your own memory (bot) or this " +
   "task's notes (task), and forget removes one: when the person tells you something about " +

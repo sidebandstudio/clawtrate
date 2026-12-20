@@ -331,3 +331,146 @@ describe("the run a message_bot call started (F-124)", () => {
     expect(e.record().snapshot(ada.taskId).items[0]).not.toHaveProperty("startedTurnId");
   });
 });
+
+describe("what a message_bot call asked, and the answer it was given (#3844)", () => {
+  /** Bo's first turn run to its end, saying `words`. */
+  const answers = (e: ReturnType<typeof handoffs>, turnId: string, ...words: string[]) => {
+    e.commit("turn.begin", { turnId });
+    for (const text of words)
+      e.commit("turn.message", { turnId, messageId: randomUUID(), text, whole: true });
+    e.commit("turn.end", { turnId, status: "finished" });
+  };
+  /** Ada's call, as the runner reports it: the engine's own `message_bot`. */
+  const call = (e: ReturnType<typeof handoffs>, turnId: string, fields: Record<string, unknown>) =>
+    e
+      .commit("turn.item", {
+        turnId,
+        itemId: "call-1",
+        kind: "tool_call",
+        title: "message_bot",
+        engineTool: "message_bot",
+        ...fields,
+      })
+      .events.find((event) => event.kind === "item.changed")?.payload;
+  /** The task's items, whole and in a page. */
+  const reads = (e: ReturnType<typeof handoffs>, taskId: string) => [
+    e.record().snapshot(taskId).items,
+    e.record().snapshot(taskId, 20).items,
+  ];
+
+  it("names the words the started task was given, live, in a page and after a restart", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const bo = e.sent(ada, "bo");
+    const live = call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+    expect(live).toMatchObject({ asked: "Help" });
+    expect(live).not.toHaveProperty("answer");
+    expect(live).not.toHaveProperty("askedBot");
+    for (const items of reads(e, ada.taskId)) {
+      expect(items).toEqual([expect.objectContaining({ asked: "Help" })]);
+      expect(items[0]).not.toHaveProperty("answer");
+    }
+    e.restart();
+    for (const items of reads(e, ada.taskId))
+      expect(items).toEqual([expect.objectContaining({ asked: "Help" })]);
+  });
+
+  it("once the started task is deleted, the words are those the call's kept input named", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const bo = e.sent(ada, "bo");
+    const input = { bot: "bo", message: "Help" };
+    call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId, input });
+    e.commit("task.delete", { taskId: bo.taskId });
+    for (const items of reads(e, ada.taskId)) {
+      expect(items).toEqual([expect.objectContaining({ asked: "Help", targetState: "gone" })]);
+      expect(items[0]).not.toHaveProperty("askedBot");
+    }
+  });
+
+  it("a call that waited and was given the reply carries it, as the call returned it, live and after a restart", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const bo = e.sent(ada, "bo");
+    answers(e, bo.turnId, "  The gate code is 4471.  ", "", "Ask again if it fails.");
+    const reply = "The gate code is 4471.\n\nAsk again if it fails.";
+    const live = call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+    expect(live).toMatchObject({ asked: "Help", answer: reply });
+    for (const items of reads(e, ada.taskId))
+      expect(items).toEqual([expect.objectContaining({ asked: "Help", answer: reply })]);
+    e.restart();
+    for (const items of reads(e, ada.taskId))
+      expect(items).toEqual([expect.objectContaining({ answer: reply })]);
+  });
+
+  it("a call that did not wait carries no answer, even once its reply came back as a message", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const startedBy = { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" };
+    const started = e.commit("task.start", {
+      botId: "bo",
+      text: "Help",
+      startedBy,
+      replyBack: true,
+    });
+    const taskId = String(started.events[0]?.taskId);
+    const turnId = String(e.record().snapshot(taskId).turns[0]?.id);
+    expect(call(e, ada.turnId, { status: "completed", startedTaskId: taskId })).not.toHaveProperty(
+      "answer",
+    );
+    answers(e, turnId, "Here it is.");
+    // The reply came back to Ada's task as a message of its own, the one place it is.
+    expect(
+      e
+        .record()
+        .snapshot(ada.taskId)
+        .messages.filter((message) => message.fromTask === taskId)
+        .map((message) => message.text),
+    ).toEqual(["Here it is."]);
+    for (const items of reads(e, ada.taskId)) {
+      expect(items).toEqual([expect.objectContaining({ asked: "Help" })]);
+      expect(items[0]).not.toHaveProperty("answer");
+    }
+  });
+
+  it("a waited call that ended before its recipient's turn finished carries no answer", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const bo = e.sent(ada, "bo");
+    call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+    answers(e, bo.turnId, "Too late for the call.");
+    for (const items of reads(e, ada.taskId)) expect(items[0]).not.toHaveProperty("answer");
+  });
+
+  it("while it runs and once refused: the message and the bot its kept input named; none on another tool's call", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const input = { bot: "Bo", message: "Can you check the gate?", wait: true };
+    const named = { asked: "Can you check the gate?", askedBot: "Bo" };
+    expect(call(e, ada.turnId, { status: "running", input })).toMatchObject(named);
+    // The input comes with the first event alone: the refusal reads it as kept.
+    expect(
+      call(e, ada.turnId, { status: "failed", detail: "Bo is not ready: it is creating." }),
+    ).toMatchObject(named);
+    for (const items of reads(e, ada.taskId))
+      expect(items).toEqual([expect.objectContaining(named)]);
+    const other = e.commit("turn.item", {
+      turnId: ada.turnId,
+      itemId: "call-2",
+      kind: "tool_call",
+      status: "failed",
+      title: "read_task",
+      engineTool: "read_task",
+      input,
+    });
+    const changed = other.events.find((event) => event.kind === "item.changed");
+    expect(changed?.payload).toMatchObject({ itemId: "call-2" });
+    expect(changed?.payload).not.toHaveProperty("asked");
+    expect(e.record().snapshot(ada.taskId).items[1]).not.toHaveProperty("asked");
+    e.restart();
+    for (const items of reads(e, ada.taskId)) {
+      expect(items[0]).toMatchObject(named);
+      expect(items[1]).not.toHaveProperty("asked");
+    }
+  });
+});
