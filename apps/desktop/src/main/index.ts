@@ -1041,7 +1041,11 @@ async function startInterface(): Promise<void> {
       show(text, events) {
         // No notifications on this system: `show` would do nothing and say nothing.
         if (!Notification.isSupported()) return null;
-        const shown = new Notification({ title: text.title, body: text.body });
+        const shown = new Notification({
+          title: text.title,
+          body: text.body,
+          ...(text.id && { id: text.id }),
+        });
         shown.on("click", events.chosen);
         shown.on("show", events.shown);
         shown.on("failed", events.failed);
@@ -1049,6 +1053,15 @@ async function startInterface(): Promise<void> {
         shown.show();
         return { close: () => shown.close() };
       },
+      // Notification Center keeps an earlier launch's notifications; only macOS can list them.
+      ...(process.platform === "darwin" &&
+        typeof Notification.getHistory === "function" && {
+          history: async () =>
+            (await Notification.getHistory()).map((each) => ({
+              id: each.id,
+              close: () => Notification.remove(each.id),
+            })),
+        }),
     })),
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,

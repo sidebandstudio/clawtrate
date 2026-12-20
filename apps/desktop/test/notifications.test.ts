@@ -330,7 +330,7 @@ it("#3721: a bot's notification switch follows its home across a restart with ma
 const ended = (key: string) => task(key, { status: "idle" });
 
 it("#3783: a question still open while its task runs, is queued or waits on another request keeps its notification, closed once nothing is open", async () => {
-  const app = await host();
+  const app = await host({ answer: "shown" });
   const a = "agent:marlow:a";
   app.notifications.update(state([task(a)]), false);
   app.notifications.update(state([askingFor(a, "q1")]), true);
@@ -362,7 +362,7 @@ it("#3783: a question still open while its task runs, is queued or waits on anot
 });
 
 it("#3783: a request's notification goes once its task moves past it, only that one, and the same request asked again makes none", async () => {
-  const app = await host();
+  const app = await host({ answer: "shown" });
   const a = "agent:marlow:a";
   const b = "agent:pip:b";
   app.notifications.update(state([task(a), task(b)]), false);
@@ -441,6 +441,161 @@ it("#3783: on Windows a request answered before its toast is made is closed once
     "gone",
     ...Array.from({ length: MAX_NOTICES_SHOWN - 1 }, () => "banner"),
   ]);
+});
+
+/** Lets the system's list, read at launch, come back first. */
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+it("#3783: on macOS a request answered before its notification is delivered is closed once it is, by a single close", async () => {
+  const key = "agent:marlow:a";
+  let delivered = false;
+  let closes = 0;
+  // Electron 45 lets go of its delegate on close, and macOS removes only a delivered notification.
+  let heard = true;
+  let deliver: () => void = () => {
+    throw new Error("No notification was asked for");
+  };
+  const system: SystemNotifier = {
+    show(_text, events) {
+      deliver = () => {
+        delivered = true;
+        if (heard) events.shown();
+      };
+      return {
+        close() {
+          closes += 1;
+          delivered = false;
+          heard = false;
+          events.closed();
+        },
+      };
+    },
+  };
+  const app = await host({ system, platform: "darwin" });
+  app.notifications.update(state([task(key)]), false);
+  app.notifications.update(state([askingFor(key, "q1")]), true);
+  app.notifications.update(state([ended(key)]), true);
+  expect(delivered).toBe(false);
+  deliver();
+  expect({ delivered, closes }).toEqual({ delivered: false, closes: 1 });
+});
+
+/**
+ * Notification Center as Electron 45 shows it to an app: a notification is delivered at once and
+ * stays listed, across launches, until it is closed; `history` lists those still there, once
+ * `release` lets it answer.
+ */
+function notificationCenter() {
+  const listed: { id: string | undefined; title: string; visible: boolean }[] = [];
+  let release: () => void = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  return {
+    listed,
+    release: () => release(),
+    system: {
+      show(text, events) {
+        const entry = { id: text.id, title: text.title, visible: true };
+        listed.push(entry);
+        events.shown();
+        return { close: () => (entry.visible = false) };
+      },
+      async history() {
+        await answered;
+        return listed.flatMap((entry) =>
+          entry.visible && entry.id !== undefined
+            ? [{ id: entry.id, close: () => (entry.visible = false) }]
+            : [],
+        );
+      },
+    } satisfies SystemNotifier,
+    banners: () => listed.map((entry) => [entry.title, entry.visible]),
+  };
+}
+
+it("#3783: after a relaunch on macOS an earlier launch's notifications close once their requests no longer wait, and none still waiting", async () => {
+  const a = "agent:marlow:a";
+  const b = "agent:pip:b";
+  const center = notificationCenter();
+  center.release();
+  const previous = await host({ system: center.system, platform: "darwin" });
+  previous.notifications.update(state([task(a), task(b)]), false);
+  previous.notifications.update(state([askingFor(a, "q1"), askingFor(b, "q2")]), true);
+  expect(center.banners()).toEqual([
+    ["Marlow", true],
+    ["Pip", true],
+  ]);
+  expect(center.listed.map((entry) => typeof entry.id)).toEqual(["string", "string"]);
+
+  // A force quit, or an update's restart, skips Electron's quit callback: the earlier host hears
+  // nothing more. The new launch's list comes back after its first state, not yet read on the
+  // connection open now: nothing is known to be answered, and nothing is closed.
+  const later = notificationCenter();
+  later.listed.push(...center.listed);
+  const relaunched = await host({ system: later.system, platform: "darwin" });
+  const unread = state([task(a), task(b)]);
+  relaunched.notifications.update(
+    { ...unread, connection: { ...unread.connection, status: "disconnected" } },
+    false,
+  );
+  later.release();
+  await flush();
+  expect(later.banners()).toEqual([
+    ["Marlow", true],
+    ["Pip", true],
+  ]);
+
+  // Read: Marlow's was answered while the app was away, and goes; Pip's still waits, and stays.
+  relaunched.notifications.update(state([ended(a), askingFor(b, "q2")]), false);
+  expect(later.banners()).toEqual([
+    ["Marlow", false],
+    ["Pip", true],
+  ]);
+  expect(relaunched.shown).toEqual([]);
+  // Answered later: Pip's goes too.
+  relaunched.notifications.update(state([ended(a), ended(b)]), true);
+  expect(later.banners()).toEqual([
+    ["Marlow", false],
+    ["Pip", false],
+  ]);
+});
+
+it("#3783: where the system lists no notifications, or can't read its list, a launch closes none and nothing fails", async () => {
+  const a = "agent:marlow:a";
+  const unavailable = () => new Error("The list of notifications isn't available.");
+  const systems: [platform: string, history: SystemNotifier["history"]][] = [
+    // Windows, and a Mac on an Electron without `getHistory`.
+    ["win32", undefined],
+    ["darwin", undefined],
+    ["darwin", () => Promise.reject(unavailable())],
+    [
+      "darwin",
+      () => {
+        throw unavailable();
+      },
+    ],
+  ];
+  for (const [platform, history] of systems) {
+    const texts: { title: string; body: string; id?: string }[] = [];
+    const closed: boolean[] = [];
+    const system: SystemNotifier = {
+      show(text, events) {
+        texts.push(text);
+        const at = closed.push(false) - 1;
+        events.shown();
+        return { close: () => (closed[at] = true) };
+      },
+      ...(history && { history }),
+    };
+    const app = await host({ system, platform });
+    app.notifications.update(state([task(a)]), false);
+    app.notifications.update(state([askingFor(a, "q1")]), true);
+    await flush();
+    expect(closed).toEqual([false]);
+    // A Windows toast is never given the request's id.
+    expect(texts[0]!.id === undefined).toBe(platform === "win32");
+    app.notifications.update(state([ended(a)]), true);
+    expect(closed).toEqual([true]);
+  }
 });
 
 it("F-737: choosing the menu bar line brings up the waiting task with system notifications off", async () => {

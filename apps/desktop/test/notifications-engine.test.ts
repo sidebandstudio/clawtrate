@@ -101,6 +101,8 @@ async function notificationsOn(runtime: EngineHostRuntime) {
       show(text, events) {
         const entry = { body: text.body, chosen: events.chosen, closed: false };
         shown.push(entry);
+        // Made at once, as the system says it once it delivers a notification.
+        events.shown();
         return { close: () => (entry.closed = true) };
       },
     },
@@ -233,6 +235,67 @@ describe("system notifications on the engine", () => {
       ["Notes\nFinished.", false],
     ]);
   });
+
+  for (const action of ["answered while away", "task deleted", "bot deleted"] as const) {
+    it(`#3783: a question's notification is closed once it is ${action} on another device`, async () => {
+      const engine = await engineAt(join(tempDir("notify-engine-"), "home"), [
+        [
+          {
+            type: "ask",
+            id: "q",
+            kind: "question",
+            prompt: "Which notes?",
+            options: [{ id: "all", label: "All of them" }],
+          },
+          { type: "say", pieces: ["Tidied."] },
+        ],
+      ]);
+      const runtime = await runtimeOn(engine);
+      const app = await notificationsOn(runtime);
+      const { botId, key } = await startTask(runtime);
+      await until(runtime, (state) => rowOf(state, key)?.status === "waiting");
+      expect(app.shown.map((entry) => entry.closed)).toEqual([false]);
+
+      const other = await runtimeOn(engine);
+      await until(other, (state) => rowOf(state, key)?.status === "waiting");
+      const actor = other.session({});
+      if (action === "answered while away") {
+        await actor.apply({ type: "openSession", key });
+        const question = await until(other, (state) => state.transcripts[key]?.questions[0]);
+        runtime.detach();
+        expect(app.shown[0]!.closed).toBe(false);
+        await actor.apply({
+          type: "answerQuestion",
+          key,
+          questionId: question.id,
+          answers: { answer: [{ option: 0 }] },
+        });
+        await until(other, (state) => rowOf(state, key)?.status === "done");
+        expect(app.shown[0]!.closed).toBe(false);
+        await runtime.reattach({
+          port: engine.port,
+          ownerSecret: SECRET,
+          engineId: engine.engineId,
+        });
+        await until(runtime, (state) => rowOf(state, key)?.status === "done");
+      } else if (action === "task deleted") {
+        await actor.apply({ type: "deleteTask", key, stamp: stamp(other) });
+        await until(runtime, (state) => rowOf(state, key) === undefined);
+      } else {
+        const reviewed = await actor.apply({ type: "readBotDelete", botId });
+        await actor.apply({
+          type: "deleteBot",
+          botId,
+          stamp: stamp(other),
+          deleteFiles: false,
+          reviewed,
+          typed: reviewed.confirm.text,
+        });
+        await until(runtime, (state) => !state.bots.some((bot) => bot.id === botId));
+      }
+      expect(app.shown.map((entry) => entry.closed)).toEqual([true]);
+    });
+  }
 
   it("a reconnect's catch-up notifies nothing new, nor anything again after the engine restarts", async () => {
     const home = join(tempDir("notify-engine-"), "home");
