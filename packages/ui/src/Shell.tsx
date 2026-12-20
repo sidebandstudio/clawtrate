@@ -514,7 +514,9 @@ export function Shell({
     setChatNote("");
     setReveal(null);
   });
-  // New bot, from the "+" menu and ⌘N, where the connection may write (bots.md section 3).
+  // Another machine can still make a bot while this one is offline or read-only.
+  const multipleHomes = !!state.botHomes;
+  const canOpenNewBot = interactive || (!info.readOnly && multipleHomes);
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
@@ -531,6 +533,12 @@ export function Shell({
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
+  // Another home can have the same bot and task ids before the first message goes out.
+  const stillOnSetupHome = useMachineChange(state.botHomeId ?? null, () => {
+    setSetupAsk(null);
+    setFirstConversation(null);
+    setFirstPromptedTarget(null);
+  });
   // An ask made in a bot's Settings: its main conversation opens, and sends it once loaded.
   useEffect(
     () =>
@@ -543,6 +551,7 @@ export function Shell({
     [selection.selectBot],
   );
   const askSetup = (key: string, ask: SetupAsk) => {
+    if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
     // Once per ask: a second call for the same one, or one already going, sends nothing.
     if (setupTaken.current === ask || ask.state === "sending") return;
     setupTaken.current = ask;
@@ -580,7 +589,19 @@ export function Shell({
     gatewayId: firstGateway,
   } = state.connection;
   const onlyBot = state.bots[0];
+  const machine = state.connection.machine;
+  const onMachine = onSavedMachine(state.connection);
+  const ran = machine?.run;
+  const addedMachine =
+    onMachine && ran?.status === "done" && ran.name === machine?.kept?.name ? ran : null;
+  // Continue sign-in on an empty remote machine only when no other machine has bots to show.
   const firstBotSetup =
+    (!state.botHomes ||
+      ((addedMachine !== null || state.connection.otherComputer?.current === true) &&
+        !newBot &&
+        state.botHomes.every(
+          (home) => home.current || (home.connected && home.bots.length === 0),
+        ))) &&
     interactive &&
     state.connection.status === "connected" &&
     state.connection.canAdmin &&
@@ -646,8 +667,6 @@ export function Shell({
   const [bringOpen, setBringOpen] = useState<BringView | null>(null);
   // In the desktop app on this computer's own engine, the first run asks first where the bots
   // live (WhereBotsLive); on a machine set up over SSH it goes on there, by its name.
-  const machine = state.connection.machine;
-  const onMachine = onSavedMachine(state.connection);
   const [hereChosen, setHereChosen] = useState(false);
   const whereFirst =
     firstRunOn &&
@@ -656,11 +675,7 @@ export function Shell({
     !hereChosen &&
     info.kind === "desktop" &&
     state.connection.scopes.includes("owner");
-  const ran = machine?.run;
-  const ranOnMachine =
-    onMachine && ran && ran.name === machine.kept?.name && ran.status === "done"
-      ? ran.results.keepRunning
-      : undefined;
+  const ranOnMachine = addedMachine?.results.keepRunning;
   const lingerCommand = (ranOnMachine as { lingerCommand?: unknown } | undefined)?.lingerCommand;
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<{ id: string; name: string; isDefault: boolean } | null>(
@@ -721,8 +736,8 @@ export function Shell({
     (state.accounts.creation?.status === "partial" || state.accounts.creation?.uncertain === true);
   const openNewBot = useCallback(() => {
     if (firstRunOn) setFirstPromptedTarget(firstTarget);
-    setNewBot(firstRunOn || finishingFirstBot ? "first" : "regular");
-  }, [firstRunOn, finishingFirstBot, firstTarget]);
+    setNewBot(!multipleHomes && (firstRunOn || finishingFirstBot) ? "first" : "regular");
+  }, [firstRunOn, finishingFirstBot, firstTarget, multipleHomes]);
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.
@@ -754,7 +769,7 @@ export function Shell({
   }, [inert, dialogShown, mac, openPalette]);
   useEffect(() => {
     // A dialog of the shell's keeps ⌘N, as it keeps ⌘K: nothing opens over it.
-    if (!interactive || inert || shellDialogOpen) return;
+    if (!canOpenNewBot || inert || shellDialogOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (
         (event.metaKey || event.ctrlKey) &&
@@ -768,7 +783,7 @@ export function Shell({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [interactive, inert, shellDialogOpen, openNewBot]);
+  }, [canOpenNewBot, inert, shellDialogOpen, openNewBot]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "/") {
@@ -1958,7 +1973,7 @@ export function Shell({
           updating={updating}
           engineRestarting={state.engineUpdate?.phase === "restarting"}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
-          onNewBot={interactive ? openNewBot : null}
+          onNewBot={canOpenNewBot ? openNewBot : null}
           onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={() => setImporting(true)}
@@ -2228,9 +2243,7 @@ export function Shell({
         )}
         {newBot && (
           <NewBot
-            accounts={state.accounts}
-            bots={state.bots}
-            connection={state.connection}
+            state={state}
             info={info}
             first={newBot === "first"}
             canSetUp={interactive && engineAgents.length > 0}

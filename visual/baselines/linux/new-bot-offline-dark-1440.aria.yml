@@ -1,0 +1,11 @@
+- dialog "Runs on":
+  - banner:
+    - button "Back to the picture"
+    - heading "Runs on" [level=2]
+    - button "Close"
+  - paragraph: Choose where Wren lives and which subscription it uses.
+  - 'button "Machine: Laptop · Offline"': Machine Laptop · Offline
+  - contentinfo:
+    - status: Reconnect or choose another machine.
+    - button "Reconnect"
+  - status
