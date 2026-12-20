@@ -1709,6 +1709,7 @@ describe("migration 11", () => {
       uses_profile: 1,
       rules_json: null,
       tools_json: null,
+      allowed_json: null,
       bot_sequence: 0,
       grant_since: 0,
     };

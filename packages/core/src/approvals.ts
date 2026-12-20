@@ -17,6 +17,7 @@ import {
 } from "./runs.ts";
 export { withRecords } from "./runs.ts";
 import { APPROVAL, MAX_SENT_DECISIONS } from "./state-bounds.ts";
+import type { AllowedAction } from "./types.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
 export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
@@ -84,7 +85,33 @@ export type ApprovalAction = {
   tool?: string;
   /** Why the agent says it asks, in its own words: one grey line under the call. */
   reason?: string;
+  /** It can be answered with "Always allow": the engine keeps this one exact action for the bot. */
+  exact?: true;
 };
+
+/** A tool by its own name, as a person reads it: "WebFetch", "mail's send", "mail". */
+export function toolWords(tool: string): string {
+  if (!tool.startsWith("mcp__")) return tool;
+  const rest = tool.slice("mcp__".length);
+  const at = rest.indexOf("__");
+  if (at === -1) return rest;
+  return `${rest.slice(0, at)}'s ${rest.slice(at + 2).replaceAll("_", " ")}`;
+}
+
+/** The action as the bot's list keeps it once it is allowed for good, or null when it can't be. */
+export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
+  if (action?.exact !== true) return null;
+  const [path] = action.paths ?? [];
+  if (action.kind === "command" && action.command)
+    return { kind: "command", command: action.command };
+  if (action.kind === "file_change" && action.paths?.length === 1 && path)
+    return { kind: "file_change", path };
+  if (action.kind === "tool" && action.tool) return { kind: "tool", tool: action.tool };
+  return null;
+}
+
+/** The last part of a path: "notes.md". */
+export const fileName = (path: string): string => path.split(/[\\/]/u).pop() || path;
 
 /**
  * An engine approval in plain words, and the call itself under them: the command, the files one a
@@ -103,12 +130,12 @@ export function approvalHeadline(
         paths.length === 0
           ? "Change files"
           : paths.length === 1
-            ? "Change a file"
+            ? `Change ${fileName(paths[0]!)}`
             : `Change ${paths.length} files`;
       return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
     }
     case "tool":
-      return { words: action.tool ? `Use ${action.tool}` : "Use a tool", call: prompt };
+      return { words: action.tool ? `Use ${toolWords(action.tool)}` : "Use a tool", call: prompt };
     case "access":
       return { words: "Get more access", call: prompt };
   }
