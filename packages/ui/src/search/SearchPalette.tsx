@@ -40,6 +40,7 @@ import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
+import { railTaskTitle } from "../rail-task-title.ts";
 import {
   SETTINGS_SECTIONS,
   sectionNameOn,
@@ -302,7 +303,12 @@ export function SearchPalette({
   const routinesAsked = asksRoutines(state.connection);
   const botsById = useMemo(() => new Map(state.bots.map((bot) => [bot.id, bot])), [state.bots]);
   const taskByKey = useMemo(
-    () => new Map(Object.values(state.tasksByBot).flatMap((list) => list.map((t) => [t.key, t]))),
+    () =>
+      new Map(
+        Object.values(state.tasksByBot).flatMap((list) =>
+          list.map((t) => [t.key, { ...t, title: railTaskTitle(t) }]),
+        ),
+      ),
     [state.tasksByBot],
   );
   // Bots and task titles only of the bots the sidebar lists (F-562); a message found in a task of
@@ -313,7 +319,10 @@ export function SearchPalette({
     [allBots, tasksByBot, showGatewayBot, kept],
   );
   const tasks = useMemo(
-    () => Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept)).flat(),
+    () =>
+      Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept))
+        .flat()
+        .map((task) => ({ ...task, title: railTaskTitle(task) })),
     [allBots, tasksByBot, showGatewayBot, kept],
   );
   const botName = useCallback((id: string) => botsById.get(id)?.name ?? id, [botsById]);
