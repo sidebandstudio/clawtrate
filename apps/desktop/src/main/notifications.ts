@@ -21,6 +21,7 @@ import {
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   type ClockTime,
+  type Notifier,
   type NoticeState,
   type NoticeTarget,
   type NotificationsSnapshot,
@@ -215,7 +216,11 @@ export function startNotifications(options: {
   /** The app's window has the keyboard. */
   focused(): boolean;
   /** The engine's state as it is now. */
-  current(): NoticeState;
+  current(): NoticeState & { botHomeId?: string };
+  homes?: {
+    homeClients(): ReadonlyMap<string, { readonly state: NoticeState; handlingEvent(): boolean }>;
+    useBotHome(id: string): boolean;
+  };
   /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
   now(): number;
   /** Whether a task's end is still being checked (`ClawtrateClient.outcomePending`). */
@@ -249,7 +254,8 @@ export function startNotifications(options: {
   const shown: Kept[] = [];
   // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
   // that many notices and that many handles, no more.
-  const waiting: TaskNotice[] = [];
+  type HomeNotice = TaskNotice & { homeId?: string };
+  const waiting: HomeNotice[] = [];
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
@@ -284,13 +290,22 @@ export function startNotifications(options: {
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
-  const choose = (target: NoticeTarget) => {
+  const choose = (target: NoticeTarget, homeId?: string) => {
     if (stopped) return;
+    if (options.homes) {
+      const homes = options.homes.homeClients();
+      // A menu action has no home id. It still has to name the exact engine, task and session.
+      const id =
+        homeId ?? [...homes].find(([, client]) => noticeStillOpens(target, client.state))?.[0];
+      const client = id && homes.get(id);
+      if (!client || !noticeStillOpens(target, client.state) || !options.homes.useBotHome(id))
+        return;
+    }
     pending = target;
     options.chosen();
   };
 
-  const show = (notice: TaskNotice) => {
+  const show = (notice: HomeNotice) => {
     if (stopped || !enabled) return;
     if (!room()) {
       waiting.push(notice);
@@ -315,7 +330,7 @@ export function startNotifications(options: {
       {
         chosen: () => {
           done();
-          choose(target);
+          choose(target, notice.homeId);
         },
         shown: () => {
           kept.up = true;
@@ -347,21 +362,43 @@ export function startNotifications(options: {
 
   // Quiet hours are read from the clock at the moment a notification would be shown.
   const clockSaysQuiet = () => inQuietHours(quiet, new Date(options.now()));
-  const notifier = createNotifier({
-    view: () => ({
-      enabled,
-      onScreenBot: showing,
-      calling,
-      focused: options.focused(),
-      off,
-      tasks,
-      quiet: clockSaysQuiet(),
-    }),
-    settling: (key) => options.settling?.(key) ?? false,
-    show,
-    setTimer: options.setTimer,
-    clearTimer: options.clearTimer,
-  });
+  const notifiers = new Map<string, { notifier: Notifier; state: NoticeState }>();
+  const update = (id: string, state: NoticeState, live: boolean) => {
+    const last = notifiers.get(id);
+    if (last?.state === state) return;
+    const notifier =
+      last?.notifier ??
+      createNotifier({
+        view: () => {
+          const current = !id || options.current().botHomeId === id;
+          return {
+            enabled,
+            onScreenBot: current ? showing : null,
+            calling: current ? calling : null,
+            focused: options.focused(),
+            off,
+            tasks,
+            quiet: clockSaysQuiet(),
+          };
+        },
+        settling: (key) => options.settling?.(key) ?? false,
+        show: (notice) => show({ ...notice, homeId: id }),
+        setTimer: options.setTimer,
+        clearTimer: options.clearTimer,
+      });
+    notifiers.set(id, { notifier, state });
+    notifier.update(state, live);
+  };
+  const follow = (state: NoticeState, live: boolean) => {
+    if (!options.homes) return update("", state, live);
+    const homes = options.homes.homeClients();
+    for (const [id, { notifier }] of notifiers) {
+      if (homes.has(id)) continue;
+      notifier.stop();
+      notifiers.delete(id);
+    }
+    for (const [id, client] of homes) update(id, client.state, client.handlingEvent());
+  };
 
   const takeSettings = (settings: NotificationSettings) => {
     enabled = settings.enabled;
@@ -382,7 +419,7 @@ export function startNotifications(options: {
     loaded = true;
     options.clearTimer(deadline);
     takeSettings(readNotificationFile(text));
-    if (early) notifier.update(early, false);
+    if (early) follow(early, false);
     early = null;
     loadedNow();
   };
@@ -435,7 +472,7 @@ export function startNotifications(options: {
     choose,
     /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
     update(state: NoticeState, live: boolean): void {
-      if (loaded) notifier.update(state, live);
+      if (loaded) follow(state, live);
       else early = state;
     },
     /** The switches and the system's answer, once the saved switches are read. */
@@ -509,7 +546,8 @@ export function startNotifications(options: {
       stopped = true;
       early = null;
       waiting.splice(0);
-      notifier.stop();
+      for (const { notifier } of notifiers.values()) notifier.stop();
+      notifiers.clear();
       // One not made yet is closed once it is (`shown`): a close now would miss it.
       for (const kept of shown.filter((each) => each.up)) {
         forget(kept);

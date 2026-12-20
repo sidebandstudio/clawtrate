@@ -99,7 +99,8 @@ export interface SavedViews {
 }
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
-export const pairingId = ({ kind, device }: Pairing) => hash(`${kind}\n${device}`);
+export const pairingId = ({ kind, device }: Pairing | { kind: "local"; device: string }) =>
+  hash(`${kind}\n${device}`);
 const taskFile = (key: string) => `t-${hash(key)}`;
 
 /** The text a person saw of one message: its words, whole, or the start of them, marked. */
@@ -230,7 +231,7 @@ export function chatItems(items: SavedItem[], from: string | undefined): SavedIt
 }
 
 /** A bot as the sidebar keeps it: its name, label and built-in avatar, never a picture of its own. */
-const savedBot = (bot: Bot): Bot => ({
+export const savedBot = (bot: Bot): Bot => ({
   id: bot.id,
   name: bot.name,
   emoji: null,
@@ -246,7 +247,7 @@ const savedBot = (bot: Bot): Bot => ({
 });
 
 /** A task as the sidebar keeps it: its place and title; no status, unread mark or preview. */
-const savedTask = (task: Task): Task => ({
+export const savedTask = (task: Task): Task => ({
   key: task.key,
   botId: task.botId,
   sessionId: null,

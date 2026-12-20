@@ -2282,7 +2282,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
-  botHomes: json(16_777_216),
+  botHomes: json(8_388_608),
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),

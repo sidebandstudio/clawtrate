@@ -186,6 +186,7 @@ async function host(
     platform?: string;
     /** In place of the stand-in that `shown` lists. */
     system?: SystemNotifier;
+    homes?: Parameters<typeof startNotifications>[0]["homes"];
   } = {},
 ) {
   const clock = { at: options.at ?? CLOCK };
@@ -217,6 +218,7 @@ async function host(
     platform: options.platform ?? "darwin",
     focused: () => options.focused ?? false,
     current: () => now,
+    ...(options.homes && { homes: options.homes }),
     now: () => clock.at,
     setTimer: (run, ms) => {
       const timer = { run, ms, cleared: false };
@@ -245,6 +247,41 @@ async function host(
     armed: () => timers.filter((each) => !each.cleared),
   };
 }
+
+it("#3721: a background approval opens only its own home even when the same bot and task are on screen", async () => {
+  const key = "agent:marlow:a";
+  const here = { ...state([task(key)]), botHomeId: "here" };
+  const there = { ...state([task(key)], "other"), botHomeId: "there" };
+  const clients = new Map([
+    ["here", { state: here, handlingEvent: () => true }],
+    ["there", { state: there, handlingEvent: () => true }],
+  ]);
+  const focused: string[] = [];
+  const app = await host({
+    focused: true,
+    homes: {
+      homeClients: () => clients,
+      useBotHome(id) {
+        focused.push(id);
+        app.engineNow(clients.get(id)!.state);
+        return true;
+      },
+    },
+  });
+  app.notifications.showing("marlow");
+  app.notifications.update(here, false);
+  clients.get("there")!.state = { ...state([asking(key)], "other"), botHomeId: "there" };
+  app.notifications.update(here, false);
+  expect(app.shown).toHaveLength(1);
+  app.shown[0]!.events.chosen();
+  expect(focused).toEqual(["there"]);
+  expect(app.notifications.take()).toMatchObject({ taskKey: key, gatewayId: "other" });
+  clients.delete("there");
+  app.notifications.update(here, false);
+  app.shown[0]!.events.chosen();
+  expect(focused).toEqual(["there"]);
+  expect(app.notifications.take()).toBeNull();
+});
 
 it("F-737: choosing the menu bar line brings up the waiting task with system notifications off", async () => {
   const app = await host({ system: NO_SYSTEM_NOTIFICATIONS });
