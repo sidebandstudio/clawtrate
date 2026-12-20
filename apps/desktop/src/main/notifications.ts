@@ -240,7 +240,7 @@ export function startNotifications(options: {
   let system: SystemNotifications = "unknown";
   let showing: string | null = null;
   let calling: string | null = null;
-  let pending: NoticeTarget | null = null;
+  let pending: { target: NoticeTarget; homeId: string | undefined } | null = null;
   let loaded = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first: at most
   // `MAX_NOTICES_SHOWN`, the oldest that is up closed first. Kept so each stays alive for its
@@ -300,13 +300,15 @@ export function startNotifications(options: {
       const client = id && homes.get(id);
       if (!client || !noticeStillOpens(target, client.state) || !options.homes.useBotHome(id))
         return;
+      homeId = id;
     }
-    pending = target;
+    pending = { target, homeId };
     options.chosen();
   };
 
   const show = (notice: HomeNotice) => {
     if (stopped || !enabled) return;
+    if (notice.homeId && !options.homes?.homeClients().has(notice.homeId)) return;
     if (!room()) {
       waiting.push(notice);
       if (waiting.length > MAX_NOTICES_SHOWN) waiting.shift();
@@ -390,6 +392,7 @@ export function startNotifications(options: {
     notifier.update(state, live);
   };
   const follow = (state: NoticeState, live: boolean) => {
+    if (stopped) return;
     if (!options.homes) return update("", state, live);
     const homes = options.homes.homeClients();
     for (const [id, { notifier }] of notifiers) {
@@ -538,9 +541,12 @@ export function startNotifications(options: {
     },
     /** The notification the person chose, once, while it still names that very task. */
     take(): NoticeTarget | null {
-      const target = pending;
+      if (!pending) return null;
+      const { target, homeId } = pending;
       pending = null;
-      return target && noticeStillOpens(target, options.current()) ? target : null;
+      const state = options.current();
+      if (homeId && state.botHomeId !== homeId) return null;
+      return noticeStillOpens(target, state) ? target : null;
     },
     stop(): void {
       stopped = true;

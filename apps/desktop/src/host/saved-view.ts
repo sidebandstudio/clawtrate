@@ -80,7 +80,7 @@ export type SavedView = {
 
 export interface SavedViews {
   /** The pairing's sidebar and the one chat it had open: nothing else is read. */
-  load(pairing: Pairing): Promise<SavedView | null>;
+  load(pairing: Pairing, only?: "sidebar"): Promise<SavedView | null>;
   /** Keeps the live state of the pairing, a while later and with the changes after it. */
   keep(
     pairing: Pairing,
@@ -608,7 +608,7 @@ export function savedViews(
   };
 
   return {
-    async load(pairing) {
+    async load(pairing, only) {
       if (!(await sealed())) return null;
       const id = pairingId(pairing);
       if (gone.has(id)) return null;
@@ -640,7 +640,7 @@ export function savedViews(
       const engineId = kept.engine as string;
       let chat: Transcript | null = null;
       let place: ReadingPlace | null = null;
-      if (selected !== null) {
+      if (selected !== null && only !== "sidebar") {
         const path = join(folder, taskFile(selected));
         const record = await unseal(path, id, "chat");
         const items =

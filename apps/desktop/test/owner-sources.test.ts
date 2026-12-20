@@ -248,6 +248,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed or closed, but on Windows a closed one stays as it stays in Action Center",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
+  "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
+    "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the four reasons an engine skips a run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
