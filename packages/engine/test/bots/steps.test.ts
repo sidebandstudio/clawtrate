@@ -1,6 +1,7 @@
 // What happens when something changes the folder between two steps of a call: each test hooks
 // one file-system call the module makes and changes the folder just before it runs.
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import type * as nodeFs from "node:fs";
 import {
   existsSync,
@@ -13,7 +14,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { once } from "node:events";
-import { join } from "node:path";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -104,7 +106,7 @@ function setUp() {
   /** Puts a link to the outside folder where `name` was, as a bot's agent could. */
   const swap = (name: string) => () => {
     renameSync(join(folder, name), join(folder, `${name}-real`));
-    symlinkSync(outside, join(folder, name));
+    symlinkSync(outside, join(folder, name), process.platform === "win32" ? "junction" : "dir");
   };
   const outsideIsUntouched = () => {
     expect(readdirSync(outside)).toEqual(["secret.md"]);
@@ -147,9 +149,9 @@ describe("a folder swapped for a link in the middle of a call", () => {
   });
 
   it("is refused when a folder is made, and the folder made outside is removed", () => {
-    const { root, id, swap, outsideIsUntouched } = setUp();
+    const { root, id, folder, swap, outsideIsUntouched } = setUp();
     beforeStep(
-      pathIs("mkdirSync", (path) => path.includes("skills/")),
+      pathIs("mkdirSync", (path) => dirname(path) === join(folder, "skills")),
       swap("skills"),
     );
     expect(refusal(() => writeBotFile(root, id, "skills/new/SKILL.md", "x", null))).toBe("invalid");
@@ -161,11 +163,16 @@ describe("other changes between two steps", () => {
   it("does not hang on a pipe put in place of a file after its check", async () => {
     const { root, id, folder } = setUp();
     const memory = join(folder, "MEMORY.md");
+    const pipe = process.platform === "win32" ? await windowsPipe() : undefined;
     let writer: ReturnType<typeof spawn> | undefined;
     beforeStep(
       pathIs("openSync", (path) => path === memory),
       () => {
         rmSync(memory);
+        if (pipe !== undefined) {
+          symlinkSync(pipe, memory, "file");
+          return;
+        }
         makePipe(memory);
         // Opens the pipe for writing after two seconds, so a read that waits does not wait for good.
         const code = `setTimeout(() => { try { require("node:fs").openSync(process.argv[1], require("node:fs").constants.O_WRONLY | require("node:fs").constants.O_NONBLOCK); } catch {} }, 2000);`;
@@ -226,7 +233,7 @@ describe("other changes between two steps", () => {
     expect(createBot(root, { name: "Ada", job: "Job.", agent: "codex" }).id).toBe("ada");
   });
 
-  it("flushes each new file before its rename and the folder after it", () => {
+  it("flushes each new file before its rename and, on POSIX, the folder after it", () => {
     const parent = tempDir("bots-steps-");
     const root = join(parent, "bots");
     mkdirSync(root);
@@ -247,9 +254,13 @@ describe("other changes between two steps", () => {
       (line) => line.startsWith("rename") && line.endsWith(join(root, id)),
     );
     const temp = log[created]?.split(" ")[1] ?? "";
-    expect(log.slice(0, created)).toContain(`flush ${join(temp, "bot.json")}`);
-    expect(log.slice(0, created)).toContain(`flush ${temp}`);
-    expect(log.slice(created + 1)).toContain(`flush ${root}`);
+    for (const file of ["AGENTS.md", "SOUL.md", "MEMORY.md", "CLAUDE.md", "bot.json"]) {
+      expect(log.slice(0, created)).toContain(`flush ${join(temp, file)}`);
+    }
+    if (process.platform !== "win32") {
+      expect(log.slice(0, created)).toContain(`flush ${temp}`);
+      expect(log.slice(created + 1)).toContain(`flush ${root}`);
+    }
 
     log.length = 0;
     writeBot(root, id, { ...readBot(root, id), name: "Ada Two" });
@@ -257,7 +268,9 @@ describe("other changes between two steps", () => {
     const written = log[renamed]?.split(" ")[1] ?? "";
     expect(written).toContain(".bot.json.");
     expect(log.slice(0, renamed)).toContain(`flush ${written}`);
-    expect(log.slice(renamed + 1)).toContain(`flush ${join(root, id)}`);
+    if (process.platform !== "win32") {
+      expect(log.slice(renamed + 1)).toContain(`flush ${join(root, id)}`);
+    }
   });
 
   it("reads MEMORY.md for a turn only as far as its cap", () => {
@@ -275,6 +288,18 @@ describe("other changes between two steps", () => {
     expect(bytes).toBeLessThan(TURN_MEMORY_MAX_BYTES + 64 * 1024);
   });
 });
+
+// Windows named pipes live outside the file system. A file link lets the open reach a real pipe.
+async function windowsPipe(): Promise<string> {
+  const path = `\\\\.\\pipe\\bots-steps-${randomUUID()}`;
+  const server = createServer((socket) => socket.destroy());
+  onTestFinished(() => {
+    server.close();
+  });
+  server.listen(path);
+  await once(server, "listening");
+  return path;
+}
 
 function makePipe(path: string): void {
   // Node has no call that makes a pipe; mkfifo is on macOS and Linux.
