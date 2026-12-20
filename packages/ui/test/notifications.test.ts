@@ -220,9 +220,14 @@ describe("what a chosen notification opens", () => {
 
   it("F-207 its card is brought into view once, and only in its own task", () => {
     arriveAtCard("agent:otto:disk");
-    expect(takeCardArrival("agent:pip:other")).toBe(false);
-    expect(takeCardArrival("agent:otto:disk")).toBe(true);
-    expect(takeCardArrival("agent:otto:disk")).toBe(false);
+    expect(takeCardArrival("agent:pip:other")).toBeNull();
+    expect(takeCardArrival("agent:otto:disk")).toEqual({ taskKey: "agent:otto:disk" });
+    expect(takeCardArrival("agent:otto:disk")).toBeNull();
+    arriveAtCard("agent:otto:disk", "turn-1:call-2");
+    expect(takeCardArrival("agent:otto:disk")).toEqual({
+      taskKey: "agent:otto:disk",
+      requestId: "turn-1:call-2",
+    });
   });
 });
 

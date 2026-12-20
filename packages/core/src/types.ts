@@ -441,6 +441,7 @@ export type TaskAskingAction = {
 
 /** The request a waiting task waits on: a question or an approval, its words, and when it came. */
 export type TaskAsking = {
+  /** The request's id as its card in the task's transcript is named: a request's own id is only its turn's. */
   requestId: string;
   kind: "approval" | "question";
   prompt: string;

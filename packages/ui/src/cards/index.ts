@@ -12,4 +12,10 @@ export {
   focusPending,
   TrailingCards,
 } from "./TranscriptCards.tsx";
-export { codingCalls, coversQuestion, oldestPending, type CardRef } from "./placement.ts";
+export {
+  codingCalls,
+  coversQuestion,
+  oldestPending,
+  pendingCards,
+  type CardRef,
+} from "./placement.ts";

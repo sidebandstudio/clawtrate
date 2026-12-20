@@ -330,6 +330,7 @@ export function startNotifications(options: {
       taskKey: notice.taskKey,
       sessionId: notice.sessionId,
       card: notice.card,
+      ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
     };
     // The events can come before `show` returns.
     const kept: Kept = { handle: null, up: !windows, gone: false };
