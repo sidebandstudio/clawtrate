@@ -78,7 +78,7 @@ vi.mock("react-native", async () => {
     Image: "Image",
     Keyboard: { dismiss: () => {} },
     Settings: native.settings,
-    useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
@@ -123,7 +123,13 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
-vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("react-native-svg", () => ({
+  default: "Svg",
+  Circle: "Circle",
+  Path: "Path",
+  SvgAst: "SvgAst",
+  parse: (xml: string) => ({ xml }),
+}));
 // The address screens' parts Settings shows for a plain address and Use another gateway.
 vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
@@ -2711,6 +2717,33 @@ describe("F-791: Update engine in iPhone Settings", () => {
       }
       act(() => view.renderer.unmount());
     });
+
+  it("#3652: only the active update and its result draw the mechanic, outside VoiceOver", () => {
+    const view = open(available);
+    press(view.renderer, "engine-update-open");
+    const scenes = () =>
+      view.renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID?.startsWith("engine-scene-"),
+      );
+    expect(scenes()).toHaveLength(0);
+    press(view.renderer, "engine-update-start");
+    view.set({ engineUpdate: { phase: "waiting" } });
+    expect(scenes()).toHaveLength(0);
+    for (const [update, scene] of [
+      [{ phase: "updating" }, "updating"],
+      [{ phase: "restarting" }, "restarting"],
+      [{ phase: "failed", asked: true, reason: "bad-feed" }, "failed"],
+      [{ phase: "rolled-back", version: "1.0.0" }, "failed"],
+      [{ phase: "updated", from: "1.0.0", to: "1.2.0" }, "updated"],
+    ] as const) {
+      view.set({ engineUpdate: update });
+      expect(scenes().map((node) => node.props.testID)).toEqual([`engine-scene-${scene}`]);
+      expect(scenes()[0]!.props.accessibilityElementsHidden).toBe(true);
+    }
+    view.set({ engineUpdate: { phase: "updated", from: "1.0.0", to: "1.2.0", atNextStart: true } });
+    expect(scenes()).toHaveLength(0);
+    act(() => view.renderer.unmount());
+  });
 
   it("a command in the sentence keeps its hyphen whole on screen, and is read as typed", () => {
     const view = open(available);

@@ -1,6 +1,6 @@
 - banner:
   - text: Clawtrate
-  - button "Updating engine…" [disabled]
+  - button "Updating engine…"
 - status
 - navigation "Bots":
   - button "Search"

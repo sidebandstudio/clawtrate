@@ -6,9 +6,9 @@
 // Pictures are taken only on request (CLAWTRATE_VISUAL_PICTURES, below).
 import { defineConfig, devices } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { shardConfig } from "./tools/playwright-shard.ts";
 
 // 5341 unless CLAWTRATE_FIXTURE_PORT names another; the fixture's own config reads the same variable.
 const PORT = Number(process.env.CLAWTRATE_FIXTURE_PORT ?? 5341);
@@ -42,11 +42,8 @@ type Listed = { title: string; specs: { title: string }[]; suites?: Listed[] };
 
 /** The titles, as Playwright's grep reads them, of the light tests with a dark twin. */
 function lightTwins(): RegExp {
-  const precomputed = process.env.CLAWTRATE_VISUAL_TWINS_FILE;
-  if (precomputed) {
-    const twins = new Set(JSON.parse(readFileSync(precomputed, "utf8")) as string[]);
-    return Object.assign(/(?:)/, { test: (title: string) => twins.has(title) });
-  }
+  // A title includes its file, so a dark twin always belongs to this shard.
+  // Keep its file selection and send only the nested reporter's JSON to stdout.
   const listing = execFileSync(
     process.execPath,
     [createRequire(import.meta.url).resolve("@playwright/test/cli"), "test", "--list"].concat([
@@ -56,7 +53,12 @@ function lightTwins(): RegExp {
     ]),
     {
       encoding: "utf8",
-      env: { ...process.env, CLAWTRATE_VISUAL_LIGHT: "" },
+      env: {
+        ...process.env,
+        CLAWTRATE_VISUAL_LIGHT: "",
+        PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
+        PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
+      },
       maxBuffer: 256 * 1024 * 1024,
     },
   );
@@ -77,6 +79,7 @@ function lightTwins(): RegExp {
 
 export default defineConfig({
   testDir: "visual",
+  ...shardConfig("visual"),
   // A folder of its own: Playwright empties its output folder when a run starts, and the
   // end-to-end runs keep theirs under test-results/ while they run.
   outputDir: "test-results/visual",
