@@ -439,6 +439,8 @@ type Props = {
   bot: Bot;
   state: ClawtrateState;
   stamp: GatewayStamp;
+  /** The page it opens on, over the profile: Rules, from the chat after "Always allow". */
+  opensOn?: "rules";
   left: number;
   rail?: boolean;
   reader: Readers;
@@ -457,6 +459,7 @@ export function BotProfile({
   bot,
   state,
   stamp,
+  opensOn,
   left,
   rail,
   reader,
@@ -478,7 +481,9 @@ export function BotProfile({
   // either way, and the page keeps clear of it.
   const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(visible && !navBar);
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(
+    opensOn === "rules" ? { kind: "rules" } : null,
+  );
   const [reveal, setReveal] = useState<BackReveal | null>(null);
   // The effort choices remount on each settings read. A save under way and its refusal outlive
   // that, and the read after a save never joins one that started before it landed (#1967). They

@@ -260,6 +260,7 @@ import {
   refusedLink,
   revokeDevices,
   ENGINE_APPROVER,
+  ENGINE_APPROVE_REASON,
   ENGINE_TO_APPROVE,
   ENGINE_BED,
   ENGINE_FOLDER,
@@ -10070,6 +10071,8 @@ describe("the iOS app", () => {
         tap({ id: `need-${approval}` }),
         waitFor({ id: "approval-card" }, 60_000),
         see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        tap({ id: "approval-details" }),
         see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
       ]);
       await shoot("home-approval", "dark");
@@ -10444,9 +10447,13 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field" }, 120_000),
         waitFor({ id: "approval-card" }, 180_000),
         see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        notSee({ id: "approval-call" }),
+        see({ id: "approval-approve", text: "Allow once" }),
+        see({ id: "approval-always", text: "Always allow" }),
+        see({ id: "approval-deny", text: "Don't allow" }),
+        tap({ id: "approval-details" }),
         see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
-        see({ id: "approval-approve", text: "Approve" }),
-        see({ id: "approval-deny", text: "Deny" }),
         notSee({ id: "pending-approval" }),
         notSee({ id: "action-line" }),
         still,
@@ -10469,6 +10476,66 @@ describe("the iOS app", () => {
       expect(await engineRequests(url, credential, approvalTask)).toMatchObject([
         { kind: "approval", status: "answered", answer: { optionId: "accept" } },
       ]);
+    },
+  );
+
+  it(
+    "on the engine: #3705: iPhone asks for approval in plain words, answers Always allow, and lists it under Rules",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Bracken"]));
+      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
+      onTestFinished(() => engineLeave(url, credential, bracken!));
+      const task = await engineTask(
+        url,
+        credential,
+        bracken!,
+        "Tidy the shed",
+        "Always allow check",
+      );
+      launch({ fresh: true, engine: true });
+      await steps("engine-always-ask", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${task}` }, 120_000),
+        tap({ id: `need-${task}` }),
+        waitFor({ id: "approval-card" }, 180_000),
+        see({ id: "approval-title", text: "Run a command" }),
+        see({ id: "approval-reason", text: lit(ENGINE_APPROVE_REASON) }),
+        notSee({ id: "approval-call" }),
+        see({ id: "approval-approve", text: "Allow once" }),
+        see({ id: "approval-always", text: "Always allow" }),
+        see({ id: "approval-deny", text: "Don't allow" }),
+        still,
+      ]);
+      await shootPostures("engine-always-ask");
+      await steps("engine-always-details", [
+        tap({ id: "approval-details" }),
+        see({ id: "approval-call", text: lit(ENGINE_TO_APPROVE) }),
+        still,
+      ]);
+      await shootPostures("engine-always-details");
+      await steps("engine-always-allow", [
+        tap({ id: "approval-always" }),
+        waitFor(
+          {
+            id: "approval-always-line",
+            text: lit(`Always allowed. Bracken runs ${ENGINE_TO_APPROVE} without asking.`),
+          },
+          60_000,
+        ),
+        notSee({ id: "approval-approve" }),
+        waitGone({ id: "running" }, 120_000),
+      ]);
+      await shootPostures("engine-always-allowed");
+      expect(await engineRequests(url, credential, task)).toMatchObject([
+        { kind: "approval", status: "answered", answer: { optionId: "accept", always: true } },
+      ]);
+      await steps("engine-always-rules", [
+        tap({ id: "approval-rules" }),
+        waitFor({ id: "profile-allowed-0", text: `.*${lit(ENGINE_TO_APPROVE)}.*` }, 60_000),
+      ]);
+      await shootPostures("engine-always-rules");
     },
   );
 
