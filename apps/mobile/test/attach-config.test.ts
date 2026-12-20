@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("the app's configuration for files", () => {
+  it("#3718: storing pairing credentials does not add a Face ID prompt", () => {
+    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    expect(app.expo.plugins).toContainEqual(["expo-secure-store", { faceIDPermission: false }]);
+  });
+
   it("#3718: the local network prompt explains which computer this iPhone pairs with", () => {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
     expect(app.expo.ios.infoPlist.NSLocalNetworkUsageDescription).toBe(
