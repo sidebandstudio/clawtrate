@@ -1,6 +1,7 @@
 // Settings, Usage (docs/design/controls.md, sections 16 and 17): the limits
 // providers report, as the gateway reports them and with their time; every
-// budget; usage by bot and by source, for a period.
+// budget; usage by bot and by source, for a period. On the engine it is "Your
+// plan": a card a plan, with how much of it is used and when that resets.
 
 import {
   budgetPercent,
@@ -26,7 +27,6 @@ import { BudgetForm, type BudgetTarget } from "./Budget.tsx";
 import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
   asOf,
-  NO_LIMITS,
   noLimitsLine,
   quietAgents,
   botBars,
@@ -40,7 +40,12 @@ import {
   LIMITS_LOADING,
   limitsNone,
   limitWords,
+  noPlanLimits,
   PARTIAL_COUNT,
+  planCard,
+  plansOf,
+  PLAN_SECTION,
+  ROUTINES_SHARE,
   refreshFailed,
   sourceBars,
   sourcesNote,
@@ -66,19 +71,15 @@ function Limit({
   provider,
   window,
   updatedAt,
-  agent,
 }: {
   provider: string;
   window: LimitWindow;
   updatedAt: number | null;
-  agent: AgentLogoKey | null;
 }) {
-  const words = limitWords(provider, window, updatedAt);
+  const words = limitWords(provider, window, updatedAt, useNow());
   return (
     <div className="c-limit" data-tone={words.tone} data-testid="limit">
-      <span className="c-limit-which settings-card-title">
-        <Named agent={agent}>{words.heading}</Named>
-      </span>
+      <span className="c-limit-which settings-card-title">{words.heading}</span>
       <span className="c-limit-share">
         <span className="c-limit-big">{words.percent}</span> used
       </span>
@@ -97,7 +98,7 @@ function Limit({
   );
 }
 
-/** A subscription's name, on the engine beside its agent's logo. */
+/** A plan's name, beside its agent's logo. */
 function Named({ agent, children }: { agent: AgentLogoKey | null; children: string }) {
   return agent ? (
     <span className="c-limit-named">
@@ -137,17 +138,11 @@ function GroupHeading({
 function Limits() {
   const state = useClawtrateState();
   const limits = state.usage?.limits;
-  // The engine reads each limit from its own subscription: the gateway's caveat isn't its.
-  const note = state.connection.engine
-    ? null
-    : {
-        id: "limits-note",
-        text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
-      };
-  const name = state.connection.engine ? "Limits" : "Provider limits";
-  // On the engine each subscription's row carries its agent's logo; a gateway's rows draw none.
-  const agentOf = (provider: string) =>
-    state.connection.engine ? engineAgentLogo(provider) : null;
+  const note = {
+    id: "limits-note",
+    text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
+  };
+  const name = "Provider limits";
   if (!limits || limits.status === "unknown" || limits.status === "error")
     return (
       <>
@@ -158,25 +153,13 @@ function Limits() {
           style={{ marginTop: 0 }}
           data-testid={limits?.status === "error" ? "limits-error" : undefined}
         >
-          {limits?.status !== "error"
-            ? LIMITS_LOADING
-            : state.connection.engine
-              ? limitsErrorOn(machineName(state.connection))
-              : LIMITS_ERROR}
+          {limits?.status !== "error" ? LIMITS_LOADING : LIMITS_ERROR}
         </p>
       </>
     );
-  // The agents that never report their limits: one line names those installed on the engine's
-  // computer, with no bar; one not there is not mentioned.
-  const never = state.connection.engine
-    ? quietAgents(limits.providers, state.engineAgents ?? [])
-    : [];
-  const others = limits.providers.filter(
-    (each) => !state.connection.engine || !NO_LIMITS.includes(each.provider),
-  );
-  const reporting = others.filter((each) => each.windows.length > 0);
+  const reporting = limits.providers.filter((each) => each.windows.length > 0);
   // With nothing reported, one line says so; a provider that failed to say keeps its row.
-  const silent = others.filter(
+  const silent = limits.providers.filter(
     (each) => each.windows.length === 0 && (reporting.length > 0 || each.error),
   );
   return (
@@ -190,8 +173,7 @@ function Limits() {
         {
           <div className="facts settings-card c-limits">
             {/* Nothing reported: one card row, the state and when it was read (rule 12). */}
-            {/* Not above the line for the agents that never report: that line alone says it. */}
-            {reporting.length === 0 && never.length === 0 && (
+            {reporting.length === 0 && (
               <div
                 className="c-limit"
                 role="status"
@@ -213,30 +195,116 @@ function Limits() {
                   provider={provider.displayName}
                   window={window}
                   updatedAt={limits.updatedAt}
-                  agent={agentOf(provider.provider)}
                 />
               )),
             )}
             {silent.map((each) => (
               <div className="c-limit" key={each.provider} data-testid="limit-silent">
-                <span className="c-limit-which settings-card-title">
-                  <Named agent={agentOf(each.provider)}>{each.displayName}</Named>
-                </span>
+                <span className="c-limit-which settings-card-title">{each.displayName}</span>
                 <span className="c-limit-figures" title={each.error ?? undefined}>
                   {each.error ? `No limits reported: ${each.error}` : "No limits reported"}
                 </span>
               </div>
             ))}
-            {never.length > 0 && (
-              <div className="c-limit" role="status" data-testid="limit-never">
-                <span className="c-limit-which settings-card-title c-limit-none">
-                  {noLimitsLine(never)}
-                </span>
-              </div>
-            )}
           </div>
         }
       </div>
+    </>
+  );
+}
+
+/**
+ * On the engine, a card a Claude or ChatGPT plan, by its one name: how much of it is used, its bar
+ * and when it resets, or that its service hasn't said; then the programs that never report, and
+ * that routines draw on the same plans.
+ */
+function Plans() {
+  const state = useClawtrateState();
+  const now = useNow();
+  const limits = state.usage?.limits;
+  if (!limits || limits.status === "unknown" || limits.status === "error")
+    return (
+      <p
+        className="b-hint"
+        role="status"
+        style={{ marginTop: 0 }}
+        data-testid={limits?.status === "error" ? "limits-error" : undefined}
+      >
+        {limits?.status === "error" ? limitsErrorOn(machineName(state.connection)) : LIMITS_LOADING}
+      </p>
+    );
+  const plans = plansOf(state.accounts.accounts, limits);
+  const never = quietAgents(limits.providers, state.engineAgents ?? []);
+  const reported = plans.some((plan) => plan.windows.length > 0);
+  return (
+    <>
+      <GroupHeading
+        name="Limits"
+        when={limits.updatedAt === null || !reported ? null : asOf(limits.updatedAt)}
+      />
+      <div className="facts settings-card c-limits" data-testid="limits">
+        {plans.map(({ account, name, windows }) => {
+          const card = planCard(name, windows, now);
+          return card ? (
+            <div
+              className="c-limit"
+              data-tone={card.tone}
+              data-testid="limit"
+              key={account.id}
+              data-account={account.id}
+            >
+              <span className="c-limit-which settings-card-title">
+                <Named agent={engineAgentLogo(account.provider)}>{name}</Named>
+              </span>
+              <span className="c-limit-share">
+                <span className="c-limit-big">{card.percent}</span> used
+              </span>
+              {card.line && <small className="c-limit-reset">{card.line}</small>}
+              <div
+                className="c-meter-bar"
+                role="meter"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={card.width}
+                aria-label={card.spoken}
+              >
+                <span style={{ width: `${card.width}%` }} />
+              </div>
+            </div>
+          ) : (
+            <div
+              className="c-limit"
+              key={account.id}
+              data-testid="limit-silent"
+              data-account={account.id}
+            >
+              <span className="c-limit-which settings-card-title">
+                <Named agent={engineAgentLogo(account.provider)}>{name}</Named>
+              </span>
+              <span className="c-limit-figures">{noPlanLimits(account.provider)}</span>
+            </div>
+          );
+        })}
+        {plans.length === 0 && never.length === 0 && (
+          <div className="c-limit" role="status" data-testid="limits-none">
+            <span className="c-limit-which settings-card-title c-limit-none">
+              {limitsNone(limits.updatedAt)}
+            </span>
+          </div>
+        )}
+        {never.length > 0 && (
+          <div className="c-limit" role="status" data-testid="limit-never">
+            <span className="c-limit-which settings-card-title c-limit-none">
+              {noLimitsLine(never)}
+            </span>
+          </div>
+        )}
+      </div>
+      {plans.length > 0 && (
+        <p className="b-hint" data-testid="routines-share">
+          {ROUTINES_SHARE}
+        </p>
+      )}
     </>
   );
 }
@@ -628,7 +696,7 @@ export function useUsageSection({
 }): { title: string; back: ReactNode; body: ReactNode; foot: ReactNode } {
   const body = (
     <div className="c-usage settings-cards" data-testid="usage-section">
-      <Limits />
+      {connection.engine ? <Plans /> : <Limits />}
       {/* The engine counts no usage and keeps no budgets: its subscriptions' limits alone. */}
       {!connection.engine && (
         <>
@@ -646,5 +714,5 @@ export function useUsageSection({
       )}
     </div>
   );
-  return { title: "Usage", back: toNav, body, foot: null };
+  return { title: connection.engine ? PLAN_SECTION : "Usage", back: toNav, body, foot: null };
 }

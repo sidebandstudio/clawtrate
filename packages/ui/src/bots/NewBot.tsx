@@ -63,6 +63,7 @@ import {
   firstBotModel,
   firstModel,
   modelsOf,
+  startingPlan,
 } from "./words.ts";
 
 type Draft = {
@@ -347,8 +348,11 @@ export function NewBot({
     first && ready
       ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
       : [];
-  // With several usable accounts and none chosen, the person chooses: Create never sends through
-  // an account picked for them unseen. One goes straight on.
+  // First setup starts on the plan that is signed in, shown chosen for the person to change. With
+  // several usable accounts and none of them a signed-in plan, the person chooses: Create never
+  // sends through an account picked for them unseen. One goes straight on.
+  const starting = first && ready && signedIn === null ? startingPlan(accounts, computer) : null;
+  if (starting !== null && candidates.some((each) => each.id === starting)) setSignedIn(starting);
   const firstChoice =
     first && ready && (signedIn !== null || candidates.length <= 1)
       ? firstBotModel(accounts, signedIn)
@@ -418,6 +422,13 @@ export function NewBot({
           }
         : was,
     );
+
+  // A new bot starts on the plan the last bot used, else the one signed in, shown chosen.
+  const preset =
+    !first && admin && draft.account === null && accounts.status === "ready"
+      ? startingPlan(accounts, computer)
+      : null;
+  if (preset !== null) choose(preset);
 
   // A choice counts only while the list as it stands shows it and its account can answer: one
   // the last read lost cannot be created on.
