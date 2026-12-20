@@ -258,6 +258,8 @@ export const ENGINE_PACKAGE_PATHS = [
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/frames.ts",
+  // First Run checks the engine's Kiro setup commands for Windows and macOS.
+  "packages/engine/src/agents/installers.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
