@@ -4776,8 +4776,9 @@
             </p>
             <h4 id="send-steer-queue-and-stop-guide-a-live-run">Guide a live run</h4>
             <p>
-              Steering asks the gateway to fold your new message into a run that is already in
-              progress instead of waiting for it to finish.
+              Steering folds your new message into a run that is already in progress instead of
+              waiting for it to finish. Clawtrate offers it when the bot's agent can take a message
+              mid-reply. Otherwise your message waits for the next turn.
             </p>
             <div class="table">
               <table>
@@ -4791,14 +4792,17 @@
                   <tr>
                     <td><b>Steer</b></td>
                     <td>
-                      Default while working. Sends <b>Request a steer</b> to fold your message into
-                      the run.
+                      Default while working, when the bot's agent can take a message mid-reply.
+                      Sends <b>Request a steer</b> to fold your message into the run. It reads
+                      <b>Steer requested</b> until the agent has it.
                     </td>
                   </tr>
                   <tr>
                     <td><b>Queue after this turn</b></td>
                     <td>
-                      From the send menu or <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span
+                      What <span class="keys"><kbd>↵</kbd></span> does when the agent can't take a
+                      message mid-reply. On another gateway, also from the send menu or
+                      <span class="keys"><kbd>⌥</kbd><kbd>↵</kbd></span
                       >. Use <b>Send now</b>, <b>Edit</b> or <b>Cancel</b> on the strip above the
                       composer.
                     </td>
