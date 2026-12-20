@@ -15,6 +15,13 @@ export function diffNames(cwd: string, ...revisions: string[]): string[] {
     .filter(Boolean);
 }
 
+/** The plan's sparse checkout has the Git tree but no visual records on disk. */
+export function visualRecords(cwd: string): string[] {
+  return git(cwd, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "visual/baselines")
+    .split("\0")
+    .filter(Boolean);
+}
+
 export function changes(cwd: string, ref: string) {
   const base = git(cwd, "merge-base", "--", ref, "HEAD").trim();
   const paths = new Set(diffNames(cwd, base, "HEAD"));
