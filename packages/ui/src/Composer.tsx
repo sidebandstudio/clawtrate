@@ -104,8 +104,10 @@ import {
   bindQuotes,
   editQuote,
   bringBack,
+  moveQuotes,
   onQuotes,
   quotesAt,
+  quotesKeptAt,
   recalled,
   removeQuote,
   takeQuotes,
@@ -199,6 +201,38 @@ function readDraftTasks(key: string): string[] {
 function writeDraftTasks(key: string, keys: string[]): void {
   draftTasks.set(key, keys);
   writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
+}
+
+/**
+ * A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it under
+ * its own id (#3784): what the stand-in's draft holds follows it there, its words, linked tasks,
+ * file names, files and passages, unless a draft is kept there already. Nothing is sent. True when
+ * something moved.
+ */
+export function followDraft(
+  scope: string | null,
+  gatewayId: string | null,
+  from: string,
+  to: string,
+): boolean {
+  const key = (task: string) => `${scope ?? ""}|${task}`;
+  const names = (task: string) => `clawtrate.draft-files.${key(task)}`;
+  const holds = (task: string) =>
+    readDraft(key(task)) !== "" ||
+    readDraftTasks(key(task)).length > 0 ||
+    keptFilesOf(scope, task).length > 0 ||
+    quotesKeptAt(gatewayId, task);
+  if (from === to || !holds(from) || holds(to)) return false;
+  writeDraft(key(to), readDraft(key(from)));
+  writeDraft(key(from), "");
+  writeDraftTasks(key(to), readDraftTasks(key(from)));
+  writeDraftTasks(key(from), []);
+  writeDraftList(names(to), readDraftList(names(from)));
+  writeDraftList(names(from), []);
+  keepFiles(scope, to, keptFilesOf(scope, from));
+  keepFiles(scope, from, []);
+  moveQuotes(gatewayId, from, to);
+  return true;
 }
 
 function readDraftList(key: string): string[] {

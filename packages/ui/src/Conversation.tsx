@@ -33,6 +33,7 @@ import {
   isTerminal,
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
+  mainTaskKey,
   noReplyWords,
   readingContextOf,
   saidErrorRows,
@@ -43,6 +44,7 @@ import {
   userMessageAfter,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import {
   changesHere,
@@ -100,6 +102,7 @@ import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
   Composer,
+  followDraft,
   onComposerSent,
   reachable,
   type AddDraft,
@@ -2273,6 +2276,26 @@ export function Conversation({
       // Storage may be unavailable: nothing old is read, and nothing is lost.
     }
   }
+  // A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it
+  // under its own id (#3784): once, before its composer reads, the stand-in's draft follows it.
+  const standIn = task?.isMain === true ? mainTaskKey(task.botId) : null;
+  const shown = task ? `${draftScope ?? ""}|${task.key}` : null;
+  const arrival = standIn !== null && standIn !== task!.key ? shown : null;
+  // The key the composer was drawn for: the stand-in's composer stays as the conversation arrives,
+  // so its words, caret, focus, files and chips are as they were.
+  const [drawn, setDrawn] = useState(() => {
+    if (arrival !== null) followDraft(draftScope, connection.gatewayId, standIn!, task!.key);
+    return { shown, composer: task?.key };
+  });
+  if (drawn.shown !== shown) {
+    if (arrival !== null) followDraft(draftScope, connection.gatewayId, standIn!, task!.key);
+    const carried = arrival !== null && drawn.shown === `${draftScope ?? ""}|${standIn}`;
+    setDrawn({ shown, composer: carried ? drawn.composer : task?.key });
+  }
+  // The stand-in's files no longer wait in its own composer: a restart counts them once.
+  useEffect(() => {
+    if (arrival !== null) holdFiles(`${draftScope ?? ""}|${standIn}`, 0);
+  }, [arrival, draftScope, standIn]);
   const homeName = useClawtrateSelector(
     (state) => state.botHomes?.find((home) => home.current)?.name,
   );
@@ -2920,7 +2943,7 @@ export function Conversation({
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
-              key={`composer:${draftScope ?? ""}:${task.key}`}
+              key={`composer:${draftScope ?? ""}:${drawn.composer}`}
               bot={bot}
               notesHost={notesHost}
               quoteWrap={connection.replyQuotes ? transcriptWrap : null}
