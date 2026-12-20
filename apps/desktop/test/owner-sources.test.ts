@@ -250,6 +250,7 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the four reasons an engine skips a run",
+  "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
   "packages/core/src/accounts.ts:initialAccountsState.accounts":
@@ -367,6 +368,8 @@ const ALLOWED: Record<string, string> = {
     "a private host's own origins, set once when it listens: at most three",
   "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
+  "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
+    "weak keys disappear when the engine drops each session’s Stop callback",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
   "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":
