@@ -430,6 +430,24 @@ export type TaskStatus =
   /** A run waits its turn on the gateway (`queued`) and nothing runs yet. */
   | "queued";
 
+/** What an approval asks to do, as the task list carries it: each part cut, many files as none. */
+export type TaskAskingAction = {
+  kind: "command" | "file_change" | "tool" | "access";
+  computer?: "consent" | "accessibility" | "recording";
+  command?: string;
+  paths?: string[];
+  tool?: string;
+};
+
+/** The request a waiting task waits on: a question or an approval, its words, and when it came. */
+export type TaskAsking = {
+  requestId: string;
+  kind: "approval" | "question";
+  prompt: string;
+  createdAt: number;
+  action?: TaskAskingAction;
+};
+
 export type Task = {
   key: string;
   botId: string;
@@ -458,6 +476,12 @@ export type Task = {
   /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
+  /**
+   * On the engine, while it waits: the request it waits on, as the engine's task list carries it,
+   * so the list of what needs the person shows it without opening the task. Gone on every app once
+   * the request is answered or closed.
+   */
+  asking?: TaskAsking;
   /**
    * The gateway's explicit unread marker (`markedUnreadAt`), or null when it has
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
