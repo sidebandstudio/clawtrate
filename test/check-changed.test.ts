@@ -79,6 +79,15 @@ test("#2761: CI always checks and a failed fresh check revokes an earlier pass",
   expect(await run()).toEqual(calls);
 });
 
+test("#2761: staging a new file rechecks guards that enumerate tracked files", async () => {
+  const { put, git, run } = repository();
+  put("test/new.test.ts");
+  const before = await run();
+  git("add", "test/new.test.ts");
+  expect(await run()).toEqual(before);
+  expect(await run()).toEqual({});
+});
+
 test("#2761: edits made during a check need a new pass", async () => {
   const { put, run } = repository();
   put("readme.md");

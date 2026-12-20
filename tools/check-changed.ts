@@ -32,16 +32,12 @@ function changes(cwd: string, ref: string) {
   const base = git("merge-base", "--", ref, "HEAD").trim();
   const diff = (...args: string[]) =>
     git("diff", "--name-only", "--no-renames", "-z", ...args, "--");
+  // Some repository checks use git ls-files. Staging a new file or a deletion
+  // changes what those checks see even when the working tree stays the same.
+  const staged = diff("--cached");
+  const untracked = git("ls-files", "--others", "--exclude-standard", "-z");
   const paths = new Set(
-    [
-      diff(base, "HEAD"),
-      diff("--cached"),
-      diff(),
-      git("ls-files", "--others", "--exclude-standard", "-z"),
-    ]
-      .join("")
-      .split("\0")
-      .filter(Boolean),
+    [diff(base, "HEAD"), staged, diff(), untracked].join("").split("\0").filter(Boolean),
   );
   const files: string[] = [];
   const deleted: string[] = [];
@@ -49,7 +45,7 @@ function changes(cwd: string, ref: string) {
     const stat = lstatSync(join(cwd, file), { throwIfNoEntry: false });
     (stat && !stat.isDirectory() ? files : deleted).push(file);
   }
-  return { base, files, deleted };
+  return { base, files, deleted, staged, untracked };
 }
 
 type Changes = ReturnType<typeof changes>;
@@ -57,7 +53,7 @@ type Changes = ReturnType<typeof changes>;
 /** The merge base identifies untouched files. The first digest covers the complete
  * path list, source bytes, install and runtime. Separate digests for test entries in
  * that same order let us rerun just those whose contents changed. */
-function fingerprint(cwd: string, { base, files, deleted }: Changes): string | undefined {
+function fingerprint(cwd: string, inputs: Changes): string | undefined {
   if (process.env.CI || process.env.CLAWTRATE_TEST_EXCLUDE || process.env.CLAWTRATE_REAL_AGENTS)
     return;
   const env = Object.keys(process.env)
@@ -65,10 +61,14 @@ function fingerprint(cwd: string, { base, files, deleted }: Changes): string | u
     .sort()
     .map((name) => [name, process.env[name]]);
   const runtime = [cwd, process.version, process.platform, process.arch, env];
-  const common = createHash("sha256").update(JSON.stringify([runtime, base, files, deleted]));
+  const common = createHash("sha256").update(JSON.stringify([runtime, inputs]));
   const tests: string[] = [];
   try {
-    for (const file of [...files, "node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml"]) {
+    for (const file of [
+      ...inputs.files,
+      "node_modules/.modules.yaml",
+      "node_modules/.pnpm/lock.yaml",
+    ]) {
       const path = join(cwd, file);
       const stat = lstatSync(path);
       if (!stat.isFile() || stat.size > 32 * 1024 * 1024) return;
