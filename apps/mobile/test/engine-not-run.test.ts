@@ -182,12 +182,12 @@ describe("a failed turn's card in the engine's words, on iPhone", () => {
     expect(alone(run, true)).toMatchObject({
       title: "Ada's turn reached the time limit",
       reason:
-        "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off.",
+        "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.",
     });
     expect(alone(run, false)).toMatchObject({
       title: "Ada's turn reached its 30 minute limit",
       reason:
-        "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off.",
+        "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off.",
     });
   });
 

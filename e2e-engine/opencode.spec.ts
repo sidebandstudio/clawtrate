@@ -127,7 +127,7 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     await expect(page.getByTestId("limit-never")).toHaveCount(0);
     await expect(page.getByTestId("limits")).not.toContainText("OpenCode");
     await picture(page, "usage-not-installed");
-    await settings.getByRole("button", { name: "Machines", exact: true }).click();
+    await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
     await page.getByText(/Bots here work while this Mac is on/).click();
     await settings.locator('[data-page="agents"]').first().click();
@@ -161,12 +161,13 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
       await picture(page, "new-bot");
     });
 
-    // Its first message runs on OpenCode's own default, asking nothing for a model first.
+    // Its first message runs on OpenCode's own default, asking nothing for a model first,
+    // and asks before changes as a new bot does (#3747).
     await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
     expect(engine.opened.filter((each) => each.agent === "opencode")).toContainEqual({
       agent: "opencode",
       model: "bravo/large",
-      permissionMode: "full-access",
+      permissionMode: "ask",
     });
 
     if (!(await page.getByTestId("work-panel").isVisible()))

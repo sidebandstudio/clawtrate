@@ -1,4 +1,4 @@
-// The iOS app in the Simulator, driven by Maestro against a development gateway
+// The iOS app in the Simulator, driven by Maestro against a scripted engine
 // instance of the run's own (`pnpm mobile:check`). One session with the app,
 // in order: the first launch and its failures, pairing (expired, rejected,
 // approved), Home, a bot's tasks, reading, a live run, a dropped connection,
@@ -36,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -53,7 +53,7 @@ import {
   ATTACH_PDF_PATH,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
-} from "../../../tools/dev-gateway/src/scripted-files.ts";
+} from "../../../tools/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { conversationLine, MESSAGED_STATES } from "../../../packages/ui/src/cards/model.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -75,7 +75,6 @@ import {
   waitForDuoGone,
   waitForDuoLabels,
 } from "./duo-posture.ts";
-import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
@@ -93,11 +92,9 @@ import {
   countAttempts,
   displays,
   env,
-  expectNoLogTokens,
   frame,
   holdUntilShown,
   homeRow,
-  keepAppWarnings,
   launch,
   layout,
   lookWords,
@@ -110,7 +107,6 @@ import {
   pasteboard,
   setPasteboard,
   simctlOnce,
-  Proxy,
   quit,
   reduceMotion,
   reinstall,
@@ -149,6 +145,7 @@ import {
   typeInto,
   until,
   waitFor,
+  watchForLogTokens,
   waitForLayout,
   waitGone,
   whereAre,
@@ -157,7 +154,7 @@ import {
   type Selector,
   type Step,
 } from "./harness.ts";
-import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
+import { loadOrTryAgain, triedAgain } from "./load-or-try-again.ts";
 import { endInView, readSheet, sheetNumbers } from "./forget-sheet.ts";
 import { PROFILE_SECTION_IDS, sectionOrderProblems } from "./profile-sections.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
@@ -492,7 +489,7 @@ function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
   if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
-let started = 0;
+const started = Date.now();
 const LATER_NOTE = "A later note from the check.";
 const FAR_CELL = "Far corner";
 const WIDE_TABLE = [
@@ -553,11 +550,6 @@ const browser = createServer((req, res) => {
   res.end("Clawtrate link check");
 });
 
-beforeAll(() => {
-  keepAppWarnings();
-  started = Date.now();
-});
-
 afterAll(async () => {
   textSize("large");
   browser.closeAllConnections();
@@ -598,13 +590,11 @@ describe("the iOS app", () => {
 
         // Joined through a proxy of the check's own: once it is cut, a machine on another version
         // answers there and refuses the phone's hello for its protocol.
-        const proxy = new Proxy(Number(new URL(engine.url).port));
-        await proxy.start();
-        onTestFinished(() => proxy.stop());
+        const proxy = new EngineProxy(engine.url, "pair");
+        onTestFinished(() => proxy.cut());
+        const through = new URL(await proxy.start());
         // The joins check counts the devices it lets in: this one goes once the check ends.
         onTestFinished(async () => void (await revokeDevices(engine.url, engine.credential)));
-        const through = new URL(engine.url);
-        through.port = String(proxy.port);
         const link = await engineLink(engine.url, engine.credential, through.host);
         await withSetupCode("engine-versions-join", link, () =>
           steps("engine-versions-join", [
@@ -989,9 +979,9 @@ describe("the iOS app", () => {
   const cuttableEngine = async () => {
     const engine = env.engine;
     if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
-    const link = new EngineProxy(Number(new URL(engine.url).port));
+    const link = new EngineProxy(engine.url, "record");
     onTestFinished(() => link.cut());
-    const url = await link.start(engine.url);
+    const url = await link.start();
     const launchThrough = () => {
       process.env.CLAWTRATE_IOS_ENGINE = url;
       try {
@@ -1263,7 +1253,7 @@ describe("the iOS app", () => {
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
       ]);
-      const since = Date.now();
+      const checkLog = watchForLogTokens();
       launchThrough();
       await steps("picture-engine", [
         waitFor({ id: "home" }, 120_000),
@@ -1342,10 +1332,7 @@ describe("the iOS app", () => {
       ]);
       // The credential is nowhere on screen, nor in the app's log since it launched.
       expect((await screenText()).includes(engine.credential)).toBe(false);
-      expectNoLogTokens(
-        appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS),
-        engine.credential,
-      );
+      checkLog(engine.credential);
     },
   );
 
@@ -3025,7 +3012,7 @@ describe("the iOS app", () => {
         // As on the engine, Usage reads only the limits, which the sample doesn't have.
         await steps("sample-usage", [
           tap({ id: "usage-open" }),
-          waitFor(lit("No limits reported on your machine.")),
+          waitFor(lit("No limits reported on your computer.")),
           notSee(lit("This gateway doesn't report usage.")),
         ]);
         launch({ engine: "joined" });
@@ -3326,7 +3313,8 @@ describe("the iOS app", () => {
           try {
             for (const posture of ["upright", "wide"] as const) {
               await duoPosture(posture);
-              if (name === "bot-profile" && duoTouchTool) scrollDuoUntilVisible("Effort", "DOWN");
+              if (name === "bot-profile" && duoTouchTool)
+                scrollDuoUntilVisible("How hard it thinks", "DOWN");
               await pause(900);
               await shoot(`${name}-${posture}`, "dark");
             }
@@ -4378,18 +4366,27 @@ describe("the iOS app", () => {
       await steps("engine-update-offer", [
         waitFor({ id: "home" }, 120_000),
         ...openSettings,
-        waitFor({ id: "engine-update-open", text: lit(`Update engine, ${ENGINE_NEWEST}`) }, 30_000),
+        waitFor(
+          {
+            id: "engine-update-open",
+            text: `${lit("Update Clawtrate on ")}.*${lit(`, ${ENGINE_NEWEST}`)}`,
+          },
+          30_000,
+        ),
         still,
       ]);
       await shoot("engine-update-offer", "dark");
       await steps("engine-update-ready", [
         tap({ id: "engine-update-open" }),
         waitFor(
-          { id: "engine-update-title", text: lit(`Engine ${ENGINE_NEWEST} is available`) },
+          {
+            id: "engine-update-title",
+            text: `${lit(`Clawtrate ${ENGINE_NEWEST} is available for `)}.*`,
+          },
           20_000,
         ),
-        see({ id: "engine-update-line", text: `${lit("Updating restarts the engine on ")}.*` }),
-        see({ id: "engine-update-start", text: "Update engine" }),
+        see({ id: "engine-update-line", text: `${lit("Updating restarts Clawtrate on ")}.*` }),
+        see({ id: "engine-update-start", text: `${lit("Update Clawtrate on ")}.*` }),
         still,
       ]);
       await shoot("engine-update-ready", "dark");
@@ -4397,7 +4394,7 @@ describe("the iOS app", () => {
       // across a change of display. The app never gets an invented percentage or timeout.
       await steps("engine-update-running", [
         tap({ id: "engine-update-start" }),
-        waitFor({ id: "engine-update-title", text: `${lit("Updating the engine on ")}.*` }, 30_000),
+        waitFor({ id: "engine-update-title", text: `${lit("Updating Clawtrate on ")}.*` }, 30_000),
         see({ id: "engine-update-line", text: lit("Downloading and checking the new version.") }),
         notSee({ id: "engine-update-start" }),
       ]);
@@ -4406,12 +4403,13 @@ describe("the iOS app", () => {
       behind.finishUpdate();
       // The stand-in refuses the update as an engine not installed from a release would.
       await steps("engine-update-not-packaged", [
-        waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
+        waitFor(
+          { id: "engine-update-title", text: `${lit("Couldn't update Clawtrate on ")}.*` },
+          60_000,
+        ),
         see({
           id: "engine-update-line",
-          text: lit(
-            "This engine wasn't installed from a release, so update it the way it was installed.",
-          ),
+          text: `${lit("Clawtrate on ")}.*${lit(" wasn't installed from a release, so update it the way it was installed.")}`,
         }),
         notSee({ id: "engine-update-again" }),
         still,
@@ -5809,9 +5807,9 @@ describe("the iOS app", () => {
       };
       const names = Object.keys(labels);
       onTestFinished(() => engineRemoveBots(url, credential, names));
-      // The engine makes a bot's id from its name: this one has the id a gateway's Main Bot has.
       const ids = await engineBots(url, credential, names, ENGINE_NOTER);
-      expect(ids[0]).toBe(MAIN_BOT);
+      const mainBot = ids[0]!;
+      expect(mainBot).toBe("clawtrate-main-bot");
       for (const [i, name] of names.entries())
         await engineCommand(url, credential, "bot.update", { botId: ids[i], label: labels[name] });
       // Its task is the oldest, and the others' are made in an order of their own.
@@ -5850,9 +5848,7 @@ describe("the iOS app", () => {
             text: `${lit(bot.name)}, 2 tasks.*, ${lit(bot.label)}${ROW_TIME}`,
           }),
           notSee({ id: `bot-${bot.id}`, text: ".*, primary bot.*" }),
-          ...(bot.id === MAIN_BOT
-            ? []
-            : [see({ id: `bot-label-${bot.id}`, text: lit(bot.label) })]),
+          ...(bot.id === mainBot ? [] : [see({ id: `bot-label-${bot.id}`, text: lit(bot.label) })]),
           see({ id: `bot-preview-${bot.id}`, text: lit(bot.line) }),
           see({ id: `bot-time-${bot.id}`, text: ".+" }),
         ]),
@@ -5878,7 +5874,7 @@ describe("the iOS app", () => {
         // A job shows whole or not at all: beside the longest name, where it may not fit, it is
         // left out or drawn in full, and the row says it either way.
         const tag = positions.get(`bot-label-${bot.id}`)?.[0]?.text;
-        if (bot.id === MAIN_BOT)
+        if (bot.id === mainBot)
           expect([undefined, bot.label], `job for ${bot.name}`).toContain(tag);
         else expect(tag, `job for ${bot.name}`).toBe(bot.label);
         // Its main conversation, with nothing said in it, gives no line: the task's reply gives it.
@@ -6509,11 +6505,9 @@ describe("the iOS app", () => {
       // The app counts a pause from the last message, Rue's reply, which is stored by now.
       const repliedAt = Date.now();
       // Joined through a proxy of the check's own, so the connection can be cut.
-      const proxy = new Proxy(Number(new URL(url).port));
-      await proxy.start();
-      onTestFinished(() => proxy.stop());
-      const through = new URL(url);
-      through.port = String(proxy.port);
+      const proxy = new EngineProxy(url, "pair");
+      onTestFinished(() => proxy.cut());
+      const through = new URL(await proxy.start());
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
       launch({ fresh: true, engine: "joined" });
@@ -8186,13 +8180,13 @@ describe("the iOS app", () => {
           await steps(`engine-profile-model-row-${tag}`, [
             ...chatAction("Task details"),
             waitFor({ id: "task-info" }, 20_000),
-            waitFor({ id: "task-model-row", text: lit("Model, Codex's default") }, 30_000),
+            waitFor({ id: "task-model-row", text: lit("Model, Codex picks") }, 30_000),
           ]);
           await shoot(`engine-profile-model-row-${tag}`, "dark");
           await steps(`engine-profile-picker-${tag}`, [
             tap({ id: "task-model-row" }),
             waitFor({ id: "task-model-page" }, 20_000),
-            see({ id: "task-model-choice", text: lit("Codex's default, Garden Large today") }),
+            see({ id: "task-model-choice", text: lit("Codex picks, Garden Large today") }),
             see({ id: "task-model-choice", text: "Garden Large" }),
             see({ id: "task-model-choice", text: "Garden Small" }),
             notSee({ text: ".*garden-.*" }),
@@ -8212,7 +8206,7 @@ describe("the iOS app", () => {
             // Below "What it's for" at the largest text size, so the row is scrolled to first; its
             // value reads "Not reported" until the bot's settings arrive, so it is waited for there.
             scrollTo({ id: "profile-model-value" }, "DOWN", SETTINGS_SCROLL_MS),
-            waitFor({ id: "profile-model-value", text: lit("Codex's default") }, 30_000),
+            waitFor({ id: "profile-model-value", text: lit("Codex picks") }, 30_000),
             scrollTo(fast, "DOWN", SETTINGS_SCROLL_MS),
             still,
             waitFor({ ...fast, enabled: true }, 30_000),
@@ -8414,7 +8408,10 @@ describe("the iOS app", () => {
       const fast = { id: "bot-fast-mode" };
       const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
       // The system's menu reads as one button: its name, then the level that is set.
-      const value = (text: string) => ({ id: "profile-effort", text: `Effort, ${text}` });
+      const value = (text: string) => ({
+        id: "profile-effort",
+        text: `How hard it thinks, ${text}`,
+      });
       const change = { id: "profile-effort" };
       // The menu's items carry no id: each is its level's word.
       const high = "High";
@@ -8519,11 +8516,17 @@ describe("the iOS app", () => {
         ),
         tap({ id: "profile-rules" }),
         // Codex holds a tool server's rule and the shell's only while the bot may change any file.
-        waitFor({ ...mail, text: "No mail, Can't use any of mail's tools\\., Bypassable" }, 30_000),
-        see({ id: "profile-rule-shell", text: "No shell, Can't run commands\\., Bypassable" }),
+        waitFor(
+          { ...mail, text: "Can't use mail, Blocks all of mail's tools\\., Bypassable" },
+          30_000,
+        ),
+        see({
+          id: "profile-rule-shell",
+          text: "Can't run programs on this computer, Blocks commands and scripts\\., Bypassable",
+        }),
         // Why sits behind the row's "i".
         tap(mail),
-        waitFor({ ...mail, text: "No mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
+        waitFor({ ...mail, text: "Can't use mail, .*, Bypassable, Codex can't limit .*" }, 10_000),
         // What its agent reported, to add.
         scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
         still,
@@ -8571,7 +8574,7 @@ describe("the iOS app", () => {
       const [teasel] = (await engineBots(url, credential, ["Teasel"], ENGINE_RULER)) as [string];
       await engineSetBotRules(url, credential, teasel, { deny: ["mcp__mail"] });
       const key = await engineTask(url, credential, teasel, "Send the reading list.", "Mail");
-      const row = { id: "engine-line", text: lit("Blocked: using mail. Rule: No mail.") };
+      const row = { id: "engine-line", text: lit("Blocked: using mail. Rule: Can't use mail.") };
       launch({ fresh: true, engine: true });
       await steps("engine-blocked-row", [
         waitFor({ id: "home" }, 120_000),
@@ -9527,10 +9530,11 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-join-settings-${tag}`, [
             ...openSettings,
-            see({
-              id: "gateway-details-open",
-              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
-            }),
+            // Your plan comes first: at the largest text size Computers is below it, out of view.
+            scrollTo(
+              { id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` },
+              "DOWN",
+            ),
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
@@ -9739,11 +9743,9 @@ describe("the iOS app", () => {
       const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
       const computer = ENGINE_COMPUTER;
       // Joined through a proxy of the check's own: cut, the machine can't be reached.
-      const proxy = new Proxy(Number(new URL(engine.url).port));
-      await proxy.start();
-      onTestFinished(() => proxy.stop());
-      const through = new URL(engine.url);
-      through.port = String(proxy.port);
+      const proxy = new EngineProxy(engine.url, "pair");
+      onTestFinished(() => proxy.cut());
+      const through = new URL(await proxy.start());
       // Named as its last hello named it, kept from the join.
       const named = computer;
       // A listener of the check's own, where the machine was: it takes the phone's socket and its
@@ -9789,7 +9791,7 @@ describe("the iOS app", () => {
           // session already joined there keeps the address open, and an expired code is then
           // refused as used instead. Starting a flow can take minutes on a loaded runner (#2261),
           // so entry, review and Connect go in one flow.
-          const dialsBefore = proxy.requests.length;
+          const dialsBefore = proxy.upgrades.length;
           const { link, expiresAt } = await engineLinkExpiring(
             engine.url,
             engine.credential,
@@ -9811,7 +9813,7 @@ describe("the iOS app", () => {
           } finally {
             // One line of timing, joined or not: when the proxy took the first new WebSocket
             // upgrade, against the code's expiry. Nothing of the code, the address or the frames.
-            console.log(joinTiming(tag, proxy.requests.slice(dialsBefore), expiresAt));
+            console.log(joinTiming(tag, proxy.upgrades[dialsBefore], expiresAt));
           }
           await proxy.cut();
           await holdWelcome();
@@ -9887,10 +9889,11 @@ describe("the iOS app", () => {
           ]);
           await steps(`engine-machines-settings-${tag}`, [
             ...openSettings,
-            see({
-              id: "gateway-details-open",
-              text: `.*${lit(MACHINE_WORDS.line(computer, true))}`,
-            }),
+            // Your plan comes first: at the largest text size Computers is below it, out of view.
+            scrollTo(
+              { id: "gateway-details-open", text: `.*${lit(MACHINE_WORDS.line(computer, true))}` },
+              "DOWN",
+            ),
           ]);
           await shoot(`engine-machines-settings-${tag}`, "dark");
           await steps(`engine-machines-list-${tag}`, [
@@ -11796,7 +11799,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads Queue; the message waits as Queued with Edit and Cancel and no Send now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
+    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads After; the message waits as Sends when it's done with Edit and Cancel and no Tell it now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const { engine, bot, newTask, held, goOn, working } = await holdingBot("Clove", ENGINE_BRIEF);
@@ -11829,13 +11832,13 @@ describe("the iOS app", () => {
         waitFor({ id: "stop", text: "Stop Clove" }, 120_000),
         typeInto("composer-field", queued),
         // This engine's turns take no message, so the engine queues it.
-        waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
+        waitFor({ id: "mode-word", text: "How to send: After" }, 10_000),
         tap({ id: "send" }),
         // The row reads as one element, its state after its words.
-        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
+        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Sends when it's done` }, 30_000),
         see({ id: "outgoing-takeBackMessage", text: "Edit" }),
         see({ id: "outgoing-cancelQueued", text: "Cancel" }),
-        // The engine refuses Send now next to a turn that takes no message.
+        // The engine refuses Tell it now next to a turn that takes no message.
         notSee({ id: "outgoing-sendQueuedNow" }),
       ]);
       await shoot("modes-queued");
@@ -12256,13 +12259,8 @@ describe("the iOS app", () => {
  * first new WebSocket upgrade, in ms from the code's expiry (negative before it). It says when the
  * proxy accepted the socket, not when the engine looked at the code.
  */
-function joinTiming(
-  size: string,
-  requests: readonly { upgrade: boolean; openedAt: number }[],
-  expiresAt: number,
-): string {
-  const first = requests.find((each) => each.upgrade);
-  return first
-    ? `Join timing (${size}): first new WebSocket upgrade at ${first.openedAt - expiresAt} ms from the code's expiry.`
+function joinTiming(size: string, openedAt: number | undefined, expiresAt: number): string {
+  return openedAt !== undefined
+    ? `Join timing (${size}): first new WebSocket upgrade at ${openedAt - expiresAt} ms from the code's expiry.`
     : `Join timing (${size}): No new WebSocket upgrade observed.`;
 }

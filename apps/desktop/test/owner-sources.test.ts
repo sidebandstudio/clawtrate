@@ -10,7 +10,7 @@
 import { ownerClassFields } from "@clawtrate/core";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { scan, scanText } from "./owner-scan.ts";
+import { scan, scanFile, scanText } from "./owner-scan.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 /** The engine, and the hosts that hold its bridge. */
@@ -360,9 +360,9 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
     "renderer; one per listener for refused reopens, removed by its unsubscribe",
   // Hosts.
-  "apps/desktop/src/main/index.ts:main>sessions":
+  "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
-  "apps/desktop/src/main/index.ts:main>handedSaves":
+  "apps/desktop/src/main/index.ts:startInterface>handedSaves":
     "one save of a handed file at a time, keyed by its task and file, removed when that save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
@@ -384,7 +384,7 @@ const ALLOWED: Record<string, string> = {
     "the latest scan of at most 64 invitation names, cleared on close",
   "apps/desktop/src/main/update/address.ts:GITHUB_RELEASE_ASSETS.assetOrigins":
     "static, the one host GitHub redirects a release download to",
-  "apps/desktop/src/main/update/fetch.ts:REDIRECTS": "static, the five redirect statuses",
+  "packages/engine/src/desktop-transfer.ts:REDIRECTS": "static, the five redirect statuses",
   "apps/desktop/src/main/machines/transport.ts:settingsText>files":
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
@@ -513,6 +513,7 @@ describe("the source keeps no collection outside the registry", () => {
     SCANNED.map((dir) => `${root}${dir}`),
     root,
   );
+  found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

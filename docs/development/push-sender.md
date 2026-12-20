@@ -6,7 +6,7 @@ The push sender takes the engine's notifications to Apple's push service (APNs).
 
 The engine and the sender each cap the HTTP request body at 4,096 bytes. Deploy the sender at `push.clawtrate.dev` before rolling out engines that send longer briefs. The old sender rejects a sealed brief over 1,024 characters.
 
-A brief holds up to 1,500 graphemes and 1,625 UTF-8 bytes. Web Push adds 103 bytes (21 for the header, 65 for the public key, one delimiter and a 16-byte tag). The 1,728 bytes encode to 2,304 base64url characters (`MAX_BRIEF_CHARS`). The largest APNs envelope takes 1,712 bytes with the fixed alert, `mutable-content` and three 256-character ids that each need JSON escaping. The total is 4,016 bytes, 80 below APNs' 4,096-byte limit.
+A brief holds up to 1,500 graphemes and 1,625 UTF-8 bytes. Web Push adds 103 bytes (21 for the header, 65 for the public key, one delimiter and a 16-byte tag). The 1,728 bytes encode to 2,304 base64url characters (`MAX_BRIEF_CHARS`). The largest APNs envelope takes 1,712 bytes with the fixed alert, `mutable-content` and three 256-character ids that each need JSON escaping. The total is 4,016 bytes, 80 below APNs' 4,096-byte limit. An approval's `turnId` and `requestId` add its answer category and the two ids. When those would take the envelope over 4,096 bytes, the sender leaves all three out and keeps the brief, so the notification only opens the task.
 
 ## Run it against the stand-in
 

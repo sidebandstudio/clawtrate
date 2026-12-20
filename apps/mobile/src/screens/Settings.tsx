@@ -49,7 +49,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { isCleartext, scopeWords } from "../presentation/connect-words.ts";
+import { isCleartext, PRIVACY_POLICY, scopeWords } from "../presentation/connect-words.ts";
 import {
   accessWords,
   addressWords,
@@ -85,7 +85,7 @@ import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import {
-  UPDATE_ENGINE,
+  updateOn,
   updateAsked,
   updateEnded,
   updateView,
@@ -851,7 +851,7 @@ export function Settings({
         )}
         {updateWords && update && (
           <ButtonRow
-            label={UPDATE_ENGINE}
+            label={updateOn(machine!)}
             {...(update.phase === "available"
               ? { value: update.newest, valueID: "engine-update-version" }
               : { line: updateWords.title, lineID: "engine-update-row-line" })}
@@ -903,6 +903,11 @@ export function Settings({
         </Group>
       )}
       <Group>
+        <ButtonRow
+          label={PRIVACY_POLICY.label}
+          testID="privacy-open"
+          onPress={() => void Linking.openURL(PRIVACY_POLICY.url).catch(() => {})}
+        />
         <LinkRow to="licenses" label={LICENSES_TITLE} testID="licenses-open" />
       </Group>
       <Hosted>
@@ -1187,6 +1192,7 @@ export function Settings({
         <EngineUpdateSheet
           view={updateWords}
           update={update}
+          computer={machine!}
           version={connection.serverVersion}
           onPress={pressUpdate}
           onClose={() => {

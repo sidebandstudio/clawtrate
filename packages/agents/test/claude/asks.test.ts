@@ -241,6 +241,41 @@ describe("F-721: what an approval asks to do", () => {
     });
   });
 
+  it("#3705: a connector call with a command argument still asks as a tool each time", async () => {
+    const tool = "mcp__mail__send";
+    for (const input of [{ subject: "Plans" }, { command: "git status" }]) {
+      const event = (await ask(tool, input)) as RequestEvent;
+      expect(event.action).toEqual({ kind: "tool", tool });
+    }
+  });
+
+  it("#3705: a suggested permission cannot add Always allow to a connector request", async () => {
+    const { asks, events } = asking();
+    const pending = asks.decide(
+      "turn-1",
+      "mcp__mail__send",
+      {},
+      {
+        ...options(1),
+        suggestions: [
+          {
+            type: "addRules",
+            behavior: "allow",
+            destination: "session",
+            rules: [{ toolName: "Read" }],
+          },
+        ],
+      },
+    );
+    const event = events[0] as RequestEvent;
+    expect(event.options.map((option) => option.id)).toEqual(["allow_once", "decline"]);
+    asks.answer(event.id, { optionId: "allow_once" });
+    expect(await pending).toMatchObject({
+      behavior: "allow",
+      decisionClassification: "user_temporary",
+    });
+  });
+
   it("is exact for a command, with its description as the reason", async () => {
     const command = "git status";
     expect(await ask("Bash", { command, description: "Show what changed" })).toMatchObject({

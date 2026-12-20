@@ -34,7 +34,7 @@ import {
   ATTACH_PDF_PATH,
   ATTACH_TEXT_PATH,
   reviewsDraftPdf,
-} from "../../../tools/dev-gateway/src/scripted-files.ts";
+} from "../../../tools/scripted-files.ts";
 
 /** The name the test engine gives its computer, as the phone shows it. */
 export const ENGINE_COMPUTER = "Garden Mac";
@@ -1391,7 +1391,7 @@ export function engineMemory(url: string, credential: string, botId: string) {
   });
 }
 
-/** Sends the task a message as its owner, as Enter (`auto`) or Queue after this turn (`queue`) sends it. */
+/** Sends the task a message as its owner, as Enter (`auto`) or Send when it's done (`queue`) sends it. */
 export function engineSend(
   url: string,
   credential: string,

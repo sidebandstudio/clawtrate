@@ -90,10 +90,12 @@ const HOST = "127.0.0.1:4410";
 // As the engine's `pairLink` writes it (packages/engine/src/serve.ts).
 const LINK = `clawtrate://pair?${new URLSearchParams({ host: HOST, code: "ABCDEFGHIJKLMNOPQRST" })}`;
 const drawn: ReactTestRenderer[] = [];
+const redeemed = vi.fn();
 
 afterEach(() => {
   for (const renderer of drawn.splice(0)) act(() => renderer.unmount());
   sheets.shown = [];
+  redeemed.mockClear();
 });
 
 async function draw(screen: ReactElement, runtime: Partial<Runtime>) {
@@ -144,7 +146,10 @@ function engineCodes(outcome: SetupCodeProblem | "paired", host = HOST): SetupCo
         url: engine.url,
         engine,
         expiresAtMs: Date.now() + 60_000,
-        redeem: async () => outcome,
+        redeem: async () => {
+          redeemed();
+          return outcome;
+        },
       },
     }),
     cancel: async () => {},
@@ -199,13 +204,45 @@ const labels = (renderer: ReactTestRenderer) =>
 const ids = (renderer: ReactTestRenderer) => buttons(renderer).map((button) => button.props.testID);
 
 describe("joining an engine, on screen", () => {
+  it("#3718: setup links to privacy without pairing and explains AI sharing before both ways to connect", async () => {
+    const welcome = await draw(
+      createElement(Welcome, { onCode: () => {}, onSample: () => {} }),
+      {},
+    );
+    const pasted = (await pasteAndReview("paired")).renderer;
+    const scanned = await scanAndReview("paired");
+    for (const screen of [welcome, pasted, scanned]) {
+      const link = screen.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "privacy-policy",
+      );
+      expect(link.props).toMatchObject({ accessibilityRole: "link", children: "Privacy policy" });
+      opened.length = 0;
+      await act(async () => link.props.onPress({ nativeEvent: {} }));
+      expect(opened).toEqual(["https://clawtrate.dev/privacy/#iphone"]);
+    }
+    for (const screen of [pasted, scanned]) {
+      const words = spoken(screen);
+      expect(words).toContain("Your messages and files go to this computer.");
+      expect(words).toContain(
+        "Allow its bots to share them and task results with their AI provider, such as OpenAI or Anthropic?",
+      );
+      expect(labels(screen)).toContain("Allow and connect");
+      await press(screen, "setup-code-back");
+      expect(ids(screen)).not.toContain("connect-setup-code");
+    }
+    expect(redeemed).not.toHaveBeenCalled();
+    const accepted = (await pasteAndReview("paired")).renderer;
+    await press(accepted, "connect-setup-code");
+    expect(redeemed).toHaveBeenCalledTimes(1);
+  });
+
   it("asks to connect to your computer on the first screen, and to another machine from one in use", async () => {
     const first = await draw(createElement(Welcome, { onCode: () => {}, onSample: () => {} }), {});
     expect(texts(first)).toEqual(
       expect.arrayContaining([
         "Your agents, orchestrated.",
         "Connect to your computer",
-        "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
+        "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone.",
         "Made-up bots to look around with. Nothing to connect.",
       ]),
     );
@@ -213,7 +250,7 @@ describe("joining an engine, on screen", () => {
       engine: true,
     });
     expect(texts(another)).not.toContain("Connect to your computer");
-    expect(texts(another)).toContain("Connect to another machine");
+    expect(texts(another)).toContain("Connect to another computer");
     expect(texts(another)).toContain(SETUP_CODE_WORDS.hint);
     expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
   });
@@ -557,12 +594,12 @@ describe("the engine's connection screens", () => {
     const renderer = await screen({ onAnother });
     expect([texts(renderer)[2], labels(renderer)]).toEqual([
       "Connecting to Garden Mac…",
-      ["Use another machine"],
+      ["Use another computer"],
     ]);
     await press(renderer, "use-another-machine");
     expect(onAnother).toHaveBeenCalledOnce();
     expect(forget).not.toHaveBeenCalled();
-    expect(labels(await screen({ name: "your machine" }))).toEqual([]);
+    expect(labels(await screen({ name: "your computer" }))).toEqual([]);
   });
 
   it("can't reach: Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
@@ -572,7 +609,7 @@ describe("the engine's connection screens", () => {
     expect(texts(tailscale).slice(2)).toEqual([
       "Can't reach Garden Mac",
       "Clawtrate keeps trying.",
-      "Check that Garden Mac is on and connected to Tailscale.",
+      "Check that Garden Mac is on and connected to your private network (Tailscale).",
       "Try now",
     ]);
     await press(tailscale, "try-now");
@@ -595,7 +632,7 @@ describe("the engine's connection screens", () => {
       "This iPhone and Garden Mac are on different versions",
       "Update Clawtrate on both, then press Try again.",
       "Try again",
-      "Use another machine",
+      "Use another computer",
       `${tailnet} · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0`,
     ]);
     await press(renderer, "protocol-retry");

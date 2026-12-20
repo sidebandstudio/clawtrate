@@ -58,7 +58,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     await expect(page.getByTestId("plus")).toBeVisible();
     await page.locator(".rail-footer .gateway-pill").click();
     await page
-      .getByRole("menu", { name: "Machine and settings" })
+      .getByRole("menu", { name: "Computer and settings" })
       .getByRole("menuitem", { name: "Import a bot file…" })
       .click();
     const review = page.getByTestId("import-bot");

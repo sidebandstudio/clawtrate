@@ -6,7 +6,7 @@ import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
-import { createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
+import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
@@ -44,6 +44,7 @@ import {
 } from "./wire/protocol.ts";
 import type {
   AskEndKind,
+  RefusalKind,
   BotPurged,
   DevicePaired,
   Message,
@@ -122,6 +123,7 @@ export interface EngineServerOptions {
   computer?: { host: string; os: string; arch: string };
   /** Only a Mac host with the private viewer can offer this to paired managers. */
   macComputer?: true;
+  virtualScreen?: true;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -168,7 +170,7 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
 }
 
-type Answered = { value: unknown } | { refused: string; kind?: AskEndKind };
+type Answered = { value: unknown } | { refused: string; kind?: AskEndKind | RefusalKind };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -581,7 +583,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const [needs, table] =
       frame.t === "read"
         ? [readScope(kind), readTable]
-        : [callScope(kind, options.macComputer), callers];
+        : [callScope(kind, options.macComputer, options.virtualScreen), callers];
     // A session without the scope must get the same refusal with or without the feature.
     if (needs !== undefined && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
@@ -884,6 +886,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       routineGuards: true,
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
+      ...(options.virtualScreen && scopes.includes("manage") && { virtualScreen: true as const }),
       ...welcomed,
       scopes: [...scopes],
       ...session,
@@ -1277,14 +1280,27 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const brief = targets.some(({ key }) => key !== null)
           ? briefOf(event, state, kind)
           : undefined;
-        return { kind, botId, ...(brief !== undefined && { brief }) };
+        const approval = kind === "approval" ? answerableApproval(event, state) : undefined;
+        return { kind, botId, approval, ...(brief !== undefined && { brief }) };
       });
       if (moment === undefined) return;
+      const { approval, ...shared } = moment;
       const now = clock.now();
       const allowed = targets.filter(({ choices }) =>
         pushAllowed(choices, moment.kind, moment.botId, taskId, now),
       );
-      notifier.notify(allowed, { ...moment, engineId: record.engineId, taskId });
+      const base = { ...shared, engineId: record.engineId, taskId };
+      if (approval === undefined) return notifier.notify(allowed, base);
+      // Only a device that may answer the card, and is sent the words of what it allows, is told
+      // which approval it is, to answer it there.
+      const needs = commandScope("request.answer")!;
+      const answers = ({ scopes, key }: (typeof allowed)[number]) =>
+        key !== null && scopes.includes(needs);
+      notifier.notify(allowed.filter(answers), { ...base, approval });
+      notifier.notify(
+        allowed.filter((target) => !answers(target)),
+        base,
+      );
     } catch (error) {
       lastError = error;
     }

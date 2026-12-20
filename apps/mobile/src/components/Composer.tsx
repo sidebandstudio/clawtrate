@@ -25,10 +25,10 @@
 // The menu closes on choosing, once the trigger is gone, on a tap outside the composer
 // (`outside`), on "+", on sending, with the chat, and while the connection is on another gateway
 // than the one the chat was opened on. During a run, with something to send, the mode word
-// ("Steer", "Queue" or "Hold") stands before Stop and opens the send menu in the system's sheet
+// ("Now", "After" or "Wait") stands before Stop and opens the send menu in the system's sheet
 // (presentation/send-menu.ts), as a touch and hold on Send does, which with no run offers Send
 // and Start as new task; VoiceOver has the items as actions on both. A mode chosen lasts for the
-// rest of the run, then Steer again; Queue sends with core's queue mode. On the engine nothing is
+// rest of the run, then Now again; After sends with core's queue mode. On the engine nothing is
 // chosen: a message steers a running turn that takes one (`runningTurn`), else it waits, and the
 // mode word and the menu say which. Start as new task makes a task under the same bot with the
 // message, and this one stays open with its draft cleared. A choice acts only while the composer

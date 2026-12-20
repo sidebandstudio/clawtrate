@@ -23,6 +23,8 @@ import {
   testConnection,
   testRecord,
 } from "./helpers.ts";
+import { computerView } from "../src/tools/computer-view.ts";
+import { virtualScreen } from "../src/tools/virtual-screen.ts";
 import { ConnectionItem } from "../src/connections/log.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -246,6 +248,46 @@ describe("device sessions", () => {
     "computer.control",
     "computer.input",
   ];
+
+  it("#3753: a paired manager can only watch the virtual screen on this machine", async () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    expect(virtualScreen({ DISPLAY: ":1", XAUTHORITY: "/tmp/auth" }, record)).toBeUndefined();
+    expect(
+      virtualScreen(
+        { CLAWTRATE_VIRTUAL_SCREEN: "other:0", DISPLAY: "other:0", XAUTHORITY: "/tmp/auth" },
+        record,
+      ),
+    ).toBeUndefined();
+    const unavailable = virtualScreen(
+      {
+        CLAWTRATE_VIRTUAL_SCREEN: ":99",
+        DISPLAY: ":99",
+        XAUTHORITY: `${tempDir("screen-")}/missing`,
+      },
+      record,
+    );
+    expect(await unavailable!({ taskId, full: true }, new AbortController().signal)).toEqual({
+      value: { status: "display", working: false, control: false },
+    });
+    const preview = vi.fn(async () => ({ status: "frame" as const, jpeg: "test" }));
+    const callers = computerView({ preview }, () => undefined).callers(record, () => false);
+    const { port } = await serve(record, { virtualScreen: true, callers });
+    const { peer, frame } = await pair(port, (await makeCode(await owner(port))).code);
+    expect(frame).toMatchObject({ t: "welcome", virtualScreen: true });
+    expect(frame).not.toHaveProperty("macComputer");
+    for (const kind of macCalls.filter((kind) => kind !== "computer.view")) {
+      expect(await ask(peer, "call", kind)).toEqual({ refused: "not allowed" });
+    }
+    expect(
+      await ask(peer, "call", "computer.view", { taskId: "missing", full: true }),
+    ).toHaveProperty("refused");
+    expect(preview).not.toHaveBeenCalled();
+    expect(await ask(peer, "call", "computer.view", { taskId, full: false })).toEqual({
+      value: { status: "frame", jpeg: "test", working: false, control: false },
+    });
+    expect(preview).toHaveBeenCalledWith(false);
+  });
 
   it("F-721 a paired device gets the same refusal when Mac access is unavailable", async () => {
     const { port, me } = await setUp();

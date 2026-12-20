@@ -5,8 +5,8 @@ import { expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { computerInbox, desktopOffers, type AttachComputer } from "../src/main/computer-inbox.ts";
 
-function start(initial: string[] = [], attach?: AttachComputer) {
-  let names: string[] | null = initial;
+function start(initial: string[] = [], attach?: AttachComputer, invitation?: string) {
+  let names: string[] | null = invitation ? initial : [];
   let signal: () => void;
   let fail: () => void;
   const detach = vi.fn();
@@ -43,7 +43,14 @@ function start(initial: string[] = [], attach?: AttachComputer) {
       };
     },
     idle,
+    invitation,
   );
+  // Only a cold launch selects a pending offer. Concurrent arrivals come
+  // through the running app's watch, after it has seen the directory.
+  if (!invitation && initial.length) {
+    names = initial;
+    signal!();
+  }
 
   return {
     inbox,
@@ -70,7 +77,7 @@ function start(initial: string[] = [], attach?: AttachComputer) {
 }
 
 it("#3348: a cold app watches before reading and accepts one verified invitation only once", async () => {
-  const app = start(["one"]);
+  const app = start(["one"], undefined, "one");
   expect(app.order).toEqual(["watch", "scan"]);
   app.offer(["one"]);
   const socket = await app.finish("one");

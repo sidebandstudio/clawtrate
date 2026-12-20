@@ -122,6 +122,7 @@ const DESKTOP_PATHS = [
   "apps/desktop/src/host/saved-view.ts",
   "apps/desktop/src/host/machine-socket.ts",
   "apps/desktop/src/host/phone-wifi.ts",
+  "apps/desktop/src/host/google.ts",
   "apps/desktop/src/host/paired-devices.ts",
   "apps/desktop/src/host/gateway-before.ts",
   "apps/desktop/src/host/window-recovery.ts",
@@ -144,15 +145,27 @@ const DESKTOP_PATHS = [
   ...ENGINE_PACKAGE_PATHS,
 ];
 
+// The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
+export const IPHONE_SWIFT_INPUTS = [
+  "apps/mobile/config/briefs/Brief.swift",
+  "apps/mobile/modules/clawtrate-layout/ios/VerticalBarInstallation.swift",
+  "apps/mobile/modules/clawtrate-preview/ios/PictureBudget.swift",
+  "apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift",
+  "apps/mobile/test/fixtures/brief-open.swift",
+  "apps/mobile/test/fixtures/brief-vector.json",
+  "apps/mobile/test/fixtures/pdf-form.swift",
+  "apps/mobile/test/fixtures/picture-budget.swift",
+  "apps/mobile/test/fixtures/vertical-bar.swift",
+];
+
 // The macos job runs on a pull request only when it changes one of MACOS_PATHS, the files the
 // job's steps use (#392). test/ci-macos-gate.test.ts checks the list against the job's steps.
 export const MACOS_PATHS = [
   ...DESKTOP_PATHS,
   "apps/desktop/test/computer-link.test.ts",
   "apps/desktop/test/mac/**",
-  "apps/mobile/config/briefs/Brief.swift",
-  "apps/mobile/test/brief-open.test.ts",
-  "apps/mobile/test/fixtures/brief-*",
+  "apps/mobile/test/swift.test.ts",
+  ...IPHONE_SWIFT_INPUTS,
   "tools/dev-gateway/src/instance.ts",
   "tools/dev-gateway/src/state-guard.ts",
   "tools/dev-gateway/src/endpoint.ts",
@@ -169,6 +182,7 @@ export const WINDOWS_PATHS = [
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
   "tools/dev-gateway/src/**",
+  "tools/scripted-files.ts",
   "e2e/global-setup.ts",
   "e2e/run-record.ts",
   "e2e/setup-sandbox.ts",
@@ -299,7 +313,6 @@ const PACKAGE_TEST = "packages/*/test/**/*.test.ts";
 // suite shares two temp helpers with the unit tests, listed below.
 const NO_BROWSER_PATHS = [
   ...OTHER_WORKFLOW_PATHS,
-  "site/**",
   "e2e-packaged/**",
   "e2e-updates/**",
   "test/**",
@@ -326,6 +339,7 @@ const NO_BROWSER_PATHS = [
  */
 export const NO_VISUAL_PATHS = [
   ...NO_BROWSER_PATHS,
+  "site/install.sh",
   "e2e/**",
   "e2e-engine/**",
   "apps/desktop/src/main/**",
@@ -346,6 +360,7 @@ export const E2E_ENGINE_TEST_PATHS = ["test/run-temp.ts", "test/temp-dir.ts"];
  */
 export const NO_E2E_ENGINE_PATHS = [
   ...NO_BROWSER_PATHS,
+  "site/**",
   "visual/**",
   "playwright.visual.config.ts",
   "apps/desktop/src/fixture/**",
@@ -389,6 +404,15 @@ const inNoVisual = anyOf(NO_VISUAL_PATHS);
 const inNoE2eEngine = anyOf(NO_E2E_ENGINE_PATHS);
 const inE2eEngineTest = anyOf(E2E_ENGINE_TEST_PATHS);
 
+const needsVisual = (file: string) =>
+  !inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file));
+
+/** The website specs open the files on disk. An app or fixture edit keeps all shards. */
+export function siteOnly(files: readonly string[] | null | undefined) {
+  const visual = files?.filter((file) => !DOCS.test(file) && needsVisual(file));
+  return !!visual?.length && visual.every((file) => file.startsWith("site/"));
+}
+
 export interface Run {
   /** GITHUB_EVENT_NAME. */
   event: string;
@@ -411,6 +435,42 @@ export function visualLight({ event, files }: Run, exists: (path: string) => boo
     if (light !== file && !changed.has(light) && exists(light)) return "";
   }
   return "twinless";
+}
+
+const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
+
+// Only fixed test paths go to Vitest. A file name from the diff never becomes a filter.
+export function unitJobs({ event, files }: Run) {
+  if (!files?.length || (event !== "pull_request" && event !== "merge_group")) return FULL_UNITS;
+
+  const paths = new Set<string>();
+  let phone = false;
+  for (const file of files) {
+    const reader = TESTED_DOCS.get(file);
+    if (reader) paths.add(reader);
+    if (DOCS.test(file)) continue;
+    if (!/^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file))
+      return FULL_UNITS;
+    phone = true;
+  }
+
+  // The home directory guard reads every tracked file, including documentation.
+  paths.add("apps/desktop/test/no-home-paths.test.ts");
+  if (!phone) return { shards: [1], paths: [...paths] };
+
+  // Keep the repository rules, checks that walk app sources and the UI tests
+  // that import phone code. ci-plan.test.ts follows imports from every omitted test.
+  for (const path of [
+    "apps/mobile/test/**/*.test.ts",
+    "test/**/*.test.ts",
+    "apps/desktop/test/auth-status-callers.test.ts",
+    "apps/desktop/test/device-pair-list-callers.test.ts",
+    "packages/ui/test/appearance-paint.test.ts",
+    "packages/ui/test/turn-error-row.test.ts",
+    "tools/credits/test/credits.test.ts",
+  ])
+    paths.add(path);
+  return { shards: [1, 2, 3], paths: [...paths] };
 }
 
 export interface Decision {
@@ -489,14 +549,7 @@ export function plan(run: Run): Decision {
     "windows",
     inputs.find(inWindows) ?? code.find((file) => WINDOWS_PACKAGE_TESTS.includes(file)),
   );
-  // The screenshot fixture loads only VISUAL_ENGINE_PATHS of the engine's packages, and none of NO_VISUAL_PATHS.
-  set(
-    "visual",
-    code.find(
-      (file) =>
-        !inMobile(file) && !inNoVisual(file) && (!inEnginePackages(file) || inVisualEngine(file)),
-    ),
-  );
+  set("visual", code.find(needsVisual));
   return decided;
 }
 
@@ -551,18 +604,23 @@ function changed(read: () => string[]): string[] | null {
 function print(run: Run, records?: ReadonlySet<string>) {
   const decided = plan(run);
   const { files } = run;
+  const units = unitJobs(run);
   if (files)
     console.log(`${files.length} changed files:\n${files.map((f) => `  ${f}`).join("\n")}`);
   for (const output of OUTPUTS)
     console.log(
       `${output.padEnd(10)} ${decided.plan[output] ? "runs   " : "skipped"}  ${decided.why[output]}`,
     );
-  const light = visualLight(run, records && ((path) => records.has(path)));
-  if (decided.plan.visual)
+  if (decided.plan.test)
+    console.log(`Unit jobs: ${units.shards.length}. ${units.paths.join(", ") || "All tests"}`);
+  const site = siteOnly(files);
+  const light = site ? "" : visualLight(run, records && ((path) => records.has(path)));
+  if (site) console.log("Visual checks: website only");
+  else if (decided.plan.visual)
     console.log(
       light ? "Visual checks omit light scenes with dark twins" : "Visual checks run both themes",
     );
-  return { decided, light };
+  return { decided, units, site, light };
 }
 
 function main(args: string[]): void {
@@ -595,7 +653,7 @@ function main(args: string[]): void {
   const records = files?.some((file) => file.startsWith("visual/baselines/"))
     ? changed(() => visualRecords(process.cwd()))
     : [];
-  const { decided, light } = print(
+  const { decided, units, site, light } = print(
     {
       event,
       files: records === null ? null : files,
@@ -607,7 +665,10 @@ function main(args: string[]): void {
     },
     new Set(records),
   );
-  appendFileSync(env.GITHUB_OUTPUT!, `visual-light=${light}\n`);
+  appendFileSync(
+    env.GITHUB_OUTPUT!,
+    `site-only=${site}\nvisual-light=${light}\nunit-shards=${JSON.stringify(units.shards)}\nunit-files=${units.paths.join(",")}\n`,
+  );
   for (const output of OUTPUTS)
     appendFileSync(env.GITHUB_OUTPUT!, `${output}=${decided.plan[output]}\n`);
 }

@@ -46,7 +46,8 @@ test("#3539: a bot asked for a brief in its chat writes one there, with no routi
   }
   // #3571: each by its own words, folded under the run's count until opened.
   const fold = transcript.locator("details[data-fold]");
-  await expect(fold.locator(":scope > summary")).toHaveText("2 actions");
+  // The run's time follows the count once it has taken a second.
+  await expect(fold.locator(":scope > summary")).toHaveText(/^2 actions/);
   await fold.locator(":scope > summary").click();
   await expect(calls.nth(0).locator(":scope > summary")).toHaveAccessibleName(
     "Gathered your brief · Clawtrate",

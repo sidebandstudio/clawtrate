@@ -476,9 +476,10 @@ describe("bringing bots over", () => {
     const source = readOpenClawHome(made.dir);
     const counts = summarize(source).each;
     const bots = e.record.shell().bots;
-    expect(bots.map((bot) => [bot.name, bot.agent, bot.picture])).toEqual([
-      ["Pebble", "codex", "picture.png"],
-      ["Scout", "codex", null],
+    // #3747: a bot brought over works as it did, without asking first.
+    expect(bots.map((bot) => [bot.name, bot.agent, bot.picture, bot.permissions])).toEqual([
+      ["Pebble", "codex", "picture.png", "full"],
+      ["Scout", "codex", null, "full"],
     ]);
     for (const [index, bot] of source.bots.entries()) {
       const id = bots[index]?.id as string;

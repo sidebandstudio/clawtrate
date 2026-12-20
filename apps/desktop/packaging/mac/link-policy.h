@@ -25,6 +25,12 @@ static inline BOOL servingArguments(char *start, size_t size, NSString *script) 
     return NO;
 }
 
+// NSRunningApplication equality distinguishes a replacement even at the same path.
+static inline BOOL matchingDesktop(NSString *expected, NSString *signedPath,
+                                   NSObject *intended, NSObject *peer) {
+    return [signedPath isEqualToString:expected] && (!intended || [intended isEqual:peer]);
+}
+
 static inline bool matchingEngine(NSString *program, NSString *node, NSString *digestText) {
     NSString *lib = program.stringByDeletingLastPathComponent;
     NSString *script = [lib stringByAppendingPathComponent:@"engine.mjs"];
@@ -43,8 +49,9 @@ static inline bool matchingEngine(NSString *program, NSString *node, NSString *d
     return [hash isEqualToString:digestText];
 }
 
-static inline NSString *onlyDesktop(NSArray<NSString *> *folders) {
-    // No Launch Services lookup by identifier. A second installation is ambiguous.
+static inline NSString *onlyDesktop(NSArray<NSString *> *folders, BOOL *missing) {
+    // Only an exact path can be launched. An inaccessible or invalid copy is never absence.
+    *missing = NO;
     NSString *copy = nil;
     for (NSString *folder in folders) {
         NSString *path = [folder stringByAppendingPathComponent:@"Clawtrate.app"];
@@ -56,7 +63,24 @@ static inline NSString *onlyDesktop(NSArray<NSString *> *folders) {
         if (copy || !S_ISDIR(entry.st_mode)) return nil;
         copy = path;
     }
+    *missing = !copy;
     return [copy.stringByResolvingSymlinksInPath isEqualToString:copy] ? copy : nil;
+}
+
+// Launch Services can veto an ambiguous choice, never select an executable. A registration
+// for a removed copy can remain after an update. Ignore it only on definite absence.
+static inline BOOL noOtherDesktop(NSString *selected, NSArray<NSURL *> *known,
+                                  NSArray<NSURL *> *running) {
+    if (!known || !running || running.count > 1) return NO;
+    for (NSURL *url in running)
+        if (!url.isFileURL || ![url.path isEqualToString:selected]) return NO;
+    for (NSURL *url in known) {
+        if (!url.isFileURL || !url.path.isAbsolutePath) return NO;
+        if ([url.path isEqualToString:selected]) continue;
+        struct stat info;
+        if (!lstat(url.fileSystemRepresentation, &info) || errno != ENOENT) return NO;
+    }
+    return YES;
 }
 
 static inline bool supportsLink(NSDictionary *info, NSString *identifier) {

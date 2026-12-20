@@ -487,6 +487,8 @@ export type LimitWindow = {
   usedPercent: number;
   /** When the provider says the window resets, as the gateway reports it. */
   resetAt: number | null;
+  /** On the engine: when this window's figure was last reported. */
+  readAt?: number;
 };
 
 /** The stand-in label of a window the gateway didn't name. */
@@ -525,6 +527,21 @@ export type ProviderLimit = {
   error: string | null;
   /** On the engine: the id of the account these limits are of (`GatewayAccount.id`). */
   account?: string;
+};
+
+/**
+ * The runs an engine started since a time, counted from its record (`work.counts`): one row for
+ * each bot, routine and source that had any. Counts of work, never a share of a plan.
+ */
+export type WorkCounts = {
+  since: number;
+  rows: {
+    botId: string;
+    /** The routine whose message the runs answered, else null. */
+    routineId: string | null;
+    source: "person" | "routine" | "bot" | "other";
+    runs: number;
+  }[];
 };
 
 export type ProviderLimits = {

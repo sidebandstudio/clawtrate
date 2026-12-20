@@ -23,6 +23,12 @@ export const FIRST_BOT_NAME = "Juniper";
 
 export const ASK_FIRST_LABEL = "Ask before changes";
 
+/** New bot's choice of whether the bot asks before changes; a new bot asks unless told not to. */
+export const ASK_FIRST_CHOICES = [
+  { id: "ask", name: "Ask me first" },
+  { id: "full", name: "Let it work without asking" },
+] as const;
+
 export const askFirstLine = (name: string): string =>
   `${name} asks you before it changes anything or runs a command that changes something.`;
 
@@ -544,8 +550,12 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
   return levels[Math.floor((levels.length - 1) / 2)]!;
 }
 
-/** Under an agent's default in a model menu, the model it runs now: "GPT A today". */
+/** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
+
+/** What a model's effort is called wherever a person sees it; its levels are `levelWord`'s. */
+export const EFFORT_LABEL = "How hard it thinks";
+export const EFFORT_SAVED = "Saved how hard it thinks";
 
 /** A level as shown: "Low". */
 export function levelWord(level: string | null): string {

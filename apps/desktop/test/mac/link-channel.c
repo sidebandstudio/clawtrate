@@ -31,10 +31,11 @@ static bool installed(void *unused) {
     assert(parentChecks == 1);
     return scenario != MissingApp && scenario != WrongApp;
 }
-static bool wake(void *unused) {
+static bool wake(void *unused, const char *offer) {
     assert(parentChecks == 1);
     if (scenario == LaunchFailure) return false;
-    assert(write(wakePipe[1], "!", 1) == 1);
+    assert(strlen(offer) == 7 && offer[0] == 'r');
+    assert(write(wakePipe[1], offer, 7) == 7);
     return true;
 }
 static bool desktop(int fd, void *unused) {
@@ -91,15 +92,16 @@ static void exercise(const char *root) {
     close(parent[0]);
     close(wakePipe[1]);
     close(streams[1]);
-    char byte, name[8] = {0};
+    char byte, name[8] = {0}, offered[8] = {0};
     int received = -1;
-    if (read(wakePipe[0], &byte, 1) == 1) {
+    if (read(wakePipe[0], offered, 7) == 7) {
         assert(scenario == Success || scenario > LaunchFailure);
         if (scenario == EngineExited) close(parent[1]);
         else if (scenario == ChannelClosed) close(streams[0]);
         else if (scenario == EarlyData) assert(write(streams[0], "!", 1) == 1);
         else if (scenario != Timeout) {
             assert(marker(root, name));
+            assert(!strcmp(name, offered));
             assert(takeLink(root, "r../bad", 1, linkPeer) < 0);
             received = takeLink(root, name, 2000, linkPeer);
         }

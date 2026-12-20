@@ -113,7 +113,8 @@ vi.mock("../src/host/index.ts", () => {
       redact: (text) => text,
       excerpt: (text) => text,
       learn: () => {},
-    } as unknown as IosHost["secrets"],
+      held: () => [],
+    },
   };
   return { createIosHost: () => iosHost };
 });

@@ -147,25 +147,25 @@
     - paragraph: Instructions only ask. Rules are enforced.
     - list "Otto's rules":
       - listitem:
-        - text: "No mail: send Can't use mail's send. Enforced"
-        - 'button "Remove No mail: send"': Remove
+        - text: Can't use mail to send Blocks mail's send tool. Enforced
+        - button "Remove Can't use mail to send": Remove
       - listitem:
-        - text: "No course: submit assignment Can't use course's submit assignment. Enforced"
-        - 'button "Remove No course: submit assignment"': Remove
+        - text: Can't use course to submit assignment Blocks course's submit assignment tool. Enforced
+        - button "Remove Can't use course to submit assignment": Remove
       - listitem:
-        - text: No shell Can't run commands. Enforced
-        - button "Remove No shell": Remove
+        - text: Can't run programs on this computer Blocks commands and scripts. Enforced
+        - button "Remove Can't run programs on this computer": Remove
       - listitem:
         - text: Only these files habits.md Enforced
         - button "Remove Only these files": Remove
     - heading "Add a rule" [level=4]
     - combobox "Rule to add":
       - option "Choose…" [selected]
-      - option "No web — Can't search or open web pages."
-      - option "No course — Can't use any of course's tools."
-      - option "No mail — Can't use any of mail's tools."
-      - 'option "No course: read page — Can''t use course''s read page."'
-      - 'option "No mail: read inbox — Can''t use mail''s read inbox."'
+      - option "Can't browse the web — Blocks web searches and opening pages."
+      - option "Can't use course — Blocks all of course's tools."
+      - option "Can't use mail — Blocks all of mail's tools."
+      - option "Can't use course to read page — Blocks course's read page tool."
+      - option "Can't use mail to read inbox — Blocks mail's read inbox tool."
     - button "Add" [disabled]
     - heading "Only these files" [level=4]
     - paragraph: "A folder covers what's in it. Nothing chosen: no file changes."

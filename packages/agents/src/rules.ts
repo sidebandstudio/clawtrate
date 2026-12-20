@@ -202,7 +202,7 @@ export const denyRule = (pattern: string): string => `no ${pattern}`;
 
 /**
  * One action a person answered "Always allow" for, kept by the engine for that bot: a command by
- * its exact text, a change of one file by its exact path, or a tool by its exact name. The engine
+ * its exact text, a change of one file by its exact path, or a built-in tool by name. The engine
  * lets that action through without asking, and no other; the bot's rules still win over it.
  */
 export type AllowedAction =
@@ -235,7 +235,8 @@ export function allowedOf(
       }
     | undefined,
 ): AllowedAction | undefined {
-  if (action?.exact !== true) return undefined;
+  // Older adapters marked connector names exact. A name says nothing about the next recipient or message.
+  if (action?.exact !== true || action.tool?.startsWith("mcp__")) return undefined;
   const allowed: AllowedAction | undefined =
     action.kind === "command" && action.command
       ? { kind: "command", command: action.command }

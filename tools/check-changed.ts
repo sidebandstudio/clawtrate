@@ -5,7 +5,9 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
-import { TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
+import { IPHONE_SWIFT_INPUTS, TESTED_DOCS } from "../.github/scripts/ci-plan.ts";
+import { checkedTest, checkTitles, unitTestFile } from "../test/parity.ts";
+import { testProjects } from "./typecheck.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -20,12 +22,11 @@ function defaultBase(cwd: string): string {
   return "HEAD";
 }
 
+const scriptFile = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 const typed = (file: string) => /\.[cm]?tsx?$/.test(file);
 const projectConfig = (file: string) =>
   /^(?:pnpm-(?:workspace|lock)\.yaml|\.npmrc|vitest\.config\.ts)$/.test(file) ||
   /^(?:(?:apps|tools|packages)\/[^/]+\/)?(?:package|tsconfig(?:\.[^/]+)?)\.json$/.test(file);
-const testFile = (file: string) =>
-  /^(?:(?:packages|apps|tools)\/[^/]+\/)?test\/.*\.test\.ts$/.test(file);
 
 // Vitest follows imports. These checks read their inputs directly from disk.
 const WORKFLOW_TESTS = new Map([
@@ -46,9 +47,39 @@ const WORKFLOW_TESTS = new Map([
   ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
 ]);
 
+const STYLE_TESTS = new Map([
+  [
+    "packages/ui/src/styles/tokens.css",
+    [
+      "apps/mobile/test/design.test.ts",
+      "packages/ui/test/appearance-paint.test.ts",
+      "packages/ui/test/contrast.test.ts",
+      "packages/ui/test/secondary-button.test.ts",
+    ],
+  ],
+  [
+    "packages/ui/src/styles/app.css",
+    ["packages/ui/test/edge-widths.test.ts", "packages/ui/test/secondary-button.test.ts"],
+  ],
+  ["packages/ui/src/actions/actions.css", ["packages/ui/test/command-line-narrow.test.ts"]],
+  ["packages/ui/src/setup/first-run.css", ["packages/ui/test/machine-run-words.test.ts"]],
+  [
+    "packages/ui/src/work/docx/docx.css",
+    ["packages/ui/test/docx-pages.test.ts", "packages/ui/test/docx-styles.test.ts"],
+  ],
+]);
+
 function readers(file: string): string[] {
+  if (IPHONE_SWIFT_INPUTS.includes(file))
+    return file === "apps/mobile/test/fixtures/brief-vector.json"
+      ? ["apps/mobile/test/swift.test.ts", "apps/mobile/test/briefs.test.ts"]
+      : ["apps/mobile/test/swift.test.ts"];
+  if (file === "apps/mobile/modules/clawtrate-preview/ios/ClawtratePreviewModule.swift")
+    return ["apps/mobile/test/document-previews.test.ts"];
   const doc = TESTED_DOCS.get(file);
   if (doc) return [doc];
+  if (file.startsWith("packages/ui/src/") && file.endsWith(".css"))
+    return ["packages/ui/test/colour-literals.test.ts", ...(STYLE_TESTS.get(file) ?? [])];
   const workflow = /^\.github\/workflows\/(.+\.ya?ml)$/.exec(file);
   if (workflow)
     return ["test/no-machine-openclaw.test.ts", ...(WORKFLOW_TESTS.get(workflow[1]!) ?? [])];
@@ -80,7 +111,7 @@ type Changes = ReturnType<typeof changes>;
 // If Git can't identify the move or any untouched file still names the module,
 // there may be a consumer that Vitest's current import graph cannot see.
 function coveredRemovals(cwd: string, { base, files, deleted }: Changes): boolean {
-  const removed = deleted.filter(typed);
+  const removed = deleted.filter(scriptFile);
   const names = new Set(files);
   const pairs = spawnSync(
     "git",
@@ -93,14 +124,14 @@ function coveredRemovals(cwd: string, { base, files, deleted }: Changes): boolea
   for (let i = 0; i + 2 < fields.length; i += 3) {
     const next = fields[i + 2]!;
     const before = fields[i + 1]!;
-    if (typed(next) && names.has(next) && !testFile(next)) moved.add(before);
+    if (scriptFile(next) && names.has(next) && !unitTestFile(next)) moved.add(before);
   }
   const patterns: string[] = [];
   for (const file of removed) {
     const stem = basename(file, extname(file));
     // Index imports may just name the directory. Declarations can affect unrelated files.
     if (!stem || stem === "index" || stem.endsWith(".d") || stem.endsWith(".config")) return false;
-    if (!testFile(file) && !moved.has(file)) return false;
+    if (!unitTestFile(file) && !moved.has(file)) return false;
     patterns.push("-e", stem);
   }
   const matches = spawnSync(
@@ -148,7 +179,7 @@ function fingerprint(cwd: string, inputs: Changes): string | undefined {
       const path = join(cwd, file);
       const stat = lstatSync(path);
       if (!stat.isFile() || stat.size > 32 * 1024 * 1024) return;
-      const hash = testFile(file) ? createHash("sha256") : common;
+      const hash = unitTestFile(file) ? createHash("sha256") : common;
       const data = readFileSync(path);
       hash.update(`\0${stat.mode}:${data.length}\0`).update(data);
       if (hash !== common) tests.push(hash.digest("hex"));
@@ -165,7 +196,7 @@ function changedTests(cache: string, key: string, files: string[]): string[] | u
     const [before, ...prior] = readFileSync(cache, "utf8").split("\n");
     const [after, ...current] = key.split("\n");
     if (before !== after || prior.length !== current.length) return;
-    return files.filter(testFile).filter((_, i) => prior[i] !== current[i]);
+    return files.filter(unitTestFile).filter((_, i) => prior[i] !== current[i]);
   } catch {
     return;
   }
@@ -217,8 +248,19 @@ type Runner = (name: string, script: string, args: string[]) => void;
 
 async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
   const { files, deleted } = inputs;
-  const scripts = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+  const scripts = files.filter(scriptFile);
   const paths = (list: string[]) => list.map((file) => `./${file}`);
+  const tests = files.filter(checkedTest);
+  if (tests.length) {
+    if (preview) console.log(`[check:changed] test titles (${tests.length})`);
+    else {
+      const problems = checkTitles(
+        cwd,
+        tests.filter((file) => lstatSync(join(cwd, file)).isFile()),
+      );
+      if (problems.length) throw new Error(problems.join("\n"));
+    }
+  }
   if (scripts.length) run("oxlint", "node_modules/oxlint/bin/oxlint", paths(scripts));
   if ([...files, ...deleted].some((file) => file.startsWith("packages/machines/src/"))) {
     if (preview) console.log("[check:changed] machines guard");
@@ -236,7 +278,7 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
     ]);
 
   const sources = scripts.filter(typed);
-  const removed = deleted.some(typed);
+  const removed = deleted.some(scriptFile);
   const all =
     [...files, ...deleted].some(projectConfig) || (removed && !coveredRemovals(cwd, inputs));
   const filters = new Set(
@@ -245,8 +287,13 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
   // Test entry points have no downstream consumers. Shared library changes can
   // affect every workspace, so keep checking the full graph in that case.
   const broad =
-    all || removed || sources.some((file) => file.startsWith("packages/") && !testFile(file));
-  if (sources.length || broad) run("typecheck", "tools/typecheck.ts", broad ? [] : [...filters]);
+    all || removed || sources.some((file) => file.startsWith("packages/") && !unitTestFile(file));
+  if (sources.length || broad) {
+    let projects = broad ? [] : [...filters];
+    if (!broad && sources.every(unitTestFile) && sources.some((file) => !file.startsWith("test/")))
+      projects = await testProjects(cwd, sources, projects);
+    run("typecheck", "tools/typecheck.ts", projects);
+  }
 
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
   const targets = [
@@ -256,7 +303,7 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
 
   const args = all
     ? ["run"]
-    : targets.every(testFile)
+    : targets.every(unitTestFile)
       ? ["run", ...paths(targets)]
       : ["related", "--run", "--passWithNoTests", ...paths(targets)];
   run("vitest", "node_modules/vitest/vitest.mjs", args);

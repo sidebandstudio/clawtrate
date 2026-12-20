@@ -732,6 +732,33 @@ const APPROVAL: ScriptStep[] = [
     action: { kind: "command", command: "echo private" },
   },
 ];
+/** An approval the phone can answer from its notification: it offers Allow once and Deny. */
+const ANSWERABLE: ScriptStep[] = [
+  {
+    ...APPROVAL[0]!,
+    options: [
+      { id: "accept", label: "Allow" },
+      { id: "decline", label: "Deny" },
+    ],
+  } as ScriptStep,
+  ...say("Went on"),
+];
+/** The same approval for a connector tool, which can go out as the person. */
+const CONNECTOR: ScriptStep[] = [
+  {
+    ...ANSWERABLE[0]!,
+    action: { kind: "tool", tool: "mcp__mail__send" },
+  } as ScriptStep,
+  ...say("Went on"),
+];
+/** A Codex connector tool's approval: its name carries no `mcp__`. */
+const BARE_TOOL: ScriptStep[] = [
+  {
+    ...ANSWERABLE[0]!,
+    action: { kind: "tool", tool: "send_email" },
+  } as ScriptStep,
+  ...say("Went on"),
+];
 /** Runs until it is stopped. */
 const HOLD: ScriptStep[] = [{ type: "pause", ms: 60_000 }];
 
@@ -893,6 +920,142 @@ describe("notifications to a closed device", () => {
         expect(phone.open(bodies[3]!.brief!)).toBe("Private question?");
       }
     }
+  });
+
+  it("#3754: names an answerable approval to a device that may answer it, whose answer resolves it as the card's does", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[ANSWERABLE], [ANSWERABLE], [APPROVAL]], {
+      pushUrl: sender.url,
+    });
+    const { botId, taskId } = await botAndTask(me);
+    const made = await ask(me, "call", "device.code.create");
+    const { code } = (made as { value: { code: string } }).value;
+    const phone = await connect(engine.port);
+    phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    const { device } = (await phone.next()) as { device: { id: string; token: string } };
+    await ask(phone, "call", "device.push.set", { address: ADDRESS, key: phoneKey().key });
+    await closeDevice(me, { peer: phone, id: device.id });
+
+    const raised = await message(me, taskId, "request.changed");
+    await sender.received(1);
+    const { turnId, requestId } = raised.payload as { turnId: string; requestId: string };
+    expect(parsed(sender)[0]).toEqual({
+      address: ADDRESS,
+      kind: "approval",
+      engineId: engine.engineId,
+      botId,
+      taskId,
+      botName: "",
+      turnId,
+      requestId,
+      brief: expect.any(String),
+    });
+    // An approval that can't be allowed once is not named: its notification only opens the task.
+    const plain = await newTask(me, botId);
+    const other = await newTask(me, botId);
+    await message(me, plain, "request.changed");
+    await message(me, other, "request.changed");
+    await sender.received(3);
+    expect(parsed(sender).map((body) => [body.taskId, "requestId" in body])).toEqual([
+      [taskId, true],
+      [plain, true],
+      [other, false],
+    ]);
+
+    // The notification's "Don't allow", from the phone's own session, and the card's on the Mac.
+    const again = await connect(engine.port);
+    again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: device.token });
+    expect(await again.next()).toMatchObject({ t: "welcome" });
+    const answer = { optionId: "decline" };
+    await command(again, "request.answer", { turnId, requestId, answer });
+    const card = parsed(sender)[1]!;
+    await command(me, "request.answer", { turnId: card.turnId, requestId: card.requestId, answer });
+    /** The approval's answer and its turn's end, once the turn has ended, as a snapshot shows them. */
+    const outcome = async (task: string) => {
+      for (;;) {
+        const view = await owner(engine.port);
+        view.send({ t: "follow", stream: "task", taskId: task });
+        const shown = await until(view, (f) => f.t === "task.snapshot" && f.taskId === task);
+        view.socket.close();
+        const [request] = shown.requests as { status: string; answer: unknown }[];
+        const [turn] = shown.turns as { status: string }[];
+        if (turn?.status !== "running") return [request?.status, request?.answer, turn?.status];
+        await sleep(5);
+      }
+    };
+    expect(await outcome(taskId)).toEqual(["answered", answer, "finished"]);
+    expect(await outcome(plain)).toEqual(await outcome(taskId));
+  });
+
+  it("#3754: never names a tool's approval to a phone, connector or Codex's bare name, so its notification only opens the task", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[CONNECTOR], [BARE_TOOL]], { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    const made = await ask(me, "call", "device.code.create");
+    const { code } = (made as { value: { code: string } }).value;
+    const phone = await connect(engine.port);
+    phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    const { device } = (await phone.next()) as { device: { id: string; token: string } };
+    await ask(phone, "call", "device.push.set", { address: ADDRESS, key: phoneKey().key });
+    await closeDevice(me, { peer: phone, id: device.id });
+
+    await message(me, taskId, "request.changed");
+    const other = await newTask(me, botId);
+    await message(me, other, "request.changed");
+    await sender.received(2);
+    const bodies = parsed(sender);
+    expect(bodies.map((body) => body.taskId)).toEqual([taskId, other]);
+    for (const body of bodies) {
+      expect(body).toMatchObject({ kind: "approval", brief: expect.any(String) });
+      expect(body).not.toHaveProperty("turnId");
+      expect(body).not.toHaveProperty("requestId");
+    }
+  });
+
+  it("#3754: names an approval only to a device that may answer it and is sent the words of what it allows", async () => {
+    const sender = await standInSender();
+    const home = join(tempDir("engine-push-"), "home");
+    const first = await engineWith([], { pushUrl: sender.url, home });
+    const { botId, taskId } = await botAndTask(first.me);
+    const words = phoneKey();
+    const devices: Record<string, string> = {};
+    for (const [address, key] of [
+      ["read-only", phoneKey().key],
+      ["no-words", null],
+      ["answers", words.key],
+    ] as const) {
+      const device = await pairDevice(first.engine.port, first.me);
+      await ask(device.peer, "call", "device.push.set", { address, ...(key && { key }) });
+      await closeDevice(first.me, device);
+      devices[address] = device.id;
+    }
+    await first.engine.close();
+    // A device kept from before with a session that reads and nothing more.
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE devices SET scopes_json = ? WHERE id = ?").run(
+      JSON.stringify(["read"]),
+      devices["read-only"]!,
+    );
+    db.close();
+
+    const second = await engineWith([[ANSWERABLE]], { pushUrl: sender.url, home });
+    second.me.send({ t: "follow", stream: "task", taskId });
+    await until(second.me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    const raised = await message(second.me, taskId, "request.changed");
+    const { turnId, requestId } = raised.payload as { turnId: string; requestId: string };
+    await sender.received(3);
+    const by = Object.fromEntries(parsed(sender).map((body) => [body.address, body]));
+    const base = { kind: "approval", engineId: second.engine.engineId, botId, taskId, botName: "" };
+    expect(by["read-only"]).toEqual({ ...base, address: "read-only", brief: expect.any(String) });
+    expect(by["no-words"]).toEqual({ ...base, address: "no-words" });
+    expect(by.answers).toEqual({
+      ...base,
+      address: "answers",
+      turnId,
+      requestId,
+      brief: expect.any(String),
+    });
+    expect(words.open(by.answers!.brief!)).toBe("Wants to run a command");
   });
 
   it("sends nothing while the device has a socket open, nor with no sender set", async () => {
