@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { describeAsk } from "../../src/codex/requests.ts";
+import { OwnSettings } from "../../src/settings-files.ts";
 
 const actionOf = (method: string, params: unknown, changed?: (id: string) => string[]) =>
   describeAsk(method, params, undefined, undefined, undefined, changed)!.parts[0]!.action;
@@ -7,11 +8,12 @@ const actionOf = (method: string, params: unknown, changed?: (id: string) => str
 describe("F-721: what a Codex approval asks to do", () => {
   const ids = { threadId: "t", turnId: "u", itemId: "item-1", startedAtMs: 0, reason: null };
 
-  it("is the command, or a command with none named", () => {
+  it("is the command, or a command with none named; exact only as Codex runs it", () => {
     const command = "rm -rf ~/Downloads/old-receipts";
     expect(actionOf("item/commandExecution/requestApproval", { ...ids, command })).toEqual({
       kind: "command",
       command,
+      exact: true,
     });
     expect(actionOf("item/commandExecution/requestApproval", { ...ids, command: null })).toEqual({
       kind: "command",
@@ -56,7 +58,7 @@ describe("F-721: what a Codex approval asks to do", () => {
         command,
         reason: ` ${reason}\n`,
       }),
-    ).toEqual({ kind: "command", command, reason });
+    ).toEqual({ kind: "command", command, reason, exact: true });
     expect(
       actionOf("item/fileChange/requestApproval", { ...ids, reason }, () => ["/work/a.md"]),
     ).toEqual({ kind: "file_change", paths: ["/work/a.md"], reason });
@@ -72,7 +74,31 @@ describe("F-721: what a Codex approval asks to do", () => {
     // A blank reason is none.
     expect(
       actionOf("item/commandExecution/requestApproval", { ...ids, command, reason: " " }),
-    ).toEqual({ kind: "command", command });
+    ).toEqual({ kind: "command", command, exact: true });
+  });
+
+  it("is exact for a change of one file in the bot's folder, uncut, while asking", () => {
+    const own = new OwnSettings("/work");
+    const ask = (paths: string[]) =>
+      describeAsk("item/fileChange/requestApproval", ids, own, undefined, undefined, () => paths)!
+        .parts[0]!.action;
+    expect(ask(["/work/notes.md"])).toEqual({
+      kind: "file_change",
+      paths: ["/work/notes.md"],
+      exact: true,
+    });
+    expect(ask(["/elsewhere/notes.md"])).toEqual({
+      kind: "file_change",
+      paths: ["/elsewhere/notes.md"],
+    });
+    expect(ask(["/work/a.md", "/work/b.md"])).toEqual({
+      kind: "file_change",
+      paths: ["/work/a.md", "/work/b.md"],
+    });
+    expect(ask(["/work/../etc/hosts"])).toEqual({
+      kind: "file_change",
+      paths: ["/work/../etc/hosts"],
+    });
   });
 
   it("is more access, or a tool server's tool, and nothing for any other ask", () => {

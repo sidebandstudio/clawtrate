@@ -27,6 +27,7 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCommand,
+  type RequestAction,
   type ScriptStep,
   type TurnInput,
 } from "../packages/agents/src/index.ts";
@@ -40,6 +41,14 @@ export const STATUS_COMMAND: AgentCommand = {
   description: "Show the session's status",
 };
 
+/** What the standing approval asks to run, exactly as the agent would run it. */
+export const SPRINKLER = {
+  kind: "command",
+  command: "sprinkler --zone back",
+  reason: "The back beds are dry.",
+  exact: true,
+} as const satisfies RequestAction;
+
 /** The job the made bot is given, as the person chose it. */
 export const MADE_JOB = "Keeps the allotment's watering log.";
 /** The link a call of the coder's tool returns. */
@@ -49,7 +58,15 @@ const approval = (
   id: string,
   prompt: string,
   options: { id: string; label: string }[],
-): ScriptStep => ({ type: "ask", id, kind: "approval", prompt, options });
+  action?: RequestAction,
+): ScriptStep => ({
+  type: "ask",
+  id,
+  kind: "approval",
+  prompt,
+  options,
+  ...(action && { action }),
+});
 
 const tool = (id: string, name: string, input: Record<string, unknown>): ScriptStep => ({
   type: "tool",
@@ -88,11 +105,16 @@ export function gapScript(text: string): ScriptStep[] {
     ];
   if (/\bstanding approval\b/i.test(text))
     return [
-      approval("sprinkler", "Run the sprinkler?", [
-        { id: "accept", label: "Yes" },
-        { id: "acceptForSession", label: "Yes, and don't ask again this session" },
-        { id: "decline", label: "No" },
-      ]),
+      approval(
+        "sprinkler",
+        "Run the sprinkler?",
+        [
+          { id: "accept", label: "Yes" },
+          { id: "acceptForSession", label: "Yes, and don't ask again this session" },
+          { id: "decline", label: "No" },
+        ],
+        SPRINKLER,
+      ),
       say("The sprinkler ran."),
     ];
   if (/\bpick a trail\b/i.test(text))
