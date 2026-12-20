@@ -112,6 +112,7 @@ import {
   type AgentsPage,
 } from "./setup/agents-page.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
+import type { UnsentDraft } from "./bots/first-request.ts";
 import {
   askAnswered,
   askGoing,
@@ -507,6 +508,9 @@ export function Shell({
   // New bot's first message for the bot it made (#1444): sent once, as soon as that bot's main
   // conversation is open, on the connection New bot was read on; or the line that it wasn't.
   const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
+  // With it, words typed in New bot's request that no press sent: put in that conversation's
+  // message field once, never sent (#3734).
+  const [unsentDraft, setUnsentDraft] = useState<UnsentDraft | null>(null);
   /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
@@ -514,6 +518,7 @@ export function Shell({
   // Another home can have the same bot and task ids before the first message goes out.
   const stillOnSetupHome = useMachineChange(state.botHomeId ?? null, () => {
     setSetupAsk(null);
+    setUnsentDraft(null);
     setFirstConversation(null);
     setFirstPromptedTarget(null);
   });
@@ -2100,8 +2105,12 @@ export function Shell({
                                   ? { job: setupAsk.job }
                                   : {}),
                                 ...(setupAsk.request ? { request: setupAsk.text } : {}),
-                                ...(setupAsk.unsent ? { unsent: setupAsk.unsent } : {}),
                               }
+                            : null
+                        }
+                        unsentDraft={
+                          unsentDraft && task && bot?.id === unsentDraft.botId && task.isMain
+                            ? unsentDraft
                             : null
                         }
                       />
@@ -2218,12 +2227,13 @@ export function Shell({
               setNewBot(null);
               setDeleting(each);
             }}
-            onCreated={(id, key, setup) => {
+            onCreated={(id, key, setup, unsent) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
               // On the gateway's own computer, this Mac not set up yet: the step that offers it.
               if (newBot === "first" && state.computer?.thisMac.status === "off")
                 setBotComputer(id);
               setSetupAsk(setup ?? null);
+              setUnsentDraft(unsent ?? null);
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
               if (key) selection.selectTask(id, key);

@@ -8,6 +8,8 @@
 // itself once the bot is listed: the same Create goes again under its id, and the engine answers
 // with that bot. That try sends what the press sent: a request edited since is never sent by
 // itself, and waits in the bot's message field, while one pressed again is what that press sends.
+// Create with a request written sends nothing too: the request waits in the bot's message field,
+// as words typed while a lost Create waited do once it finishes.
 // First setup sends nothing but its first request, and finishes a lost Create the same way, its
 // starters made once and none of them asked. Each case reads what happened from the engine's shell
 // while it runs, and from its record once it has stopped. The cases where the request is written
@@ -456,6 +458,8 @@ for (const [press, asks] of [
       expect(await madeOnClaude(engine, "Wrenna")).toBe(botId);
       await inItsChat(page, "Wrenna");
       await chatHolds(page, engine, botId, asks ? asked : null);
+      // Create sent nothing: the request waits in the bot's message field, unsent.
+      await expect(page.getByTestId("composer-input")).toHaveValue(asks ? "" : asked);
       if (asks) await picture(page, "new-bot-request-finished", { widths: true });
       expect(creates.ids).toHaveLength(2);
 
@@ -466,6 +470,72 @@ for (const [press, asks] of [
     }
   });
 }
+
+const ASKED = "Sort my notes by topic.";
+const EDITED = "Sort my notes by date instead.";
+
+test("#3734: Create with a first request written sends nothing, and the request waits in the new bot's message field", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Wrenna");
+    await request(page).fill(ASKED);
+    await expect(line(page)).toHaveText(
+      "Create and ask sends this to Wrenna once. Create sends nothing.",
+    );
+    await dialog.getByTestId("create-only").click();
+    await expect(dialog).toHaveCount(0);
+
+    const botId = await madeOnClaude(engine, "Wrenna");
+    await inItsChat(page, "Wrenna");
+    await chatHolds(page, engine, botId, null);
+    await expect(page.getByTestId("composer-input")).toHaveValue(ASKED);
+    await picture(page, "new-bot-plain-create-unsent", { widths: true });
+    // Nothing goes by itself after it.
+    expect(engine.turns).toEqual([]);
+    await expect(page.getByTestId("composer-input")).toHaveValue(ASKED);
+
+    await engine.close();
+    recordHolds(engine, "Wrenna", botId, null);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3734: words typed while a Create waits, after its answer was lost, go unsent into the new bot's message field once it finishes by itself", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    // The first Create's answer is lost at once; it reaches the engine only once released.
+    const creates = await routeCreates(page, (turn) => ({ as: turn === 1 ? "late" : "go" }));
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Wrenna");
+    await expect(request(page)).toHaveValue("");
+    await dialog.getByTestId("create").click();
+    await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+    // Typed while it waits, with no press after.
+    await request(page).fill(ASKED);
+    creates.release();
+    await expect(dialog).toHaveCount(0);
+    expect(creates.ids).toHaveLength(2);
+    expect(creates.ids[1]).toBe(creates.ids[0]);
+
+    const botId = await madeOnClaude(engine, "Wrenna");
+    await inItsChat(page, "Wrenna");
+    await chatHolds(page, engine, botId, null);
+    await expect(page.getByTestId("composer-input")).toHaveValue(ASKED);
+
+    await engine.close();
+    recordHolds(engine, "Wrenna", botId, null);
+  } finally {
+    await engine.remove();
+  }
+});
 
 /** First setup, from the first run's Start: named, given its job, on Claude Code's subscription. */
 async function toFirstSetup(page: Page, name: string) {
@@ -489,9 +559,6 @@ const messagesTo = (engine: AccountsEngine, botId: string) =>
        WHERE tasks.bot_id = ? AND messages.role = 'person'`,
     botId,
   );
-
-const ASKED = "Sort my notes by topic.";
-const EDITED = "Sort my notes by date instead.";
 
 for (const [how, listing] of [
   ["late", "the bot it made"],

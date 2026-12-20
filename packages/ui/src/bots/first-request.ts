@@ -155,32 +155,45 @@ export function attemptAfter(
 export const attemptDone = (first = false) => remember(keptAt(first), null);
 
 /**
- * An edit made to the request since the Create and ask press that sent `sent`, for a Create that
- * went by itself: never sent by itself, it waits in the new bot's message field for a press of its
- * own. None when the field holds what was sent, or nothing; none after Create, which sends no
- * request and leaves the field as a press of it always does.
+ * Words typed in the request field that a press didn't send (#3734): a filled field with Create,
+ * which sends nothing; words typed while a Create waited, for the Create that went by itself; an
+ * edit made since a Create and ask press. Never sent by itself, they wait in the new bot's message
+ * field for a press of their own. None when the field holds what was sent, or nothing.
  */
-export const unsentEdit = (sent: string, field: string) =>
-  requestGiven(sent) && requestGiven(field) && requestText(field) !== requestText(sent)
-    ? requestText(field)
+export type UnsentDraft = { botId: string; text: string };
+
+export function unsentDraft(botId: string, sent: string, field: string): UnsentDraft | undefined {
+  return requestGiven(field) && requestText(field) !== requestText(sent)
+    ? { botId, text: requestText(field) }
     : undefined;
+}
+
+const placed = new WeakSet<UnsentDraft>();
+
+/**
+ * The words to put in the message field, once: the first time this carrier is placed, and null
+ * every time after, so a conversation drawn again never puts them there twice.
+ */
+export function placeOnce(draft: UnsentDraft): string | null {
+  if (placed.has(draft)) return null;
+  placed.add(draft);
+  return draft.text;
+}
 
 /**
  * The first request of a bot made with Create and ask, sent once in its main conversation as soon
  * as it opens, on the connection New bot was read on (`setup-ask.ts`). On the engine its message
  * id comes from the Create's (`attempt`), so the same Create never sends it twice. None for a
- * blank request. `unsent`: an edit made since the press (`unsentEdit`), put in the message field
- * as the request goes.
+ * blank request. Words the press didn't send go apart from it (`unsentDraft`).
  */
 export function firstRequestAsk(
   botId: string,
   request: string,
   stamp: GatewayStamp,
   attempt: Pick<CreateAttempt, "id"> | null,
-  unsent?: string,
 ): SetupAsk | undefined {
   const text = requestText(request);
   if (text === "") return undefined;
   const id = attempt ? `${attempt.id}:ask` : randomId();
-  return { botId, text, stamp, state: "send", id, request: true, ...(unsent ? { unsent } : {}) };
+  return { botId, text, stamp, state: "send", id, request: true };
 }

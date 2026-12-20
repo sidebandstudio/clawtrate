@@ -29,9 +29,10 @@ import {
   firstRequestAsk,
   keptAttempt,
   listedSince,
+  placeOnce,
   requestLine,
   unconfirmedWords,
-  unsentEdit,
+  unsentDraft,
 } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
@@ -282,30 +283,24 @@ describe("New bot's first request", () => {
     const edit = "Plan my month instead.";
     // Once a bot is listed, the try that goes by itself sends what the press sent, under its id:
     // the edit goes to the bot's message field, to send with a press of its own.
-    const ask = firstRequestAsk("ada", lost.request, STAMP, lost, unsentEdit(lost.request, edit));
-    expect(ask).toEqual({
+    expect(firstRequestAsk("ada", lost.request, STAMP, lost)).toEqual({
       botId: "ada",
       text: "Plan my week.",
       stamp: STAMP,
       state: "send",
       id: `${pressed.id}:ask`,
       request: true,
-      unsent: edit,
     });
+    expect(unsentDraft("ada", lost.request, ` ${edit}\n`)).toEqual({ botId: "ada", text: edit });
     // No edit, or none that changes what goes: nothing waits.
-    expect(unsentEdit("Plan my week.", "Plan my week.")).toBeUndefined();
-    expect(unsentEdit("Plan my week.", "\n Plan my week.  ")).toBeUndefined();
-    expect(unsentEdit("Plan my week.", " \n")).toBeUndefined();
-    expect(unsentEdit("Plan my week.", ` ${edit}\n`)).toBe(edit);
-    // Create sends nothing, and leaves the request as a Create always does.
-    expect(unsentEdit("", edit)).toBeUndefined();
-    expect(firstRequestAsk("ada", "", STAMP, lost, unsentEdit("", edit))).toBeUndefined();
-    // Pressed again with the edit: the edit is what that press sends, under the same id.
+    expect(unsentDraft("ada", "Plan my week.", "Plan my week.")).toBeUndefined();
+    expect(unsentDraft("ada", "Plan my week.", "\n Plan my week.  ")).toBeUndefined();
+    expect(unsentDraft("ada", "Plan my week.", " \n")).toBeUndefined();
+    // Pressed again with the edit: the edit is what that press sends, under the same id, and
+    // nothing waits.
     const again = attemptFor(lost, edit, ["otto"]);
     expect(again).toEqual({ ...lost, request: edit });
-    expect(
-      firstRequestAsk("ada", again.request, STAMP, again, unsentEdit(again.request, edit)),
-    ).toEqual({
+    expect(firstRequestAsk("ada", again.request, STAMP, again)).toEqual({
       botId: "ada",
       text: edit,
       stamp: STAMP,
@@ -313,6 +308,41 @@ describe("New bot's first request", () => {
       id: `${pressed.id}:ask`,
       request: true,
     });
+    expect(unsentDraft("ada", again.request, edit)).toBeUndefined();
+  });
+
+  it("#3734: Create sends nothing, and words in the request wait unsent in the new bot's message field", () => {
+    // A filled request with Create: nothing goes, the request waits.
+    const pressed = attemptFor(null, "", ["otto"]);
+    expect(firstRequestAsk("ada", pressed.request, STAMP, pressed)).toBeUndefined();
+    expect(unsentDraft("ada", pressed.request, "\nPlan my week. ")).toEqual({
+      botId: "ada",
+      text: "Plan my week.",
+    });
+    // A Create whose answer was lost, and words typed while it waited: the try that goes by
+    // itself sends nothing still, and the words wait.
+    const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."))!;
+    expect(lost.request).toBe("");
+    expect(firstRequestAsk("ada", lost.request, STAMP, lost)).toBeUndefined();
+    expect(unsentDraft("ada", lost.request, "Plan my month.")).toEqual({
+      botId: "ada",
+      text: "Plan my month.",
+    });
+    // An empty field leaves nothing to wait.
+    expect(unsentDraft("ada", "", "")).toBeUndefined();
+    expect(unsentDraft("ada", "", " \n ")).toBeUndefined();
+  });
+
+  it("#3734: words left unsent are put in the message field once, however often the chat is drawn", () => {
+    const draft = unsentDraft("ada", "", "Plan my week.")!;
+    expect(placeOnce(draft)).toBe("Plan my week.");
+    // Drawn again, or its effect run twice: nothing more is put there.
+    expect(placeOnce(draft)).toBeNull();
+    expect(placeOnce(draft)).toBeNull();
+    // A later Create's words are their own, placed once too, even when they read the same.
+    const next = unsentDraft("ada", "", "Plan my week.")!;
+    expect(placeOnce(next)).toBe("Plan my week.");
+    expect(placeOnce(next)).toBeNull();
   });
 
   it("#3734: first setup's Create goes under one id until it is answered, kept apart from New bot's", () => {

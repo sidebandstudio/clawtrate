@@ -130,6 +130,12 @@
   scroll-margin-block: 12px;
 }
 
+/* First setup's line names a longer button: it fills the field's width before it wraps, rather
+   than moving words down to even its last line. */
+.b-sheet[data-first] #b-request-line {
+  text-wrap: wrap;
+}
+
 /* A sentence under a title, or between blocks. */
 .b-lead {
   margin: 0 0 var(--space-4);

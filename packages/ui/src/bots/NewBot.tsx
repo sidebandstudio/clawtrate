@@ -65,7 +65,8 @@ import {
   listedSince,
   requestGiven,
   unconfirmedWords,
-  unsentEdit,
+  unsentDraft,
+  type UnsentDraft,
 } from "./first-request.ts";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import {
@@ -167,8 +168,11 @@ export function NewBot({
   onClose: () => void;
   /** Unused: it undid a bot made on the person's Claude plan, which the engine doesn't make. */
   onDeleteBot?: ((bot: { id: string; name: string; isDefault: boolean }) => void) | null;
-  /** `setup`: the first message for a bot made here, to send in its main conversation, or say isn't sent. */
-  onCreated: (botId: string, taskKey?: string, setup?: SetupAsk) => void;
+  /**
+   * `setup`: the first message for a bot made here, to send in its main conversation, or say isn't
+   * sent. `unsent`: words typed in the request that no press sent, to wait in its message field.
+   */
+  onCreated: (botId: string, taskKey?: string, setup?: SetupAsk, unsent?: UnsentDraft) => void;
   /** Whether this person may set the engine's agents up: Set up where no account is. */
   canSetUp?: boolean;
 }) {
@@ -268,6 +272,8 @@ export function NewBot({
   const [madeFirst, setMadeFirst] = useState<{ botId: string; name: string } | null>(null);
   // The first bot's ask to set up, held while its starters are made: sent once it opens.
   const madeSetup = useRef<SetupAsk | undefined>(undefined);
+  // With it, the words in the request that no press sent (#3734).
+  const madeUnsent = useRef<UnsentDraft | undefined>(undefined);
   const [starterRows, setStarterRows] = useState<Partial<Record<StarterBotId, StarterRow>>>({});
   const [startersBusy, setStartersBusy] = useState(false);
   const startersRef = useRef<HTMLDivElement>(null);
@@ -697,16 +703,16 @@ export function NewBot({
       announce(`Created ${name}`);
       // The first message goes on the connection this dialog was read on, or not at all: the
       // person's own request, if Create and ask sent one. Nothing else is sent, in first setup
-      // too: the job is the bot's own instructions already. An edit to the request made since the
-      // press waits, unsent, in the bot's message field.
+      // too: the job is the bot's own instructions already. Words in the request that no press
+      // sent (a Create's, or an edit since the press) wait, unsent, in the bot's message field.
       madeSetup.current = firstRequestAsk(
         botId,
         sent.request ?? "",
         { gatewayId: openedOn, target },
         tried,
-        unsentEdit(sent.request ?? "", draft.request ?? ""),
       );
-      if (opens) onCreated(botId, undefined, madeSetup.current);
+      madeUnsent.current = unsentDraft(botId, sent.request ?? "", draft.request ?? "");
+      if (opens) onCreated(botId, undefined, madeSetup.current, madeUnsent.current);
       return made;
     } catch (error) {
       // A Create whose answer was lost keeps its id for the next try, and says so above Create.
@@ -792,7 +798,7 @@ export function NewBot({
     rows$.current = settleCutShort(ticked, rows$.current);
     setStarterRows(rows$.current);
     if (!stands()) return;
-    if (allAdded) onCreated(botId, undefined, madeSetup.current);
+    if (allAdded) onCreated(botId, undefined, madeSetup.current, madeUnsent.current);
     else announce("Some starter bots weren’t added");
   };
   const retryStarter = async (id: StarterBotId) => {
@@ -973,7 +979,8 @@ export function NewBot({
         data-size="lg"
         disabled={startersBusy || !canSubmitHere}
         onClick={() => {
-          if (stands()) onCreated(madeFirst.botId, undefined, madeSetup.current);
+          if (stands())
+            onCreated(madeFirst.botId, undefined, madeSetup.current, madeUnsent.current);
         }}
         data-testid="create"
       >
