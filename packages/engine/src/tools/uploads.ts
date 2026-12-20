@@ -1,20 +1,21 @@
 // A person's file, taken in a piece at a time: `file.put.begin`, `file.put.piece` in order, then
 // `file.put.end`, which stores it in the engine's file store and puts it in its task, ready for a
-// message to carry. An upload belongs to the connection that began it; its bytes wait in
-// `<home>/uploads` until it ends, and nothing of an unfinished one outlives its connection, its
-// time, its task or the engine. Once it has ended, its end may be said again, by any caller who
-// may operate its task and from any connection, and answers the same file while that file is put
-// and not sent: an answer lost on the way leaves no file the client cannot name.
+// message to carry. An upload belongs to the connection that began it. Its bytes wait in
+// a staging folder under the home. Once stored, its end may be said again by any
+// caller who may operate its task, from any connection, and answers the same file while it is
+// put and not sent. An answer lost on the way leaves no file the client cannot name.
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
 import type { Payload } from "../types.ts";
 import { ARCHIVED } from "../turns/commands.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import type { FileStore } from "./files.ts";
+import { sweepUnused, type FileStore } from "./files.ts";
+import { checkWindowsFiles, prepareWindowsFiles } from "./windows-files.ts";
+import { windowsUploads, type WindowsUpload } from "./windows-uploads.ts";
 import {
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
@@ -56,18 +57,18 @@ export interface UploadsOptions {
 export interface Uploads {
   /** `file.put.begin`, `file.put.piece`, `file.put.end` and `file.drop`. */
   readonly callers: Record<string, DirectCall>;
-  /** Removes every unfinished upload and stops looking for files to expire. */
+  /** Ends every unfinished upload and stops looking for files to expire. */
   close(): void;
 }
 
 interface Upload {
+  readonly staged: WindowsUpload | undefined;
   readonly id: string;
   readonly taskId: string;
   readonly name: string;
   readonly size: number;
   /** Its connection's: it aborts when that connection closes. */
   readonly owner: AbortSignal;
-  readonly path: string;
   readonly hash: Hash;
   received: number;
   head: Buffer;
@@ -89,20 +90,22 @@ const NOT_OPEN = "That upload is not open.";
 export function createUploads(options: UploadsOptions): Uploads {
   const { record, files, sweep, home, clock } = options;
   const folder = join(home, "uploads");
-  // What a run that ended left unfinished.
-  rmSync(folder, { recursive: true, force: true });
+  const staging =
+    process.platform === "win32" ? windowsUploads(home, MAX_ENGINE_UPLOADS) : undefined;
+  if (!staging) rmSync(folder, { recursive: true, force: true });
   const open = new Map<string, Upload>();
   /** Each ended upload whose file is put and not sent, by its id; nothing of it is kept after. */
   const ended = new Map<string, Ended>();
-  let closed = false;
+  const closing = new AbortController();
 
   const remove = (upload: Upload): void => {
     if (open.get(upload.id) !== upload) return;
     open.delete(upload.id);
     upload.stop();
-    rmSync(upload.path, { force: true });
+    if (upload.staged) staging!.discard(upload.staged, upload.received);
+    else rmSync(join(folder, upload.id), { force: true });
   };
-  /** A piece or an end that breaks a rule ends its upload: nothing of it is left. */
+  /** A piece or an end that breaks a rule ends its upload. */
   const refuse = (upload: Upload, reason: string): Answered => {
     remove(upload);
     return { refused: reason };
@@ -115,9 +118,15 @@ export function createUploads(options: UploadsOptions): Uploads {
       at: clock.now(),
     });
 
-  const begin = (payload: Payload, owner: AbortSignal, caller?: Caller): Answered => {
+  // Check admission without touching the staging folder. Quota and task state can
+  // change while a Windows connection waits for the helper.
+  const admission = (
+    payload: Payload,
+    owner: AbortSignal,
+    caller?: Caller,
+  ): { refused: string } | { taskId: string; name: string; size: number; room: number } => {
     const { taskId, name, size } = payload;
-    if (closed || owner.aborted) return { refused: "The engine is closing." };
+    if (closing.signal.aborted || owner.aborted) return { refused: "The engine is closing." };
     if (typeof taskId !== "string") return { refused: "That task does not exist." };
     const refusedName = nameRefusal(name);
     if (refusedName !== undefined) return { refused: refusedName };
@@ -141,8 +150,8 @@ export function createUploads(options: UploadsOptions): Uploads {
       return { refused: "This task has no room for more files." };
     }
     const allComing = [...open.values()].reduce((sum, upload) => sum + upload.size, 0);
-    if (found.unsent + allComing + size > MAX_UNSENT_FILE_BYTES)
-      return { refused: TOO_MUCH_WAITING };
+    const room = MAX_UNSENT_FILE_BYTES - found.unsent - allComing - size;
+    if (room < 0) return { refused: TOO_MUCH_WAITING };
     const mine = [...open.values()].filter((upload) => upload.owner === owner).length;
     if (mine >= MAX_CONNECTION_UPLOADS) {
       return { refused: `At most ${MAX_CONNECTION_UPLOADS} files go up at once. Wait for one.` };
@@ -152,10 +161,31 @@ export function createUploads(options: UploadsOptions): Uploads {
     if (open.size >= places) {
       return { refused: "Too many files are going up right now. Try again in a moment." };
     }
-    const id = randomUUID();
-    const path = join(folder, id);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(path, new Uint8Array(), { flag: "wx", mode: 0o600 });
+    return { taskId, name: name as string, size, room };
+  };
+
+  const begin: DirectCall = async (payload, owner, caller) => {
+    let allowed = admission(payload, owner, caller);
+    if ("refused" in allowed) return allowed;
+    if (staging) {
+      const ready = prepareWindowsFiles(AbortSignal.any([owner, closing.signal]));
+      if (ready) {
+        await ready;
+        allowed = admission(payload, owner, caller);
+        if ("refused" in allowed) return allowed;
+      }
+      // fits may reclaim abandoned files. Nothing below here can yield before
+      // this upload takes its place and reserves its bytes.
+      if (!staging.fits(allowed.room, open)) return { refused: TOO_MUCH_WAITING };
+      checkWindowsFiles();
+    }
+    const { taskId, name, size } = allowed;
+    const staged = staging?.create();
+    const id = staged ? basename(staged.path) : randomUUID();
+    if (!staged) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, id), new Uint8Array(), { flag: "wx", mode: 0o600 });
+    }
     const gone = () => remove(upload);
     const cancel = clock.after(UPLOAD_OPEN_MINUTES * MINUTE_MS, gone);
     owner.addEventListener("abort", gone, { once: true });
@@ -167,10 +197,10 @@ export function createUploads(options: UploadsOptions): Uploads {
     const upload: Upload = {
       id,
       taskId,
-      name: name as string,
+      name,
       size,
       owner,
-      path,
+      staged,
       hash: createHash("sha256"),
       received: 0,
       head: Buffer.alloc(0),
@@ -205,7 +235,8 @@ export function createUploads(options: UploadsOptions): Uploads {
       return refuse(upload, "That is more than the file's size.");
     }
     try {
-      appendFileSync(upload.path, data);
+      if (upload.staged) staging!.append(upload.staged, data);
+      else appendFileSync(join(folder, upload.id), data);
     } catch (error) {
       remove(upload);
       throw error;
@@ -241,7 +272,11 @@ export function createUploads(options: UploadsOptions): Uploads {
     // The type is the bytes', never what the client said.
     const type = typeOf(upload.head, name);
     const hash = upload.hash.digest("hex");
-    files.holdFile(upload.path, hash);
+    if (upload.staged)
+      staging!.store(upload.staged, files, size, hash, (file) =>
+        sweepUnused(record, files, { ...file, size }),
+      );
+    else files.holdFile(join(folder, upload.id), hash);
     try {
       const result = commit("file.put", { taskId, name, type, size, hash });
       if (result.receipt.status === "refused")
@@ -266,8 +301,9 @@ export function createUploads(options: UploadsOptions): Uploads {
 
   /** Files put and not sent in their time are removed; nothing is written when there are none. */
   let stopExpiring = () => {};
-  const expire = (): void => {
-    if (closed) return;
+  const expire = (initial = false): void => {
+    if (closing.signal.aborted) return;
+    if (!initial) staging?.retry();
     const before = clock.now() - PUT_FILE_KEEP_MINUTES * MINUTE_MS;
     try {
       if (record.view((state) => state.unsentFiles(before).length > 0)) {
@@ -279,7 +315,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     }
     stopExpiring = clock.after(EXPIRE_EVERY_MS, expire);
   };
-  expire();
+  expire(true);
 
   // An unfinished upload goes with its task; an ended one's id, once its file is sent or gone.
   const unsubscribe = record.subscribe((event) => {
@@ -299,16 +335,18 @@ export function createUploads(options: UploadsOptions): Uploads {
       answer(payload, owner, caller);
   return {
     callers: {
-      "file.put.begin": call(begin),
+      "file.put.begin": begin,
       "file.put.piece": call(piece),
       "file.put.end": call(end),
       "file.drop": call(drop),
     },
     close() {
-      closed = true;
+      closing.abort();
       stopExpiring();
       unsubscribe();
+      staging?.retry();
       for (const upload of [...open.values()]) remove(upload);
+      staging?.close();
       ended.clear();
     },
   };

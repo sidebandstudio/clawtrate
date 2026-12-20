@@ -8,7 +8,7 @@
 // these are skipped (`files.test.ts` holds the cases for every system). The cases of a stored file
 // a sweep can't remove run on every system, with the system's refusal played by a stand-in, or in
 // an engine's own process by a folder in the store, which no system removes as a file.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
@@ -29,7 +29,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptedAgent, type AgentAdapter, type TurnFile } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { startEngine } from "../src/index.ts";
+import {
+  MAX_ENGINE_UPLOADS,
+  MAX_SENT_FILE_BYTES,
+  startEngine,
+  TOO_MUCH_WAITING,
+} from "../src/index.ts";
+import * as windowsFiles from "../src/tools/windows-files.ts";
+import { windowsUploads } from "../src/tools/windows-uploads.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -221,6 +228,13 @@ function refuseRemoving(codes: Record<string, string> | ((path: string) => strin
       const words = `${code}: refused, ${name} '${path}'`;
       throw Object.assign(new Error(words), { code, syscall: name, path });
     };
+  const change = windowsFiles.changeWindowsFile;
+  const native = vi
+    .spyOn(windowsFiles, "changeWindowsFile")
+    .mockImplementation((source, target, expected) => {
+      if (target) return change(source, target, expected);
+      refusing("discard", () => change(source, undefined, expected))(source.path);
+    });
   fs.rmSync = refusing("rm", rmSync) as typeof rmSync;
   fs.unlinkSync = refusing("unlink", unlinkSync) as typeof unlinkSync;
   syncBuiltinESMExports();
@@ -228,6 +242,7 @@ function refuseRemoving(codes: Record<string, string> | ((path: string) => strin
   const lift = (): void => {
     if (lifted) return;
     lifted = true;
+    native.mockRestore();
     fs.rmSync = rmSync;
     fs.unlinkSync = unlinkSync;
     syncBuiltinESMExports();
@@ -302,12 +317,13 @@ async function engine(home: string, logged: boolean | "throws" = true) {
       };
     },
   };
+  const clock = manualClock();
   const started = await startEngine({
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", adapter]]),
     env: {},
-    clock: manualClock(),
+    clock,
     ...(logged && {
       log: (line: string): void => {
         told.push(line);
@@ -316,7 +332,7 @@ async function engine(home: string, logged: boolean | "throws" = true) {
     }),
   });
   onTestFinished(() => started.close());
-  return { engine: started, given, told, peer: await owner(started.port) };
+  return { engine: started, clock, given, told, peer: await owner(started.port) };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -359,12 +375,25 @@ async function botAndTask(peer: Peer): Promise<{ botId: string; taskId: string }
 const newTask = async (peer: Peer, botId: string): Promise<string> =>
   made(await command(peer, "task.create", { botId, title: "Plan" }));
 
-/** A file put in one piece and ready to send: its id. */
-async function putFile(peer: Peer, taskId: string, name: string, bytes: Buffer): Promise<string> {
-  const begun = await ask(peer, "call", "file.put.begin", { taskId, name, size: bytes.length });
+/** Sends one piece and leaves the upload open. */
+async function beginFile(
+  peer: Peer,
+  taskId: string,
+  name: string,
+  bytes: Buffer,
+  size = bytes.length,
+): Promise<string> {
+  const begun = await ask(peer, "call", "file.put.begin", { taskId, name, size });
+  expect(begun).toMatchObject({ ok: true });
   const { uploadId } = begun.value as { uploadId: string };
   const piece = { uploadId, offset: 0, bytes: bytes.toString("base64") };
   expect(await ask(peer, "call", "file.put.piece", piece)).toMatchObject({ ok: true });
+  return uploadId;
+}
+
+/** A file put in one piece and ready to send: its id. */
+async function putFile(peer: Peer, taskId: string, name: string, bytes: Buffer): Promise<string> {
+  const uploadId = await beginFile(peer, taskId, name, bytes);
   const ended = await ask(peer, "call", "file.put.end", { uploadId });
   expect(ended).toMatchObject({ ok: true });
   return (ended.value as { fileId: string }).fileId;
@@ -722,6 +751,1167 @@ describe.runIf(process.platform === "win32")("a person's files on Windows", () =
       message: FILE_NOT_REMOVED_LINE,
     });
     expect(readdirSync(join(home, "files")).sort()).toEqual([kept, folder].sort());
+  }, 60_000);
+});
+
+describe.runIf(process.platform === "win32")("unfinished attachments on Windows", () => {
+  const bytes = Buffer.from("some of the notes\n");
+
+  // Leave real files as a crash would. A name alone cannot establish ownership.
+  function interrupted(home: string, count: number): string[] {
+    mkdirSync(home, { recursive: true });
+    const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
+    return Array.from({ length: count }, () => {
+      const file = staging.create();
+      staging.append(file, bytes);
+      return file.path;
+    });
+  }
+
+  async function uploadTask() {
+    const home = join(tempDir("engine-uploads-"), "home");
+    const running = await engine(home);
+    const { botId, taskId } = await botAndTask(running.peer);
+    return { ...running, home, folder: join(home, "uploads"), taskId, botId };
+  }
+
+  async function twoPieces(peer: Peer, taskId: string, home: string) {
+    const begun = await ask(peer, "call", "file.put.begin", {
+      taskId,
+      name: "notes.txt",
+      size: bytes.length,
+    });
+    expect(begun).toMatchObject({ ok: true });
+    const { uploadId } = begun.value as { uploadId: string };
+    const folders = readdirSync(home).filter(
+      (name) => name.startsWith("uploads") && existsSync(join(home, name, uploadId)),
+    );
+    expect(folders).toHaveLength(1);
+    const folder = join(home, folders[0]!);
+    const { user, lists } = accessOf([folder, join(folder, uploadId)]);
+    expect(lists).toEqual([
+      { flags: "", entries: [`(A;OICIID;FA;;;${user})`] },
+      { flags: "", entries: [`(A;ID;FA;;;${user})`] },
+    ]);
+    for (const [offset, data] of [
+      [0, bytes.subarray(0, 3)],
+      [3, bytes.subarray(3)],
+    ] as const)
+      expect(
+        await ask(peer, "call", "file.put.piece", {
+          uploadId,
+          offset,
+          bytes: data.toString("base64"),
+        }),
+      ).toMatchObject({ ok: true, value: { received: offset + data.length } });
+    expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: true });
+    expect(readFileSync(join(home, "files", sha256(bytes)))).toEqual(bytes);
+    return folder;
+  }
+
+  it("#2112: a two-piece upload after a restart inherits the private home again", async () => {
+    const home = privateHome();
+    const folder = join(home, "uploads");
+    const first = await engine(home);
+    const { taskId } = await botAndTask(first.peer);
+    await first.engine.close();
+    // A folder moved in from outside the private home can carry different inherited rules.
+    const other = join(tempDir("previous-staging-"), "old");
+    mkdirSync(other);
+    fs.renameSync(other, folder);
+    const { peer } = await engine(home);
+    expect(existsSync(folder)).toBe(false);
+    expect(await twoPieces(peer, taskId, home)).toBe(folder);
+  }, 60_000);
+
+  it("#2112: startup keeps unrelated notes and accepts an upload in a fresh private folder", async () => {
+    const home = privateHome();
+    const folder = join(home, "uploads");
+    mkdirSync(folder);
+    const other = join(folder, "notes.txt");
+    writeFileSync(other, "keep");
+    const { peer, engine: running } = await engine(home);
+    const { taskId } = await botAndTask(peer);
+    const fresh = await twoPieces(peer, taskId, home);
+    expect(fresh).not.toBe(folder);
+    await running.close();
+    expect(existsSync(fresh)).toBe(false);
+    expect(readdirSync(folder)).toEqual(["notes.txt"]);
+    expect(readFileSync(other, "utf8")).toBe("keep");
+  }, 60_000);
+
+  it("#2112: startup continues past an EPERM and retries only the refused upload", async () => {
+    const home = tempDir("engine-uploads-");
+    const folder = join(home, "uploads");
+    const paths = interrupted(home, 3).sort();
+    const refused = paths[0]!;
+    const lock = refuseRemoving({ [refused]: "EPERM" });
+    const { clock, peer } = await engine(home);
+    expect(lock.calls).toEqual(["discard EPERM"]);
+    expect(contents(folder)).toHaveLength(1);
+    expect(readFileSync(refused)).toEqual(bytes);
+    const { taskId } = await botAndTask(peer);
+    expect(await putFile(peer, taskId, "new.txt", bytes)).toBeTruthy();
+    lock.lift();
+    clock.advance(60_000);
+    expect(contents(folder)).toEqual([]);
+  });
+
+  it.each(["expiry", "disconnect", "shutdown"])(
+    "#2112: an EPERM during %s ends every upload and leaves only the refused file",
+    async (when) => {
+      const { engine: running, peer, taskId, folder, clock, home } = await uploadTask();
+      const leaving = await owner(running.port);
+      const id = await beginFile(leaving, taskId, "one.txt", bytes);
+      await beginFile(leaving, taskId, "two.txt", bytes);
+      const lock = refuseRemoving({ [join(folder, id)]: "EPERM" });
+      if (when === "shutdown") await running.close();
+      else if (when === "expiry") clock.advance(60_000);
+      else {
+        leaving.socket.close();
+        await vi.waitFor(() => expect(readdirSync(folder)).toEqual([id]));
+      }
+      expect(lock.calls).toContain("discard EPERM");
+      expect(readdirSync(folder)).toEqual([id]);
+      expect(readFileSync(join(folder, id))).toEqual(bytes);
+      lock.lift();
+      if (when === "shutdown") await engine(home);
+      else {
+        clock.advance(60_000);
+        expect(await putFile(peer, taskId, "new.txt", bytes)).toBeTruthy();
+      }
+      expect(contents(folder)).toEqual([]);
+    },
+  );
+
+  it("#2112: a folder removal refusal leaves the old folder alone at startup and the new one at shutdown", () => {
+    const home = tempDir("engine-uploads-");
+    const original = join(home, "uploads");
+    mkdirSync(original);
+    const remove = fs.rmdirSync;
+    const refused: string[] = [];
+    fs.rmdirSync = (path) => {
+      refused.push(String(path));
+      throw Object.assign(new Error("Cannot remove folder"), { code: "EPERM" });
+    };
+    syncBuiltinESMExports();
+    try {
+      const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
+      const upload = staging.create();
+      expect(staging.discard(upload, 0)).toBe(true);
+      staging.close();
+    } finally {
+      fs.rmdirSync = remove;
+      syncBuiltinESMExports();
+    }
+    expect(refused).toHaveLength(2);
+    expect(refused[0]).toBe(original);
+    expect(refused[1]).not.toBe(original);
+    expect(readdirSync(original)).toEqual([]);
+    expect(readdirSync(refused[1]!)).toEqual([]);
+  });
+
+  it("#2112: startup preserves a replacement and an unrelated UUID even after another restart", async () => {
+    const home = privateHome();
+    const folder = join(home, "uploads");
+    const old = interrupted(home, 1)[0]!;
+    const other = join(folder, randomUUID());
+    const unrelated = join(home, `uploads-${randomUUID()}`);
+    mkdirSync(unrelated);
+    fs.renameSync(old, join(home, "moved"));
+    writeFileSync(old, Buffer.alloc(bytes.length, 1));
+    writeFileSync(other, "unknown");
+    const first = await engine(home);
+    const { taskId } = await botAndTask(first.peer);
+    const firstFolder = await twoPieces(first.peer, taskId, home);
+    expect(firstFolder).not.toBe(folder);
+    await first.engine.close();
+    expect(existsSync(firstFolder)).toBe(false);
+    const second = await engine(home);
+    expect(existsSync(unrelated)).toBe(true);
+    expect(await twoPieces(second.peer, taskId, home)).not.toBe(folder);
+    expect(readFileSync(old)).toEqual(Buffer.alloc(bytes.length, 1));
+    expect(readFileSync(other, "utf8")).toBe("unknown");
+    expect(readFileSync(join(home, "moved"))).toEqual(bytes);
+  }, 60_000);
+
+  it("#2112: startup never removes an original file now in a different uploads folder", async () => {
+    const home = join(tempDir("engine-uploads-"), "home");
+    const old = interrupted(home, 1)[0]!;
+    const folder = join(home, "uploads");
+    fs.renameSync(folder, join(home, "moved"));
+    mkdirSync(folder);
+    fs.renameSync(join(home, "moved", readdirSync(join(home, "moved"))[0]!), old);
+    await engine(home);
+    expect(readFileSync(old)).toEqual(bytes);
+  });
+
+  it.each(["free", "busy", "replaced"])(
+    "#2112: a failed final read sweeps only the unclaimed original when the hash is %s",
+    async (state) => {
+      const { peer, taskId, home, clock } = await uploadTask();
+      const stored = join(home, "files", sha256(bytes));
+      const uploadId = await beginFile(peer, taskId, "first.txt", bytes);
+      const refusal = refuseRemoving(state === "busy" ? { [stored]: "EBUSY" } : {});
+      const open = fs.openSync;
+      let failed = false;
+      fs.openSync = (path, flags, mode) => {
+        if (path === stored && flags === "r") {
+          failed = true;
+          if (state === "replaced") {
+            fs.renameSync(stored, join(home, "first-copy"));
+            writeFileSync(stored, "different file");
+          }
+          throw Object.assign(new Error("Read failed"), { code: "EACCES" });
+        }
+        return open(path, flags, mode);
+      };
+      syncBuiltinESMExports();
+      try {
+        expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+      } finally {
+        fs.openSync = open;
+        syncBuiltinESMExports();
+        refusal.lift();
+      }
+      expect(failed).toBe(true);
+      if (state === "free") {
+        expect(existsSync(stored)).toBe(false);
+        return;
+      }
+      if (state === "replaced") {
+        expect(readFileSync(stored, "utf8")).toBe("different file");
+        return;
+      }
+      expect(refusal.calls).toEqual(["discard EBUSY"]);
+      const before = lstatSync(stored, { bigint: true });
+      const fileId = await putFile(peer, taskId, "second.txt", bytes);
+      clock.advance(60_000);
+      expect(lstatSync(stored, { bigint: true }).ino).toBe(before.ino);
+      const read = await ask(peer, "read", "task.file", { taskId, fileId });
+      expect(Buffer.from((read.value as { bytes: string }).bytes, "base64")).toEqual(bytes);
+      expect(await ask(peer, "call", "file.drop", { fileId })).toMatchObject({ ok: true });
+      expect(existsSync(stored)).toBe(false);
+    },
+  );
+
+  it.each(["an upload", "a byte write"])(
+    "#2112: %s cannot replace a file that arrives at the hash just before publication",
+    async (kind) => {
+      const { peer, taskId, home, folder } = await uploadTask();
+      const stored = join(home, "files", sha256(bytes));
+      const change = windowsFiles.changeWindowsFile;
+      let arrived: bigint | undefined;
+      const other = Buffer.alloc(bytes.length, 2);
+      const move = vi
+        .spyOn(windowsFiles, "changeWindowsFile")
+        .mockImplementation((from, to, expected) => {
+          if (to?.path === stored) {
+            writeFileSync(stored, other, { flag: "wx" });
+            arrived = lstatSync(stored, { bigint: true }).ino;
+          }
+          change(from, to, expected);
+        });
+      try {
+        if (kind === "an upload") {
+          const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+          expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({
+            ok: false,
+          });
+        } else {
+          // A direct byte write now creates the hash exclusively. Race the
+          // create itself, as the upload case races its move above.
+          const open = fs.openSync;
+          fs.openSync = (path, flags, mode) => {
+            if (path === stored && flags === "wx") {
+              const fd = open(stored, "wx", 0o600);
+              try {
+                writeFileSync(fd, other);
+              } finally {
+                fs.closeSync(fd);
+              }
+              arrived = lstatSync(stored, { bigint: true }).ino;
+            }
+            return open(path, flags, mode);
+          };
+          syncBuiltinESMExports();
+          try {
+            expect(() => createFileStore(home).hold(bytes)).toThrow();
+          } finally {
+            fs.openSync = open;
+            syncBuiltinESMExports();
+          }
+        }
+      } finally {
+        move.mockRestore();
+      }
+      expect(lstatSync(stored, { bigint: true }).ino).toBe(arrived);
+      expect(readFileSync(stored)).toEqual(other);
+      expect(contents(join(home, "files"))).toEqual([sha256(bytes)]);
+      expect(contents(folder)).toEqual([]);
+    },
+  );
+
+  it.each(["another name", "another file", "other bytes"])(
+    "#2112: an upload with %s at the hash after the move receives no receipt",
+    async (kind) => {
+      const { peer, taskId, home } = await uploadTask();
+      const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+      const stored = join(home, "files", sha256(bytes));
+      const other = join(home, "other");
+      const change = windowsFiles.changeWindowsFile;
+      const move = vi
+        .spyOn(windowsFiles, "changeWindowsFile")
+        .mockImplementation((from, to, expected) => {
+          change(from, to, expected);
+          if (to?.path !== stored) return;
+          if (kind === "another name") linkSync(stored, other);
+          else if (kind === "another file") {
+            fs.renameSync(stored, other);
+            writeFileSync(stored, bytes);
+          } else writeFileSync(stored, Buffer.alloc(bytes.length, 1));
+        });
+      try {
+        expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+      } finally {
+        move.mockRestore();
+      }
+      expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({
+        ok: false,
+        reason: "That upload is not open.",
+      });
+      if (kind === "other bytes")
+        expect(readFileSync(stored)).toEqual(Buffer.alloc(bytes.length, 1));
+      else expect(readFileSync(other)).toEqual(bytes);
+    },
+  );
+
+  it.each(["expiry", "retry"])(
+    "#2112: swapping the upload after the last identity check at %s cannot delete its replacement",
+    async (when) => {
+      const { peer, taskId, home, folder, clock } = await uploadTask();
+      const id = await beginFile(peer, taskId, "notes.txt", bytes);
+      const path = join(folder, id);
+      if (when === "retry") {
+        const lock = refuseRemoving({ [path]: "EBUSY" });
+        clock.advance(60_000);
+        expect(lock.calls).toEqual(["discard EBUSY"]);
+        lock.lift();
+      }
+      const original = join(home, "moved");
+      const race = refuseRemoving((at) => {
+        if (at === path) {
+          fs.renameSync(at, original);
+          writeFileSync(at, "replacement");
+        }
+        return undefined;
+      });
+      clock.advance(60_000);
+      race.lift();
+      clock.advance(60_000);
+      expect(readFileSync(path, "utf8")).toBe("replacement");
+      expect(readFileSync(original)).toEqual(bytes);
+    },
+  );
+
+  function denyStat(path: string) {
+    const stat = fs.lstatSync;
+    let denied = false;
+    fs.lstatSync = new Proxy(stat, {
+      apply(target, self, args) {
+        if (args[0] === path) {
+          denied = true;
+          throw Object.assign(new Error("Stat failed"), { code: "EACCES" });
+        }
+        return Reflect.apply(target, self, args);
+      },
+    });
+    syncBuiltinESMExports();
+    return () => {
+      fs.lstatSync = stat;
+      syncBuiltinESMExports();
+      expect(denied).toBe(true);
+    };
+  }
+
+  it("#2112: startup skips an unreadable upload and still removes its neighbors", () => {
+    const home = tempDir("engine-uploads-");
+    const paths = interrupted(home, 3).sort();
+    const path = paths[0]!;
+    const lift = denyStat(path);
+    try {
+      windowsUploads(home, MAX_ENGINE_UPLOADS);
+    } finally {
+      lift();
+    }
+    expect(paths.filter((file) => existsSync(file))).toEqual([path]);
+    expect(readFileSync(path)).toEqual(bytes);
+    windowsUploads(home, MAX_ENGINE_UPLOADS);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("#2112: an unreadable directory at startup allows one rescan and at most four removals a minute", () => {
+    const home = tempDir("engine-uploads-");
+    const folder = join(home, "uploads");
+    const paths = interrupted(home, 5);
+    const open = new Map();
+    const read = fs.readdirSync;
+    let scans = 0;
+    fs.readdirSync = new Proxy(read, {
+      apply(target, self, args) {
+        if (args[0] === folder && ++scans <= 2)
+          throw Object.assign(new Error("Cannot list uploads"), { code: "EACCES" });
+        return Reflect.apply(target, self, args);
+      },
+    });
+    syncBuiltinESMExports();
+    try {
+      const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
+      const room = paths.length * bytes.length;
+      expect(staging.fits(room, open)).toBe(false);
+      staging.retry();
+      expect(staging.fits(room, open)).toBe(false);
+      expect(staging.fits(room, open)).toBe(false);
+      expect(scans).toBe(2);
+      staging.retry();
+      expect(staging.fits(room, open)).toBe(true);
+      expect(paths.filter((path) => existsSync(path))).toHaveLength(1);
+      expect(staging.fits(0, open)).toBe(false);
+      expect(staging.fits(bytes.length, open)).toBe(true);
+      expect(scans).toBe(3);
+      staging.retry();
+      expect(staging.fits(0, open)).toBe(true);
+      expect(paths.some((path) => existsSync(path))).toBe(false);
+    } finally {
+      fs.readdirSync = read;
+      syncBuiltinESMExports();
+    }
+  });
+
+  it("#2112: an incomplete startup scan blocks uploads until hidden and queued bytes are counted once", () => {
+    const home = tempDir("engine-uploads-");
+    const hidden = join(home, `uploads-${randomUUID()}`);
+    interrupted(home, 1);
+    fs.renameSync(join(home, "uploads"), hidden);
+    const note = join(hidden, "notes.txt");
+    writeFileSync(note, "keep");
+    const lock = refuseRemoving(() => "EBUSY");
+    const queued = interrupted(home, 1)[0]!;
+    lock.calls.length = 0;
+    const open = new Map();
+    const room = 2 * bytes.length;
+    const lift = denyStat(hidden);
+    let staging: ReturnType<typeof windowsUploads>;
+    try {
+      staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
+      expect(staging.fits(room, open)).toBe(false);
+      staging.retry();
+      expect(staging.fits(room, open)).toBe(false);
+      expect(lock.calls).toHaveLength(2);
+    } finally {
+      lift();
+    }
+
+    // A new minute permits one full accounting pass even while the queue is busy.
+    expect(staging.fits(room, open)).toBe(false);
+    staging.retry();
+    expect(staging.fits(room - 1, open)).toBe(false);
+    expect(staging.fits(room, open)).toBe(true);
+    expect(lock.calls).toHaveLength(3);
+    lock.lift();
+    staging.retry();
+    expect(existsSync(queued)).toBe(false);
+    expect(staging.fits(bytes.length - 1, open)).toBe(false);
+    expect(staging.fits(bytes.length, open)).toBe(true);
+    staging.retry();
+    expect(staging.fits(0, open)).toBe(true);
+    expect(readFileSync(note, "utf8")).toBe("keep");
+  });
+
+  // Reserve fifteen slots without writing the files. The sixteenth has exactly
+  // the room left by stored files and any bytes still waiting for cleanup.
+  async function fill(port: number, taskId: string, other: string, waiting: number) {
+    let peer = await owner(port);
+    for (let i = 0; i < 15; i++) {
+      if (i && i % 4 === 0) peer = await owner(port);
+      expect(
+        await ask(peer, "call", "file.put.begin", {
+          taskId: i < 8 ? taskId : other,
+          name: "open.txt",
+          size: MAX_SENT_FILE_BYTES,
+        }),
+      ).toMatchObject({ ok: true });
+    }
+    const last = (size: number) =>
+      ask(peer, "call", "file.put.begin", {
+        taskId: other,
+        name: "last.txt",
+        size,
+      });
+    const fits = MAX_SENT_FILE_BYTES - waiting;
+    expect(await last(fits + 1)).toMatchObject({ ok: false, reason: TOO_MUCH_WAITING });
+    expect(await last(fits)).toMatchObject({ ok: true });
+  }
+
+  it.each(["expiry", "end"])(
+    "#2112: EACCES on the first lookup at %s keeps exactly the received bytes charged",
+    async (when) => {
+      const { peer, engine: running, clock, botId, taskId, folder } = await uploadTask();
+      const other = await newTask(peer, botId);
+      const size = when === "expiry" ? bytes.length + 1 : bytes.length;
+      const uploadId = await beginFile(peer, taskId, "held.txt", bytes, size);
+      const path = join(folder, uploadId);
+      await beginFile(peer, taskId, "free.txt", bytes);
+      const lift = denyStat(path);
+      try {
+        if (when === "end")
+          expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({
+            ok: false,
+          });
+        clock.advance(60_000);
+      } finally {
+        lift();
+      }
+      expect(readdirSync(folder)).toEqual([uploadId]);
+      expect(readFileSync(path)).toEqual(bytes);
+      await fill(running.port, taskId, other, bytes.length);
+      clock.advance(60_000);
+      expect(contents(folder)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it.each(["before", "during", "after"])(
+    "#2112: a helper timeout %s the source rename keeps one charge and leaves a replacement alone",
+    (when) => {
+      const home = tempDir("engine-uploads-");
+      const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
+      const upload = staging.create();
+      staging.append(upload, bytes);
+      const files = createFileStore(home);
+      const hash = sha256(bytes);
+      const change = windowsFiles.changeWindowsFile;
+      let original = upload.path;
+      let replacement = "";
+      let moves = 0;
+      let finishMove: (() => void) | undefined;
+      const helper = vi.spyOn(windowsFiles, "changeWindowsFile").mockImplementation((from, to) => {
+        if (to) {
+          moves++;
+          const finish = () => {
+            if (when !== "before") {
+              change(from, to);
+              original = to.path;
+            }
+            replacement = when === "before" ? to.path : from.path;
+            writeFileSync(replacement, "keep", { flag: "wx" });
+          };
+          if (when === "during") finishMove = finish;
+          else finish();
+          throw Object.assign(new Error("Lost reply"), { code: "EIO" });
+        }
+        if (from.path === original) throw Object.assign(new Error("Busy"), { code: "EBUSY" });
+        change(from);
+      });
+      try {
+        expect(() =>
+          staging.store(upload, files, bytes.length, hash, () => {
+            throw new Error("An unpublished upload cannot trigger a store sweep");
+          }),
+        ).toThrow("Lost reply");
+      } finally {
+        helper.mockRestore();
+      }
+      // The helper may have been in flight when the first discard failed.
+      finishMove?.();
+      expect(moves).toBe(1);
+      expect(existsSync(files.path(hash))).toBe(false);
+      expect(readFileSync(original)).toEqual(bytes);
+      const open = new Map();
+      expect(staging.fits(bytes.length - 1, open)).toBe(false);
+      expect(staging.fits(bytes.length, open)).toBe(true);
+      staging.retry();
+      expect(existsSync(original)).toBe(false);
+      expect(readFileSync(replacement, "utf8")).toBe("keep");
+      expect(staging.fits(0, open)).toBe(true);
+    },
+  );
+
+  it("#2112: a failed batch keeps overflow charged through an incomplete scan and retries four at a time", () => {
+    const home = tempDir("engine-uploads-");
+    const paths = interrupted(home, MAX_ENGINE_UPLOADS + 1).sort();
+    const lock = refuseRemoving((path) => (paths.includes(path) ? "EPERM" : undefined));
+    const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
+    const open = new Map();
+    expect(staging.fits(paths.length * bytes.length - 1, open)).toBe(false);
+    expect(staging.fits(paths.length * bytes.length, open)).toBe(true);
+    expect(lock.calls).toHaveLength(paths.length);
+    lock.lift();
+    staging.retry();
+    const left = () => paths.filter((path) => existsSync(path));
+    expect(left()).toHaveLength(paths.length - 4);
+    for (let i = 0; i < 4; i++) staging.retry();
+    expect(left()).toHaveLength(1);
+    const lift = denyStat(left()[0]!);
+    try {
+      expect(staging.fits(0, open)).toBe(false);
+    } finally {
+      lift();
+    }
+    expect(staging.fits(bytes.length - 1, open)).toBe(false);
+    staging.retry();
+    expect(staging.fits(0, open)).toBe(true);
+    expect(left()).toHaveLength(0);
+  });
+
+  it("#2112: EACCES during a busy upload's retry keeps every waiting byte charged", () => {
+    const home = tempDir("engine-uploads-");
+    const staging = windowsUploads(home, MAX_ENGINE_UPLOADS);
+    const upload = staging.create();
+    staging.append(upload, bytes);
+    const lock = refuseRemoving({ [upload.path]: "EBUSY" });
+    expect(staging.discard(upload, bytes.length)).toBe(false);
+    lock.lift();
+    const open = new Map();
+    const lift = denyStat(upload.path);
+    try {
+      staging.retry();
+    } finally {
+      lift();
+    }
+    expect(readFileSync(upload.path)).toEqual(bytes);
+    expect(staging.fits(bytes.length - 1, open)).toBe(false);
+    expect(staging.fits(bytes.length, open)).toBe(true);
+    staging.retry();
+    expect(existsSync(upload.path)).toBe(false);
+    expect(staging.fits(0, open)).toBe(true);
+  });
+
+  it("#2112: a bot can store bytes without waiting for a Windows upload helper", () => {
+    const home = join(tempDir("engine-direct-file-"), "home");
+    const store = createFileStore(home);
+    const helper = vi.spyOn(windowsFiles, "changeWindowsFile").mockImplementation(() => {
+      throw new Error("No upload helper.");
+    });
+    try {
+      const hash = store.hold(bytes);
+      expect(hash).toBe(sha256(bytes));
+      expect(readFileSync(store.path(hash))).toEqual(bytes);
+      const first = lstatSync(store.path(hash), { bigint: true });
+      expect(store.hold(bytes)).toBe(hash);
+      expect(lstatSync(store.path(hash), { bigint: true }).ino).toBe(first.ino);
+      expect(helper).not.toHaveBeenCalled();
+      store.release(hash);
+      store.release(hash);
+      store.sweep(() => false);
+      expect(existsSync(store.path(hash))).toBe(false);
+    } finally {
+      helper.mockRestore();
+    }
+  });
+
+  it("#2112: a direct write refuses a junction in place of the file store", () => {
+    const root = tempDir("engine-direct-link-");
+    const home = join(root, "home");
+    const outside = join(root, "outside");
+    mkdirSync(home);
+    mkdirSync(outside);
+    symlinkSync(outside, join(home, "files"), "junction");
+    const store = createFileStore(home);
+    expect(() => store.hold(bytes)).toThrow();
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it("#2112: an interrupted direct write releases its hold for the next sweep", () => {
+    const store = createFileStore(join(tempDir("engine-direct-flush-"), "home"));
+    const path = store.path(sha256(bytes));
+    const flush = fs.fsyncSync;
+    fs.fsyncSync = () => {
+      throw new Error("Flush failed");
+    };
+    syncBuiltinESMExports();
+    try {
+      expect(() => store.hold(bytes)).toThrow("Flush failed");
+    } finally {
+      fs.fsyncSync = flush;
+      syncBuiltinESMExports();
+    }
+    expect(existsSync(path)).toBe(true);
+    store.sweep(() => false);
+    expect(existsSync(path)).toBe(false);
+    expect(store.hold(bytes)).toBe(sha256(bytes));
+  });
+
+  it("#2112: neither an upload nor a direct byte write reuses a same-length edit in the store", async () => {
+    const { peer, taskId, home } = await uploadTask();
+    const store = createFileStore(home);
+    const hash = store.hold(bytes);
+    const edited = Buffer.alloc(bytes.length, 1);
+    writeFileSync(store.path(hash), edited);
+    expect(() => store.hold(bytes)).toThrow();
+    const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+    expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+    store.sweep(() => false);
+    expect(readFileSync(store.path(hash))).toEqual(edited);
+    store.release(hash);
+    store.sweep(() => false);
+    expect(existsSync(store.path(hash))).toBe(false);
+  });
+
+  it("#2112: a successful move that carries a same-length edit cannot publish it or damage a duplicate", async () => {
+    const { home, folder, peer, taskId } = await uploadTask();
+    const stored = join(home, "files", sha256(bytes));
+    for (const duplicate of [false, true]) {
+      if (duplicate) await putFile(peer, taskId, "original.txt", bytes);
+      const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+      const path = join(folder, uploadId);
+      let moved = false;
+      const change = windowsFiles.changeWindowsFile;
+      const move = vi
+        .spyOn(windowsFiles, "changeWindowsFile")
+        .mockImplementation((from, to, expected) => {
+          if (from.path === path && to) writeFileSync(path, Buffer.alloc(bytes.length, 1));
+          change(from, to, expected);
+          if (from.path === path && to) moved = true;
+        });
+      try {
+        expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+      } finally {
+        move.mockRestore();
+      }
+      expect(moved).toBe(true);
+      expect(contents(folder)).toEqual([]);
+      if (duplicate) expect(readFileSync(stored)).toEqual(bytes);
+      else expect(contents(join(home, "files"))).toEqual([]);
+    }
+  });
+
+  it("#2112: an edit to the private copy during publication leaves no file or receipt", async () => {
+    const { peer, taskId, home, folder } = await uploadTask();
+    const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+    const stored = join(home, "files", sha256(bytes));
+    let changed = false;
+    const change = windowsFiles.changeWindowsFile;
+    const move = vi
+      .spyOn(windowsFiles, "changeWindowsFile")
+      .mockImplementation((from, to, expected) => {
+        if (to?.path === stored) {
+          expect(from.path).not.toBe(join(folder, uploadId));
+          writeFileSync(from.path, Buffer.alloc(bytes.length, 1));
+          changed = true;
+        }
+        change(from, to, expected);
+      });
+    try {
+      expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+    } finally {
+      move.mockRestore();
+    }
+    expect(changed).toBe(true);
+    expect(contents(join(home, "files"))).toEqual([]);
+    expect(contents(folder)).toEqual([]);
+    expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({
+      ok: false,
+      reason: "That upload is not open.",
+    });
+    await putFile(peer, taskId, "notes.txt", bytes);
+    expect(readFileSync(stored)).toEqual(bytes);
+  });
+
+  it("#2112: a writer holding the upload cannot edit the stored copy through its old handle", async () => {
+    const { home, folder, peer, taskId } = await uploadTask();
+    const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+    const fd = fs.openSync(join(folder, uploadId), "r+");
+    try {
+      expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: true });
+      fs.writeFileSync(fd, Buffer.alloc(bytes.length, 1));
+      expect(readFileSync(join(home, "files", sha256(bytes)))).toEqual(bytes);
+    } finally {
+      fs.closeSync(fd);
+    }
+  });
+
+  it("#2112: a lock lasting past ten retries lets another private upload finish before and after release", async () => {
+    const home = privateHome();
+    const path = interrupted(home, 1)[0]!;
+    const held = refuseRemoving({ [path]: "EBUSY" });
+    const running = await engine(home);
+    for (let minute = 0; minute < 12; minute++) running.clock.advance(60_000);
+    expect(held.calls).toHaveLength(11);
+    const peer = await owner(running.engine.port);
+    const { taskId } = await botAndTask(peer);
+    expect(await twoPieces(peer, taskId, home)).not.toBe(join(home, "uploads"));
+    expect(readFileSync(path)).toEqual(bytes);
+    held.lift();
+    expect(await twoPieces(peer, taskId, home)).not.toBe(join(home, "uploads"));
+    await running.engine.close();
+    await engine(home);
+    expect(existsSync(path)).toBe(false);
+  }, 60_000);
+
+  it("#2112: locked uploads, including overflow and exhausted retries, count toward the waiting limit", async () => {
+    const home = join(tempDir("engine-uploads-"), "home");
+    const paths = interrupted(home, MAX_ENGINE_UPLOADS + 1);
+    const held = refuseRemoving((path) => (paths.includes(path) ? "EBUSY" : undefined));
+    const running = await engine(home);
+    const { botId, taskId } = await botAndTask(running.peer);
+    const other = await newTask(running.peer, botId);
+    const third = await newTask(running.peer, botId);
+    await putFile(running.peer, third, "kept.txt", Buffer.from("x"));
+
+    const reserve = (locked: number) =>
+      fill(running.engine.port, taskId, other, 1 + locked * bytes.length);
+    await reserve(paths.length);
+    for (let minute = 0; minute < 41; minute++) running.clock.advance(60_000);
+    expect(held.calls).toHaveLength(paths.length + 10 * MAX_ENGINE_UPLOADS);
+    await reserve(paths.length);
+    held.lift();
+    running.clock.advance(60_000);
+    // Reclaim only the next four when a new upload actually needs their space.
+    await reserve(paths.length - 4);
+    expect(paths.filter((path) => existsSync(path))).toHaveLength(paths.length - 4);
+  }, 60_000);
+
+  it("#2112: a same-length edit before the last call cannot enter the store under the old hash", async () => {
+    const { folder, home, peer, taskId } = await uploadTask();
+    const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+    const path = join(folder, uploadId);
+    const before = lstatSync(path, { bigint: true });
+    writeFileSync(path, Buffer.alloc(bytes.length, 1));
+    expect(lstatSync(path, { bigint: true }).ino).toBe(before.ino);
+    expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+    expect(contents(join(home, "files"))).toEqual([]);
+    expect(contents(folder)).toEqual([]);
+  });
+
+  it("#2112: a refused move to the store leaves a replacement at the upload path alone", async () => {
+    const { peer, taskId, home, folder } = await uploadTask();
+    const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+    const path = join(folder, uploadId);
+    const change = windowsFiles.changeWindowsFile;
+    const move = vi
+      .spyOn(windowsFiles, "changeWindowsFile")
+      .mockImplementation((from, to, expected) => {
+        if (from.path === path && to) {
+          fs.renameSync(path, join(home, "moved"));
+          writeFileSync(path, "replacement");
+        }
+        change(from, to, expected);
+      });
+    try {
+      expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+    } finally {
+      move.mockRestore();
+    }
+    expect(readFileSync(path, "utf8")).toBe("replacement");
+    expect(contents(join(home, "files"))).toEqual([]);
+  });
+
+  it("#2112: a locked duplicate leaves the original readable and retries just the upload", async () => {
+    const { peer, clock, taskId, home, folder } = await uploadTask();
+    const fileId = await putFile(peer, taskId, "a.txt", bytes);
+    const uploadId = await beginFile(peer, taskId, "b.txt", bytes);
+    const held = await holdOpen(join(folder, uploadId), "Read");
+    expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+    expect(await held.release()).toBe(sha256(bytes));
+    clock.advance(60_000);
+    expect(contents(folder)).toEqual([]);
+    const read = await ask(peer, "read", "task.file", { taskId, fileId });
+    expect(Buffer.from((read.value as { bytes: string }).bytes, "base64")).toEqual(bytes);
+    expect(readFileSync(join(home, "files", sha256(bytes)))).toEqual(bytes);
+  }, 60_000);
+
+  it("#2112: a locked first piece ends the upload and removes its bytes after release", async () => {
+    const { peer, clock, taskId, folder } = await uploadTask();
+    const begun = await ask(peer, "call", "file.put.begin", {
+      taskId,
+      name: "a.txt",
+      size: bytes.length,
+    });
+    const { uploadId } = begun.value as { uploadId: string };
+    const held = await holdOpen(join(folder, uploadId), "None");
+    const piece = { uploadId, offset: 0, bytes: bytes.toString("base64") };
+    expect(await ask(peer, "call", "file.put.piece", piece)).toMatchObject({ ok: false });
+    expect(await held.release()).toBe(sha256(""));
+    expect(await ask(peer, "call", "file.put.piece", piece)).toMatchObject({ ok: false });
+    clock.advance(60_000);
+    expect(contents(folder)).toEqual([]);
+  }, 60_000);
+
+  it("#2112: disconnect ends a locked upload and cleanup removes the file once released", async () => {
+    const { peer, clock, engine: running, taskId, folder } = await uploadTask();
+    const leaving = await owner(running.port);
+    const uploadId = await beginFile(leaving, taskId, "notes.txt", bytes);
+    const held = await holdOpen(join(folder, uploadId), "None");
+    await beginFile(leaving, taskId, "more.txt", bytes);
+    leaving.socket.close();
+    await vi.waitFor(() => expect(readdirSync(folder)).toEqual([uploadId]));
+    expect(await held.release()).toBe(sha256(bytes));
+    clock.advance(60_000);
+    expect(contents(folder)).toEqual([]);
+    expect(await putFile(peer, taskId, "notes.txt", bytes)).toBeTruthy();
+  }, 60_000);
+
+  it("#2112: cleanup retries four locked files a minute and leaves overflow for restart", async () => {
+    const home = join(tempDir("engine-uploads-"), "home");
+    const folder = join(home, "uploads");
+    const paths = interrupted(home, 17);
+    const attempts: string[] = [];
+    let stillHeld: string | undefined;
+    const refusal = refuseRemoving((path) => {
+      if (!paths.includes(path) || (stillHeld && path !== stillHeld)) return;
+      attempts.push(path);
+      return "EBUSY";
+    });
+    const first = await engine(home);
+    expect(attempts).toHaveLength(17);
+    for (let round = 0; round < 2; round++) {
+      attempts.length = 0;
+      for (let minute = 1; minute <= 4; minute++) {
+        first.clock.advance(60_000);
+        expect(attempts).toHaveLength(4 * minute);
+      }
+      expect(new Set(attempts).size).toBe(16);
+    }
+    // A permanent lock also gives up its place after ten retries, two already tried.
+    stillHeld = attempts[0];
+    attempts.length = 0;
+    for (let minute = 0; minute < 15; minute++) first.clock.advance(60_000);
+    expect(attempts).toHaveLength(8);
+    refusal.lift();
+    expect(readdirSync(folder)).toHaveLength(2);
+    await first.engine.close();
+    expect(readdirSync(folder)).toHaveLength(2);
+    await engine(home);
+    expect(contents(folder)).toEqual([]);
+  });
+
+  it("#2112: expiring or finishing an upload leaves its replacement alone", async () => {
+    const { home, folder, peer, clock, taskId } = await uploadTask();
+    const expiring = await beginFile(peer, taskId, "old.txt", bytes);
+    const ending = await beginFile(peer, taskId, "notes.txt", bytes);
+    for (const id of [expiring, ending]) {
+      fs.renameSync(join(folder, id), join(home, id));
+      writeFileSync(join(folder, id), "replacement");
+    }
+    expect(await ask(peer, "call", "file.put.end", { uploadId: ending })).toMatchObject({
+      ok: false,
+    });
+    clock.advance(60_000);
+    for (const id of [expiring, ending])
+      expect(readFileSync(join(folder, id), "utf8")).toBe("replacement");
+    expect(contents(join(home, "files"))).toEqual([]);
+  });
+
+  it("#2112: a changed creation time or a second name stops an upload from entering the store", async () => {
+    const { home, folder, peer, taskId } = await uploadTask();
+    const changed = await beginFile(peer, taskId, "changed.txt", bytes);
+    const linked = await beginFile(peer, taskId, "linked.txt", bytes);
+    // Model a reused file number without relying on when Windows will actually reuse one.
+    const path = join(folder, changed);
+    const before = lstatSync(path, { bigint: true });
+    powershell("[IO.File]::SetCreationTimeUtc($env:CLAWTRATE_FILE,[datetime]::new(2001,1,1))", {
+      CLAWTRATE_FILE: path,
+    });
+    const after = lstatSync(path, { bigint: true });
+    expect([after.dev, after.ino]).toEqual([before.dev, before.ino]);
+    expect(after.birthtimeNs).not.toBe(before.birthtimeNs);
+    linkSync(join(folder, linked), join(home, "other"));
+    for (const uploadId of [changed, linked]) {
+      expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: false });
+      expect(readFileSync(join(folder, uploadId))).toEqual(bytes);
+    }
+    expect(contents(join(home, "files"))).toEqual([]);
+  }, 60_000);
+
+  it("#2112: a piece neither recreates a missing upload nor appends to a replacement", async () => {
+    const { home, peer, taskId } = await uploadTask();
+    for (const replace of [false, true]) {
+      const begun = await ask(peer, "call", "file.put.begin", {
+        taskId,
+        name: "notes.txt",
+        size: bytes.length,
+      });
+      const { uploadId } = begun.value as { uploadId: string };
+      const path = join(home, "uploads", uploadId);
+      fs.renameSync(path, join(home, uploadId));
+      if (replace) writeFileSync(path, "replacement");
+      const piece = { uploadId, offset: 0, bytes: bytes.toString("base64") };
+      expect(await ask(peer, "call", "file.put.piece", piece)).toMatchObject({ ok: false });
+      expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({
+        ok: false,
+        reason: "That upload is not open.",
+      });
+      if (replace) expect(readFileSync(path, "utf8")).toBe("replacement");
+      else expect(existsSync(path)).toBe(false);
+    }
+  });
+
+  it.each(["folder", "junction"])(
+    "#2112: changing uploads to another %s prevents writing, storing or deleting files there",
+    async (kind) => {
+      const { home, folder, peer, clock, taskId } = await uploadTask();
+      const moved = join(home, "moved");
+      const pending = await beginFile(peer, taskId, "held.txt", bytes);
+      const refusal = refuseRemoving({ [join(folder, pending)]: "EBUSY" });
+      clock.advance(60_000);
+      expect(refusal.calls).toEqual(["discard EBUSY"]);
+      refusal.lift();
+      const expiring = await beginFile(peer, taskId, "old.txt", bytes);
+      const ending = await beginFile(peer, taskId, "notes.txt", bytes);
+      fs.renameSync(folder, moved);
+      if (kind === "junction") symlinkSync(moved, folder, "junction");
+      else {
+        mkdirSync(folder);
+        for (const id of [pending, expiring, ending])
+          fs.renameSync(join(moved, id), join(folder, id));
+      }
+      expect(await ask(peer, "call", "file.put.end", { uploadId: ending })).toMatchObject({
+        ok: false,
+      });
+      expect(
+        await ask(peer, "call", "file.put.begin", { taskId, name: "new.txt", size: 1 }),
+      ).toMatchObject({ ok: false });
+      clock.advance(60_000);
+      expect(readdirSync(folder).sort()).toEqual([pending, expiring, ending].sort());
+      expect(contents(join(home, "files"))).toEqual([]);
+    },
+  );
+
+  it("#2112: missing uploads and a missing folder stay gone until a new upload begins", async () => {
+    const { folder, peer, clock, taskId } = await uploadTask();
+    const held = await beginFile(peer, taskId, "held.txt", bytes);
+    const refusal = refuseRemoving({ [join(folder, held)]: "EBUSY" });
+    clock.advance(60_000);
+    refusal.lift();
+    const ending = await beginFile(peer, taskId, "notes.txt", bytes);
+    fs.unlinkSync(join(folder, held));
+    fs.unlinkSync(join(folder, ending));
+    fs.rmdirSync(folder);
+    expect(await ask(peer, "call", "file.put.end", { uploadId: ending })).toMatchObject({
+      ok: false,
+    });
+    clock.advance(60_000);
+    expect(existsSync(folder)).toBe(false);
+    expect(await putFile(peer, taskId, "new.txt", bytes)).toBeTruthy();
+  });
+
+  it("#2112: startup leaves a file that arrives as the last unfinished upload goes", async () => {
+    const home = join(tempDir("engine-uploads-"), "home");
+    const folder = join(home, "uploads");
+    const old = interrupted(home, 1)[0]!;
+    const arrival = refuseRemoving((path) => {
+      if (path === old) writeFileSync(join(folder, "new"), "new");
+      return undefined;
+    });
+    await engine(home);
+    arrival.lift();
+    expect(readdirSync(folder)).toEqual(["new"]);
+  });
+
+  it("#2112: an idle upload held open expires and the next attachment reaches the bot", async () => {
+    const running = await uploadTask();
+    const { peer, clock, home, folder, taskId } = running;
+    const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+    const held = await holdOpen(join(folder, uploadId), "Read");
+    await beginFile(peer, taskId, "notes.txt", bytes);
+    clock.advance(60_000);
+    expect(readdirSync(folder)).toEqual([uploadId]);
+    expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({
+      ok: false,
+      reason: "That upload is not open.",
+    });
+    expect(await held.release()).toBe(sha256(bytes));
+
+    // The next cleanup must leave an upload still in progress alone.
+    clock.advance(30_000);
+    const next = await beginFile(peer, taskId, "notes.txt", bytes);
+    clock.advance(30_000);
+    expect(readdirSync(folder)).toEqual([next]);
+    const ended = await ask(peer, "call", "file.put.end", { uploadId: next });
+    expect(ended).toMatchObject({ ok: true });
+    const { fileId } = ended.value as { fileId: string };
+    const [file] = await sent(running, taskId, [fileId], 1);
+    expect(file?.path).toBe(join(home, "task-files", taskId, fileId, "notes.txt"));
+    expect(readByWindows([file!.path])).toEqual([sha256(bytes)]);
+  }, 60_000);
+
+  it("#2112: a locked upload that cannot be stored stays unsent and is removed once released", async () => {
+    const { home, folder, peer, clock, taskId } = await uploadTask();
+    const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+    const path = join(folder, uploadId);
+    const held = await holdOpen(path, "Read");
+    expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({
+      ok: false,
+      reason: "failed",
+    });
+    expect(await held.release()).toBe(sha256(bytes));
+    clock.advance(60_000);
+    expect(existsSync(path)).toBe(false);
+    expect(contents(join(home, "files"))).toEqual([]);
+    expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({
+      ok: false,
+      reason: "That upload is not open.",
+    });
+  }, 60_000);
+
+  it("#2112: deleting a task ends its locked upload and cleanup leaves a replacement alone", async () => {
+    const { home, folder, peer, clock, taskId } = await uploadTask();
+    const uploadId = await beginFile(peer, taskId, "notes.txt", bytes);
+    const path = join(folder, uploadId);
+    const held = await holdOpen(path, "Read");
+    await beginFile(peer, taskId, "another.txt", bytes);
+    await deleted(peer, taskId);
+    expect(readdirSync(folder)).toEqual([uploadId]);
+    expect(await held.release()).toBe(sha256(bytes));
+    fs.renameSync(path, join(home, "moved"));
+    writeFileSync(path, "replacement");
+    clock.advance(60_000);
+    expect(readFileSync(path, "utf8")).toBe("replacement");
+  }, 60_000);
+
+  it("#2112: shutdown removes other uploads around a replacement without deleting it", async () => {
+    const { peer, taskId, home, folder, engine: running } = await uploadTask();
+    await beginFile(peer, taskId, "one.txt", bytes);
+    const id = await beginFile(peer, taskId, "two.txt", bytes);
+    await beginFile(peer, taskId, "three.txt", bytes);
+    const path = join(folder, id);
+    fs.renameSync(path, join(home, "moved"));
+    writeFileSync(path, "replacement");
+    await running.close();
+    expect(readdirSync(folder)).toEqual([id]);
+    expect(readFileSync(path, "utf8")).toBe("replacement");
+    expect(readFileSync(join(home, "moved"))).toEqual(bytes);
+  });
+
+  it("#2112: the engine closes and restarts while a program holds an unfinished upload open", async () => {
+    const home = privateHome();
+    const folder = join(home, "uploads");
+    const first = await engine(home);
+    const { taskId } = await botAndTask(first.peer);
+    const uploadId = await beginFile(first.peer, taskId, "notes.txt", bytes);
+    const held = await holdOpen(join(folder, uploadId), "Read");
+    await beginFile(first.peer, taskId, "notes.txt", bytes);
+    const other = await beginFile(first.peer, taskId, "other.txt", bytes);
+    fs.renameSync(join(folder, other), join(home, other));
+    await first.engine.close();
+    expect(readdirSync(folder)).toEqual([uploadId]);
+
+    // A crash may also leave an ordinary upload behind.
+    fs.renameSync(join(home, other), join(folder, other));
+    const second = await engine(home);
+    expect(readdirSync(folder)).toEqual([uploadId]);
+    expect(await ask(second.peer, "call", "file.put.end", { uploadId })).toMatchObject({
+      ok: false,
+      reason: "That upload is not open.",
+    });
+    const fresh = await twoPieces(second.peer, taskId, home);
+    expect(fresh).not.toBe(folder);
+    expect(readdirSync(folder)).toEqual([uploadId]);
+    expect(await held.release()).toBe(sha256(bytes));
+    second.clock.advance(60_000);
+    expect(contents(folder)).toEqual([]);
+    expect(await twoPieces(second.peer, taskId, home)).toBe(fresh);
   }, 60_000);
 });
 

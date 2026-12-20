@@ -3,12 +3,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -513,11 +514,20 @@ describe("putting a file", () => {
       offset: 0,
       bytes: TEXT.subarray(0, 4).toString("base64"),
     });
+    // Keep another real upload across the stop, with its original file and folder identities.
+    const other = await call(peer, "file.put.begin", { taskId, name: "b.txt", size: 8 });
+    const id = (other.value as { uploadId: string }).uploadId;
+    await call(peer, "file.put.piece", {
+      uploadId: id,
+      offset: 0,
+      bytes: TEXT.subarray(0, 4).toString("base64"),
+    });
+    const path = join(home, "uploads", id);
+    renameSync(path, join(home, id));
     await first.engine.close();
     expect(listed(join(home, "uploads"))).toEqual([]);
-    // As a run that died would leave it.
-    mkdirSync(join(home, "uploads"), { recursive: true });
-    writeFileSync(join(home, "uploads", uploadId), TEXT.subarray(0, 4));
+    renameSync(join(home, id), path);
+    expect(readFileSync(path)).toEqual(TEXT.subarray(0, 4));
     await engine({ home });
     expect(listed(join(home, "uploads"))).toEqual([]);
   });
@@ -819,7 +829,7 @@ describe("the agent's files", () => {
     await command(peer, "message.send", { taskId, text: "Read", files: ids });
     await ended(peer, taskId, 1);
     const files = given[0]?.files ?? [];
-    expect(files.map((file) => [file.name, file.path.split("/").at(-1), file.bytes])).toEqual([
+    expect(files.map((file) => [file.name, basename(file.path), file.bytes])).toEqual([
       [names[0], "final v2.pdf", TEXT.toString("base64")],
       [names[1], "file", TEXT.toString("base64")],
       [names[2], "file.txt", TEXT.toString("base64")],
@@ -1036,7 +1046,7 @@ describe("a file the task holds, sent again by its id", () => {
     expect(given[1]?.files).toEqual(
       given[0]?.files.map((file, n) => ({
         ...file,
-        path: join(folder, files[n]!.id, file.path.split("/").at(-1)!),
+        path: join(folder, files[n]!.id, basename(file.path)),
       })),
     );
   });
