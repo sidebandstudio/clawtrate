@@ -94,13 +94,14 @@ async function startTask(runtime: EngineHostRuntime) {
 
 /** The app's notifications following `runtime`'s client, each shown one kept here. */
 async function notificationsOn(runtime: EngineHostRuntime) {
-  const shown: { body: string; chosen(): void }[] = [];
+  const shown: { body: string; chosen(): void; closed: boolean }[] = [];
   const timers: { run: () => void; ms: number; cleared: boolean }[] = [];
   const notifications = startNotifications({
     system: {
       show(text, events) {
-        shown.push({ body: text.body, chosen: events.chosen });
-        return { close() {} };
+        const entry = { body: text.body, chosen: events.chosen, closed: false };
+        shown.push(entry);
+        return { close: () => (entry.closed = true) };
       },
     },
     file: { read: async () => null, write: async () => {} },
@@ -184,6 +185,53 @@ describe("system notifications on the engine", () => {
       card: "question",
       requestId: expect.any(String),
     });
+  });
+
+  it("#3783: a question's notification is closed once its task stops waiting on it; another task's question and the Finished. stay", async () => {
+    const engine = await engineAt(join(tempDir("notify-engine-"), "home"), [
+      [
+        {
+          type: "ask",
+          id: "q",
+          kind: "question",
+          prompt: "Which notes?",
+          options: [{ id: "all", label: "All of them" }],
+        },
+        { type: "say", pieces: ["Tidied."] },
+      ],
+    ]);
+    const runtime = await runtimeOn(engine);
+    const app = await notificationsOn(runtime);
+    const { session, botId, key } = await startTask(runtime);
+    await until(runtime, (state) => rowOf(state, key)?.waitingFor === "question");
+    const { key: filing } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "File",
+      label: "Filing",
+    });
+    await until(runtime, (state) => rowOf(state, filing)?.waitingFor === "question");
+    const banners = () => app.shown.map((each) => [each.body, each.closed]);
+    expect(banners()).toEqual([
+      ["Notes\nHas a question for you.", false],
+      ["Filing\nHas a question for you.", false],
+    ]);
+
+    // Answered: that question's notification goes; the other task's stays.
+    const question = await until(runtime, (state) => state.transcripts[key]?.questions[0]);
+    await session.apply({
+      type: "answerQuestion",
+      key,
+      questionId: question.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await until(runtime, (state) => rowOf(state, key)?.status === "done");
+    app.settle();
+    expect(banners()).toEqual([
+      ["Notes\nHas a question for you.", true],
+      ["Filing\nHas a question for you.", false],
+      ["Notes\nFinished.", false],
+    ]);
   });
 
   it("a reconnect's catch-up notifies nothing new, nor anything again after the engine restarts", async () => {

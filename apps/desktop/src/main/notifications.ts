@@ -20,6 +20,7 @@ import {
   noticeStillOpens,
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
+  requestSettled,
   type ClockTime,
   type Notifier,
   type NoticeState,
@@ -43,8 +44,20 @@ export type SystemNotifier = {
   ): { close(): void } | null;
 };
 
-/** A notification kept for its choice; `up` once the system has made it. */
-type Kept = { handle: { close(): void } | null; up: boolean; gone: boolean };
+/** A notice, with the home it came from when the host follows several. */
+type HomeNotice = TaskNotice & { homeId?: string };
+
+/**
+ * A notification kept for its choice; `up` once the system has made it, `settled` once the
+ * request it is about no longer waits.
+ */
+type Kept = {
+  handle: { close(): void } | null;
+  up: boolean;
+  gone: boolean;
+  notice: HomeNotice;
+  settled: boolean;
+};
 
 /** Shows nothing and says nothing of the system: every launch but a person's own packaged app. */
 export const NO_SYSTEM_NOTIFICATIONS: SystemNotifier = { show: () => null };
@@ -257,7 +270,6 @@ export function startNotifications(options: {
   const shown: Kept[] = [];
   // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
   // that many notices and that many handles, no more.
-  type HomeNotice = TaskNotice & { homeId?: string };
   const waiting: HomeNotice[] = [];
   let stopped = false;
   const platform = platformOf(options.platform);
@@ -333,7 +345,7 @@ export function startNotifications(options: {
       ...(notice.requestId === undefined ? {} : { requestId: notice.requestId }),
     };
     // The events can come before `show` returns.
-    const kept: Kept = { handle: null, up: !windows, gone: false };
+    const kept: Kept = { handle: null, up: !windows, gone: false, notice, settled: false };
     const done = () => {
       kept.gone = true;
       forget(kept);
@@ -347,11 +359,12 @@ export function startNotifications(options: {
         },
         shown: () => {
           kept.up = true;
-          // Made after the host stopped: closed now that a close reaches it.
-          if (stopped) {
+          // Made after the host stopped, or after its request no longer waits: closed now that a
+          // close reaches it.
+          if (stopped || kept.settled) {
             done();
             kept.handle?.close();
-            return;
+            if (stopped) return;
           }
           setSystem("on");
           next();
@@ -371,6 +384,22 @@ export function startNotifications(options: {
     kept.handle = handle;
     shown.push(kept);
     trim();
+  };
+
+  // A question's or an approval's notification goes once its request no longer waits in the home
+  // it came from (`requestSettled`): answered here or on another device, refused, withdrawn, or
+  // its task moved past it. Only that one; one still waiting its turn is never shown, and one not
+  // made yet is closed once it is (`shown`).
+  const withdraw = (id: string, state: NoticeState) => {
+    const settled = (notice: HomeNotice) => notice.homeId === id && requestSettled(notice, state);
+    for (let at = waiting.length - 1; at >= 0; at -= 1)
+      if (settled(waiting[at]!)) waiting.splice(at, 1);
+    for (const kept of shown.filter((each) => settled(each.notice))) {
+      kept.settled = true;
+      if (!kept.up) continue;
+      forget(kept);
+      kept.handle!.close();
+    }
   };
 
   // Quiet hours are read from the clock at the moment a notification would be shown.
@@ -401,6 +430,7 @@ export function startNotifications(options: {
       });
     notifiers.set(id, { notifier, state });
     notifier.update(state, live);
+    withdraw(id, state);
   };
   let showingHome: string | undefined;
   const follow = (state: NoticeState, live: boolean) => {

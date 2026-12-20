@@ -282,6 +282,28 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
 }
 
 /**
+ * Whether the request a question's or an approval's notice is about no longer waits in `state`:
+ * its task's rows read on the connection open now of the gateway it came from, and that very task
+ * not waiting on it (answered, refused, withdrawn, moved past it, or the task gone). False for a
+ * notice with no request, and while the rows aren't read on the connection open now.
+ */
+export function requestSettled(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId">,
+  state: NoticeState,
+): boolean {
+  if (notice.requestId === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
+  return !(
+    state.tasksByBot[notice.botId]?.some(
+      (each) =>
+        each.key === notice.taskKey &&
+        each.sessionId === notice.sessionId &&
+        each.status === "waiting" &&
+        each.asking?.requestId === notice.requestId,
+    ) ?? false
+  );
+}
+
+/**
  * The notifications the move from `before` to `after` makes (F-204): one per task whose status
  * moved to an event, while both show task rows read on the same connection of the same gateway;
  * none for a task first seen, a task without a session, a task switched off (its own setting, else

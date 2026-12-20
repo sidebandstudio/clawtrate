@@ -81,6 +81,14 @@ const TARGET_A = { gatewayId: GATEWAY, taskKey: "agent:marlow:a", sessionId: "s-
 
 const asking = (key: string) => task(key, { status: "waiting", waitingFor: "approval" });
 
+/** Waiting on the engine's question `requestId`, as the engine's task list carries it. */
+const askingFor = (key: string, requestId: string) =>
+  task(key, {
+    status: "waiting",
+    waitingFor: "question",
+    asking: { requestId, kind: "question", prompt: "Which notes?", createdAt: 1 },
+  });
+
 /** Noon on this device's own clock, in its own time zone: no quiet hours are in force. */
 const CLOCK = new Date(2026, 10, 30, 12, 0).getTime();
 /** A time on this device's clock, on the 30th or a later day. */
@@ -316,6 +324,87 @@ it("#3721: a bot's notification switch follows its home across a restart with ma
   expect((await older.notifications.setBot("marlow", true, a)).off).toEqual([]);
   older.notifications.update(there, false);
   expect((await older.notifications.get()).off).toEqual(["marlow"]);
+});
+
+it("#3783: a request's notification goes once its task moves past it, only that one, and the same request asked again makes none", async () => {
+  const app = await host();
+  const a = "agent:marlow:a";
+  const b = "agent:pip:b";
+  app.notifications.update(state([task(a), task(b)]), false);
+  app.notifications.update(state([askingFor(a, "r1"), askingFor(b, "r2")]), true);
+  const banners = () => app.shown.map((each) => [each.text.title, each.closed]);
+  expect(banners()).toEqual([
+    ["Marlow", false],
+    ["Pip", false],
+  ]);
+
+  // Answered elsewhere: Marlow's task runs on, and its notification is closed; Pip's stays.
+  app.notifications.update(state([task(a), askingFor(b, "r2")]), true);
+  expect(banners()).toEqual([
+    ["Marlow", true],
+    ["Pip", false],
+  ]);
+
+  // The same request again after a move away and back: no second notification.
+  app.notifications.update(state([askingFor(a, "r1"), askingFor(b, "r2")]), true);
+  expect(app.shown).toHaveLength(2);
+  // A read that isn't of the connection open now says nothing of what was answered.
+  const disconnected = state([task(a), task(b)]);
+  app.notifications.update(
+    { ...disconnected, connection: { ...disconnected.connection, status: "disconnected" } },
+    false,
+  );
+  expect(banners()).toEqual([
+    ["Marlow", true],
+    ["Pip", false],
+  ]);
+
+  // Connected again, the task waits on that request once more; its next request is news of its
+  // own, and a catch-up that settles Pip's closes Pip's.
+  app.notifications.update(state([askingFor(a, "r1"), askingFor(b, "r2")]), false);
+  app.notifications.update(state([askingFor(a, "r3"), askingFor(b, "r2")]), true);
+  app.notifications.update(state([askingFor(a, "r3"), task(b)]), false);
+  expect(banners()).toEqual([
+    ["Marlow", true],
+    ["Pip", true],
+    ["Marlow", false],
+  ]);
+
+  // Chosen in the moment before its request is answered elsewhere: the system has taken it, so
+  // nothing is closed, and the window opens its task, which has moved on. Nothing is answered.
+  app.shown[2]!.events.chosen();
+  app.notifications.update(state([task(a), task(b)]), true);
+  expect(app.shown[2]!.closed).toBe(false);
+  expect(app.notifications.take()).toEqual({
+    gatewayId: GATEWAY,
+    botId: "marlow",
+    taskKey: a,
+    sessionId: `s-${a}`,
+    card: "question",
+  });
+  expect(app.shown).toHaveLength(3);
+});
+
+it("#3783: on Windows a request answered before its toast is made is closed once it is, and one waiting its turn never shows", async () => {
+  const win = windowsToasts();
+  const app = await host({ platform: "win32", system: win.system });
+  const keys = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, n) => `agent:marlow:t${n}`);
+  app.notifications.update(state(keys.map((key) => task(key))), false);
+  app.notifications.update(state(keys.map((key, n) => askingFor(key, `r${n}`))), true);
+  // Every toast asked for waits to be made, and the last notice waits its turn.
+  expect(win.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+  // The first and the last are answered elsewhere before any toast is made.
+  const answered = (n: number) => n === 0 || n === MAX_NOTICES_SHOWN;
+  app.notifications.update(
+    state(keys.map((key, n) => (answered(n) ? task(key) : askingFor(key, `r${n}`)))),
+    true,
+  );
+  win.make();
+  expect(win.toasts).toHaveLength(MAX_NOTICES_SHOWN);
+  expect(win.states()).toEqual([
+    "gone",
+    ...Array.from({ length: MAX_NOTICES_SHOWN - 1 }, () => "banner"),
+  ]);
 });
 
 it("F-737: choosing the menu bar line brings up the waiting task with system notifications off", async () => {
