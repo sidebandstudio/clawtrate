@@ -70,11 +70,11 @@ export async function onEngine(page: Page, { listed = false }: { listed?: boolea
     });
     const efforts = ["low", "medium", "high"];
     const MODELS = [
-      model("codex", "default", "Codex's default", listed ? efforts : []),
+      model("codex", "default", "Codex picks", listed ? efforts : []),
       ...(listed
         ? [model("codex", "gpt-a", "GPT A", efforts), model("codex", "gpt-b", "GPT B")]
         : []),
-      model("claude", "default", "Claude Code's default"),
+      model("claude", "default", "Claude Code picks"),
     ];
     const UNREAD = {
       status: "unread",

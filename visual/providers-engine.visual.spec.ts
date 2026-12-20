@@ -133,7 +133,7 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
           models: ["claude", "codex"].map((provider) => ({
             provider,
             id: "default",
-            name: provider === "claude" ? "Claude Code's default" : "Codex's default",
+            name: provider === "claude" ? "Claude Code picks" : "Codex picks",
             available: true,
             levels: [],
             defaultLevel: null,

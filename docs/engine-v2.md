@@ -192,11 +192,15 @@ The [Mac connection](../apps/desktop/packaging/computer-link.ts) is disabled. Ne
 
 The [engine side](../packages/engine/src/mac/connection.ts) checks the connection program’s signature and file identity. Inspecting the Mac returns one status. A ready result permits one handoff. Only the same live request that found the app missing can pass the verified archive to the installer after Allow. The installer discards a cancelled request. The private stream lasts until Stop or disconnect, even after the program that delivered it exits.
 
+The [upgrade check](../apps/desktop/packaging/mac/retire-host.h) stays out of ordinary builds. Engine releases 0.2.95 through 0.2.112 carried a dormant background app. For an installed engine, the check includes the release kept for rollback. It verifies the old package, signatures and exact bundle contents before renaming the app folder and its identity file. It preserves the engine, the files and both update links. If interrupted, it checks the signed copy again before the second rename. A mismatch stops the connection.
+
 The following behavior applies to tests with a Mac host attached.
 
 The [installed app](../packages/engine/src/mac/installed.ts) starts separate drivers for the bot and the person. Its paired console checks that the signed app inside the same bundle started it. A paired preview includes the app’s own windows so the person can see what a click would reach. The regular desktop preview still leaves those windows out. Released builds keep the paired console disabled.
 
 The full paired view waits for a display event sampled after the request. An unchanged display can confirm the last complete picture. A blank display, a stalled stream or a late callback from before the request cannot make an old picture current.
+
+On a Mac without the app, the first installation uses the desktop updater’s download limits and certificate checks. The private trial requires the engine’s version, its own feed address and both Mac ZIPs on the same origin. The engine downloads only the ZIP for this Mac and follows no redirects. It checks the length and SHA-512 of the bytes read back from an unnamed file. The installer receives a read-only file descriptor and must verify the app separately. Stop cancels the download.
 
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
 
@@ -214,7 +218,9 @@ Only tests connect a Mac session to the menu bar so far. With no visible window,
 
 In the staged desktop connection, only one engine can use the Mac at a time. The app accepts a single verified invitation while idle. It discards competing invitations and those left over from before Stop, lock or sleep. A late Stop from a previous connection cannot end a new session.
 
-A background launch exits if no verified connection arrives. Opening the desktop during the wait or the session keeps the same process alive. After sleep and lock, a running desktop waits for both wake and unlock before accepting a new invitation.
+If the app is running, only that instance can answer the invitation, even if another starts at the same path. A background launch can consider only its own invitation from the first directory listing. Both processes still verify each other. Opening the desktop keeps the same process alive, and a background launch exits if no verified connection arrives.
+
+If the app loses the directory watch, it ends the session. An open app watches again when the directory returns. It ignores every invitation in the first complete listing, just as it does on a normal launch. After sleep and lock, it waits for both wake and unlock before accepting a new invitation.
 
 ### In the desktop app
 

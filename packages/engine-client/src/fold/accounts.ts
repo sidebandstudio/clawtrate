@@ -31,8 +31,8 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   copilot: "GitHub Copilot",
 };
 
-/** What that model is called: "Claude Code's default". */
-export const defaultModelName = (agent: BotAgent): string => `${AGENT_NAMES[agent]}'s default`;
+/** What that model is called: "Claude Code picks". */
+export const defaultModelName = (agent: BotAgent): string => `${AGENT_NAMES[agent]} picks`;
 
 /** A subscription's account id: `<agent>:<subscription id>`, the shape every account id has. */
 export const accountIdOf = (subscription: Pick<ShellSubscription, "agent" | "id">): string =>

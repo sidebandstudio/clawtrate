@@ -1,7 +1,12 @@
 // The phone's own lines on the engine say its machine where they said the gateway, in the desk's
 // words; on a gateway they stay as they were.
 
-import { initialState, type BotCreationState, type ClawtrateState } from "@clawtrate/core";
+import {
+  initialState,
+  type BotCreationState,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { botFileView } from "../src/presentation/bot-files.ts";
 import { waitWords } from "../src/presentation/composer.ts";
@@ -38,6 +43,34 @@ const error = (connection: object, machine?: string) =>
   );
 
 describe("the phone's lines on the engine", () => {
+  it("#3775: New bot says to sign in to the plans of the agents its machine has, by their services", () => {
+    const plan = (provider: string, status: GatewayAccount["status"]): GatewayAccount => ({
+      id: `${provider}:default`,
+      provider,
+      label: null,
+      kind: "subscription",
+      made: null,
+      type: null,
+      status,
+      expiresAt: null,
+      keptBy: null,
+      logoutSupported: false,
+    });
+    const on = (...accounts: GatewayAccount[]) =>
+      noAccountsOn("Garden Mac", { ...initialState.accounts, accounts });
+    expect([
+      on(plan("claude", "missing"), plan("codex", "missing")),
+      on(plan("claude", "missing"), plan("codex", "not-found")),
+      on(plan("codex", "missing"), plan("kiro", "unchecked"), plan("claude", "missing")),
+      on(plan("claude", "not-found"), plan("codex", "not-found")),
+    ]).toEqual([
+      "Sign in to Claude or ChatGPT on Garden Mac first, in Clawtrate on your computer.",
+      "Sign in to Claude on Garden Mac first, in Clawtrate on your computer.",
+      "Sign in to ChatGPT, Kiro or Claude on Garden Mac first, in Clawtrate on your computer.",
+      "Set up an agent on Garden Mac first, in Clawtrate on your computer.",
+    ]);
+  });
+
   it("name its machine where they named the gateway", () => {
     expect([
       waitWords("waiting", engine),
@@ -57,7 +90,7 @@ describe("the phone's lines on the engine", () => {
       safeUsageError(new Error(`wss://${tailnet}/ws refused`), null, (t) => t, on),
       botFileView(unreadable, { status: "idle" } as never, true, true).note,
       newBotFoot(uncertain, false, false, true, on).note,
-      noAccountsOn(on),
+      noAccountsOn(on, initialState.accounts),
     ]).toEqual([
       "Waiting for Garden Mac. Your words stay here.",
       "Waiting for Garden Mac. Your words stay here.",
@@ -76,7 +109,7 @@ describe("the phone's lines on the engine", () => {
       "Garden Mac refused",
       "This file didn't come through, so it can't be saved.",
       "Garden Mac didn't confirm whether it made your bot. Clawtrate checks before trying again.",
-      "Set up an agent on Garden Mac from Clawtrate on your computer.",
+      "Set up an agent on Garden Mac first, in Clawtrate on your computer.",
     ]);
   });
 

@@ -144,7 +144,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     ).toEqual({
       model: "listed",
       effort: "offered",
-      defaultModel: "Codex's default",
+      defaultModel: "Codex picks",
       today: "GPT A",
     });
     const outcome = await importOf(session, me, id, "Ada two");
@@ -184,7 +184,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     ).toEqual({
       model: "unlisted",
       effort: "refused",
-      defaultModel: "Codex's default",
+      defaultModel: "Codex picks",
       today: "GPT A",
     });
     const outcome = await importOf(session, me, attach(store, file), "Wren");

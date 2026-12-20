@@ -51,7 +51,7 @@ async function takenOnEngine(page: Page, type: string, taken = TAKEN) {
             {
               provider: "codex",
               id: "default",
-              name: "Codex's default",
+              name: "Codex picks",
               available: true,
               levels: [],
               defaultLevel: null,

@@ -64,10 +64,10 @@ describe("F-045: the grey line says what changed, from the next turn", () => {
       "Model changed to acme/dev-2 · from the next turn",
     );
     expect(modelChangeWords({ thinkingLevel: "high" }, "Otto", "low", "high")).toBe(
-      "Effort changed to High · from the next turn",
+      "How hard it thinks changed to High · from the next turn",
     );
     expect(modelChangeWords({ model: null, thinkingLevel: null }, "Otto", "high", null)).toBe(
-      "Back to Otto's own model and effort · from the next turn",
+      "Back to Otto's own model and how hard it thinks · from the next turn",
     );
     // The bot's model alone, the task's own effort kept.
     expect(modelChangeWords({ model: null }, "Otto", "high", "high")).toBe(
@@ -87,10 +87,10 @@ describe("F-045: the grey line says what changed, from the next turn", () => {
   it("says so when the gateway moved the effort with the model", () => {
     // The gateway re-resolves a level the new model doesn't offer: the row read back says which.
     expect(modelChangeWords({ model: "acme/dev-1" }, "Otto", "high", "low")).toBe(
-      "Model changed to acme/dev-1, effort to Low · from the next turn",
+      "Model changed to acme/dev-1, how hard it thinks to Low · from the next turn",
     );
     expect(modelChangeWords({ model: "acme/dev-1" }, "Otto", "high", null)).toBe(
-      "Model changed to acme/dev-1, effort to Otto's own · from the next turn",
+      "Model changed to acme/dev-1, how hard it thinks to Otto's own · from the next turn",
     );
   });
 });
@@ -268,7 +268,7 @@ describe("F-045: the task's model and effort in its Details", () => {
     const html = render(true);
     expect(html).toContain('data-testid="task-model-select"');
     expect(html).toContain('aria-label="Model: dev-1"');
-    expect(html).toContain('aria-label="Effort: low"');
+    expect(html).toContain('aria-label="How hard it thinks: low"');
     expect(html).toContain("About this task&#x27;s model");
   });
 
@@ -383,7 +383,7 @@ describe("F-045: the words say what happened", () => {
       "Model changed to acme/dev-2 · a message already waiting ran first, so from the turn after it",
     );
     expect(modelChangeWords({ thinkingLevel: "high" }, "Otto", "low", "high", true)).toBe(
-      "Effort changed to High · a message already waiting ran first, so from the turn after it",
+      "How hard it thinks changed to High · a message already waiting ran first, so from the turn after it",
     );
   });
 
