@@ -50,12 +50,48 @@ function setUp(
   return { fake, transport };
 }
 
-/** Three checks, each with a page of its own: the last after a first check's wait of 2 s, within a second one. */
-const CHECKS: [number, string][] = [
-  [0, banner("https://login.tailscale.com/a/0example1")],
-  [1_200, banner("https://login.tailscale.com/a/0example2")],
-  [2_700, banner("https://login.tailscale.com/a/0example3")],
-];
+// The child runs on a real clock. Calls use timers, forwards compare the
+// current time on each socket poll. Advance only the clock each one reads.
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const started = (fake: ReturnType<typeof fakes>) =>
+  expect.poll(() => fake.calls(), { timeout: 5_000, interval: 0 }).toHaveLength(1);
+
+const SECOND_PAGE = "https://login.tailscale.com/a/0example2";
+
+function signIn(kind: "run" | "forward", secondPage = false) {
+  vi.useFakeTimers({ toFake: kind === "run" ? ["setTimeout", "clearTimeout"] : ["Date"] });
+  const { fake, transport } = setUp(
+    {
+      ssh: {
+        hold: banner(CHECK_PAGE),
+        ...(secondPage
+          ? { stderr: banner(SECOND_PAGE), hang: true }
+          : { stdout: "out", listen: kind === "forward" }),
+      },
+    },
+    undefined,
+    secondPage ? 2_000 : undefined,
+  );
+  const heard: string[] = [];
+  const options = {
+    timeoutMs: secondPage ? 500 : 1_000,
+    signal: AbortSignal.timeout(10_000),
+    onCheck(page: string) {
+      heard.push(page);
+      if (heard.length === 1) {
+        vi.advanceTimersByTime(secondPage ? 1_200 : 2_500);
+        fake.release();
+      } else {
+        // The second page has only the remaining 800 ms of the first wait.
+        vi.advanceTimersByTime(800);
+      }
+    },
+  };
+  return { fake, transport, heard, options };
+}
 
 describe("run", () => {
   it("starts ssh with the package's options, then --, the name and the command, with no shell", async () => {
@@ -93,22 +129,23 @@ describe("run", () => {
     expect(fake.calls()).toEqual([]);
   });
 
-  it("ends the process at the time limit and answers timedOut", async () => {
+  it("#3699: ends the running process at the time limit and answers timedOut", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { fake, transport } = setUp({ ssh: { hang: true } });
-    const answer = await transport.run("box", "true", { timeoutMs: 300 });
+    const running = transport.run("box", "true", {
+      timeoutMs: 300,
+      signal: AbortSignal.timeout(10_000),
+    });
+    await started(fake);
+    vi.advanceTimersByTime(300);
+    const answer = await running;
     expect(answer).toMatchObject({ code: null, timedOut: true, cut: false });
     expect(fake.ended()).toEqual(["ssh"]);
   });
 
   it("F-716: hears Tailscale's check on stderr, then waits for the person past the call's limit", async () => {
-    const { fake, transport } = setUp({
-      ssh: { stderr: banner(CHECK_PAGE), stdout: "out", afterMs: 2_500 },
-    });
-    const heard: string[] = [];
-    const answer = await transport.run("box", "true", {
-      timeoutMs: 1_000,
-      onCheck: (page) => heard.push(page),
-    });
+    const { fake, transport, heard, options } = signIn("run");
+    const answer = await transport.run("box", "true", options);
     expect(heard).toEqual([CHECK_PAGE]);
     expect(answer).toMatchObject({ code: 0, stdout: "out", timedOut: false });
     expect(fake.ended()).toEqual([]);
@@ -117,18 +154,10 @@ describe("run", () => {
   });
 
   it("F-716: gives a check's wait once, from the first check, however many pages follow", async () => {
-    const { transport } = setUp({ ssh: { drip: CHECKS, hang: true } }, undefined, 2_000);
-    const heard: string[] = [];
-    const answer = await transport.run("box", "true", {
-      timeoutMs: 500,
-      onCheck: (page) => heard.push(page),
-    });
+    const { transport, heard, options } = signIn("run", true);
+    const answer = await transport.run("box", "true", options);
     expect(answer).toMatchObject({ code: null, timedOut: true });
-    // The second page is still held for the person; the third came after the wait ended.
-    expect(heard).toEqual([
-      "https://login.tailscale.com/a/0example1",
-      "https://login.tailscale.com/a/0example2",
-    ]);
+    expect(heard).toEqual([CHECK_PAGE, SECOND_PAGE]);
   });
 
   it("F-716: hears a page cut between two reads only once its line has ended", async () => {
@@ -140,7 +169,6 @@ describe("run", () => {
           [0, whole.slice(0, at)],
           [400, whole.slice(at)],
         ],
-        afterMs: 1_000,
       },
     });
     const heard: string[] = [];
@@ -164,7 +192,8 @@ describe("run", () => {
     const { fake, transport } = setUp({ ssh: { hang: true } });
     const stop = new AbortController();
     const running = transport.run("box", "true", { timeoutMs: 10_000, signal: stop.signal });
-    setTimeout(() => stop.abort(new Error("stopped")), 300);
+    await started(fake);
+    stop.abort(new Error("stopped"));
     await expect(running).rejects.toThrow("stopped");
     expect(fake.ended()).toEqual(["ssh"]);
     await expect(transport.run("box", "true", { ...call, signal: stop.signal })).rejects.toThrow();
@@ -305,31 +334,18 @@ describe("forward", () => {
   });
 
   it("F-716: waits past its limit for a forward Tailscale holds for a check", async () => {
-    const { transport } = setUp({
-      ssh: { listen: true, stderr: banner(CHECK_PAGE), afterMs: 2_500 },
-    });
-    const heard: string[] = [];
-    const held = await transport.forward("box", 18789, {
-      timeoutMs: 1_000,
-      onCheck: (page) => heard.push(page),
-    });
+    const { transport, heard, options } = signIn("forward");
+    const held = await transport.forward("box", 18789, options);
     expect(heard).toEqual([CHECK_PAGE]);
     if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     await held.close();
   });
 
   it("F-716: gives a held forward a check's wait once, from the first check", async () => {
-    const { transport } = setUp({ ssh: { drip: CHECKS, hang: true } }, undefined, 2_000);
-    const heard: string[] = [];
-    const held = await transport.forward("box", 18789, {
-      timeoutMs: 500,
-      onCheck: (page) => heard.push(page),
-    });
+    const { transport, heard, options } = signIn("forward", true);
+    const held = await transport.forward("box", 18789, options);
     expect(held).toMatchObject({ state: "forward-failed", answer: { timedOut: true } });
-    expect(heard).toEqual([
-      "https://login.tailscale.com/a/0example1",
-      "https://login.tailscale.com/a/0example2",
-    ]);
+    expect(heard).toEqual([CHECK_PAGE, SECOND_PAGE]);
   });
 
   it("F-716: hears no check once the forward is held", async () => {
@@ -452,7 +468,8 @@ describe("forward", () => {
     const { fake, transport } = setUp({ ssh: { hang: true } });
     const stop = new AbortController();
     const holding = transport.forward("box", 18789, { ...call, signal: stop.signal });
-    setTimeout(() => stop.abort(new Error("stopped")), 300);
+    await started(fake);
+    stop.abort(new Error("stopped"));
     await expect(holding).rejects.toThrow("stopped");
     expect(fake.ended()).toEqual(["ssh"]);
     expect(existsSync(folderOf(fake))).toBe(false);
