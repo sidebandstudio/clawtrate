@@ -1289,6 +1289,7 @@ const connection = object<ConnectionState>()({
   retryAt: NUMBER,
   connectedAt: NUMBER,
   hello: NUMBER,
+  clientId: ID,
   restart: ENUM,
   target: NUMBER,
   paired: FLAG,

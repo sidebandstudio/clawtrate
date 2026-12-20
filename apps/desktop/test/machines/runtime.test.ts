@@ -755,8 +755,8 @@ describe("a machine reached over SSH", () => {
     const window = runtime.session({}, recovery);
     onTestFinished(() => window.dispose());
     const stamp = () => {
-      const { gatewayId, target, hello } = runtime.client.state.connection;
-      return { gatewayId, target, hello };
+      const { gatewayId, target, hello, clientId } = runtime.client.state.connection;
+      return { gatewayId, target, hello, clientId: clientId! };
     };
     const startOn = () => {
       const { gatewayId, target } = runtime.client.state.connection;
