@@ -339,6 +339,60 @@ test.describe("questions", () => {
       viewer.close();
     }
   });
+
+  test("#3735: choosing Queue for one message leaves the question open and Enter answers it again", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Wrenbill");
+    const { viewer, key } = await watching(botId);
+    try {
+      await openMain(page, "Wrenbill");
+      await send(page, "Please pick a trail with me");
+      const card = page.getByTestId("question-card");
+      const field = page.getByTestId("composer-input");
+      const button = page.getByTestId("send");
+      const later = "Pack the compass.";
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await field.fill(later);
+      await expect(button).toHaveAccessibleName("Send answer");
+      await page.getByRole("button", { name: "How to send: Answer" }).click();
+      await page.getByRole("menuitemradio", { name: "Queue after this turn" }).click();
+      await expect(button).toHaveAccessibleName("Queue after this turn");
+      await expect(page.getByTestId("needs-you")).toContainText(
+        "Queued messages still run if you stop.",
+      );
+      await field.press("Enter");
+      await expect(field).toHaveValue("");
+      const shelf = page.getByTestId("shelf-row");
+      await expect(shelf).toHaveCount(1);
+      await expect(shelf).toContainText(later);
+      await expect(shelf).toContainText("Queued");
+      await expect(card).toHaveAttribute("data-state", "pending");
+      await expect(button).toHaveAccessibleName("Send answer");
+      await expect
+        .poll(() =>
+          folded(viewer, key)
+            ?.outbox.filter((row) => row.status === "queued")
+            .map((row) => row.text),
+        )
+        .toEqual([later]);
+      const answers = () => folded(viewer, key)?.questions.map((q) => [q.status, answerOf(q.raw)]);
+      expect(answers()).toEqual([["pending", null]]);
+      await expect(said(page, later)).toHaveCount(0);
+
+      await field.fill("Coast path");
+      await expect(page.getByRole("button", { name: "How to send: Answer" })).toBeVisible();
+      await field.press("Enter");
+      await answeredAs(page, "Which trail should I map?", "Coast path");
+      await expect(shelf).toHaveCount(0);
+      await expect(said(page, later)).toHaveCount(1);
+      await expect(said(page, HELLO)).toHaveCount(1);
+      await expect.poll(answers).toEqual([["answered", { text: "Coast path" }]]);
+      expect(folded(viewer, key)?.runs).toHaveLength(2);
+    } finally {
+      viewer.close();
+    }
+  });
 });
 
 test.describe("a message to another bot", () => {

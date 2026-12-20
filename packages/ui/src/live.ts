@@ -626,10 +626,7 @@ export type ComposerView = {
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
   modeWord: "Steer" | "Queue" | "Hold" | "Answer" | null;
-  /**
-   * The open question that Send answers with the box's words, as "Type your own answer" does:
-   * one question that takes typed text, while this connection may answer it.
-   */
+  /** The open question eligible for Send answer, even while Queue is selected. */
   answers: QuestionCard | null;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
@@ -646,6 +643,8 @@ export function composerFor(
     bot: string;
     connected: boolean;
     chosen: "steer" | "queue" | null;
+    /** The question for which the person chose to queue this message instead of answering. */
+    queueFor?: string | null;
     engine?: boolean;
     /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
     holding?: boolean;
@@ -708,12 +707,16 @@ export function composerFor(
     };
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
-  const mode: SendMode = held ? "hold" : options.chosen === "queue" ? "queue" : "steer";
+  // A turn that queues messages by default still takes answers. Only the menu pick overrides it.
+  const queueInstead =
+    options.engine && !run.steerable && answers !== null && answers.id === options.queueFor;
+  const mode: SendMode = held ? (queueInstead ? "queue" : "hold") : (options.chosen ?? "steer");
+  const prompt = queueInstead ? `Queue a message for ${options.bot}` : asking;
   return {
     placeholder: away
       ? "Offline. Messages send when you reconnect."
       : waiting
-        ? asking
+        ? prompt
         : `Message ${options.bot}`,
     mode,
     // Offline the composer is its offline form: Send alone.
