@@ -56,15 +56,9 @@ export function ApprovalCard({
   if (card.status === "allowed" && allowed) {
     const line = redact(alwaysAllowedLine(bot.name, allowed));
     return (
-      <View
-        style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: S["space-2"] }}
-      >
-        <Txt
-          testID="approval-always-line"
-          size={S["text-sm"]}
-          color="text-muted"
-          style={{ flexShrink: 1 }}
-        >
+      // Inset as the chat's engine lines are, with Rules under it at the same edge.
+      <View style={{ alignItems: "flex-start", paddingHorizontal: 14, paddingTop: 5 }}>
+        <Txt testID="approval-always-line" size={S["text-sm"]} color="text-muted">
           {line}
         </Txt>
         {onRules && (
@@ -75,6 +69,7 @@ export function ApprovalCard({
             small
             spoken={`${bot.name}'s rules`}
             onPress={onRules}
+            style={{ paddingHorizontal: 0 }}
           />
         )}
       </View>
@@ -166,6 +161,8 @@ export function ApprovalCard({
             variant="quiet"
             small
             onPress={() => setDetails(!details)}
+            // Its words line up with the card's text above.
+            style={{ paddingHorizontal: 0 }}
           />
           {details && callText}
         </View>
