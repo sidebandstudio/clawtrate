@@ -594,10 +594,10 @@ export function Shell({
   const ran = machine?.run;
   const addedMachine =
     onMachine && ran?.status === "done" && ran.name === machine?.kept?.name ? ran : null;
-  // Adding the first machine over SSH continues the welcome there, even with this Mac listed.
+  // Continue sign-in on an empty remote machine only when no other machine has bots to show.
   const firstBotSetup =
     (!state.botHomes ||
-      (addedMachine !== null &&
+      ((addedMachine !== null || state.connection.otherComputer?.current === true) &&
         !newBot &&
         state.botHomes.every(
           (home) => home.current || (home.connected && home.bots.length === 0),
