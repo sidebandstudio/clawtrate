@@ -288,7 +288,7 @@ describe("a steer its program refused, sent now, as an app follows it and after 
   const REQUEST = "Write the long version.";
   const CORRECTION = "One line.";
 
-  it("#3751: taken the second time: live and reloaded agree at each step, and the caption clears once it is given", async () => {
+  it("#3735: taken the second time: live and reloaded agree at each step, and the caption clears once it is given", async () => {
     const e = followed(
       [
         [
@@ -337,7 +337,7 @@ describe("a steer its program refused, sent now, as an app follows it and after 
     expect(e.agent.steered).toEqual([CORRECTION]);
   });
 
-  it("#3751: refused twice: live and reloaded agree at each step, and it runs once as a turn of its own", async () => {
+  it("#3735: refused twice: live and reloaded agree at each step, and it runs once as a turn of its own", async () => {
     const e = followed(
       [
         [

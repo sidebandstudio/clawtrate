@@ -324,7 +324,7 @@ describe("a message sent while the bot replies", () => {
   });
 
   describe("refused by the agent's program, then sent now", () => {
-    it("#3751: taken the second time, its caption clears as it is given, the record says so as the app does, and it is given once", async () => {
+    it("#3735: taken the second time, its caption clears as it is given, the record says so as the app does, and it is given once", async () => {
       const scripted = new ScriptedAgent({
         capabilities: { canSteer: true },
         turns: [
@@ -397,7 +397,7 @@ describe("a message sent while the bot replies", () => {
       expect(outcomes(path)).toEqual({ hand: 2, requeue: 1 });
     });
 
-    it("#3751: refused again, it waits as a turn of its own once more and runs once after the reply, never dropped or given twice", async () => {
+    it("#3735: refused again, it waits as a turn of its own once more and runs once after the reply, never dropped or given twice", async () => {
       const scripted = new ScriptedAgent({
         capabilities: { canSteer: true },
         turns: [
@@ -459,7 +459,7 @@ describe("a message sent while the bot replies", () => {
       expect(given(scripted)).toEqual({ turns: [REQUEST, CORRECTION], steers: [] });
     });
 
-    it("#3751: sent now into a turn that ends before it is tried, a message given before stays given in its own turn", () => {
+    it("#3735: sent now into a turn that ends before it is tried, a message given before stays given in its own turn", () => {
       const path = recordPath();
       const record = testRecord(path, { newId: randomUUID });
       const taskId = taskIdOf(createTask(record));

@@ -267,7 +267,7 @@ test.describe("on an agent that can steer", () => {
     expect(quoted.map((each) => each.messageId)).toEqual([answer.payload.messageId]);
   });
 
-  test("#3751: a correction the agent refused waits on the shelf; sent now and given, its caption clears, and a reload agrees", async ({
+  test("#3735: a correction the agent refused waits on the shelf; sent now and given, its caption clears, and a reload agrees", async ({
     page,
   }) => {
     await newBot(page, engine.url, "Sorrel");
