@@ -44,6 +44,7 @@ import {
 } from "./wire/protocol.ts";
 import type {
   AskEndKind,
+  RefusalKind,
   BotPurged,
   DevicePaired,
   Message,
@@ -169,7 +170,7 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
 }
 
-type Answered = { value: unknown } | { refused: string; kind?: AskEndKind };
+type Answered = { value: unknown } | { refused: string; kind?: AskEndKind | RefusalKind };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,

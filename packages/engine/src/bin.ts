@@ -17,8 +17,10 @@ import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
+import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl } from "./control.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
+import { macGoogle } from "./connections/mac.ts";
 import { packagedMac } from "./mac/packaged.ts";
 import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
@@ -124,6 +126,7 @@ export function readSecret(
 }
 
 export interface RunEngineOptions {
+  google?: GoogleOptions;
   argv: readonly string[];
   agents: ReadonlyMap<string, AgentAdapter>;
   env: Readonly<Record<string, string>>;
@@ -155,6 +158,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash, update } = options;
   const engine = await startEngine({
     home,
+    ...(options.google && { google: options.google }),
     ownerSecret,
     agents,
     env,
@@ -235,6 +239,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     const { closed } = await runServe({
       argv,
       ...real,
+      ...macGoogle(join(dirname(import.meta.filename), "connections.node")),
       ...packagedMac(platform, process.execPath, import.meta.filename),
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
@@ -432,6 +437,7 @@ async function main(): Promise<void> {
   const running = (started.running = runEngine({
     argv: process.argv.slice(2),
     ...realEngineOptions(process.env),
+    ...macGoogle(join(dirname(import.meta.filename), "connections.node")),
     // As `serve` has it: the owner's app turns it on from its own socket.
     lan: realLan(process.platform),
     update: ownUpdate(),

@@ -9,7 +9,7 @@ import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { markClientUse } from "./bots/make.ts";
 import { listBotRows, toShellBot } from "./bots/record.ts";
 import * as access from "./connections/log.ts";
-import { connectionHash, shellConnections } from "./connections/record.ts";
+import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { shellImport } from "./import/record.ts";
@@ -73,7 +73,10 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   made: JSON.parse(String(row.made_json)) as string[],
   refusedFor: row.refused_for == null ? null : String(row.refused_for),
   // Only a kind this engine knows: anything else in the column answers with no kind.
-  refusedKind: row.refused_kind === "active-run" ? "active-run" : null,
+  refusedKind:
+    row.refused_kind === "active-run" || row.refused_kind === "group-unavailable"
+      ? row.refused_kind
+      : null,
 });
 
 export class EngineRecord {
@@ -458,6 +461,7 @@ export class EngineRecord {
       );
     }
     const events = decision.events.map((event) => this.#append(command, event));
+    if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {
       if (effect.kind === "bot.remove") effect.payload.removedBy = command.deviceId ?? "owner";
