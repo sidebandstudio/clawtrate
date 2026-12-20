@@ -338,7 +338,7 @@ describe("the composer during a run", () => {
       id: "trail",
       header: "",
       question: "Which trail?",
-      options: [{ index: 0, label: "Lake loop", description: "" }],
+      options: [{ index: 0, label: "Lake loop", description: null, value: null }],
       optionsOmitted: 0,
       multiSelect: false,
       allowsOther,
