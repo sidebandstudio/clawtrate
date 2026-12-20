@@ -9,7 +9,8 @@ int main(int argc, char **argv) {
         if (![folder.lastPathComponent isEqual:@"MockApplications"]) return 1;
         NSString *target = [folder stringByAppendingPathComponent:@"Clawtrate.app"];
         __block int reads = 0, checks = 0, signatures = 0;
-        __block BOOL live = YES;
+        __block BOOL live = YES, unlocked = YES, awake = YES;
+        BOOL (^available)(void) = ^BOOL { return unlocked && awake; };
         FirstAppChecks standIn = {
             .connected = ^BOOL {
                 ++reads;
@@ -17,11 +18,19 @@ int main(int argc, char **argv) {
             },
             .permitted = ^BOOL {
                 ++checks;
-                if (checks == 2 && [test isEqual:@"competing"]) {
-                    if (mkdir(target.fileSystemRepresentation, 0700)) abort();
+                if (checks == 2 && [test isEqual:@"locked"]) unlocked = NO;
+                if (!available()) return NO;
+                // The early check passed. Change state while the final scan is in progress.
+                if (checks == 2) {
+                    if ([test isEqual:@"competing"] && mkdir(target.fileSystemRepresentation, 0700))
+                        abort();
+                    if ([test isEqual:@"lock-during-scan"]) unlocked = NO;
+                    if ([test isEqual:@"sleep-during-scan"]) awake = NO;
+                    if ([test isEqual:@"stop-during-scan"]) live = NO;
                 }
-                return checks == 1 || ![test isEqual:@"locked"];
+                return YES;
             },
+            .available = available,
             .trusted = ^BOOL(NSURL *url) {
                 ++signatures;
                 if (![url.lastPathComponent isEqual:@"candidate.noindex"] ||

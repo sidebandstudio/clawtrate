@@ -9,6 +9,7 @@
 typedef struct {
     BOOL (^connected)(void);  // Cheap cancellation check during extraction.
     BOOL (^permitted)(void);  // Recheck parent, Mac and installations before committing.
+    BOOL (^available)(void);  // Check lock and display without another installation scan.
     BOOL (^trusted)(NSURL *); // Check the staged bundle without opening it.
 } FirstAppChecks;
 
@@ -60,8 +61,9 @@ static BOOL installFirstApp(int archiveFD, NSString *folder, NSString *identifie
         !sameFolderAt(AT_FDCWD, candidate.fileSystemRepresentation, bundle) ||
         bundleFacts(candidate, identifier, version, arch) || !checks->trusted(candidate)) goto finish;
     if (!checks->permitted() || !sameFolderAt(AT_FDCWD, folder.fileSystemRepresentation, root) ||
-        !sameFolderAt(root, name, scratch) || !sameFolderAt(scratch, item, bundle) ||
-        !checks->connected()) goto finish;
+        !sameFolderAt(root, name, scratch) || !sameFolderAt(scratch, item, bundle)) goto finish;
+    // A lock, sleeping display or Stop can arrive while Launch Services checks other copies.
+    if (!checks->available() || !checks->connected()) goto finish;
     done = !renameatx_np(scratch, item, root, target, RENAME_EXCL);
 finish:
     if (scratch >= 0) {

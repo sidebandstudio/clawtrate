@@ -204,7 +204,7 @@ On a Mac without the app, the first installation uses the desktop updater’s do
 
 The connection checks both Applications folders without starting the app or asking for Mac permissions. An unreadable, incompatible or duplicate app blocks the connection. The installer needs write access to `/Applications`. Even an empty folder at `/Applications/Clawtrate.app` blocks installation.
 
-The installer uses the desktop updater’s ZIP reader and checks the app’s identity, version, architecture and signature, including nested code. It rechecks the Mac and the request before naming the app `Clawtrate.app`. If the person stops, the Mac locks or another copy appears before the final check, it leaves the destination alone.
+The installer uses the desktop updater’s ZIP reader and checks the app’s identity, version, architecture and signature, including nested code. After looking for other copies one last time, it checks that the Mac is unlocked, the display is awake and the request is still live. Only then can it move the app into place as `Clawtrate.app`. It never replaces an existing copy.
 
 After the person grants a bot access and allows Screen Recording, the helper takes one small frame so macOS can ask for direct capture during setup. The helper discards that frame and returns only a status. A permission check alone never captures the screen. The engine drops any input that was waiting for either Mac permission and requires a fresh screenshot before the bot can act. Only the person answers macOS permission dialogs. Before sending bot input, the helper checks the focused app and window for system prompts and Settings sheets. A match stops computer use for that turn. This check never blocks the person’s own control.
 

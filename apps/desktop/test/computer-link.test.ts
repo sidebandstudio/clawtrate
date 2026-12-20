@@ -104,6 +104,10 @@ it("#3348: only the serving parent can request a first install at the fixed Mac 
   expect(mode).toMatch(
     /\.permitted.*engine\(connection\).*inspectDesktop\(connection\).*?"missing".*?\.trusted.*?trusted\(url\)/s,
   );
+  expect(mode).toContain(".available = ^BOOL { return !blocked(); }");
+  expect(source).toMatch(
+    /static const char \*blocked\(void\).*?!unlocked\(\).*?!CGDisplayIsActive\(screen\).*?CGDisplayIsAsleep\(screen\)/s,
+  );
   expect(mode).toContain(
     'installFirstApp(3, @"/Applications", @APP_ID, @INSTALL_VERSION, arch, &checks)',
   );

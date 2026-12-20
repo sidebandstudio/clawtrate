@@ -115,6 +115,7 @@ static int firstUse(Connection *connection, const char *mode) {
         .permitted = ^BOOL {
             return engine(connection) && !strcmp(inspectDesktop(connection), "missing");
         },
+        .available = ^BOOL { return !blocked(); },
         .trusted = ^BOOL(NSURL *url) { return trusted(url); },
     };
 #if defined(__arm64__)
