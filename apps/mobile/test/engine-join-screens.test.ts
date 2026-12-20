@@ -205,7 +205,7 @@ describe("joining an engine, on screen", () => {
       expect.arrayContaining([
         "Your agents, orchestrated.",
         "Connect to your computer",
-        "Make a code in Clawtrate on your computer: Settings, Machines, Connect a phone.",
+        "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone.",
         "Made-up bots to look around with. Nothing to connect.",
       ]),
     );
@@ -213,7 +213,7 @@ describe("joining an engine, on screen", () => {
       engine: true,
     });
     expect(texts(another)).not.toContain("Connect to your computer");
-    expect(texts(another)).toContain("Connect to another machine");
+    expect(texts(another)).toContain("Connect to another computer");
     expect(texts(another)).toContain(SETUP_CODE_WORDS.hint);
     expect(ids(another)).toEqual(["add-gateway-back", "scan-setup-code", "paste-setup-code"]);
   });
@@ -279,11 +279,13 @@ describe("joining an engine, on screen", () => {
         {},
         ...[
           renderer.root.find(
-            (node) => (node.type as unknown) === "Text" && node.props.accessibilityLabel === label,
+            (node) =>
+              (node.type as unknown) === "Text" &&
+              (node.props.accessibilityLabel ?? node.props.children) === label,
           ).props.style,
         ].flat(Infinity),
       );
-    expect(centred(`Connect to ${HOST}?`)).toMatchObject({ textAlign: "center" });
+    expect(centred("Connect to your computer?")).toMatchObject({ textAlign: "center" });
     expect(centred(`This code leads to ${HOST}, on this device.`)).toMatchObject({
       textAlign: "center",
     });
@@ -291,14 +293,18 @@ describe("joining an engine, on screen", () => {
     expect(ids(renderer)).toContain("review-setup-code");
   });
 
-  it("reviews an engine's code with no time and a true line, and connects with no approval", async () => {
+  it("#3748: reviews an engine's code as Connect to your computer?, with its address on a grey line, no time, and no approval", async () => {
     const { renderer } = await pasteAndReview("paired");
     expect(spoken(renderer)).toEqual(
       expect.arrayContaining([
-        `Connect to ${HOST}?`,
+        "Connect to your computer?",
         `This code leads to ${HOST}, on this device.`,
       ]),
     );
+    expect(spoken(renderer).filter((text) => text.includes(HOST))).toHaveLength(1);
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "setup-code-address")[0]!.props.color,
+    ).toBe("text-muted");
     expect(texts(renderer).some((text) => text.includes("encrypted"))).toBe(false);
     expect(texts(renderer).some((text) => text.startsWith("Expires at"))).toBe(false);
     expect(ids(renderer)).toEqual(["setup-code-back", "connect-setup-code"]);
@@ -325,18 +331,8 @@ describe("joining an engine, on screen", () => {
     const host = "garden-mac.home.example.net:8443";
     const { renderer } = await pasteAndReview("paired", { host });
     const at = "garden-\u2060mac.\u200Bhome.\u200Bexample.\u200Bnet:\u200B8443";
-    expect(texts(renderer)).toEqual(
-      expect.arrayContaining([
-        `Connect to ${at}?`,
-        `This code leads to ${at}, over an encrypted connection.`,
-      ]),
-    );
-    expect(spoken(renderer)).toEqual(
-      expect.arrayContaining([
-        `Connect to ${host}?`,
-        `This code leads to ${host}, over an encrypted connection.`,
-      ]),
-    );
+    expect(texts(renderer)).toContain(`This code leads to ${at}, over an encrypted connection.`);
+    expect(spoken(renderer)).toContain(`This code leads to ${host}, over an encrypted connection.`);
   });
 
   it("offers Scan a setup code once a scanned engine code is refused, which opens the scanner again", async () => {
@@ -561,12 +557,12 @@ describe("the engine's connection screens", () => {
     const renderer = await screen({ onAnother });
     expect([texts(renderer)[2], labels(renderer)]).toEqual([
       "Connecting to Garden Mac…",
-      ["Use another machine"],
+      ["Use another computer"],
     ]);
     await press(renderer, "use-another-machine");
     expect(onAnother).toHaveBeenCalledOnce();
     expect(forget).not.toHaveBeenCalled();
-    expect(labels(await screen({ name: "your machine" }))).toEqual([]);
+    expect(labels(await screen({ name: "your computer" }))).toEqual([]);
   });
 
   it("can't reach: Clawtrate keeps trying, what to check by the route, and Try now dials at once", async () => {
@@ -575,7 +571,7 @@ describe("the engine's connection screens", () => {
     const tailscale = await card(`wss://${tailnet}/ws`);
     expect(texts(tailscale).slice(2)).toEqual([
       "Can't reach Garden Mac",
-      "Clawtrate keeps trying. Your bots keep running there.",
+      "Clawtrate keeps trying.",
       "Check that Garden Mac is on and connected to Tailscale.",
       "Try now",
     ]);
@@ -599,7 +595,7 @@ describe("the engine's connection screens", () => {
       "This iPhone and Garden Mac are on different versions",
       "Update Clawtrate on both, then press Try again.",
       "Try again",
-      "Use another machine",
+      "Use another computer",
       `${tailnet} · Clawtrate 0.4.0 on Garden Mac · iPhone 0.1.0`,
     ]);
     await press(renderer, "protocol-retry");

@@ -6,17 +6,23 @@ import { describe, expect, it } from "vitest";
 import { runPiped, standIns } from "./install-stand-ins.ts";
 
 const script = readFileSync(new URL("../site/install.sh", import.meta.url), "utf8");
-const page = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+const site = new URL("../site/", import.meta.url);
+const page = readFileSync(new URL("download/mac/index.html", site), "utf8");
 const BREW = "brew install --cask sidebandstudio/tap/clawtrate";
 const CURL = "curl -fsSL https://clawtrate.dev/install.sh | sh";
 
-describe("the install commands on the home page", () => {
-  it("offers Homebrew and curl in the hero and in the closing band", () => {
-    // Each command once in the hero's box and once in the close's.
-    expect(page.split(`<code>${BREW}</code>`)).toHaveLength(3);
-    expect(page.split(`<code>${CURL}</code>`)).toHaveLength(3);
-    expect(page).toContain('id="cmd-hero-label"');
-    expect(page).toContain('id="cmd-close-label"');
+describe("the install commands on the Mac download page", () => {
+  it("offers Homebrew and curl from both Terminal links on the home page", () => {
+    const home = readFileSync(new URL("index.html", site), "utf8");
+    expect(home.match(/href="download\/mac\/#terminal"/g)).toHaveLength(2);
+    const install = /<section\b[^>]*id="terminal"[\s\S]*?<\/section>/.exec(page)![0];
+    const commands = [...install.matchAll(/<code\s*>([^<]*)<\/code\s*>/g)];
+    expect(commands.map((match) => match[1])).toEqual([BREW, CURL]);
+    for (const slug of ["brew", "curl"]) {
+      expect(install).toContain('aria-controls="install-' + slug + '"');
+      expect(install).toContain('id="install-' + slug + '"');
+    }
+    expect(install.match(/\bdata-copy\b/g)).toHaveLength(2);
   });
 
   it("shows install.sh's own command, and not the old one or its note", () => {

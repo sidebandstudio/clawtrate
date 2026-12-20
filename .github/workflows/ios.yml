@@ -16,11 +16,15 @@ on:
       - ".github/workflows/ios.yml"
       - "apps/mobile/**"
       - "packages/engine*/**"
+      - "!packages/engine*/test/**/*.test.ts"
       # Vitest loads the whole Simulator folder, whose files import these, for any check.
       - "tools/dev-gateway/src/**"
+      - "tools/scripted-files.ts"
       - "tools/brand/src/png.ts"
       - "apps/desktop/src/host/runtime.ts"
       - "apps/desktop/src/host/engine-runtime.ts"
+      - "apps/desktop/src/host/google.ts"
+      - "apps/desktop/src/host/phone-wifi.ts"
   schedule:
     - cron: "0 9 * * *"
   workflow_dispatch:

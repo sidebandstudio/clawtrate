@@ -5,7 +5,12 @@ import { initialState, type BotCreationState, type ClawtrateState } from "@clawt
 import { describe, expect, it } from "vitest";
 import { botFileView } from "../src/presentation/bot-files.ts";
 import { waitWords } from "../src/presentation/composer.ts";
-import { notConnected, phoneMachine } from "../src/presentation/gateway-state.ts";
+import {
+  connectingMachine,
+  notConnected,
+  phoneMachine,
+} from "../src/presentation/gateway-state.ts";
+import { ENGINE_CONNECT_WORDS } from "../src/presentation/connect-words.ts";
 import { BOT_ACTION_WORDS } from "../src/presentation/bot-actions.ts";
 import { sentPictureLine } from "../src/presentation/sent-files.ts";
 import { newBotFoot, noAccountsOn } from "../src/presentation/new-bot.ts";
@@ -41,7 +46,7 @@ describe("the phone's lines on the engine", () => {
       notConnected(on),
       outboxWords(on).checking,
       outboxWords(on).unknown,
-      outboxWords("your machine").unconfirmed,
+      outboxWords("your computer").unconfirmed,
       outboxWords(on).checkingTask,
       listNote(0, { status: "loading", error: null }, on)?.body,
       listNote(0, { status: "ready", error: null }, on)?.body,
@@ -56,11 +61,11 @@ describe("the phone's lines on the engine", () => {
     ]).toEqual([
       "Waiting for Garden Mac. Your words stay here.",
       "Waiting for Garden Mac. Your words stay here.",
-      "This chat is from another machine. Go back and open the task again to send there.",
+      "This chat is from another computer. Go back and open the task again to send there.",
       "Not connected to Garden Mac.",
       "No answer from Garden Mac yet. Checking whether it was sent…",
       "Not known whether Garden Mac received it",
-      "Your machine took it, but the chat doesn't show it",
+      "Your computer took it, but the chat doesn't show it",
       "No answer from Garden Mac yet. Checking whether the task was made…",
       "Loading the bots on Garden Mac.",
       "No bots on Garden Mac yet.",
@@ -115,12 +120,33 @@ describe("the machine's name on the engine", () => {
       before(address),
       before(`${address}:4410`),
       phoneMachine({}),
-    ]).toEqual(["garden", "GARDEN", "garden.example.com", address, address, "your machine"]);
+    ]).toEqual(["garden", "GARDEN", "garden.example.com", address, address, "your computer"]);
   });
 
   it("after a hello, is the hello's; an engine that names nothing leaves the session's", () => {
     expect(phoneMachine({ computer: on }, { computer: "garden" })).toBe(on);
     expect(phoneMachine({ computer: "this computer" }, { computer: "garden" })).toBe("garden");
+  });
+
+  it("#3748: the connection screens say your computer, not the address, until a name is kept", () => {
+    const joined = (host: string) => ({ host, computer: machineOf(host) });
+    const name = connectingMachine({}, joined(`${address}:4410`));
+    expect([
+      name,
+      connectingMachine({}, joined("garden.example.com:8443")),
+      connectingMachine({}, joined(`${tailnet}:443`)),
+      connectingMachine({}, { host: `${address}:4410`, computer: on }),
+      connectingMachine({ computer: on }, joined(address)),
+    ]).toEqual(["your computer", "your computer", "garden", on, on]);
+    expect([
+      ENGINE_CONNECT_WORDS.cantReach(name),
+      ENGINE_CONNECT_WORDS.cantReachLine,
+      ENGINE_CONNECT_WORDS.check(name, false),
+    ]).toEqual([
+      "Can't reach your computer",
+      "Clawtrate keeps trying.",
+      "Check that your phone is on the same Wi-Fi as your computer.",
+    ]);
   });
 
   it("says Can't reach it in the strip before any welcome, from the runtime's engine", () => {

@@ -25,7 +25,7 @@ import {
   type StoredEvent,
   type ToolEndpoint,
 } from "../src/index.ts";
-import { BEFORE_BOT_MAKES, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_BOT_MAKES, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -507,9 +507,10 @@ describe("a made bot's model choice", () => {
 });
 
 describe("bot.make.undo", () => {
-  it("removes exactly that bot into the removed bots' place and marks its line, once", async () => {
+  it("#3616: Undo removes a granted bot once, marks its line and leaves it off on restore", async () => {
     const e = await engine();
     const { id, makeId } = await e.make("ada", "Scout");
+    testConnection(e.record, id);
     const main = e.mainOf("ada");
     const peer = await owner(e.server.port);
     peer.send({ t: "command", id: "undo-1", kind: "bot.make.undo", payload: { makeId } });
@@ -529,6 +530,10 @@ describe("bot.make.undo", () => {
     const before = e.record.shell();
     expect(e.undo(makeId)).toMatchObject({ status: "refused", error: NOTHING_TO_UNDO });
     expect(e.record.shell()).toEqual(before);
+    e.commit("bot.restore", { botId: id });
+    await e.finish();
+    expect(e.bot(id)?.status).toBe("ready");
+    expect(e.record.shell().connections?.[0]?.grants).toEqual([]);
     expect(e.undo("no-such-make")).toMatchObject({ status: "refused", error: NOTHING_TO_UNDO });
   });
 

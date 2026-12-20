@@ -6,7 +6,7 @@
 // Connect, sign-ins, lock, Clear order and View more are no longer in New bot or a bot's settings.
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { onEngine } from "./bots-helpers.ts";
+import { holdFrames, onEngine, releaseFrames } from "./bots-helpers.ts";
 import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -22,28 +22,6 @@ const sent = (page: Page) =>
     (
       window as unknown as { clawtrateFixture: { sent: Array<Record<string, unknown>> } }
     ).clawtrateFixture.sent.map((each) => ({ ...each })),
-  );
-
-type Frames = { releaseFrames: () => void };
-/** Animation frames asked for from now wait until `releaseFrames`: a slow frame, made certain. */
-const holdFrames = (page: Page) =>
-  page.evaluate(() => {
-    const real = window.requestAnimationFrame.bind(window);
-    const held: FrameRequestCallback[] = [];
-    window.requestAnimationFrame = (callback) => (held.push(callback), 0);
-    (window as unknown as Frames).releaseFrames = () => {
-      window.requestAnimationFrame = real;
-      for (const callback of held.splice(0)) real(callback);
-    };
-  });
-/** Runs the held callbacks and waits until they have run. */
-const releaseFrames = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((done) => {
-        (window as unknown as Frames).releaseFrames();
-        requestAnimationFrame(() => done());
-      }),
   );
 
 test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot's tasks' own; New bot opens on its name, and Escape gives focus back to +", async ({
@@ -631,7 +609,9 @@ test("a read-only connection shows a bot's settings with every value, and change
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`, "light");
   await onEngine(page, { listed: true });
   const settings = page.getByTestId("bot-settings");
-  await expect(settings.getByRole("button", { name: /^Runs on, Codex\b/ })).toBeVisible();
+  await expect(
+    settings.getByRole("button", { name: /^Runs on, Your ChatGPT plan\b/ }),
+  ).toBeVisible();
   await expect(page.getByTestId("model-select")).toBeDisabled();
   await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
   await expect(page.getByTestId("effort-select")).toBeDisabled();

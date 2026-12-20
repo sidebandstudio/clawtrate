@@ -78,13 +78,14 @@ import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-l
 import { Cleartext, ForgetComputer } from "./Connect.tsx";
 import { dotColor, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
-import { useRuntime } from "../runtime.ts";
+import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
+import { RuntimeContext, useRuntime } from "../runtime.ts";
 import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import {
-  UPDATE_ENGINE,
+  updateOn,
   updateAsked,
   updateEnded,
   updateView,
@@ -92,6 +93,12 @@ import {
   type UpdatePress,
 } from "../presentation/engine-update.ts";
 import { Usage, USAGE_TITLE } from "./Usage.tsx";
+import {
+  noPlanLimits,
+  planCard,
+  plansOf,
+  PLAN_SECTION,
+} from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, type Appearance, useTheme } from "../theme/index.ts";
@@ -482,10 +489,13 @@ function GatewayDetails({
   look: ModifierConfig[];
 }) {
   const { c } = useTheme();
-  const { send, redact, engine, engineSession } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, engine, engineSession } = runtime;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   // On the engine this is the machine's own page, under Machines.
-  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
+  const machine = engine
+    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    : undefined;
   const problem = gatewayProblem(connection, machine);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
@@ -630,6 +640,7 @@ export function Settings({
   visible,
   onClose,
   onOpenBot,
+  onAddMachine,
   layout,
   fullScreen = false,
   onStack = false,
@@ -644,6 +655,7 @@ export function Settings({
     | "accounts"
     | "engineAgents"
     | "engineUpdate"
+    | "usage"
     | DeviceSwitch["stateKey"]
   >;
   now: number;
@@ -653,13 +665,20 @@ export function Settings({
   onStack?: boolean;
   visible: boolean;
   onClose: () => void;
+  onAddMachine?: (() => void) | undefined;
   /** A bot tapped on Providers: Settings closes on it. */
   onOpenBot: (botId: string) => void;
 }) {
   const { connection } = state;
-  const { redact, send, sample, engine, engineSession, push } = useRuntime();
+  const runtime = useRuntime();
+  const { redact, send, sample, engine, engineSession, push } = runtime;
+  const machines = useMachines(runtime);
   const { c, scheme } = useTheme();
-  const [page, setPage] = useState<Page | null>(null);
+  const [pathEnd, setPage] = useState<string | null>(null);
+  const detail = machines.find((each) => pathEnd === `machine-${each.generation}`);
+  const machinePage = pathEnd?.startsWith("machine-");
+  const page = machinePage ? "gateway" : (pathEnd as Page | null);
+  if (machinePage && !detail) setPage("gateways");
   const [bubbleSaveFailed, setBubbleSaveFailed] = useState(false);
   const [recentSaveFailed, setRecentSaveFailed] = useState(false);
   const [usage, setUsage] = useState<{
@@ -683,7 +702,9 @@ export function Settings({
   const manage = engine === true && !sample && connection.canAdmin;
   const asked = updateAsked(update);
   const result = updateEnded(update);
-  const machine = engine ? redact(phoneMachine(connection, engineSession)) : undefined;
+  const machine = engine
+    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    : undefined;
   const updateWords =
     manage && machine !== undefined && update && (phase !== "failed" || asked)
       ? updateView(update, {
@@ -730,10 +751,10 @@ export function Settings({
   // `follow`. On the open Duo, Usage sits in the pane beside Settings instead.
   const usagePages = usage ? ["usage", ...(usage.botId ? ["usage-bot"] : [])] : [];
   const usagePath = splitLayout ? [] : usagePages;
-  const path = [...(page ? [...(under ? [under] : []), page] : []), ...usagePath];
+  const path = [...(page ? [...(under ? [under] : []), pathEnd!] : []), ...usagePath];
   const follow = (next: string[]) => {
     const pages = next.filter((value) => value !== "usage" && value !== "usage-bot");
-    setPage((pages.at(-1) as Page | undefined) ?? null);
+    setPage(pages.at(-1) ?? null);
     if (!next.includes("usage")) {
       if (usagePath.length) setUsage(null);
     } else if (!next.includes("usage-bot"))
@@ -780,8 +801,30 @@ export function Settings({
     </RNHostView>
   );
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
+  // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
+  const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
+  const plans = engine && !sample ? plansOf(state.accounts.accounts, state.usage?.limits) : [];
   const index = (
     <Form testID="settings" modifiers={look}>
+      {engine && !sample && (
+        <Group>
+          {plans.map(({ account, name, windows }, at) => {
+            const card = planCard(redact(name), windows, now);
+            return (
+              <LinkRow
+                key={account.id}
+                to="usage"
+                testID={at === 0 ? "usage-open" : `usage-open-${account.id}`}
+                label={redact(name)}
+                line={card?.summary ?? noPlanLimits(account.provider)}
+                lineID={`plan-line-${account.id}`}
+              />
+            );
+          })}
+          {plans.length === 0 && <LinkRow to="usage" label={usageTitle} testID="usage-open" />}
+          <LinkRow to="providers" label={PROVIDERS_TITLE} testID="providers-open" />
+        </Group>
+      )}
       <Group title={engine ? undefined : W.gateway}>
         {sample ? (
           <Words weight="semibold" testID="gateway-details-open">
@@ -808,7 +851,7 @@ export function Settings({
         )}
         {updateWords && update && (
           <ButtonRow
-            label={UPDATE_ENGINE}
+            label={updateOn(machine!)}
             {...(update.phase === "available"
               ? { value: update.newest, valueID: "engine-update-version" }
               : { line: updateWords.title, lineID: "engine-update-row-line" })}
@@ -825,12 +868,11 @@ export function Settings({
           />
         )}
       </Group>
-      <Group title="Tools">
-        <LinkRow to="usage" label={USAGE_TITLE} testID="usage-open" />
-        {engine && !sample && (
-          <LinkRow to="providers" label={PROVIDERS_TITLE} testID="providers-open" />
-        )}
-      </Group>
+      {(!engine || sample) && (
+        <Group title="Tools">
+          <LinkRow to="usage" label={USAGE_TITLE} testID="usage-open" />
+        </Group>
+      )}
       <Group title="Appearance">
         <LinkRow
           to="messages"
@@ -896,17 +938,53 @@ export function Settings({
         M.machines,
         <Form testID="machines" modifiers={look}>
           <Group>
-            <LinkRow
-              to="gateway"
-              label={machine ?? ""}
-              line={reachWords(connection.gatewayUrl)}
-              testID="machine-open"
-            />
+            {machines.length > 1 ? (
+              machines.map((each) => {
+                const link = each.client.state.connection;
+                const { label, dot } = GATEWAY_APPEARANCE[gatewayState(link)];
+                return (
+                  <LinkRow
+                    key={each.generation}
+                    to={`machine-${each.generation}`}
+                    label={machineLabel(each)}
+                    line={reachWords(link.gatewayUrl)}
+                    value={label}
+                    dot={dot === "disconnected" ? "off" : dot}
+                    testID={`machine-open-${each.generation}`}
+                  />
+                );
+              })
+            ) : (
+              <LinkRow
+                to="gateway"
+                label={machine ?? ""}
+                line={reachWords(connection.gatewayUrl)}
+                testID="machine-open"
+              />
+            )}
+            {onAddMachine && (
+              <UIButton
+                testID="add-machine"
+                label="Add machine"
+                onPress={() => {
+                  close();
+                  onAddMachine();
+                }}
+              />
+            )}
           </Group>
         </Form>,
       ),
     gateway: () =>
-      titled(machine ?? W.gateway, <GatewayDetails connection={connection} look={look} />),
+      detail
+        ? titled(
+            machineLabel(detail),
+            <RuntimeContext.Provider value={detail} key={detail.generation}>
+              <GatewayDetails connection={detail.client.state.connection} look={look} />
+            </RuntimeContext.Provider>,
+          )
+        : !machinePage &&
+          titled(machine ?? W.gateway, <GatewayDetails connection={connection} look={look} />),
     messages: () =>
       titled(
         MESSAGES,
@@ -1008,8 +1086,8 @@ export function Settings({
           />,
         ),
       ),
-    usage: () => usage && titled(USAGE_TITLE, usageBody(usage, null), false, true),
-    "usage-bot": () => usage && titled(USAGE_TITLE, usageBody(usage, usage.botId), false, true),
+    usage: () => usage && titled(usageTitle, usageBody(usage, null), false, true),
+    "usage-bot": () => usage && titled(usageTitle, usageBody(usage, usage.botId), false, true),
   };
   const stack = (
     shown: string[],
@@ -1030,7 +1108,7 @@ export function Settings({
         {root}
         {shown.map((value) => (
           <NavigationDestination key={value} value={value}>
-            {pages[value]!()}
+            {pages[value.startsWith("machine-") ? "gateway" : value]!()}
           </NavigationDestination>
         ))}
       </NavigationStack>
@@ -1050,7 +1128,7 @@ export function Settings({
     providers: "providers-back",
   };
   const backAction = usage
-    ? barBack(usage.botId === null ? W.title : USAGE_TITLE, backFromUsage, "usage-back")
+    ? barBack(usage.botId === null ? W.title : usageTitle, backFromUsage, "usage-back")
     : page
       ? barBack(backLabel[page] ?? W.title, goBack, backId[page])
       : null;
@@ -1105,9 +1183,12 @@ export function Settings({
           )}
         </ScreenFrame>
       )}
-      {updateOpen && updateWords && (
+      {updateOpen && updateWords && update && (
         <EngineUpdateSheet
           view={updateWords}
+          update={update}
+          computer={machine!}
+          version={connection.serverVersion}
           onPress={pressUpdate}
           onClose={() => {
             seen();

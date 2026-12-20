@@ -60,6 +60,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
           status: bot.ruleStatus,
         },
       }),
+    ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     // Undo of a rename is offered only for the one it can still undo.

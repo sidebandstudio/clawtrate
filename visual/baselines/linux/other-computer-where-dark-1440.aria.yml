@@ -6,9 +6,10 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
@@ -17,14 +18,17 @@
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Machines":
-  - heading "Machines" [level=3]
+- region "Computers":
+  - heading "Computers" [level=3]
   - button "This MacYour bots Bots here work while this Mac is on."
   - text: Running
-  - button "Add a machine Over SSH, or with a setup code"
+  - button "Add a computer Over SSH, or with a setup code"
   - button "Phones and other apps Connect a phone to this Mac"
-  - dialog "Add a machine":
-    - heading "Add a machine" [level=2]
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - dialog "Add a computer":
+    - heading "Add a computer" [level=2]
     - button "Close"
     - paragraph: The name you use with ssh, like homelab or you@server.example.com.
     - textbox "The name you use with ssh, like homelab or you@server.example.com."
@@ -33,13 +37,13 @@
     - paragraph: Clawtrate uses your own SSH setup and keeps no keys or passwords.
   - status
 - status
-- dialog "Connect to another machine":
-  - heading "Connect to another machine" [level=2]
+- dialog "Connect to another computer":
+  - heading "Connect to another computer" [level=2]
   - button "Close"
-  - paragraph: Paste the setup code from the machine your bots run on.
+  - paragraph: Paste the setup code from the computer your bots run on.
   - textbox "Setup code"
   - button "Paste"
-  - text: "Clawtrate is open on that machine There: Settings, Machines, Connect a phone, then Copy code. It runs there with no window In a terminal there, run"
+  - text: "Clawtrate is open on that computer There: Settings, Computers, Connect a phone, then Copy code. It runs there with no window In a terminal there, run"
   - code: clawtrate-engine pair
   - text: and copy the link it prints.
   - button "Connect" [disabled]

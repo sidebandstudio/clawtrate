@@ -328,6 +328,55 @@ describe("the composer during a run", () => {
     expect(sendName(held.mode)).toBe("Hold until you answer");
   });
 
+  it("#3746: an open question that takes typed text is answered from the box; one that takes none says to pick", () => {
+    const engine = { ...otto, engine: true, canAnswer: true };
+    const asking = run({
+      state: "waiting",
+      pendingCards: [{ id: "q-1", kind: "question", since: NOW }],
+    });
+    const item = (allowsOther: boolean) => ({
+      id: "trail",
+      header: "",
+      question: "Which trail?",
+      options: [{ index: 0, label: "Lake loop", description: null, value: null }],
+      optionsOmitted: 0,
+      multiSelect: false,
+      allowsOther,
+    });
+    const typed = { ...question(), questions: [item(true)] };
+    const view = composerFor(transcript([asking], { questions: [typed] }), engine);
+    expect(view).toMatchObject({
+      placeholder: "Type your answer, or pick one above",
+      mode: "hold",
+      modeWord: "Answer",
+      answers: typed,
+    });
+    // With a file, a quote or a chip it is a message, held as before.
+    expect(
+      composerFor(transcript([asking], { questions: [typed] }), { ...engine, wordsOnly: false }),
+    ).toMatchObject({
+      placeholder: "Type your answer, or pick one above",
+      modeWord: "Hold",
+      answers: null,
+    });
+    const picked = { ...question(), questions: [item(false)] };
+    expect(composerFor(transcript([asking], { questions: [picked] }), engine)).toMatchObject({
+      placeholder: "Pick an answer above",
+      mode: "hold",
+      modeWord: "Hold",
+      answers: null,
+    });
+    const readOnly = composerFor(transcript([asking], { questions: [typed] }), {
+      ...engine,
+      canAnswer: false,
+    });
+    expect(readOnly).toMatchObject({
+      placeholder: "Answer above, or message Otto",
+      modeWord: "Hold",
+      answers: null,
+    });
+  });
+
   it("F-468: an engine question left open after its run ends never holds a later message", () => {
     const engine = { ...otto, engine: true };
     for (const state of ["stopped", "failed", "completed"] as const) {
@@ -431,7 +480,7 @@ describe("how a run ends", () => {
     });
     expect([engine.title, engine.reason]).toEqual([
       "Otto's turn reached the time limit",
-      "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off.",
+      "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.",
     ]);
     const gateway = turnErrorOf(stopped, ending, transcript([stopped]), "task", "Otto");
     expect(gateway.title).toBe("Otto's turn reached its 10 minute limit");

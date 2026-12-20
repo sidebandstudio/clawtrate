@@ -43,6 +43,7 @@ import {
   ATTEMPT_FAILURE_WORDS,
   reasonFromWords,
   type OutgoingMessage,
+  type QuestionCard,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
@@ -355,6 +356,18 @@ export function liveThought(run: Run): string | null {
 }
 
 /**
+ * The first line of the run's latest progress note while nothing of the run came after it: with
+ * the notes folded into the run's list, the status line says it in place of the work's kind.
+ */
+export function liveNote(run: Run, transcript: Transcript): string | null {
+  if (run.text.trim()) return null;
+  const last = transcript.items.findLast((item) => item.runId === run.id);
+  if (!last?.progress) return null;
+  const text = last.blocks.find((block) => block.kind === "text")?.text.trim() ?? "";
+  return text.split("\n", 1)[0]!.replace(/[*`]/g, "").trim() || null;
+}
+
+/**
  * The status line of a run that is running, waiting or stopping: one phrase
  * and the avatar's state, by the table in section 5. While the connection is
  * lost it stops and says what was last seen; back on the connection, until the
@@ -389,6 +402,8 @@ export function statusLineFor(
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
   const found = phraseCallOf(run, ctx);
   const call = found && options.readCall ? options.readCall(found) : found;
+  // Unset on the iPhone, which has no switches and keeps its notes in the run's work.
+  const note = options.quiet !== false && !options.thinking ? liveNote(run, transcript) : null;
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -439,6 +454,7 @@ export function statusLineFor(
       phrase:
         row?.running ??
         words?.[1] ??
+        note ??
         (options.quiet
           ? kindPhrase(call, ctx)
           : options.quiet === false
@@ -456,7 +472,7 @@ export function statusLineFor(
     view = {
       state: "thinking",
       badge: null,
-      phrase: phasePhrase(run.phase) ?? actionWords.PHRASES.thinking,
+      phrase: note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking,
       tone: "live",
       startedAt: null,
       callId: null,
@@ -543,8 +559,10 @@ export function statusLineName(
   shows: boolean,
 ): string {
   const words = view.state === "waiting" ? "waiting for you" : view.state;
-  if (shows) return `${bot.name}, ${words}: ${view.phrase}. Show the action.`;
-  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "" : `: ${view.phrase}`}.`;
+  // A progress note is a sentence of its own, often with its stop.
+  const stop = /[.!?]$/.test(view.phrase) ? "" : ".";
+  if (shows) return `${bot.name}, ${words}: ${view.phrase}${stop} Show the action.`;
+  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${view.phrase}${stop}`}`;
 }
 
 /** The lifecycle words the announcer speaks for a run (section 2). */
@@ -607,7 +625,12 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Steer" | "Queue" | "Hold" | null;
+  modeWord: "Steer" | "Queue" | "Hold" | "Answer" | null;
+  /**
+   * The open question that Send answers with the box's words, as "Type your own answer" does:
+   * one question that takes typed text, while this connection may answer it.
+   */
+  answers: QuestionCard | null;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
@@ -626,6 +649,10 @@ export function composerFor(
     engine?: boolean;
     /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
     holding?: boolean;
+    /** This connection may answer a question; without it, an open question reads as before. */
+    canAnswer?: boolean;
+    /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
+    wordsOnly?: boolean;
   },
 ): ComposerView {
   const run = currentRun(transcript);
@@ -637,19 +664,33 @@ export function composerFor(
   const held = options.engine
     ? run?.pendingCards.some((card) => card.kind === "question")
     : !!transcript && questionPending(transcript, run);
+  // Offline, a held message still waits for the reconnect, as before.
+  const open =
+    held && options.canAnswer && !offline
+      ? (transcript?.questions.find((card) => card.status === "pending" && card.ordinary) ?? null)
+      : null;
+  const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
+  const answers = options.wordsOnly === false ? null : typed;
+  const asking = open
+    ? typed
+      ? "Type your answer, or pick one above"
+      : "Pick an answer above"
+    : `Answer above, or message ${options.bot}`;
+  const holdWord = answers ? "Answer" : "Hold";
   if (!run || !transcript) {
     return {
       placeholder: away
         ? "Offline. Messages send when you reconnect."
         : held
-          ? `Answer above, or message ${options.bot}`
+          ? asking
           : `Message ${options.bot}`,
       mode: held ? "hold" : "send",
       stoppable: null,
       stopping: false,
-      modeWord: !offline && held ? "Hold" : null,
+      modeWord: !offline && held ? holdWord : null,
       menu: held ? "hold" : "idle",
       offline,
+      answers,
     };
   }
   if (run.state === "stopping") {
@@ -663,6 +704,7 @@ export function composerFor(
       modeWord: null,
       menu: "run",
       offline,
+      answers: null,
     };
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
@@ -671,7 +713,7 @@ export function composerFor(
     placeholder: away
       ? "Offline. Messages send when you reconnect."
       : waiting
-        ? `Answer above, or message ${options.bot}`
+        ? asking
         : `Message ${options.bot}`,
     mode,
     // Offline the composer is its offline form: Send alone.
@@ -679,9 +721,10 @@ export function composerFor(
     stoppable:
       isActive(run.state) && !offline && runningRunId(transcript, run.id) === run.id ? run : null,
     stopping: false,
-    modeWord: offline ? null : mode === "hold" ? "Hold" : mode === "queue" ? "Queue" : "Steer",
+    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "Queue" : "Steer",
     menu: held ? "hold" : "run",
     offline,
+    answers,
   };
 }
 
@@ -1331,8 +1374,8 @@ export function turnErrorOf(
         : notRun.reason
     : ending.kind === "turn-limit"
       ? engine
-        ? "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off."
-        : "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
+        ? "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off."
+        : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"

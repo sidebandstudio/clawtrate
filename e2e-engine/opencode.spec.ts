@@ -2,7 +2,7 @@
 // is on the computer; signed out, or not on the computer, its row says what to run, shows that
 // command with Copy, and turns Ready on Check again once it is so, however soon after the last look.
 // A bot made on it in New bot starts on OpenCode's own default model, answers, and shows OpenCode
-// where Claude Code and Codex show: its Runs on row and sheet, Providers, and Usage, where one line
+// where Claude Code and Codex show: its Runs on row and sheet, Subscriptions, and Your plan, where one line
 // says it reports no limits. With
 // CLAWTRATE_OPENCODE_PICTURES set to a folder, each place is also saved there as pictures: dark at
 // 1440 wide and at phone width, and light.
@@ -121,13 +121,13 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     await makeBot(page, "Wren", "claude:claude");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    // Not installed, Usage says nothing of OpenCode.
-    await settings.getByRole("button", { name: "Usage", exact: true }).click();
+    // Not installed, Your plan says nothing of OpenCode.
+    await settings.getByRole("button", { name: "Your plan", exact: true }).click();
     await expect(page.getByTestId("limits")).toBeVisible();
     await expect(page.getByTestId("limit-never")).toHaveCount(0);
     await expect(page.getByTestId("limits")).not.toContainText("OpenCode");
     await picture(page, "usage-not-installed");
-    await settings.getByRole("button", { name: "Machines", exact: true }).click();
+    await settings.getByRole("button", { name: "Computers", exact: true }).click();
     // This Mac's own page, where what the bots run on opens again.
     await page.getByText(/Bots here work while this Mac is on/).click();
     await settings.locator('[data-page="agents"]').first().click();
@@ -150,7 +150,7 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
   }
 });
 
-test("F-754: a bot made on OpenCode starts on its own model, answers, and shows OpenCode in Runs on, Providers and Usage", async ({
+test("F-754: a bot made on OpenCode starts on its own model, answers, and shows OpenCode in Runs on, Subscriptions and Your plan", async ({
   page,
 }) => {
   const engine = await startOpenCodeEngine("ready");
@@ -161,12 +161,13 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
       await picture(page, "new-bot");
     });
 
-    // Its first message runs on OpenCode's own default, asking nothing for a model first.
+    // Its first message runs on OpenCode's own default, asking nothing for a model first,
+    // and asks before changes as a new bot does (#3747).
     await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
     expect(engine.opened.filter((each) => each.agent === "opencode")).toContainEqual({
       agent: "opencode",
       model: "bravo/large",
-      permissionMode: "full-access",
+      permissionMode: "ask",
     });
 
     if (!(await page.getByTestId("work-panel").isVisible()))
@@ -186,10 +187,10 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
 
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Providers", exact: true }).click();
+    await settings.getByRole("button", { name: "Subscriptions", exact: true }).click();
     await expect(page.getByTestId("providers")).toContainText("OpenCode");
     await picture(page, "providers");
-    await settings.getByRole("button", { name: "Usage", exact: true }).click();
+    await settings.getByRole("button", { name: "Your plan", exact: true }).click();
     const never = page.getByTestId("limit-never");
     // One line, and no "No limits reported" above it.
     await expect(never).toHaveText("OpenCode doesn't report its limits.");

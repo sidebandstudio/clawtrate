@@ -580,18 +580,18 @@ describe("Settings' parts on the engine", () => {
       expect(words).not.toContain(hidden);
     // Each entry left keeps its name and, where it has one, its own line.
     expect(engine.map(([, name]) => name)).toEqual([
-      "Providers",
-      "Usage",
-      "Machines",
+      "Your plan",
+      "Subscriptions",
+      "Computers",
       "General",
       "Appearance",
       "Updates",
     ]);
-    // Providers has no default model on the engine: found by its name alone.
+    // Your plan counts no tokens on the engine: found by its name alone.
     expect(engine[0]![2]).toBeNull();
     // Machines has the desk's line, and is found by what it holds.
     const machines = engine.find(([section]) => section === "gateway")!;
-    expect(machines[2]).toBe("Where your bots live, other machines, and phones");
+    expect(machines[2]).toBe("Where your bots live, other computers, and phones");
     expect(machines[3]).toEqual([
       "computer",
       "machine",
@@ -601,7 +601,7 @@ describe("Settings' parts on the engine", () => {
       "pair",
       "devices",
     ]);
-    expect(settingEntries(false)).toEqual(SETTINGS_SECTIONS);
+    expect(settingEntries(false).map((entry) => entry.slice(0, 3))).toEqual(SETTINGS_SECTIONS);
   });
 });
 
@@ -619,7 +619,7 @@ describe("the engine's first launch on a clean Mac", () => {
     const connecting = draw(true, READS, launch("connecting", []));
     expect(connecting).toContain('aria-label="Bots"');
     // The rail's foot says the strip's wait.
-    expect(connecting).toContain('aria-label="This computer, connecting to your machine."');
+    expect(connecting).toContain('aria-label="This computer, connecting to your computer."');
     for (const scopes of [[], ["owner", "operate", "manage"]]) {
       const welcomed = draw(true, READS, launch("connected", scopes));
       expect(welcomed).toContain('aria-label="Bots"');

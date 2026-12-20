@@ -24,7 +24,7 @@ import {
 import {
   ATTACH_CODE as ROUTE_SCRIPT,
   ATTACH_PAGE as TRAIL_PAGE,
-} from "../../../../tools/dev-gateway/src/scripted-files.ts";
+} from "../../../../tools/scripted-files.ts";
 import { OPEN_TASK } from "./data.ts";
 
 import { STUDY_PAGE } from "./study-page.ts";

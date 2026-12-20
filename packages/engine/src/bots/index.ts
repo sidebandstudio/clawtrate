@@ -31,6 +31,7 @@ import {
   checkSetting,
   folderFor,
   parseBot,
+  parseBotSettings,
   PERMISSIONS,
   PICTURE_FILES,
   withLabel,
@@ -603,7 +604,8 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
       model: checkSetting(input.model ?? null, "model"),
       effort: checkSetting(input.effort ?? null, "effort"),
       fast: checkFast(input.fast ?? false),
-      permissions: checkOneOf(PERMISSIONS, input.permissions ?? "full", "permissions"),
+      // A new bot asks first unless told otherwise; a `bot.json` without one still reads "full".
+      permissions: checkOneOf(PERMISSIONS, input.permissions ?? "ask", "permissions"),
       createdAt,
     };
     // Read whole before anything is made, so a copy that cannot be read leaves nothing.
@@ -671,6 +673,7 @@ function openBot(
   const kinds = how === "read" ? KNOWN_AGENTS : AGENTS;
   const bot = read === undefined ? undefined : parseBot(read.text, id, kinds);
   if (read === undefined || bot === undefined) throw new BotError("invalid", "not a bot");
+  confirmFolders(folders);
   if (repair && read.text !== botJson(bot)) writeFile(folders, "bot.json", botJson(bot));
   if (repair && entryAt(join(folder, "CLAUDE.md")) === undefined) {
     writeFile(folders, "CLAUDE.md", CLAUDE_MD);
@@ -740,13 +743,24 @@ export function writeBot(root: string, id: string, bot: Bot): { bot: Bot; own: b
  * refused as not found, so a folder put at this bot's path is never taken for it; one gone or
  * broken is no bot's.
  */
-function ownBotJson(folders: Folder[], bot: Bot): boolean {
+function ownBotJson(folders: Folder[], bot: Pick<Bot, "id" | "createdAt">): boolean {
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
-  const found = read === undefined ? undefined : parseBot(read.text, bot.id, KNOWN_AGENTS);
-  if (found !== undefined && found.createdAt !== bot.createdAt) {
+  confirmFolders(folders);
+  const found = read && parseBotSettings(read.text, KNOWN_AGENTS);
+  if (found && (found.id !== bot.id || found.createdAt !== bot.createdAt)) {
     throw new BotError("not-found", "no such bot");
   }
   return found !== undefined;
+}
+
+/** A damaged settings file can be rewritten, but cannot establish the bot's identity. */
+export function folderIdentity(root: string, bot: Pick<Bot, "id" | "createdAt">) {
+  try {
+    const { folders } = botFolder(root, bot.id);
+    return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
+  } catch (error) {
+    return error instanceof BotError && error.code === "unavailable" ? "unverified" : "missing";
+  }
 }
 
 /** `bot` under `id`, as `parseBot` reads it back, or refused when it is no bot. */
@@ -1332,7 +1346,7 @@ export function turnParts(
   options: { agentsMd?: boolean; taskId?: string; profile?: string } = {},
 ): ContextPart[] {
   return guard(label(id), () => {
-    // Its settings are the record's: the turn needs only its folder, not its `bot.json`.
+    // The resolver already checked the folder's identity. Settings come from the record.
     const { folder } = botFolder(root, id);
     const read = (name: string, max: number, cut: boolean): ReadResult | undefined => {
       try {
@@ -1457,16 +1471,24 @@ export function removeTaskNotes(root: string, id: string, taskId: string): void 
 }
 
 /** Moves the bot's folder into `.removed`, so it can be put back. Returns the entry's name. */
-export function removeBot(root: string, id: string, at: number = Date.now()): string {
+export function removeBot(
+  root: string,
+  id: string,
+  at: number = Date.now(),
+  createdAt?: number,
+): string {
   return guard(label(id), () => {
     checkTime(at);
-    const { folder } = openBot(root, id);
     const removed = join(root, REMOVED);
-    if (seeFolder(removed) === undefined) mkdirSync(removed);
     const entry = `${id}-${at}`;
+    const { folder, folders, bot } = openBot(root, id);
+    if (createdAt !== undefined && bot.createdAt !== createdAt)
+      throw new BotError("not-found", "no such bot");
+    if (seeFolder(removed) === undefined) mkdirSync(removed);
     if (entryAt(join(removed, entry)) !== undefined) {
       throw new BotError("exists", "already removed at that time");
     }
+    confirmFolders(folders);
     renameSync(folder, join(removed, entry));
     return entry;
   });
@@ -1483,14 +1505,33 @@ function removedEntry(root: string, entry: string): { from: string; id: string }
   return { from, id };
 }
 
+function readRemoved(root: string, entry: string) {
+  const { from, id } = removedEntry(root, entry);
+  const folders = walk(from, [], false) as Folder[];
+  const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
+  const bot = read && parseBot(read.text, id);
+  if (!bot) throw new BotError("invalid", "not a removed bot");
+  confirmFolders(folders);
+  return { from, id, createdAt: bot.createdAt };
+}
+
+/** Only the original bot at the destination of this move can complete an interrupted removal. */
+export function movedBefore(root: string, id: string, at: number, createdAt: number) {
+  const entry = `${id}-${at}`;
+  try {
+    if (readRemoved(root, entry).createdAt === createdAt) return { ok: true, entry };
+  } catch (error) {
+    // No destination yet: the worker can still make the move.
+    if (error instanceof BotError && error.code === "not-found") return undefined;
+  }
+  // Leave an unverifiable destination alone. The original folder is checked at startup.
+  return { ok: false, failure: "not-found" };
+}
+
 /** Puts a removed bot back in its folder. */
 export function restoreBot(root: string, entry: string): Bot {
   return guard("a removed bot", () => {
-    const { from, id } = removedEntry(root, entry);
-    const read = readFile(walk(from, [], false) as Folder[], "bot.json", BOT_JSON_MAX_BYTES);
-    if (read === undefined || parseBot(read.text, id) === undefined) {
-      throw new BotError("invalid", "not a removed bot");
-    }
+    const { from, id } = readRemoved(root, entry);
     if (entryAt(join(root, id)) !== undefined) {
       throw new BotError("exists", "another folder has the bot's name");
     }

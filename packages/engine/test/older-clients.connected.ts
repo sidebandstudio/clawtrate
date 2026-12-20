@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createAsker, type EngineRecord } from "../src/index.ts";
+import { botEffectHandlers, createAsker, type EngineRecord } from "../src/index.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
@@ -37,7 +37,7 @@ import { askControl } from "../src/control.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
-import { BEFORE_LAST_MIGRATION, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { manualClock, SECRET, serve } from "./socket.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -65,6 +65,11 @@ const DESIGNERS = PINNED.filter((each) => each.asks);
 /** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
 const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
 
+// Only the released sources and their dependencies are shared. Each case
+// starts its own client process and engine, with its own record.
+const releasesDir = tempDir("older-clients-");
+const preparedClients = new Map<string, string>();
+
 /**
  * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
  * into a folder of their own: each finds the others by name there, and the outside packages they
@@ -72,6 +77,8 @@ const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
  * fail.
  */
 function release(tag: string, commit: string): string {
+  const ready = preparedClients.get(commit);
+  if (ready) return ready;
   const prepared = process.env.CLAWTRATE_OLDER_CLIENTS;
   if (prepared === undefined) {
     throw new Error("Set CLAWTRATE_OLDER_CLIENTS to the folder older-clients-prepare.sh made.");
@@ -85,7 +92,7 @@ function release(tag: string, commit: string): string {
       `${tag} is not prepared as ${commit} in ${prepared} (found ${head ?? "none"}).`,
     );
   }
-  const dir = tempDir(`older-client-${commit.slice(0, 9)}-`);
+  const dir = join(releasesDir, commit);
   const packages = ["agents", "core", "engine", "engine-client"];
   for (const name of packages) {
     cpSync(join(from, "packages", name), join(dir, "packages", name), { recursive: true });
@@ -103,6 +110,7 @@ function release(tag: string, commit: string): string {
   link("@openclaw/gateway-protocol", installed("core", "@openclaw/gateway-protocol"));
   link("ws", installed("engine", "ws"));
   copyFileSync(join(ROOT, "packages/engine/test/older-client.mjs"), join(dir, "driver.mjs"));
+  preparedClients.set(commit, dir);
   return dir;
 }
 
@@ -432,7 +440,7 @@ describe.each(BEFORE_RETRIES)(
   "the app released as $tag, on an engine offering every agent it knows",
   { timeout: 120_000 },
   ({ tag, commit }) => {
-    it("lists, opens and sends on its own bots, and is sent nothing of a kind it can't read", async () => {
+    it("#3616: lists, opens and sends on known bots and removes a granted bot from a paired device", async () => {
       offerUnreleased(true);
       onTestFinished(() => offerUnreleased(false));
       const dir = release(tag, commit);
@@ -448,6 +456,13 @@ describe.each(BEFORE_RETRIES)(
            VALUES (?, ?, 'null', ?, 'full', 0, 'ready', ?)`,
         ).run(id, id, agent, agent);
       db.close();
+      const worker = e.record().startWorker({
+        handlers: botEffectHandlers(e.record(), tempDir("released-bots-")),
+      });
+      e.ok("bot.create", { name: "Maple", agent: "codex", job: "Files notes" });
+      await worker.drain();
+      const grant = { botId: "maple", capability: "read", mode: "allow" };
+      testConnection(e.record(), grant.botId);
       const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
       for (const botId of ["otto", "kira", "cody"]) e.ok("task.create", { botId });
       const { port } = await serve(e.record());
@@ -461,6 +476,7 @@ describe.each(BEFORE_RETRIES)(
         await new Promise((done) => setTimeout(done, 25));
       }
       state = state!;
+      expect(await older.ask("connections")).toEqual({ offered: true, grants: [grant] });
       expect(state.thrown).toEqual([]);
       expect(state.bots).toContain("ada");
       for (const left of ["otto", "kira", "cody"]) expect(state.bots).not.toContain(left);
@@ -468,6 +484,12 @@ describe.each(BEFORE_RETRIES)(
       for (const left of ["otto", "kira", "cody"]) expect(state.tasks).not.toHaveProperty(left);
       expect(state.tasks.ada).toContain(own);
       expect(state.agents.every((agent) => agent === "codex" || agent === "claude")).toBe(true);
+
+      expect(await older.ask("remove maple")).toEqual({ removed: "maple" });
+      await worker.drain();
+      expect(e.record().view((s) => s.bot("maple")?.status)).toBe("removed");
+      expect(e.record().shell().connections?.[0]?.grants).toEqual([]);
+      await worker.stop();
 
       // It opens its own bot's task and sends in it, as ever.
       await older.look(() => true);
@@ -1650,6 +1672,63 @@ describe.each(PINNED)(
         }),
       );
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+describe.each(PINNED)(
+  "$tag, reading subscription limits",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3609: reads both percentages and their resets after a partial update", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const clock = manualClock();
+      clock.advance(Date.parse("2026-12-07T19:00:00Z"));
+      const primary = {
+        id: "primary",
+        usedPercent: 10,
+        windowMinutes: 300,
+        resetsAt: "2026-12-07T20:00:00Z",
+      };
+      const secondary = {
+        id: "secondary",
+        usedPercent: 40,
+        windowMinutes: 10080,
+        resetsAt: "2026-12-12T20:00:00Z",
+      };
+      const report = (windows: (typeof primary)[]) =>
+        e.ok("subscription.limits", { subscriptionId: "codex", limits: { windows } }, clock.now());
+      const firstAt = clock.now();
+      report([primary, secondary]);
+      clock.advance(100);
+      const updatedAt = clock.now();
+      report([{ ...primary, usedPercent: 12.5 }]);
+      clock.advance(100);
+      report([{ ...primary, usedPercent: 12.5, resetsAt: "2026-12-07T21:00:00+01:00" }]);
+      const { port } = await serve(e.record(), { clock });
+      const older = await app(dir, port, taskId);
+      expect((await holding(older)).thrown).toEqual([]);
+      const { windows, providers } = await older.ask("limits");
+      expect(windows).toEqual([
+        {
+          ...primary,
+          usedPercent: 12.5,
+          recordedAt: updatedAt,
+          reading: { value: 12.5, unit: "percent" },
+        },
+        { ...secondary, recordedAt: firstAt, reading: { value: 40, unit: "percent" } },
+      ]);
+      expect(providers).toContainEqual(
+        expect.objectContaining({
+          account: "codex:codex",
+          windows: [
+            { label: "5-hour", usedPercent: 12.5, resetAt: Date.parse(primary.resetsAt) },
+            { label: "Weekly", usedPercent: 40, resetAt: Date.parse(secondary.resetsAt) },
+          ],
+        }),
+      );
     });
   },
 );

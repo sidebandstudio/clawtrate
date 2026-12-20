@@ -1,6 +1,7 @@
 import { createContext } from "react";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
+import { PLAN_SECTION } from "./usage/words.ts";
 
 /**
  * Where the shell puts Settings: its list in the rail, in place of the bots, and its section in the
@@ -26,14 +27,15 @@ export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
   ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
   ["gateway", "Gateway", "Device access requests"],
-  ["general", "General", "Thinking, commands, the turn time limit, notifications and quiet hours"],
+  ["general", "General", "Long replies, notifications, quiet hours, and thinking and commands"],
   ["appearance", "Appearance", "Themes, light and dark, and your messages' color"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];
 
 /**
  * A section's name as Settings shows it: on the engine, the section that stands in the Gateway's
- * place is the machines the bots live on, named Machines, and Accounts is Providers.
+ * place is the machines the bots live on, named Machines, Accounts is Subscriptions, and Usage is
+ * Your plan.
  */
 export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string) =>
   !engine
@@ -42,4 +44,12 @@ export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string
       ? MACHINES_WORDS.name
       : id === "accounts"
         ? RUNS_ON_WORDS.section
-        : name;
+        : id === "usage"
+          ? PLAN_SECTION
+          : name;
+
+/** The sections in the order Settings lists them: on the engine, the plans first. */
+export const sectionsOn = (engine: boolean): Array<[SettingsSection, string, string]> =>
+  engine
+    ? [...SETTINGS_SECTIONS].sort((a, b) => Number(b[0] === "usage") - Number(a[0] === "usage"))
+    : SETTINGS_SECTIONS;

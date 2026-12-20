@@ -109,7 +109,7 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
 async function addBox(page: Page) {
   const where = page.getByTestId("where-bots-live");
   await expect(where.getByRole("heading", { name: "Welcome to Clawtrate" })).toBeVisible();
-  await where.getByRole("button", { name: /^Another machine/ }).click();
+  await where.getByRole("button", { name: /^Another computer/ }).click();
   const sheet = page.getByTestId("add-machine");
   await sheet.getByRole("textbox").fill("box");
   await sheet.getByRole("button", { name: "Add" }).click();
@@ -128,7 +128,7 @@ test("Another machine, Add: set up over its steps, and the first run goes on the
     const where = page.getByTestId("where-bots-live");
     await expect(where.getByRole("heading", { name: "Welcome to Clawtrate" })).toBeVisible();
     await expect(where.getByText("Found in your SSH settings")).toBeVisible();
-    await where.getByRole("button", { name: /^Another machine/ }).click();
+    await where.getByRole("button", { name: /^Another computer/ }).click();
     const sheet = page.getByTestId("add-machine");
     await sheet.getByRole("textbox").fill("box");
     await sheet.getByRole("button", { name: "Add" }).click();
@@ -175,7 +175,7 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
     const settings = settingsPage(page);
     await expect(settings.first()).toBeVisible();
     await settings
-      .getByRole("button", { name: /^Machines/ })
+      .getByRole("button", { name: /^Computers/ })
       .first()
       .click();
     const row = settings.locator('[data-machine="ssh"]');
@@ -197,7 +197,7 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
 
     // Added again from Machines; this time its service won't go.
     made.box.removes = false;
-    await settings.getByRole("button", { name: /^Add a machine/ }).click();
+    await settings.getByRole("button", { name: /^Add a computer/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");
     await add.getByRole("button", { name: "Add" }).click();
@@ -257,12 +257,12 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
     const settings = settingsPage(page);
     await expect(settings.first()).toBeVisible();
     await settings
-      .getByRole("button", { name: /^Machines/ })
+      .getByRole("button", { name: /^Computers/ })
       .first()
       .click();
 
     // Add a machine › Have a setup code?, the code pasted, Connect.
-    const addButton = settings.getByRole("button", { name: /^Add a machine/ });
+    const addButton = settings.getByRole("button", { name: /^Add a computer/ });
     await addButton.click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("button", { name: /^Have a setup code/ }).click();
@@ -278,10 +278,10 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
     await expect(settings.locator('[data-machine="code"]')).toContainText("forgeYour bots");
     await expect(addButton).toBeFocused();
     // Paired there for real, and the machine in use.
-    expect(machines.paired()?.current).toBe(true);
+    expect(machines.client.state.connection.otherComputer?.current).toBe(true);
     const devices = (await owner.read("devices.list", {})) as { id: string; connected: boolean }[];
     expect(devices.map(({ id, connected }) => ({ id, connected }))).toEqual([
-      { id: machines.paired()!.device, connected: true },
+      { id: machines.devicesOn()!.self!, connected: true },
     ]);
   } finally {
     for (const stop of stops) await stop().catch(() => {});

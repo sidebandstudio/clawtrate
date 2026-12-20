@@ -15,9 +15,13 @@ import {
   NO_E2E_ENGINE_PATHS,
   NO_TYPECHECK_PATHS,
   NO_VISUAL_PATHS,
+  OLDER_CLIENT_PATHS,
   plan,
+  siteOnly,
   SWITCHES,
+  unitJobs,
   verdict,
+  visualLight,
   VISUAL_ENGINE_PATHS,
   type Plan,
   type Run,
@@ -29,7 +33,8 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 };
 
 type Job = { needs?: string | string[]; if?: string; name?: string; steps: { run?: string }[] };
-const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
+const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+const workflow = yaml.load(ci) as {
   on: Record<string, unknown>;
   jobs: Record<string, Job>;
 };
@@ -39,6 +44,7 @@ const ALL: Plan = {
   lint: true,
   typecheck: true,
   test: true,
+  older: true,
   "e2e-engine": true,
   macos: true,
   visual: true,
@@ -51,6 +57,7 @@ const DOCS_ONLY: Plan = {
   code: false,
   typecheck: false,
   test: false,
+  older: false,
   "e2e-engine": false,
   macos: false,
   visual: false,
@@ -60,6 +67,7 @@ const DOCS_ONLY: Plan = {
 const UNIT_ONLY: Plan = {
   ...ALL,
   code: false,
+  older: false,
   "e2e-engine": false,
   macos: false,
   visual: false,
@@ -68,6 +76,7 @@ const UNIT_ONLY: Plan = {
 };
 const pr = (files: string[], rest: Partial<Run> = {}) =>
   plan({ event: "pull_request", files, ...rest }).plan;
+const repoFiles = tracked();
 
 describe("the plan", () => {
   it("runs only lint for plain documentation, and adds unit tests for docs that tests read", () => {
@@ -88,6 +97,7 @@ describe("the plan", () => {
     const engineOnly = {
       ...UNIT_ONLY,
       code: true,
+      older: true,
       "e2e-engine": true,
       engine: true,
       windows: true,
@@ -115,6 +125,7 @@ describe("the plan", () => {
       "apps/desktop/test/computer-link.test.ts",
       "apps/desktop/test/mac/link-channel.c",
       "apps/desktop/test/mac/link-policy.m",
+      "apps/desktop/test/mac/paired-frame.m",
       "apps/desktop/test/mac/retire-host.m",
       "apps/desktop/test/mac/retire-host.ts",
     ])
@@ -143,8 +154,46 @@ describe("the plan", () => {
     });
   });
 
-  it("skips unaffected browser and typecheck jobs for site, workflows, packaging, main, visual, e2e-engine and tools", () => {
-    expect(pr(["site/index.html"])).toEqual({ ...UNIT_ONLY, code: true, typecheck: false });
+  it("#2761: a website change runs its browser checks without starting the app suite", () => {
+    for (const path of ["site/index.html", "site/creatures.js", "site/assets/picture.png"]) {
+      expect(pr([path])).toEqual({ ...UNIT_ONLY, code: true, typecheck: false, visual: true });
+      expect(siteOnly([path, "docs/guide.md", "test/site-seo.test.ts"])).toBe(true);
+      expect(siteOnly([path, "packages/ui/src/App.tsx"])).toBe(false);
+    }
+    expect(siteOnly(["site/install.sh"])).toBe(false);
+    expect(siteOnly(["visual/fixture.ts"])).toBe(false);
+    expect(siteOnly(null)).toBe(false);
+    expect(siteOnly(undefined)).toBe(false);
+    expect(siteOnly([])).toBe(false);
+    expect(workflow.jobs["visual-linux"]).toMatchObject({
+      strategy: {
+        matrix: {
+          shard: expect.stringContaining("needs.changes.outputs.site-only == 'true' && '[1]'"),
+        },
+      },
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          run: "pnpm visual --reporter=list,github",
+          env: expect.objectContaining({
+            CLAWTRATE_VISUAL_SITE_ONLY: "${{ needs.changes.outputs.site-only }}",
+          }),
+        }),
+      ]),
+    });
+  });
+
+  it("#2761: every visual check that opens a website file runs in the website job", () => {
+    const readers = repoFiles.filter(
+      (file) =>
+        file.startsWith("visual/") &&
+        file.endsWith(".ts") &&
+        readFileSync(join(ROOT, file), "utf8").includes("../site/"),
+    );
+    expect(readers).toContain("visual/site-examples.visual.spec.ts");
+    for (const reader of readers) expect(reader).toMatch(/^visual\/site-[^/]+\.visual\.spec\.ts$/);
+  });
+
+  it("skips unaffected browser and typecheck jobs for the installer, workflows, packaging, main, visual, e2e-engine and tools", () => {
     expect(pr(["site/install.sh"])).toEqual({
       ...UNIT_ONLY,
       code: true,
@@ -201,21 +250,42 @@ describe("the plan", () => {
     expect(pr(["test/run-temp.ts"])).toEqual({
       ...UNIT_ONLY,
       code: true,
+      older: true,
       "e2e-engine": true,
       macos: true,
       windows: true,
     });
   });
 
+  it("#2761: package unit tests avoid both browser suites and shared changes still run them", () => {
+    const file = "packages/core/test/turn-limit.test.ts";
+    expect(pr([file])).toEqual({ ...UNIT_ONLY, code: true });
+    expect(pr(["packages/core/test/other/file.test.ts"])).toEqual({ ...UNIT_ONLY, code: true });
+    expect(pr(["packages/ui/test/docx-fixtures.ts"]).visual).toBe(true);
+    expect(pr(["packages/ui/test/docx-fixtures.ts"])["e2e-engine"]).toBe(true);
+    expect(pr([file, "packages/ui/src/Shell.tsx"])).toEqual(pr(["packages/ui/src/Shell.tsx"]));
+    expect(pr(["packages/engine/test/windows-attachments.test.ts"]).windows).toBe(true);
+    expect(pr(["test/temp-dir.ts"])["e2e-engine"]).toBe(true);
+  });
+
+  it("#2761: package unit tests run only the jobs that use them", () => {
+    const tests = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(pr(tests)).toEqual({ ...UNIT_ONLY, code: true, windows: true });
+    const source = "packages/engine/src/wire/frames.ts";
+    expect(pr([...tests, source])).toEqual(pr([source]));
+  });
+
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,
+      older: false,
       macos: false,
       windows: false,
       engine: false,
     });
     expect(pr(["packages/ui/src/notify.ts"])).toEqual({
       ...ALL,
+      older: false,
       macos: false,
       engine: false,
     });
@@ -255,7 +325,7 @@ describe("the plan", () => {
   });
 
   it("knows every path at the top of the repository", () => {
-    const top = new Set(tracked().map((file) => file.split("/")[0]!));
+    const top = new Set(repoFiles.map((file) => file.split("/")[0]!));
     expect([...top].filter((name) => !KNOWN.includes(name))).toEqual([]);
   });
 
@@ -270,6 +340,86 @@ describe("the plan", () => {
 });
 
 describe("what the skipped jobs run", () => {
+  it("#2761: a phone edit checks the phone, repository rules and other readers", () => {
+    const phone = unitJobs({ event: "pull_request", files: ["apps/mobile/src/App.tsx"] });
+    expect(phone.shards).toEqual([1, 2, 3]);
+    const matches = phone.paths.map(globMatcher);
+    const selected = (file: string) => matches.some((match) => match(file));
+    for (const file of [
+      "apps/mobile/test/new.test.ts",
+      "test/parity.test.ts",
+      "apps/desktop/test/auth-status-callers.test.ts",
+      "apps/desktop/test/device-pair-list-callers.test.ts",
+      "apps/desktop/test/no-home-paths.test.ts",
+      "tools/credits/test/credits.test.ts",
+    ])
+      expect(selected(file), file).toBe(true);
+
+    const tests = repoFiles.filter((file) =>
+      /^(?:(?:apps|packages|tools)\/[^/]+\/)?test\/.*\.test\.ts$/.test(file),
+    );
+    for (const match of matches) expect(tests.some(match)).toBe(true);
+    const omitted = tests.filter((file) => !selected(file));
+    expect(omitted).toContain("packages/engine/test/built.test.ts");
+    const imports = reached(omitted, { packages: true });
+    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+  });
+
+  it("#2761: guide changes share a single job and keep their readers in a phone change", () => {
+    const files = [
+      "docs/development/releases.md",
+      "docs/development/packaging.md",
+      "docs/decisions.md",
+    ];
+    const docs = unitJobs({ event: "merge_group", files });
+    expect(docs.shards).toEqual([1]);
+    expect(docs.paths.filter((file) => file.includes("candidate-runbook"))).toHaveLength(1);
+    expect(docs.paths).toContain("apps/desktop/test/documented-bounds.test.ts");
+    const phone = unitJobs({
+      event: "pull_request",
+      files: [...files, "apps/mobile/test/new.test.ts"],
+    });
+    expect(phone.paths).toEqual(expect.arrayContaining(docs.paths));
+  });
+
+  it("#2761: mixed changes, settings, main and unknown diffs keep the full unit run", () => {
+    const phone = "apps/mobile/src/old.ts";
+    const all = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] };
+    for (const files of [
+      null,
+      [phone, "packages/core/src/state.ts"],
+      ["apps/mobile/package.json"],
+      ["apps/mobile/src/config.json"],
+      ["apps/mobile/new.ts"],
+      ["new/package.ts"],
+    ])
+      expect(unitJobs({ event: "pull_request", files })).toEqual(all);
+    for (const event of ["push", "schedule", "workflow_dispatch"])
+      expect(unitJobs({ event, files: [phone] })).toEqual(all);
+  });
+
+  it("#2761: every input of the released-client checks schedules the compatibility job", () => {
+    const imports = reached(
+      [
+        "vitest.older-clients.config.ts",
+        "test/run-temp.ts",
+        "packages/engine/test/older-clients.connected.ts",
+      ],
+      { packages: true },
+    );
+    const inputs = [
+      ...imports,
+      "packages/engine/test/older-clients-prepare.sh",
+      "packages/engine/test/older-releases.json",
+      "packages/engine/test/older-client.mjs",
+      "packages/core/package.json",
+      "pnpm-lock.yaml",
+    ];
+    expect(inputs.filter((file) => !pr([file]).older)).toEqual([]);
+    for (const path of OLDER_CLIENT_PATHS)
+      expect(repoFiles.some(globMatcher(path)), path).toBe(true);
+  });
+
   const inside = (globs: string[], files: Set<string>) => {
     const tests = globs.map(globMatcher);
     return [...files].filter((file) => tests.some((test) => test(file)));
@@ -290,7 +440,7 @@ describe("what the skipped jobs run", () => {
       inside(engineOrMobile, visual).filter((file) => !listed.some((test) => test(file))),
     ).toEqual([]);
     expect(inside(NO_VISUAL_PATHS, visual)).toEqual([]);
-    for (const path of VISUAL_ENGINE_PATHS) expect(tracked(path).length, `${path} exists`).toBe(1);
+    for (const path of VISUAL_ENGINE_PATHS) expect(repoFiles, `${path} exists`).toContain(path);
   });
 
   it("e2e-engine loads none of NO_E2E_ENGINE_PATHS outside E2E_ENGINE_TEST_PATHS", () => {
@@ -345,7 +495,12 @@ describe("what the skipped jobs run", () => {
       ...tracked("e2e-engine/*.ts"),
       "apps/desktop/src/web-host/main.ts",
     ];
-    expect(inside(MOBILE_PATHS, reached(entries, { packages: true }))).toEqual([]);
+    const imports = reached(entries, { packages: true });
+    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+    const unit = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(unit.filter((file) => pr([file]).windows)).toEqual(
+      unit.filter((file) => imports.has(file)),
+    );
   });
 });
 
@@ -359,6 +514,38 @@ describe("ci.yml", () => {
       const output = SWITCHES[job as keyof typeof SWITCHES];
       expect(workflow.jobs[job]!.if, job).toBe(`needs.changes.outputs.${output} == 'true'`);
     }
+  });
+
+  it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
+    expect(workflow.jobs.changes!.steps[0]).toMatchObject({
+      with: {
+        "fetch-depth": 2,
+        "sparse-checkout": "/.github/scripts/\n/package.json\n",
+        "sparse-checkout-cone-mode": false,
+      },
+    });
+    expect(ci).toContain("PR_BASE: ${{ github.event.pull_request.base.sha }}");
+  });
+
+  it("#2761: checks both themes when a pull request updates only one record of a pair", () => {
+    const light = "visual/baselines/linux/settings-light-phone.aria.yml";
+    const dark = "visual/baselines/linux/settings-dark-phone.aria.yml";
+    for (const event of ["pull_request", "merge_group"]) {
+      const mode = (files: string[] | null, present = true) =>
+        visualLight({ event, files }, () => present);
+      expect(mode([dark])).toBe("");
+      expect(mode([light])).toBe("");
+      expect(mode([light, dark], false)).toBe("");
+      expect(mode(null)).toBe("");
+      expect(mode([dark, light])).toBe("twinless");
+      expect(mode([dark], false)).toBe("twinless");
+      expect(mode(["packages/ui/src/example.ts"])).toBe("twinless");
+    }
+    for (const event of ["push", "schedule", "workflow_dispatch"])
+      expect(visualLight({ event, files: [light, dark] })).toBe("");
+    expect(ci).toContain("visual-light: ${{ steps.plan.outputs.visual-light }}");
+    expect(ci).toContain("CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}");
+    expect(ci.match(/CLAWTRATE_VISUAL_LIGHT/g)).toHaveLength(1);
   });
 
   it("ends in one check that needs every other job", () => {
@@ -376,8 +563,16 @@ describe("ci.yml", () => {
   it("runs the engine's suite and evenly sharded unit tests with no OpenClaw or browser install", () => {
     expect(workflow.jobs.e2e).toBeUndefined();
     const runs = (job: string) => workflow.jobs[job]!.steps.map((step) => step.run);
-    expect(runs("e2e-engine")).toContain("node tools/e2e-engine-shard.ts ${{ matrix.shard }} 6");
-    expect(runs("test")).toContain("pnpm test --shard=${{ matrix.shard }}/8");
+    expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
+    expect(workflow.jobs.test).toMatchObject({
+      strategy: { matrix: { shard: "${{ fromJSON(needs.changes.outputs.unit-shards) }}" } },
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          run: "pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}",
+          env: { CLAWTRATE_UNIT_FILES: "${{ needs.changes.outputs.unit-files }}" },
+        }),
+      ]),
+    });
     expect(runs("test").join("\n")).not.toContain("openclaw@");
     expect(runs("test").join("\n")).not.toContain("install-browser.sh");
     expect(Object.keys(workflow.on).sort()).toEqual([
@@ -389,6 +584,22 @@ describe("ci.yml", () => {
     ]);
     expect(workflow.on.push).toEqual({ branches: ["main"] });
     expect(workflow.on.schedule).toEqual([{ cron: "17 6 * * *" }]);
+  });
+
+  it("#2761: each browser job selects its files before Playwright loads the tests", () => {
+    for (const [job, command] of [
+      ["e2e-engine", "pnpm e2e:engine"],
+      ["visual-linux", "pnpm visual --reporter=list,github"],
+    ] as const) {
+      expect(workflow.jobs[job]!.steps).toContainEqual(
+        expect.objectContaining({
+          run: command,
+          env: expect.objectContaining({
+            CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/${{ strategy.job-total }}",
+          }),
+        }),
+      );
+    }
   });
 
   it("no unit test needs OpenClaw or launches Playwright Chromium", () => {
@@ -443,6 +654,15 @@ describe("the check's verdict", () => {
     const skipped = verdict(needs({}, { "visual-linux": "skipped" }));
     expect(skipped.passed).toBe(false);
     expect(skipped.lines).toContain("FAIL visual-linux: skipped, though the plan needed it");
+  });
+
+  it("#2761: a missing or malformed plan output cannot excuse a skipped job", () => {
+    const missing = needs({}, { "older-clients": "skipped" });
+    delete missing.changes.outputs.older;
+    expect(verdict(missing).passed).toBe(false);
+    expect(verdict(needs({ visual: "" }, { "visual-linux": "skipped" })).passed).toBe(false);
+    expect(verdict(needs({ windows: "unknown" }, { windows: "skipped" })).passed).toBe(false);
+    expect(verdict(needs({ older: "false" }, { "older-clients": "skipped" })).passed).toBe(true);
   });
 
   it("fails when the plan did not finish, or a job is unknown or missing", () => {
