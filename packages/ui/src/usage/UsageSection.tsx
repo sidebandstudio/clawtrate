@@ -6,6 +6,7 @@
 import {
   budgetPercent,
   currentCount,
+  gatewayStamp,
   listedBots,
   type Bot,
   type Budget,
@@ -16,6 +17,7 @@ import {
   MAX_BOTS,
   type UsagePeriod,
   type UsageReport,
+  type WorkCounts,
 } from "@clawtrate/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
@@ -24,7 +26,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BudgetForm, type BudgetTarget } from "./Budget.tsx";
-import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
+import { Bars, Choice, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
   asOf,
   noLimitsLine,
@@ -40,10 +42,9 @@ import {
   LIMITS_LOADING,
   limitsNone,
   limitWords,
-  noPlanLimits,
   PARTIAL_COUNT,
-  planCard,
   plansOf,
+  planState,
   PLAN_SECTION,
   ROUTINES_SHARE,
   refreshFailed,
@@ -59,6 +60,17 @@ import {
   USAGE_WAITING,
   zoneWords,
   deviceTimeZone,
+  groupRuns,
+  RUN_GROUPINGS,
+  RUNS_DAYS,
+  RUNS_HEADING,
+  RUNS_LOADING,
+  RUNS_NONE,
+  RUNS_NOTE,
+  runsFailed,
+  runsOffline,
+  runsTotal,
+  type RunGrouping,
 } from "./words.ts";
 import { machineName } from "../format.ts";
 import "./usage.css";
@@ -235,53 +247,72 @@ function Plans() {
     );
   const plans = plansOf(state.accounts.accounts, limits);
   const never = quietAgents(limits.providers, state.engineAgents ?? []);
-  const reported = plans.some((plan) => plan.windows.length > 0);
+  const online = state.connection.status === "connected";
+  const machine = machineName(state.connection);
   return (
     <>
-      <GroupHeading
-        name="Limits"
-        when={limits.updatedAt === null || !reported ? null : asOf(limits.updatedAt)}
-      />
+      <GroupHeading name="Limits" />
       <div className="facts settings-card c-limits" data-testid="limits">
         {plans.map(({ account, name, windows }) => {
-          const card = planCard(name, windows, now);
-          return card ? (
-            <div
-              className="c-limit"
-              data-tone={card.tone}
-              data-testid="limit"
-              key={account.id}
-              data-account={account.id}
-            >
-              <span className="c-limit-which settings-card-title">
-                <Named agent={engineAgentLogo(account.provider)}>{name}</Named>
-              </span>
-              <span className="c-limit-share">
-                <span className="c-limit-big">{card.percent}</span> used
-              </span>
-              {card.line && <small className="c-limit-reset">{card.line}</small>}
+          // A window without its own time is as of the limits' time, when they have one.
+          const read = limits.updatedAt;
+          const plan = planState({
+            name,
+            provider: account.provider,
+            status: account.status,
+            windows: windows.map((each) =>
+              each.readAt === undefined && read !== null ? { ...each, readAt: read } : each,
+            ),
+            online,
+            machine,
+            now,
+          });
+          if (plan.kind === "shown") {
+            const { card, read } = plan;
+            return (
               <div
-                className="c-meter-bar"
-                role="meter"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={card.width}
-                aria-label={card.spoken}
+                className="c-limit"
+                data-tone={card.tone}
+                data-testid="limit"
+                key={account.id}
+                data-account={account.id}
               >
-                <span style={{ width: `${card.width}%` }} />
+                <span className="c-limit-which settings-card-title">
+                  <Named agent={engineAgentLogo(account.provider)}>{name}</Named>
+                </span>
+                <span className="c-limit-share">
+                  <span className="c-limit-big">{card.percent}</span> used
+                </span>
+                {(card.line || read) && (
+                  <small className="c-limit-reset">
+                    {[card.line, read].filter(Boolean).join(" · ")}
+                  </small>
+                )}
+                <div
+                  className="c-meter-bar"
+                  role="meter"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={card.width}
+                  aria-label={read ? `${card.spoken} ${read}.` : card.spoken}
+                >
+                  <span style={{ width: `${card.width}%` }} />
+                </div>
               </div>
-            </div>
-          ) : (
+            );
+          }
+          return (
             <div
               className="c-limit"
               key={account.id}
               data-testid="limit-silent"
+              data-state={plan.kind}
               data-account={account.id}
             >
               <span className="c-limit-which settings-card-title">
                 <Named agent={engineAgentLogo(account.provider)}>{name}</Named>
               </span>
-              <span className="c-limit-figures">{noPlanLimits(account.provider)}</span>
+              <span className="c-limit-figures">{plan.line}</span>
             </div>
           );
         })}
@@ -306,6 +337,123 @@ function Plans() {
         </p>
       )}
     </>
+  );
+}
+
+/**
+ * On the engine, apart from the limits: the runs it started in the last week, from its own record,
+ * summed by bot, by routine or by source; never a share of a plan. Read only once the person opens
+ * the group, and again on another connection: Settings opening on Your plan, on the way to another
+ * section, or coming back to it, asks the engine for nothing.
+ */
+function RecordedRuns({ shown }: { shown: boolean }) {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const { connection } = state;
+  const [open, setOpen] = useState(false);
+  const [by, setBy] = useState<RunGrouping>("bot");
+  const key = JSON.stringify([connection.gatewayId, connection.target, connection.connectedAt]);
+  const [answer, setAnswer] = useState<{ key: string; counts: WorkCounts | null } | null>(null);
+  const online = connection.status === "connected";
+  // The section stays mounted while its pane is out of view (a phone's list of sections): leaving
+  // closes the group and lets its answer go, so coming back reads nothing until a press.
+  const [wasShown, setWasShown] = useState(shown);
+  if (wasShown !== shown) {
+    setWasShown(shown);
+    if (!shown) {
+      setOpen(false);
+      setAnswer(null);
+    }
+  }
+  useEffect(() => {
+    if (!open || !shown || !online) return;
+    let live = true;
+    bridge
+      .invoke({
+        type: "readWorkCounts",
+        stamp: gatewayStamp(connection),
+        since: Date.now() - RUNS_DAYS * 86_400_000,
+      })
+      .then(
+        (counts) => live && setAnswer({ key, counts }),
+        () => live && setAnswer({ key, counts: null }),
+      );
+    return () => {
+      live = false;
+    };
+    // The connection is read through `key`: a read goes once for each connection shown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, key, open, shown, online]);
+  const held = answer?.key === key ? answer : null;
+  const machine = machineName(connection);
+  const bots = new Map(state.bots.map((bot) => [bot.id, bot.name]));
+  const routines = new Map(state.routines.routines.map((each) => [each.id, each.name]));
+  const counts = held?.counts ?? null;
+  const total = counts ? counts.rows.reduce((sum, row) => sum + row.runs, 0) : 0;
+  const groups = counts
+    ? groupRuns(counts.rows, by, {
+        bot: (id) => bots.get(id) ?? null,
+        routine: (id) => routines.get(id) ?? null,
+      })
+    : [];
+  // Out of reach, counts read before are not shown as if they were now's.
+  const line = !online
+    ? runsOffline(machine)
+    : counts !== null
+      ? total === 0
+        ? RUNS_NONE
+        : null
+      : held === null
+        ? RUNS_LOADING
+        : runsFailed(machine);
+  return (
+    <section className="c-runs" data-testid="recorded-runs" aria-labelledby="c-runs-head">
+      <h4 className="b-group c-group" id="c-runs-head">
+        <button
+          type="button"
+          className="c-runs-toggle"
+          aria-expanded={open}
+          aria-controls="c-runs-body"
+          onClick={() => setOpen((now) => !now)}
+        >
+          <ChevronIcon />
+          {RUNS_HEADING}
+        </button>
+        {open && online && total > 0 && <span className="c-group-when">{runsTotal(total)}</span>}
+      </h4>
+      {open && (
+        <div className="c-runs-body" id="c-runs-body">
+          {line !== null ? (
+            <p className="b-hint" role="status" style={{ marginTop: 0 }} data-testid="runs-line">
+              {line}
+            </p>
+          ) : (
+            <>
+              <Choice
+                label="Group runs by"
+                name="runs-by"
+                value={by}
+                options={RUN_GROUPINGS}
+                onChange={setBy}
+              />
+              <div className="facts settings-card c-run-rows">
+                {groups.map((group) => (
+                  <div className="c-run-row" key={group.key} data-testid="run-row">
+                    <span className="settings-card-title">
+                      <bdi>{group.name}</bdi>
+                    </span>
+                    <span className="c-run-count">{full(group.runs)}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          <p className="b-hint" data-testid="runs-note">
+            {RUNS_NOTE}
+          </p>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -696,7 +844,14 @@ export function useUsageSection({
 }): { title: string; back: ReactNode; body: ReactNode; foot: ReactNode } {
   const body = (
     <div className="c-usage settings-cards" data-testid="usage-section">
-      {connection.engine ? <Plans /> : <Limits />}
+      {connection.engine ? (
+        <>
+          <Plans />
+          <RecordedRuns shown={shown} />
+        </>
+      ) : (
+        <Limits />
+      )}
       {/* The engine counts no usage and keeps no budgets: its subscriptions' limits alone. */}
       {!connection.engine && (
         <>
