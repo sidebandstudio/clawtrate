@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { forget, MEMORY_ITEM_MAX_CHARS, remember, type MemoryPlace } from "../memory/index.ts";
+import {
+  forget,
+  MEMORY_ITEM_MAX_CHARS,
+  remember,
+  replace,
+  type MemoryPlace,
+} from "../memory/index.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
@@ -80,5 +86,48 @@ export const forgetTool = defineTool({
     const gone = forget(place, botId, taskId, scope, item, sourceOf(context), Date.now());
     if (gone === undefined) return refuse(`Nothing like that is in ${WHERE[scope]}.`);
     return { text: `Forgot from ${WHERE[scope]}: ${gone}`, title: gone };
+  },
+});
+
+export const replaceMemoryTool = defineTool({
+  name: "replace_memory",
+  description:
+    "Replaces one remembered thing in place, in the scope it is in, when the person corrects it or " +
+    "it changed: named by its text as you were given it, and its new text. Use this rather than " +
+    "remember for a correction, so the old and the new never stand side by side. Scope bot looks " +
+    "in MEMORY.md, then USER.md. It never moves the item to another scope. Returns what it was and " +
+    "what it is now; when it was changed since you were given it, what it says now, and nothing is " +
+    "replaced: tell the person before you try again.",
+  input: {
+    scope: SCOPE,
+    item: z
+      .string()
+      .max(MEMORY_ITEM_MAX_CHARS * 2)
+      .describe("The item's text as you were given it, or its id."),
+    text: z
+      .string()
+      .max(MEMORY_ITEM_MAX_CHARS * 2)
+      .describe(`Its new text: one plain line, at most ${MEMORY_ITEM_MAX_CHARS} characters.`),
+  },
+  run({ scope, item, text }, context) {
+    const { botId, taskId } = context;
+    const place = placeFor(context, scope);
+    const done = replace(place, botId, taskId, scope, item, text, sourceOf(context), Date.now());
+    if (done === undefined) {
+      return refuse(
+        `Nothing like that is in ${WHERE[scope]}, so nothing was replaced. Ask the person which item to change.`,
+      );
+    }
+    if (done.was === done.text) {
+      return {
+        text: `Already says that in ${WHERE[scope]}: ${done.text}`,
+        title: done.text,
+        existed: true,
+      };
+    }
+    return {
+      text: `Replaced in ${WHERE[scope]}: “${done.was}” is now “${done.text}”`,
+      title: done.text,
+    };
   },
 });

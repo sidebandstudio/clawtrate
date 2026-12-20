@@ -63,7 +63,9 @@ import {
   addItem,
   changeItem,
   listMemory,
+  memoryChange,
   restore,
+  revert,
   seeMemory,
   writtenByPerson,
 } from "../memory/index.ts";
@@ -562,6 +564,10 @@ export function botReaders(options: {
       }
     },
     "bot.memory": aboutReadyBot(record, (botId) => listMemory(options, botId)),
+    // One item the bot replaced in a turn, by the turn and the text it replaced it with.
+    "bot.memory.change": aboutReadyBot(record, (botId, payload) =>
+      memoryChange(options, botId, payloadText(payload, "turnId"), payloadText(payload, "text")),
+    ),
     // What the bot gets when its next turn starts in the task, its main one when none is named.
     async "task.context"(payload: Payload) {
       const { botId, taskId: asked } = payload;
@@ -743,6 +749,20 @@ export function botCallers(options: {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       restore(options, botId, payloadText(payload, "turnId"), payloadText(payload, "text"));
+      return {};
+    }),
+    // Undo of a bot's `replace_memory`: refused, with what it reads now, once it changed since.
+    "bot.memory.revert": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      revert(
+        options,
+        botId,
+        payloadText(payload, "turnId"),
+        payloadText(payload, "text"),
+        Date.now(),
+      );
       return {};
     }),
     "bot.memory.add": aboutReadyBot(record, (botId, payload) => {

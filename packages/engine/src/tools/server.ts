@@ -31,7 +31,7 @@ import { computerTool } from "./computer.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
-import { forgetTool, rememberTool } from "./memory.ts";
+import { forgetTool, rememberTool, replaceMemoryTool } from "./memory.ts";
 import { PROFILE_FOLDER } from "../memory/index.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
@@ -73,6 +73,7 @@ export const TOOLS: readonly Tool[] = [
   publishBrief,
   rememberTool,
   forgetTool,
+  replaceMemoryTool,
 ];
 
 export interface ToolEndpointOptions {

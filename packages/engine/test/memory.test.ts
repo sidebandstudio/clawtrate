@@ -15,8 +15,11 @@ import {
   changeItem,
   forget,
   listMemory,
+  memoryChange,
   remember,
+  replace,
   restore,
+  revert,
   seeMemory,
   watchMemory,
   writtenByPerson,
@@ -453,5 +456,149 @@ describe("a turn's start text", () => {
     const memory = text.slice(text.indexOf("About the person"), text.indexOf("[Left out"));
     expect(Buffer.byteLength(memory)).toBeLessThan(TURN_MEMORY_MAX_BYTES + 200);
     expect(text).toContain("[Left out to fit: the rest of USER.md; the rest of MEMORY.md.]");
+  });
+});
+
+describe("an item a bot replaces in place", () => {
+  const THURSDAY = "The piano tuner comes Thursday morning.";
+  const FRIDAY = "The piano tuner comes Friday at 2 PM.";
+
+  it("#3736: replaces the item where it is, in its own scope, keeps what it was out of every turn, and records who saved each", () => {
+    const { place, botsRoot, id, home } = setUp();
+    const bot = { ...PLANNER, botId: id };
+    const fixer = { ...bot, turnId: "turn-2" };
+    remember(place, id, TASK, "task", "Bring the receipts.", bot, 1000);
+    remember(place, id, TASK, "task", THURSDAY, bot, 1000);
+    remember(place, id, TASK, "task", "Ask about the lab.", bot, 1000);
+    expect(replace(place, id, TASK, "task", THURSDAY, FRIDAY, fixer, 2000)).toEqual({
+      was: THURSDAY,
+      text: FRIDAY,
+    });
+    // In place: the items around it stay where they were.
+    expect(readFileSync(join(botsRoot, id, "memory", "tasks", `${TASK}.md`), "utf8")).toBe(
+      `- Bring the receipts.\n\n- ${FRIDAY}\n\n- Ask about the lab.\n`,
+    );
+    expect(items(place, id).find((item) => item.text === FRIDAY)).toEqual({
+      scope: "task",
+      text: FRIDAY,
+      source: fixer,
+    });
+    const text = turnText(botsRoot, id, { taskId: TASK, profile: place.profile });
+    expect(text).toContain(FRIDAY);
+    expect(text).not.toContain(THURSDAY);
+    // What it was is in the archive, with what took its place; no turn is given that.
+    const archive = readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8");
+    expect(archive).toContain(`- ${THURSDAY} <!-- archived `);
+    expect(archive).toContain(`"replacedBy":"${FRIDAY}"`);
+    expect(existsSync(join(home, "profile", "archive.md"))).toBe(false);
+    // Nothing like it: nothing changes, and nothing is archived.
+    expect(replace(place, id, TASK, "bot", "Never said.", FRIDAY, fixer, 3000)).toBeUndefined();
+    // The same text again changes nothing.
+    expect(replace(place, id, TASK, "task", FRIDAY, FRIDAY, fixer, 3000)).toEqual({
+      was: FRIDAY,
+      text: FRIDAY,
+    });
+  });
+
+  it("#3736: refuses a replacement of an item changed since it was read, and says what it reads now", () => {
+    const { place, botsRoot, id } = setUp();
+    const bot = { ...PLANNER, botId: id };
+    remember(place, id, TASK, "bot", THURSDAY, bot, 1000);
+    // The person edits it from another device first.
+    const [item] = listMemory(place, id).items;
+    changeItem(place, id, item!.id, "The piano tuner comes Saturday at 9 AM.", 2000);
+    // The bot, given the old text before that edit, tries to replace it.
+    expect(() => replace(place, id, TASK, "bot", THURSDAY, FRIDAY, bot, 3000)).toThrow(
+      "that memory changed since it was read: it now says “The piano tuner comes Saturday at 9 AM.”, and nothing was replaced",
+    );
+    expect(readFileSync(join(botsRoot, id, "MEMORY.md"), "utf8")).toBe(
+      "- The piano tuner comes Saturday at 9 AM.\n",
+    );
+  });
+
+  it("#3736: never lets a bot save an older line beside the correction that replaced it", () => {
+    const { place, id } = setUp();
+    const bot = { ...PLANNER, botId: id };
+    remember(place, id, TASK, "personal", THURSDAY, bot, 1000);
+    replace(place, id, TASK, "personal", THURSDAY, FRIDAY, bot, 2000);
+    expect(() => remember(place, id, TASK, "personal", THURSDAY, bot, 3000)).toThrow(
+      `that was corrected, and “${FRIDAY}” is what stands now`,
+    );
+    expect(items(place, id).map((item) => item.text)).toEqual([FRIDAY]);
+    // The person may still put it back on purpose.
+    addItem(place, id, "personal", THURSDAY, undefined, 4000);
+    expect(items(place, id).map((item) => item.text)).toEqual([FRIDAY, THURSDAY]);
+  });
+
+  it("#3736: Undo puts back what it was, in place and as first saved, only while it reads what the bot left", () => {
+    const { place, botsRoot, id } = setUp();
+    const saver = { ...PLANNER, botId: id };
+    const fixer = { ...saver, turnId: "turn-2" };
+    writeFileSync(join(botsRoot, id, "USER.md"), `- Prefers mornings.\n- ${THURSDAY}\n`);
+    seeMemory(place, id, TASK);
+    replace(place, id, TASK, "bot", THURSDAY, FRIDAY, fixer, 2000);
+    expect(memoryChange(place, id, "turn-2", FRIDAY)).toEqual({
+      scope: "bot",
+      file: "USER.md",
+      was: { text: THURSDAY, source: { by: "earlier" }, updatedAt: expect.any(Number) },
+      text: FRIDAY,
+      source: fixer,
+      at: 2000,
+      current: FRIDAY,
+      reaches: true,
+    });
+    expect(revert(place, id, "turn-2", FRIDAY, 3000)).toEqual({ was: FRIDAY, text: THURSDAY });
+    expect(readFileSync(join(botsRoot, id, "USER.md"), "utf8")).toBe(
+      `- Prefers mornings.\n- ${THURSDAY}\n`,
+    );
+    expect(items(place, id).find((item) => item.text === THURSDAY)?.source).toEqual({
+      by: "earlier",
+    });
+    expect(memoryChange(place, id, "turn-2", FRIDAY).current).toBe(THURSDAY);
+    expect(() => revert(place, id, "turn-2", FRIDAY, 4000)).toThrow("that memory is already back");
+    expect(() => revert(place, id, "turn-9", FRIDAY, 4000)).toThrow(
+      "that change is no longer in the archive",
+    );
+  });
+
+  it("#3736: Undo never writes over a newer edit, and says what the item reads now", () => {
+    const { place, id } = setUp();
+    const fixer = { ...PLANNER, botId: id, turnId: "turn-2" };
+    remember(place, id, TASK, "personal", THURSDAY, { ...fixer, turnId: "turn-1" }, 1000);
+    replace(place, id, TASK, "personal", THURSDAY, FRIDAY, fixer, 2000);
+    const listed = listMemory(place, id).items.find((item) => item.text === FRIDAY);
+    changeItem(place, id, listed!.id, "The piano tuner comes Friday at 3 PM.", 3000);
+    expect(memoryChange(place, id, "turn-2", FRIDAY).current).toBe(
+      "The piano tuner comes Friday at 3 PM.",
+    );
+    expect(() => revert(place, id, "turn-2", FRIDAY, 4000)).toThrow(
+      "that memory changed since: it now says “The piano tuner comes Friday at 3 PM.”, so nothing was put back",
+    );
+    expect(readFileSync(join(place.profile, "USER.md"), "utf8")).toBe(
+      "- The piano tuner comes Friday at 3 PM.\n",
+    );
+    // Removed since: nothing to put back, and nothing is.
+    changeItem(place, id, listMemory(place, id).items[0]!.id, null, 5000);
+    expect(memoryChange(place, id, "turn-2", FRIDAY).current).toBeNull();
+    expect(() => revert(place, id, "turn-2", FRIDAY, 6000)).toThrow(
+      "that memory is gone since, so nothing was put back",
+    );
+    expect(listMemory(place, id).items).toEqual([]);
+  });
+
+  it("#3736: says a replaced item reaches the next turn only when the size limit leaves it in", () => {
+    const { place, botsRoot, id } = setUp();
+    const fixer = { ...PLANNER, botId: id, turnId: "turn-2" };
+    writeFileSync(
+      join(botsRoot, id, "MEMORY.md"),
+      `${"- A long note.\n".repeat(TURN_MEMORY_MAX_BYTES / 15)}- ${THURSDAY}\n`,
+    );
+    seeMemory(place, id, TASK);
+    replace(place, id, TASK, "bot", THURSDAY, FRIDAY, fixer, 2000);
+    expect(memoryChange(place, id, "turn-2", FRIDAY)).toMatchObject({
+      current: FRIDAY,
+      reaches: false,
+    });
+    expect(turnText(botsRoot, id, { taskId: TASK })).not.toContain(FRIDAY);
   });
 });

@@ -1333,6 +1333,31 @@ export interface MemoryUnread {
   reason: string;
 }
 
+/** What `bot.memory.change` answers: one item a bot's `replace_memory` replaced in place. */
+export interface MemoryChange {
+  scope: MemoryScope;
+  /** The task whose notes hold it, for scope `task`. */
+  taskId?: string;
+  /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
+  file: string;
+  /** What it was, with who saved that and when. */
+  was: { text: string; source: MemorySource; updatedAt: number };
+  /** What the bot replaced it with, in its turn (`source`), and when. */
+  text: string;
+  source: MemorySource;
+  at: number;
+  /**
+   * What the item reads now: `text` while it holds it, `was.text` once undone, another text when it
+   * was changed since, null when it is gone.
+   */
+  current: string | null;
+  /**
+   * Whether the next turn of the task it was replaced in is given `current`, as the turn builds its
+   * start text: false when the size limit leaves it out, or the bot no longer uses the profile.
+   */
+  reaches: boolean;
+}
+
 /** What the shell carries of a bot. */
 export interface ShellBot {
   /** Creation sequence, zero for bots predating account history. */

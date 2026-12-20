@@ -1238,6 +1238,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       "publish_brief",
       "remember",
       "forget",
+      "replace_memory",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
@@ -1339,6 +1340,46 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
       error: true,
     });
     expect(listMemory(place, "bo").items.filter((item) => item.scope === "personal")).toEqual([]);
+  });
+
+  it("#3736: replaces an item in place in its own scope, as the bot in its turn, and refuses one it can't find", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+    await call("remember", { scope: "bot", text: "The piano tuner comes Thursday morning." });
+    expect(
+      await call("replace_memory", {
+        scope: "bot",
+        item: "The piano tuner comes Thursday morning.",
+        text: "The piano tuner comes Friday at 2 PM.",
+      }),
+    ).toEqual({
+      text: "Replaced in your memory: “The piano tuner comes Thursday morning.” is now “The piano tuner comes Friday at 2 PM.”",
+      error: false,
+    });
+    expect(readFileSync(join(e.root, "ada", "MEMORY.md"), "utf8")).toBe(
+      "- The piano tuner comes Friday at 2 PM.\n",
+    );
+    expect(listMemory(place, "ada").items).toMatchObject([
+      {
+        scope: "bot",
+        text: "The piano tuner comes Friday at 2 PM.",
+        source: { by: "bot", taskId },
+      },
+    ]);
+    // Never in another scope than the one it is in, and never into the profile on its own.
+    expect(
+      await call("replace_memory", {
+        scope: "personal",
+        item: "The piano tuner comes Friday at 2 PM.",
+        text: "The piano tuner comes Friday.",
+      }),
+    ).toEqual({
+      text: "Nothing like that is in the person's profile, so nothing was replaced. Ask the person which item to change.",
+      error: true,
+    });
+    expect(existsSync(join(e.home, "profile", "USER.md"))).toBe(false);
   });
 
   it("#3546: keeps the profile from a bot that does not use it", async () => {

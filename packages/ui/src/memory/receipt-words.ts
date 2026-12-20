@@ -1,0 +1,56 @@
+// The words of the receipt a bot's `replace_memory` leaves in its conversation (#3736): what the
+// item was and is, where it applies, who sees it, and what Undo can still do. Plain functions with
+// no React, read from the engine's answer (`MemoryChange`) and the bots the app lists.
+
+import type { MemoryChange } from "@clawtrate/core";
+
+/**
+ * Where the item stands now against the bot's change: still `done`, `undone` back to what it was,
+ * `changed` to another text since, or `gone`.
+ */
+export type ReceiptState = "done" | "undone" | "changed" | "gone";
+
+export function receiptState(change: MemoryChange): ReceiptState {
+  if (change.current === null) return "gone";
+  if (change.current === change.text) return "done";
+  return change.current === change.was.text ? "undone" : "changed";
+}
+
+/** What the bot changed, by the scope the item is in. */
+export function receiptTitle(change: Pick<MemoryChange, "scope">, bot: string): string {
+  if (change.scope === "task") return `${bot} updated its notes for this conversation.`;
+  if (change.scope === "bot") return `${bot} updated what it remembers.`;
+  return `${bot} updated your profile.`;
+}
+
+/** "Pip", "Pip and June", "Pip, June and Otto", "Pip, June and 3 more". */
+export function botList(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length <= 3) return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+}
+
+/**
+ * The receipt's one grey sentence: who gets the item and from when while the change stands, or
+ * why Undo is no longer offered. `profileBots` are the bots that use the person's profile now.
+ */
+export function receiptLine(
+  change: MemoryChange,
+  bot: string,
+  profileBots: readonly string[],
+): string {
+  const state = receiptState(change);
+  if (state === "gone") return "It was removed since, so there is nothing to undo.";
+  if (state === "changed") return "It was changed since, so Undo would overwrite that.";
+  if (state === "undone") return "Undone. It's back to what it was.";
+  if (change.scope === "personal" && !profileBots.includes(bot))
+    return `${bot} no longer uses your profile, so its next run won't get this.`;
+  // As the engine builds the next run: an item the size limit leaves out is not said to reach it.
+  if (!change.reaches) return `Saved, but ${bot}'s next run leaves it out to fit the size limit.`;
+  if (change.scope === "task")
+    return `Only ${bot} gets this, in this conversation, from its next run.`;
+  if (change.scope === "bot") return `Only ${bot} gets this, from its next run.`;
+  return profileBots.length === 1
+    ? `${bot} uses your profile, and gets this from its next run.`
+    : `${botList(profileBots)} use your profile, and get this from their next runs.`;
+}

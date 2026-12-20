@@ -62,6 +62,44 @@ export function forgottenItem(
 export const FORGOTTEN_PUT_BACK = "Put back.";
 
 /**
+ * On the engine: one item a bot's `replace_memory` replaced in place (`bot.memory.change`). `current`
+ * is what the item reads now: `text` while it holds it, `was.text` once undone, another text when
+ * it was changed since, null when it is gone. `reaches`: the next turn of the task it was replaced
+ * in is given `current`, as the turn builds its start text.
+ */
+export type MemoryChange = {
+  scope: MemoryScope;
+  taskId?: string;
+  file: string;
+  was: { text: string; source: MemorySource; updatedAt: number };
+  text: string;
+  source: MemorySource;
+  at: number;
+  current: string | null;
+  reaches: boolean;
+};
+
+/**
+ * On the engine, the item a bot's `replace_memory` replaced, as its row has it: what the receipt
+ * reads (`readMemoryChange`) and its Undo names (`undoMemoryChange`). Null for any other call, or
+ * one that failed or changed nothing.
+ */
+export function replacedItem(
+  step: Pick<Step, "engineTool" | "engineTitle" | "status"> | undefined,
+  turnId: string | undefined,
+  taskKey: string,
+  state: Pick<ClawtrateState, "tasksByBot">,
+): { botId: string; turnId: string; text: string } | null {
+  if (step?.engineTool !== "replace_memory" || step.status !== "done" || !step.engineTitle)
+    return null;
+  const task = Object.values(state.tasksByBot)
+    .flat()
+    .find((each) => each.key === taskKey);
+  if (task === undefined || turnId === undefined) return null;
+  return { botId: task.botId, turnId, text: step.engineTitle };
+}
+
+/**
  * On the engine: one labelled piece of the text a bot's session opens with; the pieces, in order,
  * are that text. `frame` is Clawtrate's words around the memory, `left-out` the line that says what
  * the size limit left out, `cut` a memory file it left the rest of out.
