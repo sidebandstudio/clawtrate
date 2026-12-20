@@ -1,0 +1,5 @@
+- region "Otto wants to use this Mac":
+  - heading "Otto wants to use this Mac" [level=2]
+  - button "About installing Clawtrate"
+  - button "Allow for this task"
+  - button "Always allow"

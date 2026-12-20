@@ -196,6 +196,10 @@ The [upgrade check](../apps/desktop/packaging/mac/retire-host.h) stays out of or
 
 The following behavior applies to tests with a Mac host attached.
 
+Before opening the app, the engine checks whether this Mac has one trusted installation. Only an absent app can offer installation. The consent card then carries `installClawtrate` and explains what Allow will install. The answer must acknowledge installation on that same open request in the running turn. A saved grant, an older app’s Allow, a viewer and a retry cannot install anything. After Allow the engine checks the installed app again. It records the grant and the confirmation on the same request together. A failed check closes the request without granting access. The bot needs a fresh screenshot before it can send input.
+
+If the bot already has access in every task, the card asks only whether to install Clawtrate again. Allow and Stop leave the saved switch alone. The engine records the verified installation on that request separately from the answer. A stopped, failed or interrupted installation cannot report success. A closed app cannot tell the engine which Mac permissions changed during consent, so the engine drops waiting input even when the app was already installed.
+
 The [installed app](../packages/engine/src/mac/installed.ts) starts separate drivers for the bot and the person. Its paired console checks that the signed app inside the same bundle started it. A paired preview includes the app’s own windows so the person can see what a click would reach. The regular desktop preview still leaves those windows out. Released builds keep the paired console disabled.
 
 The full paired view waits for a display event sampled after the request. An unchanged display can confirm the last complete picture. A blank display, a stalled stream or a late callback from before the request cannot make an old picture current.
