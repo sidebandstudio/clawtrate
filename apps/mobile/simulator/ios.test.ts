@@ -1193,7 +1193,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-235: on iPhone, Settings names each limit in the app's words, not the agent's own",
+    "on the engine: F-235: on iPhone, Settings names each limit by its plan and in the app's words, not the agent's own, a short window's reset as a time",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -1209,9 +1209,10 @@ describe("the iOS app", () => {
           (task) => task.key === key && task.status === "done",
         ),
       );
-      // Each row reads as one element, its name in a sentence: "Codex's 5-hour limit: 42% used, …".
-      const row = (name: string, percent: number) =>
-        `Codex's ${lit(name)} limit: ${percent}% used, as of .*, resets [A-Z][a-z]{2} \\d{1,2}\\.`;
+      // The plan reads as one element, by its name, the window with the least left first and the
+      // other after it: "Your ChatGPT plan: 42% used, resets today at 3:40 PM, weekly limit 18% used."
+      const plan =
+        "Your ChatGPT plan[^:]*: 42% used, (resets (today|tomorrow) at \\d{1,2}:\\d{2}.[AP]M, )?weekly limit 18% used\\.";
       launch({ fresh: true, engine: true });
       await steps("engine-usage-limit-words", [
         waitFor({ id: "home" }, 120_000),
@@ -1220,8 +1221,7 @@ describe("the iOS app", () => {
         waitFor({ id: "usage-open" }, 20_000),
         tap({ id: "usage-open" }),
         waitFor({ id: "usage-screen" }, 20_000),
-        waitFor(row("5-hour", 42), 60_000),
-        see(row("weekly", 18)),
+        waitFor(plan, 60_000),
         still,
       ]);
       // No window is named by the agent's own id, as a heading or in its sentence.
@@ -3797,7 +3797,7 @@ describe("the iOS app", () => {
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
-      // An added subscription, which Providers can rename.
+      // An added subscription, which Subscriptions can rename.
       const subscriptionHome = mkdtempSync(join(tmpdir(), "clawtrate-ios-frame-"));
       onTestFinished(() => rmSync(subscriptionHome, { recursive: true, force: true }));
       const {
@@ -7510,7 +7510,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-476 F-477: on iPhone, Settings › Providers lists each subscription with its state and the bots on it, renames an added one, and a bot opens",
+    "on the engine: F-476 F-477: on iPhone, Settings › Subscriptions lists each plan with its state and the bots on it, renames an added one, and a bot opens",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7534,7 +7534,10 @@ describe("the iOS app", () => {
         scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "providers-open" }),
         waitFor({ id: "providers" }, 20_000),
-        waitFor({ id: "provider-codex:codex", text: "Codex.*" }, 30_000),
+        waitFor(
+          { id: "provider-codex:codex", text: "Your ChatGPT plan.*Codex.*Signed in" },
+          30_000,
+        ),
         scrollTo({ id: `provider-bot-${valerian}`, text: "Valerian" }, "DOWN"),
         scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
       ]);
@@ -8002,10 +8005,9 @@ describe("the iOS app", () => {
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
             waitFor({ text: "Limits" }, 20_000),
-            waitFor({ text: "Codex.s .*limit: 42% used.*" }, 20_000),
-            scrollTo({ text: "Codex.s .*limit: 18% used.*" }, "DOWN"),
-            // Another check's silent subscription may be listed with it, in the same line.
-            scrollTo({ text: "No limits reported for .*Work.*" }, "DOWN"),
+            waitFor({ text: "Your ChatGPT plan.*: 42% used.*limit 18% used.*" }, 20_000),
+            // Another check's silent subscription says its plan's limits aren't shared yet.
+            scrollTo({ text: ".*Work\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
             notSee({ id: "usage-limits-retry" }),
             notSee({ id: "usage-limits-not-yet" }),
           ]);
@@ -8315,7 +8317,7 @@ describe("the iOS app", () => {
             tap({ id: "usage-open" }),
             waitFor({ id: "usage-screen" }, 20_000),
             // Spare was never read, so no time is said of it (#2211).
-            scrollTo({ text: "No limits reported for (.* and )?Spare\\." }, "DOWN"),
+            scrollTo({ text: ".*Spare\\. .* hasn.t shared this plan.s limits yet\\." }, "DOWN"),
             notSee({ text: ".*: no limits reported\\." }),
             notSee({ id: "usage-limits-retry" }),
           ]);

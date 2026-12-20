@@ -580,14 +580,14 @@ describe("Settings' parts on the engine", () => {
       expect(words).not.toContain(hidden);
     // Each entry left keeps its name and, where it has one, its own line.
     expect(engine.map(([, name]) => name)).toEqual([
-      "Providers",
-      "Usage",
+      "Your plan",
+      "Subscriptions",
       "Machines",
       "General",
       "Appearance",
       "Updates",
     ]);
-    // Providers has no default model on the engine: found by its name alone.
+    // Your plan counts no tokens on the engine: found by its name alone.
     expect(engine[0]![2]).toBeNull();
     // Machines has the desk's line, and is found by what it holds.
     const machines = engine.find(([section]) => section === "gateway")!;
