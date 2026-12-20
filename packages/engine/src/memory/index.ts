@@ -570,7 +570,8 @@ export function restore(place: MemoryPlace, botId: string, turnId: string, title
 /**
  * Replaces in place, in the scope's files, the item whose id or text is `item`, as the bot or the
  * person was given it, with `text`, as `source`: what it was and what it is now, the same when it
- * already said that, and the replacement's id when it changed something (`placeChange`). Scope
+ * already said that, and the replacement's id when it changed something (`placeChange`), with
+ * `reads`, the item's new source, when only its link addresses or marks changed. Scope
  * `bot` looks in `MEMORY.md`, then `USER.md`. What it was goes to the archive first, with what took
  * its place, so a failure never loses it and a later change can tell what it became. When `text`
  * is an item already, that item stays as it is and the old one goes. Refused, saying what it reads
@@ -585,14 +586,14 @@ export function replace(
   text: string,
   source: MemorySource,
   at: number,
-): { was: string; text: string; id?: string } | undefined {
+): { was: string; text: string; id?: string; reads?: string } | undefined {
   const line = itemText(text);
   const wanted = oneLine(item);
   const files = scope === "bot" ? [...BOT_FILES].reverse() : [fileFor(scope, taskId)];
   let current: string | undefined;
   for (const file of files) {
     const key = keyOf(botId, file);
-    let done: { was: string; text: string; id?: string } | undefined;
+    let done: { was: string; text: string; id?: string; reads?: string } | undefined;
     let entry: string | undefined;
     try {
       change(
@@ -615,6 +616,12 @@ export function replace(
           // Read as an item, as `remember` reads a save: `Bring **tea**.` is `Bring tea.`.
           const edited = changeMemoryItem(content, found, line);
           const wrote = memoryItems(edited).find((each) => each.start === found.start);
+          // The item's words alone, or its very source, say nothing new: nothing is written. The
+          // same words under another link address or other marks are a change like any other.
+          if (edited === content) {
+            done = { was: found.text, text: found.text };
+            return undefined;
+          }
           // Already an item of its own: the old one goes, so neither stands twice.
           const same =
             wrote === undefined
@@ -630,27 +637,38 @@ export function replace(
             now: (same === undefined ? edited : content).slice(now.start, now.end),
           };
           const id = randomBytes(9).toString("base64url");
+          const kept = (text: string): KeptItem =>
+            place.record.memoryRows().kept(key).get(text) ?? {
+              source: { by: "earlier" as const },
+              updatedAt: at,
+            };
+          // The same words in another form: who saved the item is kept by its words, so it stays.
+          const sameWords = same === undefined && oneLine(now.text) === oneLine(found.text);
           // Into an item already there: that item keeps who saved it, and the old one can go back
           // beside it, where it was.
           const merged =
-            same === undefined
-              ? {}
-              : {
-                  wrote: place.record.memoryRows().kept(key).get(same.text) ?? {
-                    source: { by: "earlier" as const },
-                    updatedAt: at,
-                  },
+            same !== undefined
+              ? {
+                  wrote: kept(same.text),
                   merged: {
                     cut: content.slice(found.start, found.start + content.length - next.length),
                     next: items[items.indexOf(found) + 1]?.text ?? null,
                   },
-                };
+                }
+              : sameWords
+                ? { wrote: kept(found.text) }
+                : {};
           entry = recordReplaced(place, botId, file, found.text, now.text, source, at, {
             id,
             held,
             ...merged,
           });
-          done = { was: found.text, text: now.text, id };
+          done = {
+            was: found.text,
+            text: now.text,
+            id,
+            ...(sameWords ? { reads: held.now.slice(now.lead.length) } : {}),
+          };
           return next;
         },
         source,
@@ -879,7 +897,8 @@ export function revert(
         const now = stands.item!;
         const items = memoryItems(content);
         const was = oneLine(entry.text);
-        const there = items.find((each) => each !== now && oneLine(each.text) === was);
+        // `now` is of another reading of the file: another item is one at another place.
+        const there = items.find((each) => each.start !== now.start && oneLine(each.text) === was);
         let next = content;
         let lineage: string | undefined;
         if (entry.merged !== undefined) {

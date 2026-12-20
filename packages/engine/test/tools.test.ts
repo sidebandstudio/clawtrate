@@ -28,7 +28,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { listMemory, memoryChange } from "../src/memory/index.ts";
+import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { viaMacSession } from "./mac-session.ts";
 import { packagedMac } from "../src/mac/packaged.ts";
 import { pushKindOf } from "../src/devices/push.ts";
@@ -3715,6 +3715,63 @@ describe("proof that a call is the engine's own", () => {
           state: "done",
         }),
       );
+    }
+  });
+
+  it("#3736: a correction that keeps an item's words but gives it another link or marks is a change its answer, receipt and Undo all agree on", async () => {
+    const saved = "- [Route](https://example.com/first)\n";
+    const cases = [
+      {
+        text: "[Route](https://example.com/second)",
+        file: "- [Route](https://example.com/second)\n",
+        answer: "Replaced in your memory: “Route” now reads “[Route](https://example.com/second)”",
+      },
+      {
+        text: "**Route**",
+        file: "- **Route**\n",
+        answer: "Replaced in your memory: “Route” now reads “**Route**”",
+      },
+      // The item's words alone say nothing new: the file stays as it was.
+      { text: "Route", file: saved, answer: "Already says that in your memory: Route" },
+    ];
+    for (const [at, { text, file, answer }] of cases.entries()) {
+      const e = await engine();
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      const { mcp, call } = await e.client(token);
+      await call("remember", { scope: "bot", text: "[Route](https://example.com/first)" });
+      const memory = join(e.root, "ada", "MEMORY.md");
+      expect(readFileSync(memory, "utf8")).toBe(saved);
+      const itemId = `fix-${at}`;
+      report({ id: itemId, status: "running", title: "clawtrate: replace_memory" });
+      const result = await mcp.callTool({
+        name: "replace_memory",
+        arguments: {
+          scope: "bot",
+          item: "Route",
+          text,
+          [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, itemId),
+        },
+      });
+      expect((result.content as { text: string }[])[0]?.text).toBe(answer);
+      expect(readFileSync(memory, "utf8")).toBe(file);
+      const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+      const ref = { turnId, itemId, title: "Route" };
+      if (file === saved) {
+        expect(() => memoryChange(place, "ada", ref)).toThrow(
+          "that change is no longer in the archive",
+        );
+        continue;
+      }
+      expect(memoryChange(place, "ada", ref)).toMatchObject({
+        was: { text: "Route" },
+        text: "Route",
+        state: "done",
+        current: "Route",
+      });
+      revert(place, "ada", ref, Date.now());
+      expect(readFileSync(memory, "utf8")).toBe(saved);
+      expect(memoryChange(place, "ada", ref)).toMatchObject({ state: "undone", current: "Route" });
     }
   });
 });

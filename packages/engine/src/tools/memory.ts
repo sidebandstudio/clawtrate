@@ -119,19 +119,23 @@ export const replaceMemoryTool = defineTool({
         `Nothing like that is in ${WHERE[scope]}, so nothing was replaced. Ask the person which item to change.`,
       );
     }
-    if (done.was === done.text) {
+    const { id } = done;
+    // Only a call that wrote nothing already says it.
+    if (id === undefined) {
       return {
         text: `Already says that in ${WHERE[scope]}: ${done.text}`,
         title: done.text,
         existed: true,
       };
     }
-    const { id } = done;
     return {
-      text: `Replaced in ${WHERE[scope]}: “${done.was}” is now “${done.text}”`,
+      text:
+        done.reads === undefined
+          ? `Replaced in ${WHERE[scope]}: “${done.was}” is now “${done.text}”`
+          : `Replaced in ${WHERE[scope]}: “${done.was}” now reads “${done.reads}”`,
       title: done.text,
       // Its receipt finds this change by the call's work item, never by its words.
-      ...(id === undefined ? {} : { placed: (row: string) => placeChange(place, botId, id, row) }),
+      placed: (row: string) => placeChange(place, botId, id, row),
     };
   },
 });
