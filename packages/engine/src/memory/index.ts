@@ -415,6 +415,9 @@ function replacedLine(
     by,
     saved,
     replacedBy: text,
+    // The saved item is keyed by its full plain text, including line breaks. A change of
+    // marks alone still replaces this write, but the item keeps its original saved time.
+    ...(was === text ? { wrote: saved } : {}),
     ...more,
   });
 }
@@ -642,7 +645,6 @@ export function replace(
               source: { by: "earlier" as const },
               updatedAt: at,
             };
-          // The same words in another form: who saved the item is kept by its words, so it stays.
           const sameWords = same === undefined && oneLine(now.text) === oneLine(found.text);
           // Into an item already there: that item keeps who saved it, and the old one can go back
           // beside it, where it was.
@@ -655,9 +657,7 @@ export function replace(
                     next: items[items.indexOf(found) + 1]?.text ?? null,
                   },
                 }
-              : sameWords
-                ? { wrote: kept(found.text) }
-                : {};
+              : {};
           entry = recordReplaced(place, botId, file, found.text, now.text, source, at, {
             id,
             held,
@@ -1177,9 +1177,9 @@ export function changeItem(
           if (item === undefined) return undefined;
           const next = changeMemoryItem(content, item, line);
           const now = memoryItems(next).find((each) => each.start === item.start)?.text;
-          // An edit, not a removal: what it was is kept, so a change made from an earlier read
-          // can tell what it reads now.
-          if (line !== null && now !== undefined && oneLine(item.text) !== oneLine(now)) {
+          // A person can change a link and then put it back. Each edit supersedes the bot's
+          // correction even if its words stay the same.
+          if (line !== null && now !== undefined && next !== content) {
             entry = recordReplaced(place, botId, file, item.text, now, PERSON, at);
           }
           return next;

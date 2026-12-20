@@ -835,6 +835,54 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
     expect(readFileSync(file, "utf8")).toBe(before);
   });
 
+  it("#3736: Undo preserves a person's edit back to the bot's link or formatting", () => {
+    const link = "[Route](https://example.com/one)";
+    for (const other of ["[Route](https://example.com/two)", "**Route**"]) {
+      const { place, botsRoot, id } = setUp();
+      const file = join(botsRoot, id, "MEMORY.md");
+      addItem(place, id, "bot", "Go by train.", undefined, 1000);
+      const receipt = correct(place, id, "bot", "Go by train.", link, "turn-2", 2000);
+      const key = listMemory(place, id).items[0]!.id;
+      const before = readFileSync(file, "utf8");
+      const archive = join(botsRoot, id, "archive/memory.md");
+      const first = readFileSync(archive, "utf8");
+      changeItem(place, id, key, link, 2500);
+      expect(readFileSync(archive, "utf8")).toBe(first);
+      expect(read(place, id, receipt).state).toBe("done");
+
+      changeItem(place, id, key, other, 3000);
+      expect(readFileSync(file, "utf8")).not.toBe(before);
+      changeItem(place, id, key, link, 4000);
+      expect(readFileSync(file, "utf8")).toBe(before);
+      const changed = readFileSync(archive, "utf8");
+      expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Route" });
+      expect(() => undo(place, id, receipt, 5000)).toThrow("that memory changed since");
+      expect(readFileSync(file, "utf8")).toBe(before);
+      expect(readFileSync(archive, "utf8")).toBe(changed);
+    }
+  });
+
+  it("#3736: Undo restores a wrapped item after a formatting change kept its words", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    const wrapped = "- Call the tuner\n  before noon.\n";
+    writeFileSync(file, wrapped);
+    seeMemory(place, id, TASK);
+    const receipt = correct(
+      place,
+      id,
+      "bot",
+      "Call the tuner before noon.",
+      "Call the tuner **before noon**.",
+      "turn-2",
+      2000,
+    );
+    expect(read(place, id, receipt)).toMatchObject({ state: "done", differs: "formatting" });
+    undo(place, id, receipt, 3000);
+    expect(readFileSync(file, "utf8")).toBe(wrapped);
+    expect(read(place, id, receipt).state).toBe("undone");
+  });
+
   it("#3736: row-less changes whose rows read the same are refused, even when one's own words end in an ellipsis", () => {
     const { place, botsRoot, id } = setUp();
     const file = join(botsRoot, id, "MEMORY.md");
