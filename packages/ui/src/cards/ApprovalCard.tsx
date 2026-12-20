@@ -22,6 +22,7 @@ import {
 } from "./model.ts";
 import {
   CardFoot,
+  takeCardSubmit,
   ChevronIcon,
   CopyButton,
   Fields,
@@ -487,9 +488,7 @@ function PendingApproval({
 
   // ⌘↵ inside the card is Allow once, or Allow and save with the form open. Deny has no shortcut.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      event.stopPropagation();
+    if (takeCardSubmit(event)) {
       if (phase !== "choose" || !mayDecide) return;
       if (formOpen) {
         if (!daysInvalid) decide("allow-always");
