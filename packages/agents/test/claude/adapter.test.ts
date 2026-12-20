@@ -420,6 +420,34 @@ describe("the Claude Code adapter, against recordings", () => {
     });
   });
 
+  it("#3828: Claude Code reports busy on overloaded or status 529, never from the words", async () => {
+    for (const [error, status, kind] of [
+      ["overloaded", null, "busy"],
+      ["server_error", 529, "busy"],
+      ["server_error", 500, "other"],
+    ] as const) {
+      const played = play(
+        edited("usage_limit", (frame) => {
+          if (frame.type === "assistant") return { ...frame, error };
+          if (frame.type === "result")
+            return { ...frame, api_error_status: status, result: "Overloaded" };
+          return frame;
+        }),
+      );
+      const watched = await open(played);
+      await watched.session.startTurn({
+        turnId: "t1",
+        text: prompts(played.recording)[0]!,
+        files: [],
+      });
+      expect(await watched.ended("t1")).toMatchObject({
+        outcome: "failed",
+        failure: { kind, message: "Overloaded" },
+      });
+      played.player.finish();
+    }
+  });
+
   it("ends a turn that hit a usage limit with that kind", async () => {
     const played = play("usage_limit/claude_transcript.ndjson");
     const watched = await open(played);

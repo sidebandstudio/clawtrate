@@ -1,5 +1,3 @@
-// How a failed Codex turn is told: a usage limit with its reset time, not being signed in, or the rest.
-
 import { createHash } from "node:crypto";
 import type { AgentLimits, LimitWindow, TurnFailure } from "../adapter.ts";
 import type { CodexErrorInfo } from "./protocol/v2/CodexErrorInfo.ts";
@@ -14,6 +12,7 @@ export function turnFailure(
   const message = error?.additionalDetails?.trim() || error?.message;
   const said = message ? { message } : {};
   const info = error?.codexErrorInfo ?? null;
+  if (info === "serverOverloaded") return { kind: "busy", ...said };
   if (info === "unauthorized") return { kind: "not_signed_in", ...said };
   if (info === "modelNotFound") return { kind: "model_refused", ...said };
   if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || httpStatus(info) === 429) {
