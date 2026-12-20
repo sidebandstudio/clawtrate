@@ -70,7 +70,9 @@ function usable(context: ToolContext, ability: Ability): string {
 
 /**
  * Runs `work` as this bot on the named account, with the account's own address. `access` checks
- * the grant again and gives the token, so call it right before each request.
+ * the grant again and gives the token, so call it right before each request. `invalid`, what is
+ * wrong with the call's own input: on an account it names, the attempt is logged as blocked and
+ * nothing reaches Google, whatever the grant.
  */
 async function using(
   context: ToolContext,
@@ -78,6 +80,7 @@ async function using(
   ability: Ability,
   address: string,
   work: (access: () => Promise<string>, named: string) => Promise<{ text: string; count: number }>,
+  invalid?: string,
 ): Promise<string> {
   const { botId, record, signal } = context;
   const found = record.view((state) => state.connectionFor(address.trim()));
@@ -85,6 +88,10 @@ async function using(
   const connectionId = found.id;
   const named = record.view((state) => state.connection(connectionId))!.address;
   const finish = record.beginConnectionAccess({ connectionId, botId, capability: ability });
+  if (invalid !== undefined) {
+    finish({ outcome: "blocked", count: 0, itemIds: [] });
+    return refuse(invalid);
+  }
   const check = () => {
     const why = record.view((state) => state.grantUse(connectionId, botId, ability));
     if (why !== "allow") throw new Blocked(why);
@@ -159,18 +166,27 @@ const readCalendar = (use: GoogleUse) =>
     run({ account: address, event_id, from, to, query, max }, context) {
       const start = instant(from, Date.now());
       const end = start === undefined ? undefined : instant(to, Date.parse(start) + 7 * DAY_MS);
-      if (event_id === undefined && (!start || !end || end <= start))
-        return refuse("from and to must be ISO 8601 times, with from before to.");
-      return using(context, use, "calendar-read", address, async (access, named) => {
-        const { signal } = context;
-        if (event_id !== undefined) {
-          const event = await use.api.event(await access(), event_id, signal);
-          return { text: JSON.stringify({ account: named, event }), count: 1 };
-        }
-        const range = { from: start!, to: end!, query, max: max ?? MAX_EVENTS };
-        const events = await use.api.events(await access(), range, signal);
-        return { text: fitted({ account: named }, "events", events), count: events.length };
-      });
+      const invalid =
+        event_id === undefined && (!start || !end || end <= start)
+          ? "from and to must be ISO 8601 times, with from before to."
+          : undefined;
+      return using(
+        context,
+        use,
+        "calendar-read",
+        address,
+        async (access, named) => {
+          const { signal } = context;
+          if (event_id !== undefined) {
+            const event = await use.api.event(await access(), event_id, signal);
+            return { text: JSON.stringify({ account: named, event }), count: 1 };
+          }
+          const range = { from: start!, to: end!, query, max: max ?? MAX_EVENTS };
+          const events = await use.api.events(await access(), range, signal);
+          return { text: fitted({ account: named }, "events", events), count: events.length };
+        },
+        invalid,
+      );
     },
   });
 
@@ -235,15 +251,24 @@ const saveDraft = (use: GoogleUse) =>
     },
     run({ account: address, to, cc, subject, body }, context) {
       const raw = draftMessage({ to, cc, subject, body });
-      if (raw === undefined)
-        return refuse("Each address must be a plain address, such as name@example.com.");
-      return using(context, use, "draft", address, async (access, named) => {
-        await use.api.draft(await access(), raw, context.signal);
-        return {
-          text: `Saved a draft on ${named}. It is not sent. The owner can review and send it in Gmail.`,
-          count: 1,
-        };
-      });
+      const invalid =
+        raw === undefined
+          ? "Each address must be a plain address, such as name@example.com."
+          : undefined;
+      return using(
+        context,
+        use,
+        "draft",
+        address,
+        async (access, named) => {
+          await use.api.draft(await access(), raw!, context.signal);
+          return {
+            text: `Saved a draft on ${named}. It is not sent. The owner can review and send it in Gmail.`,
+            count: 1,
+          };
+        },
+        invalid,
+      );
     },
   });
 

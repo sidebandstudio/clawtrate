@@ -58,6 +58,16 @@ type Attempt = {
 const keys = promisify(generateKeyPair);
 const unavailable = "Connections cannot sign in yet.";
 const failed = "The account could not be updated.";
+
+/** `work`'s answer, unless `signal` stops this caller first: `work` itself goes on for others. */
+function waitFor<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
 const stale = "The account has changed.";
 
 /** The socket's signal is also its identity. Only one live browser return can be spent. */
@@ -365,10 +375,15 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     return { refused: "Reconnect this account." };
   }
 
-  // Never queue a second mutation behind one for an older version of the account.
+  // A bot's use refreshes an account's token by itself, one refresh per account at a time; a
+  // second use of that account waits for it. Accounts refresh side by side.
+  const renewing = new Map<string, Promise<boolean>>();
+  // Never queue a second mutation behind one for an older version of the account, nor run one
+  // while a use's refresh is still writing.
   function exclusive(call: DirectCall): DirectCall {
     return async (payload, signal) => {
-      if (busy || closing.signal.aborted || signal.aborted) return { refused: failed };
+      if (busy || renewing.size > 0 || closing.signal.aborted || signal.aborted)
+        return { refused: failed };
       try {
         const work = Promise.resolve().then(() => call(payload, signal));
         busy = work;
@@ -398,6 +413,24 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     callers[kind] = (payload, socket) =>
       handler(payload, socket).catch(() => ({ refused: failed }));
   }
+  // One refresh per account, shared by every use of it that needs one; never while the owner's own
+  // change runs. It goes on for the others when one caller gives up, and gives none of them more
+  // than its own grant: each checks that again before the token is used.
+  function renew(id: string): Promise<boolean> {
+    let going = renewing.get(id);
+    if (going === undefined) {
+      if (busy || closing.signal.aborted) return Promise.resolve(false);
+      going = Promise.resolve()
+        .then(() => update({ connectionId: id }, false))
+        .then(
+          (answer) => !("refused" in answer),
+          () => false,
+        )
+        .finally(() => renewing.delete(id));
+      renewing.set(id, going);
+    }
+    return going;
+  }
   async function access(id: string, signal: AbortSignal): Promise<string> {
     const { address } = account(id);
     const read = async () => {
@@ -409,8 +442,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     };
     const held = await read();
     if (held.expires > Date.now() + 60_000) return held.access;
-    const refreshed = await callers["connection.refresh"]!({ connectionId: id }, signal);
-    if ("refused" in refreshed) throw new Error();
+    if (!(await waitFor(renew(id), signal))) throw new Error();
     const value = await read();
     if (value.expires <= Date.now()) throw new Error();
     return value.access;
@@ -426,6 +458,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       closing.abort();
       if (pending) stop(pending);
       await busy?.catch(() => {});
+      await Promise.all(renewing.values());
     },
   };
 }

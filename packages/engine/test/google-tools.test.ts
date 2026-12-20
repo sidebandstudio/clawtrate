@@ -305,11 +305,129 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
     text: "Each address must be a plain address, such as name@example.com.",
   });
   expect(s.fake.drafts).toHaveLength(1);
+  // Refused for its own input, on an account it names: logged as blocked, with nothing sent.
   expect(s.history(desk)).toEqual([
     { botId: "bot-1", capability: "draft", outcome: "ok", count: 1 },
+    { botId: "bot-1", capability: "draft", outcome: "blocked", count: 0 },
   ]);
   const stored = s.everything();
   for (const words of SECRET_WORDS) expect(stored).not.toContain(words);
+});
+
+it("#3634: a call refused for its own input, on an account it names, is logged as blocked whatever the grant", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  // No grant at all: the input is wrong anyway, the attempt is on record and nothing reaches Google.
+  expect(
+    await s.call("bot-1", "read_calendar", {
+      account: DESK,
+      from: "2026-12-21T10:00:00Z",
+      to: "2026-12-21T09:00:00Z",
+    }),
+  ).toEqual({ refused: true, text: "from and to must be ISO 8601 times, with from before to." });
+  expect(
+    await s.call("bot-1", "save_gmail_draft", {
+      account: DESK,
+      to: ["ferry@example.com\r\nBcc: x@example.com"],
+      subject: "Plans",
+      body: "Hello",
+    }),
+  ).toEqual({
+    refused: true,
+    text: "Each address must be a plain address, such as name@example.com.",
+  });
+  expect(s.fake.api).toEqual([]);
+  expect(s.history(desk)).toEqual([
+    { botId: "bot-1", capability: "calendar-read", outcome: "blocked", count: 0 },
+    { botId: "bot-1", capability: "draft", outcome: "blocked", count: 0 },
+  ]);
+});
+
+it("#3634: a message's own text is read, never a file sent with it", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  const data = (text: string) => Buffer.from(text).toString("base64url");
+  s.fake.messages = [
+    {
+      id: "m1",
+      payload: {
+        mimeType: "multipart/mixed",
+        headers: [],
+        parts: [
+          {
+            mimeType: "text/html",
+            filename: "",
+            body: { data: data("<p>Harbour opens at nine</p>") },
+          },
+          {
+            mimeType: "text/plain",
+            filename: "notes.txt",
+            headers: [{ name: "Content-Disposition", value: 'attachment; filename="notes.txt"' }],
+            body: { data: data("attached-notes") },
+          },
+        ],
+      },
+    },
+    {
+      id: "m2",
+      payload: {
+        mimeType: "multipart/mixed",
+        headers: [],
+        parts: [
+          {
+            mimeType: "text/plain",
+            filename: "",
+            headers: [{ name: "Content-Disposition", value: "attachment" }],
+            body: { data: data("attached-only") },
+          },
+        ],
+      },
+    },
+  ];
+  const read = async (id: string) =>
+    (
+      JSON.parse((await s.call("bot-1", "read_gmail", { account: DESK, message_id: id })).text) as {
+        message: { body: string };
+      }
+    ).message.body;
+  const first = await read("m1");
+  expect(first).toContain("Harbour opens at nine");
+  expect(first).not.toContain("attached-notes");
+  // Only a file, and no text of its own: the message has no text, and the file isn't given as one.
+  expect(await read("m2")).toBe("");
+});
+
+it("#3634: parallel granted readers share one automatic refresh and are logged separately", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const id = await s.connect(DESK);
+  s.fake.expires = 3600;
+  expect(s.grant(id, "bot-1", "calendar-read")).toBe("accepted");
+  expect(s.grant(id, "bot-2", "read")).toBe("accepted");
+  const results = await Promise.all([
+    s.call("bot-1", "read_calendar", { account: DESK }),
+    s.call("bot-2", "read_gmail", { account: DESK }),
+  ]);
+  expect(s.fake.refreshes).toBe(1);
+  expect(results.map((r) => r.refused)).toEqual([false, false]);
+  expect(s.history(id).map((row) => row.outcome)).toEqual(["ok", "ok"]);
+  expect(s.fake.api).toHaveLength(2);
+});
+
+it("#3634: two accounts whose tokens expire together both refresh, neither refused", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  const club = await s.connect(CLUB);
+  s.fake.expires = 3600;
+  const signal = new AbortController().signal;
+  const tokens = await Promise.all([
+    s.accounts.use!.access(desk, signal),
+    s.accounts.use!.access(club, signal),
+  ]);
+  expect(tokens.every((token) => typeof token === "string" && token !== "")).toBe(true);
+  expect(s.fake.refreshes).toBe(2);
 });
 
 it("#3634: a huge calendar or mailbox returns at most the cap, each field cut", async () => {

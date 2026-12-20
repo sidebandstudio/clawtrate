@@ -86,10 +86,22 @@ function decoded(data: unknown): string {
   return Buffer.from(data, "base64url").toString("utf8");
 }
 
-/** The first plain-text part, or the first HTML part as text. Parts nest at most this deep. */
+/** A file sent with the message, named or marked as one: never the message's own text. */
+function attached(part: Record<string, unknown>): boolean {
+  if (typeof part.filename === "string" && part.filename !== "") return true;
+  const disposition = header(part.headers, "content-disposition");
+  return typeof disposition === "string" && /^\s*attachment\b/i.test(disposition);
+}
+
+/**
+ * The message's own text: its first plain-text part, or its first HTML part as text. A file sent
+ * with it is never taken for its text, and neither is anything inside one. Parts nest at most this
+ * deep.
+ */
 function bodyOf(payload: unknown): string {
   let html: string | undefined;
   const walk = (part: Record<string, unknown>, depth: number): string | undefined => {
+    if (attached(part)) return undefined;
     const type = typeof part.mimeType === "string" ? part.mimeType.toLowerCase() : "";
     if (type === "text/plain") return decoded(record(part.body).data);
     if (type === "text/html") html ??= decoded(record(part.body).data);
