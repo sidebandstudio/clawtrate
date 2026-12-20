@@ -224,8 +224,12 @@ export function BotSettings({
   }, [bot.id]);
   const focusIn = useCallback((selector: string) => {
     const forBot = drawnBot.current;
+    const from = document.activeElement;
     requestAnimationFrame(() => {
       if (drawnBot.current !== forBot) return;
+      // The old control can disappear as the page opens. If the person has
+      // already chosen another field, leave their typing there.
+      if (document.activeElement !== from && document.activeElement !== document.body) return;
       rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
     });
   }, []);
