@@ -92,16 +92,18 @@ async function recorded<T>(key: string, read: (state: ClawtrateState) => T): Pro
 }
 
 /** Turns on Show commands, this device's setting in General: each action is a card of its own. */
-async function showCommands(page: Page): Promise<void> {
+async function turnOn(page: Page, name: "Show commands" | "Show thinking"): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
-  const commands = settings.getByRole("switch", { name: "Show commands" });
-  await commands.click();
-  await expect(commands).toHaveAttribute("aria-checked", "true");
+  const control = settings.getByRole("switch", { name });
+  await control.click();
+  await expect(control).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
 }
+
+const showCommands = (page: Page) => turnOn(page, "Show commands");
 
 /** Escape from the focused control: an "i" whose card focus opened is put away first, then Escape. */
 async function escapeFromFocus(page: Page): Promise<string> {
@@ -543,22 +545,59 @@ test("F-017 F-020: a turn started on the engine shows its bot working, then not 
   }
 });
 
-test("F-088: finished updates fold with commands off and stay readable after reopening the task", async ({
+test("#3704: a reply shows the answer, the live line says the latest progress note, and the notes fold beside the actions, also when the task is opened again", async ({
   page,
 }) => {
   await botWithTask(page, "Sandpiper", "Folder updates");
   await send(page, "Narrate as you go");
-  await expect(said(page, SAID.narrationFirst)).toBeVisible();
-  await expect(transcript(page).getByTestId("reply-updates")).toHaveCount(0);
+  const bubbles = transcript(page).locator('.msg[data-role="assistant"] .bubble');
+  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
+  await expect(bubbles).toHaveCount(0);
   own.release();
-  await expect(said(page, SAID.narrationLast)).toBeVisible();
-  const updates = transcript(page).getByTestId("reply-updates");
-  await expect(updates.locator("summary")).toHaveText("2 updates");
-  await expect(said(page, SAID.narrationFirst)).toBeHidden();
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
+  await expect(bubbles).toHaveText([SAID.narrationLast]);
+  const line = transcript(page).getByTestId("run-line");
+  /** The run's list: its notes' words and its actions, in order. */
+  const folded = () =>
+    line
+      .locator(".run-note, details.card.action")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => (node.matches("details") ? "action" : node.textContent!.trim())),
+      );
+  const expected = [SAID.narrationFirst, "action", SAID.narrationMiddle, "action"];
+  await expect.poll(folded).toEqual(expected);
+  await line.locator("summary").first().click();
+  await expect(line.getByText(SAID.narrationMiddle, { exact: true })).toBeVisible();
+  // Opened again in a new page load: the engine's record says which words were notes.
   await openTask(page, "Sandpiper", "Folder updates");
-  await updates.locator("summary").click();
-  await expect(said(page, SAID.narrationMiddle)).toBeVisible();
-  await expect(said(page, SAID.narrationLast)).toBeVisible();
+  await expect(bubbles).toHaveText([SAID.narrationLast]);
+  await expect.poll(folded).toEqual(expected);
+});
+
+test("#3704: with Show thinking on, progress notes show in place as the bot's words", async ({
+  page,
+}) => {
+  await botWithTask(page, "Dunnock", "Thinking shown");
+  await turnOn(page, "Show thinking");
+  await send(page, "Narrate as you go");
+  own.release();
+  await expect(transcript(page).locator('.msg[data-role="assistant"] .bubble')).toHaveText([
+    SAID.narrationFirst,
+    SAID.narrationMiddle,
+    SAID.narrationLast,
+  ]);
+});
+
+test("#3704: a message sent while reading older messages scrolls the chat to show it", async ({
+  page,
+}) => {
+  await botWithTask(page, "Ouzel", "Scrolled back");
+  await send(page, "Give me the long answer");
+  await expect(transcript(page)).toContainText("Line 200 of the long answer");
+  await transcript(page).evaluate((element) => (element.scrollTop = 0));
+  await expect(page.getByTestId("jump-latest")).toBeVisible();
+  await send(page, "Thanks, that helps");
+  await expect(transcript(page).getByText("Thanks, that helps", { exact: true })).toBeInViewport();
 });
 
 test("F-088: narration between a turn's actions is a bubble of its own, and the words before an action are beside it from the moment it starts, after the turn ends and when the task is opened again", async ({
@@ -834,6 +873,8 @@ test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bu
 }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const { key } = await botWithTask(page, "Treecreeper", "React and copy");
+  // A progress note is a bubble of its own while thinking is shown (#3704).
+  await turnOn(page, "Show thinking");
   await send(page, "Two bubbles please");
   await expect(said(page, SAID.final)).toBeVisible();
   const viewer = await openViewer(own.url);
