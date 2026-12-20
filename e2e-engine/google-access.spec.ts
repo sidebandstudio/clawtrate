@@ -265,12 +265,13 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
       access.getByText("Turned off when Moss's setup changed. Turn it on to allow it again."),
     ).toBeVisible();
     const grant = () => owner.state.connections!.accounts.find((each) => each.id === desk)!;
-    expect(grant().renew).toEqual([{ botId: moss, ability: "read" }]);
-    const mossHolds = () => grant().stored.filter((each) => each.botId === moss);
+    const mossOf = () => grant().bots.find((each) => each.botId === moss);
+    expect(mossOf()).toEqual({ botId: moss, allowed: [], renew: ["read"], stored: true });
+    const mossHolds = () => mossOf()?.stored === true;
     // Only a stale Allow: nobody loses access, so Remove takes it at once, asking nothing.
     await access.getByRole("button", { name: "Remove Moss's access" }).click();
     await expect(ask).toHaveCount(0);
-    await expect.poll(mossHolds).toEqual([]);
+    await expect.poll(mossHolds).toBe(false);
     const remove = access.getByRole("button", { name: "Remove Moss's access" });
     await expect(remove).toBeDisabled();
     // Remove takes every grant Moss has here, an Ask included, and names only what's allowed now.
@@ -281,7 +282,7 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
       mode: "ask",
       reviewed: owner.state.connections!.reviewed,
     });
-    await expect.poll(mossHolds).toEqual([{ botId: moss, ability: "draft" }]);
+    await expect.poll(mossOf).toEqual({ botId: moss, allowed: [], renew: [], stored: true });
     // The page has the Ask before the next press: Remove has something to take again.
     await expect(remove).toBeEnabled();
     await ability("Read calendar").click();
@@ -290,9 +291,8 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     await expect(ask).toContainText("calendar");
     await expect(ask).not.toContainText("Gmail");
     await ask.getByRole("button", { name: "Remove access" }).click();
-    await expect.poll(mossHolds).toEqual([]);
+    await expect.poll(mossHolds).toBe(false);
     await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "false");
-    await expect.poll(() => grant()).toMatchObject({ allowed: [], renew: [] });
     await expect(access.getByTestId("access-bot-line")).not.toHaveText(/to turn on again/);
     // The bot's settings are written after the change; until then the engine takes no new Allow.
     await expect(async () => {
@@ -303,7 +303,7 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
       });
     }).toPass();
     await expect(access.getByTestId("access-bot-line")).toHaveText("1 allowed · Sending off");
-    expect(grant()).toMatchObject({ allowed: [{ botId: moss, ability: "read" }], renew: [] });
+    expect(mossOf()).toEqual({ botId: moss, allowed: ["read"], renew: [], stored: true });
 
     // Disconnecting names who loses access: Moss.
     await access.getByRole("button", { name: "Disconnect account" }).click();
@@ -322,6 +322,150 @@ test("#3635: the owner allows one bot one ability, sees today's attempts, turns 
     await expect(access.getByTestId("access-account-state")).toHaveText("Waiting to confirm");
     await expect(access.getByRole("switch")).toHaveCount(0);
     await expect(access.getByRole("button", { name: "Disconnect account" })).toBeVisible();
+  } finally {
+    owner.stop();
+    await web?.close().catch(() => {});
+    await runtime?.stop().catch(() => {});
+    await engine?.close();
+    await remote.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#3881 review: Remove takes every grant a bot holds, however many other bots hold grants on the account", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  const dir = mkdtempSync(join(tmpdir(), "google-access-"));
+  const home = join(dir, "engine");
+  const remote = await googleServer();
+  const ownerSecret = randomBytes(48).toString("base64url");
+  const owner = createEngineClient({
+    credential: ownerSecret,
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+  });
+  let engine: Awaited<ReturnType<typeof startEngine>> | undefined;
+  let runtime: EngineHostRuntime | undefined;
+  let web: ReturnType<typeof startWebHost> | undefined;
+  try {
+    engine = await startEngine({
+      home,
+      ownerSecret,
+      env: {},
+      google: remote.google,
+      agents: new Map([["codex", readsCalendar()]]),
+    });
+    await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+    await expect.poll(() => owner.state.connection.status).toBe("connected");
+    remote.fake.address = DESK;
+    remote.fake.subject = randomUUID();
+    const signedIn = await signInGoogle(
+      owner,
+      { kind: "connection.connect", groups: ["mail", "calendar"] },
+      { remote: false },
+      new AbortController().signal,
+      remote.browser,
+    );
+    expect(signedIn.kind).toBe("connected");
+    const desk = owner.state.connections!.accounts[0]!.id;
+    // More bots than the app lists, so that rows kept by row would fill before the last bot's.
+    const names = Array.from({ length: 35 }, (_, at) => `Ledger ${at + 1}`);
+    const made: string[] = [];
+    for (const name of names) {
+      const { made: ids } = await owner.command("bot.create", {
+        name,
+        job: "Keeps the week in order.",
+        agent: "codex",
+      });
+      made.push(ids[0]!);
+    }
+    for (const id of made) await expect.poll(() => owner.bot(id)?.status === "ready").toBe(true);
+
+    runtime = (await startHostRuntime({
+      kind: "web",
+      displayName: "Clawtrate Web",
+      version: "0.2.0",
+      engine: { port: engine.port, ownerSecret, engineId: engine.engineId, dropped() {} },
+    })) as EngineHostRuntime;
+    const token = createAccessToken();
+    web = startWebHost({
+      runtime,
+      staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+      host: "127.0.0.1",
+      port: 0,
+      accessToken: token,
+    });
+    await new Promise((listening) => web!.server.once("listening", listening));
+    const { port } = web.server.address() as AddressInfo;
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+    await page.keyboard.press("ControlOrMeta+,");
+    await settingsPage(page).getByRole("button", { name: "App access", exact: true }).click();
+    const access = page.getByTestId("app-access");
+    const ask = access.getByTestId("access-confirm");
+    await expect(access.getByRole("combobox", { name: "Account" })).toHaveValue(desk);
+    const listed = await access
+      .getByRole("combobox", { name: "Bot" })
+      .locator("option")
+      .evaluateAll((rows) => rows.map((each) => (each as HTMLOptionElement).value));
+
+    // The engine keeps grants in bot id order: 32 bots ahead of the one shown hold three Asks each.
+    const set = async (botId: string, capability: string, mode: string) => {
+      const { sequence } = await owner.command("grant.set", {
+        connectionId: desk,
+        botId,
+        capability,
+        mode,
+        reviewed: owner.state.connections!.reviewed,
+      });
+      await expect.poll(() => owner.state.connections!.reviewed).toBeGreaterThanOrEqual(sequence);
+    };
+    const sorted = [...made].sort();
+    const target = sorted.slice(32).find((id) => listed.includes(id))!;
+    expect(target).toBeDefined();
+    for (const id of sorted.slice(0, 32))
+      for (const capability of ["calendar-read", "draft", "read"]) await set(id, capability, "ask");
+    await set(target, "calendar-read", "ask");
+    await set(target, "read", "allow");
+    const name = names[made.indexOf(target)]!;
+    await access.getByRole("combobox", { name: "Bot" }).selectOption({ label: name });
+    const ability = (label: string) => access.getByRole("switch", { name: label, exact: true });
+    await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "true");
+    await expect(ability("Read calendar")).toHaveAttribute("aria-checked", "false");
+
+    // Remove names only what is allowed now, and takes the Ask with it.
+    const remove = access.getByRole("button", { name: `Remove ${name}'s access` });
+    await expect(remove).toBeEnabled();
+    await remove.click();
+    await expect(ask).toContainText("Gmail");
+    await expect(ask).not.toContainText("calendar");
+    await ask.getByRole("button", { name: "Remove access" }).click();
+    await expect(ability("Read Gmail")).toHaveAttribute("aria-checked", "false");
+    await expect(remove).toBeDisabled();
+    expect(errors).toEqual([]);
+
+    // As the record keeps it: none of that bot's grants is left, and every other bot keeps its own.
+    owner.stop();
+    await web.close();
+    web = undefined;
+    await runtime.stop();
+    runtime = undefined;
+    await engine.close();
+    engine = undefined;
+    const record = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    try {
+      const rows = (botId: string) =>
+        record
+          .prepare("SELECT capability FROM connection_grants WHERE bot_id = ? ORDER BY capability")
+          .all(botId)
+          .map((row) => row.capability);
+      expect(rows(target)).toEqual([]);
+      for (const id of sorted.slice(0, 32))
+        expect(rows(id)).toEqual(["calendar-read", "draft", "read"]);
+    } finally {
+      record.close();
+    }
   } finally {
     owner.stop();
     await web?.close().catch(() => {});

@@ -1341,6 +1341,14 @@ export type BridgeCommand =
       reviewed: number;
       stamp: HelloStamp;
     }
+  /** The owner removes every grant the bot holds on a Google account, whatever its value. */
+  | {
+      type: "removeGoogleAccess";
+      connectionId: string;
+      botId: string;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
   /** The owner disconnects a Google account, having confirmed that the bots `losing` lose access. */
   | { type: "disconnectGoogle"; connectionId: string; losing: string[]; stamp: HelloStamp }
   /** An account's attempts since `since`, newest first. */
@@ -1795,6 +1803,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   setGoogleAccess: void;
+  removeGoogleAccess: void;
   disconnectGoogle: void;
   readGoogleActivity: GoogleActivity[];
   readUsageLimits: ProviderLimits;
@@ -4727,6 +4736,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     }
+    case "removeGoogleAccess":
+      return {
+        type: command.type,
+        connectionId: id(command.connectionId, "account"),
+        botId: botId(command.botId),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "disconnectGoogle": {
       const { losing } = command;
       if (!Array.isArray(losing) || losing.length > MAX_BOTS) throw new Error("invalid bots");

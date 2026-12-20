@@ -311,7 +311,7 @@ export function foldShell(
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
   // The Google accounts, to the engine's owner alone.
-  const connections = connectionsOf(state, shell);
+  const connections = connectionsOf(state, shell, bots);
   if (
     connections === state.connections &&
     bots === state.bots &&

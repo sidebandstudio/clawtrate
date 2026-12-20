@@ -12,6 +12,7 @@ import type {
   BridgeCommand,
   ClawtrateState,
   ConnectionsState,
+  GoogleAbility,
   GoogleAccount,
   GoogleActivity,
 } from "@clawtrate/core";
@@ -28,9 +29,7 @@ const DESK: GoogleAccount = {
   state: "connected",
   confirmed: true,
   offered: ["read", "draft", "calendar-read"],
-  allowed: [],
-  renew: [],
-  stored: [],
+  bots: [],
 };
 const CLUB: GoogleAccount = {
   id: "account-club",
@@ -38,9 +37,7 @@ const CLUB: GoogleAccount = {
   state: "connected",
   confirmed: false,
   offered: ["read", "draft", "calendar-read"],
-  allowed: [],
-  renew: [],
-  stored: [],
+  bots: [],
 };
 
 let failing = false;
@@ -53,14 +50,12 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
       : scene === "granted" || scene === "failing"
         ? {
             ...DESK,
-            allowed: [{ botId: "otto", ability: "calendar-read" }],
-            stored: [{ botId: "otto", ability: "calendar-read" }],
+            bots: [{ botId: "otto", allowed: ["calendar-read"], renew: [], stored: true }],
           }
         : scene === "stale"
           ? {
               ...DESK,
-              renew: [{ botId: "otto", ability: "calendar-read" }],
-              stored: [{ botId: "otto", ability: "calendar-read" }],
+              bots: [{ botId: "otto", allowed: [], renew: ["calendar-read"], stored: true }],
             }
           : DESK;
   const connections: ConnectionsState = { reviewed: 1, accounts: [desk, CLUB] };
@@ -102,6 +97,7 @@ export function connectionsCommand(
 ): Promise<unknown> | undefined {
   if (
     command.type !== "setGoogleAccess" &&
+    command.type !== "removeGoogleAccess" &&
     command.type !== "disconnectGoogle" &&
     command.type !== "readGoogleActivity"
   )
@@ -125,22 +121,27 @@ export function connectionsCommand(
       ...account,
       state: "disconnected",
       offered: [],
-      allowed: [],
-      renew: [],
-      stored: [],
+      bots: [],
     });
     return Promise.resolve();
   }
-  const { botId, abilities, mode } = command;
-  const other = (each: { botId: string; ability: string }) =>
-    each.botId !== botId || !abilities.includes(each.ability as never);
-  const others = account.allowed.filter(other);
-  const kept = account.stored.filter(other);
+  const { botId } = command;
+  const others = account.bots.filter((each) => each.botId !== botId);
+  if (command.type === "removeGoogleAccess") {
+    change({ ...account, bots: others });
+    return Promise.resolve();
+  }
+  // As the engine keeps them: an Off drops the grant, an Allow is current.
+  const { abilities, mode } = command;
+  const was = account.bots.find((each) => each.botId === botId);
+  const left = (list: readonly GoogleAbility[]) =>
+    list.filter((ability) => !abilities.includes(ability));
+  const allowed = [...left(was?.allowed ?? []), ...(mode === "allow" ? abilities : [])];
+  const renew = left(was?.renew ?? []);
+  const stored = allowed.length > 0 || renew.length > 0;
   change({
     ...account,
-    allowed: mode === "allow" ? [...others, { botId, ability: abilities[0]! }] : others,
-    renew: account.renew.filter(other),
-    stored: mode === "allow" ? [...kept, { botId, ability: abilities[0]! }] : kept,
+    bots: stored ? [...others, { botId, allowed, renew, stored }] : others,
   });
   return Promise.resolve();
 }

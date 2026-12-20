@@ -1823,12 +1823,22 @@ export interface GoogleAccount {
   confirmed: boolean;
   /** The abilities its sign-in holds Google's permission for. */
   offered: GoogleAbility[];
-  /** Each bot's abilities set to Allow and in effect. Anything else is off. */
-  allowed: { botId: string; ability: GoogleAbility }[];
+  /**
+   * One entry for each listed bot with any grant on it, in the bots' order: what the screen and
+   * Remove read. Kept by bot, so one bot's grants never push out another's.
+   */
+  bots: GoogleBotAccess[];
+}
+
+/** What one bot holds on a Google account. */
+export interface GoogleBotAccess {
+  botId: string;
+  /** Its abilities set to Allow and in effect. Anything else is off. */
+  allowed: GoogleAbility[];
   /** Allowed before the bot last changed: refused at use, off until the owner allows it again. */
-  renew: { botId: string; ability: GoogleAbility }[];
-  /** Every grant each bot holds on it, whatever its value (Allow, a stale Allow or Ask): what Remove takes. */
-  stored: { botId: string; ability: GoogleAbility }[];
+  renew: GoogleAbility[];
+  /** It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them all. */
+  stored: boolean;
 }
 
 export interface ConnectionsState {

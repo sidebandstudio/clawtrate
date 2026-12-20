@@ -6,6 +6,7 @@ import {
   accountLine,
   allowedFor,
   botLine,
+  holdsAny,
   disconnectWords,
   outcomeWord,
   removeWords,
@@ -22,19 +23,18 @@ const desk: GoogleAccount = {
   state: "connected",
   confirmed: true,
   offered: ["read", "draft", "calendar-read"],
-  allowed: [
-    { botId: "pip", ability: "calendar-read" },
-    { botId: "pip", ability: "read" },
-    { botId: "otto", ability: "draft" },
-  ],
-  renew: [{ botId: "otto", ability: "read" }],
-  stored: [
-    { botId: "pip", ability: "calendar-read" },
-    { botId: "pip", ability: "read" },
-    { botId: "otto", ability: "draft" },
-    { botId: "otto", ability: "read" },
+  bots: [
+    { botId: "pip", allowed: ["calendar-read", "read"], renew: [], stored: true },
+    { botId: "otto", allowed: ["draft"], renew: ["read"], stored: true },
+    // Only an Ask: nothing allowed, though Remove has a grant to take.
+    { botId: "wren", allowed: [], renew: [], stored: true },
   ],
 };
+/** `desk` with Otto's entry changed. */
+const otto = (change: Partial<GoogleAccount["bots"][number]>): GoogleAccount => ({
+  ...desk,
+  bots: desk.bots.map((each) => (each.botId === "otto" ? { ...each, ...change } : each)),
+});
 
 describe("App access words", () => {
   it("says an account's state, waiting before anything else", () => {
@@ -51,20 +51,13 @@ describe("App access words", () => {
     // A stale grant is never counted as working, and its line shows alone.
     expect(renewFor(desk, "otto")).toEqual(["read"]);
     expect(botLine(desk, "otto")).toBe("1 to turn on again");
-    expect(botLine({ ...desk, allowed: [] }, "otto")).toBe("1 to turn on again");
-    expect(
-      botLine(
-        {
-          ...desk,
-          renew: [
-            { botId: "otto", ability: "read" },
-            { botId: "otto", ability: "calendar-read" },
-          ],
-        },
-        "otto",
-      ),
-    ).toBe("2 to turn on again");
-    expect(botLine({ ...desk, renew: [] }, "otto")).toBe("1 allowed · Sending off");
+    expect(botLine(otto({ allowed: [] }), "otto")).toBe("1 to turn on again");
+    expect(botLine(otto({ renew: ["read", "calendar-read"] }), "otto")).toBe("2 to turn on again");
+    expect(botLine(otto({ renew: [] }), "otto")).toBe("1 allowed · Sending off");
+    // A bot that holds only an Ask has nothing allowed, and Remove still has a grant to take.
+    expect(botLine(desk, "wren")).toBe("All access off");
+    expect(holdsAny(desk, "wren")).toBe(true);
+    expect(holdsAny(desk, "june")).toBe(false);
     expect(botLine({ ...desk, confirmed: false }, "pip")).toBe("No access until confirmed");
     expect(botLine({ ...desk, state: "disconnected" }, "pip")).toBe("Account disconnected");
   });

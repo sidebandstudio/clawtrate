@@ -2238,17 +2238,14 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         state: ENUM,
         confirmed: FLAG,
         offered: list(3, ENUM),
-        allowed: list(
-          3 * MAX_BOTS,
-          object<GoogleAccount["allowed"][number]>()({ botId: ID, ability: ENUM }),
-        ),
-        renew: list(
-          3 * MAX_BOTS,
-          object<GoogleAccount["renew"][number]>()({ botId: ID, ability: ENUM }),
-        ),
-        stored: list(
-          3 * MAX_BOTS,
-          object<GoogleAccount["stored"][number]>()({ botId: ID, ability: ENUM }),
+        bots: list(
+          MAX_BOTS,
+          object<GoogleAccount["bots"][number]>()({
+            botId: ID,
+            allowed: list(3, ENUM),
+            renew: list(3, ENUM),
+            stored: FLAG,
+          }),
         ),
       }),
     ),

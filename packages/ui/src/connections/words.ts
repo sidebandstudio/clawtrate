@@ -71,23 +71,21 @@ export function accountLine(account: GoogleAccount): string {
   return "Connected";
 }
 
+/** What the bot holds on the account: its one entry, or none. */
+const accessOf = (account: GoogleAccount, botId: string) =>
+  account.bots.find((each) => each.botId === botId);
+
 /** The abilities a bot has set to Allow on the account, in Settings' order. */
 export const allowedFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
-  ABILITY_ORDER.filter((ability) =>
-    account.allowed.some((each) => each.botId === botId && each.ability === ability),
-  );
+  ABILITY_ORDER.filter((ability) => accessOf(account, botId)?.allowed.includes(ability));
 
-/** Every grant a bot holds on the account, whatever its value: what Remove takes. */
-export const storedFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
-  ABILITY_ORDER.filter((ability) =>
-    account.stored.some((each) => each.botId === botId && each.ability === ability),
-  );
+/** Whether a bot holds any grant on the account, whatever its value: Remove has some to take. */
+export const holdsAny = (account: GoogleAccount, botId: string): boolean =>
+  accessOf(account, botId)?.stored === true;
 
 /** The abilities a bot was allowed before it last changed, turned off until turned on again. */
 export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
-  ABILITY_ORDER.filter((ability) =>
-    account.renew.some((each) => each.botId === botId && each.ability === ability),
-  );
+  ABILITY_ORDER.filter((ability) => accessOf(account, botId)?.renew.includes(ability));
 
 /** What a bot may do on the account, in a few words, under the bot's name. */
 export function botLine(account: GoogleAccount, botId: string): string {

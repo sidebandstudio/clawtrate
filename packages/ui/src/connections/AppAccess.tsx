@@ -24,8 +24,8 @@ import {
   ACCESS_WORDS,
   accountLine,
   allowedFor,
+  holdsAny,
   renewFor,
-  storedFor,
   botLine,
   disconnectWords,
   outcomeWord,
@@ -55,7 +55,7 @@ export const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
 
 /** The bots with any access to the account, by name, in the bots' order. */
 const losingNames = (account: GoogleAccount, bots: readonly Bot[]) =>
-  bots.filter((bot) => account.allowed.some((each) => each.botId === bot.id));
+  bots.filter((bot) => allowedFor(account, bot.id).length > 0);
 
 export function useAppAccessSection({
   bots,
@@ -98,8 +98,8 @@ export function useAppAccessSection({
   const allowed = account && bot ? allowedFor(account, bot.id) : [];
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = account && bot ? renewFor(account, bot.id) : [];
-  // What Remove takes: every grant the bot holds on the account, an Ask or a stale Allow included.
-  const grantsHeld = account && bot ? storedFor(account, bot.id) : [];
+  // Whether Remove has anything to take: any grant the bot holds here, an Ask or a stale Allow too.
+  const holds = account && bot ? holdsAny(account, bot.id) : false;
   const canGrant = !!account && account.state === "connected" && account.confirmed;
   const losing = account ? losingNames(account, bots) : [];
 
@@ -170,6 +170,15 @@ export function useAppAccessSection({
       setBusy(false);
     }
   };
+  // Remove: the engine takes every grant the bot holds here, whatever this window lists.
+  const removeAccess = () =>
+    bridge.invoke({
+      type: "removeGoogleAccess",
+      connectionId: account!.id,
+      botId: bot!.id,
+      reviewed,
+      stamp,
+    });
   const setAccess = (abilities: GoogleAbility[], mode: "off" | "allow") =>
     bridge.invoke({
       type: "setGoogleAccess",
@@ -390,7 +399,7 @@ export function useAppAccessSection({
         // It names only what is allowed now: an Ask or a stale Allow gives no access to lose.
         const words = removeWords(bot.name, allowed, account.address);
         return question(words.title, words.body, ACCESS_WORDS.removeAccess, () =>
-          run(() => setAccess(grantsHeld, "off"), `${bot.name}'s access removed`),
+          run(removeAccess, `${bot.name}'s access removed`),
         );
       })();
     accessBody = (
@@ -471,11 +480,11 @@ export function useAppAccessSection({
             type="button"
             className="button"
             data-tone="danger"
-            disabled={grantsHeld.length === 0 || busy}
+            disabled={!holds || busy}
             onClick={(event) =>
               // Nothing allowed now: nobody loses access, so it goes at once without asking.
               allowed.length === 0
-                ? void run(() => setAccess(grantsHeld, "off"), `${bot.name}'s access removed`)
+                ? void run(removeAccess, `${bot.name}'s access removed`)
                 : ask({ kind: "remove" }, event.currentTarget)
             }
           >

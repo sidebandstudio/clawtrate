@@ -576,3 +576,29 @@ it("#3616: an agent change settled from old file work invalidates a pending gran
   expect(grant({ reviewed }).receipt.status).toBe("refused");
   expect(grant().receipt.status).toBe("accepted");
 });
+
+it("#3881 review: Remove takes every grant one bot holds on the account, whatever its value, and says which", () => {
+  const { record, db, commit, grant, grants } = setup();
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+     VALUES ('maple', 'Maple', 'null', 'claude', 'full', 0, 'ready')`);
+  grant();
+  grant({ capability: "calendar-read", mode: "ask" });
+  grant({ capability: "send", mode: "ask" });
+  grant({ botId: "maple", mode: "ask" });
+  const remove = (fields: Payload = {}) =>
+    commit("grant.remove", {
+      connectionId: idOf(record),
+      botId: "bot-1",
+      reviewed: record.shell().sequence,
+      ...fields,
+    });
+  // A look from before the last change is refused, and nothing goes.
+  expect(remove({ reviewed: 1 }).receipt.status).toBe("refused");
+  const removed = remove();
+  expect(removed.receipt.status).toBe("accepted");
+  expect([...removed.receipt.made].sort()).toEqual(["calendar-read", "draft", "read", "send"]);
+  expect(grants()).toEqual([{ botId: "maple", capability: "read", mode: "ask" }]);
+  // Nothing left to take: accepted, and it names none.
+  expect(remove().receipt.made).toEqual([]);
+  expect(remove({ extra: 1 }).receipt.status).toBe("refused");
+});

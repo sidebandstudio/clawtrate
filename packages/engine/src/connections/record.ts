@@ -23,7 +23,7 @@ export const isCapability = (value: unknown): value is ConnectionCapability =>
 
 /** Receipt identity survives event pruning. Keep no copy of a refused payload. */
 export function connectionHash(kind: string, payload: Payload): string | null {
-  if (kind !== "grant.set" && kind !== "connection.record") return null;
+  if (kind !== "grant.set" && kind !== "grant.remove" && kind !== "connection.record") return null;
   const fields = Object.keys(payload)
     .sort()
     .map((key) => [
@@ -294,6 +294,35 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     return {
       events: [{ kind: "grant.changed", payload: { connectionId, botId, capability, mode } }],
       effects: [],
+    };
+  },
+
+  // Remove: every grant the bot holds on the account, whatever its value, in one command that
+  // names no rows. Each goes as an Off, and the answer is what was taken away, by capability.
+  "grant.remove"(state, { payload }) {
+    const { connectionId, botId, reviewed } = payload;
+    if (
+      Object.keys(payload).length !== 3 ||
+      typeof reviewed !== "number" ||
+      !Number.isSafeInteger(reviewed) ||
+      typeof connectionId !== "string" ||
+      typeof botId !== "string"
+    )
+      return { refused: "Invalid grant." };
+    const account = state.connection(connectionId);
+    if (!account || !state.bot(botId)) return { refused: "The account or bot is unavailable." };
+    if (!state.grantCurrent(connectionId, botId, reviewed))
+      return { refused: "The bot or account has changed." };
+    const held = account.grants
+      .filter((grant) => grant.botId === botId)
+      .map((grant) => grant.capability);
+    return {
+      events: held.map((capability) => ({
+        kind: "grant.changed",
+        payload: { connectionId, botId, capability, mode: "off" },
+      })),
+      effects: [],
+      made: held,
     };
   },
 };

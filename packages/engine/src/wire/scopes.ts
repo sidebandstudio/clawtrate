@@ -63,6 +63,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "call.heard": "operate",
   "call.feedback": "operate",
   "grant.set": "owner",
+  "grant.remove": "owner",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
