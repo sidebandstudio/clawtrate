@@ -690,7 +690,6 @@ export function Settings({
   const vertical = useVerticalBar();
   const inline = fullScreen || vertical;
   const splitLayout = layout?.kind === "split";
-  const indexUsesBar = vertical && !splitLayout;
   const [laidOut, setLaidOut] = useState(0);
   if (!visible && (usage || page)) {
     setPage(null);
@@ -732,6 +731,8 @@ export function Settings({
   useSaid(recentSaveFailed ? "This iPhone couldn't save this choice." : null);
   useSaid(bubbleSaveFailed ? "This iPhone couldn't save the message color." : null);
   const split = splitLayout && usage !== null ? layout : null;
+  // Settings fills the window beside the bar, folded or open, unless Usage takes the pane by it.
+  const onRail = vertical && !split;
   const close = () => {
     setPage(null);
     setUsage(null);
@@ -760,18 +761,18 @@ export function Settings({
     } else if (!next.includes("usage-bot"))
       setUsage((held) => (held ? { ...held, botId: null } : USAGE_START));
   };
+  // On the rail the frame already keeps Settings clear of the bar; the list's own inset would
+  // narrow it again. Each Form reads the safe area itself, so the stack's modifier misses it.
+  const clear = ignoreSafeArea({ regions: "container", edges: "horizontal" });
   const look = [
     scrollContentBackground("hidden"),
     background(c.bg),
     tint(c.accent),
+    ...(onRail ? [clear] : []),
   ] satisfies ModifierConfig[];
   // The bar's Close and Back take the label colour of the app's other bar items, while each Form tints
-  // its own controls with the accent. A page on the rail or the open Duo already sits clear of the
-  // bar; its inset would narrow it again.
-  const stackLook = (onRail: boolean) => [
-    tint(c.text),
-    ...(onRail ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })] : []),
-  ];
+  // its own controls with the accent.
+  const stackLook = (framed: boolean) => [tint(c.text), ...(framed ? [clear] : [])];
   const closeButton = (shown: boolean) =>
     shown &&
     !vertical && (
@@ -1155,7 +1156,7 @@ export function Settings({
         />
       )}
       <ScreenFrame
-        rail={indexUsesBar}
+        rail={onRail}
         pane={split ? "list" : undefined}
         top={false}
         style={[StyleSheet.absoluteFill, split && { left: split.list.x, width: split.list.width }]}
