@@ -1,0 +1,230 @@
+// A brief on a schedule proposed in chat, on the engine (#3807): the person asks a bot for a brief
+// at a time, and the bot shows a card proposing it. Nothing is scheduled until the person turns it
+// on from the card, through the same create as Repeat this brief; a new time the bot proposes is
+// saved through the routine's own guarded edit. The page is a viewer of a web host on an engine of
+// this file's own (own-engine.ts), whose scripted agent proposes when asked.
+
+import { expect, test, type Page } from "@playwright/test";
+import {
+  MY_BRIEF_TITLE,
+  PROPOSE_AGAIN,
+  PROPOSE_ASK,
+} from "../apps/desktop/src/engine/scripted-agents.ts";
+import type {
+  BotRoutines,
+  BridgeClientMessage,
+  BridgeServerMessage,
+  Routine,
+  RoutineWrite,
+} from "../packages/core/src/index.ts";
+import { openTask } from "./handed.ts";
+import { ownEngine } from "./own-engine.ts";
+import { seedBot, seedCommand, seedTask } from "./seed.ts";
+
+const url = ownEngine();
+const NY = "America/New_York";
+
+test.use({ timezoneId: NY, locale: "en-US" });
+
+/** The bot's routines as the engine keeps them. */
+const routinesOf = async (botId: string) =>
+  (await seedCommand<BotRoutines>(url(), () => ({ type: "readBotRoutines", botId }))).routines;
+
+async function send(page: Page, words: string) {
+  const field = page.getByTestId("composer-input");
+  await field.fill(words);
+  await field.press("Enter");
+}
+
+/** Runs the routine now, and waits for its run's turn to end as `ended`. */
+async function runNow(id: string, ended: "done" | "failed") {
+  const ran = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
+    type: "runRoutineNow",
+    id,
+    listedOn: state.connection.hello,
+    stamp,
+  }));
+  expect(ran.status).toBe("started");
+  await expect
+    .poll(async () => {
+      const routine = await seedCommand<Routine | null>(url(), () => ({ type: "readRoutine", id }));
+      return routine?.lastStatus === "error" ? "failed" : (routine?.lastTurn ?? null);
+    })
+    .toBe(ended);
+}
+
+test("#3807: a brief proposed in chat is set up only from its card, and one schedule stays through a new time, two days and a pause", async ({
+  page,
+  browser,
+}) => {
+  const botId = await seedBot(url(), "Fenwick");
+  const chat = await seedTask(url(), botId, "Mornings");
+  await openTask(page, url(), "Fenwick", "Mornings");
+  const transcript = page.getByTestId("transcript");
+
+  // The preview: the bot, the days, the time, the next run, what it reads, a quiet day and where.
+  await send(page, PROPOSE_ASK);
+  const card = transcript.getByTestId("proposal").getByTestId("repeat-card");
+  await expect(card.getByRole("heading", { name: "A brief on a schedule" })).toBeVisible();
+  await expect(card.getByTestId("repeat-bot")).toHaveText("Fenwick");
+  await expect(card.getByLabel("Time", { exact: true })).toHaveValue("08:00");
+  for (const day of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"])
+    await expect(card.getByRole("button", { name: day })).toHaveAttribute("aria-pressed", "true");
+  await expect(card.getByRole("button", { name: "Sunday" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(card.getByTestId("proposal-reads")).toHaveText(
+    "Your bots' work since the last brief, questions waiting on you, routines due today and tasks that need you.",
+  );
+  await expect(card.getByTestId("proposal-quiet")).toHaveText(
+    "A short brief says so. If it can't run, this chat says why instead.",
+  );
+  await expect(card.getByText("This chat", { exact: true })).toBeVisible();
+  await expect(card.getByTestId("repeat-first")).toContainText(
+    /^First brief .+ at 8:00 AM New York, from Fenwick to this chat and your phone\.$/,
+  );
+  // It never takes the keys from the composer.
+  await expect(page.getByTestId("composer-input")).toBeFocused();
+
+  // Change the time, then cancel: nothing is scheduled.
+  await card.getByLabel("Time", { exact: true }).fill("07:45");
+  await expect(card.getByTestId("repeat-first")).toContainText("at 7:45 AM New York");
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(transcript.getByTestId("proposal-cancelled")).toHaveText(
+    "Cancelled. Nothing was set up.",
+  );
+  expect(await routinesOf(botId)).toHaveLength(0);
+
+  // Asked again, the earlier one says what it proposed, and Turn on sets up one brief routine.
+  await send(page, PROPOSE_ASK);
+  await expect(transcript.getByTestId("proposal-earlier")).toHaveText(
+    "Fenwick proposed weekdays at 8:00 AM New York.",
+  );
+  await transcript.getByTestId("repeat-card").getByRole("button", { name: "Turn on" }).click();
+  const on = transcript.getByTestId("proposal-on");
+  await expect(on).toContainText("Fenwick sends this brief weekdays at 8:00 AM New York.");
+  const [made, ...more] = await routinesOf(botId);
+  expect(more).toHaveLength(0);
+  expect(made).toMatchObject({
+    purpose: "brief",
+    text: "Write my brief.",
+    sharedSessionKey: chat,
+    schedule: { kind: "cron", expr: "0 8 * * 1-5", tz: NY },
+    deliver: { chat: true, phone: true },
+    enabled: true,
+  });
+
+  // Another app on the same engine sees the same schedule.
+  const second = await browser.newContext({ timezoneId: NY, locale: "en-US" });
+  const other = await second.newPage();
+  await openTask(other, url(), "Fenwick", "Mornings");
+  await expect(other.getByTestId("transcript").getByTestId("proposal-on")).toContainText(
+    "Fenwick sends this brief weekdays at 8:00 AM New York.",
+  );
+  await expect(other.getByTestId("repeat-card")).toHaveCount(0);
+  await second.close();
+
+  // A new time the bot proposes is a change to that routine, saved as proposed.
+  await send(page, PROPOSE_AGAIN);
+  const change = transcript.getByTestId("repeat-card");
+  await expect(change.getByRole("heading", { name: "Change this brief" })).toBeVisible();
+  await expect(change.getByTestId("proposal-now")).toContainText(
+    "Fenwick sends this brief weekdays at 8:00 AM New York.",
+  );
+  await expect(change.getByLabel("Time", { exact: true })).toHaveValue("08:30");
+  await expect(change.getByTestId("repeat-first")).toContainText("at 8:30 AM New York");
+  await change.getByRole("button", { name: "Save change" }).click();
+  await expect(on).toContainText("Fenwick sends this brief weekdays at 8:30 AM New York.");
+  const saved = await routinesOf(botId);
+  expect(saved).toMatchObject([{ id: made!.id, schedule: { expr: "30 8 * * 1-5", tz: NY } }]);
+
+  // A day with nothing new: its brief says so.
+  await runNow(made!.id, "done");
+  const brief = transcript.getByRole("article", { name: MY_BRIEF_TITLE });
+  await expect(brief.getByTestId("brief-read")).toHaveText("Read nothing.");
+  await expect(brief.getByRole("region", { name: "Needs you" })).toContainText(
+    "Nothing needs you.",
+  );
+  // A day whose source fails: said as a failure, never as another day with nothing new.
+  const edited = await seedCommand<RoutineWrite>(url(), (stamp) => ({
+    type: "updateBriefRoutine",
+    id: made!.id,
+    stamp,
+    edit: { text: "Write my brief, but the source fails." },
+  }));
+  expect(edited.status).toBe("saved");
+  await runNow(made!.id, "failed");
+  await expect(
+    transcript.getByRole("group").filter({ hasText: "Write my brief, but the source fails." }),
+  ).toContainText("Failed");
+  await expect(transcript.getByRole("alert")).toContainText("Fenwick couldn't finish this turn");
+  await expect(
+    transcript.locator(".exchange-note").filter({ hasText: "This run failed:" }),
+  ).toHaveText(/^This run failed: The brief's source couldn't be r/);
+  await expect(transcript.getByRole("article", { name: MY_BRIEF_TITLE })).toHaveCount(1);
+  await expect(transcript.getByTestId("brief-read")).toHaveCount(1);
+  expect(await routinesOf(botId)).toHaveLength(1);
+
+  // Paused from under the delivered brief: still the one routine, now off.
+  const repeat = transcript.getByTestId("message").getByTestId("repeat");
+  await repeat.getByTestId("repeat-on").getByRole("button", { name: "Edit" }).click();
+  await repeat.getByTestId("repeat-card").getByRole("button", { name: "Turn off" }).click();
+  await expect(repeat.getByTestId("repeat-paused")).toHaveText("Fenwick's brief is paused.Turn on");
+  await expect(transcript.getByTestId("proposal-paused")).toHaveText("Fenwick's brief is paused.");
+  const paused = await routinesOf(botId);
+  expect(paused).toMatchObject([{ id: made!.id, enabled: false }]);
+});
+
+// The engine makes the routine, but its answer is lost. The card's next Turn on sends the same
+// create; the engine answers it with the routine already made, and makes no second one.
+test("#3807: Turn on again after a lost answer makes no second schedule", async ({ page }) => {
+  const botId = await seedBot(url(), "Pipit");
+  await seedTask(url(), botId, "Evenings");
+  const ids: string[] = [];
+  let held: { message: string; id: string } | null = null;
+  let retry: string | null = null;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as BridgeClientMessage;
+      if (request.command.type !== "createBriefRoutine") return server.send(message);
+      ids.push(request.command.commandId!);
+      if (held === null) {
+        held = { message: String(message), id: request.id };
+        return ws.send(
+          JSON.stringify({
+            type: "result",
+            id: request.id,
+            ok: true,
+            value: { status: "unknown", error: "The engine didn't answer." },
+          }),
+        );
+      }
+      // The first reaches the engine late, just ahead of the second.
+      retry = String(message);
+      server.send(held.message);
+    });
+    server.onMessage((message) => {
+      const answer = JSON.parse(String(message)) as BridgeServerMessage;
+      if (answer.type === "result" && answer.id === held?.id && retry !== null) {
+        return server.send(retry);
+      }
+      ws.send(message);
+    });
+  });
+  await openTask(page, url(), "Pipit", "Evenings");
+  await send(page, PROPOSE_ASK);
+  const card = page.getByTestId("transcript").getByTestId("repeat-card");
+  await card.getByRole("button", { name: "Turn on" }).click();
+  await expect(card.getByTestId("repeat-first")).toHaveText(
+    "Not confirmed. The engine didn't answer.",
+  );
+  expect(await routinesOf(botId)).toHaveLength(0);
+  await card.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByTestId("proposal-on")).toContainText(
+    "Pipit sends this brief weekdays at 8:00 AM New York.",
+  );
+  expect(ids).toEqual([ids[0], ids[0]]);
+  expect(await routinesOf(botId)).toHaveLength(1);
+});
