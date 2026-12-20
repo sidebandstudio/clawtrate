@@ -501,6 +501,18 @@ describe("how a run ends", () => {
     expect(gateway.title).toBe("Otto's turn reached its 10 minute limit");
   });
 
+  it("#3774: Try again leads a failed card unless its kind asks for a change first", () => {
+    const leads = (kind: string) => {
+      const failed = run({ state: "failed", error: { message: "It failed.", kind } });
+      const ending = { kind: "failed", reason: "It failed." } as const;
+      return turnErrorOf(failed, ending, transcript([failed]), "task", "Otto", { engine: true })
+        .retryLeads;
+    };
+    expect(
+      ["other", "process-ended", "model-refused", "not-signed-in", "choice-needed"].map(leads),
+    ).toEqual([true, true, false, false, false]);
+  });
+
   it("F-102: a failed run carries the gateway's reason", () => {
     expect(
       endingOf(run({ state: "failed", error: { message: "Provider overloaded.", kind: null } })),

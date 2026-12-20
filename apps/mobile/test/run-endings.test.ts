@@ -909,15 +909,22 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     ]);
   });
 
-  it("#3774: Try again is the card's main button, filled as the main one, and Details is beside it", async () => {
-    const drawn = await drawEngine(await failedOnEngine());
+  it("#3774: Try again is the card's main button, filled as the main one, and Details is beside it; a card that asks for another model first keeps it grey", async () => {
     const { c } = themeFor("light");
-    const fill = (id: string) =>
-      [one(drawn, id).props.style({ pressed: false })]
+    const fill = (drawn: Drawn) =>
+      [one(drawn, "turn-error-retry").props.style({ pressed: false })]
         .flat()
         .find((style: { backgroundColor?: string }) => style?.backgroundColor)?.backgroundColor;
-    expect(fill("turn-error-retry")).toBe(c["bg-inverse"]);
+    const drawn = await drawEngine(await failedOnEngine());
+    expect(fill(drawn)).toBe(c["bg-inverse"]);
     expect(one(drawn, "turn-error-raw-toggle")).toBeDefined();
+    const refused = await onEngine([
+      [{ type: "end", outcome: "failed", failure: { kind: "model_refused" } }],
+    ]);
+    await refused.send();
+    await until(() => refused.t().runs[0]?.state === "failed");
+    expect(refused.t().runs[0]!.error?.kind).toBe("model-refused");
+    expect(fill(await drawEngine(refused))).toBe(c["button-fill"]);
   });
 
   it("F-301: a failed turn on the engine offers no Copy request ID and no Raw payload: the engine reports neither", async () => {

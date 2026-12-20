@@ -1081,7 +1081,9 @@ function RunEndingCard({
               className="button"
               data-size="sm"
               // A way that leads (a refused model) stays the card's first choice.
-              data-variant={!tryFirst && ways.length > 0 ? undefined : "primary"}
+              data-variant={
+                error.retryLeads && (tryFirst || ways.length === 0) ? "primary" : undefined
+              }
               disabled={
                 changingComputerUse ||
                 retrying ||

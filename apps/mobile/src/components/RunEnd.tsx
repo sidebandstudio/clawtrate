@@ -346,7 +346,7 @@ export function TurnError({
             <Button
               testID="turn-error-retry"
               label={W.tryAgain}
-              variant="primary"
+              variant={row.tryAgainLeads ? "primary" : "default"}
               busy={retrying || row.tryAgain === "busy"}
               disabled={retrying || row.tryAgain === "busy"}
               onPress={tryAgain}

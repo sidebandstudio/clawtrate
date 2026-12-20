@@ -1314,6 +1314,16 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   return "The model's provider refused the request.";
 }
 
+/** Engine failure kinds whose card says to change something first: the same send fails again. */
+const CHANGE_FIRST = new Set([
+  "model-refused",
+  "not-found",
+  "not-signed-in",
+  "auth-required",
+  "choice-needed",
+  "home-changed",
+]);
+
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
 
@@ -1388,6 +1398,11 @@ export function turnErrorOf(
   const resentAway = sentAgain?.away === true;
   // A not-run retry that left and has not settled as a failure.
   const sending = sentAgain?.sending === true;
+  // Try again leads only where sending the same again can work (#3774).
+  const retryLeads =
+    !repeated &&
+    reason !== "Choose another model for this bot." &&
+    !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
   return {
     earlier,
     notRun,
@@ -1400,6 +1415,7 @@ export function turnErrorOf(
     reason,
     details,
     resentAway,
+    retryLeads,
   };
 }
 

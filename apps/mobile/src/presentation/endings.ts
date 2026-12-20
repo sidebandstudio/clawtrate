@@ -66,6 +66,8 @@ export type TurnErrorRow = {
   notes: string;
   /** Try again: offered, on its way, or not offered (no message to send, or no write here). */
   tryAgain: "offered" | "busy" | null;
+  /** Try again is the main button: the card asks for no change before it (#3774). */
+  tryAgainLeads: boolean;
   /** The id of the request that started the run, where this device sent it (F-301). */
   requestId: string | null;
   /** The gateway's own words, behind "Details" in place of Raw. */
@@ -283,6 +285,7 @@ function turnError(
     reason: reason ?? "",
     notes: notes.join("\n"),
     tryAgain: writes && said.resend ? (said.sending ? "busy" : "offered") : null,
+    tryAgainLeads: said.retryLeads,
     requestId,
     details,
     raw: requestId !== null || raw !== undefined || details !== null,
