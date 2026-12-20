@@ -139,9 +139,6 @@ import {
   markWords,
   neighbour,
   pinWords,
-  SETTLE_FAILED,
-  SETTLE_MENU_WORDS,
-  SETTLE_SAID,
   SETTLED_WORDS,
   SETTLE_BUSY,
   settleNote,
@@ -1385,7 +1382,7 @@ export const Rail = memo(function Rail({
       // running in the task: a run that had just started, seen to end as stopped, is said instead.
       runner.tell({
         tone: "info",
-        text: stoppedRun ? SETTLE_SAID.stoppedByArchive : SETTLE_SAID.archived(task.title),
+        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
         action: {
           label: UNDO_SETTLE,
           undo: true,
@@ -1416,7 +1413,7 @@ export const Rail = memo(function Rail({
     // and refuses with its kind (`refusedActiveRun`), never told by its words. From the circle the
     // person gets the same ordinary notice, from the menu the same question, as for a task that
     // was already working. Any other refusal is a failure.
-    void runner.run(SETTLE_FAILED.archive(task.title), async () => {
+    void runner.run(TASK_FAILED.archive(task.title), async () => {
       try {
         await act(false);
       } catch (failure) {
@@ -1476,12 +1473,12 @@ export const Rail = memo(function Rail({
     open = false,
   ) => {
     notSettling(task.key);
-    void runner.run(SETTLE_FAILED.restore(task.title), async () => {
+    void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
       haptic("return");
       goneFromArchive(task);
       if (open) openTask(task.botId, task.key);
-      setAnnouncement(SETTLE_SAID.restored(task.title));
+      setAnnouncement(TASK_SAID.restored(task.title));
       setFocusTask({ key: task.key, bot: task.botId });
     });
   };
@@ -2550,7 +2547,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: settleWords(task),
-              ...(settleNote(task) === null ? {} : { note: settleNote(task)! }),
+              note: settleNote(task),
               icon: <ArchiveIcon />,
               onSelect: () => {
                 close();
@@ -2585,7 +2582,7 @@ export const Rail = memo(function Rail({
     return [
       {
         kind: "item",
-        label: SETTLE_MENU_WORDS.restore,
+        label: TASK_MENU_WORDS.restore,
         icon: <RestoreIcon />,
         onSelect: () => {
           setMenu(null);
