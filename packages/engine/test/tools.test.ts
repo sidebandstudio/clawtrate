@@ -442,12 +442,21 @@ describe("tools for agents", () => {
     },
   );
 
-  it.each(["locked", "ready", "failed"] as const)(
-    "#3348: a Mac that became %s while Allow was open never runs the installer",
-    async (status) => {
+  it.each([
+    ["missing", "locked"],
+    ["missing", "ready"],
+    ["missing", "failed"],
+    ["ready", "missing"],
+    ["ready", "locked"],
+    ["ready", "display"],
+    ["ready", "failed"],
+    ["ready", "ready"],
+  ] as const)(
+    "#3348: recheck the app and Mac after Allow (%s to %s) without installing",
+    async (before, status) => {
       const inspect = vi
         .fn<NonNullable<ComputerHost["installation"]>["inspect"]>(async () => status)
-        .mockResolvedValueOnce("missing");
+        .mockResolvedValueOnce(before);
       const install = vi.fn();
       const perform = vi.fn<ComputerHost["perform"]>(async () => ({
         status: "picture",
@@ -463,16 +472,23 @@ describe("tools for agents", () => {
       const asked = until(e.record, (event) => event.kind === "request.changed");
       const pending = call("computer", { action: "screenshot" });
       const {
-        payload: { turnId, requestId },
+        payload: { turnId, requestId, action },
       } = await asked;
+      expect(action).toEqual({
+        kind: "access",
+        computer: "consent",
+        ...(before === "missing" && { installClawtrate: true }),
+      });
       e.commit("request.answer", {
         turnId,
         requestId,
-        installClawtrate: true,
-        answer: { optionId: "allow_once" },
+        ...(before === "missing" && { installClawtrate: true }),
+        answer: { optionId: "always_allow" },
       });
       const result = await pending;
       expect(result.error).toBe(status !== "ready");
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(e.record.view((s) => s.bot("ada")?.canUseMac)).toBe(status === "ready");
       expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(status === "ready");
       expect(install).not.toHaveBeenCalled();
       expect(perform).toHaveBeenCalledTimes(status === "ready" ? 1 : 0);

@@ -123,13 +123,19 @@ async function inspect(
   return refuse(noHost);
 }
 
-async function installIfMissing(
+async function confirmApp(
   installation: NonNullable<ComputerHost["installation"]>,
+  offeredInstall: boolean,
   signal: AbortSignal,
   stop: AbortController,
 ) {
-  // The Mac may have locked or acquired the app while the card was open.
+  // Recheck after any wait. The Mac may have locked, the app may have changed,
+  // or a viewer may have used the previous launch while the card was open.
   if ((await inspect(installation, signal, stop)) === "ready") return;
+  if (!offeredInstall) {
+    stop.abort();
+    return refuse(noHost);
+  }
   try {
     await installation.install(signal);
   } catch {
@@ -287,9 +293,9 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return refuse(stopped);
           }
-          if (missingApp) {
-            await installIfMissing(installation, signal, run.stop);
-            run.needsPicture = "setup";
+          if (installation) {
+            await confirmApp(installation, !!missingApp, signal, run.stop);
+            if (missingApp) run.needsPicture = "setup";
           }
           if (signal.aborted || !grant(context, answer)) {
             run.stop.abort();
