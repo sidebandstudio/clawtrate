@@ -5490,6 +5490,65 @@ describe("the iOS app", () => {
   }
 
   it(
+    "#3823: on the engine: Settings' groups keep even margins inside the safe area, on iPhone and on iPhone Duo up to the vertical bar's safe edge, opened folded, on the open Duo and folded while open, with Close in the bar",
+    { tags: ["engine"] },
+    async () => {
+      await engineGarden();
+      launch({ fresh: true, engine: true });
+      await steps("settings-width-home", [waitFor({ id: "home" }, 120_000)]);
+      type Span = { x1: number; x2: number };
+      const spans = (row: Span, close: Span) => {
+        const window = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        const start = window.safe.left;
+        const end = window.width - window.safe.right;
+        const seen = JSON.stringify({ window, row, close });
+        // Before #3823 the list kept the bar's inset twice: 16 pt on the left, 100 on the right.
+        expect(Math.abs(row.x1 - start - (end - row.x2)), seen).toBeLessThanOrEqual(2);
+        expect(row.x1 - start, seen).toBeLessThanOrEqual(20);
+        const center = (close.x1 + close.x2) / 2;
+        if (window.bar === "left") expect(center, seen).toBeLessThan(start);
+        if (window.bar === "right") expect(center, seen).toBeGreaterThan(end);
+      };
+      const onPhone = async (shot: string) => {
+        await steps(shot, [waitFor({ id: "settings" }, 20_000)]);
+        const row = (await layout()).get("providers-open")?.[0];
+        const close = (await layout("settings-close")).get("settings-close")?.[0];
+        expect(row, "providers-open").toBeDefined();
+        expect(close, "settings-close").toBeDefined();
+        await shoot(shot);
+        spans(row!, close!);
+      };
+      const opened = async (shot: string) => {
+        const {
+          entries: [row, close],
+        } = await waitForDuoLabels({ id: "providers-open" }, { id: "settings-close" });
+        const span = ({ frame: { x, width } }: { frame: { x: number; width: number } }) => ({
+          x1: x,
+          x2: x + width,
+        });
+        await shoot(shot);
+        spans(span(row!), span(close!));
+      };
+      await steps("settings-width-open", openSettings);
+      await onPhone(`settings-width-${phonePosture}`);
+      if (canUnfold) {
+        try {
+          await duoPosture("wide");
+          await opened("settings-width-wide");
+        } finally {
+          await duoPosture("folded");
+          stopDuoTouch();
+        }
+        await onPhone("settings-width-refolded");
+      }
+      await steps("settings-width-close", [
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-064: on iPhone, Appearance changes your sent bubbles to neutral, keeps them after relaunch and switches them back to accent",
     { tags: ["engine"] },
     async () => {
