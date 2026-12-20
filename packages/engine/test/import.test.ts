@@ -68,7 +68,8 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { LEFT_ITEMS_MAX, retireGatewayGuides, unescapedSpaces } from "../src/import/work.ts";
-import { createBot } from "../src/bots/index.ts";
+import { createBot, turnText } from "../src/bots/index.ts";
+import { remember, replace } from "../src/memory/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
@@ -648,6 +649,31 @@ describe("bringing bots over", () => {
     expect(long).toHaveLength(251);
     expect(long?.at(-1)).toBe("person: line 250");
     expect(e.record.shell().bots).toHaveLength(3);
+  });
+
+  it("#3736: an import of an older line leaves a correction in force, in the file and in the next turn", async () => {
+    const made = makeHermesHome();
+    const e = await engine({ home: made.root, env: {} });
+    await importAll(e);
+    const atlas = e.record.shell().bots[0]?.id as string;
+    expect(readFileSync(join(e.botsRoot, atlas, "MEMORY.md"), "utf8")).toBe("Likes tea.\n");
+    const place = { record: e.record, botsRoot: e.botsRoot };
+    const taskId = e.record.shell().tasks.find((task) => task.botId === atlas)?.id as string;
+    const source = { by: "bot" as const, botId: atlas, taskId, turnId: null };
+    replace(place, atlas, taskId, "bot", "Likes tea.", "Likes green tea.", source, T0);
+
+    // The source still holds the older line, with something new beside it.
+    write(join(made.dir, "memories/MEMORY.md"), "Likes tea.\n\nWalks at dawn.\n");
+    const again = await importAll(e);
+    expect(again.bots[0]?.left).toMatchObject({ filesKept: 1 });
+    expect(readFileSync(join(e.botsRoot, atlas, "MEMORY.md"), "utf8")).toBe("Likes green tea.\n");
+    const text = turnText(e.botsRoot, atlas, {});
+    expect(text).toContain("Likes green tea.");
+    expect(text).not.toContain("Likes tea.");
+    // Nor can the bot save the older line again beside it.
+    expect(() => remember(place, atlas, taskId, "bot", "Likes tea.", source, T0 + 1)).toThrow(
+      "that was corrected, and “Likes green tea.” is what stands now",
+    );
   });
 
   it("keeps what came over before a stop or a restart, and a second run finishes it once", async () => {
