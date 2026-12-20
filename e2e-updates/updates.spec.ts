@@ -1000,6 +1000,19 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
       }
       await locked("Preparing Clawtrate");
       rmSync(join(profile, "hold-inspect"));
+      // Preparing starts before the system has finished inspecting the download.
+      // Wait for that check and the attempt write within the test's own deadline.
+      // The launch stays held while we check the renderer's response separately.
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              async () =>
+                (await (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get()).state,
+            ),
+          { timeout: 30_000 },
+        )
+        .toMatchObject({ kind: "handing-off", offerId: id });
       await locked("Handing Clawtrate");
       rmSync(join(profile, "hold-launch"));
       if (mode === "mac") {
