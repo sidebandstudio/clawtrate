@@ -11,19 +11,51 @@ const char *unavailable(CGDirectDisplayID display) {
     return NULL;
 }
 
+#if LINK_ENABLED
+#import "link-trust.h"
+#import "permission-probe.h"
+
+// Paired modes belong only to the signed desktop that contains this exact console.
+static BOOL desktopParent(void) {
+    pid_t parent = getppid();
+    NSString *contents = pathOf(getpid()).stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    return parent > 1 && getuid() && getuid() == geteuid() &&
+        [pathOf(parent) isEqualToString:[contents stringByAppendingPathComponent:@"MacOS/Clawtrate"]] &&
+        signedGuest(@{(__bridge NSString *)kSecGuestAttributePid: @(parent)}, @APP_ID) &&
+        getppid() == parent;
+}
+#endif
+
+const char *previewBlocked(CGDirectDisplayID display, BOOL includeApp) {
+#if LINK_ENABLED
+    if (includeApp) return check(display);
+#endif
+    return unavailable(display);
+}
+
 #ifndef ENGINE_HOST
-extern int watchDisplay(CGDirectDisplayID display, BOOL full) API_AVAILABLE(macos(13.0));
+extern int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) API_AVAILABLE(macos(13.0));
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        BOOL paired = argc == 3 && !strcmp(argv[1], "--paired");
+        if (paired) {
+#if LINK_ENABLED
+            if (!desktopParent()) return 1;
+            if (!strcmp(argv[2], "check")) return probe();
+#else
+            return 1;
+#endif
+        } else if (argc > 2) return 1;
+        const char *role = argc > 1 ? argv[argc - 1] : NULL;
+        if (role && strcmp(role, "full") && strcmp(role, "mini")) return 1;
         CGDirectDisplayID display = CGMainDisplayID();
-        const char *blocked = unavailable(display);
-        if (blocked || argc == 1) puts(blocked ?: "ready");
+        const char *blocked = previewBlocked(display, paired);
+        if (blocked || !role) puts(blocked ?: "ready");
         else if (@available(macOS 13.0, *)) {
-            if (argc != 2 || (strcmp(argv[1], "full") && strcmp(argv[1], "mini"))) return 1;
-            BOOL full = !strcmp(argv[1], "full");
+            BOOL full = !strcmp(role, "full");
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                @autoreleasepool { exit(watchDisplay(display, full)); }
+                @autoreleasepool { exit(watchDisplay(display, full, paired)); }
             });
             dispatch_main();
         } else return 1;

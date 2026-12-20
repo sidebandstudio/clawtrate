@@ -77,11 +77,12 @@ export function windowlessComputer(
         control?.close();
         const driver = host.controller!();
         const lease: ComputerSession = {
-          async perform(action, signal) {
+          async perform(action, signal, until) {
             if (control !== lease) return failed;
             const result = await driver.perform(
               action,
               AbortSignal.any([signal, current.end.signal]),
+              until,
             );
             return control === lease && active === current ? result : failed;
           },

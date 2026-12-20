@@ -20,6 +20,7 @@ import {
   type RoutineBrief,
   type Run,
   type SentThreadLink,
+  storedRunPrefix,
   type TaskCall,
   type Transcript,
   type TranscriptItem,
@@ -36,8 +37,8 @@ import type {
 } from "@clawtrate/engine/wire";
 import { RESTARTED_LINE } from "@clawtrate/engine/wire";
 import { answerWords, approvalCard, cardId, drawnAs, questionCard } from "./cards.ts";
-import type { TaskRecord } from "./record.ts";
-import { type Messaged, recoveryReplies, runOf } from "./runs.ts";
+import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
+import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
 export const NO_SUCH_TASK = "This task no longer exists.";
@@ -616,7 +617,29 @@ function outgoing(
   };
 }
 
-type ReplyInfo = { messageId: string; text: string; whole: boolean; first: boolean } | null;
+/** A live piece can precede the first write, or show different words from the stored reply. */
+function streamingReply(
+  turn: Turn,
+  messageId: string,
+  text: string,
+  stored: ShownMessage | undefined,
+): ReplyInfo {
+  const reply = { messageId, text, whole: false, first: false };
+  if (
+    !stored?.call ||
+    stored.role !== "bot" ||
+    stored.status !== "streaming" ||
+    stored.taskId !== turn.taskId ||
+    stored.turnId !== turn.id ||
+    !onAttempt(turn, messageId)
+  )
+    return reply;
+  const storedUpTo = Math.min(
+    stored.unchangedUpTo ?? stored.text.length,
+    storedRunPrefix(stored.text, text),
+  );
+  return { ...reply, textCall: { id: stored.call.id, storedUpTo } };
+}
 
 /**
  * The turn's stored reply (without live streaming text): its stored streaming message if any, else
@@ -627,17 +650,12 @@ function staticReplyOf(
   turn: Turn,
   drawn: ReadonlySet<string>,
   turnIndexes: TurnIndexes,
-  storedStreaming: Message | undefined,
+  storedStreaming: ShownMessage | undefined,
   lastBot: { message: Message; index: number } | undefined,
   messageFirstIndex: ReadonlyMap<string, number>,
-): ReplyInfo {
+): ReplyInfo | null {
   if (storedStreaming !== undefined) {
-    return {
-      messageId: storedStreaming.id,
-      text: storedStreaming.text,
-      whole: false,
-      first: false,
-    };
+    return streamingReply(turn, storedStreaming.id, storedStreaming.text, storedStreaming);
   }
   if (lastBot === undefined || !drawn.has(turn.messageId)) return null;
   const last = lastBot.message;
@@ -785,7 +803,8 @@ type StaticFold = {
   approvals: Transcript["approvals"];
   reactions: Record<string, MessageReaction[]>;
   staticRuns: Run[];
-  storedStreamingByTurn: Map<string, Message>;
+  messageFirstIndex: ReadonlyMap<string, number>;
+  storedStreamingByTurn: Map<string, ShownMessage>;
   gaveBackByTurn: boolean[];
   messagedByTurn: (Messaged | null)[][];
   startedByTurn: (string | null)[][];
@@ -801,7 +820,7 @@ function foldTurn(
   turn: Turn,
   work: readonly WorkItem[],
   requests: readonly AgentRequest[],
-  reply: ReplyInfo,
+  reply: ReplyInfo | null,
   messagedList: (Messaged | null)[],
   startedList: (string | null)[],
   limit: number | undefined,
@@ -860,7 +879,7 @@ function staticFoldOf(
   const incoming: InterSessionMessage[] = [];
   const drawn = new Set<string>();
   const repliedFrom = new Set<string>();
-  const storedStreamingByTurn = new Map<string, Message>();
+  const storedStreamingByTurn = new Map<string, ShownMessage>();
   const lastBotByTurn = new Map<string, { message: Message; index: number }>();
   const repliesByTurn = new Map<string, { id: string; ordinal: number }[]>();
   const lastSteerByTurn = new Map<string, Message>();
@@ -995,6 +1014,7 @@ function staticFoldOf(
     approvals,
     reactions,
     staticRuns,
+    messageFirstIndex,
     storedStreamingByTurn,
     gaveBackByTurn,
     messagedByTurn,
@@ -1043,7 +1063,13 @@ export function transcriptOf(
       if (livePiece === undefined) continue;
       const work = turnIndexes.itemsByTurn.get(turn.id) ?? EMPTY_WORK;
       const reqs = turnIndexes.requestsByTurn.get(turn.id) ?? EMPTY_REQUESTS;
-      const reply = { ...livePiece, whole: false, first: false };
+      const index = sf.messageFirstIndex.get(livePiece.messageId);
+      const reply = streamingReply(
+        turn,
+        livePiece.messageId,
+        livePiece.text,
+        index === undefined ? undefined : record.messages[index],
+      );
       const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
       runs[i] = recoveryReplies(
         foldTurn(

@@ -18,13 +18,16 @@ import type {
   OpenPictureResult,
   SaveResult,
   StatePatch,
+  SpeechSource,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
+import { desktopSpeech, dictatePress } from "./dictate.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
   desktopUpdates: DesktopUpdates;
   platform: string;
+  speech?: SpeechSource;
   /** The page's zoom: 2 after zooming in to 200%. */
   zoomFactor(): number;
   hello(): Promise<{ info: HostInfo; state: ClawtrateState }>;
@@ -159,6 +162,9 @@ function invokeUpdateTrack(
 
 const api: DesktopHostApi = {
   platform: process.platform,
+  ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
+    ? { speech: desktopSpeech(ipcRenderer, dictatePress()) }
+    : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),

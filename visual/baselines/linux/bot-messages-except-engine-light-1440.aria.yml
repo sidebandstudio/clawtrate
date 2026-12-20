@@ -175,6 +175,9 @@
     - switch "Pip" [checked]
     - text: Quartermaster of the Family Calendar and Errands
     - switch "Quartermaster of the Family Calendar and Errands" [checked]
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

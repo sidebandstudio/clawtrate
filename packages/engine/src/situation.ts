@@ -307,11 +307,13 @@ export interface Situation {
   ): { text: string; parts: ContextPart[]; told: Told };
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
-   * has it, and the unlinks it tells, which are told once.
+   * has it, and the unlinks it tells, which are told once. `title`: what stands for the task's
+   * title in a preview, when it has none yet.
    */
   note(
     task: Task,
     told: Told | undefined,
+    title?: string,
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
 
@@ -396,9 +398,10 @@ export function createSituation(options: {
       ];
       return { text: joinParts(parts), parts, told: facts };
     },
-    note(task, last) {
+    note(task, last, title) {
       // The task as it is now: its title may have changed while the session opened.
-      const current = told(record.snapshot(task.id, 1).task ?? task);
+      const now = record.snapshot(task.id, 1).task ?? task;
+      const current = told(title === undefined ? now : { ...now, title });
       const unlinked = record.view((state) => state.untoldUnlinks(task.id));
       const context = buildTurnNote({
         now: clock.now(),
