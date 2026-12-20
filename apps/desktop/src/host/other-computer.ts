@@ -644,11 +644,9 @@ export async function withOtherComputer(
     },
     useBotHome(homeId) {
       const next = homeId === localId ? null : remotes.get(homeId);
-      if (
-        next === undefined ||
-        (next?.client ?? localClient).state.connection.status !== "connected"
-      )
-        return false;
+      if (next === undefined) return false;
+      const { status, gatewayId } = (next?.client ?? localClient).state.connection;
+      if (status !== "connected" || !gatewayId) return false;
       if (next !== focused) {
         focus(next);
         void save().catch(() => {});
@@ -657,6 +655,7 @@ export async function withOtherComputer(
     },
     async retryBotHome(homeId) {
       const remote = remotes.get(homeId);
+      if ((remote?.client ?? localClient).state.connection.status === "connected") return;
       if (remote) return retryRemote(remote);
       if (homeId !== localId) return;
       const session = local.session({});

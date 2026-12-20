@@ -1,7 +1,6 @@
 // Bots on a machine reached over SSH: the app lists the person's machines, sets Clawtrate up on one
 // through `@clawtrate/machines` a step at a time, and works with its bots through a forward of its
-// own, one machine at a time, as it does with another computer. Over the other computer's runtime:
-// while the machine is in use the windows see its engine, otherwise what that runtime shows.
+// own. The forward stays open while another computer has focus.
 
 import {
   createStore,
@@ -315,6 +314,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
   const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
   const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
+  let pairedComputers = computers.pairings();
   let kept = await kept$.load();
   let run: MachineRun | null = null;
   /** The machine's client and the forward it dials through, while the app uses or removes it. */
@@ -372,8 +372,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let selected: string | null = null;
   /** Where the reader is in each task a window opened, as the windows said. */
   const places = new Map<string, ReadingPlace | null>();
-  let pairedMachine: string | null = null;
-  let pairedComputers = computers.pairings();
+  let pairedMachine = kept?.device.id ?? null;
   const machineId = () => kept && pairingId({ kind: "machine", device: kept.device.id });
   const focusedId = () => (using() ? machineId()! : computers.client.state.botHomeId!);
   let readingHome: string | undefined;
@@ -523,17 +522,47 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     views.keep(pairing, { ...live, transcripts }, selected, places, opened);
   };
+  const homeClients = () => {
+    const homes = computers.homeClients();
+    const id = machineId();
+    if (id && client && !revoked && !mismatch) homes.set(id, client);
+    return homes;
+  };
+  const sidebars = new Map<string, Pick<SavedView, "engineId" | "bots" | "tasksByBot">>();
   let previous: BotHome[] | undefined;
   const snapshot = () => {
     const state = shown();
     const homes = state.botHomes;
+    if (sidebars.size) {
+      const clients = homeClients();
+      for (const [id, view] of sidebars) {
+        const live = clients.get(id)?.state;
+        if (
+          !live ||
+          live.discovery.botsRead ||
+          live.connection.error?.code === "PROTOCOL_MISMATCH" ||
+          (live.connection.gatewayId && live.connection.gatewayId !== view.engineId)
+        )
+          sidebars.delete(id);
+      }
+    }
     if (!homes) {
       previous = undefined;
       return state;
     }
     const names = new Map<string, number>();
     for (const { name } of homes) names.set(name, (names.get(name) ?? 0) + 1);
-    const named = homes.map((home) => {
+    const named = homes.map((entry) => {
+      const view = sidebars.get(entry.id);
+      const home = view
+        ? {
+            ...entry,
+            connected: false,
+            gatewayId: view.engineId,
+            bots: view.bots,
+            tasksByBot: view.tasksByBot,
+          }
+        : entry;
       if (names.get(home.name) === 1) return home;
       let length = 4;
       while (
@@ -1176,10 +1205,36 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const now = pairingNow();
     if (view !== null && now !== null && pairingId(now) === pairingId(launch)) {
       saved = { id: pairingId(launch), view };
+      sidebars.set(saved.id, {
+        engineId: view.engineId,
+        bots: view.bots,
+        tasksByBot: view.tasksByBot,
+      });
       selected = view.selected;
       if (view.selected !== null) places.set(view.selected, view.place);
     }
     refresh();
+  }
+
+  if (views) {
+    // Inactive homes need only their sealed sidebar. A slow read must not delay the open chat.
+    const others: Pairing[] = [...computers.pairings().values()].map((device) => ({
+      kind: "computer",
+      device,
+    }));
+    if (kept && !revoked) others.push({ kind: "machine", device: kept.device.id });
+    for (const pairing of others) {
+      const id = pairingId(pairing);
+      if (id === focusedId()) continue;
+      void views
+        .load(pairing, "sidebar")
+        .then((view) => {
+          if (view === null || closed) return;
+          sidebars.set(id, view);
+          refresh();
+        })
+        .catch(() => {});
+    }
   }
 
   const refuseClosed = () => {
@@ -1336,11 +1391,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (disconnected) reconnect(true);
     },
     useBotHome(homeId) {
-      if (closed) return false;
+      if (closed || sidebars.has(homeId)) return false;
       const machine = homeId === machineId();
       if (
         machine &&
-        (revoked || removing || !forward || client?.state.connection.status !== "connected")
+        (revoked ||
+          removing ||
+          !forward ||
+          client?.state.connection.status !== "connected" ||
+          !client.state.connection.gatewayId)
       )
         return false;
       if (!machine && !computers.useBotHome(homeId)) return false;
@@ -1353,12 +1412,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (client?.state.connection.status !== "connected") reconnect(true);
     },
     local: computers.local,
-    homeClients() {
-      const homes = computers.homeClients();
-      const id = machineId();
-      if (id && client && !revoked) homes.set(id, client);
-      return homes;
-    },
+    homeClients,
     get closed() {
       return closed;
     },
