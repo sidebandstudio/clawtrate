@@ -111,8 +111,12 @@ export type FeedRef =
       sentAt?: number | null;
       /** A brief a brief routine published, drawn as the brief in place of its words. */
       brief?: RoutineBrief | undefined;
+      /** The bot's words on the way to its answer (`TranscriptItem.progress`). */
+      progress?: true;
     }
   | { t: "preamble"; preamble: Preamble }
+  /** A progress note in its run's list, beside the actions around it. */
+  | { t: "note"; text: string }
   | { t: "reply"; run: Run }
   | { t: "card"; ref: CardRef }
   /** Actions the run reported that are not kept here, at their place. */
@@ -404,6 +408,7 @@ function itemEntries(
             messageId: block.messageId,
             cut: cutOf(item, i),
             ...(brief && { brief }),
+            ...(item.progress && { progress: true }),
           },
         });
         brief = null;
@@ -601,6 +606,8 @@ export function quietFeed(
   ctx: ReadingContext = {},
   /** A call that stays in view as well: the failed call a folded run ended on. */
   keeps: (call: ActionCall) => boolean = () => false,
+  /** The bot's progress notes go with the cards, in their order ("Show thinking" off). */
+  notes = false,
 ): { shown: Groups; hidden: Groups } {
   const shown: Groups = [];
   const hidden: Groups = [];
@@ -627,6 +634,8 @@ export function quietFeed(
       for (const member of group.members) if (member.thought) pending.push(member.thought);
       hidden.push({ ...group, members: group.members.map((m) => ({ ...m, thought: null })) });
     } else if (group.type === "break" && group.ref.t === "gap") hidden.push(group);
+    else if (notes && group.type === "bubble" && group.ref.t === "text" && group.ref.progress)
+      hidden.push({ ...group, ref: { t: "note", text: group.ref.text } });
     else if (group.type === "thought") {
       if (!(live && group.place === "end")) pending.push(group.thought);
     } else {
@@ -647,7 +656,8 @@ export function quietFeed(
  */
 export function viewGroups(
   groups: Groups,
-  view: { commands: boolean; thinking: boolean; live: boolean },
+  /** `notes`: progress notes go to the run's list; by default when thinking is hidden. */
+  view: { commands: boolean; thinking: boolean; live: boolean; notes?: boolean },
   ctx: ReadingContext = {},
   keeps?: (call: ActionCall) => boolean,
 ): { shown: Groups; hidden: Groups } {
@@ -659,7 +669,7 @@ export function viewGroups(
         : thought,
       hidden: [],
     };
-  return quietFeed(thought, view.live, ctx, keeps);
+  return quietFeed(thought, view.live, ctx, keeps, view.notes ?? !view.thinking);
 }
 
 /**
@@ -928,7 +938,13 @@ export function ActionScope({
       const folded = runId !== undefined && toolRuns.has(runId);
       const { shown, hidden: cards } = viewGroups(
         groups,
-        { commands: !quiet && !folded, thinking: thinkingShown, live },
+        // A Clawtrate-tool run folds its calls with commands shown, but either switch keeps its notes.
+        {
+          commands: !quiet && !folded,
+          thinking: thinkingShown,
+          live,
+          notes: quiet && !thinkingShown,
+        },
         ctx,
         (call) => runId !== undefined && endedOn.get(runId) === call.id,
       );
@@ -1196,6 +1212,12 @@ function GroupView({
             <Bubble live={!ref.preamble.ended}>
               <Markdown text={ref.preamble.text} reply />
             </Bubble>
+          );
+        case "note":
+          return (
+            <div className="run-note">
+              <Markdown text={ref.text} reply />
+            </div>
           );
         case "reply":
           return <>{reply(ref.run)}</>;
