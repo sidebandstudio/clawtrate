@@ -230,6 +230,7 @@ test("#2761: editing a workflow checks its readers even when no TypeScript chang
   const calls = await run();
   expect(calls.vitest).toContain("./test/ci-plan.test.ts");
   expect(calls.vitest).toContain("./packages/engine/test/older-releases.test.ts");
+  expect(calls.vitest).toContain("./test/ci-keychain.test.ts");
   expect(calls.vitest).toContain("./test/ci-windows-gate.test.ts");
   expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
   expect(calls.vitest).not.toContain("./test/ci-ios-gate.test.ts");

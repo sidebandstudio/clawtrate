@@ -34,6 +34,7 @@ const WORKFLOW_TESTS = new Map([
     "ci.yml",
     [
       "test/ci-plan.test.ts",
+      "test/ci-keychain.test.ts",
       "test/ci-engine-gate.test.ts",
       "test/ci-macos-gate.test.ts",
       "test/ci-windows-gate.test.ts",
@@ -41,7 +42,8 @@ const WORKFLOW_TESTS = new Map([
     ],
   ],
   ["ios.yml", ["test/ci-ios-gate.test.ts", "test/ios-jobs.test.ts"]],
-  ["first-run.yml", ["test/first-run.test.ts"]],
+  ["first-run.yml", ["test/first-run.test.ts", "test/ci-keychain.test.ts"]],
+  ["real-update.yml", ["test/ci-keychain.test.ts"]],
   ["engine-real-update.yml", ["test/engine-real-update.test.ts"]],
   ["release-candidate.yml", ["apps/desktop/test/candidate-workflow.test.ts"]],
   ["site.yml", ["apps/desktop/test/site-workflow.test.ts"]],
