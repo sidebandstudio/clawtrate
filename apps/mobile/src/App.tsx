@@ -119,7 +119,7 @@ import {
   type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
-import { phoneMachine } from "./presentation/gateway-state.ts";
+import { connectingMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
@@ -658,7 +658,7 @@ function Screens({
           />
         );
       if (engineView && !adding && !codeSource) {
-        const machine = phoneMachine(connection, engineSession);
+        const machine = connectingMachine(connection, engineSession);
         const onAnother = setupCodes
           ? () => {
               leaveCode();
@@ -704,7 +704,12 @@ function Screens({
   }
   if (codeSource) setCodeSource(null);
 
-  const openProfile = (botId: string, fromHome?: true, fromChat?: ProfileRoute["fromChat"]) => {
+  const openProfile = (
+    botId: string,
+    fromHome?: true,
+    fromChat?: ProfileRoute["fromChat"],
+    rules?: true,
+  ) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     (fromChat ? push : open)({
       name: "profile",
@@ -712,6 +717,7 @@ function Screens({
       page: "overview",
       ...(fromHome ? { fromHome } : {}),
       ...(fromChat ? { fromChat } : {}),
+      ...(rules ? { rules } : {}),
       target: state.connection.target,
       gatewayId: state.connection.gatewayId,
     });
@@ -1052,6 +1058,7 @@ function Screens({
             } else push(next);
           }}
           onProfile={() => openProfile(bot.id, undefined, route)}
+          onRules={() => openProfile(bot.id, undefined, route, true)}
           setupAsk={setupAsks.forTask(task, state)}
           sidebar={split ? { hidden: listHidden, toggle: toggleList } : undefined}
           onInfo={
@@ -1570,6 +1577,7 @@ function Screens({
                         bot={profileBot}
                         state={state}
                         stamp={profile}
+                        {...(profile.rules ? { opensOn: "rules" as const } : {})}
                         left={chatLeft}
                         rail={profileUsesRail}
                         reader={readProfile}

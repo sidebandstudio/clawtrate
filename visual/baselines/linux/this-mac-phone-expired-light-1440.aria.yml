@@ -6,8 +6,8 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
+    - button "Your plan"
+    - button "Subscriptions"
     - button "Machines"
     - button "General"
     - button "Appearance"

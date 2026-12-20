@@ -1175,6 +1175,20 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // (`TaskAnswer`); null on every other message, and on every message before.
     sql: "ALTER TABLE messages ADD COLUMN progress INTEGER;",
   },
+  {
+    version: 68,
+    // The actions a person answered "Always allow" for, as JSON; null when there are none. Kept
+    // here alone, as its rules are.
+    sql: "ALTER TABLE bots ADD COLUMN allowed_json TEXT;",
+  },
+  {
+    version: 69,
+    sql: `
+      ALTER TABLE connections ADD COLUMN scope_loss_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE connections ADD COLUMN subject_key TEXT;
+      CREATE UNIQUE INDEX connections_by_subject ON connections(subject_key);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

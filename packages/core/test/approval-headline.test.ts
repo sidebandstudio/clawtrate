@@ -16,7 +16,7 @@ describe("F-721: an engine approval in plain words, with its call under them", (
 
   it("counts the files a change names, one a line", () => {
     expect(approvalHeadline({ kind: "file_change", paths: ["/a.md"] }, "Edit: /a.md")).toEqual({
-      words: "Change a file",
+      words: "Change a.md",
       call: "/a.md",
     });
     expect(approvalHeadline({ kind: "file_change", paths: ["/a.md", "/b.md"] }, "x")).toEqual({
@@ -26,6 +26,13 @@ describe("F-721: an engine approval in plain words, with its call under them", (
     expect(approvalHeadline({ kind: "file_change" }, "Change files")).toEqual({
       words: "Change files",
       call: "Change files",
+    });
+  });
+
+  it("#3705: names a tool server's tool in words, not by its call name", () => {
+    expect(approvalHeadline({ kind: "tool", tool: "mcp__mail__send_draft" }, "x")).toEqual({
+      words: "Use mail's send draft",
+      call: "x",
     });
   });
 

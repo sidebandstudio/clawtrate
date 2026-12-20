@@ -131,6 +131,12 @@ describe("the iOS workflow's gate", () => {
     expect(SCRIPTS["mobile:check"]).toBe("node apps/mobile/scripts/check.ts");
   });
 
+  it("#2337: the phone's engine fixture builds its files without loading the development gateway", () => {
+    const files = reached(["apps/mobile/simulator/engine-fixture.ts"]);
+    expect([...files].filter((file) => file.startsWith("tools/dev-gateway/"))).toEqual([]);
+    expect(files.has("tools/scripted-files.ts")).toBe(true);
+  });
+
   it("follows the development gateway and the scripts it starts", () => {
     const files = reachedByChecks();
     for (const file of [

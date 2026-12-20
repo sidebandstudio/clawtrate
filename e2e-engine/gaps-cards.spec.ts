@@ -12,7 +12,13 @@ import { NOTE_OPEN } from "../packages/engine/src/situation.ts";
 import { briefTurnText } from "../packages/engine/src/turns/handoff.ts";
 import { answeredAs, answerRow } from "./answers.ts";
 import { briefWords } from "./brief-words.ts";
-import { CODER_LINK, MADE_JOB, startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
+import {
+  CODER_LINK,
+  MADE_JOB,
+  SPRINKLER,
+  startGapsEngine,
+  type GapsEngine,
+} from "./gaps-engine.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedArchive, seedDelete, seedBot, seedCommand } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
@@ -131,31 +137,59 @@ test.describe("approvals", () => {
     }
   });
 
-  test("F-167: Always allow: the form, Allow and save, Always allowed, and the agent's own keep-it option is the answer in the record", async ({
+  test("#3705: Always allow: the card asks in words, the bot then runs that exact command without asking, and Remove in Rules brings the card back", async ({
     page,
   }) => {
     const botId = await seedBot(own.url, "Curlew");
     const { viewer, key } = await watching(botId);
+    const allowedOf = () => viewer.state().bots.find((bot) => bot.id === botId)?.allowed;
     try {
       await openMain(page, "Curlew");
       await send(page, "A standing approval, please");
       const approval = page.getByTestId("approval-card");
-      await expect(approval).toContainText("Run the sprinkler?");
+      await expect(approval.getByRole("heading")).toHaveText("Curlew wants to run a command");
+      await expect(approval).toContainText(SPRINKLER.reason);
+      // The call itself waits behind Details.
+      await expect(approval.getByText(SPRINKLER.command)).toBeHidden();
+      await approval.getByText("Details", { exact: true }).click();
+      await expect(approval.getByText(SPRINKLER.command).first()).toBeVisible();
       await expect(approval.locator('.request-actions[data-row="main"] button')).toHaveText([
         "Allow once",
-        "Always allow…",
-        "Deny",
+        "Always allow",
+        "Don't allow",
       ]);
-      await approval.getByRole("button", { name: "Always allow…" }).click();
-      const form = approval.getByRole("group", { name: "Always allow" });
-      await form.getByRole("button", { name: "Allow and save" }).click();
-      await expect(approval.locator(".tag")).toHaveText("Always allowed");
+
+      await approval.getByRole("button", { name: "Always allow" }).click();
+      const line = transcript(page).getByRole("status").filter({ hasText: "Always allowed." });
+      await expect(line).toHaveText(
+        `Always allowed. Curlew runs ${SPRINKLER.command} without asking. Rules`,
+      );
       await expect(said(page, "The sprinkler ran.")).toHaveCount(1);
+      // The agent was answered with its allow-once option; the engine keeps the action.
       await expect
         .poll(() =>
           folded(viewer, key)?.approvals.map((card) => [card.decision, answerOf(card.raw)]),
         )
-        .toEqual([["allow-always", { optionId: "acceptForSession" }]]);
+        .toEqual([["allow-always", { optionId: "accept", always: true }]]);
+      await expect.poll(allowedOf).toEqual([{ kind: "command", command: SPRINKLER.command }]);
+
+      // Asked again, it runs without a card.
+      await send(page, "A standing approval, please");
+      await expect(said(page, "The sprinkler ran.")).toHaveCount(2);
+      await expect(transcript(page).getByTestId("approval-card")).toHaveCount(1);
+
+      // Rules lists it in words; Remove has the bot ask again.
+      await line.getByRole("button", { name: "Rules" }).click();
+      const allowed = page.getByTestId("bot-allowed");
+      await expect(allowed.getByRole("listitem")).toHaveText([
+        `Run a command${SPRINKLER.command}Remove`,
+      ]);
+      await allowed
+        .getByRole("button", { name: `Remove Run a command: ${SPRINKLER.command}` })
+        .click();
+      await expect.poll(allowedOf).toBeUndefined();
+      await send(page, "A standing approval, please");
+      await expect(transcript(page).getByTestId("approval-card")).toHaveCount(2);
     } finally {
       viewer.close();
     }
@@ -263,6 +297,44 @@ test.describe("questions", () => {
       expect(
         folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]),
       ).toEqual([["dismissed", null]]);
+    } finally {
+      viewer.close();
+    }
+  });
+
+  test("#3746: words sent from the message box while the question is open answer it, the box clears, and no second turn runs", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Greenshank");
+    const { viewer, key } = await watching(botId);
+    const QUESTION = "Which trail should I map?";
+    try {
+      await openMain(page, "Greenshank");
+      await send(page, "Please pick a trail with me");
+      await expect(page.getByTestId("question-card")).toHaveAttribute("data-state", "pending");
+      const field = page.getByTestId("composer-input");
+      await expect(field).toHaveAttribute("placeholder", "Type your answer, or pick one above");
+      await field.fill("the north one please");
+      await expect(page.getByTestId("needs-you").locator(".shelf-text")).toHaveText(
+        "Greenshank asked a question. What you type here answers it.",
+      );
+      await expect(page.getByTestId("send")).toHaveAccessibleName("Send answer");
+      await field.press("Enter");
+      await expect(field).toHaveValue("");
+      await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
+      await answeredAs(page, QUESTION, "the north one please");
+      expect(
+        folded(viewer, key)?.questions.map((card) => [card.status, answerOf(card.raw)]),
+      ).toEqual([["answered", { text: "the north one please" }]]);
+      // Nothing waits behind the answer: one turn in the record, none queued, no second reply.
+      await page.waitForTimeout(500);
+      expect(folded(viewer, key)?.runs).toHaveLength(1);
+      expect(
+        folded(viewer, key)?.outbox.filter(
+          ({ status }) => status === "queued" || status === "held",
+        ),
+      ).toEqual([]);
+      await expect(said(page, HELLO)).toHaveCount(0);
     } finally {
       viewer.close();
     }

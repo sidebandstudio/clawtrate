@@ -16,9 +16,9 @@
 // without Node.
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import type { BotRules, RuleStatuses } from "@clawtrate/agents/rules";
+import type { AllowedAction, BotRules, RuleStatuses } from "@clawtrate/agents/rules";
 
-export type { BotRules, RuleStatus, RuleStatuses } from "@clawtrate/agents/rules";
+export type { AllowedAction, BotRules, RuleStatus, RuleStatuses } from "@clawtrate/agents/rules";
 
 export type Payload = Record<string, unknown>;
 
@@ -1028,6 +1028,8 @@ export interface RequestAction {
   tool?: string;
   /** Why the agent says it asks, in its own words, when it gave a reason. */
   reason?: string;
+  /** It can be answered with "Always allow": its command, its one file or its tool is exact. */
+  exact?: true;
 }
 
 export interface AgentRequest {
@@ -1039,6 +1041,11 @@ export interface AgentRequest {
   options: { id: string; label: string }[];
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
+  /**
+   * `{ optionId }` or `{ text }`. An approval's carries `always: true` when the person answered
+   * "Always allow", and `standing: true` when the engine answered it from such an answer before,
+   * without asking: no card shows for that one.
+   */
   answer: unknown;
   createdAt: number;
   /** None where the agent's call showed no such thing, and on a request kept before the engine kept it. */
@@ -1358,6 +1365,11 @@ export interface ShellBot {
    * bot with a rule `not-enforced` does not run.
    */
   ruleStatus?: RuleStatuses;
+  /**
+   * What it does without asking, each as a person answered "Always allow" for it; there only when
+   * it has any. `bot.update` with `allowed` only takes some away.
+   */
+  allowed?: AllowedAction[];
   /**
    * The tools a session of its agent's program last said it has, by the program's names (`Bash`,
    * `mcp__mail__send`, `mcp__<server>` for a tool server), sorted; only names `deny` takes. There
@@ -1768,11 +1780,23 @@ export interface ShellTask extends Task {
   filesRev?: number;
 }
 
-export type ConnectionScope =
-  | "gmail.readonly"
-  | "gmail.compose"
-  | "calendar.events.readonly"
-  | "calendar.events";
+export const googleScopes = [
+  "gmail.readonly",
+  "gmail.compose",
+  "calendar.events.readonly",
+] as const;
+export type GoogleScope = (typeof googleScopes)[number];
+export const scopeUrl = (scope: GoogleScope) => "https://www.googleapis.com/auth/" + scope;
+export const isGoogleScope = (value: unknown): value is GoogleScope =>
+  googleScopes.some((scope) => scope === value);
+
+export type GoogleGroup = "mail" | "calendar";
+export const isGoogleGroup = (value: unknown): value is GoogleGroup =>
+  value === "mail" || value === "calendar";
+export const googleGroup = (scope: GoogleScope): GoogleGroup =>
+  scope === "calendar.events.readonly" ? "calendar" : "mail";
+
+export type ConnectionScope = GoogleScope | "calendar.events";
 export type ConnectionCapability = "read" | "draft" | "send" | "calendar-read" | "calendar-change";
 
 export interface ConnectionGrant {
@@ -1787,6 +1811,7 @@ export interface ShellConnection {
   address: string;
   state: "connected" | "disconnected" | "needs-reconnect";
   scopes: ConnectionScope[];
+  scopeLoss?: { scope: ConnectionScope; reason: "not-granted" | "removed" }[];
   connectedAt: number;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
@@ -2027,7 +2052,13 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * has a turn running or a question open, which `task.archive` without `stop` leaves alone. A
  * client reads this, never the sentence; one that knows no kind reads the sentence as before.
  */
-export type RefusalKind = "active-run";
+type ConnectionRefusal = "group-unavailable" | "account-mismatch" | "identity-unavailable";
+export type RefusalKind = "active-run" | ConnectionRefusal;
+export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
+  return (
+    kind === "group-unavailable" || kind === "account-mismatch" || kind === "identity-unavailable"
+  );
+}
 
 export type ServerFrame =
   | {
@@ -2061,6 +2092,8 @@ export type ServerFrame =
       skillInventory?: true;
       /** A paired manager can watch this Mac and manage its computer use. */
       macComputer?: true;
+      /** A paired manager can watch the engine's virtual display without sending input. */
+      virtualScreen?: true;
       protocol: number;
       engineId: string;
       startId: string;

@@ -43,6 +43,7 @@ import {
   ATTEMPT_FAILURE_WORDS,
   reasonFromWords,
   type OutgoingMessage,
+  type QuestionCard,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
@@ -401,7 +402,8 @@ export function statusLineFor(
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
   const found = phraseCallOf(run, ctx);
   const call = found && options.readCall ? options.readCall(found) : found;
-  const note = options.quiet === true && !options.thinking ? liveNote(run, transcript) : null;
+  // Unset on the iPhone, which has no switches and keeps its notes in the run's work.
+  const note = options.quiet !== false && !options.thinking ? liveNote(run, transcript) : null;
   if (run.state === "stopping") {
     view = {
       state: "idle",
@@ -623,7 +625,12 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Steer" | "Queue" | "Hold" | null;
+  modeWord: "Steer" | "Queue" | "Hold" | "Answer" | null;
+  /**
+   * The open question that Send answers with the box's words, as "Type your own answer" does:
+   * one question that takes typed text, while this connection may answer it.
+   */
+  answers: QuestionCard | null;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
@@ -642,6 +649,10 @@ export function composerFor(
     engine?: boolean;
     /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
     holding?: boolean;
+    /** This connection may answer a question; without it, an open question reads as before. */
+    canAnswer?: boolean;
+    /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
+    wordsOnly?: boolean;
   },
 ): ComposerView {
   const run = currentRun(transcript);
@@ -653,19 +664,33 @@ export function composerFor(
   const held = options.engine
     ? run?.pendingCards.some((card) => card.kind === "question")
     : !!transcript && questionPending(transcript, run);
+  // Offline, a held message still waits for the reconnect, as before.
+  const open =
+    held && options.canAnswer && !offline
+      ? (transcript?.questions.find((card) => card.status === "pending" && card.ordinary) ?? null)
+      : null;
+  const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
+  const answers = options.wordsOnly === false ? null : typed;
+  const asking = open
+    ? typed
+      ? "Type your answer, or pick one above"
+      : "Pick an answer above"
+    : `Answer above, or message ${options.bot}`;
+  const holdWord = answers ? "Answer" : "Hold";
   if (!run || !transcript) {
     return {
       placeholder: away
         ? "Offline. Messages send when you reconnect."
         : held
-          ? `Answer above, or message ${options.bot}`
+          ? asking
           : `Message ${options.bot}`,
       mode: held ? "hold" : "send",
       stoppable: null,
       stopping: false,
-      modeWord: !offline && held ? "Hold" : null,
+      modeWord: !offline && held ? holdWord : null,
       menu: held ? "hold" : "idle",
       offline,
+      answers,
     };
   }
   if (run.state === "stopping") {
@@ -679,6 +704,7 @@ export function composerFor(
       modeWord: null,
       menu: "run",
       offline,
+      answers: null,
     };
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
@@ -687,7 +713,7 @@ export function composerFor(
     placeholder: away
       ? "Offline. Messages send when you reconnect."
       : waiting
-        ? `Answer above, or message ${options.bot}`
+        ? asking
         : `Message ${options.bot}`,
     mode,
     // Offline the composer is its offline form: Send alone.
@@ -695,9 +721,10 @@ export function composerFor(
     stoppable:
       isActive(run.state) && !offline && runningRunId(transcript, run.id) === run.id ? run : null,
     stopping: false,
-    modeWord: offline ? null : mode === "hold" ? "Hold" : mode === "queue" ? "Queue" : "Steer",
+    modeWord: offline ? null : mode === "hold" ? holdWord : mode === "queue" ? "Queue" : "Steer",
     menu: held ? "hold" : "run",
     offline,
+    answers,
   };
 }
 
