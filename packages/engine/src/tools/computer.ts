@@ -76,18 +76,29 @@ async function ask(
   turnId: string,
   name: string,
   signal: AbortSignal,
-  install: boolean,
+  install: "first" | "again" | undefined,
 ) {
   const request = {
     turnId,
     requestId: `computer-${randomUUID()}`,
     kind: "approval",
-    action: { kind: "access", computer: "consent", ...(install && { installClawtrate: true }) },
+    action: {
+      kind: "access",
+      computer: "consent",
+      ...(install && { installClawtrate: true }),
+      ...(install === "again" && { reinstall: { bot: name } }),
+    },
     prompt: `${name} wants to use this Mac`,
-    options: [
-      { id: "allow_once", label: "Allow for this task" },
-      { id: "always_allow", label: "Always allow" },
-    ],
+    options:
+      install === "again"
+        ? [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Stop" },
+          ]
+        : [
+            { id: "allow_once", label: "Allow for this task" },
+            { id: "always_allow", label: "Always allow" },
+          ],
   };
   const card = openCard(context, request, signal);
   const answer = await context
@@ -96,7 +107,7 @@ async function ask(
   if (signal.aborted || !answer) return false;
   if (!("optionId" in answer) || !["allow_once", "always_allow"].includes(answer.optionId))
     return false;
-  return answer.optionId;
+  return { optionId: answer.optionId, requestId: request.requestId };
 }
 
 function grant(context: ToolContext, optionId: string) {
@@ -291,18 +302,35 @@ export function computerTool(host: ComputerHost | null) {
             run.stop.abort();
             return resultOf(state);
           }
-          const answer = await ask(context, turn.id, bot.name, signal, !!missingApp);
+          const install = missingApp ? (bot.canUseMac ? "again" : "first") : undefined;
+          const answer = await ask(context, turn.id, bot.name, signal, install);
           if (!answer || signal.aborted) {
             run.stop.abort();
             return refuse(stopped);
           }
           if (installation) {
-            await confirmApp(installation, !!missingApp, signal, run.stop);
+            let verified = false;
+            try {
+              await confirmApp(installation, !!missingApp, signal, run.stop);
+              verified = !signal.aborted;
+            } finally {
+              // An answer permits installation. Only the final check proves it succeeded.
+              // A reinstall must never turn on a revoked grant or add a task grant.
+              if (install === "again") {
+                const result = context.commit("computer.reinstall", {
+                  turnId: turn.id,
+                  requestId: answer.requestId,
+                  verified,
+                });
+                if (!result.events.some((event) => event.kind === "request.changed"))
+                  run.stop.abort();
+              }
+            }
             // A sleeping app can only report its presence. Focus may have changed
             // during consent even if we could not observe the earlier Mac permission.
             run.needsPicture = "setup";
           }
-          if (signal.aborted || !grant(context, answer)) {
+          if (signal.aborted || (install !== "again" && !grant(context, answer.optionId))) {
             run.stop.abort();
             return refuse(stopped);
           }

@@ -50,6 +50,28 @@ describe("chat on the engine", () => {
     await TASK_COMMANDS.resolveApproval(allow, viewer);
     expect(command).toHaveBeenCalledTimes(2);
     expect(command).toHaveBeenLastCalledWith("request.answer", answer);
+    Object.assign(action, { installClawtrate: true, reinstall: { bot: "Ada" } });
+    request.options = [
+      { id: "allow_once", label: "Allow" },
+      { id: "decline", label: "Stop" },
+    ];
+    await expect(
+      TASK_COMMANDS.resolveApproval({ ...install, decision: "allow-always" }, viewer),
+    ).rejects.toThrow();
+    await expect(
+      TASK_COMMANDS.resolveApproval({ ...install, decision: "deny" }, viewer),
+    ).rejects.toThrow();
+    expect(command).toHaveBeenCalledTimes(2);
+    await TASK_COMMANDS.resolveApproval({ ...allow, decision: "deny" }, viewer);
+    expect(command).toHaveBeenLastCalledWith("request.skip", {
+      turnId: "run",
+      requestId: "access",
+    });
+    await TASK_COMMANDS.resolveApproval(install, viewer);
+    expect(command).toHaveBeenLastCalledWith("request.answer", {
+      ...answer,
+      installClawtrate: true,
+    });
   });
 
   it("makes a bot and a task, and shows the reply as it is written and then once, stored", async () => {

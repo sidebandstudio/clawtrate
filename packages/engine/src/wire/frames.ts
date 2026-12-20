@@ -1018,6 +1018,8 @@ export interface RequestAction {
   computer?: "consent" | "accessibility" | "recording";
   /** Only this consent card also asks to install the app on the engine's Mac. */
   installClawtrate?: true;
+  /** A saved grant remains in effect. Only the verified app can settle the install. */
+  reinstall?: { bot: string; installed?: true };
   kind: "command" | "file_change" | "tool" | "access";
   command?: string;
   paths?: string[];

@@ -417,7 +417,28 @@ describe("tools for agents", () => {
         kind: "access",
         computer: "consent",
         installClawtrate: true,
+        ...(saved && { reinstall: { bot: "Ada" } }),
       });
+      if (saved) {
+        expect(payload.options).toEqual([
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Stop" },
+        ]);
+        for (const kind of ["request.answer", "computer.reinstall"]) {
+          desk.send({
+            t: "command",
+            id: randomUUID(),
+            kind,
+            payload: {
+              ...ids,
+              installClawtrate: true,
+              answer: { optionId: "always_allow" },
+              verified: true,
+            },
+          });
+          expect(await desk.next()).toMatchObject({ ok: false });
+        }
+      }
       for (const installClawtrate of [undefined, false, "true"]) {
         desk.send({
           t: "command",
@@ -518,7 +539,7 @@ describe("tools for agents", () => {
     },
   );
 
-  it.each(["skip", "stop", "fail", "missing", "revoke", "success"] as const)(
+  it.each(["skip", "stop", "fail", "missing", "revoke", "interrupt", "success"] as const)(
     "#3348: a stored Mac grant cannot install or retry by itself after %s",
     async (outcome) => {
       const started = Promise.withResolvers<AbortSignal>();
@@ -528,7 +549,8 @@ describe("tools for agents", () => {
       const install = vi.fn(async (signal: AbortSignal) => {
         started.resolve(signal);
         if (outcome === "fail") throw new Error("private installation failure");
-        if (outcome === "revoke") await resume.promise;
+        if (outcome === "revoke" || outcome === "interrupt" || outcome === "success")
+          await resume.promise;
         present = outcome !== "missing";
       });
       const perform = vi.fn<ComputerHost["perform"]>(async () => ({
@@ -548,7 +570,9 @@ describe("tools for agents", () => {
       const {
         payload: { turnId, requestId, action },
       } = await asked;
-      expect(action).toMatchObject({ installClawtrate: true });
+      expect(action).toMatchObject({ installClawtrate: true, reinstall: { bot: "Ada" } });
+      const state = () => e.record.view((s) => s.request(String(turnId), String(requestId)));
+      expect(state()?.action?.reinstall).toEqual({ bot: "Ada" });
       expect(install).not.toHaveBeenCalled();
       const answer = {
         turnId,
@@ -565,14 +589,19 @@ describe("tools for agents", () => {
           events: [],
         });
       } else e.commit("request.answer", answer);
-      if (outcome === "revoke") {
+      if (outcome === "revoke" || outcome === "interrupt" || outcome === "success") {
         const signal = await started.promise;
-        e.commit("computer.permission", { botId: "ada", on: false });
-        expect(signal.aborted).toBe(true);
+        expect(state()?.status).toBe("answered");
+        expect(state()?.action?.reinstall).toEqual({ bot: "Ada" });
+        if (outcome === "revoke") e.commit("computer.permission", { botId: "ada", on: false });
+        if (outcome === "interrupt") e.commit("turn.stop", { turnId });
+        if (outcome !== "success") await vi.waitFor(() => expect(signal.aborted).toBe(true));
         resume.resolve();
       }
       const result = await pending;
       expect(perform).not.toHaveBeenCalled();
+      expect(state()?.action?.reinstall?.installed).toBe(outcome === "success" ? true : undefined);
+      expect(e.record.view((s) => s.bot("ada")?.canUseMac)).toBe(outcome !== "revoke");
       if (outcome === "success") {
         expect(result.text).toBe("Take a fresh screenshot before continuing.");
         expect((await call("computer", { action: "screenshot" })).error).toBe(false);
@@ -580,6 +609,13 @@ describe("tools for agents", () => {
         expect(result).toEqual({ error: true, text: "Computer use is unavailable on this Mac." });
         expect((await call("computer", { action: "screenshot" })).error).toBe(true);
       } else expect(result.error).toBe(true);
+      if (outcome === "skip") {
+        expect(await call("computer", { action: "screenshot" })).toEqual({
+          error: true,
+          text: "Computer use stopped.",
+        });
+        expect(inspect).toHaveBeenCalledOnce();
+      }
       expect(install).toHaveBeenCalledTimes(outcome === "skip" || outcome === "stop" ? 0 : 1);
     },
   );

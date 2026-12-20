@@ -30,7 +30,7 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { settlingRaw } from "./raw.ts";
-import { availableMac, engineMachine } from "../format.ts";
+import { availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
 /**
@@ -193,6 +193,21 @@ function FullRequest({
   );
 }
 
+function macResult(card: Approval, machine: string): string | null {
+  if (card.action?.computer !== "consent") return null;
+  const reinstall = card.action.reinstall;
+  if (reinstall) {
+    if (card.status === "denied") return "Computer use stopped.";
+    // Allow starts the download. The verified result can arrive much later.
+    if (card.status !== "allowed" || !reinstall.installed) return null;
+    return `Clawtrate is installed on ${machine}. ${reinstall.bot} can still use it in every task.`;
+  }
+  if (card.status !== "allowed") return "Mac access closed";
+  return card.decision === "allow-always"
+    ? "Mac access allowed"
+    : "Mac access allowed for this task";
+}
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
@@ -237,8 +252,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
     const consent = card.action.computer === "consent";
     const install = consent && card.action.installClawtrate === true && mac !== undefined;
+    const reinstall = card.action.reinstall;
+    const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
-      if (card.action.computer !== "consent") return null;
+      const result = macResult(card, machine);
+      if (!result) return null;
       return (
         <p
           className="request-ended"
@@ -249,11 +267,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             resolvedLine.current = node;
           }}
         >
-          {card.status !== "allowed"
-            ? "Mac access closed"
-            : card.decision === "allow-always"
-              ? "Mac access allowed"
-              : "Mac access allowed for this task"}
+          {result}
         </p>
       );
     }
@@ -280,6 +294,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           <InfoCard id={`${domId}-install`}>
             Allowing access also installs Clawtrate on {mac}. It runs without opening a window.
           </InfoCard>
+        )}
+        {reinstall && (
+          <p className="request-summary mac-away">
+            {reinstall.bot} can already use {machine}. Allow installs Clawtrate on it again.
+          </p>
         )}
         {remote && !consent && (
           <p className="request-summary mac-away">
@@ -365,7 +384,7 @@ function ComputerActions({
         type: "resolveApproval",
         key: env.taskKey,
         approvalId: card.id,
-        ...(install && { installClawtrate: true as const }),
+        ...(install && decision !== "deny" && { installClawtrate: true as const }),
         decision,
         expiresInDays: null,
         shownDigest: null,
@@ -377,6 +396,7 @@ function ComputerActions({
     }
   };
   const consent = card.action?.computer === "consent";
+  const reinstall = install && card.action?.reinstall !== undefined;
   return (
     <>
       <div className="request-actions">
@@ -387,20 +407,22 @@ function ComputerActions({
           disabled={disabled}
           onClick={() => void send("allow-once")}
         >
-          {consent
-            ? "Allow for this task"
-            : remote
-              ? `Open Settings on ${remote}`
-              : "Open System Settings"}
+          {reinstall
+            ? "Allow"
+            : consent
+              ? "Allow for this task"
+              : remote
+                ? `Open Settings on ${remote}`
+                : "Open System Settings"}
         </button>
         {consent && (
           <button
             type="button"
             className="button"
             disabled={disabled}
-            onClick={() => void send("allow-always")}
+            onClick={() => void send(reinstall ? "deny" : "allow-always")}
           >
-            Always allow
+            {reinstall ? "Stop" : "Always allow"}
           </button>
         )}
       </div>

@@ -216,6 +216,47 @@ const CHAIN_FULL =
 const NONE = { events: [], effects: [] };
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
+  // The card records the person's answer before the download begins. Settle it
+  // separately, on the same request, without changing the bot's saved access.
+  "computer.reinstall"(state, { payload }) {
+    const { turnId, requestId, verified } = payload;
+    if (typeof turnId !== "string" || typeof requestId !== "string") return NONE;
+    const request = state.request(turnId, requestId);
+    const action = request?.action;
+    if (
+      request?.status !== "answered" ||
+      !action?.installClawtrate ||
+      !action.reinstall ||
+      action.reinstall.installed
+    )
+      return NONE;
+    const { taskId } = request;
+    const turn = state.turn(turnId);
+    const task = state.task(taskId);
+    if (
+      verified !== true ||
+      turn?.status !== "running" ||
+      turn.stopRequested ||
+      !task ||
+      !state.bot(task.botId)?.canUseMac
+    )
+      return {
+        events: [{ kind: "request.closed", taskId, payload: { turnId, requestId } }],
+        effects: [],
+      };
+    const confirmed = { ...action, reinstall: { ...action.reinstall, installed: true } };
+    return {
+      events: [
+        {
+          kind: "request.changed",
+          taskId,
+          payload: { turnId, requestId, status: "answered", action: confirmed },
+        },
+      ],
+      effects: [],
+    };
+  },
+
   "computer.permission"(state, { payload }) {
     const { botId, taskId, on } = payload;
     const bot = typeof botId === "string" ? state.bot(botId) : undefined;

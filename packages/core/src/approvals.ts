@@ -79,6 +79,7 @@ export type ApprovalResolver = {
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
   installClawtrate?: true;
+  reinstall?: { bot: string; installed?: true };
   kind: "command" | "file_change" | "tool" | "access";
   command?: string;
   paths?: string[];

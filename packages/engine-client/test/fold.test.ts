@@ -674,6 +674,52 @@ describe("F-721: an approval's action and when it was answered", () => {
   });
 });
 
+it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
+  const ids = { turnId: "u1", requestId: "mac" };
+  const action = {
+    kind: "access",
+    computer: "consent",
+    installClawtrate: true,
+    reinstall: { bot: "Ada" },
+  };
+  const opened = applyEvents(empty, [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Write a note",
+      ordinal: 1,
+      startsTurn: ids.turnId,
+    }),
+    event("turn.began", { turnId: ids.turnId, canSteer: false }),
+    event("request.changed", {
+      ...ids,
+      kind: "approval",
+      prompt: "Ada wants to use this Mac",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Stop" },
+      ],
+      status: "open",
+      action,
+    }),
+  ]);
+  const answered = event("request.answered", { ...ids, answer: { optionId: "allow_once" } });
+  const record = applyEvents(opened, [answered]);
+  const closed = event("request.closed", ids);
+  const result = event("request.changed", {
+    ...ids,
+    status: "answered",
+    action: { ...action, reinstall: { bot: "Ada", installed: true } },
+  });
+  expect(transcriptOf("t1", record, 5).approvals[0]?.action).toEqual(action);
+  const installed = applyEvents(record, [result]);
+  expect(installed.requests[0]?.answeredAt).toBe(answered.occurredAt);
+  expect(transcriptOf("t1", installed, 5).approvals[0]?.action?.reinstall?.installed).toBe(true);
+  const stopped = applyEvents(record, [closed, result]);
+  expect(transcriptOf("t1", stopped, 5).approvals[0]?.action?.reinstall?.installed).toBeUndefined();
+  expect(applyEvents(empty, [result]).requests).toEqual([]);
+});
+
 describe("steps", () => {
   const item = (kind: string, title: string, status: string, detail?: string): WorkItem => ({
     id: "i1",

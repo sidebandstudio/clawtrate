@@ -269,6 +269,11 @@ export const TASK_COMMANDS = {
     if (optionId === undefined) throw new Error(NO_SUCH_DECISION);
     const permission = request.action?.computer;
     const install = permission === "consent" && request.action?.installClawtrate === true;
+    if (install && request.action?.reinstall && command.decision === "deny") {
+      if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
+      await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
     if (install !== (command.installClawtrate === true) || (install && command.decision === "deny"))
       throw new Error(NO_SUCH_DECISION);
     if (permission === "accessibility" || permission === "recording") {

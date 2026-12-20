@@ -313,6 +313,95 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card).toHaveCount(0);
     });
 
+    test("#3348: reinstalling on a Mac preserves access and waits for confirmation", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      const request: TaskRecord["requests"][number] = {
+        id: "reinstall",
+        taskId: TASK,
+        turnId: "turn-1",
+        kind: "approval",
+        status: "open",
+        createdAt: AT,
+        prompt: "Otto wants to use this Mac",
+        answer: null,
+        action: {
+          kind: "access",
+          computer: "consent",
+          installClawtrate: true,
+          reinstall: { bot: "Otto" },
+        },
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Stop" },
+        ],
+      };
+      const show = (update: Partial<typeof request>) =>
+        turnIs(page, { ...held, requests: [{ ...request, ...update }] });
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+      });
+      const card = transcript(page).getByTestId("approval-card");
+      for (const mac of ["this Mac", "Studio Mac"]) {
+        const where = mac === "this Mac" ? "local" : "paired";
+        if (where === "paired") await pairedMac(page);
+        await show({});
+        await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
+        await expect(card).toContainText(
+          `Otto can already use ${mac}. Allow installs Clawtrate on it again.`,
+        );
+        await expect(card.locator(".request-actions button")).toHaveText(["Allow", "Stop"]);
+        await picture(card, `mac-${where}-reinstall-dark-${size.name}.png`);
+        await card.getByRole("button", { name: "About installing Clawtrate" }).click();
+        await expect(card.getByRole("note")).toContainText(`installs Clawtrate on ${mac}`);
+        await page.keyboard.press("Escape");
+        const allowed = { status: "answered", answer: { optionId: "allow_once" } };
+        const done = transcript(page).getByText(
+          `Clawtrate is installed on ${mac}. Otto can still use it in every task.`,
+          { exact: true },
+        );
+        for (const status of ["skipped", "closed", "answered"]) {
+          await show({ ...allowed, status });
+          await expect(card).toHaveCount(0);
+          await expect(
+            transcript(page).getByText("Computer use stopped.", { exact: true }),
+          ).toHaveCount(status === "skipped" ? 1 : 0);
+          await expect(done).toHaveCount(0);
+        }
+        await show({
+          ...allowed,
+          action: { ...request.action!, reinstall: { bot: "Otto", installed: true } },
+        });
+        await expect(done).toBeVisible();
+        await picture(done, `mac-${where}-reinstalled-dark-${size.name}.png`);
+      }
+      await show({});
+      await pairedMac(page, "read");
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await pairedMac(page, "manager", "A".repeat(100));
+      await expect(card.locator(".request-summary")).toContainText("A".repeat(100));
+      expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await card.getByRole("button", { name: "Stop", exact: true }).click();
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+              .filter((command) => command.type === "resolveApproval")
+              .at(-1),
+          ),
+        )
+        .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+    });
+
     test("F-721 the Mac asks once in the chat and offers the missing permission", async ({
       page,
     }) => {
