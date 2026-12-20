@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readBotFile } from "../packages/core/src/bot-file.ts";
 
 const root = new URL("../site/", import.meta.url);
 const html = readFileSync(new URL("index.html", root), "utf8");
@@ -90,4 +91,32 @@ describe("the studio and the Cloud waitlist", () => {
     expect(values(form, "value").sort()).toEqual(tiers);
     expect(values(form, "name")).toEqual(["tier", "email", "message", "website"]);
   });
+});
+
+it("#3632: every starter job has a prompt, example reply and matching importable bot", () => {
+  const jobs = html.match(/<section id="jobs"[\s\S]*?<\/section>/)![0];
+  const panels = jobs.match(/<article\b[\s\S]*?<\/article>/g)!;
+  expect(panels.map((panel) => /<h3>(.*?)<\/h3>/.exec(panel)?.[1])).toEqual([
+    "Inbox triage",
+    "Meeting prep",
+    "Research",
+    "Daily brief",
+  ]);
+  for (const panel of panels) {
+    const name = /<h3>(.*?)<\/h3>/.exec(panel)![1]!;
+    const slug = name.toLowerCase().replaceAll(" ", "-");
+    expect(jobs).toContain(`aria-controls="job-${slug}"`);
+    expect(panel).toContain(`id="job-${slug}"`);
+    expect(panel).toMatch(/<code\s*>[^<]+<\/code/);
+    expect(panel).toContain("Copy prompt");
+    expect(panel).toContain("Example reply");
+    const path = `bots/${slug}.clawtrate-bot.json`;
+    expect(panel).toContain(`href="${path}" download`);
+    const file = readFileSync(new URL(path, root));
+    const result = readBotFile(file);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.file.name).toBe(name);
+    expect(result.file.job?.trim()).toBeTruthy();
+    expect(JSON.parse(file.toString("utf8")).bot).toEqual({ name, job: result.file.job });
+  }
 });

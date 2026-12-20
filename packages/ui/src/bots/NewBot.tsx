@@ -20,6 +20,7 @@ import { useBridge } from "../bridge.tsx";
 import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
+import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, useAnnouncer, Wait } from "./parts.tsx";
@@ -68,6 +69,7 @@ type Draft = {
   name: string;
   /** What the person says the bot is for, kept as their text: required in New bot, optional first. */
   job: string;
+  jobs?: JobDrafts | undefined;
   /** Null until the person changes the picture: the new bot then gets the Clawling its id gives. */
   picture: PictureDraft | null;
   /** An account id, or null: nothing chosen. */
@@ -103,6 +105,7 @@ type FirstDraft = {
   gatewayId: string | null;
   name: string;
   job?: string;
+  jobs?: JobDrafts | undefined;
   account: string | null;
   /** The starter bots ticked: made once the first bot is whole. */
   starters?: readonly StarterBotId[];
@@ -147,6 +150,7 @@ export function NewBot({
           ...freshDraft(),
           name: firstDraftFor(connection)?.name ?? FIRST_BOT_NAME,
           job: firstDraftFor(connection)?.job ?? "",
+          jobs: firstDraftFor(connection)?.jobs,
         }
       : { ...freshDraft(), ...recall<Kept>(KEPT)?.draft },
   );
@@ -239,7 +243,7 @@ export function NewBot({
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
   const [now] = useState(() => Date.now());
   const keepFirstDraft = (
-    { name, job }: Pick<Draft, "name" | "job">,
+    { name, job, jobs }: Pick<Draft, "name" | "job" | "jobs">,
     account: string | null,
     starters = ticked,
   ) => {
@@ -249,6 +253,7 @@ export function NewBot({
       gatewayId: openedOn,
       name,
       ...(job ? { job } : {}),
+      ...(jobs ? { jobs } : {}),
       account,
       ...(starters.length > 0 ? { starters } : {}),
     });
@@ -374,7 +379,9 @@ export function NewBot({
     else void bridge.send({ type: "retry" }).catch(() => {});
   };
 
-  const name = draft.name.trim() || (first ? FIRST_BOT_NAME : "New bot");
+  const idea = draft.jobs?.selected;
+  const suggestedName = !first && idea && !nameTaken(bots, "", idea) ? idea : "";
+  const name = draft.name.trim() || suggestedName || (first ? FIRST_BOT_NAME : "New bot");
   const providerOf = (value: string | null) =>
     accounts.accounts.find((a) => a.id === value)?.provider ?? null;
   const provider = first ? (firstChoice?.account.provider ?? null) : providerOf(draft.account);
@@ -426,7 +433,9 @@ export function NewBot({
     effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
   });
   const create = async () => {
-    const sent = first ? firstSent() : { ...draft, effort: shownEffort };
+    const sent = first
+      ? firstSent()
+      : { ...draft, name: draft.name.trim() || suggestedName, effort: shownEffort };
     if (!sent.account || !(first || listedChoice) || !provider || !sent.model) return;
     if (!first && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the connection it was opened on.
@@ -647,6 +656,28 @@ export function NewBot({
       <CloseIcon />
     </button>
   );
+  const jobLabel = (
+    <div className="b-job-label">
+      <label htmlFor="b-job">{JOB_PROMPT}</label>
+      <select
+        className="b-select"
+        aria-label="Choose a job"
+        value={idea ?? ""}
+        disabled={preparing}
+        onChange={(event) => {
+          const title = event.currentTarget.value;
+          setDraft((was) => ({ ...was, ...chooseJob(was, title) }));
+        }}
+      >
+        <option value="">Write my own</option>
+        {JOB_IDEAS.map(({ title }) => (
+          <option key={title} value={title}>
+            {title}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
   // New bot's job field. First setup offers the same one, which may be left empty there.
   const jobField = (optional: boolean) => (
     <textarea
@@ -761,10 +792,10 @@ export function NewBot({
                 onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
               />
             </label>
-            <label className="b-field">
-              {JOB_PROMPT}
+            <div className="b-field">
+              {jobLabel}
               {jobField(true)}
-            </label>
+            </div>
             <AccountChoices
               label="Subscription"
               list={accounts.accounts}
@@ -868,7 +899,7 @@ export function NewBot({
           data-b-focus=""
           autoComplete="off"
           maxLength={40}
-          placeholder="Name"
+          placeholder={suggestedName || "Name"}
           value={draft.name}
           aria-invalid={nameRefused ? true : undefined}
           data-refused={nameRefused ? "" : undefined}
@@ -891,9 +922,7 @@ export function NewBot({
             {nameRefused}
           </p>
         )}
-        <label className="b-label b-job-label" htmlFor="b-job">
-          {JOB_PROMPT}
-        </label>
+        {jobLabel}
         {jobField(false)}
         {jobMissing && !jobGiven(draft.job) && (
           <p className="b-field-error" id="b-job-error" role="alert">

@@ -121,8 +121,15 @@ export interface Peer {
   client: EngineClient;
   session: BridgeSession;
   clock: ReturnType<typeof manualClock>;
-  /** Each socket the client opened, in order, the frames it sent, and when it closed. */
-  sockets: { socket: WebSocket; sent: Record<string, unknown>[]; closed: Promise<void> }[];
+  /** The address the client requested, the actual socket, what it sent and when it closed. */
+  sockets: {
+    requested: string;
+    socket: WebSocket;
+    sent: Record<string, unknown>[];
+    closed: Promise<void>;
+  }[];
+  /** Route the original address to a new engine without racing to reclaim a released port. */
+  routeTo(engine: { address: string }): void;
   /** When `after` is set, the socket is cut right after the first frame it takes is sent. */
   cut: { after: ((frame: Record<string, unknown>) => boolean) | null };
   /**
@@ -214,6 +221,7 @@ export async function peer(
 ): Promise<Peer> {
   const clock = manualClock();
   const sockets: Peer["sockets"] = [];
+  let destination = address;
   const cut: Peer["cut"] = { after: null };
   const hold: Hold = { when: null, frames: [] };
   const client = createEngineClient({
@@ -225,9 +233,9 @@ export async function peer(
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url === address ? destination : url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-      const opened = { socket, sent: [] as Record<string, unknown>[], closed };
+      const opened = { requested: url, socket, sent: [] as Record<string, unknown>[], closed };
       sockets.push(opened);
       const send = socket.send.bind(socket);
       socket.send = ((data: string) => {
@@ -252,6 +260,9 @@ export async function peer(
     session,
     clock,
     sockets,
+    routeTo(engine) {
+      destination = engine.address;
+    },
     cut,
     hold,
     apply: (command) => session.apply(command),

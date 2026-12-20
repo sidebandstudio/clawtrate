@@ -12,10 +12,13 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { HELD_MARK, scrubHeld, type ReplyQuote } from "@clawtrate/core";
+import { HELD_MARK, scrubHeld, storedRunPrefix, type ReplyQuote } from "@clawtrate/core";
 import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
 
 export { keptCalls };
+
+/** When hiding a credential changed the text, offsets match only up to the first change. */
+export type ShownMessage = Message & { unchangedUpTo?: number };
 
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
@@ -23,7 +26,7 @@ export interface TaskRecord {
   /** Null when the engine has no such task. */
   task: Task | null;
   /** In their order. */
-  messages: readonly Message[];
+  messages: readonly ShownMessage[];
   turns: readonly Turn[];
   items: readonly WorkItem[];
   requests: readonly AgentRequest[];
@@ -152,6 +155,11 @@ export function applyEvents(record: TaskRecord, events: readonly StoredEvent[]):
   return next === record ? record : settleLive(next);
 }
 
+/** A resumed turn's replies have ids of their own, even if the agent reuses its message ids. */
+export const onAttempt = (turn: Turn, messageId: string) =>
+  turn.recovery?.outcome !== "resumed" ||
+  messageId.startsWith(`${turn.id}~${turn.recovery.generation}/`);
+
 /**
  * Whether streamed text is behind what the record holds: its message is stored whole or at least
  * as long, or its turn has ended. Nothing of an ended turn stays streamed.
@@ -160,6 +168,9 @@ function stale(record: TaskRecord, piece: LivePiece): boolean {
   const stored = record.messages.find((message) => message.id === piece.messageId);
   const turn = record.turns.find((each) => each.id === piece.turnId);
   return (
+    (record.task !== null && piece.taskId !== record.task.id) ||
+    (turn !== undefined && !onAttempt(turn, piece.messageId)) ||
+    (stored !== undefined && (stored.turnId !== piece.turnId || stored.role !== "bot")) ||
     stored?.status === "whole" ||
     (stored !== undefined && stored.text.length >= piece.text.length) ||
     (turn !== undefined && turn.status !== "queued" && turn.status !== "running")
@@ -312,7 +323,7 @@ function shownBrief(brief: Brief, hide: HideFn): Brief {
   return changed ? { ...brief, title, sections: sections as Brief["sections"] } : brief;
 }
 
-function shownMessage(message: Message, hide: HideFn): Message {
+function shownMessage(message: Message, hide: HideFn): ShownMessage {
   const cache = cacheFor(messageCache, hide);
   const cached = cache.get(message);
   if (cached !== undefined) return cached;
@@ -328,6 +339,9 @@ function shownMessage(message: Message, hide: HideFn): Message {
       : {
           ...message,
           text,
+          ...(message.call &&
+            message.status === "streaming" &&
+            text !== message.text && { unchangedUpTo: storedRunPrefix(message.text, text) }),
           ...(quotes !== undefined && { quotes }),
           ...(brief !== undefined && { brief }),
         };

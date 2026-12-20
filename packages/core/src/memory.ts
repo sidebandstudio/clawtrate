@@ -86,6 +86,8 @@ export type TurnContext = {
   loads: { name: string; size: number }[];
   /** The skills the program said it loads at the bot's last turn; null before it said. */
   skills: { name: string; source: "bot" | "agent" }[] | null;
+  /** For a task with no name yet: the text standing where its name goes, in `parts` and `note`. */
+  placeholder?: string;
 };
 
 type Request = (method: string, params: unknown) => Promise<unknown>;

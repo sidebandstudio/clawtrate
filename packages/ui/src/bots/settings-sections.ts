@@ -18,3 +18,6 @@ export const PERSONALITY = "Personality";
 
 /** The short group after the sections, for what is changed less often. */
 export const MORE_GROUP = "More";
+
+/** The group after More, before Manage: the bot's own skills and its agent program's. */
+export const SKILLS_GROUP = "Skills";

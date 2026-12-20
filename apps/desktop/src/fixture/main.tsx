@@ -191,6 +191,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   botCopy: botCopyParams(params),
   search: searchParams(params),
   long: Number(params.get("long") ?? 0),
+  unnamedContext: params.get("context") === "unnamed",
   fullPairing: params.get("full") === "1",
   device: params.get("device"),
   deviceRead: params.get("deviceread"),
