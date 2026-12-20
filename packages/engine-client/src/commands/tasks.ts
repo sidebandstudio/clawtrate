@@ -280,10 +280,12 @@ export const TASK_COMMANDS = {
       await client.call("computer.settings", { turnId: request.turnId, requestId: request.id });
       return;
     }
+    // The engine's "Always allow": the option that allows once, kept for the bot as it answers.
+    const always = command.decision === "allow-always" && !permission;
     await client.command("request.answer", {
       turnId: request.turnId,
       requestId: request.id,
-      answer: { optionId },
+      answer: { optionId, ...(always && { always }) },
       ...(install && { installClawtrate: true }),
     });
   },

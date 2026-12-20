@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { checkChanged } from "../tools/check-changed.ts";
@@ -35,6 +35,9 @@ function repository() {
   git("init", "-q");
   put(".gitignore", "node_modules/\n");
   put("packages/sample/src/index.ts");
+  put("packages/sample/src/sample-data.ts", "export const marker = 1;");
+  put("test/data.test.ts", 'import "../packages/sample/src/sample-data.ts";');
+  put("docs/development/releases.md");
   put("node_modules/.modules.yaml");
   put("node_modules/.pnpm/lock.yaml");
   git("add", ".");
@@ -156,4 +159,179 @@ test("#2761: project settings check the full graph and test exclusions never see
 
 test("#2761: an unknown typecheck filter cannot pass by running zero projects", () => {
   expect(() => discoverConfigs(["packages/missing/"])).toThrow("No typecheck config");
+});
+
+test("#2761: editing a workflow checks its readers even when no TypeScript changed", async () => {
+  const { put, run } = repository();
+  put(".github/workflows/ci.yml");
+  const calls = await run();
+  expect(calls.vitest).toContain("./test/ci-plan.test.ts");
+  expect(calls.vitest).toContain("./packages/engine/test/older-releases.test.ts");
+  expect(calls.vitest).toContain("./test/ci-windows-gate.test.ts");
+  expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
+  expect(calls.vitest).not.toContain("./test/ci-ios-gate.test.ts");
+  expect(calls.vitest).not.toContain("./test/visual-light.test.ts");
+  expect(calls.typecheck).toBeUndefined();
+  expect(await run()).toEqual({});
+});
+
+test("#2761: edits and removals include the checks that read a file outside the import graph", async () => {
+  const { put, git, run } = repository();
+  git("rm", "docs/development/releases.md");
+  put("docs/development/packaging.md");
+  put(".github/workflows/ios.yml");
+  put("apps/sample/src/button.ts");
+  const { vitest } = await run();
+  expect(vitest?.[0]).toBe("related");
+  expect(vitest).toContain("./apps/sample/src/button.ts");
+  expect(vitest).toContain("./test/ios-jobs.test.ts");
+  expect(vitest).toContain("./test/ci-ios-gate.test.ts");
+  expect(vitest?.filter((file) => file.includes("candidate-runbook"))).toHaveLength(1);
+});
+
+test("#2761: documentation without a reader only needs formatting", async () => {
+  const { put, run } = repository();
+  put("docs/README.md");
+  expect(Object.keys(await run())).toEqual(["oxfmt"]);
+});
+
+test("#2761: moving a helper with its callers checks dependents without running every unit test", async () => {
+  const { git, run, put } = repository();
+  git("mv", "packages/sample/src/sample-data.ts", "sample-data.ts");
+  // A caller still names the original helper. Keep the full fallback.
+  expect((await run()).vitest).toEqual(["run"]);
+  put("test/data.test.ts", 'import "../sample-data.ts";');
+  const calls = await run();
+  expect(calls.typecheck).toEqual([]);
+  expect(calls.vitest?.[0]).toBe("related");
+  expect(calls.vitest).toContain("./sample-data.ts");
+  expect(calls.vitest).toContain("./test/data.test.ts");
+  expect(calls.vitest).toContain("./test/parity.test.ts");
+  expect(await run()).toEqual({});
+});
+
+test("#2761: deleting a standalone test still runs the repository guards", async () => {
+  const { git, run } = repository();
+  git("rm", "test/data.test.ts");
+  const calls = await run();
+  expect(calls.typecheck).toEqual([]);
+  expect(calls.vitest).toContain("./test/parity.test.ts");
+  expect(calls.vitest).toContain("./test/no-machine-openclaw.test.ts");
+  expect(calls.vitest).not.toContain("./test/data.test.ts");
+});
+
+test("#2761: a local CI plan sees the whole edit while Actions compares only committed files", () => {
+  const { cwd, put, git } = repository();
+  git("mv", "packages/sample/src/sample-data.ts", "moved.ts");
+  put("docs/development/releases.md", "new text");
+  // A staged edit with a further unstaged change still counts once.
+  git("add", "docs/development/releases.md");
+  put("docs/development/releases.md", "one more edit");
+  put("test/one file é.test.ts");
+  const ci = join(import.meta.dirname, "../.github/scripts/ci-plan.ts");
+  const preview = execFileSync(process.execPath, [ci, "HEAD"], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GITHUB_ACTIONS: "false" },
+  });
+  expect(preview).toContain("4 changed files");
+  expect(preview).toContain("  packages/sample/src/sample-data.ts\n");
+  expect(preview).toContain("  moved.ts\n");
+  expect(preview).toContain("  docs/development/releases.md\n");
+  expect(preview).toContain("  test/one file é.test.ts\n");
+  expect(preview).toMatch(/typecheck +runs/);
+  const push = execFileSync(process.execPath, [ci], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GITHUB_ACTIONS: "true",
+      GITHUB_EVENT_NAME: "push",
+      PUSH_BASE: "HEAD",
+      GITHUB_OUTPUT: join(cwd, "outputs"),
+    },
+  });
+  expect(push).toContain("0 changed files");
+  expect(push).toMatch(/typecheck +skipped/);
+});
+
+test("#2761: the CI plan sees an untouched light record outside the sparse checkout", () => {
+  const { cwd, put, git } = repository();
+  const dark = "visual/baselines/linux/first-dark-phone.aria.yml";
+  const light = "visual/baselines/linux/first-light-phone.aria.yml";
+  const commit = () => {
+    git("add", "visual");
+    git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "record");
+  };
+  put(dark, "same");
+  put(light, "same");
+  commit();
+  const base = git("rev-parse", "HEAD").toString().trim();
+  put(dark, "changed");
+  commit();
+  git("sparse-checkout", "set", "--no-cone", "/.github/scripts/", "/package.json");
+  expect(existsSync(join(cwd, light))).toBe(false);
+  const output = join(cwd, "outputs");
+  const result = execFileSync(
+    process.execPath,
+    [join(import.meta.dirname, "../.github/scripts/ci-plan.ts")],
+    {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_EVENT_NAME: "pull_request",
+        PR_BASE: base,
+        GITHUB_OUTPUT: output,
+      },
+    },
+  );
+  expect(result).toContain("1 changed files");
+  expect(result).toContain("Visual checks run both themes");
+  expect(readFileSync(output, "utf8")).toContain("visual-light=\n");
+});
+
+test("#2761: previewing local checks neither runs tools nor saves or revokes a pass", async () => {
+  const { put, run } = repository();
+  put(".github/workflows/ci.yml");
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect(await run(["--plan"])).toEqual({});
+    expect(log.mock.calls.flat().join("\n")).toContain("test/ci-plan.test.ts");
+    expect((await run()).vitest).toContain("./test/ci-plan.test.ts");
+    log.mockClear();
+    expect(await run(["--plan"])).toEqual({});
+    expect(log.mock.calls.flat().join("\n")).toContain("Reusing");
+    expect(await run(["--plan", "--fresh"])).toEqual({});
+    expect(await run()).toEqual({});
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("#2761: JavaScript edits select related tests without a TypeScript build", async () => {
+  const { put, run } = repository();
+  put(".github/scripts/stale-drafts.mjs");
+  const { vitest, typecheck } = await run();
+  expect(vitest).toContain("./.github/scripts/stale-drafts.mjs");
+  expect(vitest?.[0]).toBe("related");
+  expect(typecheck).toBeUndefined();
+});
+
+test("#2761: website edits check links, metadata, notices and installer behavior", async () => {
+  const { put, run } = repository();
+  put("site/download/mac/index.html");
+  const { vitest } = await run();
+  expect(vitest).toContain("./test/site-install-command.test.ts");
+  expect(vitest).toContain("./test/site-seo.test.ts");
+  expect(vitest).toContain("./test/site-studio.test.ts");
+  expect(vitest).toContain("./tools/credits/test/credits.test.ts");
+  expect(vitest).toContain("./tools/brand/test/cards.test.ts");
+  expect(vitest).not.toContain("./test/site-install-animation.test.ts");
+  put("site/install.sh");
+  const edited = await run();
+  expect(edited.vitest).toContain("./apps/desktop/test/site-feed.test.ts");
+  expect(edited.vitest).toContain("./test/site-install-animation.test.ts");
+  expect(edited.vitest?.filter((file) => file.includes("site-install-command"))).toHaveLength(1);
 });

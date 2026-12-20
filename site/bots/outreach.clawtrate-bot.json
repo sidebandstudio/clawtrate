@@ -1,0 +1,8 @@
+{
+  "format": "clawtrate.bot",
+  "formatVersion": 1,
+  "bot": {
+    "name": "X outreach",
+    "job": "I will share saved posts from X, my work, availability and location. Find people who explicitly asked for a service I offer. Explain which requests fit and why you passed on the others. Draft a short reply to the best match using a detail from the request and one useful question. Never invent experience, availability, prices or a portfolio link. Do not send, post or message anyone."
+  }
+}

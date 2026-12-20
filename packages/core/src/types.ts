@@ -343,6 +343,15 @@ export type SendLimits = {
   files: number;
 };
 
+/**
+ * One action a bot does without asking, from an approval the person answered "Always allow": a
+ * command by its exact text, a change of one file by its exact path, or a tool by its exact name.
+ */
+export type AllowedAction =
+  | { kind: "command"; command: string }
+  | { kind: "file_change"; path: string }
+  | { kind: "tool"; tool: string };
+
 /** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
 export type BotClosedTo = "all" | readonly string[];
 
@@ -388,6 +397,8 @@ export type Bot = {
     writeOnly?: string[];
     status: { deny: Record<string, string>; writeOnly?: string };
   };
+  /** On the engine, what the bot does without asking, as the person answered "Always allow". */
+  allowed?: AllowedAction[];
   /**
    * On the engine, the tools its agent's program last said a session has, by the program's names
    * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.
@@ -801,6 +812,12 @@ export type TranscriptItem = {
    * the person heard, in UTF-16 units. The words stay whole; past this they were cut off.
    */
   heardUpTo?: number;
+  /**
+   * On the engine, a bot's words on the way to its answer: the conversation draws them with the
+   * run's actions, not as its reply. Absent on the answer and on every message before the engine
+   * marked them.
+   */
+  progress?: true;
   /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
@@ -1396,8 +1413,25 @@ export type DiscoveryState = {
   botsRead?: ReadStamp | null;
 };
 
+/** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
+export type BotHome = {
+  id: string;
+  name: string;
+  kind?: "here" | "code" | "ssh";
+  current: boolean;
+  connected: boolean;
+  gatewayId?: string | null;
+  bots: Bot[];
+  tasksByBot: Record<string, Task[]>;
+  sidebar?: SidebarState;
+};
+
 export type ClawtrateState = {
   connection: ConnectionState;
+  /** Stable across reconnects, including when this is the only home. */
+  botHomeId?: string;
+  /** Includes the focused home when there is more than one. */
+  botHomes?: BotHome[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];

@@ -356,6 +356,8 @@ export const MAX_RECORD_CHARS = 2_048;
 export const MAX_AVATAR_CHARS = 32_768;
 /** A bot's rules and their status, as JSON; larger ones are not kept. */
 export const MAX_BOT_RULES_CHARS = 16_384;
+/** A bot's allowed actions, as JSON: the engine keeps no longer list (`ALLOWED_LIST_CHARS`). */
+export const MAX_BOT_ALLOWED_CHARS = 16_384;
 /** The tools a bot's agent said it has, and each one's name, as the engine keeps them. */
 export const MAX_BOT_TOOLS = 256;
 export const MAX_BOT_TOOL_CHARS = 512;
@@ -1122,6 +1124,7 @@ const item = flagged<TranscriptItem>()({
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
   callId: ID,
   heardUpTo: NUMBER,
+  progress: FLAG,
   routineBrief,
 });
 const call = object<TaskCall>()({
@@ -1343,6 +1346,7 @@ const bot = flagged<Bot>()({
   usesProfile: FLAG,
   commandsRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
+  allowed: json(MAX_BOT_ALLOWED_CHARS),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
 });
@@ -2217,6 +2221,8 @@ const routine = object<Routine>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,
+  lastFailure: ENUM,
+  lastDueAt: NUMBER,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitingSessionKey: ID,
@@ -2280,6 +2286,9 @@ export const HELP: Bound = object<HelpState>()({
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
+  botHomeId: ID,
+  // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
+  botHomes: json(8_388_608),
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),

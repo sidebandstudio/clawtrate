@@ -165,7 +165,7 @@ describe("chat on the engine", () => {
 
     const approval = await until(me.client, (state) => state.transcripts[key]?.approvals[0]);
     expect(approval.plugin?.title).toBe("Water it?");
-    expect(approval.allowedDecisions).toEqual(["allow-once", "allow-always", "deny"]);
+    expect(approval.allowedDecisions).toEqual(["allow-once", "deny"]);
     await me.apply({
       type: "resolveApproval",
       key,

@@ -1,7 +1,7 @@
 - status
 - navigation "Bots":
   - text: Clawtrate
-  - button "Updating engine…" [disabled]
+  - button "Updating engine…"
   - button "Search"
   - list:
     - listitem:

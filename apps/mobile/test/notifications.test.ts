@@ -109,7 +109,7 @@ vi.mock("../src/host/index.ts", () => {
     devEngine: null,
     keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
     engineSessions: {
-      read: () => host.session,
+      read: () => (host.session ? [host.session] : []),
       save: async (session) => {
         host.session = session;
       },

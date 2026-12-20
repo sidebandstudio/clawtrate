@@ -4,6 +4,7 @@
 // decided on was cut and has not been read whole.
 
 import {
+  allowedActionOf,
   decisionRefusal,
   type ApprovalCard as Approval,
   type ApprovalDecision,
@@ -32,6 +33,8 @@ import {
 import { settlingRaw } from "./raw.ts";
 import { availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { alwaysAllowedLine } from "../bots/rule-words.ts";
+import { requestBotSettings } from "../bots/settings-request.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -151,8 +154,8 @@ function FullRequest({
       onToggle={(event) => onToggle?.((event.currentTarget as HTMLDetailsElement).open)}
     >
       <summary>
-        <span className="when-closed">Show full request</span>
-        <span className="when-open">Hide full request</span>
+        <span className="when-closed">{view.engine ? "Details" : "Show full request"}</span>
+        <span className="when-open">{view.engine ? "Hide details" : "Hide full request"}</span>
         <ChevronIcon className="chevron" />
       </summary>
       <div className="request-inset" data-whole={whole ? "true" : undefined}>
@@ -307,6 +310,35 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
         )}
         {mac && <ComputerActions card={card} remote={remote} install={install} />}
       </section>
+    );
+  }
+
+  const allowed = card.decision === "allow-always" ? allowedActionOf(card.action) : null;
+  if (card.status === "allowed" && view.engine && allowed) {
+    const bot = env.bot;
+    return (
+      <p
+        className="request-always"
+        data-testid="approval-card"
+        data-state="allowed"
+        id={domId}
+        role="status"
+        tabIndex={-1}
+        ref={(node) => {
+          resolvedLine.current = node;
+        }}
+      >
+        {alwaysAllowedLine(bot?.name ?? "The bot", allowed)}{" "}
+        {bot && (
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => requestBotSettings(bot.id, "rules")}
+          >
+            Rules
+          </button>
+        )}
+      </p>
     );
   }
 
@@ -553,7 +585,7 @@ function PendingApproval({
       aria-disabled={decisionRefusal(card, "deny") !== null || undefined}
       onClick={() => decide("deny")}
     >
-      {denySending ? "Sending…" : "Deny"}
+      {denySending ? "Sending…" : view.engine ? "Don't allow" : "Deny"}
     </button>
   );
 
@@ -638,12 +670,13 @@ function PendingApproval({
       ref={alwaysButton}
       type="button"
       className="button"
-      aria-expanded={formOpen}
+      aria-expanded={view.engine ? undefined : formOpen}
+      data-decision="allow-always"
       disabled={away}
       aria-disabled={sending || undefined}
-      onClick={() => !sending && openForm()}
+      onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
     >
-      Always allow…
+      {view.engine ? "Always allow" : "Always allow…"}
     </button>
   );
 
@@ -669,21 +702,26 @@ function PendingApproval({
     >
       <header className="request-head">
         <h2 className="request-title">{view.title}</h2>
-        <span className="tag" data-tone="warn">
-          Needs approval
-        </span>
-      </header>
-      <p className="request-summary">
-        {view.summary.lead}
-        {view.summary.code && (
-          <code className="request-code" title={view.summary.codeFull ?? undefined}>
-            {view.summary.code}
-          </code>
+        {/* The title says it already; the call is behind Details. */}
+        {!view.engine && (
+          <span className="tag" data-tone="warn">
+            Needs approval
+          </span>
         )}
-        {view.summary.middle}
-        {view.summary.machine && <b>{view.summary.machine}</b>}
-        {view.summary.code && view.summary.lead ? "." : ""}
-      </p>
+      </header>
+      {!view.engine && (
+        <p className="request-summary">
+          {view.summary.lead}
+          {view.summary.code && (
+            <code className="request-code" title={view.summary.codeFull ?? undefined}>
+              {view.summary.code}
+            </code>
+          )}
+          {view.summary.middle}
+          {view.summary.machine && <b>{view.summary.machine}</b>}
+          {view.summary.code && view.summary.lead ? "." : ""}
+        </p>
+      )}
       {view.reason && <p className="request-reason">{view.reason}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (

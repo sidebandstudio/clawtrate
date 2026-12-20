@@ -442,6 +442,16 @@ function NoticeShelf({ notesHost, children }: { notesHost: HTMLElement; children
   );
 }
 
+// Kept in this window: a send from another window of the app reaches the same outbox, and must
+// not move a reader here.
+const sentListeners = new Set<(taskKey: string) => void>();
+
+/** Called with the conversation's key each time this window's composer sends to it. */
+export function onComposerSent(listener: (taskKey: string) => void): () => void {
+  sentListeners.add(listener);
+  return () => sentListeners.delete(listener);
+}
+
 export function Composer({
   bot,
   gateway,
@@ -1130,6 +1140,7 @@ export function Composer({
           onAnnounce("Started as a new task");
           return;
         }
+        for (const listener of [...sentListeners]) listener(taskKey);
         await bridge.invoke({
           type: "sendMessage",
           key: taskKey,

@@ -250,10 +250,11 @@ export const ENGINE_WORK_ASKER = "Reads up, then asks which bed comes first.";
 export const ENGINE_BED = "Which bed should I water first?";
 /**
  * The job of a bot whose agent asks to run `ENGINE_TO_APPROVE` and waits for the approval. It asks
- * as Claude Code's adapter does: the command itself, and what it is.
+ * as Claude Code's adapter does: the exact command, with its description as the reason.
  */
 export const ENGINE_APPROVER = "Asks before it clears anything away.";
 export const ENGINE_TO_APPROVE = "rm -rf build";
+export const ENGINE_APPROVE_REASON = "Clear the old build before the next one.";
 
 /**
  * The job of a bot whose turn calls the engine's `make_bot` with `ENGINE_MADE`, refused in any task
@@ -410,7 +411,12 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
             { id: "accept", label: "Allow" },
             { id: "decline", label: "Deny" },
           ],
-          action: { kind: "command", command: ENGINE_TO_APPROVE },
+          action: {
+            kind: "command",
+            command: ENGINE_TO_APPROVE,
+            reason: ENGINE_APPROVE_REASON,
+            exact: true,
+          },
         },
         say("Cleared."),
       ],
@@ -1030,12 +1036,14 @@ export const ENGINE_NEWEST = "99.0.0";
  * `ENGINE_NEWEST`, and it refuses the update itself as on an engine not installed from a release,
  * which this one isn't.
  */
-const behindUpdate: StartUpdate = async (args) =>
-  JSON.stringify(
-    args.includes("--check")
-      ? { available: ENGINE_NEWEST, current: "0.1.0" }
-      : { refused: "not-packaged" },
-  );
+function behindUpdate(finish: Promise<void>): StartUpdate {
+  return async (args) => {
+    if (args.includes("--check"))
+      return JSON.stringify({ available: ENGINE_NEWEST, current: "0.1.0" });
+    await finish;
+    return JSON.stringify({ refused: "not-packaged" });
+  };
+}
 
 /**
  * An engine of a check's own, started where the check runs, whose update program is the stand-in
@@ -1045,6 +1053,7 @@ const behindUpdate: StartUpdate = async (args) =>
 export async function serveBehindEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-behind-"));
   const credential = randomBytes(32).toString("base64url");
+  const finish = Promise.withResolvers<void>();
   try {
     const engine = await startEngine({
       home: join(home, "engine"),
@@ -1052,12 +1061,14 @@ export async function serveBehindEngine() {
       agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
       env: {},
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
-      update: behindUpdate,
+      update: behindUpdate(finish.promise),
     });
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
+      finishUpdate: finish.resolve,
       close: async () => {
+        finish.resolve();
         await engine.close();
         rmSync(home, { recursive: true, force: true });
       },

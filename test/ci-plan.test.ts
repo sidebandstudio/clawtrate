@@ -19,6 +19,7 @@ import {
   plan,
   SWITCHES,
   verdict,
+  visualLight,
   VISUAL_ENGINE_PATHS,
   type Plan,
   type Run,
@@ -30,7 +31,8 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 };
 
 type Job = { needs?: string | string[]; if?: string; name?: string; steps: { run?: string }[] };
-const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
+const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+const workflow = yaml.load(ci) as {
   on: Record<string, unknown>;
   jobs: Record<string, Job>;
 };
@@ -224,6 +226,13 @@ describe("the plan", () => {
     expect(pr(["test/temp-dir.ts"])["e2e-engine"]).toBe(true);
   });
 
+  it("#2761: package unit tests run only the jobs that use them", () => {
+    const tests = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(pr(tests)).toEqual({ ...UNIT_ONLY, code: true, windows: true });
+    const source = "packages/engine/src/wire/frames.ts";
+    expect(pr([...tests, source])).toEqual(pr([source]));
+  });
+
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,
@@ -386,7 +395,12 @@ describe("what the skipped jobs run", () => {
       ...tracked("e2e-engine/*.ts"),
       "apps/desktop/src/web-host/main.ts",
     ];
-    expect(inside(MOBILE_PATHS, reached(entries, { packages: true }))).toEqual([]);
+    const imports = reached(entries, { packages: true });
+    expect(inside(MOBILE_PATHS, imports)).toEqual([]);
+    const unit = tracked(":(glob)packages/*/test/**/*.test.ts");
+    expect(unit.filter((file) => pr([file]).windows)).toEqual(
+      unit.filter((file) => imports.has(file)),
+    );
   });
 });
 
@@ -400,6 +414,38 @@ describe("ci.yml", () => {
       const output = SWITCHES[job as keyof typeof SWITCHES];
       expect(workflow.jobs[job]!.if, job).toBe(`needs.changes.outputs.${output} == 'true'`);
     }
+  });
+
+  it("#2761: plans from the event commits with only the scripts and package manifest checked out", () => {
+    expect(workflow.jobs.changes!.steps[0]).toMatchObject({
+      with: {
+        "fetch-depth": 2,
+        "sparse-checkout": "/.github/scripts/\n/package.json\n",
+        "sparse-checkout-cone-mode": false,
+      },
+    });
+    expect(ci).toContain("PR_BASE: ${{ github.event.pull_request.base.sha }}");
+  });
+
+  it("#2761: checks both themes when a pull request updates only one record of a pair", () => {
+    const light = "visual/baselines/linux/settings-light-phone.aria.yml";
+    const dark = "visual/baselines/linux/settings-dark-phone.aria.yml";
+    for (const event of ["pull_request", "merge_group"]) {
+      const mode = (files: string[] | null, present = true) =>
+        visualLight({ event, files }, () => present);
+      expect(mode([dark])).toBe("");
+      expect(mode([light])).toBe("");
+      expect(mode([light, dark], false)).toBe("");
+      expect(mode(null)).toBe("");
+      expect(mode([dark, light])).toBe("twinless");
+      expect(mode([dark], false)).toBe("twinless");
+      expect(mode(["packages/ui/src/example.ts"])).toBe("twinless");
+    }
+    for (const event of ["push", "schedule", "workflow_dispatch"])
+      expect(visualLight({ event, files: [light, dark] })).toBe("");
+    expect(ci).toContain("visual-light: ${{ steps.plan.outputs.visual-light }}");
+    expect(ci).toContain("CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}");
+    expect(ci.match(/CLAWTRATE_VISUAL_LIGHT/g)).toHaveLength(1);
   });
 
   it("ends in one check that needs every other job", () => {

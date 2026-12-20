@@ -97,8 +97,10 @@ import {
   TrailingCards,
 } from "./cards/index.ts";
 import { approvalView, questionName } from "./cards/model.ts";
+import { cardDomId } from "./cards/placement.ts";
 import {
   Composer,
+  onComposerSent,
   reachable,
   type AddDraft,
   type AttachFiles,
@@ -573,6 +575,7 @@ const TranscriptView = memo(function TranscriptView({
   onAnnounce,
   wrap,
   whole,
+  approvalInView,
 }: {
   exchanges: ThemeExchange[];
   task: Task;
@@ -585,6 +588,8 @@ const TranscriptView = memo(function TranscriptView({
   wrap: HTMLDivElement | null;
   /** Something looks for a message in the transcript, such as Find: every message is drawn. */
   whole: boolean;
+  /** The approval "Needs you" points at is on screen, so the pill doesn't repeat it. */
+  approvalInView: boolean;
 }) {
   const reading = useReading();
   const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
@@ -1044,6 +1049,15 @@ const TranscriptView = memo(function TranscriptView({
     setSeenActivity(activity);
   }, [activity, toEnd]);
 
+  // A message the person sends from here shows, even while they were reading older ones.
+  useEffect(
+    () =>
+      onComposerSent((key) => {
+        if (key === task.key) jumpToLatest();
+      }),
+    [task.key, jumpToLatest],
+  );
+
   // A question asked from the reading view lands here: the latest message, the question in view.
   useEffect(
     () =>
@@ -1176,6 +1190,8 @@ const TranscriptView = memo(function TranscriptView({
         earlier = [];
         continue;
       }
+      // A progress note is drawn in its run's list, beside its actions, unless thinking is shown.
+      if (item.progress && !commandsShown && !thinkingShown) continue;
       if (item.role === "user") {
         // What ended the turn before this message sits under that turn: above the time
         // that introduces this message, which is not when that turn's work happened.
@@ -1366,7 +1382,7 @@ const TranscriptView = memo(function TranscriptView({
                 </MessageProvider>
               </WholeReadsProvider>
             )}
-            {live.needsYou && !atEnd ? (
+            {live.needsYou && !atEnd && !approvalInView ? (
               <button
                 type="button"
                 className="jump-latest"
@@ -2274,6 +2290,21 @@ export function Conversation({
     const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
     if (oldest) focusPending(oldest);
   }, [transcript, canApprove, canAnswer]);
+  // While the approval itself is on screen, the "Needs you" pill doesn't repeat it. The strip
+  // above the box stays, so the card doesn't move as it comes into view (#3576).
+  const oldestCard = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
+  const approvalDomId = oldestCard?.kind === "approval" ? cardDomId(oldestCard) : null;
+  const [approvalInView, setApprovalInView] = useState(false);
+  useEffect(() => {
+    setApprovalInView(false);
+    const element = approvalDomId === null ? null : document.getElementById(approvalDomId);
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) =>
+      setApprovalInView(entries.some((entry) => entry.isIntersecting)),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [approvalDomId]);
   // A chosen notification's card (notifications.md, section 4): once the task holds a card that
   // waits, it comes into view and takes focus, as Review does. The wait ends with another task,
   // or once the task is read and no longer waits.
@@ -2683,6 +2714,7 @@ export function Conversation({
         transcript={transcript}
         wrap={transcriptWrap}
         whole={finding || revealing}
+        approvalInView={approvalInView}
         liveOptions={liveOptions}
         onAnnounce={onAnnounce}
         note={
