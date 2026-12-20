@@ -4373,18 +4373,27 @@ describe("the iOS app", () => {
       await steps("engine-update-offer", [
         waitFor({ id: "home" }, 120_000),
         ...openSettings,
-        waitFor({ id: "engine-update-open", text: lit(`Update engine, ${ENGINE_NEWEST}`) }, 30_000),
+        waitFor(
+          {
+            id: "engine-update-open",
+            text: `${lit("Update Clawtrate on ")}.*${lit(`, ${ENGINE_NEWEST}`)}`,
+          },
+          30_000,
+        ),
         still,
       ]);
       await shoot("engine-update-offer", "dark");
       await steps("engine-update-ready", [
         tap({ id: "engine-update-open" }),
         waitFor(
-          { id: "engine-update-title", text: lit(`Engine ${ENGINE_NEWEST} is available`) },
+          {
+            id: "engine-update-title",
+            text: `${lit(`Clawtrate ${ENGINE_NEWEST} is available for `)}.*`,
+          },
           20_000,
         ),
-        see({ id: "engine-update-line", text: `${lit("Updating restarts the engine on ")}.*` }),
-        see({ id: "engine-update-start", text: "Update engine" }),
+        see({ id: "engine-update-line", text: `${lit("Updating restarts Clawtrate on ")}.*` }),
+        see({ id: "engine-update-start", text: `${lit("Update Clawtrate on ")}.*` }),
         still,
       ]);
       await shoot("engine-update-ready", "dark");
@@ -4392,7 +4401,7 @@ describe("the iOS app", () => {
       // across a change of display. The app never gets an invented percentage or timeout.
       await steps("engine-update-running", [
         tap({ id: "engine-update-start" }),
-        waitFor({ id: "engine-update-title", text: `${lit("Updating the engine on ")}.*` }, 30_000),
+        waitFor({ id: "engine-update-title", text: `${lit("Updating Clawtrate on ")}.*` }, 30_000),
         see({ id: "engine-update-line", text: lit("Downloading and checking the new version.") }),
         notSee({ id: "engine-update-start" }),
       ]);
@@ -4401,12 +4410,13 @@ describe("the iOS app", () => {
       behind.finishUpdate();
       // The stand-in refuses the update as an engine not installed from a release would.
       await steps("engine-update-not-packaged", [
-        waitFor({ id: "engine-update-title", text: lit("Couldn't update the engine.") }, 60_000),
+        waitFor(
+          { id: "engine-update-title", text: `${lit("Couldn't update Clawtrate on ")}.*` },
+          60_000,
+        ),
         see({
           id: "engine-update-line",
-          text: lit(
-            "This engine wasn't installed from a release, so update it the way it was installed.",
-          ),
+          text: `${lit("Clawtrate on ")}.*${lit(" wasn't installed from a release, so update it the way it was installed.")}`,
         }),
         notSee({ id: "engine-update-again" }),
         still,

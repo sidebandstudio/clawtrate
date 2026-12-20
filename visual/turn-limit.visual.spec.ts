@@ -41,13 +41,13 @@ test.describe("the turn time limit", () => {
     await expect(limit).toHaveValue("50");
     // A stop at the limit is asked of the gateway, and the turn ends with a note naming the limit.
     await expect(limit).toHaveAccessibleDescription(
-      "At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts.",
+      "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts.",
     );
     await expect(limit).not.toHaveAccessibleDescription(/is stopped so it does not hang/);
     await limit.fill("0");
     await page.keyboard.press("Enter");
     await expect(settings.getByRole("alert")).toHaveText(
-      "A turn time limit is a whole number of minutes from 1 to 1440.",
+      "Use a whole number of minutes from 1 to 1440.",
     );
     await limit.fill("20");
     await page.keyboard.press("Enter");
@@ -125,9 +125,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .fill("0");
       await page.keyboard.press("Enter");
       const error = settings.getByRole("alert");
-      await expect(error).toHaveText(
-        "A turn time limit is a whole number of minutes from 1 to 1440.",
-      );
+      await expect(error).toHaveText("Use a whole number of minutes from 1 to 1440.");
       expect(
         await error.evaluate((node) => {
           const style = getComputedStyle(node);

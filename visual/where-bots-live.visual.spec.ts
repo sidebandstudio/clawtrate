@@ -275,7 +275,7 @@ const STOPS: [string, Record<string, unknown>, string][] = [
   [
     "no-package",
     { reach: REACHED, look: LOOKED, install: { state: "no-package" } },
-    "This build of Clawtrate can't set up other machines.",
+    "This build of Clawtrate can't set up other computers.",
   ],
   [
     "keep-running-failed",

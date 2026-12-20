@@ -454,7 +454,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           );
         });
       });
-      const sections = await settings.locator(".b-nav-item").allTextContents();
+      // Your iPhone is a way into Computers, not a section: its own check is #3737's.
+      const sections = await settings
+        .locator(".b-nav-item:not([data-testid='settings-your-phone'])")
+        .allTextContents();
       expect(sections.length).toBeGreaterThan(3);
       for (const name of sections) {
         const item = settings.locator(".b-nav-item").filter({ hasText: name }).first();
