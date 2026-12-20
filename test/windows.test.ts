@@ -120,22 +120,71 @@ it("records a failed read by its exit status or error code, never its script or 
   expect(JSON.stringify(reads)).not.toMatch(/Add-Type|powershell|Users|\$env/i);
 });
 
-it("lists every process with its parent and command line, and bounds the query with a timeout", () => {
+it("#311: asks CIM only for the packaged app's direct children and bounds the query", () => {
   vi.mocked(execFileSync).mockReturnValueOnce(
     JSON.stringify([
-      { ProcessId: 4, ParentProcessId: 0, CommandLine: null },
+      { ProcessId: 804, ParentProcessId: 700, CommandLine: null },
       { ProcessId: 812, ParentProcessId: 700, CommandLine: "stand-in.exe --type=renderer" },
     ]) + "\r\n",
   );
-  expect(windowsProcesses()).toEqual([
-    { pid: 4, ppid: 0, command: "" },
+  expect(windowsProcesses(undefined, { parent: 700 })).toEqual([
+    { pid: 804, ppid: 700, command: "" },
     { pid: 812, ppid: 700, command: "stand-in.exe --type=renderer" },
   ]);
-  expect(vi.mocked(execFileSync).mock.calls[0]![2]).toMatchObject({
+  const [, args, options] = vi.mocked(execFileSync).mock.lastCall!;
+  expect(args![3]).toContain('Get-CimInstance Win32_Process -Filter "ParentProcessId = 700"');
+  expect(options).toMatchObject({
     timeout: 5_000,
     killSignal: "SIGKILL",
   });
 });
+
+it("#311: rejects a missing scope, invalid PIDs and unsafe sandbox names before asking CIM", () => {
+  expect(() => Reflect.apply(windowsProcesses, undefined, [])).toThrow();
+  const dir = "X:\\run\\clawtrate-setup-Abc123\\app-data";
+  for (const pid of [0, -1, 0.5, Number.NaN, Infinity, 0x1_0000_0000]) {
+    expect(() => windowsProcesses(undefined, { parent: pid })).toThrow("invalid process id");
+    expect(() => windowsProcesses(undefined, { app: pid })).toThrow("invalid process id");
+    expect(() => windowsProcesses(undefined, { dir, helper: pid })).toThrow("invalid process id");
+  }
+  for (const name of [
+    "other-Abc123",
+    "clawtrate-setup-",
+    "clawtrate-e2e-Abc1234",
+    "spelling-Abc12%",
+    "spelling-Abc12_",
+    "spelling-Abc[0]",
+    "spelling-Abc12'",
+  ]) {
+    expect(() => windowsProcesses(undefined, { dir: `X:\\run\\${name}\\data` })).toThrow(
+      "invalid process list sandbox",
+    );
+  }
+  expect(execFileSync).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["clawtrate-e2e-Abc123", "user-data"],
+  ["clawtrate-setup-Xx1234", "app-data"],
+  ["spelling-xYz456", "data"],
+])(
+  "#311: scopes the folder query to %s and keeps paths out of the script and WQL",
+  (sandbox, leaf) => {
+    const dir = `X:\\run's [%_]\\${sandbox}\\${leaf}`;
+    vi.mocked(execFileSync).mockReturnValueOnce("[]");
+    expect(windowsProcesses(123, { dir })).toEqual([]);
+    const [, args, options] = vi.mocked(execFileSync).mock.lastCall!;
+    const script = args![3]!;
+    expect(script).toContain(
+      `Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%$env:CLAWTRATE_CHECK_SANDBOX%'"`,
+    );
+    expect(script).not.toContain(sandbox);
+    const env = (options as ChildProcesses.ExecFileSyncOptions).env!;
+    expect(env.CLAWTRATE_CHECK_SANDBOX).toBe(sandbox);
+    expect(env.CLAWTRATE_CHECK_FOLDER).toBe(dir);
+    expect(options).toMatchObject({ timeout: 123, stdio: ["ignore", "pipe", "ignore"] });
+  },
+);
 
 it("throws when the process list times out or fails, never returns a list", () => {
   for (const failure of [
@@ -145,7 +194,7 @@ it("throws when the process list times out or fails, never returns a list", () =
     vi.mocked(execFileSync).mockImplementationOnce(() => {
       throw failure;
     });
-    expect(() => windowsProcesses()).toThrow(failure);
+    expect(() => windowsProcesses(undefined, { parent: 4 })).toThrow(failure);
   }
 });
 
@@ -157,7 +206,7 @@ it("bounds the process list's query by the time it is given, at most 5 seconds a
     [1, 1],
   ] as const) {
     vi.mocked(execFileSync).mockReturnValueOnce("[]");
-    windowsProcesses(given);
+    windowsProcesses(given, { parent: 4 });
     expect(vi.mocked(execFileSync).mock.lastCall![2]).toMatchObject({
       timeout: limit,
       stdio: ["ignore", "pipe", "ignore"],
@@ -165,7 +214,7 @@ it("bounds the process list's query by the time it is given, at most 5 seconds a
   }
   // execFileSync takes 0 as no limit at all, and whole milliseconds alone: none of these runs.
   for (const given of [0, -1, 0.5, Number.NaN])
-    expect(() => windowsProcesses(given)).toThrow(RangeError);
+    expect(() => windowsProcesses(given, { parent: 4 })).toThrow(RangeError);
   expect(execFileSync).toHaveBeenCalledTimes(4);
   vi.mocked(execFileSync).mockReturnValueOnce("title").mockReturnValueOnce("absent");
   mainWindowTitle(4);
@@ -180,7 +229,7 @@ it.runIf(process.platform === "win32")(
   "ends the process list's script with an error, not the part listed, when the query reports one",
   async () => {
     vi.mocked(execFileSync).mockReturnValueOnce("[]");
-    windowsProcesses();
+    windowsProcesses(undefined, { parent: 4 });
     const script = vi.mocked(execFileSync).mock.calls[0]![1]![3]!;
     const { spawnSync } = await vi.importActual<typeof ChildProcesses>("node:child_process");
     const run = (error: string) =>
@@ -190,7 +239,13 @@ it.runIf(process.platform === "win32")(
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `function Get-CimInstance { [pscustomobject]@{ ProcessId = 4; ParentProcessId = 0; CommandLine = $null }; [pscustomobject]@{ ProcessId = 8; ParentProcessId = 4; CommandLine = 'stand-in' }; ${error} }\n${script}`,
+          `function Get-CimInstance($ClassName, $Filter) {
+  if ($ClassName -ne 'Win32_Process' -or $Filter -ne 'ParentProcessId = 4') { throw 'unexpected filter' }
+  [pscustomobject]@{ ProcessId = 12; ParentProcessId = 4; CommandLine = $null }
+  [pscustomobject]@{ ProcessId = 8; ParentProcessId = 4; CommandLine = 'stand-in' }
+  ${error}
+}
+${script}`,
         ],
         { encoding: "utf8", timeout: 30_000 },
       );
@@ -201,9 +256,106 @@ it.runIf(process.platform === "win32")(
     const listed = run("");
     expect(listed.status).toBe(0);
     expect(JSON.parse(listed.stdout)).toEqual([
-      { ProcessId: 4, ParentProcessId: 0, CommandLine: null },
+      { ProcessId: 12, ParentProcessId: 4, CommandLine: null },
       { ProcessId: 8, ParentProcessId: 4, CommandLine: "stand-in" },
     ]);
   },
   40_000,
+);
+
+it.runIf(process.platform === "win32")(
+  "#311: the spelling query requires its sandbox and matches the full folder after CIM filters",
+  async () => {
+    const dir = "X:\\run's [%_]\\spelling-Abc123\\data";
+    vi.mocked(execFileSync).mockReturnValueOnce("[]");
+    windowsProcesses(undefined, { dir });
+    const [, args, options] = vi.mocked(execFileSync).mock.lastCall!;
+    const env = (options as ChildProcesses.ExecFileSyncOptions).env!;
+    const { spawnSync } = await vi.importActual<typeof ChildProcesses>("node:child_process");
+    const run = (sandbox: string | undefined) =>
+      spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `function Get-CimInstance($ClassName, $Filter) {
+  if ($Filter -cne "CommandLine LIKE '%spelling-Abc123%'") { throw 'unexpected filter' }
+  [pscustomobject]@{ ProcessId=16; ParentProcessId=4; CommandLine='other ' + $env:CLAWTRATE_CHECK_FOLDER + '2' }
+  [pscustomobject]@{ ProcessId=20; ParentProcessId=8; CommandLine='other spelling-Abc123' }
+  [pscustomobject]@{ ProcessId=24; ParentProcessId=8; CommandLine=$env:CLAWTRATE_CHECK_FOLDER.ToUpperInvariant() }
+}
+${args![3]}`,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 30_000,
+          env: { ...env, CLAWTRATE_CHECK_SANDBOX: sandbox },
+        },
+      );
+    const listed = run(env.CLAWTRATE_CHECK_SANDBOX);
+    expect(listed.status).toBe(0);
+    vi.mocked(execFileSync).mockReturnValueOnce(listed.stdout);
+    expect(windowsProcesses(undefined, { dir })).toEqual([
+      { pid: 16, ppid: 4, command: "", usesFolder: true },
+    ]);
+    const missing = run(undefined);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("missing process scope");
+    expect(missing.stdout).toBe("");
+  },
+  40_000,
+);
+
+it.runIf(process.platform === "win32")(
+  "#312: the Energy Saver queries keep exact creation times and send no command lines back",
+  async () => {
+    const { spawnSync } = await vi.importActual<typeof ChildProcesses>("node:child_process");
+    const read = (scope: Parameters<typeof windowsProcesses>[1]) => {
+      vi.mocked(execFileSync).mockReturnValueOnce("[]");
+      windowsProcesses(800, scope);
+      const [, args, options] = vi.mocked(execFileSync).mock.lastCall!;
+      expect(options).toMatchObject({
+        timeout: 800,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+      const run = spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `
+function Get-CimInstance($ClassName, $Filter) {
+  $launch = $Filter -eq 'ProcessId = 8 OR ParentProcessId = 8'
+  if (!$launch -and $Filter -cne "ProcessId = 12 OR CommandLine LIKE '%clawtrate-setup-Abc123%'") { throw 'unexpected filter' }
+  $created = [DateTime]::FromFileTimeUtc(134000000000000001L)
+  [pscustomobject]@{ ProcessId=12; ParentProcessId=8; CreationDate=$created; ExecutablePath='helper'; CommandLine='private' }
+  if (!$launch) {
+    [pscustomobject]@{ ProcessId=16; ParentProcessId=4; CreationDate=$created; CommandLine='private ' + $env:CLAWTRATE_CHECK_FOLDER + '\\debug.log' }
+    [pscustomobject]@{ ProcessId=20; ParentProcessId=4; CreationDate=$created; CommandLine=$env:CLAWTRATE_CHECK_FOLDER.ToUpperInvariant() }
+    [pscustomobject]@{ ProcessId=24; ParentProcessId=8; CreationDate=$created; CommandLine='private clawtrate-setup-Abc123' }
+  }
+}
+${args![3]}`,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 30_000,
+          env: (options as ChildProcesses.ExecFileSyncOptions).env,
+        },
+      );
+      expect(run.status).toBe(0);
+      expect(run.stdout).not.toMatch(/private|CommandLine|run folder/);
+      return JSON.parse(run.stdout);
+    };
+    const helper = { ProcessId: 12, ParentProcessId: 8, Created: "134000000000000001" };
+    expect(read({ app: 8 })).toEqual([{ ...helper, ExecutablePath: "helper" }]);
+    expect(read({ helper: 12, dir: "X:\\run folder\\clawtrate-setup-Abc123\\app-data" })).toEqual([
+      { ...helper, UsesFolder: false },
+      { ...helper, ProcessId: 16, ParentProcessId: 4, UsesFolder: true },
+    ]);
+  },
+  70_000,
 );

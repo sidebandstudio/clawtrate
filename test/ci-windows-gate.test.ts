@@ -50,6 +50,10 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["vitest.config.ts"],
   },
   {
+    step: "vitest run ./apps/desktop/test/windows-energy-saver.test.ts",
+    uses: ["vitest.config.ts", "apps/desktop/packaging/win/energy-saver.c"],
+  },
+  {
     step: "vitest run ./apps/desktop/test/update/windows-download-acl.test.ts",
     uses: ["vitest.config.ts"],
   },

@@ -36,7 +36,14 @@ import { gatedSpawn } from "../tools/dev-gateway/src/env.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { FORBIDDEN_PORTS } from "../e2e/global-setup.ts";
-import { askToClose, forceEnd, windowsProcesses } from "./windows.ts";
+import {
+  askToClose,
+  forceEnd,
+  observeEnergySaver,
+  windowsProcesses,
+  type EnergySaverProcess,
+  type WindowsProcess,
+} from "./windows.ts";
 import { exitOf, recordTeardownExit, type TeardownExit } from "./overlay-diagnostics.ts";
 import type { FullConfig } from "@playwright/test";
 import {
@@ -165,16 +172,21 @@ function preferencesForgetter(domain: string): () => string | null {
   };
 }
 
+function windowsUsing(rows: WindowsProcess[], dir: string): number[] {
+  return rows
+    .filter(
+      ({ pid, command, usesFolder }) =>
+        pid !== process.pid && (usesFolder ?? command.includes(dir)),
+    )
+    .map(({ pid }) => pid);
+}
+
 /**
- * The processes whose command line names `dir`: the app and its helpers, which all carry its data folder.
+ * The processes whose command line names `dir`: the app and its Chromium helpers.
  * On Windows the list's query may take `timeout` ms, at most its own 5 seconds.
  */
 export function processesUsing(dir: string, timeout?: number): number[] {
-  if (process.platform === "win32") {
-    return windowsProcesses(timeout)
-      .filter(({ pid, command }) => command.includes(dir) && pid !== process.pid)
-      .map(({ pid }) => pid);
-  }
+  if (process.platform === "win32") return windowsUsing(windowsProcesses(timeout, { dir }), dir);
   const out = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
   return out
     .split("\n")
@@ -473,11 +485,11 @@ function codeOf(error: unknown): string {
  * The Windows run: the packaged app alone, with a temporary data folder. No
  * development gateway runs on Windows, so there are no instances, no run
  * record and no listeners to protect. The app is asked to close the way
- * Windows asks at sign-out (a close message to its windows), and the run
- * fails if it or a helper is still running 15 seconds later. The app, if it
- * still runs then, is ended by its handle; nothing is ended by PID, so a helper
- * or any other process still listed with its data folder fails the run, named
- * by PID for a person to check. How the app had ended by then goes beside any
+ * Windows asks at sign-out (a close message to its windows). The app gets
+ * 15 seconds to exit, then its helpers get 10 seconds. Only the app can be
+ * ended by its handle. If the observed Energy Saver helper or a process naming
+ * the run's data folder remains, the run fails and reports its PID.
+ * How the app had ended by then goes beside any
  * taskbar overlay report in `outputDirs`.
  */
 async function windowsSetup(outputDirs: string[]) {
@@ -488,6 +500,20 @@ async function windowsSetup(outputDirs: string[]) {
   // The sandbox's data folder once it is written.
   let userData = join(realpathSync.native(dir), "user-data");
   let appProcess: ChildProcess | null = null;
+  let energySaver: EnergySaverProcess | undefined;
+
+  // One look for both kinds of helper, within the same deadline. A PID can
+  // be reused once the helper exits. Only its creation time tells them apart.
+  const remaining = (timeout?: number) => {
+    const observed = energySaver;
+    const rows = windowsProcesses(timeout, { helper: observed?.pid, dir: userData });
+    const saver =
+      observed &&
+      rows.find(
+        (row) => row.pid === observed.pid && (!row.created || row.created === observed.created),
+      );
+    return { using: windowsUsing(rows, userData), saver };
+  };
 
   /**
    * Ends whatever is left of the app and removes the folder, and returns what
@@ -539,7 +565,14 @@ async function windowsSetup(outputDirs: string[]) {
     }
     // This is the last look, so a list that cannot be read leaves what runs unknown, and is said so.
     try {
-      const left = processesUsing(userData).filter((pid) => pid !== held);
+      const { using, saver } = remaining();
+      const left = using.filter((pid) => pid !== held);
+      if (saver)
+        problems.push(
+          saver.created
+            ? `the Energy Saver helper (pid ${saver.pid}) is still running and was not ended`
+            : "could not confirm that the Energy Saver helper quit",
+        );
       if (left.length > 0)
         problems.push(
           `processes whose command line names the run's data folder are still running and were not ended: pid ${left.join(", ")}; check them by hand`,
@@ -595,7 +628,9 @@ async function windowsSetup(outputDirs: string[]) {
     try {
       for (;;) {
         const look = Math.floor(deadline - performance.now());
-        if (look < 1 || processesUsing(userData, look).length === 0) break;
+        if (look < 1) break;
+        const { using, saver } = remaining(look);
+        if (!saver && using.length === 0) break;
         const pause = Math.floor(deadline - performance.now());
         if (pause < 1) break;
         await sleep(Math.min(200, pause));
@@ -652,6 +687,7 @@ async function windowsSetup(outputDirs: string[]) {
     // and waits for no debugging port. Both listeners go once either event comes.
     await once(appProcess, "spawn");
     const port = await debuggingPort(userData, appProcess);
+    energySaver = await observeEnergySaver(app, appProcess.pid!);
     process.env.CLAWTRATE_PACKAGED_CDP = `http://127.0.0.1:${port}`;
     process.env.CLAWTRATE_PACKAGED_APP = app;
     process.env.CLAWTRATE_PACKAGED_USER_DATA = userData;

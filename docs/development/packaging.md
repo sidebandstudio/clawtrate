@@ -16,7 +16,9 @@ On macOS, `pnpm check:packaged` builds its own ad hoc signed app for the current
 
 ## On Windows
 
-Building the installer needs Node.js 26, pnpm 11 and git on x64 Windows; it needs neither the OpenClaw CLI nor administrator rights. Clone with LF line endings, because Prettier checks for them and Git for Windows converts to CRLF by default:
+On x64 Windows, install Node.js 26, pnpm 11 and Git. Install Visual Studio or Build Tools for Visual Studio, version 2022 or later. Select **Desktop development with C++** and include the MSVC x64/x86 build tools and a Windows SDK. The build uses `vswhere.exe` to find the compiler. You can build from a regular terminal without administrator rights or the OpenClaw CLI.
+
+Clone with LF line endings. Git for Windows converts to CRLF by default.
 
 ```bash
 git clone -c core.autocrlf=false <repository URL>
@@ -25,6 +27,8 @@ pnpm package:win
 ```
 
 `pnpm package:win` writes `apps/desktop/dist/Clawtrate-<version>-win-x64.exe`, the installer, and `apps/desktop/dist/win-unpacked`, the app it installs, which runs as it is. electron-builder downloads Electron into `%LOCALAPPDATA%\electron\Cache` and its NSIS and 7-Zip tools into `%LOCALAPPDATA%\electron-builder\Cache` (or `ELECTRON_BUILDER_CACHE`), about 175 MB together.
+
+`pnpm package:win` also compiles the [Energy Saver helper](../../apps/desktop/packaging/win/energy-saver.c) and places `ClawtrateEnergySaver.exe` beside `Clawtrate.exe`. When signing is enabled, electron-builder signs both executables.
 
 The release-candidate plan checks for Windows PE executable structure. Before upload, the Windows build job reads the PE header of `apps/desktop/dist/win-unpacked/Clawtrate.exe` and requires AMD64. The plan can carry that observation from the build record.
 

@@ -9,7 +9,7 @@ import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,6 +38,8 @@ type FakeWindow = {
 const recorded = vi.hoisted(() => ({
   calls: [] as string[],
   packaged: true,
+  watchPower: vi.fn<typeof LowPower.watchLowPower>(),
+  stopPower: vi.fn<() => void>(),
   /** The data folders a refused start under the test runner chose. */
   userData: [] as string[],
   /** What the app listens for, the IPC it answers, and the windows it made. */
@@ -85,7 +87,7 @@ vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
 // Startup reads no Low Power Mode here: the watch runs no tool, even on a Mac.
 vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof LowPower>()),
-  watchLowPower: () => () => {},
+  watchLowPower: recorded.watchPower,
 }));
 
 vi.mock("electron", () => {
@@ -345,6 +347,8 @@ let dataDir: string;
 beforeEach(() => {
   recorded.calls.length = 0;
   recorded.events.clear();
+  recorded.stopPower.mockReset();
+  recorded.watchPower.mockReset().mockReturnValue(recorded.stopPower);
   recorded.handlers.clear();
   recorded.windows.length = 0;
   recorded.menu = [];
@@ -399,6 +403,27 @@ it("passes the build's engine package to Machines at startup", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it.each([
+  ["win32", true],
+  ["win32", false],
+  ["darwin", true],
+  ["linux", true],
+] as const)(
+  "#312: the %s startup with packaged=%s watches power until quit",
+  async (os, packaged) => {
+    await startUp(os, packaged);
+    expect(recorded.watchPower).toHaveBeenCalledTimes(1);
+    expect(recorded.watchPower.mock.calls[0]![1].windowsHelper).toBe(
+      os === "win32" && packaged
+        ? join(dirname(process.execPath), "ClawtrateEnergySaver.exe")
+        : undefined,
+    );
+    expect(recorded.stopPower).not.toHaveBeenCalled();
+    emit("will-quit");
+    expect(recorded.stopPower).toHaveBeenCalledTimes(1);
+  },
+);
 
 describe("the AppUserModelID at startup", () => {
   it("is the bundle id in a packaged Windows app, set before any window is created", async () => {

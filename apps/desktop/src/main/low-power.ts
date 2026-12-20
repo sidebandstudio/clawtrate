@@ -1,10 +1,9 @@
-// Whether the Mac is in Low Power Mode, for a moving wallpaper and the scenes' motion to hold while
-// it is (#3406). Electron reports no such state, so it is read from `pmset -g`: by its full path, with
-// no shell and no input, under a short time limit, once at start and once each time macOS posts
-// that the power state changed. It is never polled. Anything that can't be read counts as off,
-// which leaves the wallpaper playing as it always has.
+// Moving wallpapers and scenes pause in Low Power Mode on macOS (#3406) and Energy Saver on
+// Windows (#312). Both systems report changes without polling. If the state can't be read,
+// motion continues.
 
 import { execFile } from "node:child_process";
+import { watchWindowsEnergySaver } from "./windows-energy-saver.ts";
 
 /** The tool, by its full path: nothing on the PATH is ever run in its place. */
 export const PMSET = "/usr/bin/pmset";
@@ -96,16 +95,14 @@ export type Notifications = {
   unsubscribeLocalNotification(id: number): void;
 };
 
-/**
- * Low Power Mode now and as it changes, on a Mac: read once at start and once per change macOS
- * posts, and told to `onChange` only when it differs from the last told. Nothing anywhere else.
- * What it returns stops the watch.
- */
+/** Report the initial state and each change. The returned function stops the watch. */
 export function watchLowPower(
   onChange: (on: boolean) => void,
   options: {
     platform?: NodeJS.Platform;
     notifications: Notifications;
+    /** Absolute path supplied by the packaged Windows app only. */
+    windowsHelper?: string;
     read?: () => Promise<boolean>;
   },
 ): () => void {
@@ -114,22 +111,28 @@ export function watchLowPower(
     notifications,
     read = () => readLowPower(platform),
   } = options;
-  if (platform !== "darwin") return () => {};
   let told: boolean | undefined;
+  const tell = (on: boolean) => {
+    if (on === told) return;
+    told = on;
+    onChange(on);
+  };
+  if (platform === "win32" && options.windowsHelper)
+    return watchWindowsEnergySaver(options.windowsHelper, tell);
+  if (platform !== "darwin") return () => {};
   let stopped = false;
   // Each read in the order begun: one that ends after a later one began is not told.
   let latest = 0;
   const look = () => {
     const mine = ++latest;
     void read().then((on) => {
-      if (stopped || mine !== latest || on === told) return;
-      told = on;
-      onChange(on);
+      if (!stopped && mine === latest) tell(on);
     });
   };
   const id = notifications.subscribeLocalNotification(POWER_STATE_CHANGED, look);
   look();
   return () => {
+    if (stopped) return;
     stopped = true;
     notifications.unsubscribeLocalNotification(id);
   };

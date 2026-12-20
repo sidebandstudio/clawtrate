@@ -33,6 +33,7 @@ import globalSetup, {
   CHECKOUT,
   exitedWithin,
   launchArgs,
+  processesUsing,
   recordExit,
   reportExit,
 } from "../e2e-packaged/global-setup.ts";
@@ -94,6 +95,7 @@ vi.mock(import("../e2e-packaged/windows.ts"), async (actual) => ({
   askToClose: vi.fn(),
   forceEnd: vi.fn(),
   windowsProcesses: vi.fn(),
+  observeEnergySaver: vi.fn(async () => ({ pid: 12, created: "123" })),
 }));
 vi.mock(import("../e2e-packaged/desktop-driver.ts"), async (actual) => ({
   ...(await actual()),
@@ -2637,6 +2639,26 @@ describe("the Windows teardown", { timeout: 3 * STALL_MS }, () => {
       hostPlatform = real;
     }
   }
+
+  it("#311: checks the spelling copy's exact data path under any parent and excludes the runner", async () => {
+    await onHost("win32", async () => {
+      const dir = "X:\\run\\spelling-Abc123\\data";
+      const list = vi.mocked(windowsProcesses);
+      list.mockReturnValueOnce([
+        { pid: process.pid, ppid: 4, command: dir },
+        { pid: 0xfffffff8, ppid: 8, command: `other "${dir}\\debug.log"` },
+        { pid: 0xfffffff4, ppid: 20, command: `helper "${dir}2"` },
+        { pid: 0xfffffff0, ppid: 8, command: dir.toUpperCase() },
+        { pid: 0xffffffec, ppid: 20, command: "spelling-Abc123" },
+      ]);
+      try {
+        expect(processesUsing(dir, 321)).toEqual([0xfffffff8, 0xfffffff4]);
+        expect(list.mock.lastCall).toEqual([321, { dir }]);
+      } finally {
+        list.mockClear();
+      }
+    });
+  });
 
   it.each(["win32", "linux"] as const)(
     "stops a teardown polling a stale process list as the run closes, so nothing of it polls once things are put back (on %s)",

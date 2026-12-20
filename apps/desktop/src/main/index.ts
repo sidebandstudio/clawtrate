@@ -57,7 +57,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
@@ -930,16 +930,21 @@ async function main(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:thermal", details.state);
     });
-  // Whether the Mac is in Low Power Mode, for the same hold (#3406): read from `pmset -g` at start
-  // and on each power-state change macOS posts, never polled. Only on or off crosses.
+  // The system's energy-saving mode pauses motion. Only the on/off state crosses to the page.
   let lowPower = false;
-  watchLowPower(
+  const stopPower = watchLowPower(
     (on) => {
       lowPower = on;
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:low-power", on);
     },
-    { notifications: systemPreferences },
+    {
+      notifications: systemPreferences,
+      ...(app.isPackaged && process.platform === "win32"
+        ? { windowsHelper: join(dirname(process.execPath), "ClawtrateEnergySaver.exe") }
+        : {}),
+    },
   );
+  app.on("will-quit", stopPower);
   ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);

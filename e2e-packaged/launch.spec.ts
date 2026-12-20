@@ -65,14 +65,14 @@ const hello = () =>
   );
 
 /**
- * Every Windows process, asked for again when the list timed out. The first list of a run starts
+ * The app's Windows children, asked for again when the list timed out. The first list starts
  * PowerShell and the provider it asks, which on a slow runner takes longer than the list's own
  * 5 seconds; the next is quicker (#1209). Any other error, and a third timeout, is thrown.
  */
 function windowsProcessesAgain(): ReturnType<typeof windowsProcesses> {
   for (let tries = 1; ; tries += 1) {
     try {
-      return windowsProcesses();
+      return windowsProcesses(undefined, { parent: APP_PID });
     } catch (error) {
       if (tries === 3 || (error as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw error;
     }
