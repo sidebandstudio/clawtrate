@@ -1,0 +1,5 @@
+- region "Otto wants to use mail's send. Needs approval.":
+  - heading "Otto wants to use mail's send" [level=2]
+  - group: Details
+  - button "Allow"
+  - button "Don't allow"

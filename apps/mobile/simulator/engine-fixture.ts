@@ -242,6 +242,13 @@ export const ENGINE_INSTRUCTIONS = "# Agents\n\nLook after the garden, one bed a
 export const ENGINE_WORKER = "Shows its work in the garden.";
 export const ENGINE_WORKED =
   "I listed my folder and read my instructions. Both steps are shown above.";
+/**
+ * The job of a bot whose agent says a progress note before each of its two commands, then
+ * `ENGINE_NARRATED`: the engine marks the notes (#3742).
+ */
+export const ENGINE_NARRATOR = "Says what it does as it goes.";
+export const ENGINE_NOTES = ["Reading my instructions first.", "Now my folder."] as const;
+export const ENGINE_NARRATED = "The garden is looked after one bed at a time.";
 /** The job of a bot whose agent reads its instructions, then says so. */
 export const ENGINE_LOOKER = "Reads up before it digs.";
 export const ENGINE_LOOKED = "I read my instructions.";
@@ -315,6 +322,18 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_NARRATOR,
+    [
+      [
+        say(ENGINE_NOTES[0]),
+        ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS),
+        say(ENGINE_NOTES[1]),
+        ran("listed", "ls", "AGENTS.md\nSOUL.md\nskills"),
+        say(ENGINE_NARRATED),
+      ],
+    ],
+  ],
   [
     ENGINE_RULER,
     [
