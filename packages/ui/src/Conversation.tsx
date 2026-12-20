@@ -2282,20 +2282,32 @@ export function Conversation({
   const shown = task ? `${draftScope ?? ""}|${task.key}` : null;
   const arrival = standIn !== null && standIn !== task!.key ? shown : null;
   // The key the composer was drawn for: the stand-in's composer stays as the conversation arrives,
-  // so its words, caret, focus, files and chips are as they were.
+  // so its words, caret, focus, files and chips are as they were, but only when its draft moved. A
+  // draft kept for the listed conversation already stays its own, and the stand-in's stays apart.
   const [drawn, setDrawn] = useState(() => {
     if (arrival !== null) followDraft(draftScope, connection.gatewayId, standIn!, task!.key);
-    return { shown, composer: task?.key };
+    return { shown, composer: task?.key, carried: false };
   });
+  // Decided once per change of key: a second drawing of the same change (as StrictMode makes) finds
+  // the draft moved already, and keeps the first drawing's answer.
+  const followed = useRef<{ from: string | null; to: string | null; moved: boolean } | null>(null);
   if (drawn.shown !== shown) {
-    if (arrival !== null) followDraft(draftScope, connection.gatewayId, standIn!, task!.key);
-    const carried = arrival !== null && drawn.shown === `${draftScope ?? ""}|${standIn}`;
-    setDrawn({ shown, composer: carried ? drawn.composer : task?.key });
+    const fromStandIn = arrival !== null && drawn.shown === `${draftScope ?? ""}|${standIn}`;
+    if (followed.current?.from !== drawn.shown || followed.current.to !== shown)
+      followed.current = {
+        from: drawn.shown,
+        to: shown,
+        moved:
+          arrival !== null && followDraft(draftScope, connection.gatewayId, standIn!, task!.key),
+      };
+    const carried = fromStandIn && followed.current.moved;
+    setDrawn({ shown, composer: carried ? drawn.composer : task?.key, carried });
   }
-  // The stand-in's files no longer wait in its own composer: a restart counts them once.
+  // The stand-in's files no longer wait in its own composer once they moved: a restart counts them
+  // once. Files that stayed with the stand-in keep their warning.
   useEffect(() => {
-    if (arrival !== null) holdFiles(`${draftScope ?? ""}|${standIn}`, 0);
-  }, [arrival, draftScope, standIn]);
+    if (drawn.carried) holdFiles(`${draftScope ?? ""}|${standIn}`, 0);
+  }, [drawn.carried, draftScope, standIn]);
   const homeName = useClawtrateSelector(
     (state) => state.botHomes?.find((home) => home.current)?.name,
   );

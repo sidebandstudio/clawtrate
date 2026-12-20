@@ -78,6 +78,12 @@ async function holdMain(page: Page) {
   });
   return {
     sent,
+    /** The key of the bot's main conversation as the engine lists it, held back or not. */
+    listed: (name: string) => {
+      const state = socket?.real;
+      const id = state?.bots.find((each) => each.name === name)?.id;
+      return id && state?.tasksByBot[id]?.find((each) => each.isMain === true)?.key;
+    },
     hold: (bot: string) => held.add(bot),
     arrive: () => {
       held.clear();
@@ -213,4 +219,73 @@ test("#3784: words and a file typed in a new bot's stand-in chat stay across a l
   } finally {
     await own.stop();
   }
+});
+
+// A draft can be kept for the listed conversation already, as on opening the chat again before its
+// conversation arrives: it stays its own, and what was typed in the stand-in stays apart.
+test("#3784: a draft kept for the listed conversation already is never overwritten by the stand-in's", async ({
+  page,
+}) => {
+  const { bridge, standIn } = await openStandIn(page, "Stonecrop");
+  await typeWithCaret(page, WORDS, BEFORE);
+  await expect.poll(() => bridge.listed("Stonecrop")).toBeTruthy();
+  const listed = bridge.listed("Stonecrop")!;
+  expect(listed).not.toBe(standIn);
+  const kept = "Keep this on the listed conversation";
+  const { target, own } = await page.evaluate(
+    ({ standIn, listed, kept }) => {
+      const key = Object.keys(localStorage).find(
+        (each) => each.startsWith("clawtrate.draft.") && each.endsWith(`|${standIn}`),
+      );
+      if (!key) throw new Error("The stand-in's draft was not kept");
+      const name = key.slice(0, -standIn.length) + listed;
+      localStorage.setItem(name, kept);
+      return { target: name, own: key };
+    },
+    { standIn, listed, kept },
+  );
+  bridge.arrive();
+  await expect.poll(() => bridge.opened()).toContain(listed);
+  // The listed conversation shows its own draft, and a keypress adds to it.
+  await expect(field(page)).toHaveValue(kept);
+  await field(page).press("End");
+  await page.keyboard.type("!");
+  await expect
+    .poll(() => page.evaluate((name) => localStorage.getItem(name), target))
+    .toBe(`${kept}!`);
+  // What was typed in the stand-in stays with the stand-in, apart.
+  expect(await page.evaluate((name) => localStorage.getItem(name), own)).toBe(WORDS);
+  expect(bridge.sent.filter((each) => each.type.startsWith("send"))).toEqual([]);
+});
+
+test("#3784: an empty stand-in leaves the listed conversation's own draft as it was", async ({
+  page,
+}) => {
+  const { bridge, standIn } = await openStandIn(page, "Waterwort");
+  // Typed and cleared again: the stand-in is empty as the conversation arrives.
+  await field(page).fill("x");
+  const own = await page.evaluate(async (standIn) => {
+    for (let tries = 0; tries < 50; tries++) {
+      const key = Object.keys(localStorage).find(
+        (each) => each.startsWith("clawtrate.draft.") && each.endsWith(`|${standIn}`),
+      );
+      if (key) return key;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error("The stand-in's draft was not kept");
+  }, standIn);
+  await field(page).fill("");
+  await expect.poll(() => page.evaluate((name) => localStorage.getItem(name), own)).toBeNull();
+  await expect.poll(() => bridge.listed("Waterwort")).toBeTruthy();
+  const listed = bridge.listed("Waterwort")!;
+  expect(listed).not.toBe(standIn);
+  const kept = "Already here";
+  await page.evaluate(({ name, kept }) => localStorage.setItem(name, kept), {
+    name: own.slice(0, -standIn.length) + listed,
+    kept,
+  });
+  bridge.arrive();
+  await expect.poll(() => bridge.opened()).toContain(listed);
+  await expect(field(page)).toHaveValue(kept);
+  expect(bridge.sent.filter((each) => each.type.startsWith("send"))).toEqual([]);
 });
