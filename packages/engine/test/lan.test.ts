@@ -764,6 +764,8 @@ describe("the follow-ups", () => {
       `#!/bin/sh\ntouch "${started}"\nwhile [ ! -e "${go}" ]; do /bin/sleep 0.05; done\nexec ${OPENSSL} "$@"\n`,
     );
     chmodSync(slow, 0o755);
+    // A run that fails before the end still lets it go.
+    onTestFinished(() => writeFileSync(go, ""));
     const stand = standInBonjour();
     const { me } = await engineIn(join(tempDir("lan-"), "home"), { openssl: slow, bonjour: stand });
     const id = "slow-on";
