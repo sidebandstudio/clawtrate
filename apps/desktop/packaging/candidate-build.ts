@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { FILE_KEYS, type FileKey } from "../src/main/update/feed.ts";
 import { parseVersion } from "../src/main/update/version.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
@@ -103,6 +104,7 @@ function build(dir: string, version: string) {
 }
 
 if (import.meta.main) {
+  requireOrdinaryBuild(process.env);
   const [dir, version, mode] = process.argv.slice(2);
   if (!dir || !version) throw new Error("Usage: candidate-build.ts NEW_FOLDER VERSION");
   if (mode === "--unsigned-only" || process.env.GITHUB_ACTIONS === "true")

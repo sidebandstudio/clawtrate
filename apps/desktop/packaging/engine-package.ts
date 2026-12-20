@@ -19,6 +19,7 @@
 //
 // Everything is made in a work folder beside the output and moved into place at the end, so a
 // run that stops, a signal included, leaves no partial tarball or feed.
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -40,6 +41,8 @@ import type { KeyObject } from "node:crypto";
 import { MACOS_OLDEST } from "@clawtrate/machines";
 import { REPOSITORY, TEAM_ID } from "./beta-files.ts";
 import { buildEngineLink, LINK_FILE } from "./computer-link.ts";
+import { MAC_TARGETS, type ComputerProof } from "./computer-proof.ts";
+import { enginePackage } from "./update-defines.ts";
 import { EM_AARCH64, EM_X86_64, machOMinos, readElf, type ElfDynamic } from "./engine-binary.ts";
 import {
   ENGINE_LIBATOMIC,
@@ -268,13 +271,30 @@ export function makeFeed(
   version: string,
   releaseDate: Date,
   tarballs: readonly Written[],
+  proof?: ComputerProof,
 ): EngineFeed {
+  if (
+    proof &&
+    (proof.kind !== "engine-darwin" ||
+      proof.version !== version ||
+      tarballs.length !== MAC_TARGETS.length ||
+      !MAC_TARGETS.every((target) => tarballs.some((file) => file.target === target)))
+  )
+    throw new Error("The private Mac trial requires exactly its two Mac archives.");
   const files: Partial<Record<EngineTarget, FeedFile>> = {};
   for (const { target, size, sha256 } of [...tarballs].sort((a, b) =>
     a.target.localeCompare(b.target),
   ))
-    files[target] = { url: downloadUrl(version, target), size, sha256 };
-  return { format: 1, version, releaseDate: releaseDate.toISOString(), files };
+    files[target] = {
+      url: proof
+        ? proof.engine[target as keyof ComputerProof["engine"]]
+        : downloadUrl(version, target),
+      size,
+      sha256,
+    };
+  const feed: EngineFeed = { format: 1, version, releaseDate: releaseDate.toISOString(), files };
+  if (proof) enginePackage(FEED_FILE, feedText(feed), version, proof);
+  return feed;
 }
 
 export const feedText = (feed: EngineFeed) => `${JSON.stringify(feed, null, 2)}\n`;
@@ -707,6 +727,7 @@ export async function packageEngine(
   deps: Deps = DEPS(),
   session?: EngineSession,
 ): Promise<string[]> {
+  requireOrdinaryBuild(deps.env);
   const { version, targets, out, unsigned } = options;
   // An unsigned cross-build on a non-Mac keeps the CLI-only layout. A failed Mac build stops.
   const linkTargets = targets.filter(
