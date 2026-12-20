@@ -11838,7 +11838,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads Queue; the message waits as Queued with Edit and Cancel and no Send now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
+    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads After; the message waits as Sends when it's done with Edit and Cancel and no Tell it now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const { engine, bot, newTask, held, goOn, working } = await holdingBot("Clove", ENGINE_BRIEF);
@@ -11871,13 +11871,13 @@ describe("the iOS app", () => {
         waitFor({ id: "stop", text: "Stop Clove" }, 120_000),
         typeInto("composer-field", queued),
         // This engine's turns take no message, so the engine queues it.
-        waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
+        waitFor({ id: "mode-word", text: "How to send: After" }, 10_000),
         tap({ id: "send" }),
         // The row reads as one element, its state after its words.
-        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
+        waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Sends when it's done` }, 30_000),
         see({ id: "outgoing-takeBackMessage", text: "Edit" }),
         see({ id: "outgoing-cancelQueued", text: "Cancel" }),
-        // The engine refuses Send now next to a turn that takes no message.
+        // The engine refuses Tell it now next to a turn that takes no message.
         notSee({ id: "outgoing-sendQueuedNow" }),
       ]);
       await shoot("modes-queued");

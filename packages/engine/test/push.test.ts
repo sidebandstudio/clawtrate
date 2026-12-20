@@ -751,6 +751,14 @@ const CONNECTOR: ScriptStep[] = [
   } as ScriptStep,
   ...say("Went on"),
 ];
+/** A Codex connector tool's approval: its name carries no `mcp__`. */
+const BARE_TOOL: ScriptStep[] = [
+  {
+    ...ANSWERABLE[0]!,
+    action: { kind: "tool", tool: "send_email" },
+  } as ScriptStep,
+  ...say("Went on"),
+];
 /** Runs until it is stopped. */
 const HOLD: ScriptStep[] = [{ type: "pause", ms: 60_000 }];
 
@@ -979,10 +987,10 @@ describe("notifications to a closed device", () => {
     expect(await outcome(plain)).toEqual(await outcome(taskId));
   });
 
-  it("#3754: never names a connector tool's approval to a phone, so its notification only opens the task", async () => {
+  it("#3754: never names a tool's approval to a phone, connector or Codex's bare name, so its notification only opens the task", async () => {
     const sender = await standInSender();
-    const { engine, me } = await engineWith([[CONNECTOR]], { pushUrl: sender.url });
-    const { taskId } = await botAndTask(me);
+    const { engine, me } = await engineWith([[CONNECTOR], [BARE_TOOL]], { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
     const made = await ask(me, "call", "device.code.create");
     const { code } = (made as { value: { code: string } }).value;
     const phone = await connect(engine.port);
@@ -992,11 +1000,16 @@ describe("notifications to a closed device", () => {
     await closeDevice(me, { peer: phone, id: device.id });
 
     await message(me, taskId, "request.changed");
-    await sender.received(1);
-    const [body] = parsed(sender);
-    expect(body).toMatchObject({ kind: "approval", taskId, brief: expect.any(String) });
-    expect(body).not.toHaveProperty("turnId");
-    expect(body).not.toHaveProperty("requestId");
+    const other = await newTask(me, botId);
+    await message(me, other, "request.changed");
+    await sender.received(2);
+    const bodies = parsed(sender);
+    expect(bodies.map((body) => body.taskId)).toEqual([taskId, other]);
+    for (const body of bodies) {
+      expect(body).toMatchObject({ kind: "approval", brief: expect.any(String) });
+      expect(body).not.toHaveProperty("turnId");
+      expect(body).not.toHaveProperty("requestId");
+    }
   });
 
   it("#3754: names an approval only to a device that may answer it and is sent the words of what it allows", async () => {

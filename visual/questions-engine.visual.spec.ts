@@ -264,7 +264,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test(`F-468: the composer with an open question, ${scene}`, async ({ page }) => {
         await onScene(page, scene, "dark");
         await expect(page.getByTestId("question-card")).toBeVisible();
-        if (scene === "queued") await expect(page.getByTestId("shelf-row")).toContainText("Queued");
+        if (scene === "queued")
+          await expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done");
         else await page.getByTestId("composer-input").fill("Send the plan");
         const notice = page.getByTestId("needs-you").locator(".shelf-text");
         expect(await notice.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);

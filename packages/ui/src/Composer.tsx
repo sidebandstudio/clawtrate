@@ -1214,7 +1214,7 @@ export function Composer({
           asking.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
-        else if (how === "queue" || view.stopping) onAnnounce("Queued");
+        else if (how === "queue" || view.stopping) onAnnounce("Sends when it's done");
       } catch (error) {
         // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
         // to be sent twice. A new task's says so here, since nothing of it shows in this one.
@@ -1904,7 +1904,7 @@ export function Composer({
   // Rows on the shelf, oldest first, newest at the bottom.
   const rows: ReactNode[] = [];
   const asking = view.menu === "hold";
-  const holdLabel = view.answers ? "Send answer" : engine ? "Hold" : sendName("hold");
+  const holdLabel = view.answers ? "Send answer" : engine ? "Wait" : sendName("hold");
   const sendLabel = view.mode === "hold" ? holdLabel : sendName(view.mode);
   const shelf = shelfMessages(transcript);
   for (const message of shelf) {
@@ -2109,7 +2109,7 @@ export function Composer({
               : [
                   {
                     kind: "radio" as const,
-                    label: "Request a steer",
+                    label: sendName("steer"),
                     hint: "↵",
                     checked: view.mode === "steer",
                     onSelect: () => pick("steer"),
@@ -2120,7 +2120,7 @@ export function Composer({
             : [
                 {
                   kind: "radio" as const,
-                  label: "Queue after this turn",
+                  label: sendName("queue"),
                   hint: view.mode === "queue" && (asking || decided === "queue") ? "↵" : "⌥↵",
                   checked: view.mode === "queue",
                   onSelect: () => pick("queue"),
@@ -2641,7 +2641,7 @@ function isLive(run: Run): boolean {
 /**
  * One unsent message on the shelf, in the same words and with the same recovery wherever it
  * shows: "Not sent" (Send, Remove), "Couldn't start" (Try again, Delete), "Held until you answer"
- * (Edit, Cancel) or "Queued" (Send now, Cancel) (conversation.md, section 15).
+ * (Edit, Cancel) or "Sends when it's done" (Tell it now, Cancel) (conversation.md, section 15).
  */
 export function ShelfRow({
   message,
@@ -2760,7 +2760,7 @@ export function ShelfRow({
       : "Sending"
     : held
       ? "Held until you answer"
-      : "Queued";
+      : "Sends when it's done";
   const edit = (
     <button
       type="button"
@@ -2808,7 +2808,7 @@ export function ShelfRow({
           {...writing}
           onClick={() => send("sendQueuedNow")}
         >
-          Send now
+          Tell it now
         </button>
       )}
       {!going && (

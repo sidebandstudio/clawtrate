@@ -87,6 +87,6 @@
       - button "Dismiss"
   - button "Attach files"
   - textbox "Message Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status: Reconnecting
 - status

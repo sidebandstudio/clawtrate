@@ -1839,7 +1839,7 @@ export function startLocalRun(
   return { ...activity, runs };
 }
 
-/** "Queue after this turn", or a send while the active run is `stopping`. */
+/** "Send when it's done", or a send while the active run is `stopping`. */
 export function queueLocalRun(
   activity: TaskActivity,
   message: OutgoingMessage,

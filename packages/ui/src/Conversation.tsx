@@ -301,7 +301,7 @@ const Turn = memo(function Turn({
           it says so until the engine records that it was given. */}
       {item.steerWaiting && (
         <div className="msg-caption" data-testid="steer-waiting">
-          <span>Steer requested</span>
+          <span>Telling it now…</span>
         </div>
       )}
       {incomplete && <IncompleteCaption />}

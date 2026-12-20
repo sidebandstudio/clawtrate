@@ -26,6 +26,7 @@ import {
   type Plan,
   type Run,
 } from "../.github/scripts/ci-plan.ts";
+import { testProjects } from "../tools/typecheck.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -457,6 +458,10 @@ describe("what the skipped jobs run", () => {
     expect(
       inside(NO_E2E_ENGINE_PATHS, e2eEngine).filter((file) => !allowed.some((test) => test(file))),
     ).toEqual([]);
+  });
+
+  it("#3776: pnpm typecheck covers tests, iPhone fixtures and browser specs", async () => {
+    await testProjects(ROOT, tracked("*.test.ts", "*.spec.ts", "apps/mobile/test/*.ts"));
   });
 
   it("NO_TYPECHECK_PATHS matches no tracked TypeScript file", () => {

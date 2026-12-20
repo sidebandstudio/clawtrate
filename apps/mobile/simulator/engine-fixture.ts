@@ -1391,7 +1391,7 @@ export function engineMemory(url: string, credential: string, botId: string) {
   });
 }
 
-/** Sends the task a message as its owner, as Enter (`auto`) or Queue after this turn (`queue`) sends it. */
+/** Sends the task a message as its owner, as Enter (`auto`) or Send when it's done (`queue`) sends it. */
 export function engineSend(
   url: string,
   credential: string,

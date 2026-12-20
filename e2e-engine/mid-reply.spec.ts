@@ -1,7 +1,7 @@
 // A message a person sends while the bot replies, on the engine (#3735), through the screens as
 // they are. On an agent that can steer (steering-engine.ts) it joins the running turn, and says
-// "Steer requested" until the engine records that the agent's program was given it. On one that
-// can't (the shared web host's scripted agents) it waits on the shelf as Queued, with Send now and
+// "Telling it now…" until the engine records that the agent's program was given it. On one that
+// can't (the shared web host's scripted agents) it waits on the shelf as "Sends when it's done", with Tell it now and
 // Cancel, and never shows in the reply. Stop, a quote held for the next message and the draft stay
 // as they are meanwhile. Sent just before Stop and followed by a retry, it reaches the agent once,
 // and the stopped reply stays above the newer answer, which a quote returns to. One the agent's
@@ -113,7 +113,7 @@ test.describe("on an agent that can steer", () => {
   });
   test.afterEach(async () => engine?.stop());
 
-  test("#3735: a correction the reply can take says Steer requested until the engine records it was given, then is part of the reply; Stop, the quote and the draft stay", async ({
+  test("#3735: a correction the reply can take says Telling it now until the engine records it was given, then is part of the reply; Stop, the quote and the draft stay", async ({
     page,
   }) => {
     await newBot(page, engine.url, "Woodruff");
@@ -127,11 +127,11 @@ test.describe("on an agent that can steer", () => {
 
     await field(page).fill(CORRECTION);
     // The engine steers this turn: Steer is what Enter does, and the only way offered.
-    expect(await offered(page, "Steer")).toEqual([["Request a steer", "true"]]);
+    expect(await offered(page, "Now")).toEqual([["Tell it now", "true"]]);
     await field(page).press("Enter");
     await expect(field(page)).toHaveValue("");
     await expect(mine(page, CORRECTION)).toHaveCount(1);
-    await expect(caption(page, CORRECTION)).toHaveText("Steer requested");
+    await expect(caption(page, CORRECTION)).toHaveText("Telling it now…");
     await expect(shelf(page)).toHaveCount(0);
 
     // The person goes on writing, a quote of the earlier answer above the words.
@@ -175,7 +175,7 @@ test.describe("on an agent that can steer", () => {
     const stop = page.getByRole("button", { name: "Stop Hyssop" });
     await expect(stop).toBeVisible();
     await send(page, CORRECTION);
-    await expect(caption(page, CORRECTION)).toHaveText("Steer requested");
+    await expect(caption(page, CORRECTION)).toHaveText("Telling it now…");
     await stop.click();
     await expect(page.getByTestId("status-phrase")).toHaveText("Stopping…");
     open();
@@ -281,11 +281,11 @@ test.describe("on an agent that can steer", () => {
     engine.refuseNextSteer();
     await send(page, CORRECTION);
     const row = shelf(page).filter({ hasText: CORRECTION });
-    await expect(row.locator("b")).toHaveText("Queued");
+    await expect(row.locator("b")).toHaveText("Sends when it's done");
     await expect(said(page, CORRECTION)).toHaveCount(0);
 
     // Sent now into the same reply, and given this time: part of the reply, no caption.
-    await row.getByRole("button", { name: "Send now" }).click();
+    await row.getByRole("button", { name: "Tell it now" }).click();
     await engine.steered(CORRECTION);
     await expect(row).toHaveCount(0);
     await expect(mine(page, CORRECTION)).toHaveCount(1);
@@ -316,7 +316,7 @@ test.describe("on an agent that can steer", () => {
   });
 });
 
-test("#3735: on an agent that can't steer, a correction waits on the shelf as Queued with Send now and Cancel, never in the reply, and runs once after it; Stop, the quote and the draft stay", async ({
+test("#3735: on an agent that can't steer, a correction waits on the shelf as Sends when it's done with Tell it now and Cancel, never in the reply, and runs once after it; Stop, the quote and the draft stay", async ({
   page,
 }) => {
   await newBot(page, URL, "Angelica");
@@ -330,12 +330,12 @@ test("#3735: on an agent that can't steer, a correction waits on the shelf as Qu
 
   await field(page).fill(CORRECTION);
   // The engine can't give it to this turn: Queue is what Enter does, and the only way offered.
-  expect(await offered(page, "Queue")).toEqual([["Queue after this turn", "true"]]);
+  expect(await offered(page, "After")).toEqual([["Send when it's done", "true"]]);
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
   const row = shelf(page).filter({ hasText: CORRECTION });
-  await expect(row.locator("b")).toHaveText("Queued");
-  await expect(row.getByRole("button")).toHaveText(["Edit", "Send now", "Cancel"]);
+  await expect(row.locator("b")).toHaveText("Sends when it's done");
+  await expect(row.getByRole("button")).toHaveText(["Edit", "Tell it now", "Cancel"]);
   await expect(said(page, CORRECTION)).toHaveCount(0);
   await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
 
