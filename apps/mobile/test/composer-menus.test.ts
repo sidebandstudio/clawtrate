@@ -18,8 +18,9 @@ import {
 } from "@clawtrate/core";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createElement, useSyncExternalStore } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, createElement, useSyncExternalStore } from "react";
+import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
+import { mount, waitForScreen as waitFor, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -119,8 +120,6 @@ vi.mock("../src/host/index.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const BOT = {
   id: "otto",
   name: "Otto",
@@ -135,8 +134,7 @@ beforeEach(() => {
   native.announced = [];
   native.keyboard = 0;
   native.sheets = [];
-  vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
-  return () => vi.unstubAllGlobals();
+  stubAnimationFrames();
 });
 
 const input = { focus: vi.fn(), setSelection: vi.fn() };
@@ -217,12 +215,9 @@ async function draw(
       { value: runtime },
       createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live, each)),
     );
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(tree(screen), {
-      createNodeMock: (element) =>
-        element.type === "ScrollView" ? scroll : element.type === "TextInput" ? input : null,
-    });
+  const renderer = await mount(tree(screen), {
+    createNodeMock: (element) =>
+      element.type === "ScrollView" ? scroll : element.type === "TextInput" ? input : null,
   });
   return {
     renderer,
@@ -387,14 +382,6 @@ describe("a chip in the draft (F-073)", () => {
 // engine's, to mention ("@"), and Otto's other tasks, Backups and Travel plans, to link. The chat is
 // drawn over the engine's client as the app wraps it (`linkTasks` from `linkedOn`, src/engine.ts)
 // and its session.
-
-/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
-async function waitFor(check: () => boolean) {
-  for (let left = 400; !check(); left -= 1) {
-    if (left <= 0) throw new Error("condition not met in time");
-    await act(() => sleep(10));
-  }
-}
 
 /** Otto's own skill (a skill of his folder's own `skills/`), his agent's skill, and a command. */
 const TIDY: AgentCommand = { name: "tidy", kind: "skill", description: "Tidy the desk." };
@@ -803,11 +790,13 @@ describe('the "/" menu on iPhone, on the engine (F-071)', () => {
     const { chat, client, drawn: first } = await onEngine();
     // Juniper's task, whose agent has reported nothing: its "/" lists nothing.
     const juniper = chat.me.client.state.bots.find((each) => each.name === "Juniper")!;
-    const { key: hers } = await chat.session.apply({
-      type: "newTask",
-      botId: juniper.id,
-      label: "Rounds",
-    });
+    const { key: hers } = await act(() =>
+      chat.session.apply({
+        type: "newTask",
+        botId: juniper.id,
+        label: "Rounds",
+      }),
+    );
     await until(() => linkedOn(chat.me.client, [hers]).length === 1);
     const task = (key: string) =>
       Object.values(chat.me.client.state.tasksByBot)

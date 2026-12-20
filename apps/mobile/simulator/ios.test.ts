@@ -36,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -92,11 +92,9 @@ import {
   countAttempts,
   displays,
   env,
-  expectNoLogTokens,
   frame,
   holdUntilShown,
   homeRow,
-  keepAppWarnings,
   launch,
   layout,
   lookWords,
@@ -147,6 +145,7 @@ import {
   typeInto,
   until,
   waitFor,
+  watchForLogTokens,
   waitForLayout,
   waitGone,
   whereAre,
@@ -490,7 +489,7 @@ function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
   if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
-let started = 0;
+const started = Date.now();
 const LATER_NOTE = "A later note from the check.";
 const FAR_CELL = "Far corner";
 const WIDE_TABLE = [
@@ -549,11 +548,6 @@ const browser = createServer((req, res) => {
   }
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end("Clawtrate link check");
-});
-
-beforeAll(() => {
-  keepAppWarnings();
-  started = Date.now();
 });
 
 afterAll(async () => {
@@ -1259,7 +1253,7 @@ describe("the iOS app", () => {
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
       ]);
-      const since = Date.now();
+      const checkLog = watchForLogTokens();
       launchThrough();
       await steps("picture-engine", [
         waitFor({ id: "home" }, 120_000),
@@ -1338,10 +1332,7 @@ describe("the iOS app", () => {
       ]);
       // The credential is nowhere on screen, nor in the app's log since it launched.
       expect((await screenText()).includes(engine.credential)).toBe(false);
-      expectNoLogTokens(
-        appLog(Math.ceil((Date.now() - since) / 1000) + 30, APP_LOG_TOTAL_MS),
-        engine.credential,
-      );
+      checkLog(engine.credential);
     },
   );
 

@@ -21,8 +21,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): { root: Node };
   act(work: () => void): void;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const css = readFileSync(new URL("../src/actions/actions.css", import.meta.url), "utf8");
 const narrow = css.slice(css.indexOf("@container cards (max-width: 560px)"));
 

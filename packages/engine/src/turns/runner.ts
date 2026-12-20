@@ -27,7 +27,14 @@ import {
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome as homeChecked, homeChangedLine } from "../subscriptions/record.ts";
-import { guardMark, SPOKEN_NOTE, usableTimeZone, type Situation, type Told } from "../situation.ts";
+import {
+  guardMark,
+  ROUTINE_REPLY_NOTE,
+  SPOKEN_NOTE,
+  usableTimeZone,
+  type Situation,
+  type Told,
+} from "../situation.ts";
 import type {
   CommitResult,
   FailureKind,
@@ -1763,6 +1770,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : undefined;
       // Words said on a call: the bot is told they were spoken and its reply will be read aloud.
       const spoken = message.call !== undefined && !command ? SPOKEN_NOTE : undefined;
+      // A run of a routine the person made or imported, not handed a brief: its reply is read later,
+      // so the bot is asked to lead with what needs them. A bot's own check-in's run carries its bot
+      // and a brief its material. How the run came into the record decides, never its words; its
+      // reply is kept as the bot wrote it.
+      const personRoutine =
+        message.checkInId !== null && message.fromBot === null && briefRoutine === undefined;
       const context = [
         owing ? history : undefined,
         assignment,
@@ -1770,6 +1783,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
+        personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         spoken,
       ].filter((part) => part);
       await held.session.startTurn({

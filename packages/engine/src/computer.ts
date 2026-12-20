@@ -43,6 +43,11 @@ export type ComputerActivity = (
 ) & { stop(): void };
 
 export interface ComputerHost extends ComputerSession {
+  /** Standalone Mac only. Inspection neither launches an app nor asks for a Mac grant. */
+  installation?: {
+    inspect(signal: AbortSignal): Promise<"ready" | "missing" | "locked" | "display" | "failed">;
+    install(signal: AbortSignal): Promise<void>;
+  };
   /** A windowless host can stop use at the Mac, even between pictures. */
   activity?(current: ComputerActivity | null): void;
   /** One status-only capture after the person grants Screen Recording. */
@@ -54,4 +59,17 @@ export interface ComputerHost extends ComputerSession {
   controller?(): ComputerSession;
   /** A standalone viewer can outlive any one bot driver. */
   closePreview?(): void;
+}
+
+/** Both a viewer and a bot can start a session. Neither may treat a failed check as absence. */
+export async function inspectInstallation(
+  installation: NonNullable<ComputerHost["installation"]>,
+  signal: AbortSignal,
+) {
+  try {
+    if (!signal.aborted) return await installation.inspect(signal);
+  } catch {
+    // The installer may include local paths in an error.
+  }
+  return "failed" as const;
 }

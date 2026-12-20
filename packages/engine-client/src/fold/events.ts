@@ -257,6 +257,9 @@ export const PROJECT: Record<string, Projector> = {
       files: Array.isArray(payload.files) ? (payload.files as Message["files"]) : [],
       links: Array.isArray(payload.links) ? (payload.links as Message["links"]) : [],
       checkInId: typeof payload.checkInId === "string" ? payload.checkInId : null,
+      ...(payload.missedRun != null && {
+        missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -713,6 +716,11 @@ export const PROJECT: Record<string, Projector> = {
   },
   "request.changed"(record, event) {
     const { payload } = event;
+    const action = payload.action as RequestAction | undefined;
+    if (payload.status === "answered" && action?.macAccess === "granted")
+      return editRequest(record, payload, (request) =>
+        request.status === "answered" ? { ...request, action } : request,
+      );
     const turnId = text(payload, "turnId");
     const id = text(payload, "requestId");
     let next = record;

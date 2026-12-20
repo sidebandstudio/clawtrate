@@ -71,8 +71,6 @@ vi.mock("../src/runtime.ts", () => ({
   }),
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const NOW = Date.UTC(2026, 10, 29, 12);
 const KEY = "agent:main:notes";
 const secrets = createSecrets();
