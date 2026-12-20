@@ -141,7 +141,10 @@ describe("the iOS job lists", () => {
   );
 
   it("are the ones CI's iOS workflow runs, one job each, and a pull request runs its short set", () => {
-    const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
+    const ios = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8").replaceAll(
+      "\r\n",
+      "\n",
+    );
     const job = ios.slice(ios.indexOf("\n  simulator:\n"), ios.indexOf("\n  report:\n"));
     // A pull request's run has one job, "pr"; every other run that names no check has one job per
     // numbered list (none now), one per engine list, and one for Duo.

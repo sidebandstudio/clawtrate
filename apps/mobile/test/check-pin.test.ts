@@ -35,8 +35,12 @@ const io = vi.hoisted(() => {
       failPictures: false,
     },
     real: { spawnSync: null as unknown as (...args: unknown[]) => Result },
-    execFileSync: vi.fn((_command: string, args: string[], _options?: object) => {
-      if (args[0] === "list")
+    execFileSync: vi.fn((command: string, args: string[], _options?: object) => {
+      if (
+        command === process.execPath &&
+        args[0] === join(import.meta.dirname, "../../../node_modules/vitest/vitest.mjs") &&
+        args[1] === "list"
+      )
         return JSON.stringify(
           io.simulator.titles.map((title) => ({ name: `the iOS app > ${title}` })),
         );
