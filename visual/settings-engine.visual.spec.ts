@@ -77,8 +77,8 @@ async function onEngine(page: Page, bound = false, listed = false) {
         error: null,
         accounts,
         models: [
-          ["codex", "default", "Codex's default", listed],
-          ["claude", "default", "Claude Code's default", false],
+          ["codex", "default", "Codex picks", listed],
+          ["claude", "default", "Claude Code picks", false],
           ...(listed
             ? [
                 ["codex", "gpt-5.5", "GPT-5.5", true],
@@ -578,8 +578,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       // An agent that marks no default: no detail under it.
-      await expect(menu.getByRole("menuitemradio", { name: "Codex's default" })).toHaveText(
-        "Codex's default",
+      await expect(menu.getByRole("menuitemradio", { name: "Codex picks" })).toHaveText(
+        "Codex picks",
       );
       await expect(menu.getByRole("menuitem", { name: /^Refresh/ })).toBeVisible();
       await expect(menu.getByRole("menuitem", { name: "View more" })).toHaveCount(0);
@@ -591,17 +591,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, PANE);
       await onEngine(page, true, true);
       const tab = page.getByTestId("bot-settings");
-      await expect(tab.getByTestId("effort-select")).toHaveAccessibleName("Effort: Medium");
+      await expect(tab.getByTestId("effort-select")).toHaveAccessibleName(
+        "How hard it thinks: Medium",
+      );
       await expect(tab.getByRole("switch", { name: "Fast mode" })).not.toBeChecked();
       await expect(tab.getByText(/gateway/)).toHaveCount(0);
       await picture(page, `bot-settings-models-engine-dark-${size.name}.png`);
       // Closed, the agent's default alone; open, the model it runs today under it.
-      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+      await expect(tab.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
       await expect(tab.getByTestId("model-select")).not.toContainText("today");
       await tab.getByTestId("model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       await expect(menu.getByRole("menuitemradio")).toHaveText([
-        "Codex's defaultGPT-5.5 today",
+        "Codex picksGPT-5.5 today",
         "GPT-5.5",
         "GPT-5.5 mini",
       ]);
@@ -622,7 +624,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }, NO_FAST_MODE);
       await tab.getByRole("switch", { name: "Fast mode" }).click();
       await expect(tab.getByTestId("bot-fast-mode-refused")).toHaveText(
-        "Codex's default doesn't offer fast mode. To use fast mode, choose a model that offers it.",
+        "Codex picks: no fast mode. To use fast mode, choose a model that offers it.",
       );
       await expect(tab.getByRole("switch", { name: "Fast mode" })).toHaveCount(0);
       await expect(tab).not.toContainText("Couldn't change fast mode");

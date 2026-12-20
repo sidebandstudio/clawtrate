@@ -93,10 +93,10 @@
     - heading "Model About this task's model" [level=3]:
       - text: Model
       - button "About this task's model"
-    - 'button "Model: Claude Code''s default"': Claude Code's default
-    - term: Effort
+    - 'button "Model: Claude Code picks"': Claude Code picks
+    - term: How hard it thinks
     - definition: Otto's own
-    - paragraph: No effort levels are listed for Claude Code's default.
+    - paragraph: This model doesn't let you choose how hard it thinks.
     - term: Last activity
     - definition: Today 5:36 PM
   - status

@@ -76,7 +76,7 @@ test("New bot makes a bot on an account the engine lists, in its words, and the 
       await expect(choices.getByRole("radio", { name, exact: true })).toBeVisible();
     await expect(choices.getByRole("radio")).toHaveCount(4);
     await choices.getByRole("radio", { name: CODEX }).click();
-    await expect(dialog.getByTestId("model-plain")).toHaveText("Codex's default");
+    await expect(dialog.getByTestId("model-plain")).toHaveText("Codex picks");
     await dialog.getByTestId("create").click();
     await expect(dialog).toHaveCount(0);
 

@@ -9,7 +9,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { useLayoutEffect, useRef } from "react";
-import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
+import { EFFORT_LABEL, levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { refusalWords } from "../presentation/composer.ts";
@@ -87,22 +87,22 @@ export function ProfileEffort({
     }
   };
 
-  const row = <ValueRow name="Effort" value={value} valueId="profile-effort-value" />;
+  const row = <ValueRow name={EFFORT_LABEL} value={value} valueId="profile-effort-value" />;
   if (levels.status === "error")
     return (
       <>
         {row}
-        <Words color="text-muted">Couldn't load effort choices.</Words>
+        <Words color="text-muted">Couldn't load the choices for how hard it thinks.</Words>
         <Button label="Try again" onPress={retry} />
       </>
     );
   if (levels.status !== "ready" || !levels.value.length) return row;
   return (
     <>
-      {/* Only the value is the menu: "Effort" stays a heading of its own for VoiceOver's
+      {/* Only the value is the menu: the name stays a heading of its own for VoiceOver's
           Headings rotor, which a button would swallow (#1947). */}
       <HStack>
-        <Words header>Effort</Words>
+        <Words header>{EFFORT_LABEL}</Words>
         <Spacer />
         <Menu
           testID="profile-effort"
@@ -114,10 +114,10 @@ export function ProfileEffort({
               <Image systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
             </HStack>
           }
-          modifiers={[accessibilityLabel(`Effort, ${value}`), disabled(busy)]}
+          modifiers={[accessibilityLabel(`${EFFORT_LABEL}, ${value}`), disabled(busy)]}
         >
           <Picker
-            label="Effort"
+            label={EFFORT_LABEL}
             selection={effort}
             onSelectionChange={(level) => {
               if (level === null) return;

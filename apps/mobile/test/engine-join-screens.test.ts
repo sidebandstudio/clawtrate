@@ -572,7 +572,7 @@ describe("the engine's connection screens", () => {
     expect(texts(tailscale).slice(2)).toEqual([
       "Can't reach Garden Mac",
       "Clawtrate keeps trying.",
-      "Check that Garden Mac is on and connected to Tailscale.",
+      "Check that Garden Mac is on and connected to your private network (Tailscale).",
       "Try now",
     ]);
     await press(tailscale, "try-now");

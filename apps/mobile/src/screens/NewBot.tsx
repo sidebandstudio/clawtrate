@@ -26,6 +26,7 @@ import {
   ASK_FIRST_LABEL,
   accountParts,
   defaultRef,
+  EFFORT_LABEL,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
@@ -494,7 +495,7 @@ function NewBot({
                     <View style={{ gap: 4 }}>
                       <Txt color="text-muted">No accounts yet</Txt>
                       <Txt size={13} color="text-muted" testID="new-bot-no-accounts-pointer">
-                        {on === undefined ? NO_ACCOUNTS_POINTER : noAccountsOn(on)}
+                        {on === undefined ? NO_ACCOUNTS_POINTER : noAccountsOn(on, accounts)}
                       </Txt>
                     </View>
                     <Button
@@ -551,7 +552,7 @@ function NewBot({
                   </View>
                   <View style={{ flex: 1 }}>
                     <Txt size={13} color="text-muted">
-                      Effort
+                      {EFFORT_LABEL}
                     </Txt>
                     <Txt>{levelWord(plan.effort)}</Txt>
                   </View>
@@ -717,7 +718,7 @@ function NewBot({
                     {on === undefined
                       ? "Choose an account, or let the gateway choose."
                       : answering.length === 0
-                        ? noAccountsOn(on)
+                        ? noAccountsOn(on, accounts)
                         : "Choose an account."}
                   </Txt>
                 )}
