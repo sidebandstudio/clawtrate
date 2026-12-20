@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { checkRetirement } from "./mac/retire-host.ts";
 import { packagedMac } from "../../../packages/engine/src/mac/packaged.ts";
 import {
   buildEngineLink,
@@ -80,6 +81,17 @@ it("#3348: the connection can import only code verification from Security", () =
   );
 });
 
+it("#3348: only the staged Mac connection may retire a signed background copy", () => {
+  const program = read("engine-link.m");
+  expect(program).toMatch(
+    /#if LINK_ENABLED\s+if \(!retireEngineHosts\(pathOf\(getpid\(\)\).*?verifiedProgram\(node, @NODE_ID\).*?verifiedProgram\(bundle, @APP_ID\).*?engine\(raw\).*?return false;\s+#endif/s,
+  );
+  expect(program).toContain("kSecCSCheckNestedCode | kSecCSNoNetworkAccess");
+  expect(read("retire-host.h")).not.toMatch(
+    /NSWorkspace|NSTask|posix_spawn|\b(?:unlink|remove|exec|system)\w*\s*\(|SecItem/,
+  );
+});
+
 it.skipIf(process.platform === "win32")(
   "#3348: a private invitation needs a receipt and closes on Stop, timeout or either exit",
   () => {
@@ -122,6 +134,12 @@ it.runIf(process.platform === "darwin")(
     execFileSync(test, [dir, digest], { cwd: dir });
   },
   20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#3348: retiring a verified Mac helper survives interruption and keeps rollback usable",
+  checkRetirement,
+  30_000,
 );
 
 it.runIf(process.platform === "darwin")(
@@ -180,6 +198,7 @@ it.runIf(process.platform === "darwin")(
       const arch = execFileSync("/usr/bin/lipo", ["-archs", program], { encoding: "utf8" });
       expect(arch.trim()).toBe(target === "darwin-arm64" ? "arm64" : "x86_64");
       expect(readFileSync(program).includes(digest)).toBe(true);
+      expect(readFileSync(program).includes("retired.noindex")).toBe(false);
     }
     buildLinkModule(helpers, null);
     expect(readdirSync(helpers)).toEqual([LINK_MODULE]);
