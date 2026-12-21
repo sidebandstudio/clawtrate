@@ -542,6 +542,30 @@ describe("the desktop host's notifications", () => {
     expect(run.notifications.take()).toBeNull();
   });
 
+  it("F-207 of two requests waiting in one task, each notification hands over its own", async () => {
+    const run = await host();
+    const waitsOn = (requestId: string) =>
+      task("agent:marlow:a", {
+        status: "waiting",
+        waitingFor: "approval",
+        asking: { requestId, kind: "approval", prompt: "Delete the logs?", createdAt: 1 },
+      });
+    run.notifications.update(state([task("agent:marlow:a")]), true);
+    run.notifications.update(state([waitsOn("turn-1:call-1")]), true);
+    run.notifications.update(state([waitsOn("turn-2:call-1")]), true);
+    expect(run.shown).toHaveLength(2);
+    run.shown[1]!.events.chosen();
+    expect(run.notifications.take()).toMatchObject({
+      card: "approval",
+      requestId: "turn-2:call-1",
+    });
+    run.shown[0]!.events.chosen();
+    expect(run.notifications.take()).toMatchObject({
+      card: "approval",
+      requestId: "turn-1:call-1",
+    });
+  });
+
   it("F-204 keeps at most MAX_NOTICES_SHOWN for their choice, closing the oldest", async () => {
     const run = await host();
     const keys = Array.from({ length: MAX_NOTICES_SHOWN + 2 }, (_, at) => `agent:marlow:${at}`);

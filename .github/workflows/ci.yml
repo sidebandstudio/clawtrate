@@ -52,6 +52,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       visual: ${{ steps.plan.outputs.visual }}
       site-only: ${{ steps.plan.outputs.site-only }}
+      browser-spec: ${{ steps.plan.outputs.browser-spec }}
       visual-light: ${{ steps.plan.outputs.visual-light }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
@@ -128,13 +129,13 @@ jobs:
           cache: pnpm
       - &install
         run: pnpm install --frozen-lockfile
-      # Prefer this pull request's base. A docs-only push can skip typechecking,
-      # so fall back to the latest build with the same compiler and dependencies.
+      # A queued base can be a preceding entry that hasn't reached main yet.
+      # Fall back to the latest main build with the same compiler and dependencies.
       - uses: actions/cache/restore@v6
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         with:
           path: node_modules/.cache/tsgo
-          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.base.sha }}
+          key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           restore-keys: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm typecheck
       - uses: actions/cache/save@v6
@@ -143,7 +144,7 @@ jobs:
           path: node_modules/.cache/tsgo
           key: tsgo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
-  # App and documentation changes on a pull request can use fewer runners.
+  # Pull requests limited to app code, documentation or one browser spec can use fewer runners.
   # Pushes to main keep the full suite whenever the unit job runs.
   test:
     needs: changes
@@ -190,7 +191,7 @@ jobs:
           node -e '
             const ran = require(process.argv[1]);
             if (ran.numTotalTests !== 80 || ran.numPassedTests !== 80) {
-              console.error(`Expected 80 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
+              console.error("Expected 80 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -205,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: ${{ fromJSON(needs.changes.outputs.browser-spec && '[1]' || '[1,2,3,4,5,6]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -222,6 +223,7 @@ jobs:
         run: bash .github/scripts/install-browser.sh
       - run: pnpm e2e:engine
         env:
+          CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       # What a failed check saw: traces and error contexts, kept for a few days.
       - if: failure()
@@ -287,7 +289,7 @@ jobs:
         env:
           CLAWTRATE_PACKAGE_HOST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
 
-  # A website-only run needs just one runner. All other visual runs check
+  # A single spec or a website-only run needs one runner. Other visual runs check
   # every screenshot test against the text records in visual/baselines/linux/ and the rule checks,
   # with no picture taken (CLAWTRATE_VISUAL_PICTURES unset), split across sixteen Ubuntu 24.04
   # runners with the pinned DejaVu fonts and fontconfig. Pixel-exact captures (pictures.yml and
@@ -300,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.site-only == 'true' && '[1]' || '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]') }}
+        shard: ${{ fromJSON((needs.changes.outputs.browser-spec || needs.changes.outputs.site-only == 'true') && '[1]' || '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -342,6 +344,7 @@ jobs:
       # The plan keeps both themes if only one record of a pair changed.
       - run: pnpm visual --reporter=list,github
         env:
+          CLAWTRATE_PLAYWRIGHT_SPEC: ${{ needs.changes.outputs.browser-spec }}
           CLAWTRATE_PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           CLAWTRATE_VISUAL_SITE_ONLY: ${{ needs.changes.outputs.site-only }}
           CLAWTRATE_VISUAL_LIGHT: ${{ needs.changes.outputs.visual-light }}
@@ -407,7 +410,7 @@ jobs:
           sha256sum "$home/program/current/lib/node"
           said=$("$home/bin/clawtrate-engine" --version --json)
           echo "$said"
-          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error("The packaged engine says %s.", v); process.exit(1); }' "$said"
       - name: The packaged engine runs on a plain Ubuntu 24.04 server
         run: |
           home="$RUNNER_TEMP/engine"
@@ -418,7 +421,7 @@ jobs:
           fi
           said=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json)
           echo "$said"
-          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error(`The packaged engine says ${v}.`); process.exit(1); }' "$said"
+          node -e 'const v = JSON.parse(process.argv[1]).version; if (v !== "0.0.0-ci.1") { console.error("The packaged engine says %s.", v); process.exit(1); }' "$said"
           rm "$home/program/current/lib/libatomic.so.1"
           if error=$(docker run --rm -v "$home:/engine:ro" ubuntu:24.04 /engine/bin/clawtrate-engine --version --json 2>&1); then
             echo "The engine started without the packaged libatomic.so.1." >&2

@@ -1900,6 +1900,31 @@ export interface WorkCounts {
   rows: WorkCountRow[];
 }
 
+/** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
+export interface HelpProgram {
+  agent: BotAgent;
+  /** For a bot, its subscription's own sign-in; `unknown` where the engine looks at no programs. */
+  state: AgentState;
+  version?: string;
+  /** The command a person runs to sign in, where it is the program's own; null otherwise. */
+  signInCommand: string | null;
+}
+
+/**
+ * What `help.check` answers: every agent program, or, asked about a bot, its program, its folder
+ * and its subscription, and the run asked about with it.
+ */
+export interface HelpAnswer {
+  agents: HelpProgram[];
+  bot?: {
+    id: string;
+    folderMissing: boolean;
+    /** Null when the subscription it names is gone. */
+    subscription: Pick<ShellSubscription, "id" | "name" | "homeChanged" | "out"> | null;
+  };
+  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
+}
+
 export const googleScopes = [
   "gmail.readonly",
   "gmail.compose",

@@ -30,7 +30,6 @@ export const ProgressView = "ProgressView";
 export const RNHostView = "RNHostView";
 export const Spacer = "Spacer";
 export const Text = "Text";
-export const TextField = "TextField";
 export const Toggle = "Toggle";
 export const ToolbarItem = "ToolbarItem";
 export const VStack = "VStack";
@@ -51,6 +50,7 @@ export function useNativeState<T>(initial: T) {
 // A view with slots or views in its props is a function, since a host element's name can't hold
 // them or draw them.
 const host = (name: string) => (props: object) => createElement(name, props);
+export const TextField = Object.assign(host("TextField"), { Placeholder: "TextField.Placeholder" });
 export const ContextMenu = Object.assign(host("ContextMenu"), {
   Items: "ContextMenu.Items",
   Trigger: "ContextMenu.Trigger",

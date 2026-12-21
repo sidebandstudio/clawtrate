@@ -51,6 +51,7 @@ describe("the row of a message the gateway answered about its earlier send (#129
         taskKey: "agent:pip:a",
         stopping: false,
         asking: false,
+        steers: true,
         act: () => {},
         onTakenBack: () => {},
         onNotice: () => {},

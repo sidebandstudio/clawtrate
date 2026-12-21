@@ -261,6 +261,7 @@ test("#3783: choosing an approval's notification approves nothing: the row still
       taskKey: key,
       sessionId: expect.any(String),
       card: "approval",
+      requestId: expect.any(String),
     });
     await expect.poll(() => held(other, key)?.approvals.length).toBe(1);
     expect(held(other, key)!.approvals[0]).toMatchObject({ status: "pending" });

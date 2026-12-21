@@ -209,10 +209,17 @@ export const chatAction = (action: Selector | string): Step[] => [tap(chatMore),
 
 export const chatTasks = (): Step[] => chatAction("Other tasks \\(\\d+\\)");
 
-/** Open the bot's task list through its conversation. */
+/**
+ * Open the bot's task list through its conversation. Home's rows move as each bot's latest activity
+ * comes in, after a connect most of all, and Maestro taps where it found a row: a row that moved in
+ * between gives the tap to another bot (#2236). So Home is still before the tap, and the list that
+ * opens must be this bot's.
+ */
 export const openBotTasks = (botId: string): Step[] => [
+  still,
   tap({ id: `bot-${botId}` }),
   ...chatTasks(),
+  waitFor({ id: `bot-tasks-${botId}` }, 20_000),
 ];
 
 /** The system navigation bar's Back on a pushed page, titled with the page beneath. */

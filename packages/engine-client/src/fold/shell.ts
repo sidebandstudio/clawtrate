@@ -21,6 +21,7 @@ import {
   type ShellBot,
   type ShellTask,
 } from "@clawtrate/engine/wire";
+import { cardId } from "./cards.ts";
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
 export const DEFAULT_MODEL = "default";
@@ -132,6 +133,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
   if (
     asking === undefined ||
     !words(asking.requestId) ||
+    !words(asking.turnId) ||
     (asking.kind !== "question" && asking.kind !== "approval") ||
     typeof asking.prompt !== "string" ||
     !Number.isFinite(asking.createdAt)
@@ -140,7 +142,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
   const action = asking.action;
   const kind = ACTION_KINDS.find((each) => each === action?.kind);
   return {
-    requestId: asking.requestId,
+    requestId: cardId({ turnId: asking.turnId, id: asking.requestId }),
     kind: asking.kind,
     prompt: asking.prompt,
     createdAt: asking.createdAt,

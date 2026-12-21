@@ -94,6 +94,7 @@ import {
   focusPending,
   oldestPending,
   OpenTaskContext,
+  pendingCards,
   TrailingCards,
 } from "./cards/index.ts";
 import { approvalView, questionName } from "./cards/model.ts";
@@ -108,7 +109,7 @@ import {
   type Notice,
   SHORT_WINDOW,
 } from "./Composer.tsx";
-import { takeCardArrival } from "./notify.ts";
+import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
   callsClawtrateTool,
   callsWithoutRow,
@@ -2352,23 +2353,33 @@ export function Conversation({
     return () => observer.disconnect();
   }, [approvalDomId]);
   // A chosen notification's card (notifications.md, section 4): once the task holds a card that
-  // waits, it comes into view and takes focus, as Review does. The wait ends with another task,
-  // or once the task is read and no longer waits.
-  const cardArrival = useRef<string | null>(null);
+  // waits, it comes into view and takes focus, as Review does. On the engine that is the very
+  // card the notification named, never another one waiting beside it. The wait ends with another
+  // task, or once the task is read and no longer waits on that card.
+  const cardArrival = useRef<CardArrival | null>(null);
   const arrivalKey = task?.key ?? null;
   const taskWaits = task?.status === "waiting";
+  const askingId = task?.asking?.requestId;
   useEffect(() => {
-    if (arrivalKey !== null && takeCardArrival(arrivalKey)) cardArrival.current = arrivalKey;
+    const taken = arrivalKey === null ? null : takeCardArrival(arrivalKey);
+    if (taken) cardArrival.current = taken;
     if (cardArrival.current === null) return;
-    if (cardArrival.current !== arrivalKey) {
+    if (cardArrival.current.taskKey !== arrivalKey) {
       cardArrival.current = null;
       return;
     }
-    const oldest = transcript ? oldestPending(transcript, { canApprove, canAnswer }) : null;
-    if (oldest) {
+    const { requestId } = cardArrival.current;
+    const pending = transcript ? pendingCards(transcript, { canApprove, canAnswer }) : [];
+    const card =
+      requestId === undefined ? pending[0] : pending.find((each) => each.id === requestId);
+    if (card) {
       cardArrival.current = null;
-      requestAnimationFrame(() => focusPending(oldest));
-    } else if (transcript?.status === "ready" && !taskWaits) cardArrival.current = null;
+      requestAnimationFrame(() => focusPending(card));
+    } else if (
+      transcript?.status === "ready" &&
+      (requestId === undefined ? !taskWaits : askingId !== requestId)
+    )
+      cardArrival.current = null;
   });
   // The status line brings the running action's card into view and focuses its line (7.8).
   const onShowAction = useCallback(

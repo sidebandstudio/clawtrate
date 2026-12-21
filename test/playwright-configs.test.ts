@@ -1,13 +1,20 @@
 // The Playwright suites can run at the same time in one checkout: Playwright empties a
 // run's output folder when it starts, so no suite's folder may hold another's.
 import { join, relative } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
 
 describe("the Playwright configurations", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("give each suite an output folder of its own, none holding another's", async () => {
-    process.env.CLAWTRATE_E2E_RUN ??= "aabbccdd";
+    vi.stubEnv("CLAWTRATE_E2E_RUN", "aabbccdd");
+    vi.stubEnv("CLAWTRATE_PLAYWRIGHT_SPEC", undefined);
+    vi.stubEnv("CLAWTRATE_PLAYWRIGHT_SHARD", undefined);
+    vi.stubEnv("CLAWTRATE_VISUAL_LIGHT", undefined);
     const folders: string[] = [];
     for (const file of [
       "playwright.engine.config.ts",
