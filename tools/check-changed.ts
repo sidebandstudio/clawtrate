@@ -6,6 +6,7 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { basename, dirname, extname, join } from "node:path";
 import { changes } from "../.github/scripts/changed-files.ts";
 import {
+  browserSpec,
   IPHONE_SWIFT_INPUTS,
   PHONE_TEST_PROJECTS,
   TESTED_DOCS,
@@ -236,7 +237,7 @@ function remember(cache: string, key: string): void {
   }
 }
 
-function step(cwd: string, label: string, script: string, args: string[]): void {
+function step(cwd: string, label: string, script: string, args: string[], spec?: string): void {
   if (label === "vitest") {
     const scope =
       args.length === 1
@@ -249,8 +250,25 @@ function step(cwd: string, label: string, script: string, args: string[]): void 
   const started = performance.now();
   const result = spawnSync(process.execPath, [join(cwd, script), ...args], {
     cwd,
-    stdio: "inherit",
+    encoding: "utf8",
+    stdio: spec ? ["inherit", "pipe", "inherit"] : "inherit",
+    // Use CI's exact file match, even in a shell set up to replay another shard.
+    env: spec
+      ? {
+          ...process.env,
+          CLAWTRATE_PLAYWRIGHT_SHARD: "1/1",
+          CLAWTRATE_PLAYWRIGHT_SPEC: spec,
+          CLAWTRATE_VISUAL_LIGHT: undefined,
+          CLAWTRATE_VISUAL_SITE_ONLY: undefined,
+          CLAWTRATE_VISUAL_PICTURES: undefined,
+        }
+      : process.env,
   });
+  if (spec && result.stdout) {
+    // A single spec can list hundreds of cases. Keep the count on success.
+    const output = result.stdout.trimEnd();
+    console.log(result.status === 0 ? `${spec} — ${output.split("\n").at(-1)}` : output);
+  }
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (result.status !== 0) {
     console.error(
@@ -262,7 +280,7 @@ function step(cwd: string, label: string, script: string, args: string[]): void 
   console.log(`[check:changed] ${label} passed (${seconds}s)`);
 }
 
-type Runner = (name: string, script: string, args: string[]) => void;
+type Runner = (name: string, script: string, args: string[], spec?: string) => void;
 
 async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean) {
   const { files, deleted } = inputs;
@@ -323,9 +341,30 @@ async function check(cwd: string, inputs: Changes, run: Runner, preview: boolean
     run("typecheck", "tools/typecheck.ts", projects);
   }
 
+  // Playwright collects browser entries. Vitest still runs their file readers.
+  const spec = browserSpec(
+    { event: "pull_request", files: [...files, ...deleted] },
+    (file) => files.includes(file) && lstatSync(join(cwd, file)).isFile(),
+  );
+  if (spec) {
+    const config = spec.startsWith("visual/")
+      ? "playwright.visual.config.ts"
+      : "playwright.engine.config.ts";
+    run(
+      "playwright",
+      "node_modules/@playwright/test/cli.js",
+      ["test", "-c", config, "--list", "--forbid-only"],
+      spec,
+    );
+  }
   const guards = removed ? ["test/parity.test.ts", "test/no-machine-openclaw.test.ts"] : [];
   const targets = [
-    ...new Set([...scripts, ...files.flatMap(readers), ...deleted.flatMap(readers), ...guards]),
+    ...new Set([
+      ...(spec ? [] : scripts),
+      ...files.flatMap(readers),
+      ...deleted.flatMap(readers),
+      ...guards,
+    ]),
   ];
   if (!targets.length && !all) return;
 
@@ -349,8 +388,9 @@ export async function checkChanged(
     throw new Error("Usage: pnpm check:changed [base] [--fresh] [--plan]");
   if (preview) {
     console.log("[check:changed] Preview only. No checks will run.");
-    run = (name, _script, options) => {
+    run = (name, _script, options, spec) => {
       const args = options.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg));
+      if (spec) args.push(spec);
       console.log([name, ...args].join(" "));
     };
   }
