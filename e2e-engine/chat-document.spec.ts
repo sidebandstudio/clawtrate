@@ -14,6 +14,7 @@ import {
   MEADOW,
   NOTE,
   openTask,
+  reloadTask,
   twoPagePdf,
 } from "./handed.ts";
 import { SEND_THE_REST } from "../apps/desktop/src/engine/scripted-agents.ts";
@@ -71,8 +72,7 @@ test("a document handed over as a PDF and a Word file in one turn is one card wh
 
   for (const pass of ["live", "after a reload"]) {
     if (pass === "after a reload") {
-      await page.reload();
-      await openTask(page, HOST, "Lungwort", "Trail report");
+      await reloadTask(page, "Lungwort", "Trail report");
       await expect(transcript(page).getByText(HANDED_OVER)).toBeVisible();
     }
     await expect(cards(page)).toHaveCount(1);
@@ -111,8 +111,7 @@ test("a document handed over as a PDF and a picture: the picture draws, and the 
   await handOverDocument(page, "Ridge chart", ["out/ridge-chart.pdf", "out/ridge-chart.png"]);
   for (const pass of ["live", "after a reload"]) {
     if (pass === "after a reload") {
-      await page.reload();
-      await openTask(page, HOST, "Bistort", "Ridge chart");
+      await reloadTask(page, "Bistort", "Ridge chart");
       await expect(transcript(page).getByText(HANDED_OVER)).toBeVisible();
     }
     await expect(pictures(page)).toHaveCount(1);
@@ -138,8 +137,7 @@ test("a document handed over as a PDF, a Word file and a picture: the picture dr
   ]);
   for (const pass of ["live", "after a reload"]) {
     if (pass === "after a reload") {
-      await page.reload();
-      await openTask(page, HOST, "Skullcap", "Loop guide");
+      await reloadTask(page, "Skullcap", "Loop guide");
       await expect(transcript(page).getByText(HANDED_OVER)).toBeVisible();
     }
     await expect(pictures(page)).toHaveCount(1);
