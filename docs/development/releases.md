@@ -212,6 +212,16 @@ node apps/desktop/packaging/windows-feed.ts check windows-feed.json windows-feed
 
 Only the release keys sign a feed the site serves, and only away from the hosted Windows build. The Site workflow serves the Windows files of the newest published beta whose three files all check out: GitHub's digest of each, the signature, the feed for that release's version, and the installer's release address, size and SHA-512 against the bytes it serves. A beta whose Windows files are missing or fail a check is passed over for the one before it. The Windows feed never stops a deploy and never moves because of a partial upload. With no such beta the site has no Windows feed. The deploy job checks that beta is still published, as it does the other feeds' betas.
 
+### The Windows beta build
+
+`.github/workflows/windows-beta.yml` builds the unsigned Windows x64 installer of a beta that is already published for the Mac. It runs only by hand, on GitHub-hosted runners, and publishes nothing:
+
+```sh
+gh workflow run windows-beta.yml -f tag=v0.3.0
+```
+
+The first job checks the tag with `apps/desktop/packaging/windows-beta.ts select`. The tag must be a published prerelease with a three-number version, released from the commit it points at. Its `feed.json` and `latest-mac.json` must check out as the site checks them, and its engine feed must be signed by a release key. Each file must match GitHub's digest. The build job checks out that commit on `windows-2025`. It builds with the Mac beta's release date, the engine's version, team and feed, and the Windows Beta feed as the only feed (`CLAWTRATE_NIGHTLY_UPDATE_FEED_URL`, with `CLAWTRATE_UPDATE_FEED_URL` unset). It checks the installer is unsigned and that the build's receipt names that commit and that feed alone. It records build provenance for the `.exe` itself with `actions/attest-build-provenance`, and keeps the installer as the `windows-installer-<version>` artifact. The last job writes the run's one result record, the `windows-beta-result` artifact. The record holds the candidate and predecessor versions, the tag and its commit, the run, attempt and job IDs, the artifact IDs and digests, the installer's name, size and SHA-256, the attestation, and the five upgrade outcomes. Its `verdict` is `passed` only when every job succeeded and every outcome passed. Until the upgrade trial runs, the outcomes are `not-run` and the verdict is `incomplete`.
+
 ### What's new on the download page
 
 The same lists reach the app: the site also writes them to `whats-new.json` beside each Beta feed, which Settings → Updates reads when someone checks for an update, to show what the offered build and any skipped ones add.
