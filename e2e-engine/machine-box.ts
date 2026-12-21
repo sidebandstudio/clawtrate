@@ -110,6 +110,7 @@ async function socketInFront(dir: string, port: number) {
 export async function madeUpBox(dir: string) {
   const engine = await startEngine({
     home: join(dir, "box-home"),
+    remoteTurns: true,
     ownerSecret: SECRET,
     agents: lookingAgents(),
     env: {},

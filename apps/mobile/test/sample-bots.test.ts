@@ -1,10 +1,4 @@
-import {
-  botMainConversation,
-  callFromStep,
-  ClawtrateClient,
-  gatewayStamp,
-  splitDrafts,
-} from "@clawtrate/core";
+import { botMainConversation, callFromStep, gatewayStamp, splitDrafts } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { DRAFTS_KEY } from "../src/drafts.ts";
@@ -179,7 +173,6 @@ describe("sample bots", () => {
     vi.stubGlobal("WebSocket", socket);
     const sample = createSampleBots();
     const { client, session } = sample;
-    expect(client).not.toBeInstanceOf(ClawtrateClient);
     const { connection } = client.state;
     expect(connection).toMatchObject({ engine: true, scopes: ["read"] });
     expect(engineReadOnly(connection)).toBe(true);

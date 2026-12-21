@@ -1,12 +1,17 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
+import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No task or routine kept the chain of starts above it before migration 75. */
+export const BEFORE_TASK_CHAINS =
+  "ALTER TABLE tasks DROP COLUMN chain_json; ALTER TABLE check_ins DROP COLUMN chain_json;";
 /** No task kept when a person marked it unread before migration 74. */
-export const BEFORE_MARKED_UNREAD = "ALTER TABLE tasks DROP COLUMN marked_unread_at;";
+export const BEFORE_MARKED_UNREAD = `${BEFORE_TASK_CHAINS} ALTER TABLE tasks DROP COLUMN marked_unread_at;`;
 /** A make kept no line to say once its bot settles before migration 73. */
 export const BEFORE_MADE_LINES = `${BEFORE_MARKED_UNREAD} ALTER TABLE bot_makes DROP COLUMN line_json;`;
 /** No grant kept the sequence that set it before migration 72. Migration 71 needs no undo. */
@@ -29,7 +34,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record from the release before the last migration (74): undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_MARKED_UNREAD;
+export const BEFORE_LAST_MIGRATION = BEFORE_TASK_CHAINS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -256,11 +261,125 @@ export const BEFORE_SUBSCRIPTIONS = `
 /** A path for a new record in a folder this test owns. */
 export const recordPath = (): string => join(tempDir("engine-"), "record.sqlite");
 
+// Run the real migrations once per test file. Keep only the bytes of a
+// private, closed database. Opening each copy gives it a new engine id.
+let emptySchema: Buffer | undefined;
+function migratedSchema(): Buffer {
+  if (emptySchema) return emptySchema;
+  const path = recordPath();
+  const db = openDatabase(path);
+  try {
+    db.prepare("DELETE FROM meta WHERE key = ?").run(ENGINE_ID);
+  } finally {
+    db.close();
+  }
+  emptySchema = readFileSync(path);
+  return emptySchema;
+}
+
+/**
+ * The record `raw` holds, made again as an engine whose last migration is `version` keeps it: its
+ * schema built by the real migrations up to `version` on an empty record, then every row it holds
+ * put back with the columns that schema has. Never made by undoing a newer schema, so a migration
+ * added after `version` can't break it. Nothing a newer engine wrote is lost unseen: it throws
+ * when a column or a table that schema doesn't have holds any value, so a check that imitates an
+ * older engine sets every value that engine wrote itself. `raw` is the closed record, opened alone.
+ */
+export function recordAt(raw: DatabaseSync, version: number): void {
+  const target = new DatabaseSync(":memory:");
+  try {
+    migrateTo(target, version);
+    const at = (db: DatabaseSync, table: string) =>
+      (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map(
+        ({ name }) => name,
+      );
+    const kept = new Set(
+      (
+        target
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+          )
+          .all() as { name: string }[]
+      ).map(({ name }) => name),
+    );
+    for (const { name: table } of raw
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .all() as { name: string }[]) {
+      if (!kept.has(table)) {
+        if (raw.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined)
+          throw new Error(`${table} has rows a record at schema ${version} can't keep.`);
+        continue;
+      }
+      const has = new Set(at(target, table));
+      for (const column of at(raw, table).filter((name) => !has.has(name)))
+        if (raw.prepare(`SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL LIMIT 1`).get())
+          throw new Error(
+            `${table}.${column} holds a value a record at schema ${version} can't keep.`,
+          );
+    }
+  } finally {
+    target.close();
+  }
+  const names = (where: string) =>
+    (
+      raw
+        .prepare(
+          `SELECT name FROM ${where}.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
+        )
+        .all() as { name: string }[]
+    ).map(({ name }) => name);
+  const columns = (where: string, table: string) =>
+    (raw.prepare(`PRAGMA ${where}.table_info("${table}")`).all() as { name: string }[]).map(
+      ({ name }) => name,
+    );
+  raw.exec("PRAGMA foreign_keys = OFF; ATTACH ':memory:' AS kept");
+  const tables = names("main");
+  for (const table of tables)
+    raw.exec(`CREATE TABLE kept."${table}" AS SELECT * FROM main."${table}"`);
+  const sequences = raw.prepare("SELECT name, seq FROM main.sqlite_sequence").all() as {
+    name: string;
+    seq: number;
+  }[];
+  // Everything the newer schema made goes: triggers, views and indexes, then the tables.
+  for (const { type, name } of raw
+    .prepare(
+      "SELECT type, name FROM main.sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type != 'table'",
+    )
+    .all() as { type: string; name: string }[])
+    raw.exec(`DROP ${type.toUpperCase()} IF EXISTS main."${name}"`);
+  for (const table of tables) raw.exec(`DROP TABLE main."${table}"`);
+  migrateTo(raw, version);
+  for (const table of names("main")) {
+    if (table === "meta" || !tables.includes(table)) continue;
+    const kept = new Set(columns("kept", table));
+    const both = columns("main", table).filter((name) => kept.has(name));
+    const list = both.map((name) => `"${name}"`).join(", ");
+    raw.exec(`INSERT INTO main."${table}" (${list}) SELECT ${list} FROM kept."${table}"`);
+  }
+  // The record's own facts, as it kept them, at this schema.
+  raw.exec(`INSERT OR REPLACE INTO main.meta (key, value) SELECT key, value FROM kept.meta
+    WHERE key != 'schema_version'`);
+  raw
+    .prepare("UPDATE main.meta SET value = ? WHERE key = 'opened_for_schema'")
+    .run(String(version));
+  raw.exec("DELETE FROM main.sqlite_sequence");
+  for (const { name, seq } of sequences)
+    raw.prepare("INSERT INTO main.sqlite_sequence (name, seq) VALUES (?, ?)").run(name, seq);
+  raw.exec("DETACH kept; PRAGMA foreign_keys = ON");
+}
+
+/** Open this test's record without adding a bot. Only a new file gets the empty schema. */
+export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
+  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  const record = openRecord(path, options);
+  onTestFinished(() => record.close());
+  return record;
+}
+
 /** A record with counting ids and a ready bot `bot-1` (put in without an event), closed when the test ends. */
 export function testRecord(path = recordPath(), options: RecordOptions = {}): EngineRecord {
   let next = 0;
-  const record = openRecord(path, { newId: () => `id-${++next}`, ...options });
-  onTestFinished(() => record.close());
+  const record = openTestRecord(path, { newId: () => `id-${++next}`, ...options });
   const db = new DatabaseSync(path);
   try {
     db.exec(

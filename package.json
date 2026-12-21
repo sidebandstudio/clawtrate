@@ -33,7 +33,6 @@
     "mobile:build": "node apps/mobile/scripts/build.ts",
     "mobile:check": "node apps/mobile/scripts/check.ts",
     "mobile:dev": "node apps/mobile/scripts/dev.ts",
-    "dev-gateway": "node tools/dev-gateway/src/cli.ts",
     "brand:icons": "node tools/brand/src/make-icons.ts",
     "brand:strip": "node tools/brand/src/strip-logo.ts",
     "brand:creatures": "node tools/brand/src/make-creatures.ts",

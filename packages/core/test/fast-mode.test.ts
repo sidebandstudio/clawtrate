@@ -5,14 +5,11 @@ import {
   botFastWords,
   FAST_MODE_COST,
   noFastModeWords,
-  readCatalog,
   taskFastOf,
   taskFastWords,
 } from "../src/index.ts";
 import { mapSessionRow } from "../src/mapping.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
-import { writeTaskModel } from "../src/task-model.ts";
-import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 
 const row = (over: Record<string, unknown>) => ({
   key: "agent:otto:dashboard:1",
@@ -78,27 +75,9 @@ describe("where a task's speed comes from, as its session row says", () => {
 });
 
 describe("what a switch writes: what was pressed, once", () => {
-  it("the task's switch goes to `sessions.patch` as `fastMode`, true or false and nothing else", async () => {
-    const sent: unknown[] = [];
-    const request = async (method: string, params: unknown) => {
-      sent.push({ method, params });
-      return { ok: true };
-    };
-    const target = { key: "agent:otto:dashboard:1", botId: "otto", sessionId: "s1" };
-    await writeTaskModel(request, target, { fastMode: true });
-    await writeTaskModel(request, target, { fastMode: false });
-    expect(sent).toEqual([
-      {
-        method: "sessions.patch",
-        params: { key: target.key, expectedSessionId: "s1", fastMode: true },
-      },
-      {
-        method: "sessions.patch",
-        params: { key: target.key, expectedSessionId: "s1", fastMode: false },
-      },
-    ]);
-    const stamp = { gatewayId: "gateway-a", target: 1 };
-    const command = { type: "setTaskModel", task: target, stamp };
+  it("the task's switch crosses the bridge as true or false and nothing else", () => {
+    const task = { key: "agent:otto:dashboard:1", botId: "otto", sessionId: "s1" };
+    const command = { type: "setTaskModel", task, stamp: { gatewayId: "gateway-a", target: 1 } };
     expect(parseBridgeCommand({ ...command, patch: { fastMode: false } })).toMatchObject({
       patch: { fastMode: false },
     });
@@ -108,104 +87,9 @@ describe("what a switch writes: what was pressed, once", () => {
         "invalid fast mode",
       );
   });
-
-  it("a model the gateway confirms it does nothing for says so; unknown says nothing", () => {
-    expect(
-      readCatalog({
-        models: [
-          { id: "a", provider: "p", supportsFastMode: false },
-          { id: "b", provider: "p", supportsFastMode: true },
-          { id: "c", provider: "p" },
-        ],
-      }).map(({ id, supportsFast }) => ({ id, supportsFast })),
-    ).toEqual([
-      { id: "a", supportsFast: false },
-      { id: "b", supportsFast: true },
-      { id: "c", supportsFast: undefined },
-    ]);
-  });
 });
 
 describe("the bot's switch writes `agents.entries.<bot>.fastModeDefault` and nothing else", () => {
-  type Patch = { raw: string };
-  const patches = (fake: AccountsGateway) =>
-    (fake.gateway.calls("config.patch") as Patch[]).map((each) => JSON.parse(each.raw) as unknown);
-  const agents = (fake: AccountsGateway) =>
-    fake.config.agents as {
-      defaults: Record<string, unknown>;
-      entries: Record<string, Record<string, unknown>>;
-    };
-
-  it("a press writes what was pressed, once, whatever the gateway's default", async () => {
-    for (const gatewayDefault of [undefined, true, false]) {
-      const fake = new AccountsGateway();
-      if (gatewayDefault !== undefined) agents(fake).defaults.fastModeDefault = gatewayDefault;
-      const { client } = await accountsClient({ gateway: fake });
-      for (const on of [true, false, true]) {
-        const before = patches(fake).length;
-        await client.setBotFastMode("otto", on);
-        expect(patches(fake).slice(before)).toEqual([
-          { agents: { entries: { otto: { fastModeDefault: on } } } },
-        ]);
-        expect(agents(fake).entries.otto!.fastModeDefault).toBe(on);
-      }
-      // Already as pressed: nothing is written.
-      const before = patches(fake).length;
-      await client.setBotFastMode("otto", true);
-      expect(patches(fake)).toHaveLength(before);
-      // The gateway's own default stays exactly as it was.
-      expect(agents(fake).defaults.fastModeDefault).toBe(gatewayDefault);
-      client.stop();
-    }
-  });
-
-  it("with only the model's own params on, off writes the bot's `false`", async () => {
-    // An explicit `false` on the bot comes before the model's params in the gateway's order;
-    // with the field removed instead, the bot's tasks would run fast while the switch said off.
-    const fake = new AccountsGateway();
-    agents(fake).defaults.models = { "acme/dev-1": { params: { fastMode: true } } };
-    const { client } = await accountsClient({ gateway: fake });
-    await client.setBotFastMode("otto", false);
-    expect(agents(fake).entries.otto!.fastModeDefault).toBe(false);
-    client.stop();
-  });
-
-  it("a confirmed save shows what was saved, even when the read after it fails", async () => {
-    const { client, fake, accounts } = await accountsClient();
-    const shown = () => accounts().bindings.find((each) => each.botId === "otto")?.fast;
-    expect(shown()).toBeNull();
-    fake.failStatusFor = "otto";
-    await client.setBotFastMode("otto", true);
-    expect(agents(fake).entries.otto!.fastModeDefault).toBe(true);
-    expect(shown()).toBe(true);
-    client.stop();
-  });
-
-  it("never writes `agents.defaults` or a model's params, and needs admin", async () => {
-    const { client, fake } = await accountsClient();
-    await client.setBotFastMode("pip", true);
-    await client.setBotFastMode("pip", false);
-    for (const patch of patches(fake)) {
-      const text = JSON.stringify(patch);
-      expect(text).not.toContain("defaults");
-      expect(text).not.toContain("params");
-    }
-    const stamp = { gatewayId: "gateway-a", target: 1 };
-    expect(parseBridgeCommand({ type: "setBotFastMode", botId: "pip", on: true, stamp })).toEqual({
-      type: "setBotFastMode",
-      botId: "pip",
-      on: true,
-      stamp,
-    });
-    expect(() =>
-      parseBridgeCommand({ type: "setBotFastMode", botId: "pip", on: "auto", stamp }),
-    ).toThrow("invalid fast mode");
-    client.stop();
-    const reader = await accountsClient({ scopes: ["operator.read", "operator.write"] });
-    await expect(reader.client.setBotFastMode("pip", true)).rejects.toThrow();
-    reader.client.stop();
-  });
-
   it("the bot's line: a value it doesn't write by name, the gateway's default, then the cost", () => {
     expect(botFastWords(null, null)).toBe(FAST_MODE_COST);
     expect(botFastWords(null, true)).toBe(`On by the gateway's default. ${FAST_MODE_COST}`);

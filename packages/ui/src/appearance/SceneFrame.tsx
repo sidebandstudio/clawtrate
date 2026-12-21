@@ -10,53 +10,59 @@ import {
 } from "react";
 import { pictureUrl, styleFocus } from "./layout.ts";
 import { artStrength, artHaze } from "./art-contrast.ts";
-import type { Still } from "./wallpaper-hold.ts";
+import type { FramePicture, Still } from "./wallpaper-hold.ts";
 import type { Layout } from "./theme-settings.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import { watchHostHold } from "./moving-play.ts";
 import { watchRoom, watchShown } from "./on-screen.ts";
 import "./scene-frame.css";
 
-const encoded = new WeakMap<HTMLCanvasElement, Promise<string | undefined>>();
+const encoded = new WeakMap<HTMLCanvasElement, Promise<Blob | null>>();
 
-/** A drawn scene as a picture CSS can crop. Encoding runs off the page's own work. */
-export function pictureOf(canvas: HTMLCanvasElement): Promise<string | undefined> {
+function pictureOf(canvas: HTMLCanvasElement) {
   let data = encoded.get(canvas);
   if (!data) {
-    data = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.94))
-      .then(
-        (blob) =>
-          blob &&
-          new Promise<string | undefined>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () =>
-              resolve(typeof reader.result === "string" ? reader.result : undefined);
-            reader.onerror = () => resolve(undefined);
-            reader.readAsDataURL(blob);
-          }),
-      )
-      .then((url) => url ?? undefined)
-      .catch(() => undefined);
+    data = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.94)).catch(
+      () => null,
+    );
     encoded.set(canvas, data);
   }
   return data;
 }
 
-/** The picture behind a framed scene, once it is ready. */
-export function useScenePicture(source: HTMLCanvasElement | string | undefined) {
-  const [shown, setShown] = useState<{ source: typeof source; url: string }>();
+/** The JPEG belongs to the canvas. Its short address lasts only while a view needs it. */
+export function useScenePicture(source: HTMLCanvasElement | undefined) {
+  const [shown, setShown] = useState<{ source: HTMLCanvasElement; picture: FramePicture }>();
   useEffect(() => {
     if (!source) return;
-    if (typeof source === "string") return setShown({ source, url: source });
     let current = true;
-    void pictureOf(source).then((url) => {
-      if (current && url) setShown({ source, url });
+    let release: (() => void) | undefined;
+    void pictureOf(source).then((blob) => {
+      if (!current || !blob) return;
+      const url = URL.createObjectURL(blob);
+      let users = 1;
+      const drop = () => {
+        if (--users === 0) URL.revokeObjectURL(url);
+      };
+      release = drop;
+      setShown({
+        source,
+        picture: {
+          css: `url("${url}")`,
+          keep() {
+            users++;
+            return drop;
+          },
+        },
+      });
     });
     return () => {
       current = false;
+      release?.();
+      setShown(undefined);
     };
   }, [source]);
-  return shown && shown.source === source ? shown.url : undefined;
+  return shown && shown.source === source ? shown.picture : undefined;
 }
 
 // Twelve small pieces of weather per side, each with its own place, size, delay, pace and drift.
@@ -79,14 +85,18 @@ function Side({
   still,
 }: {
   side: "left" | "right";
-  picture: CSSProperties;
-  still: boolean;
+  picture?: CSSProperties;
+  still?: boolean;
 }) {
   return (
     <div className={"scene-side scene-" + side}>
-      <i className="scene-middle" style={picture} />
-      <i className="scene-portrait" style={picture} />
-      <i className="scene-ground" style={picture} />
+      {picture && (
+        <>
+          <i className="scene-middle" style={picture} />
+          <i className="scene-portrait" style={picture} />
+          <i className="scene-ground" style={picture} />
+        </>
+      )}
       {/* Masked away from the chat's column, message box and header: it moves only beside them. */}
       {!still && (
         <div className="scene-motion">
@@ -102,38 +112,8 @@ function Side({
   );
 }
 
-/**
- * One still picture, cropped twice: a subject on each side of the chat, the quiet middle of the
- * same picture faintly behind them. Only the small light and weather layers move. It never takes a
- * click or a scroll. The chat around it gets the picture too, for a message box that shows it.
- */
-export const SceneFrame = memo(function SceneFrame({
-  picture,
-  layout,
-  still,
-  motion = null,
-}: {
-  picture: string | undefined;
-  layout: Layout | undefined;
-  /** The outgoing frame owns its crops only. The incoming one owns the chat and motion. */
-  still?: Extract<Still, { kind: "frame" }>;
-  /** A moving wallpaper's video, drawn where the picture shows in Full framing (#3353). */
-  motion?: ReactNode;
-}) {
-  const url = pictureUrl(picture);
+function useMotionFrame(active: boolean) {
   const ref = useRef<HTMLDivElement>(null);
-  const water = "scene-water" + useId().replace(/[^a-zA-Z0-9-]/g, "");
-  useLayoutEffect(() => {
-    const frame = ref.current;
-    if (still && frame) {
-      styleFocus(frame.style, still.layout);
-      return;
-    }
-    const holder = frame?.parentElement?.closest<HTMLElement>(".conversation, .ap-sample") ?? frame;
-    if (!holder || !url) return;
-    holder.style.setProperty("--scene-picture", url);
-    return () => void holder.style.removeProperty("--scene-picture");
-  }, [url, still]);
   // Weather and light move only while the frame is seen (in view, in a visible window, its chat
   // not covered by Settings or a pane over the whole window), they have room beside the column to
   // show in, and the host asks for no hold: the Mac running hot or in Low Power Mode (#3406), by
@@ -141,7 +121,7 @@ export const SceneFrame = memo(function SceneFrame({
   const bridge = useBridgeIfAny();
   useEffect(() => {
     const frame = ref.current;
-    if (!frame || still) return;
+    if (!frame || !active) return;
     let shown = false;
     let room = false;
     let held = false;
@@ -163,9 +143,55 @@ export const SceneFrame = memo(function SceneFrame({
       stopRoom();
       stopHolding();
     };
-  }, [url, bridge, still]);
+  }, [active, bridge]);
+  return ref;
+}
+
+/** Without a layout the canvas itself is the whole picture. Only the weather sits over it. */
+export function SceneWeather() {
+  const ref = useMotionFrame(true);
+  return (
+    <div ref={ref} className="scene-frame" aria-hidden="true" inert>
+      <Side side="left" />
+      <Side side="right" />
+    </div>
+  );
+}
+
+/**
+ * One still picture, cropped twice: a subject on each side of the chat, the quiet middle of the
+ * same picture faintly behind them. Only the small light and weather layers move. It never takes a
+ * click or a scroll. The chat around it gets the picture too, for a message box that shows it.
+ */
+export const SceneFrame = memo(function SceneFrame({
+  picture,
+  layout,
+  still,
+  motion = null,
+}: {
+  picture: FramePicture | undefined;
+  layout: Layout | undefined;
+  /** The outgoing frame owns its crops only. The incoming one owns the chat and motion. */
+  still?: Extract<Still, { kind: "frame" }>;
+  /** A moving wallpaper's video, drawn where the picture shows in Full framing (#3353). */
+  motion?: ReactNode;
+}) {
+  const url = typeof picture === "string" ? pictureUrl(picture) : picture?.css;
+  const ref = useMotionFrame(!!url && !still);
+  const water = "scene-water" + useId().replace(/[^a-zA-Z0-9-]/g, "");
+  useLayoutEffect(() => {
+    const frame = ref.current;
+    if (still && frame) {
+      styleFocus(frame.style, still.layout);
+      return;
+    }
+    const holder = frame?.parentElement?.closest<HTMLElement>(".conversation, .ap-sample") ?? frame;
+    if (!holder || !url) return;
+    holder.style.setProperty("--scene-picture", url);
+    return () => void holder.style.removeProperty("--scene-picture");
+  }, [url, still]);
   if (!url) return null;
-  // Parse the data URL once per layer. Substituting it into the background shorthand
+  // Set the image once per layer. Substituting it into the background shorthand
   // alongside the changing crop makes the browser parse the whole picture on every move.
   const image = { backgroundImage: url };
   return (

@@ -5,8 +5,8 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 import { OPEN, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 // A test editor on a made-up desktop. No system capture or desktop APIs.
-async function computer(page: Page) {
-  await openFixture(page, OPEN + "&panel=open");
+async function computer(page: Page, host = "") {
+  await openFixture(page, OPEN + "&panel=open" + host);
   await onEngine(page);
   await expect(page.getByRole("tab", { name: "Computer" })).toHaveCount(0);
   await page.evaluate(() => {
@@ -294,6 +294,34 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await expect.poll(() => changes(page)).toEqual([true, false, true, false, true, false]);
       await expect(panel).not.toBeVisible();
     });
+    test("#312: Windows sends F10 only to a controlled Mac picture with focus and keeps Alt for Menu", async ({
+      page,
+    }) => {
+      await computer(page, "&host=windows");
+      await pairedMac(page);
+      const menus = () =>
+        page.evaluate(() => (window as unknown as { windowMenus: unknown[] }).windowMenus.length);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      await panel.getByRole("button", { name: "Take control" }).click();
+      const image = panel.getByRole("img", { name: "Mac desktop" });
+      await expect(image).toBeFocused();
+      await page.keyboard.press("F10");
+      await expect.poll(() => inputs(page)).toEqual([{ action: "key", keys: "f10" }]);
+      expect(await menus()).toBe(0);
+      await page.keyboard.press("Alt");
+      await expect.poll(menus).toBe(1);
+      await panel.getByRole("button", { name: "Watching" }).focus();
+      await page.keyboard.press("F10");
+      await expect.poll(menus).toBe(2);
+      await image.focus();
+      await page.keyboard.press("Escape");
+      await expect(panel).not.toBeVisible();
+      await page.keyboard.press("F10");
+      await expect.poll(menus).toBe(3);
+      expect(await inputs(page)).toEqual([{ action: "key", keys: "f10" }]);
+    });
+
     test("#3348: paired input stays on the picture and ends with the open view", async ({
       page,
     }) => {

@@ -30,6 +30,85 @@ const sent = (page: Page) =>
       .map((command) => ({ ...command })),
   );
 
+/**
+ * Where the fixture's bots live, for what a restart does to them (#4044): only on another
+ * computer (`elsewhere`), or on this computer's own engine with Otto's run going (`here`), Pip's
+ * too (`second`), none (`ended`) or Otto's again (`first`).
+ */
+const setFixture = (page: Page, move: "elsewhere" | "here" | "second" | "ended" | "first") =>
+  page.evaluate((move) => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      }
+    ).clawtrateFixture;
+    fixture.setState((state) => {
+      if (move === "elsewhere")
+        return {
+          ...state,
+          connection: {
+            ...state.connection,
+            engine: true,
+            computer: "studio",
+            otherComputer: {
+              name: "studio",
+              host: "studio.example.net",
+              current: true,
+              here: "this Mac",
+            },
+          },
+          botHomeId: "studio",
+          botHomes: [
+            {
+              id: "here",
+              name: "this Mac",
+              kind: "here",
+              current: false,
+              connected: true,
+              bots: [],
+              tasksByBot: {},
+            },
+            {
+              id: "studio",
+              name: "studio",
+              kind: "code",
+              current: true,
+              connected: true,
+              bots: state.bots,
+              tasksByBot: state.tasksByBot,
+            },
+          ],
+        };
+      const id = (name: string) => state.bots.find((bot) => bot.name === name)!.id;
+      const going =
+        move === "ended" ? [] : move === "second" ? [id("Otto"), id("Pip")] : [id("Otto")];
+      return {
+        ...state,
+        connection: {
+          ...state.connection,
+          engine: true,
+          bundledEngine: true,
+          computer: "this Mac",
+        },
+        // Each going bot's first task runs; no other task does.
+        tasksByBot: Object.fromEntries(
+          Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+            botId,
+            tasks.map((task, index) => ({
+              ...task,
+              status:
+                going.includes(botId) && index === 0
+                  ? ("running" as const)
+                  : task.status === "running"
+                    ? ("idle" as const)
+                    : task.status,
+            })),
+          ]),
+        ),
+      };
+    });
+  }, move);
+
 for (const size of [DESKTOP, PHONE])
   for (const theme of THEMES)
     test.describe(`${size.name} ${theme}`, () => {
@@ -336,6 +415,61 @@ test.describe("1440 dark", () => {
     await page.locator(".app").waitFor();
     await expect(page.locator(".title-pill-name")).toHaveText("Pip");
   });
+
+  for (const size of [DESKTOP, PHONE])
+    test.describe(`${size.name}`, () => {
+      test.use(contextFor(size, "dark"));
+
+      test(`#4044: with the bots only on another computer, Restart says they go on (${size.name})`, async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=main&updates=ready&buildTrack=nightly", "dark");
+        await setFixture(page, "elsewhere");
+        await showList(page);
+        await updateButton(page).click();
+        await expect(panel(page)).toContainText("Your bots keep working while Clawtrate updates.");
+        await expect(panel(page)).not.toContainText("when Clawtrate restarts");
+        await settle(page);
+        await expect(panel(page)).toHaveScreenshot(
+          `titlebar/panel-elsewhere-${size.name}-dark.png`,
+        );
+        await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
+        const restarting = page.getByTestId("restarting");
+        await expect(restarting).toContainText("Your bots keep working while Clawtrate updates.");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`titlebar/restarting-elsewhere-${size.name}-dark.png`);
+      });
+
+      test(`#4044: with a run going on this computer's engine, Restart says it stops (${size.name})`, async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=main&updates=ready&buildTrack=nightly", "dark");
+        await setFixture(page, "here");
+        await showList(page);
+        await updateButton(page).click();
+        await expect(panel(page)).toContainText("1 run on this Mac stops when Clawtrate restarts.");
+        await expect(panel(page)).not.toContainText("Your bots keep working");
+        await settle(page);
+        await expect(panel(page)).toHaveScreenshot(`titlebar/panel-here-${size.name}-dark.png`);
+        // While the panel is open: a second run starts, then both end.
+        await setFixture(page, "second");
+        await expect(panel(page)).toContainText("2 runs on this Mac stop when Clawtrate restarts.");
+        await setFixture(page, "ended");
+        await expect(
+          panel(page).getByRole("button", { name: "Restart", exact: true }),
+        ).toBeVisible();
+        await expect(panel(page)).not.toContainText("when Clawtrate restarts");
+        await expect(panel(page)).not.toContainText("Your bots keep working");
+        await setFixture(page, "first");
+        await expect(panel(page)).toContainText("1 run on this Mac stops when Clawtrate restarts.");
+        await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
+        const restarting = page.getByTestId("restarting");
+        await expect(restarting).toContainText("1 run on this Mac stops when Clawtrate restarts.");
+        await expect(restarting).not.toContainText("Your bots keep working");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`titlebar/restarting-here-${size.name}-dark.png`);
+      });
+    });
 
   test("F-524: while a download runs, the update button still opens Updates", async ({ page }) => {
     await openFixture(page, "scene=main&updates=offered&download=hold", "dark");

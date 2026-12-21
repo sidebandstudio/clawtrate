@@ -6,11 +6,8 @@
 // have the fields a named development instance of each version returned, with made-up ids.
 
 import { describe, expect, it } from "vitest";
-import { grantingGateway, KEY, openTask } from "./client-harness.ts";
-import { helloOk } from "./fake-gateway.ts";
-import { until } from "./fake-gateway.ts";
+import { KEY } from "./client-harness.ts";
 import { eventText, mapHistory, MAX_EVENT_TEXT_CHARS } from "../src/mapping.ts";
-import { reconcileOutbox } from "../src/runs.ts";
 import { jsonTextLength } from "../src/bounds.ts";
 import { MAX_BLOCK_CHARS } from "../src/state-bounds.ts";
 
@@ -265,58 +262,5 @@ describe("an event's text is content from elsewhere", () => {
     const fits = "a".repeat(MAX_EVENT_TEXT_CHARS - 2);
     expect(eventText(fits)).toBe(fits);
     expect(eventText(`${fits}a`)).toBe(`${"a".repeat(MAX_EVENT_TEXT_CHARS - 3)}…`);
-  });
-});
-
-describe("the client tells by the gateway's reported version", () => {
-  const history = { messages: [eventRow(EXEC), answer] };
-
-  async function open(version: string) {
-    const gateway = grantingGateway();
-    gateway.connectReply = (params) => {
-      const { scopes, auth } = params as { scopes: string[]; auth?: { deviceToken?: string } };
-      const hello = helloOk(scopes, auth?.deviceToken ?? "device-token");
-      return { ok: true, payload: { ...hello, server: { ...hello.server, version } } };
-    };
-    gateway.handlers["chat.history"] = () => history;
-    return openTask({ gateway });
-  }
-
-  it("on 2026.11.10 the line carries the event's text; on 2026.10.6 and an unknown version it doesn't", async () => {
-    for (const [version, shown] of [
-      ["2026.11.10", true],
-      ["2026.12.1", true],
-      ["2026.10.6", false],
-      ["2026.11.9", false],
-      ["dev", false],
-    ] as const) {
-      const { client, transcript } = await open(version);
-      await until(() => transcript().items.length === 2);
-      expect(transcript().items[0]!.role, version).toBe("system");
-      expect(transcript().items[0]!.gatewayEvent === true, version).toBe(shown);
-      expect(JSON.stringify(transcript().items[0]).includes("b7d41c2e"), version).toBe(shown);
-      client.stop();
-    }
-  });
-
-  it("an event row never settles the person's message", () => {
-    const activity = reconcileOutbox(
-      {
-        runs: [],
-        outbox: [
-          {
-            id: "ev-1-key",
-            text: EXEC,
-            status: "sent",
-            mode: "send",
-            runId: null,
-            createdAt: 1,
-            messageSeq: 3,
-          },
-        ],
-      } as never,
-      [eventRow(EXEC)],
-    );
-    expect(activity.outbox).toHaveLength(1);
   });
 });

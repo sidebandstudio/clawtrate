@@ -74,6 +74,7 @@ import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
+import { openTestRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 // A caller without the scopes in `drop`, for the tests that need one.
@@ -150,8 +151,7 @@ async function engine(
   home = tempDir("engine-"),
   script: Partial<ScriptedAgentOptions> = {},
 ) {
-  const record = openRecord(join(home, "record.sqlite"), { newId: randomUUID });
-  onTestFinished(() => record.close());
+  const record = openTestRecord(join(home, "record.sqlite"), { newId: randomUUID });
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot, { recursive: true });
   const opened: string[] = [];

@@ -42,10 +42,10 @@ import {
 } from "@clawtrate/engine/desktop-transfer";
 import { formatVersion, isNewer, parseVersion, type Version } from "./version.ts";
 import {
-  feedSignatureValid,
   MAX_SIGNATURE_BYTES,
+  namesWindowsFields,
+  readWindowsFeed,
   signatureAddress,
-  windowsFeedFieldsValid,
 } from "./windows-feed.ts";
 
 export {
@@ -340,7 +340,7 @@ export class UpdateEngine {
     } finally {
       transfer.done();
     }
-    const text = body.toString("utf8");
+    let text = body.toString("utf8");
     const keys = this.options.signedFeedKeys;
     if (keys) {
       // The signature is read before anything in the feed is believed.
@@ -365,10 +365,12 @@ export class UpdateEngine {
       } finally {
         signed.done();
       }
-      if (!feedSignatureValid(body, signature, keys))
-        return this.report({ kind: "failed", stage: "check", cause: "feed-signature-refused" });
-      if (!windowsFeedFieldsValid(text))
-        return this.report({ kind: "failed", stage: "check", cause: "malformed-feed" });
+      const windows = readWindowsFeed(body, signature, keys);
+      if (!windows.ok) return this.report({ kind: "failed", stage: "check", cause: windows.cause });
+      text = windows.text;
+    } else if (namesWindowsFields(text)) {
+      // A Windows feed is never one to compare versions with here, whatever version it names.
+      return this.report({ kind: "failed", stage: "check", cause: "malformed-feed" });
     }
     this.options.onFeedRead?.();
     const read = parseFeed(

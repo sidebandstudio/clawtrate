@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 /** Anything that lies over the window while it is open; a popover counts only while open. */
 export const OPEN_OVER_WINDOW = [
@@ -33,9 +33,19 @@ function anythingOpen(doc: Document): boolean {
  * then restyles the whole page on every change to it, which stalls long views such as a PDF's
  * text.
  */
-export function watchOpenOverWindow(doc: Document): () => void {
+export function watchOpenOverWindow(
+  doc: Document,
+  onSetup?: (page: HTMLDialogElement | null) => void,
+): () => void {
   const root = doc.documentElement;
-  const update = () => root.toggleAttribute("data-covered", anythingOpen(doc));
+  const update = () => {
+    root.toggleAttribute("data-covered", anythingOpen(doc));
+    if (onSetup) {
+      const page = doc.querySelector<HTMLDialogElement>('.b-dialog[data-kind="page"]:modal');
+      // A confirmation over setup keeps the usual modal controls and takes away every drag band.
+      onSetup(page && !doc.querySelector('dialog:modal:not([data-kind="page"])') ? page : null);
+    }
+  };
   const observer = new MutationObserver((changes) => {
     // Ordinary message and document inserts should cost only the new nodes.
     // While covered, only a removal or attribute change can uncover the window.
@@ -70,6 +80,11 @@ export function watchOpenOverWindow(doc: Document): () => void {
   };
 }
 
-export function useOpenOverWindow() {
-  useEffect(() => watchOpenOverWindow(document), []);
+export function useOpenOverWindow(withWindowMenu = false) {
+  const [setup, setSetup] = useState<HTMLDialogElement | null>(null);
+  useEffect(
+    () => watchOpenOverWindow(document, withWindowMenu ? setSetup : undefined),
+    [withWindowMenu],
+  );
+  return withWindowMenu ? setup : null;
 }

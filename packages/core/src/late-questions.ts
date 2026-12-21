@@ -51,10 +51,6 @@ export function questionKind(id: string | null | undefined): QuestionKind {
   return id?.startsWith("needs_") ? "needs" : id?.startsWith("default_") ? "default" : "plain";
 }
 
-/** The free text the X answers a live `needs_` question with: a skip, in the person's own words. */
-export const SKIP_ANSWER = "Skipped. Don't do anything that needed my answer.";
-const SKIPPED = "skipped. Don't do anything that needed my answer.";
-
 /** The gateway's own wait limits for `ask_user` (all pinned versions): 30 s to an hour, 15 min. */
 const MIN_WAIT_S = 30;
 const MAX_WAIT_S = 3600;
@@ -132,9 +128,6 @@ const ON_ITS_WAY: ReadonlySet<OutgoingStatus> = new Set<OutgoingStatus>([
   "unconfirmed",
   "unknown",
 ]);
-
-/** Whether a message in the outbox is still on its way: it follows everything history holds. */
-export const onItsWay = (status: OutgoingStatus) => ON_ITS_WAY.has(status);
 
 /** The wait the gateway took for a call: its `timeoutSeconds`, clamped as the gateway clamps it. */
 function waitOf(args: RawRecord | null | undefined): number {
@@ -230,50 +223,8 @@ export function selectLateQuestions(input: {
   return out;
 }
 
-/**
- * The id every press of a late card sends its message with, as the gateway's `idempotencyKey`:
- * from the session's own id, the run and the call, all opaque ids the gateway made, hashed to a
- * fixed length under every method's bound.
- */
-export function lateAnswerId(sessionId: string, runId: string, toolCallId: string): string {
-  return `late-${sha256Hex(utf8Bytes(`${sessionId}\0${runId}\0${toolCallId}`)).slice(0, 32)}`;
-}
-
 /** A press: every question's answer, a shown option by its place or typed text; or the skip. */
 export type LateChoice = { answers: Array<{ option: number } | { text: string }> } | "skip";
-
-/**
- * The one message a press sends, the bot's words through `scrub`, the client's held-credential
- * scrub. One question: `About your question "‹question›": ‹answer›`. Several: one line each under
- * `About your questions:`. The skip says what it means.
- */
-export function lateQuestionMessage(
-  card: Pick<LateQuestion, "questions">,
-  choice: LateChoice,
-  scrub: (text: string) => string,
-): string {
-  const answers = card.questions.map((item, index) => {
-    if (choice === "skip") return SKIPPED;
-    const given = choice.answers[index];
-    if (!given) throw new Error("Choose or type an answer to each question.");
-    if ("option" in given) {
-      const label = item.options[given.option];
-      if (label === undefined) throw new Error("The card shows no such option.");
-      return scrub(label);
-    }
-    const own = given.text.trim();
-    if (!own) throw new Error("Choose or type an answer to each question.");
-    return own;
-  });
-  if (choice !== "skip" && choice.answers.length !== card.questions.length)
-    throw new Error("Choose or type an answer to each question.");
-  const quoted = (index: number) => `"${scrub(card.questions[index]!.question)}"`;
-  if (card.questions.length === 1) return `About your question ${quoted(0)}: ${answers[0]}`;
-  return [
-    "About your questions:",
-    ...answers.map((answer, index) => `${quoted(index)}: ${answer}`),
-  ].join("\n");
-}
 
 /** A question's wait as a person says it: "40 seconds", "a minute", "15 minutes", "an hour". */
 export function waitWords(ms: number): string {

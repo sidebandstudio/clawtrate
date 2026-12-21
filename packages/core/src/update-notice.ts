@@ -8,7 +8,7 @@
 // notice", records why.
 
 import { cleanLine } from "./gateway-names.ts";
-import type { ClawtrateState, Transcript, TranscriptItem } from "./types.ts";
+import type { ClawtrateState, TranscriptItem } from "./types.ts";
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -102,8 +102,6 @@ export function isGatewayTime(value: unknown): value is number {
 
 /** The updates kept, the latest last. */
 export const MAX_UPDATED_RUNS = 16;
-/** How long one is kept. Past it, the gateway's notice shows as the message it is. */
-export const UPDATED_RUN_MAX_AGE_MS = 365 * 24 * 60 * 60_000;
 
 /** What the conversation draws for an update notice this device can vouch for. */
 export type UpdateNoticeLine = {
@@ -178,30 +176,6 @@ export function updateNoticeLine(
   )
     return null;
   return { version: run.to, text: cleanLine(updateNoticeText(item), MAX_UPDATE_NOTICE_CHARS) };
-}
-
-/**
- * After an update of gateway `gatewayId` this app followed to "Updated", the conversation to read
- * again for the gateway's notice: the main bot's main one, while that gateway is the one connected
- * and the conversation is followed (`tracked`). Null otherwise: one not followed is read whole when
- * it is opened.
- */
-export function mainToReadAgain(
-  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "connection">,
-  gatewayId: string,
-  tracked: (key: string) => boolean,
-): string | null {
-  if (state.connection.gatewayId !== gatewayId) return null;
-  const key = mainConversationKey(state);
-  return key !== null && tracked(key) ? key : null;
-}
-
-/** Whether a conversation's loaded history holds a row naming itself the notice of run `runId`. */
-export function holdsUpdateNotice(
-  transcript: Pick<Transcript, "items"> | undefined,
-  runId: string,
-): boolean {
-  return transcript?.items.some((item) => item.updateRunId === runId) === true;
 }
 
 /** The longest list preview the gateway makes (`SESSION_LAST_MESSAGE_PREVIEW_DEFAULT_CHARS`). */

@@ -19,6 +19,3 @@ const NOTICE_LINE =
 /** Whether a row's text is the notice and nothing else: each of its lines one notice, exactly. */
 export const isSessionNoticeText = (text: string): boolean =>
   text.split("\n").every((line) => NOTICE_LINE.test(line));
-
-/** How a task's listed preview of the notice starts: what makes it worth reading the task's end. */
-export const SESSION_NOTICE_PREVIEW = /^Session "[^"\s]+" changed \(other actor\)\. Reconcile/;

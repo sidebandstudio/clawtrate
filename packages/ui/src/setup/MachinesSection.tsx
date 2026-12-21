@@ -32,6 +32,7 @@ import {
 } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringParts.tsx";
+import { hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { notAvailableWords } from "../NotAvailable.tsx";
 import {
@@ -132,12 +133,6 @@ export function machinesOf(
   }
   return [...list.filter((each) => each.current), ...list.filter((each) => !each.current)];
 }
-
-/** This computer as the app says it: "this Mac", "this PC"; with no name, by the host's platform. */
-const hereOf = (connection: ConnectionState, platform?: string) =>
-  connection.otherComputer?.here ??
-  connection.computer ??
-  (platform === "darwin" ? "this Mac" : "this computer");
 
 function Mark({ kind }: { kind: Machine["kind"] }) {
   return (

@@ -175,10 +175,12 @@ function run(
     events.push({ kind: "task.created", taskId: made, payload });
     // A run of a check-in a bot made is that bot's start, one deeper than where it was scheduled.
     if (checkIn.madeBy === "bot" && checkIn.startedByTask !== null) {
+      // The routine names itself: its run starts under the chain it kept when it was scheduled.
       const origin = {
         botId: checkIn.botId,
         taskId: checkIn.startedByTask,
         depth: checkIn.chainDepth,
+        checkInId: checkIn.id,
       };
       events.push({ kind: "task.origin", taskId: made, payload: origin });
     }

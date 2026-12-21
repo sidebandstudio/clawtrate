@@ -1,14 +1,8 @@
 // The web host's upload path: the access cookie and same origin, as for the
 // bridge, and the gateway's size ceilings checked before the body is read.
 
-import {
-  createBridgeSession,
-  AttachmentStore,
-  createStore,
-  initialState,
-  MAX_IMAGE_BYTES,
-  type ClawtrateClient,
-} from "@clawtrate/core";
+import { AttachmentStore, createStore, initialState, MAX_IMAGE_BYTES } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -40,11 +34,10 @@ beforeAll(async () => {
       get state() {
         return state.get();
       },
-      withdraw: () => {},
     } as unknown as WebHostOptions["runtime"]["client"],
     info: { kind: "web", version: "test" },
     policy: { attachments: store },
-    session: (policy) => createBridgeSession(runtime.client as unknown as ClawtrateClient, policy),
+    session: (policy) => createEngineSession(runtime.client as unknown as EngineClient, policy),
   };
   host = startWebHost({ runtime, staticDir, host: "127.0.0.1", port: 0, accessToken: TOKEN });
   await new Promise((resolve) => host.server.once("listening", resolve));
@@ -191,14 +184,13 @@ describe(`an upload must arrive within its deadline (UPLOAD_DEADLINE_MS = ${UPLO
       get state() {
         return state.get();
       },
-      withdraw: () => {},
-    } as unknown as ClawtrateClient;
+    } as unknown as EngineClient;
     slowHost = startWebHost({
       runtime: {
         client: client as unknown as WebHostOptions["runtime"]["client"],
         info: { kind: "web", version: "test" },
         policy: { attachments: slowStore },
-        session: (policy) => createBridgeSession(client, policy),
+        session: (policy) => createEngineSession(client, policy),
       },
       staticDir,
       host: "127.0.0.1",

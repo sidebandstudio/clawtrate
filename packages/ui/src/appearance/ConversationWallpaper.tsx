@@ -103,7 +103,7 @@ function Leaving({ held, hold }: { held: Held | null; hold: Hold }) {
     >
       {still?.kind === "photo" && <img alt="" src={still.url} />}
       {still?.kind === "frame" && (
-        <SceneFrame picture={still.url} layout={still.layout} still={still} />
+        <SceneFrame picture={still.picture} layout={still.layout} still={still} />
       )}
     </div>
   );
@@ -145,7 +145,7 @@ function LocalPicture({
     if (theme.layout) {
       hold.leave({
         kind: "frame",
-        url,
+        picture: url,
         layout: theme.layout,
         look: theme.look,
         ink: wallpaperColours(theme, mode)[0],
@@ -283,7 +283,7 @@ async function readClip(
   clips: Map<string, Clip>,
   live: () => boolean,
 ): Promise<Clip | undefined> {
-  const file = await storedClip(id);
+  const file = await storedClip(id, live);
   if (!live()) return undefined;
   const clip = clips.get(id) ?? {
     id,

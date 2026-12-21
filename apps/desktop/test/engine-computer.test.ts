@@ -58,6 +58,23 @@ it("#3348: paired checks and previews require the signed parent even in a build 
   expect(preview).toMatch(/while \(getchar.*after:mach_absolute_time\(\).*: output.frame/s);
 });
 
+it("#3348: Apple's Stop stays available without encoding a viewer frame for the bot", () => {
+  const consoleSource = native("console.m");
+  expect(consoleSource).toMatch(
+    /if \(!desktopParent\(\)\) return 1;.*session = paired && !strcmp\(role, "session"\).*previewBlocked\(display, paired\).*if \(session\) exit\(watchSession\(display\)\)/s,
+  );
+  const preview = native("preview.m");
+  expect(preview).toContain("return captureDisplay(display, NO, YES, YES);");
+  expect(preview).toMatch(/SCStreamErrorUserStopped\)\s*_exit\(2\)/);
+  expect(preview).toMatch(/if \(self.statusOnly\) return;\s*@autoreleasepool/s);
+  expect(preview).toMatch(
+    /startCaptureWithCompletionHandler:.*if \(failure\) exit\(1\);.*if \(statusOnly\) dispatch_semaphore_signal/s,
+  );
+  expect(preview).toMatch(
+    /while \(getchar.*if \(statusOnly\).*previewBlocked\(display, YES\).*continue;.*NSString \*frame/s,
+  );
+});
+
 it("#3348: only the embedded child can ask macOS for confirmation in its private home", () => {
   const source = native("engine-host.m");
   const launch = source.slice(source.indexOf("static int drive("), source.indexOf("int main("));

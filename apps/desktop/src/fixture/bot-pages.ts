@@ -8,6 +8,7 @@
 //   one that tries to load from outside, one that tries to leave its frame, and one whose
 //   scripts try to reach the app. Their outside addresses are never answered by anything real:
 //   the checks answer every request themselves and count it.
+// - `page-budget`: a budget page with one switch, which keeps what the person set on it.
 // - `page-frames`: five small pages in one message, more than are drawn at once.
 // - `page-heavy`: two pages of the most that is drawn (256 KiB): a form with as many children as
 //   fit, and styles that open an address and never close it, over and over.
@@ -27,11 +28,13 @@ import {
 } from "../../../../tools/scripted-files.ts";
 import { OPEN_TASK } from "./data.ts";
 
+import { budgetHtml } from "../../../../tools/budget-page.ts";
 import { STUDY_PAGE } from "./study-page.ts";
 export { ROUTE_SCRIPT, TRAIL_PAGE };
 
 export const BOT_PAGE_SCENES = [
   "page-study",
+  "page-budget",
   "page-static",
   "bot-pages",
   "page-fence",
@@ -132,6 +135,11 @@ const FILES: Record<
     text: STUDY_PAGE,
   },
   [id(41)]: { name: "Saturn flashcards.html", mimeType: "text/html", text: STUDY_PAGE },
+  [id(42)]: {
+    name: "Garden club budget.html",
+    mimeType: "application/vnd.clawtrate.page",
+    text: budgetHtml(),
+  },
   [id(1)]: { name: "ridge-loop.html", mimeType: "text/html", text: TRAIL_PAGE },
   [id(2)]: { name: "legs.json", mimeType: "application/json", text: ROUTE_SCRIPT },
   // Over the most a frame draws: its size is the gateway's, and nothing is read.
@@ -205,6 +213,14 @@ function rows(scene: BotPageScene, start: number) {
           text: "Try these four cards. Choose Study again to put a question back in the deck.",
         },
         attachment(scene === "page-study" ? 40 : 41),
+      ]),
+    ];
+  if (scene === "page-budget")
+    return [
+      ask(1, 0, "What's left in the garden club budget? Show it with and without the deposit."),
+      answer(2, 3, [
+        { type: "text", text: "Here is the budget. The switch counts the deposit the hall owes." },
+        attachment(42),
       ]),
     ];
   if (scene === "page-heavy")

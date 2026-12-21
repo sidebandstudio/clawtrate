@@ -1,12 +1,8 @@
 // The web host's close ends every connection to it, even one a browser opened and never sent a
 // request on (a spare it keeps for the next request): until that is closed, the server never says
 // it has closed, and whatever waits on the close waits with it.
-import {
-  createBridgeSession,
-  createStore,
-  initialState,
-  type ClawtrateClient,
-} from "@clawtrate/core";
+import { createStore, initialState } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { writeFileSync } from "node:fs";
 import { connect, type AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -31,11 +27,10 @@ it("closes with a connection open that never sent a request, and ends that conne
       get state() {
         return store.get();
       },
-      withdraw: () => {},
     } as unknown as WebHostOptions["runtime"]["client"],
     info: { kind: "web", version: "test" },
     policy: {},
-    session: (policy) => createBridgeSession(runtime.client as unknown as ClawtrateClient, policy),
+    session: (policy) => createEngineSession(runtime.client as unknown as EngineClient, policy),
   };
   const host = startWebHost({
     runtime,

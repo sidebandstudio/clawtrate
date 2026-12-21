@@ -1,6 +1,6 @@
 // Usage and warning budgets (docs/design/controls.md, sections 16 and 17): the
 // gateway's own figures, read as they are, and the budgets a person keeps with
-// the gateway. Pure: nothing here talks to the gateway (`usage-engine.ts` does).
+// the gateway. Pure: nothing here talks to the gateway.
 //
 // Every figure is the gateway's: `usage.cost` for a bot's or every bot's
 // totals and the estimated cost, `sessions.usage` for each task's share, the
@@ -13,11 +13,7 @@
 // routine may use in a day or a week, counted from the same records and the
 // same period as the figures shown beside it. Nothing here stops a run.
 
-import { utf8Length } from "./encoding.ts";
-import { asRecord, type RawRecord } from "./mapping.ts";
-
-/** Budgets are kept as one user preference, like the rail's arrangement (`users.prefs`). */
-export const BUDGETS_PREF_KEY = "clawtrate.budgets";
+import { asRecord } from "./mapping.ts";
 /** The most budgets kept: one per bot (`MAX_BOTS`) is 32, and the preference holds 4,096 bytes. */
 export const MAX_BUDGETS = 16;
 /** The smallest budget, in tokens (Clawtrate's choice; the form says so). */
@@ -34,20 +30,10 @@ export const MAX_TIME_ZONE_CHARS = 64;
 export const MAX_BUDGET_ID_CHARS = 128;
 /** The longest routine name kept with its budget, for showing it. */
 export const MAX_ROUTINE_NAME_CHARS = 80;
-/** The most the gateway keeps in one preference (`user-preferences` validation). */
-export const MAX_BUDGETS_BYTES = 4_096;
 /** Providers and windows kept from `usage.status`. */
 export const MAX_LIMIT_PROVIDERS = 16;
 export const MAX_LIMIT_WINDOWS = 8;
 export const MAX_LIMIT_TEXT_CHARS = 120;
-/** Tasks a report lists by name; the rest are counted. */
-export const MAX_REPORT_TASKS = 8;
-/** Task histories read to attribute one bot's runs; the rest stay Not attributed. */
-export const MAX_SCANNED_TASKS = 32;
-/** Sending tasks read to confirm which runs a send's result names. */
-export const MAX_SENDER_TASKS = 8;
-/** Rows of each history read for attribution (`chat.history` limit). */
-export const ATTRIBUTION_HISTORY_ROWS = 200;
 
 export type UsagePeriod = "today" | "week" | "month";
 export type BudgetPeriod = "daily" | "weekly";
@@ -122,19 +108,6 @@ export function dateIn(ms: number, timeZone: string): string {
   return datesIn(timeZone)(ms);
 }
 
-/**
- * Whether a moment is in a range: its calendar date in the range's time zone
- * is one of the range's days, as the gateway counts a day (also on a day whose
- * midnight does not exist on the clock).
- */
-export function inRange(range: DateRange): (ms: number) => boolean {
-  const dateOf = datesIn(range.timeZone);
-  return (ms) => {
-    const date = dateOf(ms);
-    return date >= range.startDate && date <= range.endDate;
-  };
-}
-
 /** A calendar date moved by whole days. */
 export function shiftDate(date: string, days: number): string {
   const match = DATE.exec(date);
@@ -174,16 +147,6 @@ export function rangeFor(
     case "month":
       return { startDate: shiftDate(today, -29), endDate: today, timeZone };
   }
-}
-
-/** The parameters the gateway's usage methods take for a range. */
-export function rangeParams(range: DateRange): RawRecord {
-  return {
-    startDate: range.startDate,
-    endDate: range.endDate,
-    mode: "specific",
-    timeZone: range.timeZone,
-  };
 }
 
 // The gateway's figures -----------------------------------------------------------------------
@@ -274,153 +237,6 @@ export type TaskUsage = {
   computing: boolean;
 };
 
-const CRON_KEY = /^agent:[^:]+:cron:([^:]+)/;
-
-/** The routine whose task this is, from the key the gateway gives a routine's task. */
-export function routineOfKey(key: string): string | null {
-  return CRON_KEY.exec(key)?.[1] ?? null;
-}
-
-/** Each task's share in a `sessions.usage` answer, largest first, tasks with no use left out. */
-export function tasksOf(result: unknown): TaskUsage[] {
-  const sessions = asRecord(result)?.sessions;
-  if (!Array.isArray(sessions)) return [];
-  const out: TaskUsage[] = [];
-  for (const each of sessions) {
-    const row = asRecord(each);
-    if (!row || typeof row.key !== "string") continue;
-    const usage = asRecord(row.usage);
-    const computing = !usage && row.computing === true;
-    const total = usage ? tokensOf(usage).total : 0;
-    if (total === 0 && !computing) continue;
-    out.push({
-      key: row.key,
-      label: typeof row.label === "string" ? row.label : null,
-      total,
-      routineId: routineOfKey(row.key),
-      computing,
-    });
-  }
-  return out.sort((a, b) => b.total - a.total);
-}
-
-// Where a bot's runs came from ----------------------------------------------------------------
-
-export type RunTrigger = "person" | "bot" | "system" | "unknown";
-
-/** One run's tokens in a period, and what started it, as the task's history records it. */
-export type RunUse = {
-  runId: string;
-  tokens: number;
-  trigger: RunTrigger;
-  /** For a run another bot's message started: the sending task, as the gateway marks it. */
-  sourceKey: string | null;
-};
-
-/**
- * The runs in one task's history and their tokens on the days of `range`.
- * A run's tokens are the sum of its model answers' `usage` (each assistant row
- * names its run, `__openclaw.runId`). What started it is the row the gateway
- * keyed `<run id>:user`: a person's message, a message another bot's send
- * delivered (`provenance.kind: "inter_session"` from `sessions_send`), or a turn
- * the gateway wrote itself. A run with no such row in the page is `unknown`.
- */
-export function runsOfHistory(messages: unknown, range: DateRange): RunUse[] {
-  if (!Array.isArray(messages)) return [];
-  const within = inRange(range);
-  const runs = new Map<string, RunUse>();
-  const triggers = new Map<string, { trigger: RunTrigger; sourceKey: string | null }>();
-  for (const each of messages) {
-    const row = asRecord(each);
-    if (!row) continue;
-    const meta = asRecord(row.__openclaw) ?? {};
-    const key = typeof row.idempotencyKey === "string" ? row.idempotencyKey : meta.idempotencyKey;
-    if (typeof key === "string" && key.endsWith(":user")) {
-      const provenance = asRecord(row.provenance);
-      const runId = key.slice(0, -":user".length);
-      if (provenance?.kind === "inter_session" && provenance.sourceTool === "sessions_send")
-        triggers.set(runId, {
-          trigger: "bot",
-          sourceKey:
-            typeof provenance.sourceSessionKey === "string" ? provenance.sourceSessionKey : null,
-        });
-      else if (provenance) triggers.set(runId, { trigger: "system", sourceKey: null });
-      else if (row.role === "user") triggers.set(runId, { trigger: "person", sourceKey: null });
-    }
-    if (row.role !== "assistant" || typeof meta.runId !== "string" || !asRecord(row.usage))
-      continue;
-    const at = typeof row.timestamp === "number" ? row.timestamp : null;
-    if (at === null || !Number.isFinite(at) || !within(at)) continue;
-    const use = runs.get(meta.runId) ?? {
-      runId: meta.runId,
-      tokens: 0,
-      trigger: "unknown",
-      sourceKey: null,
-    };
-    use.tokens += tokensOf(row.usage).total;
-    runs.set(meta.runId, use);
-  }
-  for (const use of runs.values()) {
-    const found = triggers.get(use.runId);
-    if (found) Object.assign(use, found);
-  }
-  return [...runs.values()];
-}
-
-/**
- * The runs a sending task's `sessions_send` results name, by the recipient task.
- * A send whose result names no run (queued, or refused) names nothing.
- */
-export function sentRunIds(messages: unknown): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  if (!Array.isArray(messages)) return out;
-  for (const each of messages) {
-    const row = asRecord(each);
-    if (
-      !row ||
-      row.role !== "toolResult" ||
-      row.toolName !== "sessions_send" ||
-      row.isError === true
-    )
-      continue;
-    const details = asRecord(row.details) ?? {};
-    let result: RawRecord = details;
-    if (typeof details.runId !== "string") {
-      const text = Array.isArray(row.content)
-        ? row.content
-            .map((block) =>
-              typeof asRecord(block)?.text === "string" ? (asRecord(block)!.text as string) : "",
-            )
-            .join("")
-        : typeof row.content === "string"
-          ? row.content
-          : "";
-      try {
-        result = asRecord(JSON.parse(text)) ?? {};
-      } catch {
-        // A result the gateway cut keeps its first fields: read those, or nothing.
-        const field = (name: string) =>
-          new RegExp(`"${name}"\\s*:\\s*"([^"\\\\]{1,256})"`).exec(text)?.[1];
-        const status = field("status");
-        if (!status) continue;
-        result = { runId: field("runId"), sessionKey: field("sessionKey"), status };
-      }
-    }
-    const runId = result.runId;
-    const key = typeof result.sessionKey === "string" ? result.sessionKey : details.sessionKey;
-    if (typeof runId !== "string" || typeof key !== "string") continue;
-    if (
-      result.status === "forbidden" ||
-      (result.status === "error" && result.sentBeforeError !== true)
-    )
-      continue;
-    const set = out.get(key) ?? new Set<string>();
-    set.add(runId);
-    out.set(key, set);
-  }
-  return out;
-}
-
 /**
  * A bot's usage by where it came from. Each part is a sum of the gateway's own
  * numbers; what is not established is Not attributed, never charged to one
@@ -443,42 +259,6 @@ export type UsageSources = {
 
 /** A routine a budget can be set for: one that runs in tasks of its own. */
 export type BudgetRoutine = { id: string; name: string; botId: string };
-/** Routines listed for the budget form. */
-export const MAX_BUDGET_ROUTINES = 64;
-
-/**
- * The session targets whose runs the gateway puts in a task of the routine's
- * own (`agent:<bot>:cron:<id>`, a run's own `…:run:<id>` under it), so their
- * usage can be counted apart: `isolated`, and `current`, which runs detached
- * from the task it was made in. A job that runs in a bot's main task (the
- * gateway's heartbeat) or in a named task (`session:<key>`) shares that task
- * with everything else in it, so its use can't be told apart: it is left out,
- * as is a job whose target is not given.
- */
-const ownTask = (target: unknown) => target === "isolated" || target === "current";
-
-/** The routines in a `cron.list` answer that run in tasks of their own, so their usage can be counted apart. */
-export function routinesOf(result: unknown): BudgetRoutine[] {
-  const jobs = asRecord(result)?.jobs;
-  const out: BudgetRoutine[] = [];
-  for (const each of Array.isArray(jobs) ? jobs : []) {
-    const job = asRecord(each);
-    if (!job || typeof job.id !== "string" || !PLAIN_ID.test(job.id)) continue;
-    if (!ownTask(job.sessionTarget)) continue;
-    if (asRecord(job.payload)?.kind === "heartbeat") continue;
-    const botId = [job.agentId, job.effectiveAgentId].find(
-      (value): value is string => typeof value === "string" && PLAIN_ID.test(value),
-    );
-    if (!botId) continue;
-    const name =
-      short(job.displayName, MAX_ROUTINE_NAME_CHARS) ??
-      short(job.name, MAX_ROUTINE_NAME_CHARS) ??
-      job.id;
-    out.push({ id: job.id, name, botId });
-    if (out.length >= MAX_BUDGET_ROUTINES) break;
-  }
-  return out;
-}
 
 // Provider limits -----------------------------------------------------------------------------
 
@@ -622,12 +402,6 @@ export type Budget = {
   setAt: number;
 };
 
-export type BudgetPrefs = {
-  budgets: Budget[];
-  /** Raised by every write under the compare-and-set, as the rail's arrangement does. */
-  rev?: number;
-};
-
 /** One budget's count for its current period: the same `usage.cost` figure the Usage page shows. */
 export type BudgetCount = {
   budgetId: string;
@@ -665,14 +439,6 @@ export const initialUsage: UsageState = {
   limits: { status: "unknown", updatedAt: null, providers: [], refreshing: false },
 };
 
-const BUDGET_ID = /^[\w.:-]{1,140}$/;
-const PLAIN_ID = /^[\w.-]{1,128}$/;
-
-/** The budget id for a bot or one of its routines. */
-export function budgetId(target: { routineId: string | null; botId: string }): string {
-  return target.routineId ? `routine:${target.routineId}` : `bot:${target.botId}`;
-}
-
 /** A whole number of tokens a budget may be, or the reason it may not, in the form's words. */
 export function budgetTokens(value: string | number): number | string {
   const n = typeof value === "number" ? value : Number(String(value).replace(/[,\s]/g, ""));
@@ -681,54 +447,6 @@ export function budgetTokens(value: string | number): number | string {
   if (n > MAX_BUDGET_TOKENS)
     return `Enter a whole number of ${MAX_BUDGET_TOKENS.toLocaleString("en-US")} or less.`;
   return n;
-}
-
-function parseBudget(value: unknown): Budget | null {
-  const record = asRecord(value);
-  if (!record) return null;
-  const botId =
-    typeof record.botId === "string" && PLAIN_ID.test(record.botId) ? record.botId : null;
-  // Only a missing routine makes a bot's budget: a routine id that isn't one is no budget at all.
-  if (
-    record.routineId !== undefined &&
-    record.routineId !== null &&
-    (typeof record.routineId !== "string" || !PLAIN_ID.test(record.routineId))
-  )
-    return null;
-  const routineId = typeof record.routineId === "string" ? record.routineId : null;
-  const period = record.period === "daily" || record.period === "weekly" ? record.period : null;
-  const tokens = typeof record.tokens === "number" ? budgetTokens(record.tokens) : null;
-  const timeZone = validTimeZone(record.timeZone);
-  if (!botId || !period || typeof tokens !== "number" || !timeZone) return null;
-  const id = budgetId({ botId, routineId });
-  if (!BUDGET_ID.test(id)) return null;
-  return {
-    id,
-    botId,
-    routineId,
-    routineName: routineId ? short(record.routineName, MAX_ROUTINE_NAME_CHARS) : null,
-    period,
-    tokens,
-    timeZone,
-    setAt: typeof record.setAt === "number" && Number.isFinite(record.setAt) ? record.setAt : 0,
-  };
-}
-
-/** What the gateway holds, read as budgets: unknown fields dropped, one per bot or routine, bounded. */
-export function parseBudgets(value: unknown): BudgetPrefs {
-  const record = asRecord(value) ?? {};
-  const budgets: Budget[] = [];
-  for (const each of Array.isArray(record.budgets) ? record.budgets : []) {
-    const budget = parseBudget(each);
-    if (!budget || budgets.some((other) => other.id === budget.id)) continue;
-    budgets.push(budget);
-    if (budgets.length >= MAX_BUDGETS) break;
-  }
-  const rev =
-    typeof record.rev === "number" && Number.isSafeInteger(record.rev) && record.rev > 0
-      ? record.rev
-      : 0;
-  return { budgets, ...(rev > 0 ? { rev } : {}) };
 }
 
 /** A budget as a person sets it: for a bot, or a routine of the bot. */
@@ -745,38 +463,6 @@ export type BudgetChange = { op: "set"; budget: BudgetInput } | { op: "remove"; 
 
 /** How a change whose answer was lost begins: the gateway may or may not hold it. */
 export const BUDGET_UNCONFIRMED = "The change couldn't be confirmed";
-
-/** A change to the budgets that cannot be kept, said in plain words. */
-export class BudgetError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BudgetError";
-  }
-}
-
-/** Apply one change. Pure; the result is within every bound or the change is refused. */
-export function applyBudgetChange(
-  prefs: BudgetPrefs,
-  change: BudgetChange,
-  now: number,
-): BudgetPrefs {
-  if (change.op === "remove")
-    return { ...prefs, budgets: prefs.budgets.filter((each) => each.id !== change.id) };
-  const budget = parseBudget({ ...change.budget, setAt: now });
-  if (!budget) {
-    const tokens = budgetTokens(change.budget.tokens);
-    throw new BudgetError(typeof tokens === "string" ? tokens : "This budget can't be kept.");
-  }
-  const others = prefs.budgets.filter((each) => each.id !== budget.id);
-  if (others.length >= MAX_BUDGETS)
-    throw new BudgetError(`At most ${MAX_BUDGETS} budgets can be kept. Remove one first.`);
-  return { ...prefs, budgets: [...others, budget] };
-}
-
-/** The bytes the gateway counts for the budgets. */
-export function budgetsBytes(prefs: BudgetPrefs): number {
-  return utf8Length(JSON.stringify(prefs));
-}
 
 /** A budget's share used, in whole percent, or null while it has no count. */
 export function budgetPercent(budget: Budget, used: number | null): number | null {

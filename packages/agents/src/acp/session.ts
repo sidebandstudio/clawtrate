@@ -19,7 +19,7 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
-import { UNHEARD_NOTICES } from "../adapter.ts";
+import { refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
@@ -544,6 +544,12 @@ export class AcpSession implements AgentSession {
     if (this.#turn !== turn) return;
     if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
     if (failed !== undefined) return this.#end(turn, { failure: failed });
+    // Read after the settings it waited on.
+    const may = refusalNow(this.#input);
+    if (may !== undefined) {
+      this.#end(turn, { failure: { kind: "other", message: may } });
+      return void (await this.close());
+    }
     // From here to the prompt's write nothing is awaited, so no update can come between them.
     const refused = this.#confirmed(plan.wanted);
     const mode = plan.wanted.find(([name]) => name === "mode")?.[1];
