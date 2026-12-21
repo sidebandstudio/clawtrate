@@ -5,7 +5,8 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { feedSignatureValid } from "../../src/main/update/windows-feed.ts";
+import { MAX_FEED_BYTES } from "@clawtrate/engine/desktop-transfer";
+import { feedSignatureValid, readWindowsFeed } from "../../src/main/update/windows-feed.ts";
 import { bytes, engineFor, feedServer, payload, tempDir, type FeedServer } from "./harness.ts";
 
 function keyPair() {
@@ -51,14 +52,20 @@ function serve(
   options: { by?: typeof release; signed?: string } = {},
 ) {
   const text = JSON.stringify(feed);
-  const signature = sign(
-    null,
-    Buffer.from(options.signed ?? text),
-    (options.by ?? release).privateKey,
-  );
-  server.route("/windows/feed.json", bytes(Buffer.from(text)));
+  serveBytes(Buffer.from(text), {
+    ...(options.by && { by: options.by }),
+    ...(options.signed !== undefined && { signed: Buffer.from(options.signed) }),
+  });
+}
+
+function serveBytes(body: Buffer, options: { by?: typeof release; signed?: Buffer } = {}) {
+  const signature = sign(null, options.signed ?? body, (options.by ?? release).privateKey);
+  server.route("/windows/feed.json", bytes(body));
   server.route("/windows/feed.json.sig", bytes(Buffer.from(signature.toString("base64") + "\n")));
 }
+
+const signatureOf = (body: Buffer) =>
+  Buffer.from(sign(null, body, release.privateKey).toString("base64"));
 
 const windowsEngine = (currentVersion = "0.2.0") =>
   engineFor(server, join(dir.path, "updates"), {
@@ -133,6 +140,75 @@ it.each([
   const { engine } = windowsEngine();
   expect(await engine.check()).toEqual({ kind: "failed", stage: "check", cause: "malformed-feed" });
 });
+
+it("#4005: a signed Windows feed with a field the Windows feed does not have is refused", async () => {
+  const file = payload();
+  serve(windowsFeed({ size: file.body.length, sha512: file.sha512 }, { comment: "release notes" }));
+  const { engine } = windowsEngine();
+  expect(await engine.check()).toEqual({ kind: "failed", stage: "check", cause: "malformed-feed" });
+  expect(engine.newer).toBeNull();
+});
+
+it("#4005: a signed Windows feed whose installer has a field the Windows feed does not have is refused", async () => {
+  const file = payload();
+  serve(
+    windowsFeed({
+      size: file.body.length,
+      sha512: file.sha512,
+      contentType: "application/octet-stream",
+    } as { size: number; sha512: string }),
+  );
+  const { engine } = windowsEngine();
+  expect(await engine.check()).toEqual({ kind: "failed", stage: "check", cause: "malformed-feed" });
+  expect(engine.newer).toBeNull();
+});
+
+it("#4005: a signed Windows feed that starts with a UTF-8 byte order mark is refused", async () => {
+  const file = payload();
+  const text = JSON.stringify(windowsFeed({ size: file.body.length, sha512: file.sha512 }));
+  serveBytes(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)]));
+  const { engine } = windowsEngine();
+  expect(await engine.check()).toEqual({ kind: "failed", stage: "check", cause: "malformed-feed" });
+});
+
+it("#4005: the Windows feed reader refuses a signed feed over the app's 64 KiB limit and bytes that are not UTF-8", () => {
+  const file = payload();
+  const text = JSON.stringify(windowsFeed({ size: file.body.length, sha512: file.sha512 }));
+  const ordinary = Buffer.from(text);
+  expect(readWindowsFeed(ordinary, signatureOf(ordinary), [release.pem])).toEqual({
+    ok: true,
+    text,
+  });
+  const large = Buffer.concat([ordinary, Buffer.alloc(MAX_FEED_BYTES + 1 - ordinary.length, " ")]);
+  expect(readWindowsFeed(large, signatureOf(large), [release.pem])).toEqual({
+    ok: false,
+    cause: "too-large",
+  });
+  const latin1 = Buffer.from(text.replace("nightly", "nightl\u00ff"), "latin1");
+  expect(readWindowsFeed(latin1, signatureOf(latin1), [release.pem])).toEqual({
+    ok: false,
+    cause: "malformed-feed",
+  });
+});
+
+it.each(["0.2.0", "0.3.0"])(
+  "#4005: a Mac check refuses a feed with the Windows feed's fields before comparing it with %s",
+  async (running) => {
+    const file = payload();
+    serve(windowsFeed({ size: file.body.length, sha512: file.sha512 }));
+    const { engine } = engineFor(server, join(dir.path, "updates"), {
+      feedAddress: `${server.origin}/windows/feed.json`,
+      track: "nightly",
+      currentVersion: running,
+    });
+    expect(await engine.check()).toEqual({
+      kind: "failed",
+      stage: "check",
+      cause: "malformed-feed",
+    });
+    expect(server.requests).toEqual(["/windows/feed.json"]);
+  },
+);
 
 it("#4005: a signed Windows feed that also names a Mac file is refused", async () => {
   const file = payload();

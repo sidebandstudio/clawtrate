@@ -911,6 +911,8 @@ export class DesktopUpdateService {
       return this.reply("accepted");
     }
     if (reason) return failBeforeHandoff(reason);
+    // The installer is running: the quit it waits for is this handoff's (quitting, will-quit).
+    this.handoff = { time, quitAskedAt: this.options.quitAfterLaunch ? Date.now() : null };
     this.options.quitAfterLaunch?.();
     return this.reply("accepted");
   }
