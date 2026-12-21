@@ -164,6 +164,7 @@ describe("Unlink on a sent message's link chip, on the engine", () => {
         taskKey: "plan",
         stopping: false,
         asking: false,
+        steers: true,
         act: () => {},
         onTakenBack: () => {},
         onNotice: () => {},
