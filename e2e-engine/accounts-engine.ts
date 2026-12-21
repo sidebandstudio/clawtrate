@@ -206,6 +206,9 @@ export async function startAccountsEngine(
     } satisfies Parameters<typeof startEngine>[0];
     let engine = await startEngine(started);
     stops.push(() => engine.close());
+    // The apps opened as the owner: like the desktop's, their host never dials a restarted engine
+    // by itself.
+    const owned: EngineHostRuntime[] = [];
     // The last shell the owner was sent: its sequence is what the owner has reviewed.
     let shellSequence = 0;
     const open = (url: string) => {
@@ -292,6 +295,7 @@ export async function startAccountsEngine(
         })) as EngineHostRuntime;
         ownerHost = runtime;
         stops.unshift(() => runtime.stop());
+        owned.push(runtime);
         return serve(page, runtime);
       },
 
@@ -360,11 +364,15 @@ export async function startAccountsEngine(
       remove,
       /**
        * Stops the engine alone, while the apps on it stay open, and starts it again on the same
-       * home and port: they connect to it again.
+       * home and port. The owner's apps are then brought back to it, as the desktop app does when
+       * its engine's process listens again.
        */
       async restart() {
         await engine.close();
         engine = await startEngine({ ...started, port: engine.port });
+        const { port, engineId } = engine;
+        for (const runtime of owned)
+          await runtime.reattach({ port, ownerSecret: SECRET, engineId });
       },
       /** Rows of the engine's record, read once `close` has stopped it. */
       record(sql: string, ...params: (string | number | null)[]) {
