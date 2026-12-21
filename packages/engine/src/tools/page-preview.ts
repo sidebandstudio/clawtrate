@@ -114,9 +114,9 @@ async function capture(
   signal: AbortSignal,
   deadline: number,
 ) {
-  // A Mac helper can stall during fork with both preview pipes still open.
-  // Give each disposable browser its own group so we can stop just its helpers.
-  const privateGroup = process.platform === "darwin";
+  // Helpers can keep the pipes open on Mac or write to the profile on Linux
+  // after Chrome exits. Stop the preview's own group before removing its folder.
+  const privateGroup = process.platform === "darwin" || process.platform === "linux";
   const child = spawn(
     path,
     [
