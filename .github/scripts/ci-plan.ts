@@ -540,14 +540,18 @@ const PHONE_WORKSPACE_TESTS = [
   "packages/ui/test/turn-error-row.test.ts",
   "tools/credits/test/credits.test.ts",
 ];
-// These repository tests launch Playwright to inspect desktop scenes and pictures.
-const DESKTOP_SCENES = ["test/visual-light.test.ts", "test/visual-pictures.test.ts"];
+// These checks start Playwright for Windows diagnostics or desktop scenes.
+const DESKTOP_PLAYWRIGHT_TESTS = [
+  "test/packaged-overlay-diagnostics.test.ts",
+  "test/visual-light.test.ts",
+  "test/visual-pictures.test.ts",
+];
 const PHONE_UNITS = {
   shards: [1, 2, 3],
   paths: [
     ...PHONE_WORKSPACE_TESTS,
     "test/**/*.test.ts",
-    ...DESKTOP_SCENES.map((file) => "!" + file),
+    ...DESKTOP_PLAYWRIGHT_TESTS.map((file) => "!" + file),
   ],
 };
 
@@ -555,14 +559,14 @@ const REMAINING_UNITS = {
   repository: { shards: [1, 2, 3, 4, 5, 6, 7], paths: [], exclude: REPOSITORY_TESTS },
   client: { shards: [1, 2, 3, 4], paths: [], exclude: CLIENT_UNITS.paths },
   desktop: { shards: [1, 2, 3, 4, 5], paths: [], exclude: DESKTOP_UNITS.paths },
-  // Vitest cannot undo an exclusion. Include the two desktop scenes explicitly.
+  // Vitest cannot undo an exclusion. Include the desktop Playwright tests explicitly.
   phone: {
     shards: [1, 2, 3, 4, 5, 6],
     paths: [
       "packages/*/test/**/*.test.ts",
       "tools/*/test/**/*.test.ts",
       "apps/*/test/**/*.test.ts",
-      ...DESKTOP_SCENES,
+      ...DESKTOP_PLAYWRIGHT_TESTS,
     ],
     exclude: PHONE_WORKSPACE_TESTS,
   },
