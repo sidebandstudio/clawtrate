@@ -5223,6 +5223,12 @@ button.settings-card-open:hover {
   overflow: clip;
 }
 
+/* The closing animation ends before React removes the rows. Keep them
+   collapsed in that gap so the next task stays under the pointer. */
+.bot-chats[inert] {
+  height: 0;
+}
+
 .bot-chats > .task-list {
   position: relative;
   display: flow-root;
