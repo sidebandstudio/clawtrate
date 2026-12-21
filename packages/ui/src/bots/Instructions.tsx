@@ -13,7 +13,6 @@ import {
   utf8Bytes,
   type ConnectionState,
   type GatewayStamp,
-  type HostInfo,
   type InstructionFile,
   type InstructionRead,
   type InstructionWrite,
@@ -156,13 +155,11 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 export function useInstructionsEditor({
   botId,
   connection,
-  info,
   visible,
   announce,
 }: {
   botId: string;
   connection: ConnectionState;
-  info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
 }) {
@@ -185,7 +182,7 @@ export function useInstructionsEditor({
         : null,
     [opened],
   );
-  const admin = connection.canAdmin && !info.readOnly;
+  const admin = connection.canAdmin;
   const canEdit = online && admin && stamp !== null;
   // Below admin the reason is given; with no read of the live connection's bot list, none is.
   const needsAdmin = online && !admin && stamp !== null;

@@ -418,8 +418,8 @@ const bands = (page: Page) =>
 test.describe("window dragging", () => {
   test.use(contextFor(DESKTOP, "dark"));
 
-  test("F-524: the welcome screen's top edge drags the window", async ({ page }) => {
-    await openFixture(page, "scene=connect", "dark");
+  test("F-524: the connection screen's top edge drags the window", async ({ page }) => {
+    await openFixture(page, "scene=connecting&engine=on", "dark");
     expect(await bands(page)).toEqual(["connect-drag"]);
   });
 

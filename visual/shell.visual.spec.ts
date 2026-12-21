@@ -1,4 +1,4 @@
-// F-471: the connect, pairing and main views (Work pane closed and open) match
+// F-471: the main views (Work pane closed and open) match
 // the approved baselines in light and dark, at 1440, 1100 and 800 px wide and
 // at phone width.
 import { test, type Page } from "@playwright/test";
@@ -12,17 +12,6 @@ const atEnd = async (page: Page) => {
 };
 
 const VIEWS: View[] = [
-  {
-    name: "connect",
-    query: "scene=connect",
-    ready: (page) => expect(page.getByRole("button", { name: "Connect a gateway" })).toBeVisible(),
-  },
-  {
-    name: "pairing",
-    query: "scene=pairing",
-    ready: (page) =>
-      expect(page.getByRole("heading", { name: "Approve this device" })).toBeVisible(),
-  },
   { name: "main", query: `scene=main&${OTTO_DISK}&panel=closed`, ready: atEnd },
   {
     name: "main-work-open",

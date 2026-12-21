@@ -35,7 +35,7 @@ const day = (at: number) =>
 const providerOf = (bot: Bot) => (bot.model?.includes("/") ? bot.model.split("/")[0]! : null);
 
 /** Notes above the composer: the budget reached, and a provider's reported limit near or reached. */
-export const UsageNotes = memo(function UsageNotes({ bot, canSet }: { bot: Bot; canSet: boolean }) {
+export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
   const { usage, bindings } = useClawtrateSelector(
     (state) => ({ usage: state.usage, bindings: state.accounts.bindings }),
     shallowEqual,
@@ -109,17 +109,15 @@ export const UsageNotes = memo(function UsageNotes({ bot, canSet }: { bot: Bot; 
       {reached && (
         <div className="c-composer-note" role="status" data-testid="budget-reached-note">
           <p>{reachedLine(bot.name, own.budget)}</p>
-          {canSet && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              data-testid="raise-from-composer"
-              onClick={() => requestUsagePage(bot.id, true)}
-            >
-              Raise budget
-            </button>
-          )}
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-testid="raise-from-composer"
+            onClick={() => requestUsagePage(bot.id, true)}
+          >
+            Raise budget
+          </button>
         </div>
       )}
     </div>

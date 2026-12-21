@@ -19,7 +19,7 @@ import { useAccountsSection } from "../src/bots/AccountsSection.tsx";
 import { useModelsSection } from "../src/bots/ModelsSection.tsx";
 import { failedReadsNote } from "../src/bots/words.ts";
 
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",

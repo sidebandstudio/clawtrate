@@ -187,7 +187,6 @@ describe("a bot's Runs on row on its Settings tab", () => {
         tasks: [],
         transcripts: {},
         connection,
-        info,
         visible: true,
         announce: () => {},
         task: null,

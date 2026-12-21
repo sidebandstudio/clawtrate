@@ -19,11 +19,10 @@ import { describe, expect, it } from "vitest";
 import { accountsClient } from "../../core/test/accounts-fake.ts";
 import { deferred } from "../../core/test/fake-gateway.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { ConnectScreen } from "../src/ConnectScreen.tsx";
-import { HelpProvider, HelpSheet, repairOffered } from "../src/GetHelp.tsx";
+import { HelpSheet, repairOffered } from "../src/GetHelp.tsx";
 
 const URL = "ws://127.0.0.1:19940";
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const ORIGIN = { gatewayId: "gw-a", target: 1 };
 
 const down: ConnectionState = {
@@ -184,22 +183,6 @@ describe("F-653: the Get help panel", () => {
     ).toBe(
       "You disconnected from this gateway, so Help didn&#x27;t reconnect. Choose Reconnect in Settings to connect again.",
     );
-  });
-
-  it("F-653: a connection failure offers Get help beside Try again, where the app offers Help", () => {
-    const screen = createElement(ConnectScreen, {
-      info,
-      setup: undefined,
-      connection: { ...down, status: "error" as const },
-      discovery: initialState.discovery,
-    });
-    const withHelp = render(
-      createElement(HelpProvider, { open: () => {}, children: screen }),
-      null,
-    );
-    expect(withHelp).toContain("Try again");
-    expect(withHelp).toContain('data-testid="get-help"');
-    expect(render(screen, null)).not.toContain('data-testid="get-help"');
   });
 });
 

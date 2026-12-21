@@ -17,7 +17,7 @@ export function SkillLine({ line }: { line: Extract<EngineLine, { kind: "skill-l
   const shows = skillLineShows(
     line,
     pressed?.changeId === line.changeId ? pressed : null,
-    canChangeBots(state.connection, bridge.info.readOnly),
+    canChangeBots(state.connection),
   );
   const undo = () => {
     const { changeId } = line;

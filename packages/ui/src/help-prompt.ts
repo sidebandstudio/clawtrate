@@ -120,7 +120,7 @@ const hostOf = (url: string | null | undefined) =>
 
 /** What the address is, never the address: its kind of WebSocket and whether it is loopback. */
 function arrangement(facts: HelpPromptFacts): string[] {
-  const { connection, setup, info } = facts;
+  const { connection, setup } = facts;
   const lines: string[] = [];
   const url = parsed(connection.gatewayUrl);
   if (connection.gatewayUrl === null) lines.push("No gateway is chosen on this device yet.");
@@ -142,7 +142,6 @@ function arrangement(facts: HelpPromptFacts): string[] {
     );
   }
   if (setup?.code) lines.push("This device is connecting with a pasted setup code.");
-  if (info.devGateway) lines.push("The app was started against a development gateway.");
   lines.push(
     "This build of Clawtrate keeps no SSH route of its own, so none is recorded for this connection.",
   );
@@ -201,7 +200,6 @@ export function helpPrompt(facts: HelpPromptFacts): string {
     help.origin.gatewayId,
     connection.deviceId,
     setup?.code?.host,
-    hostOf(info.devGateway?.url),
     info.deviceName,
     help.subject?.botId,
     help.subject?.run?.key,

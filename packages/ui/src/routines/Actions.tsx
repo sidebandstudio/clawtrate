@@ -9,7 +9,6 @@ import {
   sameStamp,
   sameSchedule,
   type ConnectionState,
-  type HostInfo,
   type Routine,
   type RoutineRunNow,
   type RoutineSchedule,
@@ -37,8 +36,8 @@ export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore"
   return connection.routineRestore === true;
 }
 
-export function canAdmin(connection: ConnectionState, info: HostInfo): boolean {
-  return connection.status === "connected" && connection.canAdmin && !info.readOnly;
+export function canAdmin(connection: ConnectionState): boolean {
+  return connection.status === "connected" && connection.canAdmin;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));

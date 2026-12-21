@@ -98,7 +98,7 @@ export function bridgeFor(me: Peer): ClawtrateBridge {
       await invoke(command);
     },
     invoke: invoke as ClawtrateBridge["invoke"],
-    info: { kind: "desktop", version: "0.0.0-test", devGateway: null },
+    info: { kind: "desktop", version: "0.0.0-test" },
   } as unknown as ClawtrateBridge;
 }
 

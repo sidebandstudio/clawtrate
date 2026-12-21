@@ -42,7 +42,7 @@ beforeAll(async () => {
       },
       withdraw: () => {},
     } as unknown as WebHostOptions["runtime"]["client"],
-    info: { kind: "web", version: "test", devGateway: null },
+    info: { kind: "web", version: "test" },
     policy: {},
     session: (policy) => createBridgeSession(runtime.client as unknown as ClawtrateClient, policy),
   };
