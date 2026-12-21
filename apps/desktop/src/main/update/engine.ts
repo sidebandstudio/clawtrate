@@ -40,6 +40,12 @@ import {
   IDLE_TIMEOUT_MS,
 } from "@clawtrate/engine/desktop-transfer";
 import { formatVersion, isNewer, parseVersion, type Version } from "./version.ts";
+import {
+  MAX_SIGNATURE_BYTES,
+  namesWindowsFields,
+  readWindowsFeed,
+  signatureAddress,
+} from "./windows-feed.ts";
 
 export {
   MAX_FEED_BYTES,
@@ -56,6 +62,7 @@ export type UpdateFailureCause =
   | FetchCause
   | "wrong-track"
   | "malformed-feed"
+  | "feed-signature-refused"
   | "no-file-for-this-system"
   | "size-mismatch"
   | "hash-mismatch"
@@ -143,6 +150,12 @@ export interface UpdateEngineOptions {
   readonly downloadDir: string;
   readonly platform: string;
   readonly arch: string;
+  /**
+   * The keys a signed Windows feed is checked against (windows-feed.ts). When given, a check
+   * also reads the feed's signature and takes the feed only when one of them signed its exact
+   * bytes and it names this product, this platform and that one file.
+   */
+  readonly signedFeedKeys?: readonly string[];
   readonly onState?: (state: UpdateState) => void;
   /** Tests only: allow `http://127.0.0.1:<port>`. */
   readonly loopbackHttpForTests?: LoopbackHttpForTests;
@@ -300,14 +313,39 @@ export class UpdateEngine {
       feedTimeoutMs,
       Math.min(idleTimeoutMs, feedTimeoutMs),
     ));
-    let text: string;
+    let body: Buffer;
     try {
       const response = await open(address.url, transfer, maxFeedBytes, this.userAgent);
-      text = (await readAll(response, transfer, maxFeedBytes)).toString("utf8");
+      body = await readAll(response, transfer, maxFeedBytes);
     } catch (error) {
       return this.report(failure("check", error));
     } finally {
       transfer.done();
+    }
+    let text = body.toString("utf8");
+    const keys = this.options.signedFeedKeys;
+    if (keys) {
+      // The signature is read before anything in the feed is believed.
+      const signed = (this.transfer = new Transfer(
+        feedTimeoutMs,
+        Math.min(idleTimeoutMs, feedTimeoutMs),
+      ));
+      let signature: Buffer;
+      try {
+        const url = signatureAddress(address.url);
+        const response = await open(url, signed, MAX_SIGNATURE_BYTES, this.userAgent);
+        signature = await readAll(response, signed, MAX_SIGNATURE_BYTES);
+      } catch (error) {
+        return this.report(failure("check", error));
+      } finally {
+        signed.done();
+      }
+      const windows = readWindowsFeed(body, signature, keys);
+      if (!windows.ok) return this.report({ kind: "failed", stage: "check", cause: windows.cause });
+      text = windows.text;
+    } else if (namesWindowsFields(text)) {
+      // A Windows feed is never one to compare versions with here, whatever version it names.
+      return this.report({ kind: "failed", stage: "check", cause: "malformed-feed" });
     }
     this.options.onFeedRead?.();
     const read = parseFeed(

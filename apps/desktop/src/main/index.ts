@@ -96,6 +96,7 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
+import { addedOnceFile, afterLoginStart, loginItemKeeper, opensWindow } from "./login-item.ts";
 import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -215,6 +216,8 @@ const pairedDevices = pairedDevicesHost(() =>
 let window: BrowserWindow | null = null;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
 let started = false;
+/** The person opened Clawtrate, or a link, before it had started: a launch at login opens its window then. */
+let openAsked = false;
 /**
  * Set as the app begins to quit, and kept: from then on no link is taken in and no window opens
  * or comes forward.
@@ -354,6 +357,8 @@ const KEYCHAIN_CHECK = keychainCheckName(
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
 const macMode = computerMode(process.platform, app.isPackaged, SETUP.kind);
+/** A person's own installed Mac app, which nothing automates: the only one that opens at login. */
+const realMac = process.platform === "darwin" && app.isPackaged && SETUP.kind === "production";
 const invitation = process.platform === "darwin" ? computerInvitation(process.argv) : null;
 const background = invitation !== null;
 if (background) app.setActivationPolicy("accessory");
@@ -919,8 +924,15 @@ async function startInterface(): Promise<void> {
     withUpdates((updates, on: unknown) => updates.setBackgroundDownload(on)),
   );
   const starting = startOnEngine();
-  const firstWindow = createWindow(ready.promise);
-  if (!(await starting)) return;
+  // Opened by macOS at login (#4123): as after the last window closed, with no window and no Dock
+  // icon, until the person opens Clawtrate.
+  const atLogin = !opensWindow(realMac, realMac && app.getLoginItemSettings().wasOpenedAtLogin);
+  if (atLogin) app.dock?.hide();
+  const firstWindow = atLogin ? null : createWindow(ready.promise);
+  if (!(await starting)) {
+    if (atLogin) app.quit();
+    return;
+  }
   const { client, info, policy } = engine!;
   const userDir = app.getPath("userData");
   const updates = await startDesktopUpdates({
@@ -930,6 +942,8 @@ async function startInterface(): Promise<void> {
     arch: process.arch,
     downloadDir: join(userDir, "updates"),
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
+    // The Windows installer waits for the app to quit before it updates it.
+    ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
@@ -1272,10 +1286,23 @@ async function startInterface(): Promise<void> {
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
-  if (quitting || firstWindow.isDestroyed()) return;
+  if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
   ready.resolve();
+  // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
+  // working here, it goes, as the last window's close would.
+  if (atLogin) {
+    const next = afterLoginStart(
+      openAsked,
+      staysOnLastClose(process.platform, menuState(), menuItem.active),
+    );
+    if (next === "quit") {
+      app.quit();
+      return;
+    }
+    if (next === "window") window = createWindow();
+  }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac) {
     const refresh = () =>
@@ -1289,10 +1316,22 @@ async function startInterface(): Promise<void> {
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();
+    // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
+    const keepAtLogin = loginItemKeeper(
+      realMac,
+      {
+        status: () => app.getLoginItemSettings().status,
+        register: () => app.setLoginItemSettings({ openAtLogin: true }),
+      },
+      addedOnceFile(join(userDir, "login-item-added")),
+    );
+    const atLoginKept = () => keepAtLogin(menuState());
+    batchSnapshots(thisMac.store.subscribe, atLoginKept);
+    atLoginKept();
   }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
-  if (process.env.CLAWTRATE_SCREENSHOT)
+  if (process.env.CLAWTRATE_SCREENSHOT && window)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
   app.on("activate", () => {
@@ -1354,7 +1393,11 @@ app.on("window-all-closed", () => {
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
 function openWindow(): void {
-  if (!started || quitting) return;
+  if (quitting) return;
+  if (!started) {
+    openAsked = true;
+    return;
+  }
   // The person chose it: the app comes in front of the one they were in.
   app.focus({ steal: true });
   if (!window) window = createWindow();
@@ -1429,7 +1472,11 @@ function bringForward(): void {
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
   links.receive(raw);
-  if (!window && started) window = createWindow();
+  if (!started) {
+    openAsked = true;
+    return;
+  }
+  if (!window) window = createWindow();
   else bringForward();
 }
 
@@ -1450,6 +1497,11 @@ if (background && !computer) {
     if (quitting) return;
     promote();
     openLink(url);
+  });
+  // macOS reopening Clawtrate while it starts, as a Finder or Spotlight open does: a launch at login
+  // opens its window once started. The first launch itself is no reopen.
+  app.on("activate", () => {
+    if (!started && !quitting) openAsked = true;
   });
   app.on("second-instance", (_event, argv, _cwd, data) => {
     if (quitting) return;

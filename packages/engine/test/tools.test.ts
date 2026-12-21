@@ -13,7 +13,9 @@ import { join } from "node:path";
 import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ENGINE_PROOF_MAX_CHARS,
   ENGINE_RECEIPT,
+  ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   engineToolPrompt,
   OWN_TOOLS,
@@ -77,6 +79,7 @@ import {
   LATE_REPLIES_INTRO,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
+import { CALL_TURN_HEADER, NOT_ITS_TURN } from "../src/tools/server.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -272,6 +275,7 @@ async function engine(
     sessionOf,
     held,
     listening,
+    tools,
   };
 }
 
@@ -4139,6 +4143,81 @@ describe("migration 42", () => {
     expect(
       after.prepare("SELECT calls_before FROM messages WHERE task_id = ?").all(taskId),
     ).toEqual([{ calls_before: null }]);
+  });
+});
+
+describe("a tool call from a session on a machine bots work on", () => {
+  it("#2531: runs only in the turn the home says it was made in, while that turn still runs, a memory write too, and with no ticket only where it gives a receipt", async () => {
+    const e = await engine();
+    const { taskId } = await e.working("ada");
+    const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
+    // A program that takes no receipts: each of its calls comes with its ticket.
+    const granted = e.tools.grant("ada", taskId, { elsewhere: true, engineCall: () => {} })!;
+    const ticket = (itemId: string) => granted.toolServer.ticket!(turnId, itemId);
+    let token = granted.toolServer.bearerToken;
+    const remember = async (headers: Record<string, string>, text: string, ticket?: string) => {
+      const response = await fetch(`http://127.0.0.1:${e.server.port}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${token}`,
+          ...headers,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "remember",
+            arguments: { scope: "task", text },
+            ...(ticket !== undefined && { _meta: { [ENGINE_TICKET]: ticket } }),
+          },
+        }),
+      });
+      const { result } = (await response.json()) as {
+        result: { content: { text: string }[]; isError?: boolean };
+      };
+      return { text: result.content[0]?.text, error: result.isError === true };
+    };
+    expect(await remember({}, "Not from any turn.", ticket("a"))).toEqual({
+      text: NOT_ITS_TURN,
+      error: true,
+    });
+    expect(
+      await remember({ [CALL_TURN_HEADER]: "an-ended-turn" }, "From an old turn.", ticket("b")),
+    ).toEqual({
+      text: NOT_ITS_TURN,
+      error: true,
+    });
+    // A ticket the engine never made, or one too long to be one, is never taken as none.
+    for (const ticket of ["not-one-the-engine-made", "t".repeat(ENGINE_PROOF_MAX_CHARS + 1)]) {
+      expect(
+        await remember({ [CALL_TURN_HEADER]: turnId }, "From a stray ticket.", ticket),
+      ).toEqual({ text: NOT_ITS_TURN, error: true });
+    }
+    // Left out, where this engine gives no receipt: nothing would say whose the call was.
+    expect(await remember({ [CALL_TURN_HEADER]: turnId }, "With no ticket.")).toEqual({
+      text: NOT_ITS_TURN,
+      error: true,
+    });
+    expect(
+      await remember({ [CALL_TURN_HEADER]: turnId }, "Keep it short.", ticket("c")),
+    ).toMatchObject({ error: false });
+    // Where this engine gives one, a call may come without.
+    token = e.tools.grant("ada", taskId, { elsewhere: true, receipts: true })!.toolServer
+      .bearerToken;
+    expect(await remember({ [CALL_TURN_HEADER]: turnId }, "Then a receipt.")).toMatchObject({
+      error: false,
+    });
+    const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+    const kept = JSON.stringify(listMemory(place, "ada").items);
+    expect(kept).toContain("Keep it short.");
+    expect(kept).not.toContain("old turn");
+    expect(kept).not.toContain("any turn");
+    expect(kept).not.toContain("stray ticket");
+    expect(kept).not.toContain("no ticket");
+    expect(kept).toContain("Then a receipt.");
   });
 });
 

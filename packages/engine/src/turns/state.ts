@@ -325,7 +325,7 @@ export function turnView(db: DatabaseSync): TurnView {
     unfinishedTurns: () =>
       db
         .prepare(
-          `${TURNS} WHERE status = 'running' OR (status = 'queued' AND works_on IS NULL AND NOT EXISTS (
+          `${TURNS} WHERE status = 'running' OR (status = 'queued' AND NOT EXISTS (
              SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND effects.status = 'pending'
                AND json_extract(effects.payload_json, '$.turnId') = turns.id))
            ORDER BY rowid`,

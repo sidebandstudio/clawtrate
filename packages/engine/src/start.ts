@@ -6,6 +6,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { googleAccounts, type GoogleOptions } from "./connections/accounts.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import { isClosedTo } from "./bots/bot.ts";
 import { linkBotSkills } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
 import { botCreate } from "./bots/record.ts";
@@ -65,6 +66,7 @@ import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
+import { createMachineHub } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -123,6 +125,8 @@ export interface StartEngineOptions {
   allowedOrigins?: readonly string[];
   /** The adapter for each agent kind a bot can run on. */
   agents: ReadonlyMap<string, AgentAdapter>;
+  /** Only tests opt in while remote turns are off. */
+  remoteTurns?: boolean;
   /** The environment an agent's program is started with: nothing else reaches it. */
   env: Readonly<Record<string, string>>;
   /** Where other products' homes are looked for; without it, importing is not available. */
@@ -641,6 +645,19 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
     });
     const { setUp } = options;
+    const machines =
+      options.remoteTurns === true &&
+      createMachineHub({
+        // The bots it is told of (situation.ts), so its cards name no bot it can't message.
+        names: (botId) =>
+          held
+            .shell()
+            .bots.filter(
+              (bot) =>
+                bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
+            )
+            .map(({ id, name }) => ({ id, name })),
+      });
     programs = createAgentWork({
       record,
       agents,
@@ -744,6 +761,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       sessionsChanged: settlePort,
+      ...(machines && { machines }),
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
@@ -807,6 +825,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           link: (botId) => linkBotSkills(botsRoot, botId),
           read: (botId) => readSkills(botsRoot, botId),
         },
+        ...(machines && { machines }),
       });
       const turns = runner;
       worker = record.startWorker({

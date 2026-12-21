@@ -1030,7 +1030,16 @@ export function TaskInfo({
                         detail={detail}
                         time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}
                         status={status}
-                        onPress={() => setFile({ ...entry, source: "task" })}
+                        onPress={() =>
+                          setFile({
+                            ...entry,
+                            source: "task",
+                            ...(engine === true &&
+                              entry.workspacePath === null && {
+                                outside: true as const,
+                              }),
+                          })
+                        }
                       />
                     );
                   })}

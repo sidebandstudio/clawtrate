@@ -1,9 +1,8 @@
 import { transform } from "sucrase";
 import { z } from "zod";
-import { readBotBytes } from "../bots/index.ts";
 import { previewInChrome } from "./page-preview.ts";
 import { deliver } from "./send-file.ts";
-import { defineTool, refuse, type ToolContext } from "./tool.ts";
+import { botFile, defineTool, refuse, type ToolContext } from "./tool.ts";
 
 import type { PageRuntime } from "./page-runtime.ts";
 
@@ -40,15 +39,13 @@ const script = (js: string) =>
 
 export async function compilePage(
   values: z.infer<z.ZodObject<typeof source>>,
-  context: Pick<ToolContext, "botsRoot" | "botId">,
+  context: Pick<ToolContext, "botsRoot" | "botId" | "elsewhere">,
 ) {
   const { path, html, jsx } = values;
   if ([path, html, jsx].filter((v) => v !== undefined).length !== 1)
     return refuse("Give exactly one of path, html or jsx.");
   if (path && !/\.(?:html?|[jt]sx)$/i.test(path)) return refuse("Use a .html, .jsx or .tsx file.");
-  const code = path
-    ? new TextDecoder().decode(readBotBytes(context.botsRoot, context.botId, path, limit))
-    : (jsx ?? html ?? "");
+  const code = path ? new TextDecoder().decode(botFile(context, path, limit)) : (jsx ?? html ?? "");
   if (!code.trim()) return refuse("The page is empty.");
   let content = code;
   if (jsx !== undefined || path?.match(/\.[jt]sx$/i)) {
