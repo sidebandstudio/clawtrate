@@ -125,6 +125,7 @@ export class CodexSession implements AgentSession {
     if (this.#state.status !== "ready" || !this.#threadId)
       throw new Error("the session is not ready");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
+    this.#input.beforeActing?.();
     const turn = newTurn(input.turnId);
     this.#turn = turn;
     // A command allowed in an earlier turn may have moved a link on the way to a listed place.
@@ -165,6 +166,7 @@ export class CodexSession implements AgentSession {
     if (!turn) throw new Error("no turn is running");
     try {
       const expectedTurnId = await turn.known;
+      this.#input.beforeActing?.();
       await this.#rpc.request("turn/steer", {
         threadId: this.#threadId,
         input: turnInput(input),

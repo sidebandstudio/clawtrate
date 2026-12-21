@@ -163,7 +163,7 @@ export class ScriptedAgent implements AgentAdapter {
   }
 
   async openSession(input?: OpenSessionInput): Promise<AgentSession> {
-    input?.launching?.();
+    input?.beforeActing?.();
     if (input) this.opened.push(input);
     const asked = input?.resumeSessionId;
     const gone = asked !== undefined && this.#options.gone === true;

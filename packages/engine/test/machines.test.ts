@@ -950,7 +950,7 @@ describe("what the machine keeps for itself", () => {
         cwd,
         instructions: "Helps.",
         env: { PATH: "/usr/bin", HOME: "/machine/own" },
-        launching: expect.any(Function),
+        beforeActing: expect.any(Function),
       },
     ]);
     expect(statSync(cwd).isDirectory()).toBe(true);

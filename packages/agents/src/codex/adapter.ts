@@ -100,6 +100,7 @@ export class CodexAdapter implements AgentAdapter {
     const cannot = rules === undefined ? [] : unenforced(rules, RULES_ENFORCED.codex ?? []);
     if (cannot.length > 0)
       throw new Error(`This bot's rules are not enforced on Codex: ${cannot.join(", ")}.`);
+    input.beforeActing?.();
     const listed = rules?.deny.some((pattern) => ruleKind(pattern) === "server")
       ? await this.#toolServers(input, new AbortController().signal, true).catch(() => {
           throw new Error(
@@ -113,7 +114,7 @@ export class CodexAdapter implements AgentAdapter {
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
       throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
     const start = this.#options.start ?? spawnCodex;
-    input.launching?.();
+    input.beforeActing?.();
     let process: CodexProcess;
     try {
       process = start(launch);

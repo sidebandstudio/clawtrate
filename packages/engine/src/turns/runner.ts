@@ -75,7 +75,7 @@ import type { TaskFiles } from "./files.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { Live } from "./live.ts";
-import type { MachineHub } from "../remote.ts";
+import { MACHINE_GONE, type MachineHub } from "../remote.ts";
 
 /** A task's agent session is closed after this long without a turn. */
 export const SESSION_IDLE_MS = 10 * 60_000;
@@ -1188,9 +1188,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = active.get(taskId);
       if (turn?.session === held && turn.delegated) return handedOff(turn);
       if (turn?.session !== held) return;
-      // What it was given and never confirmed is why it ended, more than its program's end.
+      // What it was given and never confirmed is why it ended, more than its machine's going, and
+      // that more than its program's end.
       if (held.unconfirmed > 0) finish(turn, "failed", { kind: "other" }, INPUT_UNCONFIRMED);
-      else finish(turn, "failed", { kind: "process_ended" });
+      else if (held.machine !== undefined && machines?.linked(held.machine) !== true) {
+        finish(turn, "failed", { kind: "other" }, MACHINE_GONE);
+      } else finish(turn, "failed", { kind: "process_ended" });
       return;
     }
     // Claude Code says it with no id, the new conversation's id following.

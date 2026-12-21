@@ -81,10 +81,11 @@ export interface OpenSessionInput {
   /** Values no event may show, as the caller names them; a tool server's token is always one. */
   readonly secrets?: readonly string[];
   /**
-   * Called just before the program starts, after anything the open waited on: a throw ends the
-   * open with nothing started.
+   * Whether the program may act now, asked just before each start of a program and each prompt it
+   * is given, after anything waited on before it: a throw says why not, and nothing starts or is
+   * sent.
    */
-  readonly launching?: () => void;
+  readonly beforeActing?: () => void;
   /**
    * With `toolServer`: the engine's own words for a card about a call of one of its tools, from
    * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
@@ -628,3 +629,13 @@ export type AgentEvent =
   | CommandsEvent
   | ToolsEvent
   | NoticeEvent;
+
+/** Why `beforeActing` says the program may not act now, or undefined when it may. */
+export function refusalNow(input: Pick<OpenSessionInput, "beforeActing">): string | undefined {
+  try {
+    input.beforeActing?.();
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}

@@ -564,6 +564,30 @@ describe("the Codex adapter", () => {
     expect(play.stops()).toBe(1);
   });
 
+  it("#2531: lists no tool servers, and starts nothing, for a session that may not act", async () => {
+    const started: unknown[] = [];
+    const adapter = new CodexAdapter({
+      version: "1.2.3",
+      startProgram: (call) => {
+        started.push(call);
+        return { ended: Promise.resolve({ code: 0, stdout: "[]" }), stop: () => {} };
+      },
+      start: () => expect.fail("started"),
+    });
+    const opening = adapter.openSession({
+      cwd: "/",
+      instructions: "",
+      env: {},
+      // A rule about a tool server has Codex's list read before its program starts.
+      rules: { deny: ["mcp__github"] },
+      beforeActing: () => {
+        throw new Error("Not here now.");
+      },
+    });
+    await expect(opening).rejects.toThrow("Not here now.");
+    expect(started).toEqual([]);
+  });
+
   it("offers only the permission modes Codex enforces", async () => {
     const adapter = new CodexAdapter({ version: "1.2.3", start: () => expect.fail("started") });
     expect(adapter.capabilities()).toEqual({

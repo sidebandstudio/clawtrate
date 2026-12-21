@@ -113,7 +113,6 @@ export class ClaudeAdapter implements AgentAdapter {
     const newUuid = this.#options.newUuid ?? randomUUID;
     const clock = this.#options.clock ?? SYSTEM_CLOCK;
     const engineTickets = this.#options.engineTickets;
-    input.launching?.();
     return new ClaudeSession(input, {
       executable,
       run,

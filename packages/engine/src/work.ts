@@ -736,8 +736,11 @@ export interface Work {
   open(
     asked: WorkSessionAsked,
     own?: WorkSessionOwn,
-    /** The join its link was made for: refused unless it is still this computer's. */
-    joined?: Joined,
+    /**
+     * The link it is for: refused unless its join is still this computer's, and its program acts
+     * only while the link is up.
+     */
+    link?: { joined: Joined; alive: () => boolean },
   ): Promise<{
     session: AgentSession;
     permissionMode?: PermissionMode;
@@ -777,10 +780,23 @@ export function startWork(options: WorkOptions): Work {
    * events back, and its tool requests through this computer's proxy. Every session it opened ends
    * with the link.
    */
-  const serve = (send: (body: object) => void, joined: Joined): Served => {
+  const serve = (out: (body: object) => void, joined: Joined): Served => {
     const opened = new Map<string, Serving>();
-    const toolCalls = new Map<string, (answer: ToolAnswer) => void>();
+    const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
     let ended = false;
+    /**
+     * A session's own frames, either way, pass only while it may act: the switch on and its mode
+     * within the limit. Any other ends with what `check` ends.
+     */
+    const acts = (sid: unknown): boolean => {
+      const held = isText(sid) ? opened.get(sid) : undefined;
+      if (held?.session === undefined || refusal(joined, held) === undefined) return true;
+      check();
+      return false;
+    };
+    const send = (body: Record<string, unknown>): void => {
+      if (acts(body.sid)) out(body);
+    };
     const answer = (id: string, run: () => Promise<object | undefined>, otherwise: string): void =>
       void run().then(
         (value) => send({ kind: "answer", id, ok: true, ...(value && { value }) }),
@@ -796,7 +812,7 @@ export function startWork(options: WorkOptions): Work {
       new Promise((resolve) => {
         if (ended) return resolve({ status: 502, body: "" });
         const id = randomUUID();
-        toolCalls.set(id, resolve);
+        toolCalls.set(id, { sid, resolve });
         send({ kind: "tool", id, sid, ...request });
       });
 
@@ -868,7 +884,7 @@ export function startWork(options: WorkOptions): Work {
             secrets: [proxy.server.bearerToken],
             engineToolCard: (tool, input) => engineCard(names!, tool, input),
           },
-          joined,
+          { joined, alive: () => !ended },
         );
       } catch (error) {
         proxy?.close();
@@ -971,9 +987,11 @@ export function startWork(options: WorkOptions): Work {
       receive(body) {
         const { kind, id, sid } = body;
         if (kind === "tool.answer") {
-          const resolve = isText(id) ? toolCalls.get(id) : undefined;
-          if (resolve === undefined) return;
+          const waiting = isText(id) ? toolCalls.get(id) : undefined;
+          if (waiting === undefined) return;
           toolCalls.delete(id as string);
+          const { resolve } = waiting;
+          if (!acts(waiting.sid)) return resolve({ status: 403, body: "" });
           const { status, contentType, body: said } = body;
           const fits =
             Number.isInteger(status) && (status as number) >= 200 && (status as number) < 600;
@@ -1000,7 +1018,7 @@ export function startWork(options: WorkOptions): Work {
       },
       close() {
         ended = true;
-        for (const resolve of toolCalls.values()) resolve({ status: 502, body: "" });
+        for (const { resolve } of toolCalls.values()) resolve({ status: 502, body: "" });
         toolCalls.clear();
         // A turn the home can no longer hear is never left running here.
         for (const { session } of opened.values()) void session?.close().catch(() => {});
@@ -1026,12 +1044,21 @@ export function startWork(options: WorkOptions): Work {
   };
 
   /**
-   * Whether a link made for `joined` still carries work: read from the file each time, never left
-   * to the watcher. One whose join was left, or replaced, carries nothing either way.
+   * Why work for `joined` may not go on now, or undefined when it may: read from the files each
+   * time, never left to the watcher. A link carries work only while its join is the one kept and
+   * not being left; a session acts only while, too, the switch is on and its mode is within the
+   * limit.
    */
-  const current = (joined: Joined): boolean => {
-    const kept = now()?.home;
-    return sameJoin(kept, joined) && kept?.leaving !== true;
+  const refusal = (
+    joined: Joined,
+    session?: { mode?: PermissionMode | undefined },
+  ): string | undefined => {
+    const state = now();
+    const kept = state?.home;
+    if (!sameJoin(kept, joined) || kept?.leaving === true) return NOT_JOINED;
+    if (session === undefined) return undefined;
+    if (state?.on !== true) return SWITCH_OFF;
+    return pastLimit(session.mode, state.limit) ? LIMIT_LOWERED : undefined;
   };
 
   /** Acts on this computer's rules as they are now. */
@@ -1117,7 +1144,7 @@ export function startWork(options: WorkOptions): Work {
         if (link?.socket === socket) {
           if (typeof frame?.t !== "string") socket.terminate();
           else if (frame.t === "work" && isObject(frame.body)) {
-            if (current(joined)) serving?.receive(frame.body);
+            if (refusal(joined) === undefined) serving?.receive(frame.body);
             else check();
           }
           return;
@@ -1129,7 +1156,8 @@ export function startWork(options: WorkOptions): Work {
         }
         link = { socket, joined, leaving: false };
         // Every frame of work out passes here, as every one in passes above.
-        const out = (body: object): void => (current(joined) ? sendWork(socket, body) : check());
+        const out = (body: object): void =>
+          refusal(joined) === undefined ? sendWork(socket, body) : check();
         serving = serve(out, joined);
         const offered = [...agents]
           .filter(([kind]) => isOffered(kind))
@@ -1192,10 +1220,10 @@ export function startWork(options: WorkOptions): Work {
 
   const work: Work = {
     done,
-    async open(asked, own = {}, joined) {
+    async open(asked, own = {}, link) {
       const state = readWork(home);
       if (state.home === undefined || state.home.leaving === true) throw new Said(NOT_JOINED);
-      if (joined !== undefined && !sameJoin(state.home, joined)) throw new Said(NOT_JOINED);
+      if (link !== undefined && !sameJoin(state.home, link.joined)) throw new Said(NOT_JOINED);
       if (!state.on) throw new Said(SWITCH_OFF);
       if (!BOT_FOLDER.test(asked.botId) || isWindowsDevice(asked.botId)) {
         throw new Said("That is not a bot's id.");
@@ -1228,17 +1256,13 @@ export function startWork(options: WorkOptions): Work {
       const resumes =
         resumeSessionId !== undefined &&
         reportedConversations(home)[whose]?.includes(resumeSessionId) === true;
-      // The switch may turn off, or the home be left, while it opens: read as its program starts,
-      // after anything the open waited on, and again once it has opened.
-      const still = (): boolean => {
-        const kept = now();
-        return (
-          !signal.aborted &&
-          kept?.on === true &&
-          sameJoin(kept.home, state.home!) &&
-          kept.home?.leaving !== true
-        );
-      };
+      // Read as its program starts and as it is given each prompt, after anything it waited on,
+      // and once it has opened: the switch may turn off, the limit drop, the home be left or the
+      // link end meanwhile.
+      const refused = (): string | undefined =>
+        signal.aborted || link?.alive() === false
+          ? SWITCH_OFF
+          : refusal(state.home!, { mode: permissionMode });
       const pending = adapter.openSession({
         cwd,
         instructions: asked.instructions,
@@ -1251,8 +1275,9 @@ export function startWork(options: WorkOptions): Work {
         ...(fast !== undefined && { fast }),
         ...(rules !== undefined && { rules }),
         ...own,
-        launching: () => {
-          if (!still()) throw new Said(SWITCH_OFF);
+        beforeActing: () => {
+          const why = refused();
+          if (why !== undefined) throw new Said(why);
         },
       });
       // Its place is held until it opens, fails or has waited past any program's start; one that
@@ -1276,9 +1301,10 @@ export function startWork(options: WorkOptions): Work {
       } finally {
         opening -= 1;
       }
-      if (!still()) {
+      const why = refused();
+      if (why !== undefined) {
         await session.close();
-        throw new Said(SWITCH_OFF);
+        throw new Said(why);
       }
       sessions.set(session, permissionMode);
       let reported: string | undefined;

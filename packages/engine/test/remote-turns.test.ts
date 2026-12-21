@@ -36,6 +36,7 @@ import {
   createMachineHub,
   DETAIL_CHARS,
   LINE_CHARS,
+  MACHINE_GONE,
   type MachineHub,
   NAME_CHARS,
   NO_ANSWER_THERE,
@@ -1215,6 +1216,28 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(at.atHome).toEqual([]);
   });
 
+  it("#2531: a turn sent while the machine leaves ends in the words of a machine gone", async () => {
+    const agent = scripted(
+      [{ type: "say", pieces: ["First"] }],
+      [{ type: "say", pieces: ["Never"] }],
+    );
+    const at = await machineAndHome(agent);
+    await at.send("One.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    // Left here, the home not told yet: the machine tells it as the next turn comes.
+    const file = join(at.work, JOINED_FILE);
+    const kept = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...kept, leaving: true }), { mode: 0o600 });
+    await at.send("Two.");
+    await settle(async () =>
+      expect((await at.turns()).at(-1)).toMatchObject({
+        status: "failed",
+        failureMessage: MACHINE_GONE,
+      }),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
   it("#2531: a machine that loses its home ends the turn it ran for it", async () => {
     const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const ended: string[] = [];
@@ -1864,6 +1887,108 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(launches).toEqual([]);
     void opening;
   });
+
+  it("#2531: a machine switched off sends nothing more of its sessions, though no watcher saw it", async () => {
+    let later = (): void => {};
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Later."] },
+        ],
+      ],
+      capabilities: { canSteer: true, permissionModes: [...MODES] },
+      clock: { sleep: () => new Promise<void>((resolve) => (later = resolve)) },
+    });
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const before = at.heard.length;
+    setWork(at.work, { on: false });
+    later();
+    await settle(() => expect(at.ends).toHaveLength(1));
+    expect(JSON.stringify(at.heard.slice(before))).not.toContain("Later.");
+  });
+
+  it("#2531: a machine switched off takes no tool answer through, though no watcher saw it", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndFakeHome(agent, {}, undefined, true);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const asking = proxyCall(agent.opened[0]!.toolServer!).catch(() => 0);
+    const asked = await settle(() => {
+      const tool = at.heard.find((body) => body.kind === "tool");
+      expect(tool).toBeDefined();
+      return tool!;
+    });
+    setWork(at.work, { on: false });
+    at.say({ kind: "tool.answer", id: asked.id, status: 200, body: "taken" });
+    expect(await asking).not.toBe(200);
+  });
+
+  it("#2531: a session past a lowered limit sends no tool request, though no watcher saw it", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndFakeHome(agent);
+    const opened = at.open("s1", { names: [], permissionMode: "full-access" });
+    expect(await opened()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    setWork(at.work, { limit: "read-only" });
+    expect(await proxyCall(agent.opened[0]!.toolServer!).catch(() => 0)).not.toBe(200);
+    expect(at.heard.filter((body) => body.kind === "tool")).toEqual([]);
+  });
+
+  it.each([
+    [
+      "its link closes",
+      async (at: { socket: () => WebSocket; told: string[] }) => {
+        at.socket().close();
+        // Dialled again: the machine has seen its link end.
+        await settle(() => expect(at.told.filter((t) => t === "hello")).toHaveLength(2));
+      },
+    ],
+    [
+      "its limit drops below its mode",
+      (at: { work: string }) => setWork(at.work, { limit: "read-only" }),
+    ],
+  ])(
+    "#2531: an open waiting on Codex's tool servers starts no program once %s",
+    async (_, change) => {
+      let listed: (() => void) | undefined;
+      const launches: unknown[] = [];
+      let settled = 0;
+      const codex = new CodexAdapter({
+        version: "0.0.0",
+        codexPath: "/nonexistent/codex",
+        startProgram: () => ({
+          ended: new Promise((resolve) => (listed = () => resolve({ code: 0, stdout: "[]" }))),
+          stop: () => {},
+        }),
+        start(launch) {
+          launches.push(launch);
+          throw new Error("Not started here.");
+        },
+      });
+      const agent: AgentAdapter = {
+        kind: "codex",
+        capabilities: () => codex.capabilities(),
+        openSession: (input) => {
+          const opening = codex.openSession(input);
+          void opening.catch(() => {}).finally(() => (settled += 1));
+          return opening;
+        },
+      };
+      const at = await machineAndFakeHome(agent);
+      void at.open("s1", { rules: { deny: ["mcp__github"] }, permissionMode: "full-access" });
+      await settle(() => expect(listed).toBeDefined());
+      await change(at as never);
+      listed!();
+      await settle(() => expect(settled).toBe(1));
+      expect(launches).toEqual([]);
+    },
+  );
 
   it("#2531: a refusal on a link of a home left forgets only that home, though the next has the same session id", async () => {
     const next = new WebSocketServer({ host: "127.0.0.1", port: 0 });
