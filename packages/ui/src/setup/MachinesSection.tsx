@@ -1046,7 +1046,6 @@ export function RemoveSheet({
   );
 }
 
-/** An entry's own key, for as long as it is listed. */
 /**
  * Which entry a machine is, across renders: a machine over SSH by the name `ssh` reaches it by, which
  * stays while its client stops during a removal; any other by its id, or its kind and name.

@@ -1019,6 +1019,76 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
     }
   });
 
+  /**
+   * `mini` and then `box`, in use, whose engine ended this Mac's session; Connect again pressed for
+   * it, with the write of its new pairing held.
+   */
+  async function pairingAgain() {
+    const { box, fakes, transport } = await twoBoxes();
+    const files = keptFiles();
+    const ssh = held(sealedMachineStore(files.machines, fakeBox()));
+    const runtime = await app(await thisMac(), transport, files, undefined, ssh.store);
+    await addMachine(runtime, "mini");
+    await addMachine(runtime, "box");
+    const [boxId, miniId] = [idOf(runtime, "box"), idOf(runtime, "mini")];
+    await box.owner.call("device.revoke", { deviceId: (await box.devices())[0]!.id });
+    await until(runtime.client.store, (state) =>
+      state.connection.machine?.list?.some((entry) => entry.id === boxId && entry.revoked),
+    );
+    await runtime.written();
+    ssh.hold();
+    await press(runtime, { type: "machineConnectAgain" });
+    await ssh.saving;
+    return { fakes, files, ssh, runtime, miniId };
+  }
+
+  it("#3973: a Switch pressed while Connect again saves its new pairing leaves one computer in use, the one switched to", async () => {
+    const { files, ssh, runtime, miniId } = await pairingAgain();
+    try {
+      expect(runtime.useBotHome(miniId)).toBe(true);
+    } finally {
+      ssh.release();
+    }
+    expect((await ended(runtime, "box")).status).toBe("done");
+    await runtime.written();
+    const inUse = () =>
+      entries(runtime)
+        .filter((each) => each.current)
+        .map((each) => each.name);
+    expect(inUse()).toEqual(["mini"]);
+    expect(runtime.client.state.botHomeId).toBe(miniId);
+    expect(runtime.client.state.connection.machine?.list?.map((each) => each.current)).toEqual([
+      true,
+      false,
+    ]);
+    const kept = (await sealedMachineStore(files.machines, fakeBox()).load())!;
+    expect(
+      [kept, ...(kept.others ?? [])].filter((each) => each.current).map((each) => each.name),
+    ).toEqual(["mini"]);
+    // Both are let in, and Switch still moves between them.
+    await switchTo(runtime, "box", "Ada");
+    await switchTo(runtime, "mini", "Bea");
+    expect(inUse()).toEqual(["mini"]);
+  });
+
+  it("#3973: a connection that drops while Connect again saves its new pairing is made again by itself", async () => {
+    const { fakes, ssh, runtime } = await pairingAgain();
+    const made = fakes.box.calls.filter((call) => call === "forward").length;
+    try {
+      await fakes.box.drop();
+    } finally {
+      ssh.release();
+    }
+    expect((await ended(runtime, "box")).status).toBe("done");
+    // A new one over SSH, with the pairing just saved: nothing is pressed.
+    await until(
+      runtime.client.store,
+      () => fakes.box.calls.filter((call) => call === "forward").length > made,
+    );
+    await connectedEach(runtime);
+    await switchTo(runtime, "box", "Ada");
+  });
+
   it("#3973: with a machine over SSH in use, a code add whose write fails leaves it in use and its file untouched", async () => {
     const { transport } = await twoBoxes();
     const studio = await codeComputer("studio", "Cy");

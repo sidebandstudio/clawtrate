@@ -1168,12 +1168,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       machine.gaveUp = null;
       reconnect(machine);
     };
-    void ended.then(dropped, dropped);
     const before = { client: machine.client, forward: machine.forward, kept: machine.kept };
-    // In use as it was: an add changes nothing of which computer is, until it switches after.
-    const now = before.kept?.current === true;
     const id = machine.id || pairingId({ kind: "machine", device: device.id });
-    const kept: KeptMachine = { name, device, current: now, id };
     // A new machine, or a new session there: one write, of its own entry only, and only once it
     // landed is it so here. One that fails lets go of the session just made there, and changes
     // nothing else.
@@ -1183,7 +1179,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (changed) {
       const written = await (
         fresh
-          ? keep((list) => [...list, kept])
+          ? keep((list) => [...list, { name, device, current: false, id }])
           : keepEntry(machine, (each) => ({ ...each, device }))
       ).then(
         () => true,
@@ -1199,7 +1195,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         return failed;
       }
       machine.id = id;
-      machine.kept = kept;
+      // In use as it is now, since a switch may have come while that was written. An add changes
+      // nothing of which computer is, until it switches after.
+      machine.kept = { name, device, current: machine.kept?.current === true, id };
       if (!machines.includes(machine)) machines.push(machine);
     }
     // The same machine again: what its last client read stays shown until this one reads it.
@@ -1214,6 +1212,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.mismatch = null;
     machine.client = next;
     machine.forward = held;
+    // Listened to only now it is the machine's: one that dropped while that was written is said here.
+    void ended.then(dropped, dropped);
     machine.revoked = false;
     machine.removal = null;
     before.client?.stop();
@@ -1222,7 +1222,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const writing = changed ? Promise.resolve() : keep((list) => [...list]);
     // The same machine's engine again, the one its last client or its kept view had (read now: the
     // view may have been read meanwhile).
-    if (now) {
+    if (machine.kept?.current === true) {
       switched(
         before.kept?.device.id === device.id &&
           (before.client?.state.connection.gatewayId ?? saved?.view.engineId ?? null) === engineId,
