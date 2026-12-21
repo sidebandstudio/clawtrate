@@ -141,13 +141,14 @@ export function BotSettings({
   // the connection.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!visible) return;
     const frame = requestAnimationFrame(() => setNow(Date.now()));
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => {
       cancelAnimationFrame(frame);
       clearInterval(timer);
     };
-  }, [connection.status, connection.connectedAt]);
+  }, [visible, connection.status, connection.connectedAt]);
   const rootRef = useRef<HTMLDivElement>(null);
   const admin = connection.canAdmin;
   const computer = connection.computer ?? "this computer";
