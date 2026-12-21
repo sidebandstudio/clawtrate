@@ -474,6 +474,12 @@ async function working(chat: EngineChat, other?: Peer) {
 }
 
 describe("Archive and Restore on the engine (F-277)", () => {
+  it("F-277: a bot with nothing settled shows no Settled group", async () => {
+    const { chat, renderer } = await listed();
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+    expect(all(renderer, "archived-group")).toHaveLength(0);
+  });
+
   it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
     const { chat, renderer } = await listed();
     const key = chat.key;

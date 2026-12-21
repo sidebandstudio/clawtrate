@@ -9190,8 +9190,10 @@ describe("the iOS app", () => {
         id: "thread-link-gone",
         text: lit(`Old router setup, ${THREAD_LINK_WORDS.gone}`),
       };
-      // Its words are left out: on the engine the phone still says the gateway's.
-      const otherChip = { id: "thread-link-elsewhere", text: `${lit("Trip plan")}, .*` };
+      const otherChip = {
+        id: "thread-link-elsewhere",
+        text: lit(`Trip plan, ${THREAD_LINK_WORDS.computer}`),
+      };
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });

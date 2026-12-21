@@ -520,7 +520,7 @@ it("F-671: chips in both messages open through task selection and unavailable th
     expect(unavailable.map((chip) => chip.props.accessibilityLabel)).toEqual([
       "Old plans, No longer available",
       "Routing, No longer available",
-      "Travel, On another gateway",
+      "Travel, On another computer",
     ]);
     for (const chip of unavailable) expect(chip.props.onPress).toBeUndefined();
     const selected = (key: string) => one(drawn, `task-${key}`).props.accessibilityState.selected;
