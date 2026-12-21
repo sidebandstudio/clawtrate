@@ -1118,17 +1118,23 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     held.resolve();
     await switching;
     await expect(pairing).rejects.toThrow("refused");
-    expect((await a.deviceIds()).sort()).toEqual([first, fresh()].sort());
+    // Let the new connection's name save finish while writes are still refused.
+    const replacement = fresh()!;
+    await connectedOnce(host, replacement);
+    await host.settle();
+    expect(currentHome(host)).toBe(homeIdOf(host, replacement));
+    expect((await a.deviceIds()).sort()).toEqual([first, replacement].sort());
     expect(recordsOf(kept).map((each) => each.device.id)).toEqual([first]);
 
-    // The next save is kept: now the replaced pairing is let go there.
+    // Pairing already selected the other computer. Switch away to request a real save.
     kept.state.refuseFrom = Infinity;
-    await host.runtime.use("other");
-    for (let tries = 0; tries < 50 && (await a.deviceIds()).includes(first!); tries++)
-      await new Promise((done) => setTimeout(done, 100));
-    expect(await a.deviceIds()).toEqual([fresh()]);
+    await host.runtime.use("this");
+    expect(recordsOf(kept).map((each) => [each.device.id, each.current])).toEqual([
+      [replacement, false],
+    ]);
+    await expect.poll(a.deviceIds, { timeout: 5_000 }).toEqual([replacement]);
     await host.quit();
-    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([fresh()]);
+    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([replacement]);
   }, 40_000);
 
   it("#3872: a pairing's save that lands after the app stopped lets nothing go there", async () => {
