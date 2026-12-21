@@ -800,21 +800,20 @@ export function queueCandidates(
   if (event !== "push" || !files?.length || !files.every(knownPath)) return [];
   const queued = { event: "merge_group", files };
   const units = unitJobs(queued, () => true);
+  const visual =
+    selected.visual && !siteOnly(files) && !browserSpec(queued, () => true)
+      ? visualLight(queued, exists) || "visual"
+      : undefined;
   const jobs = Object.keys(QUEUE_JOBS) as (keyof typeof QUEUE_JOBS)[];
   return jobs.filter((job) => {
     if (job === "client") return selected.test && units === CLIENT_UNITS;
     if (job === "desktop") return selected.test && units === DESKTOP_UNITS;
+    if (job === "visual" || job === "twinless") return job === visual;
     if (job === "phone") return selected.test && units === PHONE_UNITS;
     if (!selected[job]) return false;
     if (job === "lint") return !files.some((file) => LINT_TOOL_FILES.includes(file));
     if (job === "test") return units.paths.length === 0;
     if (job === "e2e-engine") return !browserSpec(queued, () => true);
-    if (job === "visual")
-      return (
-        !siteOnly(files) &&
-        !browserSpec(queued, () => true) &&
-        visualLight(queued, exists) === "twinless"
-      );
     return true;
   });
 }
@@ -828,7 +827,7 @@ export function useQueueChecks(
     if (job === "client" || job === "desktop" || job === "phone") {
       decided.remainingUnits = REMAINING_UNITS[job];
       decided.why.test = `tests outside the ${job} selection in ${url}`;
-    } else if (job === "visual") {
+    } else if (job === "twinless") {
       decided.remainingLight = true;
       decided.why.visual = `light scenes omitted from ${url}`;
     } else {

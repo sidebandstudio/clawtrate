@@ -16,7 +16,7 @@ const push = {
 };
 const checkout = () => `${head} ${base}`;
 const engineJobs = ["macos", "windows", "engine", "older", "test", "e2e-engine"] as const;
-const wanted = [...engineJobs, "visual"] as const;
+const wanted = [...engineJobs, "twinless"] as const;
 const passed = { status: "completed", conclusion: "success", head_sha: head, run_attempt: 1 };
 const run = {
   ...passed,
@@ -48,7 +48,7 @@ function actions(first: unknown = runs, second: unknown = list) {
     .mockResolvedValueOnce(Response.json(second));
 }
 
-it("#2761: main repeats small unit selections, single specs and unpaired visual changes", () => {
+it("#2761: main distinguishes full and filtered visual suites from single specs", () => {
   const candidates = (files: string[] | null, event = "push") => {
     const input = { files, event };
     return queueCandidates(input, plan(input).plan);
@@ -58,23 +58,26 @@ it("#2761: main repeats small unit selections, single specs and unpaired visual 
   expect(candidates(["packages/ui/src/App.tsx"])).toEqual([
     "desktop",
     "e2e-engine",
-    "visual",
+    "twinless",
     "lint",
   ]);
   expect(candidates(["apps/mobile/src/App.tsx"])).toEqual(["phone", "lint"]);
   expect(candidates(["apps/mobile/src/App.tsx", "docs/decisions.md"])).toEqual(["lint"]);
   expect(candidates(["visual/one.visual.spec.ts"])).toEqual(["lint"]);
   expect(candidates(["site/index.html"])).toEqual(["test", "lint"]);
-  expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual(["lint"]);
-  const dark = "visual/baselines/linux/art-dark-phone.aria.yml";
-  const darkOnly = { event: "push", files: [dark] };
-  expect(candidates([dark])).toEqual(["lint"]);
-  expect(queueCandidates(darkOnly, plan(darkOnly).plan, (file) => file === dark)).toEqual([
+  expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual([
     "visual",
     "lint",
   ]);
+  const dark = "visual/baselines/linux/art-dark-phone.aria.yml";
+  const darkOnly = { event: "push", files: [dark] };
+  expect(candidates([dark])).toEqual(["visual", "lint"]);
+  expect(queueCandidates(darkOnly, plan(darkOnly).plan, (file) => file === dark)).toEqual([
+    "twinless",
+    "lint",
+  ]);
   expect(candidates(["visual/one.visual.spec.ts", "visual/two.visual.spec.ts"])).toEqual([
-    "visual",
+    "twinless",
     "lint",
   ]);
   expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual(["lint"]);
@@ -206,7 +209,40 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
   }
 });
 
-it("#2761: even a complete queue run leaves the remaining light scenes required on main", () => {
+it("#2761: main accepts both themes only when all sixteen queue shards ran both", async () => {
+  const input = { event: "push", files: ["visual/baselines/linux/art-light-phone.aria.yml"] };
+  const decided = plan(input);
+  const selected = queueCandidates(input, decided.plan);
+  expect(selected).toContain("visual");
+  const both = jobs.map((job) => ({
+    ...job,
+    steps: job.steps.map((step) => ({ ...step, name: step.name.replace("twinless", "all") })),
+  }));
+  const proof = (batch: typeof jobs) =>
+    passedQueueRun(
+      push,
+      selected,
+      actions(runs, { jobs: batch, total_count: batch.length }),
+      checkout,
+    );
+  const visual = both.filter((job) => job.name.startsWith("visual-linux ("));
+  expect(visual).toHaveLength(16);
+  expect(await passedQueueRun(push, ["twinless", "visual"], actions(), checkout)).toBeUndefined();
+  for (const shard of visual) {
+    const filtered = jobs.find((job) => job.name === shard.name)!;
+    expect(await proof(both.filter((job) => job !== shard))).toBeUndefined();
+    expect(await proof(both.map((job) => (job === shard ? filtered : job)))).toBeUndefined();
+  }
+  expect(await proof([...both, { ...visual[0]!, name: "visual-linux (17)" }])).toBeUndefined();
+  const checked = await proof(both);
+  expect(checked?.jobs).toEqual(["visual"]);
+  useQueueChecks(decided, checked!.jobs, checked!.url);
+  expect(decided.plan.visual).toBe(false);
+  expect(decided.remainingLight).toBeUndefined();
+  expect(decided.why.visual).toContain(checked!.url);
+});
+
+it("#2761: a filtered queue run leaves the remaining light scenes required on main", () => {
   const input = { event: "push", files: ["packages/ui/src/App.tsx"] };
   const decided = plan(input);
   expect(decided.remainingLight).toBeUndefined();
@@ -243,6 +279,7 @@ it("#2761: a green job must have run the full test command", async () => {
       [{ ...step, name: "Run pnpm test --shard=2/5" }],
       [{ ...step, name: "Run pnpm visual --reporter=list,github (twinless 7/8)" }],
       [{ ...step, name: "Run pnpm visual --reporter=list,github (twins 7/16)" }],
+      [{ ...step, name: "Run pnpm visual --reporter=list,github (all 7/16)" }],
       [{ ...step, conclusion: "skipped" }],
       [{ ...step, status: "in_progress" }],
     ]) {

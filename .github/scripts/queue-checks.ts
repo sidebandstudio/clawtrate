@@ -9,6 +9,7 @@ export const NATIVE_JOBS = {
   engine: ["engine-package (linux-x64)", "engine-package (linux-arm64)"],
 } as const;
 const shards = (id: string, length: number) => Array.from({ length }, (_, i) => `${id} (${i + 1})`);
+const visualJobs = shards("visual-linux", 16);
 export const QUEUE_JOBS = {
   ...NATIVE_JOBS,
   older: ["older-clients"],
@@ -17,7 +18,8 @@ export const QUEUE_JOBS = {
   desktop: shards("test", 4),
   phone: shards("test", 3),
   "e2e-engine": shards("e2e-engine", 6),
-  visual: shards("visual-linux", 16),
+  visual: visualJobs,
+  twinless: visualJobs,
   lint: ["lint"],
 };
 type QueueJob = keyof typeof QUEUE_JOBS;
@@ -27,14 +29,14 @@ const SHA = /^[0-9a-f]{40}$/;
 export const OLDER_STEP =
   'Run bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"';
 
-function testStep(name: string, units: readonly string[]) {
+function testStep(name: string, units: readonly string[], themes: "all" | "twinless") {
   if (name === "older-clients") return OLDER_STEP;
   if (QUEUE_JOBS["e2e-engine"].includes(name)) return "Run pnpm e2e:engine";
   const unit = units.indexOf(name);
   if (unit >= 0) return `Run pnpm test --shard=${unit + 1}/${units.length}`;
   const visual = QUEUE_JOBS.visual.indexOf(name);
   if (visual >= 0)
-    return `Run pnpm visual --reporter=list,github (twinless ${visual + 1}/${QUEUE_JOBS.visual.length})`;
+    return `Run pnpm visual --reporter=list,github (${themes} ${visual + 1}/${QUEUE_JOBS.visual.length})`;
 }
 
 const checkout = () =>
@@ -116,6 +118,14 @@ export async function passedQueueRun(
     const units = selection ? QUEUE_JOBS[selection] : [];
     if (selection && jobs.filter((job) => job.name.startsWith("test (")).length !== units.length)
       return;
+    const filtered = wanted.includes("twinless");
+    const both = wanted.includes("visual");
+    if (filtered && both) return;
+    if (
+      (filtered || both) &&
+      jobs.filter((job) => job.name.startsWith("visual-linux (")).length !== visualJobs.length
+    )
+      return;
     const confirmed = (name: string) => {
       const matches = jobs.filter((job) => job.name === name);
       if (matches.length !== 1) return false;
@@ -141,7 +151,7 @@ export async function passedQueueRun(
         );
       // The job can pass even if a step was skipped. Verify the command on
       // every shard. The visual step also records its selection and shard.
-      const step = testStep(name, units);
+      const step = testStep(name, units, filtered ? "twinless" : "all");
       return !step || oneStep(job.steps, step);
     };
     if (!confirmed("changes") || !confirmed("check")) return;
