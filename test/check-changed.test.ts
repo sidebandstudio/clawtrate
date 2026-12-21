@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { checkChanged } from "../tools/check-changed.ts";
+import { checkBrowserList, checkChanged } from "../tools/check-changed.ts";
 import { discoverConfigs } from "../tools/typecheck.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -56,9 +56,9 @@ function repository() {
   git("-c", "user.name=Test", "-c", "user.email=test", "commit", "-qm", "base");
   const run = async (args: string[] = [], action?: () => void) => {
     const calls: Record<string, string[]> = {};
-    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options, spec) => {
+    await checkChanged(cwd, ["HEAD", ...args], (name, _script, options, specs) => {
       calls[name] = options;
-      if (spec) calls.spec = [spec];
+      if (specs) (calls.spec ??= []).push(specs.join(", "));
       action?.();
     });
     return calls;
@@ -583,7 +583,7 @@ test("#3953: editing an engine spec checks its bot names against the other shard
   expect((await run()).vitest).toContain("./test/shared-engine-bots.test.ts");
 });
 
-test("#2761: a single browser edit collects that spec locally and still runs its unit checks", async () => {
+test("#2761: browser edits collect their specs locally and still run the checks that read them", async () => {
   for (const [file, config] of [
     ["visual/message.visual.spec.ts", "playwright.visual.config.ts"],
     ["e2e-engine/tasks.spec.ts", "playwright.engine.config.ts"],
@@ -592,7 +592,14 @@ test("#2761: a single browser edit collects that spec locally and still runs its
     put(file);
     const calls = await run();
     expect(calls.spec).toEqual([file]);
-    expect(calls.playwright).toEqual(["test", "-c", config, "--list", "--forbid-only"]);
+    expect(calls.playwright).toEqual([
+      "test",
+      "-c",
+      config,
+      "--list",
+      "--forbid-only",
+      "--reporter=json",
+    ]);
     expect(calls.typecheck).toEqual(["tsconfig.json"]);
     if (file.startsWith("visual/")) expect(calls.vitest).toBeUndefined();
     else
@@ -604,10 +611,50 @@ test("#2761: a single browser edit collects that spec locally and still runs its
     expect(await run()).toEqual({});
     put("visual/fixture.ts");
     const mixed = await run();
-    expect(mixed.playwright).toBeUndefined();
-    expect(mixed.vitest).toContain("./" + file);
+    expect(mixed.spec).toEqual([file]);
+    expect(mixed.vitest).toContain("./visual/fixture.ts");
+    expect(mixed.vitest).not.toContain("./" + file);
     expect(mixed.vitest?.[0]).toBe("related");
   }
+});
+
+test("#2761: editing a browser spec after a pass leaves unchanged app tests alone", async () => {
+  const { put, run } = repository();
+  const app = "packages/sample/src/index.ts";
+  const visual = "visual/message.visual.spec.ts";
+  const engine = "e2e-engine/tasks.spec.ts";
+  put(app, "export const n = 1;");
+  put(visual);
+  put("visual/second.visual.spec.ts");
+  put(engine);
+  const full = await run();
+  expect(full.spec).toEqual([visual + ", visual/second.visual.spec.ts", engine]);
+  expect(full.vitest).toContain("./" + app);
+  put(visual, "updated");
+  const edit = await run();
+  expect(edit.spec).toEqual([visual]);
+  expect(edit.typecheck).toEqual(["tsconfig.json"]);
+  expect(edit.vitest).toBeUndefined();
+  put(engine, "updated");
+  const next = await run();
+  expect(next.spec).toEqual([engine]);
+  expect(next.vitest).toContain("./test/shared-engine-bots.test.ts");
+  expect(await run()).toEqual({});
+  expect(await run(["--fresh"])).toEqual(full);
+  put(app, "export const n = 2;");
+  expect(await run()).toEqual(full);
+});
+
+test("#2761: a populated spec cannot hide an empty spec or a collection error", () => {
+  const files = ["visual/first.spec.ts", "visual/nested/second.spec.ts"];
+  const suites = [{ file: "first.spec.ts" }, { file: "nested\\second.spec.ts" }];
+  const report = (entries = suites, errors: { message: string }[] = []) =>
+    JSON.stringify({ suites: entries, errors });
+  checkBrowserList(files, report());
+  expect(() => checkBrowserList(files, report(suites.slice(0, 1)))).toThrow(files[1]);
+  expect(() => checkBrowserList(files, report(suites, [{ message: "duplicate" }]))).toThrow(
+    "duplicate",
+  );
 });
 
 test("#2761: edited unit and browser tests must pass the title rules before any tools run", async () => {
