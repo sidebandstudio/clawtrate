@@ -302,6 +302,29 @@ describe("the plan", () => {
     expect(pr([...tests, source])).toEqual(pr([source]));
   });
 
+  it("#2761: the engine client's test helpers stay in unit checks and its source keeps both browser suites", () => {
+    const helper = "packages/engine-client/test/engine.ts";
+    const test = "packages/ui/test/search-palette-engine-mounted.test.ts";
+    const source = "packages/engine-client/src/client.ts";
+    const client = unitJobs({ event: "pull_request", files: [test] });
+    for (const event of ["pull_request", "merge_group"]) {
+      const run = { event, files: [helper, test] };
+      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true });
+      expect(unitJobs(run)).toEqual(client);
+      expect(unitJobs({ event, files: [source] })).toEqual(client);
+      expect(
+        unitJobs({
+          event,
+          files: [source, "apps/mobile/tsconfig.node.json", "test/ios-jobs.test.ts"],
+        }),
+      ).toEqual(client);
+      expect(plan({ event, files: [helper, source] }).plan).toMatchObject({
+        visual: true,
+        "e2e-engine": true,
+      });
+    }
+  });
+
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,
@@ -470,7 +493,9 @@ describe("what the skipped jobs run", () => {
     const inputs = reached(omitted, { packages: true });
     expect(
       [...inputs].filter((file) =>
-        /^(?:apps\/(?:desktop|mobile)|packages\/ui|visual|e2e-engine)\//.test(file),
+        /^(?:apps\/(?:desktop|mobile)|packages\/(?:ui|engine-client)|visual|e2e-engine)\//.test(
+          file,
+        ),
       ),
     ).toEqual([]);
   });
@@ -506,6 +531,8 @@ describe("what the skipped jobs run", () => {
       ["packages/ui/tsconfig.test.json"],
       ["packages/ui/src/app.css", "apps/desktop/package.json"],
       ["apps/desktop/src/main/index.ts", "packages/engine/src/start.ts"],
+      ["packages/engine-client/src/client.ts", "packages/engine/src/start.ts"],
+      ["packages/engine-client/package.json"],
       ["apps/desktop/test/main.test.ts", "apps/mobile/package.json"],
       ["apps/mobile/package.json"],
       ["apps/mobile/src/config.json"],
@@ -514,7 +541,12 @@ describe("what the skipped jobs run", () => {
     ])
       expect(unitJobs({ event: "pull_request", files })).toEqual(all);
     for (const event of ["push", "schedule", "workflow_dispatch"])
-      for (const file of [phone, "packages/ui/src/Composer.tsx"])
+      for (const file of [
+        phone,
+        "packages/ui/src/Composer.tsx",
+        "packages/engine-client/test/engine.ts",
+        "packages/engine-client/src/client.ts",
+      ])
         expect(unitJobs({ event, files: [file] })).toEqual(all);
   });
 

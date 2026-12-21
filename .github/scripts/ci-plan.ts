@@ -333,6 +333,8 @@ const NO_BROWSER_PATHS = [
   "vitest.older-clients.config.ts",
   // The browser suites import fixtures from these folders, never test entries.
   PACKAGE_TEST,
+  // The engine client's test peers run only under Vitest.
+  "packages/engine-client/test/**/*.ts",
 ];
 
 /**
@@ -452,17 +454,20 @@ export function visualLight({ event, files }: Run, exists: (path: string) => boo
 const FULL_UNITS = { shards: [1, 2, 3, 4, 5, 6, 7, 8], paths: [] as string[] };
 
 // Only the unit job narrows here. Browser and packaging jobs keep their own inputs.
-const phoneSource = (file: string) =>
-  /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file);
 export const PHONE_TEST_PROJECTS = new Set([
   "apps/mobile/tsconfig.node.json",
   "apps/mobile/tsconfig.render.json",
 ]);
-const desktopSource = (file: string) =>
-  /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file);
+const phoneInput = (file: string) =>
+  /^apps\/mobile\/(src|test|simulator|scripts)\/.+\.[cm]?[jt]sx?$/.test(file) ||
+  PHONE_TEST_PROJECTS.has(file) ||
+  file === "test/ios-jobs.test.ts";
+const clientSource = (file: string) =>
+  /^(?:packages\/ui|apps\/desktop)\/(?:src|test)\/.+\.(?:tsx?|css)$/.test(file) ||
+  /^packages\/engine-client\/(?:src|test)\/.+\.ts$/.test(file);
 const clientInput = (file: string) =>
-  desktopSource(file) ||
-  phoneSource(file) ||
+  clientSource(file) ||
+  phoneInput(file) ||
   /^(?:visual|e2e-engine)\/.+\.spec\.ts$/.test(file) ||
   /^visual\/baselines\/.+\.aria\.yml$/.test(file);
 
@@ -481,7 +486,7 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
       ],
     };
 
-  if (files.some(desktopSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
+  if (files.some(clientSource) && files.every((file) => clientInput(file) || DOCS.test(file)))
     return {
       shards: [1, 2, 3, 4, 5],
       paths: [
@@ -505,8 +510,7 @@ export function unitJobs(run: Run, exists?: (path: string) => boolean) {
     const reader = TESTED_DOCS.get(file);
     if (reader) paths.add(reader);
     if (DOCS.test(file)) continue;
-    if (!phoneSource(file) && !PHONE_TEST_PROJECTS.has(file) && file !== "test/ios-jobs.test.ts")
-      return FULL_UNITS;
+    if (!phoneInput(file)) return FULL_UNITS;
     phone = true;
   }
 
