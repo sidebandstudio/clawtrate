@@ -384,7 +384,9 @@ export const PROJECTORS: Record<string, Projector> = {
     // follow the same read rule as its other answers, based on who follows the task.
     const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
     if (late && event.payload.role === "person")
-      db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
+      db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
+        event.taskId,
+      );
     // A check-in's message is sent by itself, not by a person reading the task.
     const byPerson =
       event.payload.role === "person" && event.payload.checkInId === undefined && !late;
