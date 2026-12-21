@@ -19,21 +19,25 @@
     ),
   );
   const tell = (data) => parent.postMessage({ clawtratePage: true, ...data }, "*");
-  // What a page keeps in localStorage, as pairs of text within what its worker allows (1,000 keys,
-  // 32 KiB), or null. The worker refuses a write past those, so it never holds more; anything else
-  // did not come from its storage and is passed on as nothing, never as an empty set.
-  const keptPairs = (pairs) => {
+  // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
+  // together, each entry exactly a key and a value of text. Anything else is null. It is written the
+  // same in worker.js, display.js and packages/ui/src/work/page-values.ts, and
+  // packages/ui/test/page-values.test.ts holds the three to one table of cases.
+  // The worker holds no more than it allows, so what it sends passes; anything that doesn't is
+  // passed on as nothing, never as an empty set.
+  const pageValuesOf = (pairs) => {
     if (!Array.isArray(pairs) || pairs.length > 1000) return null;
-    let count = 0;
-    const kept = [];
+    const encoder = new TextEncoder();
+    let bytes = 0;
+    const values = [];
     for (const pair of pairs) {
-      if (!Array.isArray(pair) || typeof pair[0] !== "string" || typeof pair[1] !== "string")
-        return null;
-      count += pair[0].length + pair[1].length;
-      if (count > 32 * 1024) return null;
-      kept.push([pair[0], pair[1]]);
+      if (!Array.isArray(pair) || pair.length !== 2) return null;
+      if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
+      bytes += encoder.encode(pair[0]).length + encoder.encode(pair[1]).length;
+      if (bytes > 32 * 1024) return null;
+      values.push([pair[0], pair[1]]);
     }
-    return kept;
+    return values;
   };
   const body = document.body;
   const sheet = document.createElement("style");
@@ -448,7 +452,7 @@
       height: innerHeight,
       dark: data.dark,
       reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
-      kept: keptPairs(data.kept) ?? [],
+      kept: pageValuesOf(data.kept) ?? [],
     };
     if (
       template.content.querySelector('script[src],script[type="module"],link[rel="stylesheet"]')
@@ -496,7 +500,7 @@
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
       if (msg.started) tell({ started: true });
       if (msg.kept) {
-        const kept = keptPairs(msg.kept);
+        const kept = pageValuesOf(msg.kept);
         if (kept) tell({ kept });
       }
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });

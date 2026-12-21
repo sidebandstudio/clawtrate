@@ -1,6 +1,7 @@
 // What a person sets on an interactive page, kept per result (page-values.ts): each result's values
 // are its own, only text within the limit is kept, the result used longest ago goes first, and a
 // reload of the window starts every page over.
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** A window's session storage, which the values must never reach. */
@@ -60,13 +61,13 @@ describe("page values", () => {
       [["deposit", 1]],
       [["deposit"]],
       [{ deposit: "on" }],
-      [["deposit", "x".repeat(store.MAX_PAGE_VALUE_CHARS)]],
+      [["deposit", "x".repeat(store.MAX_PAGE_VALUE_BYTES)]],
       Array.from({ length: store.MAX_PAGE_VALUE_KEYS + 1 }, (_, n) => ["k" + n, ""]),
     ]) {
       store.keepPageValues(result, wrong);
       expect(store.pageValues(result)).toEqual([["deposit", "on"]]);
     }
-    const full = "x".repeat(store.MAX_PAGE_VALUE_CHARS - "deposit".length);
+    const full = "x".repeat(store.MAX_PAGE_VALUE_BYTES - "deposit".length);
     store.keepPageValues(result, [["deposit", full]]);
     expect(store.pageValues(result)).toEqual([["deposit", full]]);
   });
@@ -108,5 +109,88 @@ describe("page values", () => {
     expect(session.items.size).toBe(0);
     const reloaded = await load();
     expect(reloaded.pageValues(result)).toEqual([]);
+  });
+
+  it("#3918 a snapshot over 32 KiB of UTF-8 is refused, and the values kept before it stay", async () => {
+    const store = await load();
+    const result = store.pageResult("task", "budget");
+    store.keepPageValues(result, [["deposit", "on"]]);
+    store.keepPageValues(result, [["note", "界".repeat(18_000)]]);
+    expect(store.pageValues(result)).toEqual([["deposit", "on"]]);
+  });
+
+  it("#3918 a pair with more than its key and value is refused, and the values kept before it stay", async () => {
+    const store = await load();
+    const result = store.pageResult("task", "budget");
+    store.keepPageValues(result, [["deposit", "on"]]);
+    store.keepPageValues(result, [["deposit", "off", "unexpected field"]]);
+    expect(store.pageValues(result)).toEqual([["deposit", "on"]]);
+  });
+});
+
+/** The check of a page's values as `file` writes it: its `pageValuesOf`, run as written. */
+function checkIn(file: string): { text: string; run: (pairs: unknown) => unknown } {
+  const source = readFileSync(new URL(file, import.meta.url), "utf8");
+  const start = source.indexOf("const pageValuesOf = (pairs) => {");
+  if (start < 0) throw new Error(`No pageValuesOf in ${file}`);
+  let depth = 0;
+  let end = source.indexOf("{", start);
+  for (; end < source.length; end++) {
+    if (source[end] === "{") depth++;
+    if (source[end] === "}" && --depth === 0) break;
+  }
+  const text = source.slice(source.indexOf("(pairs)", start), end + 1);
+  return { text, run: new Function(`return ${text}`)() as (pairs: unknown) => unknown };
+}
+
+const near = (bytes: number) => [
+  ["a", "界".repeat(Math.floor((bytes - 1) / 3)) + "x".repeat((bytes - 1) % 3)],
+];
+const keys = (count: number) => Array.from({ length: count }, (_, n) => ["k" + n, "1"]);
+/** Each case: the snapshot, and whether a page's values may be it. */
+const CASES: [string, unknown, boolean][] = [
+  ["nothing set", [], true],
+  [
+    "two values",
+    [
+      ["deposit", "on"],
+      ["plot", "North bed"],
+    ],
+    true,
+  ],
+  ["exactly 32 KiB of UTF-8", near(32 * 1024), true],
+  ["one byte past 32 KiB", near(32 * 1024 + 1), false],
+  ["18,000 CJK characters, 54,000 bytes", [["note", "界".repeat(18_000)]], false],
+  [
+    "10,922 CJK characters and a letter under a one-letter key, 32,768 bytes",
+    [["a", "界".repeat(10_922) + "a"]],
+    true,
+  ],
+  ["1,000 keys", keys(1000), true],
+  ["1,001 keys", keys(1001), false],
+  ["a pair with a third entry", [["deposit", "off", "unexpected field"]], false],
+  ["a pair with only a key", [["deposit"]], false],
+  ["a number for a value", [["deposit", 1]], false],
+  ["a number for a key", [[1, "on"]], false],
+  ["an object for a pair", [{ deposit: "on" }], false],
+  ["text, not pairs", "deposit=on", false],
+  ["nothing at all", undefined, false],
+];
+
+describe("#3918 the check of a page's values, the same in the worker, the display and the host", () => {
+  const worker = () => checkIn("../../engine/pages/worker.js");
+  const display = () => checkIn("../../engine/pages/display.js");
+
+  it("is written the same in the worker and the display", () => {
+    const plain = (text: string) => text.replace(/\s+/g, " ");
+    expect(plain(display().text)).toBe(plain(worker().text));
+  });
+
+  it.each(CASES)("%s", async (_, pairs, kept) => {
+    const host = await load();
+    const expected = kept ? pairs : null;
+    expect(worker().run(pairs)).toEqual(expected);
+    expect(display().run(pairs)).toEqual(expected);
+    expect(host.pageValuesOf(pairs)).toEqual(expected);
   });
 });

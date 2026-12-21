@@ -2,8 +2,9 @@
 // by a scripted bot as HTML and as React, turned on and then expanded, closed, opened in the work
 // panel and met again after another conversation, the switch and the totals checked each time. A
 // reload of the app starts it over, as a new window does, and the same page made again is a result
-// of its own that starts clean. A write past what a page may keep throws, and leaves what was set. The engine is one of this file's own, whose bot answers
-// with the page the check gives it (recording-engine.ts).
+// of its own that starts clean. A write past what a page may keep throws, and leaves what was set.
+// A write is kept from the moment it is made, even while the page is still busy. The engine is one
+// of this file's own, whose bot answers with the page the check gives it (recording-engine.ts).
 import { expect, test, type Page } from "@playwright/test";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { seedBot, seedTask } from "./seed.ts";
@@ -218,4 +219,159 @@ test("#3918 a write past the most keys a page keeps throws, and the values set b
   await showTask(page, "Quillmere", "Club budget");
   await expect(seeds).toBeChecked({ timeout: 30_000 });
   await expect(plot).toHaveValue("North bed");
+});
+
+/** A page that saves a plot name, then keeps calculating for a while before it says so. */
+const SLOW_SAVE_PAGE = `<input id="plot" aria-label="Plot name"><button id="save">Save</button>
+<output id="status" aria-label="Saved value"></output>
+<script>
+  const plot = document.querySelector("#plot");
+  const status = document.querySelector("#status");
+  const saved = localStorage.getItem("plot") ?? "";
+  plot.value = saved;
+  status.textContent = saved || "No saved value";
+  document.querySelector("#save").onclick = () => {
+    localStorage.setItem("plot", plot.value);
+    console.log("Saved plot");
+    const finish = performance.now() + 700;
+    while (performance.now() < finish) {}
+    status.textContent = plot.value;
+  };
+</script>`;
+
+/** A page that writes one setting every few milliseconds, 1,600 times. */
+const TIMER_PAGE = `<button id="start">Run timer</button><output id="status">Ready</output>
+<script>
+  const status = document.querySelector("#status");
+  const saved = localStorage.getItem("time");
+  if (saved !== null) status.textContent = "Restored " + saved;
+  document.querySelector("#start").onclick = () => {
+    let time = 0;
+    const timer = setInterval(() => {
+      localStorage.setItem("time", String(++time));
+      if (time === 1600) {
+        clearInterval(timer);
+        status.textContent = "Complete";
+      }
+    }, 5);
+  };
+</script>`;
+
+/** A page that fills its storage to the byte and the key, clears it and fills it again. */
+const QUOTA_PAGE = `<button id="run">Check storage</button><output id="status">Ready</output>
+<script>
+  if (localStorage.length === 1000 && localStorage.getItem("k1") === "3" &&
+      localStorage.getItem("k999") === null && localStorage.getItem("k1000") === "2" &&
+      sessionStorage.length === 0) document.querySelector("#status").textContent = "Restored";
+  document.querySelector("#run").onclick = () => {
+    const storage = localStorage;
+    const rejects = (write) => {
+      try { write(); return false; }
+      catch (error) { return error.name === "QuotaExceededError"; }
+    };
+    storage.setItem("a", "界".repeat(10922) + "a");
+    const wider = rejects(() => storage.setItem("a", "界".repeat(10922) + "ab"));
+    const unchanged = storage.getItem("a") === "界".repeat(10922) + "a";
+    const zeroDelta = rejects(() => storage.setItem("b", ""));
+    storage.clear();
+    for (let n = 0; n < 1000; ++n) storage.setItem("k" + n, "1");
+    const keyLimit = rejects(() => storage.setItem("k1000", "2"));
+    const full = storage.length === 1000 && storage.getItem("k1000") === null;
+    storage.removeItem("k999");
+    storage.setItem("k1000", "2");
+    storage.setItem("k1", "3");
+    sessionStorage.setItem("test", "z".repeat(40000));
+    document.querySelector("#status").textContent = [wider, unchanged, zeroDelta, keyLimit, full,
+      storage.length === 1000 && storage.getItem("k1") === "3",
+      sessionStorage.getItem("test").length === 40000].every(Boolean) ? "Passed" : "Failed";
+  };
+</script>`;
+
+/** A bot of its own with two tasks, its first open with `html`, the page the bot made. */
+async function pageOpen(page: Page, bot: string, html: string) {
+  kind = { html };
+  const botId = await seedBot(own.url, bot);
+  await seedTask(own.url, botId, "Club budget");
+  await seedTask(own.url, botId, "Plant swap");
+  await openBot(page, bot);
+  await showTask(page, bot, "Club budget");
+  await ask(page);
+  return sheets(page).first().frameLocator("iframe");
+}
+
+test("#3918 a value saved while the page is still busy is kept when the person leaves the chat at once", async ({
+  page,
+}) => {
+  const surface = await pageOpen(page, "Birchwick", SLOW_SAVE_PAGE);
+  await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+  await page.evaluate(() => {
+    window.addEventListener("message", (event) => {
+      if (event.data?.clawtratePage && event.data.log === "Saved plot")
+        document.body.dataset.pageSaved = "true";
+    });
+  });
+  await surface.getByRole("textbox", { name: "Plot name" }).fill("North bed");
+  await surface.getByRole("button", { name: "Save" }).click();
+  // The page has made its write and is still calculating: leave before it finishes.
+  await expect(page.locator("body")).toHaveAttribute("data-page-saved", "true");
+  await showTask(page, "Birchwick", "Plant swap");
+  await expect(sheets(page)).toHaveCount(0);
+  await showTask(page, "Birchwick", "Club budget");
+  await expect(surface.locator("#status")).toHaveText("North bed", { timeout: 30_000 });
+});
+
+test("#3918 a setting written over and over keeps the page running, and its last value is kept", async ({
+  page,
+}) => {
+  const surface = await pageOpen(page, "Larchmont", TIMER_PAGE);
+  await surface.getByRole("button", { name: "Run timer" }).click({ timeout: 30_000 });
+  await expect(surface.locator("#status")).toHaveText("Complete", { timeout: 30_000 });
+  await showTask(page, "Larchmont", "Plant swap");
+  await showTask(page, "Larchmont", "Club budget");
+  await expect(surface.locator("#status")).toHaveText("Restored 1600", { timeout: 30_000 });
+});
+
+test("#3918 a page filled to the byte and the key, cleared and filled again, keeps what it holds", async ({
+  page,
+}) => {
+  const surface = await pageOpen(page, "Alderholt", QUOTA_PAGE);
+  await surface.getByRole("button", { name: "Check storage" }).click({ timeout: 30_000 });
+  await expect(surface.locator("#status")).toHaveText("Passed");
+  await showTask(page, "Alderholt", "Plant swap");
+  await showTask(page, "Alderholt", "Club budget");
+  await expect(surface.locator("#status")).toHaveText("Restored", { timeout: 30_000 });
+});
+
+test("#3918 a tab opened from this one and Restart page both start with no values", async ({
+  page,
+}) => {
+  const surface = await pageOpen(page, "Rowanby", SLOW_SAVE_PAGE);
+  await surface.getByRole("textbox", { name: "Plot name" }).fill("North bed");
+  await surface.getByRole("button", { name: "Save" }).click({ timeout: 30_000 });
+  await expect(surface.locator("#status")).toHaveText("North bed");
+  await page.evaluate(() => sessionStorage.setItem("copied-tab", "copied"));
+  const opened = page.waitForEvent("popup");
+  await page.evaluate(() => void window.open(location.href));
+  const popup = await opened;
+  try {
+    await popup
+      .getByRole("list", { name: "Rowanby's tasks" })
+      .getByTestId("task")
+      .filter({ hasText: "Club budget" })
+      .click();
+    // The new tab has a copy of this one's session storage, and still none of its page values.
+    expect(await popup.evaluate(() => sessionStorage.getItem("copied-tab"))).toBe("copied");
+    await expect(sheets(popup).first().frameLocator("iframe").locator("#status")).toHaveText(
+      "No saved value",
+      { timeout: 30_000 },
+    );
+  } finally {
+    await popup.close();
+  }
+  await expect(surface.locator("#status")).toHaveText("North bed");
+  await sheets(page).first().getByRole("button", { name: "Restart page" }).click();
+  await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+  await showTask(page, "Rowanby", "Plant swap");
+  await showTask(page, "Rowanby", "Club budget");
+  await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
 });
