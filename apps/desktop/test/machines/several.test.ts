@@ -384,11 +384,13 @@ describe("several computers", () => {
     expect(runtime.client.state.connection.status).toBe("connected");
     expect(botNames(runtime.client.state)).toEqual(["Bea"]);
 
+    // A computer by setup code whose session ended stays listed, and says so, by its own record.
     const [onStudio] = await studio.devices();
     await studio.owner.call("device.revoke", { deviceId: onStudio!.id });
-    await until(runtime.client.store, () =>
-      entries(runtime).every((each) => each.name !== "studio"),
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((each) => each.name === "studio" && each.ended),
     );
+    expect(runtime.homeClients().has(idOf(runtime, "studio"))).toBe(false);
     const clients = runtime.homeClients();
     expect(clients.get(idOf(runtime, "mini"))?.state.connection.status).toBe("connected");
     expect(clients.get(idOf(runtime, "office"))?.state.connection.status).toBe("connected");
@@ -631,9 +633,9 @@ describe("several computers", () => {
       const { box, fakes, runtime } = await four();
       await connectedEach(runtime);
       const onBox = from(fakes.box);
-      expect(
-        await press(runtime, { type: "machineForget", homeId: idOf(runtime, "box") }),
-      ).toBeUndefined();
+      expect(await press(runtime, { type: "machineForget", homeId: idOf(runtime, "box") })).toEqual(
+        { state: "removed" },
+      );
       expect(onBox()).not.toContain("remove");
       expect(onBox()).not.toContain("uninstall");
       expect(entries(runtime).map((each) => each.name)).not.toContain("box");
@@ -760,7 +762,7 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
     expect(pairingId({ kind: "computer", device: kept!.device.id })).toBe(id);
   });
 
-  it("rule 4: a drop and a Tailscale check in the background stay with their own entry", async () => {
+  it("rule 4: a drop and a Tailscale check in the background stay with their own entry, shown only for the one in use", async () => {
     const local = await thisMac();
     const { box, mini, fakes, transport } = await twoBoxes();
     const runtime = await app(local, transport, keptFiles());
@@ -772,8 +774,12 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
     const { promise: answered, resolve: expire } = Promise.withResolvers<"expired">();
     const link = "https://login.tailscale.com/a/made-up-mini-check";
     fakes.mini.say.check = { link, answered };
+    const tried = fakes.mini.calls.length;
     await fakes.mini.drop();
-    await until(runtime.client.store, () => runtime.checkLink() === link);
+    // mini, not in use, tries again by itself: Tailscale holds that try for its check, unshown.
+    await until(runtime.client.store, () => fakes.mini.calls.slice(tried).includes("status"));
+    await later(0);
+    expect(runtime.checkLink()).toBeNull();
     expect(runtime.homeClients().get(boxId)).toBe(boxClient);
     expect(runtime.client.state.botHomeId).toBe(boxId);
 
@@ -783,23 +789,22 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
       const machines = state.connection.machine?.list;
       return machines?.find((each) => each.id === boxId)?.revoked && machines;
     });
-    // Each entry says its own: box ended, with no check; mini's check, with no end.
+    // Each entry says its own: box ended, with no check; mini, not in use, none shown.
     expect(list.find((each) => each.id === boxId)).toMatchObject({ revoked: true });
     expect(list.find((each) => each.id === boxId)?.check).toBeUndefined();
-    expect(list.find((each) => each.id === miniId)).toMatchObject({
-      revoked: false,
-      check: { state: "waiting", name: "mini" },
-    });
+    expect(list.find((each) => each.id === miniId)).toMatchObject({ revoked: false });
+    expect(list.find((each) => each.id === miniId)?.check).toBeUndefined();
     const opened: string[] = [];
-    await answerMachineCommand(
-      { type: "machineVerify" },
-      runtime,
-      () => true,
-      async (href) => {
-        opened.push(href);
-      },
-    );
-    expect(opened).toEqual([link]);
+    for (const homeId of [undefined, miniId])
+      await answerMachineCommand(
+        { type: "machineVerify", ...(homeId && { homeId }) },
+        runtime,
+        () => true,
+        async (href) => {
+          opened.push(href);
+        },
+      );
+    expect(opened).toEqual([]);
     expire("expired");
     expect(await mini.devices()).toHaveLength(1);
   });
@@ -979,6 +984,24 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
 });
 
 /** A store whose next save, once `hold()` is called, waits for `release()` before it writes. */
+/**
+ * Makes every later write of the file at `path` fail: its next file is a folder. One write under
+ * way lands first.
+ */
+async function failWrites(path: string) {
+  for (;;) {
+    const made = await mkdir(path + ".next").then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") throw error;
+        return false;
+      },
+    );
+    if (made) return;
+    await later(5);
+  }
+}
+
 function held<K>(disk: { load(): Promise<K | null>; save(kept: K | null): Promise<void> }) {
   const saving = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
@@ -1035,7 +1058,7 @@ describe("#3973: one Computers operation at a time, and the write is where it ch
     await addMachine(runtime, "box");
     const before = { entries: entries(runtime), current: runtime.client.state.botHomeId };
     // The machines' file can't be written: the code add can't make box not in use.
-    await mkdir(files.machines + ".next");
+    await failWrites(files.machines);
     const result = await pressCode(runtime, {
       type: "otherComputerConnect",
       text: await studio.link(),
@@ -1227,8 +1250,11 @@ describe("#3973: one Computers operation at a time, and the write is where it ch
     await press(runtime, { type: "machineConnectAgain", homeId: id });
     await until(runtime.client.store, () => runtime.checkLink() === link);
     try {
-      await mkdir(files.machines + ".next");
-      await press(runtime, { type: "machineForget", homeId: id });
+      await failWrites(files.machines);
+      // A forget while Connect again runs answers busy: nothing of it changes.
+      expect(await press(runtime, { type: "machineForget", homeId: id })).toEqual({
+        state: "busy",
+      });
       expect(entries(runtime).map((entry) => entry.id)).toContain(id);
       expect(runtime.checkLink()).toBe(link);
     } finally {
@@ -1268,14 +1294,15 @@ describe("#3973: one Computers operation at a time, and the write is where it ch
     const files = keptFiles();
     const studio = await codeComputer("studio", "Cy");
     const runtime = await app(await thisMac(), transport, files);
-    await mkdir(files.computers + ".next");
+    await failWrites(files.computers);
     const result = await pressCode(runtime, {
       type: "otherComputerConnect",
       text: await studio.link(),
     });
     expect(result.kind).toBe("failed");
     expect(entries(runtime)).toEqual([]);
-    await expect.poll(() => studio.devices(), { timeout: 2_000 }).toEqual([]);
+    // Let go of before it answers: nothing it made is left there.
+    expect(await studio.devices()).toEqual([]);
   });
 
   it("#3973: publishes a revoked code entry's state when SSH is the visible computer", async () => {
@@ -1302,19 +1329,28 @@ describe("#3973: one Computers operation at a time, and the write is where it ch
     async (kind) => {
       const { transport } = await twoBoxes();
       const studio = await codeComputer("studio", "Cy");
+      const office = await codeComputer("office", "Dee");
       const files = keptFiles();
       const runtime = await app(await thisMac(), transport, files);
-      if (kind === "ssh") await addMachine(runtime, "box");
-      else expect((await runtime.connect(await studio.link())).kind).toBe("connected");
-      await until(runtime.client.store, () => entries(runtime).some((entry) => entry.connected));
-      const id = entries(runtime)[0]!.id;
-      await mkdir((kind === "ssh" ? files.machines : files.computers) + ".next");
+      // Two of the kind, so forgetting one writes the other.
+      if (kind === "ssh") {
+        await addMachine(runtime, "box");
+        await addMachine(runtime, "mini");
+      } else
+        for (const computer of [studio, office])
+          expect((await runtime.connect(await computer.link())).kind).toBe("connected");
+      const name = kind === "ssh" ? "box" : "studio";
+      await until(runtime.client.store, () =>
+        entries(runtime).some((entry) => entry.name === name && entry.connected),
+      );
+      const id = idOf(runtime, name);
+      await failWrites(kind === "ssh" ? files.machines : files.computers);
       const answer =
         kind === "ssh"
           ? await press(runtime, { type: "machineForget", homeId: id })
           : await pressCode(runtime, { type: "otherComputerForget", homeId: id });
       expect(answer).toEqual({ state: "save-failed" });
-      expect(entries(runtime)).toMatchObject([{ id, connected: true }]);
+      expect(entries(runtime).find((entry) => entry.id === id)).toMatchObject({ connected: true });
     },
   );
 });

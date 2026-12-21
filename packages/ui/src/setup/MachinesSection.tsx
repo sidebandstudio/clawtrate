@@ -44,6 +44,8 @@ import {
   OtherPhone,
   otherState,
   OTHER_WORDS,
+  useCodeAddUnderWay,
+  useOpenOtherComputer,
   useWait,
   WaitCard,
 } from "../OtherComputer.tsx";
@@ -133,11 +135,11 @@ export function machinesOf(
         ...(existing?.check ? { check: existing.check } : {}),
         current: home.current,
         how: kind === "code" ? "code" : (existing?.how ?? null),
-        // A machine over SSH whose session ended reads as such, in use or not: its page connects
-        // it again.
+        // A computer whose session ended reads as such, in use or not, by its own record: its
+        // page sets it up again.
         state: home.connected
           ? "connected"
-          : kind === "ssh" && existing?.state === "ended"
+          : home.ended || (kind === "ssh" && existing?.state === "ended")
             ? "ended"
             : home.current && existing?.state
               ? existing.state
@@ -688,6 +690,11 @@ export function MachinePage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phoneAsk, phoneRow]);
   const card = { name: machine.name, here };
+  // The check its cards read: an SSH machine's own, by its id; none for any other.
+  const own =
+    machine.kind === "ssh"
+      ? { check: machine.check ?? null, ...(machine.homeId ? { homeId: machine.homeId } : {}) }
+      : { check: null };
   const state =
     machine.kind === "here" ? (
       <div className="facts settings-card">
@@ -701,26 +708,20 @@ export function MachinePage({
         {live && <BringOverRow name={here} onClose={onClose} />}
       </div>
     ) : machine.state === "trying" && other ? (
+      // Only the computer in use waits; a computer by setup code never reads a check over SSH.
       <WaitCard
         connection={connection}
         restarting={engineUpdate?.phase === "restarting"}
-        {...(machine.kind === "ssh" ? { check: machine.check ?? null } : {})}
+        {...own}
       />
     ) : machine.state === "ended" ? (
-      // Over SSH, Connect again for this machine, in use or not; by code, a fresh code.
-      <EndedCard
-        other={card}
-        ssh={machine.kind === "ssh"}
-        again={machine.kind === "ssh" || machine.current}
-        connection={connection}
-        {...(machine.kind === "ssh"
-          ? { check: machine.check ?? null, ...(machine.homeId ? { homeId: machine.homeId } : {}) }
-          : {})}
-      />
+      // Its own setup again, in use or not: over SSH, Connect again; by code, a fresh code.
+      <EndedCard other={card} ssh={machine.kind === "ssh"} connection={connection} {...own} />
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
         <div className="settings-card-row">
-          <State tone="ok">{W.connected(W.how[machine.how!])}</State>
+          {/* One listed past what the window is told of says nothing of how it connects. */}
+          <State tone="ok">{machine.how ? W.connected(W.how[machine.how]) : W.connectedWord}</State>
         </div>
         {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
         {live && <BringOverRow name={machine.name} onClose={onClose} />}
@@ -847,14 +848,16 @@ function AgentsRow({ agents, onClose }: { agents: number; onClose: () => void })
 type Removed = { line: string; lingerOffCommand: string | null };
 
 /** The lingering command a removal gave, when it is the package's. */
-const lingerOf = (result: MachineResult) => {
-  const command = (result as { lingerOffCommand?: unknown }).lingerOffCommand;
+const lingerOf = (result: MachineResult | undefined) => {
+  const command = (result as { lingerOffCommand?: unknown } | undefined)?.lingerOffCommand;
   return typeof command === "string" ? command : null;
 };
 
 /**
- * Remove, for a machine added over SSH: what it does, then Remove. A failure keeps
- * the sheet, with Try again and Only remove it from this computer. `removal`: the host's last.
+ * Remove, for a computer of either kind: what it does, then Remove. A failure keeps the sheet and
+ * says what ran: for one no longer listed, only that; for a list that couldn't be written, that,
+ * with Try again; over SSH, Try again and Only remove it from this computer. A press while a setup
+ * runs changes nothing, and the sheet stays as it was. `removal`: the host's last.
  */
 export function RemoveSheet({
   machine,
@@ -872,37 +875,58 @@ export function RemoveSheet({
   const bridge = useBridge();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<MachineResult | null>(removal);
+  // What Try again repeats: Remove, or Only remove it from this computer.
+  const [tried, setTried] = useState<"remove" | "forget">("remove");
   const infoId = useId();
   const { name } = machine;
   const ssh = machine.kind === "ssh";
+  const which = machine.homeId ? { homeId: machine.homeId } : {};
   const remove = () => {
     if (busy) return;
     setBusy(true);
-    if (!ssh) {
-      void bridge
-        .send({ type: "otherComputerForget", ...(machine.homeId && { homeId: machine.homeId }) })
-        .then(() => onRemoved({ line: W.removedCode(name, here), lingerOffCommand: null }))
-        .finally(() => setBusy(false));
-      return;
-    }
-    const which = machine.homeId ? { homeId: machine.homeId } : {};
-    bridge.invoke({ type: "machineRemove", ...which }).then(
-      (result) => {
+    setTried("remove");
+    const asked = ssh
+      ? bridge.invoke({ type: "machineRemove", ...which })
+      : bridge.invoke({ type: "otherComputerForget", ...which });
+    asked.then(
+      (result: MachineResult | undefined) => {
         setBusy(false);
-        if (result.state === "removed")
-          onRemoved({ line: W.removedSsh(name), lingerOffCommand: lingerOf(result) });
+        if (result?.state === "busy") return;
+        if (result === undefined || result.state === "removed")
+          onRemoved(
+            ssh
+              ? { line: W.removedSsh(name), lingerOffCommand: lingerOf(result) }
+              : { line: W.removedCode(name, here), lingerOffCommand: null },
+          );
         else setFailed(result);
       },
       () => {
         setBusy(false);
-        setFailed({ state: "remove-failed", at: "no-answer" } as MachineResult);
+        if (ssh) setFailed({ state: "remove-failed", at: "no-answer" } as MachineResult);
       },
     );
   };
-  const forget = () =>
-    void bridge
-      .send({ type: "machineForget", ...(machine.homeId ? { homeId: machine.homeId } : {}) })
-      .finally(onClose);
+  const forget = () => {
+    if (busy) return;
+    setBusy(true);
+    setTried("forget");
+    bridge.invoke({ type: "machineForget", ...which }).then(
+      (result: MachineResult | undefined) => {
+        setBusy(false);
+        if (result?.state === "busy") return;
+        if (result?.state === "not-found" || result?.state === "save-failed")
+          return setFailed(result);
+        onClose();
+      },
+      () => {
+        setBusy(false);
+        onClose();
+      },
+    );
+  };
+  // Nothing more to do for one no longer listed; Try again only, for a list that wasn't written.
+  const gone = failed?.state === "not-found";
+  const unsaved = failed?.state === "save-failed";
   return (
     <Dialog
       kind="confirm"
@@ -939,7 +963,7 @@ export function RemoveSheet({
             {ssh ? W.removeSshLine(name, here) : W.removeCodeLine(name)}
           </p>
         )}
-        {failed ? (
+        {gone ? null : failed ? (
           // Failed: Try again first, then only here, one under the other; the ✕ closes it.
           <div className="mh-failed-actions">
             <button
@@ -947,17 +971,19 @@ export function RemoveSheet({
               className="button"
               data-variant="primary"
               aria-disabled={busy || undefined}
-              onClick={remove}
+              onClick={unsaved && tried === "forget" ? forget : remove}
             >
               {busy ? W.removing : W.tryAgain}
             </button>
-            <span className="mh-only">
-              <button type="button" className="button" disabled={busy} onClick={forget}>
-                {W.onlyHere(here)}
-              </button>
-              <InfoTip id={infoId} about={W.onlyHere(here)} />
-              <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
-            </span>
+            {ssh && !unsaved && (
+              <span className="mh-only">
+                <button type="button" className="button" disabled={busy} onClick={forget}>
+                  {W.onlyHere(here)}
+                </button>
+                <InfoTip id={infoId} about={W.onlyHere(here)} />
+                <InfoCard id={infoId}>{W.onlyHereInfo(name)}</InfoCard>
+              </span>
+            )}
           </div>
         ) : (
           <div className="b-actions">
@@ -1029,6 +1055,9 @@ export function useEngineMachines({
   }
   const [removing, setRemoving] = useState(false);
   const [adding, setAdding] = useState(false);
+  // A setup code's add under way here: Add a computer opens it again, as it does a run over SSH.
+  const codeAdding = useCodeAddUnderWay();
+  const openSetupCode = useOpenOtherComputer();
   // A setup closed while it ran: Add a machine opens on it again, still running or stopped.
   const [left, setLeft] = useState<string | null>(null);
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
@@ -1148,7 +1177,8 @@ export function useEngineMachines({
             }}
             onAdd={() => {
               setRemoved(null);
-              setAdding(true);
+              if (codeAdding) openSetupCode();
+              else setAdding(true);
             }}
             onPhones={() =>
               setAt({ page: "machine", kind: machines[0]!.kind, homeId: machines[0]!.homeId })

@@ -321,7 +321,7 @@ export type BridgeCommand =
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
-  | { type: "machineVerify" }
+  | { type: "machineVerify"; homeId?: string }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, carrying where the list
@@ -1492,7 +1492,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
   otherComputerUse: void;
-  otherComputerForget: void;
+  otherComputerForget: MachineResult;
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
@@ -1505,7 +1505,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineAdd: void;
   machineConnectAgain: void;
   machineRemove: MachineResult;
-  machineForget: void;
+  machineForget: MachineResult;
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
   machineVerify: void;
@@ -3945,10 +3945,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineConnectAgain":
     case "machineRemove":
     case "machineForget":
+    case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machinesFound":
-    case "machineVerify":
       return { type: command.type };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];

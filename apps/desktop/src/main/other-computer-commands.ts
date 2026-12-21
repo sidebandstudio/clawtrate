@@ -4,6 +4,7 @@
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 import { computerOf, engineLink, isEngineLink, parseEngineLink } from "@clawtrate/engine-client";
+import { BUSY } from "../host/computers-queue.ts";
 import type { OtherComputerRuntime } from "../host/other-computer.ts";
 
 export type OtherComputerCommand = Extract<
@@ -57,7 +58,9 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
           ? { kind: "failed", name: nameOf(command.text) }
           : command.type === "otherComputerPhoneCode"
             ? { kind: "failed" }
-            : undefined) as Answer;
+            : command.type === "otherComputerForget"
+              ? BUSY
+              : undefined) as Answer;
   if (computers === null || !caller()) return refused();
   try {
     switch (command.type) {

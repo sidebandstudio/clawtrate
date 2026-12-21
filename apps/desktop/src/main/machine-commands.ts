@@ -3,6 +3,7 @@
 // while it is still there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import { BUSY } from "../host/computers-queue.ts";
 import type { MachinesRuntime } from "../host/machines.ts";
 import { isTailscaleCheckLink } from "./machines/tailscale-check.ts";
 
@@ -56,9 +57,11 @@ export async function answerMachineCommand<C extends MachineCommand>(
       ? []
       : command.type === "machineRemove"
         ? { state: "remove-failed", at: "no-answer" }
-        : command.type === "machinePhoneRemove"
-          ? { kind: "failed" }
-          : undefined) as Answer;
+        : command.type === "machineForget"
+          ? BUSY
+          : command.type === "machinePhoneRemove"
+            ? { kind: "failed" }
+            : undefined) as Answer;
   if (machines === null || machines.closed || !caller()) return refused();
   try {
     switch (command.type) {
@@ -78,7 +81,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
       case "machineVerify": {
-        const link = machines.checkLink();
+        const link = machines.checkLink(command.homeId);
         if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);
         return undefined as Answer;
       }

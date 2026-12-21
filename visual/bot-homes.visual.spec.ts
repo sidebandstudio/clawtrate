@@ -73,6 +73,11 @@ async function homes(page: Page) {
     }));
     const { invoke, send } = fixture;
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.sent.push(command);
       const home = fixture.getState().botHomes!.find((home) => home.id === command.homeId);
@@ -227,6 +232,11 @@ test("#3721: a late focus reply cannot replace a newer task or a different machi
     const { invoke } = fixture;
     fixture.holdSnapshots();
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.invoke = invoke;
       return new Promise((resolve) =>
@@ -339,6 +349,11 @@ test("#3721: a refused switch releases navigation and a keyboard switch keeps th
     const fixture = (window as unknown as Fixture).clawtrateFixture;
     const { invoke } = fixture;
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.invoke = invoke;
       return false;

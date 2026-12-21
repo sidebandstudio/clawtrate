@@ -1470,6 +1470,8 @@ export type BotHome = {
   kind?: "here" | "code" | "ssh";
   current: boolean;
   connected: boolean;
+  /** This device's session there ended: its page offers only setting it up again. */
+  ended?: true;
   gatewayId?: string | null;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;

@@ -375,6 +375,8 @@ const sshHome = (id: string, name: string, connected = true): BotHome => ({
   tasksByBot: {},
 });
 const hereHome: BotHome = { ...sshHome("here", "this Mac"), kind: "here", current: true };
+/** A Tailscale check another machine's try waits on. */
+const check = { state: "waiting" as const, name: "mini", key: 1 };
 
 describe("#3973: several computers over SSH", () => {
   it("a machine whose session ended reads as ended, current or not, so its page offers Connect again", () => {
@@ -397,6 +399,43 @@ describe("#3973: several computers over SSH", () => {
     const ended = page(connection, rows[1]);
     expect(ended).toContain(">Connect again<");
     expect(ended).not.toContain(">Retry<");
+  });
+
+  it("#3973: a computer by setup code whose session ended reads as ended by its own record, whatever is in use", () => {
+    const list = [
+      { id: "box", target: "box", name: "box", current: true, revoked: false, removal: null },
+    ];
+    const connection: ConnectionState = onBox({ machine: { kept: list[0]!, list, run: null } });
+    const studio: BotHome = {
+      ...sshHome("studio", "studio", false),
+      kind: "code",
+      ended: true,
+    };
+    const rows = machinesOf(connection, [], "darwin", [
+      { ...hereHome, current: false },
+      { ...sshHome("box", "box"), current: true },
+      studio,
+    ]);
+    const row = rows.find((each) => each.homeId === "studio")!;
+    expect(row.state).toBe("ended");
+    // Its page offers only a fresh code: no Retry, no Switch, and no check over SSH.
+    const ended = page({ ...connection, machine: { ...connection.machine!, check } }, row);
+    expect(ended).toContain(">Paste a setup code<");
+    expect(ended).not.toContain(">Retry<");
+    expect(ended).not.toContain(">Verify<");
+  });
+
+  it("#3973: a connected computer over SSH with no way said reads plain Connected", () => {
+    const shown: Machine = {
+      kind: "ssh",
+      homeId: "box",
+      name: "box",
+      current: false,
+      how: null,
+      state: "connected",
+    };
+    expect(page(base, shown)).toContain(">Connected<");
+    expect(page(base, shown)).not.toContain("undefined");
   });
 
   it("#3991: 66 machines over SSH are all listed; the two the window's list leaves out say no way", () => {
