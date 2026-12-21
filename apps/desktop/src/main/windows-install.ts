@@ -5,6 +5,12 @@
 // Once it runs, Windows keeps its image from being written. The installer waits for the app to
 // quit, updates it in place and opens it again. docs/decisions.md, "Updates and release
 // signing", has the reasons.
+//
+// The installer is checked and started as the person using Clawtrate. This protects against a
+// changed or partial download and against other accounts on the computer, not against a program
+// already running as that person. The installer is per user, so anything able to change the
+// update folder or the folders above it could already change the installed app. The handle stays
+// open, without delete sharing, until Process.Start has returned.
 
 import type { UpdateInstallRefusal } from "@clawtrate/core";
 import { runUpdatePowerShell } from "./private-update-directory.ts";

@@ -12,7 +12,10 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const ASSEMBLER = "apps/desktop/packaging/site-feed.ts";
-const WORKFLOW = readFileSync(join(ROOT, ".github/workflows/site.yml"), "utf8");
+const WORKFLOW = readFileSync(join(ROOT, ".github/workflows/site.yml"), "utf8").replaceAll(
+  "\r\n",
+  "\n",
+);
 const yaml = createRequire(import.meta.url)("js-yaml") as { load: (text: string) => unknown };
 
 interface Step {
@@ -129,7 +132,10 @@ function loaded(entry: string) {
         packages.add(`${relative(ROOT, file)}: ${specifier}`);
     }
   }
-  return { files: [...files].map((file) => relative(ROOT, file)).sort(), packages: [...packages] };
+  return {
+    files: [...files].map((file) => relative(ROOT, file).replaceAll("\\", "/")).sort(),
+    packages: [...packages],
+  };
 }
 
 /** The workflow's `push` paths. */
@@ -179,6 +185,13 @@ describe("the Site workflow and the feed assembler", () => {
     expect(files).toContain("apps/desktop/packaging/feed.ts");
     expect(packages).toEqual([]);
   });
+
+  it.each(["apps/desktop/packaging/windows-beta.ts", "e2e-packaged/windows-beta/installed.ts"])(
+    "#4005: %s loads without installing workspace packages",
+    (entry) => {
+      expect(loaded(entry).packages).toEqual([]);
+    },
+  );
 
   it("deploys again when any file the assembler loads changes", () => {
     const paths = pushPaths();
