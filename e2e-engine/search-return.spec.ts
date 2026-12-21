@@ -11,7 +11,7 @@
 // opens Search with its own word.
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { startScriptEngine, type ScriptEngine } from "./script-engine.ts";
+import { CODE_REEL, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
 import { seedBot, seedTask } from "./seed.ts";
 
 /** A word only this run's messages hold. */
@@ -386,4 +386,35 @@ test("#3852: Back to results opens Search with the Found line's own words, after
   await expect(foundLine(page)).toContainText(`Found “${TERM}”`);
   await foundLine(page).getByRole("button", { name: "Back to results" }).click();
   await expect(field(page)).toHaveValue(TERM);
+});
+
+test("#3876 review: a tall message is landed on its own words, never on a button's label that holds them", async ({
+  page,
+}) => {
+  await openChat(page, "Main");
+  const reel = unit(page, CODE_REEL.end);
+  await say(page, CODE_REEL.ask, () => expect(reel).toHaveCount(1));
+  // Its code block is cut under "Show all 16 lines", far above its own "16 lines".
+  await expect(reel.getByRole("button", { name: "Show all 16 lines" })).toHaveCount(1);
+  await search(page, "16 lines");
+  await page.keyboard.press("Enter");
+  await expect(palette(page)).toHaveCount(0);
+  await expect(reel).toHaveAttribute("data-found", "");
+  // One mark, on the message's own words; none on the button.
+  const marks = await page.evaluate(() => {
+    const registry = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights;
+    return [...(registry?.get("clawtrate-found") ?? [])].map((range) => ({
+      text: range.toString(),
+      inButton: range.startContainer.parentElement?.closest("button") !== null,
+    }));
+  });
+  expect(marks).toEqual([{ text: "16 lines", inButton: false }]);
+  // Landed there: on screen, below the band under the header, with the button out of view above.
+  const header = (await page.locator(".conversation-header").boundingBox())!;
+  const view = (await transcript(page).boundingBox())!;
+  const mark = (await firstMark(page))!;
+  expect(mark.top).toBeGreaterThanOrEqual(header.y + header.height + 24);
+  expect(mark.bottom).toBeLessThanOrEqual(view.y + view.height);
+  await expect(reel.getByRole("button", { name: "Show all 16 lines" })).not.toBeInViewport();
+  await foundLine(page).getByRole("button", { name: "Dismiss" }).click();
 });

@@ -58,6 +58,23 @@ export const LONG_REPLY = Array.from(
   (_, n) => `Line ${String(n + 1).padStart(3, "0")} of the long answer, kept whole to the end.`,
 ).join("\n");
 
+/**
+ * A reply far taller than a chat: a code block long enough to be cut under "Show all 16 lines",
+ * then rows of notes, then its own words "16 lines", deep in it.
+ */
+export const CODE_REEL = {
+  ask: "Show the code reel",
+  end: "Wound on: all 16 lines of the reel are in the box.",
+  reply: [
+    "~~~text",
+    ...Array.from({ length: 16 }, (_, n) => `reel ${n + 1}`),
+    "~~~",
+    "",
+    ...Array.from({ length: 50 }, (_, n) => `Row ${n + 1} of the reel notes.\n`),
+    "Wound on: all 16 lines of the reel are in the box.",
+  ].join("\n"),
+} as const;
+
 /** A reply drafted for somewhere else, marked as the guide teaches (packages/core/src/drafts.ts). */
 export const DRAFT_REPLY =
   "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n" +
@@ -153,6 +170,7 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     const url = text.slice("Show the report again: ".length);
     return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
   }
+  if (text === CODE_REEL.ask) return [{ type: "say", pieces: [CODE_REEL.reply] }];
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;

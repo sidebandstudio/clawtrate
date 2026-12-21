@@ -22,9 +22,34 @@ const HighlightClass = (
  * Drawn over the text, so selecting, copying and the reading line are as
  * they were.
  */
+/**
+ * What isn't the message's own text: a control's label ("Show all 16 lines"), and text hidden from
+ * reading or folded away. Never marked, and never where a message is landed on.
+ */
+const NOT_TEXT = [
+  "button",
+  "[role='button']",
+  "[hidden]",
+  "[aria-hidden='true']",
+  ".visually-hidden",
+  "details:not([open]) > :not(summary)",
+].join(", ");
+
+const isText = (range: Range) =>
+  [range.startContainer, range.endContainer].every((node) => {
+    const element = node instanceof Element ? node : node.parentElement;
+    return element !== null && element.closest(NOT_TEXT) === null;
+  });
+
+/**
+ * The places `term` is said in the message `unit`, in order: only in its own text. With none, a
+ * message is landed on at its top.
+ */
 export function termRanges(unit: Element, term: string): Range[] {
   const match = wordsMatcher(term);
-  return [...unit.querySelectorAll(".bubble")].flatMap((bubble) => findRanges(bubble, term, match));
+  return [...unit.querySelectorAll(".bubble")]
+    .flatMap((bubble) => findRanges(bubble, term, match))
+    .filter(isText);
 }
 
 /** The term marked in the message found while it is: gone with the mark. */
