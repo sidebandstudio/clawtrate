@@ -607,7 +607,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
       ? { botId, status: "ready", bot, ...pictured(row, bot) }
       : { botId, status: "failed", failure: failed };
     return {
-      events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok)],
+      events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok, newId)],
       effects: [],
     };
   }
@@ -1133,8 +1133,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           payload: { botId: row.id, done: row.pending, ...patch },
         });
       }
-      if (row.status === "creating") {
-        events.push(...madeLine(state, row.id, patch.status === "ready", events));
+      // A failed make whose folder is found whole is made after all: its line says so now.
+      if (row.status === "creating" || patch.status === "ready") {
+        events.push(...madeLine(state, row.id, patch.status === "ready", newId, events));
       }
     }
     for (const bot of unknown.values()) {

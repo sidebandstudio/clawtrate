@@ -98,7 +98,8 @@ async function engine(bots: Frame[] = [{ name: "Ada" }], again?: { path: string;
   });
   onTestFinished(() => runner.close());
   // A bot's change waits while `control.changing` holds, and a new bot's folder while `creating`
-  // does; a removal fails while `failRemove`, and a new bot's folder while `failCreate`.
+  // does; a removal fails while `failRemove`, and a new bot's report says it failed, its folder
+  // made, while `failCreate`.
   const control: {
     changing?: Promise<void>;
     creating?: Promise<void>;
@@ -112,7 +113,8 @@ async function engine(bots: Frame[] = [{ name: "Ada" }], again?: { path: string;
   work["bot.change"] = async (effect) => (await control.changing, change(effect));
   work["bot.create"] = async (effect) => {
     await control.creating;
-    if (!control.failCreate) return create(effect);
+    const made = await create(effect);
+    if (!control.failCreate) return made;
     const { botId } = effect.payload;
     return { kind: "bot.settle", payload: { botId, work: "create", ok: false, failure: "busy" } };
   };
@@ -384,6 +386,32 @@ describe("make_bot", () => {
       "finder ready",
       "Ada made Finder.",
     ]);
+  });
+
+  it("#1473: says it made a bot, with Undo, once the start check finds a failed make's folder whole", async () => {
+    const e = await engine();
+    const main = e.mainOf("ada");
+    e.control.failCreate = true;
+    await e.say(main);
+    expect((await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).error).toBe(
+      true,
+    );
+    await e.finish();
+    expect(e.bot("scout")?.status).toBe("failed");
+
+    checkBots({ record: e.record, botsRoot: e.root });
+    expect(e.bot("scout")?.status).toBe("ready");
+    const texts = e.record.snapshot(main).messages.map((each) => each.text);
+    expect(texts.filter((text) => text.includes("Scout"))).toEqual([
+      "Ada couldn't make Scout.",
+      "Ada made Scout.",
+    ]);
+    const line = lineIn(e.record, main);
+    expect(line).toMatchObject({ botId: "scout", undone: false });
+    expect(e.undo(line.makeId)).toMatchObject({ status: "accepted" });
+    await e.finish();
+    expect(e.bot("scout")?.status).toBe("removed");
+    expect(lineIn(e.record, main).undone).toBe(true);
   });
 
   it("says at start that a bot it was making when its work was lost couldn't be made", async () => {

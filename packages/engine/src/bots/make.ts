@@ -271,17 +271,20 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
 
 /**
  * The line of the make that made `botId`, as its creation settles `ready` or failed, after the
- * messages `before` in the same write; nothing for a bot no bot made, or once said.
+ * messages `before` in the same write; nothing for a bot no bot made, or once it said it was made.
+ * A failure says so in a message of its own, so a bot found made later still gets its line.
  */
 export function madeLine(
   state: StateView,
   botId: string,
   ready: boolean,
+  newId: () => string,
   before: NewEvent[] = [],
 ): NewEvent[] {
   const make = state.unsaidMake(botId);
   if (make === undefined || state.task(make.taskId) === undefined) return [];
-  const { taskId, messageId, said } = make;
+  const { taskId, said } = make;
+  const messageId = ready ? make.messageId : newId();
   const ordinals = before
     .filter((event) => event.kind === "message.sent" && event.taskId === taskId)
     .map((event) => Number(event.payload.ordinal));
