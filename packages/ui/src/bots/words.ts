@@ -597,13 +597,6 @@ export function firstNewBotAccount(
 }
 
 /**
- * A Create held for its engine, back on that engine in a dialog opened on the connection before:
- * this dialog can't send it again, and opening New bot again does.
- */
-export const reopenToFinishLine = (name: string): string =>
-  `Close New bot and open it again to finish making ${name}.`;
-
-/**
  * New bot on the engine, where it can't make a bot yet: the link to the engine dropped, this
  * device may not make bots, or the agents are still being looked for. `computer` is where the
  * bots run as the engine named it ("this Mac", or the computer's name for a paired app).

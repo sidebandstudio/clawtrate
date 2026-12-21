@@ -113,8 +113,9 @@ export type CreateChoices = {
  * One Create, from its first press until the engine's answer is known: its id, which every try
  * sends, and whether an answer was lost (`unconfirmed`). Kept until the app quits, as the draft
  * is, so a dialog closed while it waits tries the same Create when it opens again: only on the
- * engine it was sent to (`on`, that engine's id). New bot's and first setup's (`first`) are kept
- * apart, and each engine's.
+ * engine it was sent to (`on`, that engine's id), and only while the window stays on that engine.
+ * Once it is on another, the Create ends there (`createsLeftFor`). New bot's and first setup's
+ * (`first`) are kept apart, one each.
  */
 export type CreateAttempt = {
   id: string;
@@ -130,17 +131,37 @@ export type CreateAttempt = {
   on: string;
   /** What its press chose to create: once its answer was lost, every try sends these. */
   choices: CreateChoices;
-  /** The bot its answer named, once one came where the dialog couldn't finish it. */
-  bot?: MadeBot;
 };
 
 const KEPT = "new-bot-create";
 const FIRST_KEPT = "first-bot-create";
-const keptAt = (first: boolean, on: string) => `${first ? FIRST_KEPT : KEPT}:${on}`;
+const keptAt = (first: boolean) => (first ? FIRST_KEPT : KEPT);
 
 /** The Create kept for the engine `on`; none for another engine's, or before an engine is known. */
-export const keptAttempt = (on: string | null, first = false) =>
-  on === null ? null : recall<CreateAttempt>(keptAt(first, on));
+export function keptAttempt(on: string | null, first = false): CreateAttempt | null {
+  const kept = recall<CreateAttempt>(keptAt(first));
+  return on !== null && kept?.on === on ? kept : null;
+}
+
+/** Whether `attempt` still stands: the one kept, not ended by a switch or answered since. */
+export const attemptStands = (attempt: CreateAttempt, first = false) =>
+  recall<CreateAttempt>(keptAt(first))?.id === attempt.id;
+
+/**
+ * The window is on the engine `on`: a Create sent to another engine, New bot's or first setup's,
+ * ends here, whatever its answer (#3734). Nothing is tried, offered or sent for it later, on any
+ * engine; what its press chose stays in the draft. Returns first setup's, if it ended one.
+ */
+export function createsLeftFor(on: string): CreateAttempt | null {
+  let first: CreateAttempt | null = null;
+  for (const which of [false, true]) {
+    const kept = recall<CreateAttempt>(keptAt(which));
+    if (kept === null || kept.on === on) continue;
+    remember(keptAt(which), null);
+    if (which) first = kept;
+  }
+  return first;
+}
 
 /** The attempt that stands on the engine `on`: none when it was sent to another. */
 export const attemptOn = (attempt: CreateAttempt | null, on: string | null) =>
@@ -167,9 +188,8 @@ export function attemptFor(
     listed,
     on,
     choices: own?.unconfirmed ? own.choices : choices,
-    ...(own?.unconfirmed && own.bot ? { bot: own.bot } : {}),
   };
-  remember(keptAt(first, on), attempt);
+  remember(keptAt(first), attempt);
   return attempt;
 }
 
@@ -217,21 +237,23 @@ export function attemptAfter(
       : outcome === "unconfirmed"
         ? { ...attempt, unconfirmed: true }
         : attempt;
-  remember(keptAt(first, attempt.on), next);
+  remember(keptAt(first), next);
   return next;
 }
 
-/** The bot was made: the next New bot, or first setup, on that engine is a new Create. */
-export const attemptDone = (on: string, first = false) => remember(keptAt(first, on), null);
+/** The bot was made, or the Create ended: the next New bot, or first setup, is a new Create. */
+export function attemptDone(on: string, first = false): void {
+  if (recall<CreateAttempt>(keptAt(first))?.on === on) remember(keptAt(first), null);
+}
 
 /**
- * A Create answered once the dialog no longer stood on its engine: it stays with that engine, held
- * as one whose answer was lost, so the dialog sends it again under the same id once that engine is
- * current, and finishes it there as the press would have.
+ * A Create answered while the window is on its engine, on a connection the dialog can't finish it
+ * on (a reconnect to that same engine): held as one whose answer was lost, so New bot sends it
+ * again there under the same id, and finishes it as the press would have.
  */
-export function attemptHeld(attempt: CreateAttempt, bot: MadeBot, first = false): CreateAttempt {
-  const held = { ...attempt, unconfirmed: true, bot };
-  remember(keptAt(first, attempt.on), held);
+export function attemptHeld(attempt: CreateAttempt, first = false): CreateAttempt {
+  const held = { ...attempt, unconfirmed: true };
+  remember(keptAt(first), held);
   return held;
 }
 

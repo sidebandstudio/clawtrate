@@ -25,6 +25,8 @@ import {
   attemptFor,
   attemptHeld,
   attemptOn,
+  attemptStands,
+  createsLeftFor,
   choiceGoneWords,
   choicesUsable,
   CREATE,
@@ -46,8 +48,8 @@ import {
   type CreateChoices,
 } from "../src/bots/first-request.ts";
 import type { SetupAsk } from "../src/bots/setup-ask.ts";
-import { remember } from "../src/bots/memory.ts";
-import { NewBot } from "../src/bots/NewBot.tsx";
+import { recall, remember } from "../src/bots/memory.ts";
+import { leftForEngine, NewBot } from "../src/bots/NewBot.tsx";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -465,22 +467,82 @@ describe("New bot's first request", () => {
     expect(keptAttempt(null)).toBeNull();
     expect(attemptOn(lost, "another")).toBeNull();
     expect(attemptOn(lost, ON)).toBe(lost);
-    // A Create there is a new one, under its own id, and leaves this engine's as it was.
-    const there = attemptFor(lost, "", [], "another", CHOSE);
-    expect(there.id).not.toBe(lost.id);
-    expect(there).toMatchObject({ on: "another", unconfirmed: false });
-    expect(keptAttempt(ON)).toEqual(lost);
+    // New bot opened on this engine shows its Create held.
+    expect(draw("Plan my week.")).toContain('data-testid="create-unconfirmed"');
     attemptDone("another");
     expect(keptAttempt(ON)).toEqual(lost);
-    // New bot opened on this engine shows its Create held; with only another's kept, nothing.
-    expect(draw("Plan my week.")).toContain('data-testid="create-unconfirmed"');
     attemptDone(ON);
+    // One kept for another engine is never shown here.
     attemptAfter(
       attemptFor(null, "Plan my week.", [], "another", CHOSE),
       new Error("The engine didn't confirm it."),
     );
     expect(draw("Plan my week.")).not.toContain('data-testid="create-unconfirmed"');
     attemptDone("another");
+  });
+
+  it("#3734: once the window is on another engine, a Create sent to the one before ends, New bot's and first setup's", () => {
+    const lost = attemptAfter(
+      attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
+      new Error("The engine didn't confirm it."),
+    )!;
+    const first = attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
+    // The same engine again, as a reconnect makes it: both stand.
+    expect(createsLeftFor(ON)).toBeNull();
+    expect(attemptStands(lost)).toBe(true);
+    expect(attemptStands(first, true)).toBe(true);
+    // Another engine: both end, first setup's given back for its draft.
+    expect(createsLeftFor("another")).toEqual(first);
+    expect(attemptStands(lost)).toBe(false);
+    expect(attemptStands(first, true)).toBe(false);
+    expect(keptAttempt(ON)).toBeNull();
+    expect(keptAttempt(ON, true)).toBeNull();
+    // Back on the first engine, nothing of either is there to try.
+    expect(createsLeftFor(ON)).toBeNull();
+    expect(draw("Plan my week.")).not.toContain('data-testid="create-unconfirmed"');
+    // A Create pressed on the other engine stands there, and a new one is under its own id.
+    const there = attemptFor(lost, "", [], "another", CHOSE);
+    expect(there.id).not.toBe(lost.id);
+    expect(attemptStands(there)).toBe(true);
+    attemptDone("another");
+  });
+
+  it("#3734: first setup's Create ended by a switch leaves its words and choices in New bot's draft, never over one there", () => {
+    remember("new-bot", null);
+    remember("first-bot", {
+      target: READ.target,
+      url: connection.gatewayUrl,
+      gatewayId: READ.gatewayId,
+      name: "Ada",
+      job: "Keeps my reading list.",
+      account: CODEX.id,
+      request: "Plan my week, typed.",
+    });
+    attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
+    leftForEngine("another", undefined);
+    expect(recall("new-bot")).toEqual({
+      draft: {
+        homeId: undefined,
+        name: "Ada",
+        job: "Keeps my reading list.",
+        picture: null,
+        chosenOn: null,
+        account: CHOSE.account,
+        model: CHOSE.model,
+        effort: CHOSE.effort,
+        permissions: CHOSE.permissions,
+        request: "Plan my week, typed.",
+      },
+      step: "account",
+    });
+    // A New bot draft already there is the person's: it stays as it was.
+    const theirs = { draft: { name: "Otto" }, step: "look" };
+    remember("new-bot", theirs);
+    attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
+    leftForEngine("another", undefined);
+    expect(recall("new-bot")).toBe(theirs);
+    remember("new-bot", null);
+    remember("first-bot", null);
   });
 
   it("#3734: a held Create's choices can be sent only while its plan and model still can", () => {
@@ -545,17 +607,15 @@ describe("New bot's first request", () => {
     );
   });
 
-  it("#3734: a Create answered once the dialog stands on another engine stays with its own, held, under its id, with the bot its answer named", () => {
+  it("#3734: a Create answered on its engine on a connection the dialog can't finish it on is held there, under its id", () => {
     const going = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
-    const bot: MadeBot = { on: ON, botId: "ada", made: 5 };
-    const held = attemptHeld(going, bot);
-    expect(held).toEqual({ ...going, unconfirmed: true, bot });
+    const held = attemptHeld(going);
+    expect(held).toEqual({ ...going, unconfirmed: true });
     expect(keptAttempt(ON)).toEqual(held);
     expect(keptAttempt("another")).toBeNull();
-    // Back on its engine, the next try goes under the same id, with what its press chose and sent,
-    // and the same bot.
+    // The next try there goes under the same id, with what its press chose and sent.
     const again = attemptFor(held, held.request, ["otto", "ada"], ON, { ...CHOSE, name: "Other" });
-    expect(again).toMatchObject({ id: going.id, request: "Plan my week.", choices: CHOSE, bot });
+    expect(again).toMatchObject({ id: going.id, request: "Plan my week.", choices: CHOSE });
     attemptDone(ON);
   });
 });

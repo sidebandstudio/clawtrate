@@ -889,7 +889,7 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
   expect(tried).toEqual(sent);
 });
 
-test("#3734: returning to the chosen machine after closing a lost Create keeps its id and what its press chose", async ({
+test("#3734: a lost Create ends once the window is on another machine: back on the chosen one, nothing is sent again and a press is a new Create", async ({
   page,
 }) => {
   await chooseMachine(page);
@@ -914,7 +914,7 @@ test("#3734: returning to the chosen machine after closing a lost Create keeps i
   });
   await dialog.getByTestId("create").click();
   await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
-  // Closing goes back to This Mac; the Create stays Studio's.
+  // Closing goes back to This Mac, another engine: the Create ends there.
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   await expect
@@ -928,23 +928,25 @@ test("#3734: returning to the chosen machine after closing a lost Create keeps i
   await dialog.getByRole("button", { name: "Use Studio" }).click();
   await showStudio(page, true);
   await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
-  // Back on Studio, its Create is held as it was sent, its plan shown chosen.
-  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
-  await expect(dialog.getByRole("radio", { name: STUDIO_PLAN })).toBeChecked();
+  // Back on Studio, the Create the window left ended on This Mac: nothing is held, and nothing is
+  // sent again by itself.
+  const plan = dialog.getByRole("radio", { name: STUDIO_PLAN });
+  await expect(plan).toBeVisible();
+  await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
   const creates = () =>
     page.evaluate(
       () =>
         (window as unknown as { creates: Extract<BridgeCommand, { type: "createBot" }>[] }).creates,
     );
   expect(await creates()).toHaveLength(1);
+  // A press there is a new Create, under an id of its own.
+  await plan.click();
   await dialog.getByTestId("create").click();
   await expect.poll(async () => (await creates()).length).toBe(2);
   const [pressed, again] = await creates();
   expect(pressed!.stamp.gatewayId).toBe("studio-engine");
   expect(again!.stamp.gatewayId).toBe("studio-engine");
-  const { stamp: _a, commandId: firstId, ...first } = pressed!;
-  const { stamp: _b, commandId: retryId, ...retry } = again!;
-  expect(firstId).toBeTruthy();
-  expect(retryId).toBe(firstId);
-  expect(retry).toEqual(first);
+  expect(pressed!.commandId).toBeTruthy();
+  expect(again!.commandId).toBeTruthy();
+  expect(again!.commandId).not.toBe(pressed!.commandId);
 });
