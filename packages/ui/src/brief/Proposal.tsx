@@ -239,7 +239,10 @@ function ProposalHere({
   if (refused)
     return (
       <Wrap>
-        <Said id="proposal-taken">{`Couldn't turn it on. ${CHAT_HAS_BRIEF} Change it in Routines.`}</Said>
+        {/* The line sits in that chat: this chat, as the person sees it. */}
+        <Said id="proposal-taken">
+          {"Couldn't turn it on. This chat already has a brief routine. Change it in Routines."}
+        </Said>
       </Wrap>
     );
   // A change is drawn once its read says what the brief is: the card starts from it.

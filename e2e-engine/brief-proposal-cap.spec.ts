@@ -103,7 +103,7 @@ test("#3890: with the bot's routines past the list, a Turn on that crossed a bri
     release!();
     // The engine's answer to the press: refused, said in the card's place, with nothing to press.
     await expect(proposal).toHaveText(
-      "Couldn't turn it on. That chat already has a brief routine. Change it in Routines.",
+      "Couldn't turn it on. This chat already has a brief routine. Change it in Routines.",
     );
     await expect(proposal.getByRole("button")).toHaveCount(0);
     await expect(proposal.getByTestId("proposal-turned-on")).toHaveCount(0);
