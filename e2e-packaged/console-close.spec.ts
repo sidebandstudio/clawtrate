@@ -1,24 +1,29 @@
 // Started from a PowerShell console on Windows, the packaged app keeps running with its engine after
-// that console closes, and the agent programs its engine starts open no console window (#312).
+// that console closes, and the agent programs its engine starts open no console window (#312). A
+// launch Electron logs to standard error stays in its console, and one whose copy can't start
+// carries on there.
 //
-// The console is the test's own. A helper PowerShell, with no console window of its own, starts a
+// Each console is the test's own. A helper PowerShell, with no console window of its own, starts a
 // hidden PowerShell and checks that console belongs to that PowerShell, holding nothing but it and
-// this launch's app, before it closes it. That PowerShell starts the app through the shell, as a
-// person's prompt does, so the app gets none of the test's pipes or files as its output and Electron
-// attaches it to the console as it would a person's. The app runs in a data folder of its own on a
-// path with a space, from the run's environment without any ELECTRON_ variable, with Codex named
-// for real and a stand-in for it first on the PATH.
+// this launch's app, before it reports on it or closes it. That PowerShell starts the app as a
+// person's prompt would, so the app gets none of the test's pipes or files as its output and
+// Electron attaches it to the console as it would a person's. Each launch has a data folder of its
+// own on a path with a space, and an environment of the run's own folders and Windows' alone
+// (`standInEnvironment`), where the only `codex` is a stand-in.
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { resolveOnWindows, THIS_HOST } from "../packages/agents/src/codex/launch.ts";
+import { withInstallerFolders } from "../packages/engine/src/agents/installers.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
+import { codexStandIn, standInEnvironment } from "./stand-in-codex.ts";
 import { askToClose, windowsProcesses, type WindowsProcess } from "./windows.ts";
 
 test.skip(process.platform !== "win32", "the console a launch attaches to is Windows' own");
@@ -33,13 +38,29 @@ type Refused = { refused: string };
 const CLOSED_BY_CONSOLE = "0xC000013A";
 /** Longer than the 5 seconds Windows gives a process to handle a console's close before ending it. */
 const OUTLIVES_CLOSE_MS = 10_000;
+/** The longest command line CreateProcess takes, its closing NUL aside. */
+const LONGEST_COMMAND_LINE = 32_766;
+/** What Electron's relauncher puts between its own executable and the launch's command line. */
+const RELAUNCHER_TYPE = " --type=relauncher --- ";
+
+const SYSTEM_ROOT = process.env.SystemRoot ?? "C:\\Windows";
+const POWERSHELL = win32.join(
+  SYSTEM_ROOT,
+  "System32",
+  "WindowsPowerShell",
+  "v1.0",
+  "powershell.exe",
+);
 
 /** A single-quoted PowerShell string. */
 const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
-/** One argument as a Windows command line reads it; none of the test's own holds a quote mark. */
+/**
+ * One argument as Electron's relauncher writes it (`AddQuoteForArg`): quoted when it holds a space,
+ * a backslash or a quote mark. None of the test's own holds a quote mark.
+ */
 function argument(value: string): string {
   if (value.includes('"')) throw new Error("an argument with a quote mark");
-  return `"${value.replace(/(\\+)$/, "$1$1")}"`;
+  return /[ \\]/.test(value) ? `"${value.replace(/(\\+)$/, "$1$1")}"` : value;
 }
 const encoded = (script: string) => Buffer.from(script, "utf16le").toString("base64");
 
@@ -56,9 +77,10 @@ public static int[] List() { int[] all = new int[64]; int n = GetConsoleProcessL
 /**
  * The helper. It starts the launcher in a hidden console of its own and reports that console once
  * it has checked it: its window belongs to the launcher, one console host is the launcher's child,
- * and every other process on it names this launch's data folder. On "close" it checks again, posts
- * WM_CLOSE to that window, and reports how the launcher ended and whether the host went with it.
- * Anything else, or the end of its input, ends the launcher by its handle.
+ * and every other process on it names this launch's data folder. On "look" it checks and reports
+ * again. On "close" it checks again, posts WM_CLOSE to that window, and reports how the launcher
+ * ended and whether the host went with it. Anything else, or the end of its input, ends the launcher
+ * by its handle.
  */
 function helperScript(launch: string, userData: string): string {
   return String.raw`
@@ -99,53 +121,51 @@ try {
   $first = Look
   Say $first
   if ($first.refused) { return }
-  if ([Console]::In.ReadLine() -ne 'close') { return }
-  $again = Look
-  if ($again.refused -or $again.window -ne $first.window -or $again.host -ne $first.host) { Say @{ refused = 'the console changed before it was closed' }; return }
-  $posted = [ClawtrateCheck.Console]::PostMessage([IntPtr]$first.window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
-  $exit = $null
-  if ($launcher.WaitForExit(15000)) { $exit = '0x{0:X8}' -f $launcher.ExitCode }
-  $deadline = (Get-Date).AddSeconds(5)
-  while ((Get-Process -Id $first.host -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
-  Say @{ held = $again.list; posted = $posted; exit = $exit; hostGone = $null -eq (Get-Process -Id $first.host -ErrorAction SilentlyContinue) }
+  for (;;) {
+    $asked = [Console]::In.ReadLine()
+    if ($asked -eq 'look') { Say (Look); continue }
+    if ($asked -ne 'close') { return }
+    $again = Look
+    if ($again.refused -or $again.window -ne $first.window -or $again.host -ne $first.host) { Say @{ refused = 'the console changed before it was closed' }; return }
+    $posted = [ClawtrateCheck.Console]::PostMessage([IntPtr]$first.window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+    $exit = $null
+    if ($launcher.WaitForExit(15000)) { $exit = '0x{0:X8}' -f $launcher.ExitCode }
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Process -Id $first.host -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    Say @{ held = $again.list; posted = $posted; exit = $exit; hostGone = $null -eq (Get-Process -Id $first.host -ErrorAction SilentlyContinue) }
+    return
+  }
 } finally {
   if (-not $launcher.HasExited) { $launcher.Kill() }
 }
 `;
 }
 
-/** PowerShell's arguments for the helper, whose launcher starts `exe` with `args` by the shell. */
-function helperArgs(exe: string, args: string[]): string[] {
+/**
+ * PowerShell's arguments for the helper. Its launcher starts `exe` with `args` through the shell
+ * (`Start-Process`), or with `padded`, from .NET with exactly that command line, `args` and a switch
+ * of the app's own that fills it to `padded` characters, `"<exe>" ` included.
+ */
+function helperArgs(exe: string, args: string[], userData: string, padded?: number): string[] {
   const line = args.map(argument).join(" ");
-  const launch = `Start-Process -FilePath ${quoted(exe)} -ArgumentList ${quoted(line)}; Start-Sleep -Seconds 900`;
+  const pad = " --clawtrate-console-pad=";
+  const fill = padded === undefined ? 0 : padded - `"${exe}" ${line}${pad}`.length;
+  const launch =
+    padded === undefined
+      ? `Start-Process -FilePath ${quoted(exe)} -ArgumentList ${quoted(line)}`
+      : `$s = New-Object System.Diagnostics.ProcessStartInfo; $s.FileName = ${quoted(exe)}; ` +
+        `$s.Arguments = ${quoted(line + pad)} + ('a' * ${fill}); $s.UseShellExecute = $false; ` +
+        `$null = [System.Diagnostics.Process]::Start($s)`;
   return [
     "-NoProfile",
     "-NonInteractive",
     "-EncodedCommand",
-    encoded(helperScript(launch, userData)),
+    encoded(helperScript(`${launch}; Start-Sleep -Seconds 900`, userData)),
   ];
 }
 
-/** The stand-in for Codex: it writes its PID and its console's window, 0 for none, and exits. */
-function codexStandIn(bin: string, record: string): void {
-  mkdirSync(bin, { recursive: true });
-  const script = join(bin, "record.ps1");
-  writeFileSync(
-    script,
-    String.raw`$ErrorActionPreference = 'Stop'
-Add-Content -LiteralPath ${quoted(record)} -Value "started $PID"
-Add-Type -Namespace ClawtrateCheck -Name Window -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();'
-Add-Content -LiteralPath ${quoted(record)} -Value ("window {0} {1}" -f $PID, [int64][ClawtrateCheck.Window]::GetConsoleWindow())
-`,
-  );
-  writeFileSync(
-    join(bin, "codex.cmd"),
-    `@"${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${script}"\r\n`,
-  );
-}
-
 /**
- * The app's processes, each named by this launch's data folder in its command line. A list that
+ * The app's processes, each named by its launch's data folder in its command line. A list that
  * timed out is asked for again: this spec runs first, and the run's first list can take longer than
  * its 5 seconds on a slow runner (#1209).
  */
@@ -183,24 +203,29 @@ async function debuggingPort(userData: string): Promise<number> {
   }
 }
 
-let dir: string;
-let userData: string;
-let record: string;
-let helper: ChildProcessWithoutNullStreams;
-let said: AsyncIterator<string>;
-let console_: Console;
-let browser: Browser | undefined;
-let page: Page;
-let main: WindowsProcess;
-let engine: WindowsProcess;
+/** One launch from a console of the test's own, from the moment its helper starts. */
+interface Started {
+  dir: string;
+  userData: string;
+  /** Where the Codex stand-in writes what it saw. */
+  record: string;
+  exe: string;
+  helper: ChildProcessWithoutNullStreams;
+  said: AsyncIterator<string>;
+}
+/** A launch whose helper reported its console. */
+interface Launch extends Started {
+  console: Console;
+}
+const launches: Started[] = [];
 
 /**
  * The helper's next line within `ms`, read as JSON; a refusal fails the test with its reason. Its
  * first line waits on PowerShell compiling its helper, which can take tens of seconds on a runner's
  * first compile while the antivirus looks at it.
  */
-async function next<T>(ms: number): Promise<T> {
-  const line = await Promise.race([said.next(), sleep(ms).then(() => null)]);
+async function next<T>(launch: Pick<Launch, "said">, ms: number): Promise<T> {
+  const line = await Promise.race([launch.said.next(), sleep(ms).then(() => null)]);
   if (line === null) throw new Error(`the helper said nothing for ${ms / 1000} seconds`);
   if (line.done) throw new Error("the helper said nothing more");
   const value = JSON.parse(line.value) as T | Refused;
@@ -209,7 +234,106 @@ async function next<T>(ms: number): Promise<T> {
   return value as T;
 }
 
-const hello = () =>
+/**
+ * Launches the app from a hidden console of the test's own, with `args` after the sandbox's own,
+ * Codex named for real when `codex` says so, and its command line filled to `padded` characters
+ * when given (`helperArgs`).
+ */
+async function launchFromConsole(
+  options: { args?: string[]; codex?: boolean; padded?: (exe: string) => number } = {},
+): Promise<Launch> {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate console-")));
+  mkdirSync(join(dir, "setup"));
+  mkdirSync(join(dir, "codex-home"));
+  const sandbox = writeSandbox({
+    instance: `e2e-console-${process.pid}-${launches.length}`,
+    parent: join(dir, "setup"),
+    run: "0".repeat(48),
+  });
+  const userData = realpathSync.native(sandbox.appData);
+  const bin = join(dir, "bin");
+  const record = join(dir, "codex-console.txt");
+  codexStandIn(bin, record, SYSTEM_ROOT);
+  const place = launchPlace(dir);
+  const env = standInEnvironment(place.env, {
+    systemRoot: SYSTEM_ROOT,
+    bin,
+    codexHome: join(dir, "codex-home"),
+  });
+  if (options.codex) env.CLAWTRATE_REAL_AGENTS = "codex";
+  place.env = env;
+  // The engine looks for Codex on its PATH and then in the installers' folders under the run's home.
+  const engineEnv = withInstallerFolders(env, "win32", env.USERPROFILE!);
+  expect(
+    resolveOnWindows("codex", engineEnv, THIS_HOST).toLowerCase(),
+    "the codex the engine would start",
+  ).toBe(join(bin, "codex.cmd").toLowerCase());
+  const exe = packagedExecutable(process.env.CLAWTRATE_PACKAGED_APP!);
+  // The helper's environment and folder reach the app through the launcher's shell unchanged.
+  const helper = spawn(
+    POWERSHELL,
+    helperArgs(
+      exe,
+      launchArgs(userData, sandbox.file, CHECKOUT).concat(options.args ?? []),
+      userData,
+      options.padded?.(exe),
+    ),
+    { cwd: place.cwd, env: place.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+  );
+  helper.stderr.resume();
+  const said = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+  const started: Started = { dir, userData, record, exe, helper, said };
+  launches.push(started);
+  return Object.assign(started, { console: await next<Console>(started, 120_000) });
+}
+
+/** The processes on the launch's console now, the launcher's own included. */
+async function lookAt(launch: Launch): Promise<number[]> {
+  launch.helper.stdin.write("look\n");
+  return (await next<Console>(launch, 60_000)).list;
+}
+
+/**
+ * Asks whatever of the launch's app is left to close, by the PID the list shows with its data
+ * folder, waits for it and its helper, and removes its folder. Returns what it could not do.
+ */
+async function finish(launch: Started): Promise<string[]> {
+  const problems: string[] = [];
+  let left = appProcesses(launch.userData);
+  for (const each of left.filter(isMain)) askToClose(each.pid);
+  for (let i = 0; i < 75 && left.length > 0; i += 1) {
+    await sleep(200);
+    left = appProcesses(launch.userData);
+  }
+  if (left.length > 0)
+    problems.push(
+      `app processes still running, check them by hand: pid ${left.map(({ pid }) => pid).join(", ")}`,
+    );
+  const { helper } = launch;
+  if (helper.exitCode === null) {
+    helper.stdin.end();
+    await Promise.race([new Promise((resolve) => helper.once("exit", resolve)), sleep(20_000)]);
+    if (helper.exitCode === null) helper.kill();
+  }
+  rmSync(launch.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  launches.splice(launches.indexOf(launch), 1);
+  return problems;
+}
+
+/** The app's page over its debugging port, once it shows its bots. */
+async function appPage(launch: Launch): Promise<{ browser: Browser; page: Page }> {
+  const browser = await chromium.connectOverCDP(
+    `http://127.0.0.1:${await debuggingPort(launch.userData)}`,
+  );
+  await expect
+    .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
+    .toBeGreaterThan(0);
+  const page = browser.contexts().flatMap((context) => context.pages())[0]!;
+  await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 45_000 });
+  return { browser, page };
+}
+
+const hello = (page: Page) =>
   page.evaluate(() =>
     (
       window as unknown as { clawtrateHost: { hello(): Promise<{ state: ClawtrateState }> } }
@@ -223,65 +347,20 @@ const answers = (url: string) =>
     socket.onerror = () => resolve(false);
   });
 
+let first: Launch;
+let browser: Browser | undefined;
+let page: Page;
+
 test.beforeAll(async () => {
   test.setTimeout(240_000);
-  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate console-")));
-  mkdirSync(join(dir, "setup"), { recursive: true });
-  const sandbox = writeSandbox({
-    instance: `e2e-console-${process.pid}`,
-    parent: join(dir, "setup"),
-    run: "0".repeat(48),
-  });
-  userData = realpathSync.native(sandbox.appData);
-  const place = launchPlace(dir);
-  const leaked = Object.keys(place.env).filter((key) => /^ELECTRON_/i.test(key));
-  expect(leaked, "the launch's environment names no ELECTRON_ variable").toEqual([]);
-  record = join(dir, "codex-console.txt");
-  const bin = join(dir, "bin");
-  codexStandIn(bin, record);
-  const pathKey = Object.keys(place.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-  place.env[pathKey] = `${bin};${place.env[pathKey] ?? ""}`;
-  place.env.CLAWTRATE_REAL_AGENTS = "codex";
-  const exe = packagedExecutable(process.env.CLAWTRATE_PACKAGED_APP!);
-  // The helper's environment and folder reach the app through the launcher's shell unchanged.
-  helper = spawn("powershell.exe", helperArgs(exe, launchArgs(userData, sandbox.file, CHECKOUT)), {
-    cwd: place.cwd,
-    env: place.env,
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  helper.stderr.resume();
-  said = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
-  console_ = await next<Console>(120_000);
-
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(userData)}`);
-  await expect
-    .poll(() => browser!.contexts().flatMap((context) => context.pages()).length)
-    .toBeGreaterThan(0);
-  page = browser.contexts().flatMap((context) => context.pages())[0]!;
-  await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 45_000 });
+  first = await launchFromConsole({ codex: true });
+  ({ browser, page } = await appPage(first));
 });
 
 test.afterAll(async () => {
   await browser?.close().catch(() => {});
   const problems: string[] = [];
-  // Whatever of the app is left is asked to close, by the PID the list shows with its data folder.
-  let left = userData ? appProcesses(userData) : [];
-  for (const each of left.filter(isMain)) askToClose(each.pid);
-  for (let i = 0; i < 75 && left.length > 0; i += 1) {
-    await sleep(200);
-    left = appProcesses(userData);
-  }
-  if (left.length > 0)
-    problems.push(
-      `app processes still running, check them by hand: pid ${left.map(({ pid }) => pid).join(", ")}`,
-    );
-  if (helper && helper.exitCode === null) {
-    helper.stdin.end();
-    await Promise.race([new Promise((resolve) => helper.once("exit", resolve)), sleep(20_000)]);
-    if (helper.exitCode === null) helper.kill();
-  }
-  if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  for (const launch of [...launches]) problems.push(...(await finish(launch)));
   if (problems.length > 0) throw new Error(problems.join("\n"));
 });
 
@@ -290,12 +369,12 @@ test("#312: an agent program the engine starts opens no console window", async (
   test.setTimeout(150_000);
   // The window follows the engine's shell once it shows, and the engine then looks at Codex.
   await expect
-    .poll(() => readFileSync(record, { encoding: "utf8", flag: "a+" }), {
+    .poll(() => readFileSync(first.record, { encoding: "utf8", flag: "a+" }), {
       message: "the Codex stand-in reported its console",
       timeout: 120_000,
     })
     .toMatch(/^window \d+ -?\d+\r?$/m);
-  const said = readFileSync(record, "utf8");
+  const said = readFileSync(first.record, "utf8");
   const windows = [...said.matchAll(/^window (\d+) (-?\d+)\r?$/gm)];
   expect(
     windows.map((match) => ({ pid: Number(match[1]), window: Number(match[2]) })),
@@ -305,20 +384,20 @@ test("#312: an agent program the engine starts opens no console window", async (
 
 test("#312: started from a console, the app keeps running with its engine after it closes", async () => {
   test.setTimeout(120_000);
-  const before = appProcesses(userData);
-  main = before.find(isMain)!;
-  engine = before.find(isEngine)!;
+  const before = appProcesses(first.userData);
+  const main = before.find(isMain)!;
+  const engine = before.find(isEngine)!;
   expect(main, "the app's main process").toBeDefined();
   expect(engine, "the engine's process").toBeDefined();
-  const { connection } = (await hello()).state;
+  const { connection } = (await hello(page)).state;
   expect(connection.status).toBe("connected");
   expect(await answers(connection.gatewayUrl!), "the engine answers before the close").toBe(true);
 
-  helper.stdin.write("close\n");
-  const closed = await next<Closed>(60_000);
+  first.helper.stdin.write("close\n");
+  const closed = await next<Closed>(first, 60_000);
   // The console really closed: its launcher got the close event, and its host is gone.
   const { held, ...ended } = closed;
-  expect(ended, `the console ${console_.window}, which held ${held.join(", ")}`).toEqual({
+  expect(ended, `the console ${first.console.window}, which held ${held.join(", ")}`).toEqual({
     posted: true,
     exit: CLOSED_BY_CONSOLE,
     hostGone: true,
@@ -326,28 +405,77 @@ test("#312: started from a console, the app keeps running with its engine after 
 
   const until = Date.now() + OUTLIVES_CLOSE_MS;
   while (Date.now() < until) {
-    const running = appProcesses(userData).map(({ pid }) => pid);
+    const running = appProcesses(first.userData).map(({ pid }) => pid);
     expect(running, "the app's main process after the console closed").toContain(main.pid);
     expect(running, "the engine's process after the console closed").toContain(engine.pid);
     await sleep(500);
   }
   // Still the same window, answering, on the same engine, which still answers.
   expect(await page.evaluate(() => document.title)).toBe("Clawtrate");
-  const after = (await hello()).state.connection;
+  const after = (await hello(page)).state.connection;
   expect(after.status).toBe("connected");
   expect(after.gatewayUrl).toBe(connection.gatewayUrl);
   expect(await answers(after.gatewayUrl!), "the engine answers after the close").toBe(true);
   // Nothing of the app held the console, so a person's prompt closes it with `exit` too.
-  expect(held, "the processes on the console as it closed").toEqual([console_.launcher]);
+  expect(held, "the processes on the console as it closed").toEqual([first.console.launcher]);
 
   // And it closes when asked, leaving nothing of it running.
   await browser!.close();
   browser = undefined;
   expect(askToClose(main.pid), "asking the app to close").toBeNull();
   await expect
-    .poll(() => appProcesses(userData).map(({ pid }) => pid), {
+    .poll(() => appProcesses(first.userData).map(({ pid }) => pid), {
       message: "the app's processes after it was asked to close",
       timeout: 15_000,
     })
     .toEqual([]);
+});
+
+test("#312: a launch Electron logs to standard error stays in its console, one logging to a file leaves", async () => {
+  test.setTimeout(300_000);
+  // As Chromium reads them: the bare switch logs to standard error, `file` to a file, and a switch
+  // after `--` is an argument, not a switch.
+  for (const [args, stays] of [
+    [["--enable-logging"], true],
+    [["--enable-logging=file"], false],
+    [["--", "--enable-logging"], false],
+  ] as const) {
+    const launch = await launchFromConsole({ args: [...args] });
+    await debuggingPort(launch.userData);
+    const mains = appProcesses(launch.userData).filter(isMain);
+    expect(mains, `the app's main process, launched with ${args.join(" ")}`).toHaveLength(1);
+    const list = await lookAt(launch);
+    expect(
+      list.includes(mains[0]!.pid),
+      `the app launched with ${args.join(" ")} is on its console`,
+    ).toBe(stays);
+    expect(await finish(launch)).toEqual([]);
+  }
+});
+
+test("#312: a launch whose copy can't start carries on in its console, with its engine", async () => {
+  test.setTimeout(180_000);
+  // Filled so the relauncher's command line, this one with its executable and type before it, is
+  // past what CreateProcess takes while this one is not: by half of what the relauncher adds each way.
+  const padded = (exe: string) =>
+    LONGEST_COMMAND_LINE - Math.floor((argument(exe).length + RELAUNCHER_TYPE.length) / 2);
+  const launch = await launchFromConsole({ padded });
+  const { browser: second, page: shown } = await appPage(launch);
+  try {
+    const mains = appProcesses(launch.userData).filter(isMain);
+    expect(mains, "the app's main process").toHaveLength(1);
+    const { command } = mains[0]!;
+    expect(command.length, "the launch's command line").toBe(padded(launch.exe));
+    expect(command.length + argument(launch.exe).length + RELAUNCHER_TYPE.length).toBeGreaterThan(
+      LONGEST_COMMAND_LINE,
+    );
+    // The launch itself is still there, on its console, its window and engine working.
+    expect(await lookAt(launch), "the processes on its console").toContain(mains[0]!.pid);
+    const { connection } = (await hello(shown)).state;
+    expect(connection.status).toBe("connected");
+    expect(await answers(connection.gatewayUrl!), "its engine answers").toBe(true);
+  } finally {
+    await second.close().catch(() => {});
+  }
+  expect(await finish(launch)).toEqual([]);
 });
