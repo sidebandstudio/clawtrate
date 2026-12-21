@@ -12,10 +12,9 @@ import {
   type Routine,
   type RoutineWrite,
 } from "@clawtrate/core";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
-import { useKeyedRead } from "../routines/read.ts";
 import { viewerZone, zoneCity } from "../routines/schedule.ts";
 import {
   briefHere,
@@ -26,6 +25,7 @@ import {
   errorText,
   newRoutine,
   OnLine,
+  pausedLine,
   RepeatCard,
   useHourClock,
   writeNote,
@@ -162,28 +162,50 @@ function ProposalHere({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   // A press the engine took: the card waits for the receipt that write left on it.
-  const [taken, setTaken] = useState(false);
+  const [pressTaken, setTaken] = useState(false);
   const pressing = useRef(false);
-  const { routines, revision, status } = state.routines;
-  const loaded = status === "loaded";
+  const { routines, revision } = state.routines;
   const stamp = () => gatewayStamp(env.connection);
 
-  // The chat's brief routine, by the record: the one a change names, or one kept in this chat (made
-  // since a new one was proposed, the card is a change to it). One a list leaves out is read by its
-  // id: missing from a list never says it was deleted, only that read does.
-  const listed = routines.filter((each) => briefHere(each, line.routineId, env.taskKey));
-  const kept = listed.find((each) => each.enabled) ?? listed[0];
-  const checkId = loaded && !kept && line.routineId !== null ? line.routineId : null;
-  const [checked] = useKeyedRead(
-    checkId && env.connected
-      ? JSON.stringify([stamp(), checkId, revision, env.connection.hello])
-      : null,
-    () => env.invoke({ type: "readRoutine", id: checkId!, stamp: stamp() }),
-  );
-  const read = checked.status === "ready" ? checked.value : null;
-  const found = read && briefHere(read, line.routineId, env.taskKey) ? read : null;
-  const checking = !loaded || (checkId !== null && checked.status !== "ready");
-  const routine = kept ?? found;
+  // Which brief this chat has comes only from a read: the routine a change names, by its id; else
+  // the bot's routines, for one kept in this chat (made since a new one was proposed: the card is
+  // then a change to it). The shared list is capped, so it never says which brief this is, nor
+  // that one was deleted. A new list, or a press answered, only reads again: each answer newer
+  // than the last one kept stands, so a list that changes meanwhile never holds the card back.
+  const [answered, setAnswered] = useState(0);
+  const named = line.routineId;
+  const identity = JSON.stringify([stamp(), line.botId, named, env.taskKey]);
+  const [read, setRead] = useState<{ identity: string; routine: Routine | null } | null>(null);
+  const asked = useRef(0);
+  const newest = useRef(0);
+  const readKey = env.connected
+    ? JSON.stringify([identity, revision, env.connection.hello, answered])
+    : null;
+  useEffect(() => {
+    if (readKey === null) return;
+    const order = ++asked.current;
+    const reading = async (): Promise<Routine | null> => {
+      if (named !== null) {
+        const one = await env.invoke({ type: "readRoutine", id: named, stamp: stamp() });
+        return one && briefHere(one, named, env.taskKey) ? one : null;
+      }
+      const all = await env.invoke({ type: "readBotRoutines", botId: line.botId });
+      const here = all.routines.filter((each) => briefHere(each, null, env.taskKey));
+      return here.find((each) => each.enabled) ?? here[0] ?? null;
+    };
+    reading().then(
+      (routine) => {
+        if (order < newest.current) return;
+        newest.current = order;
+        setRead({ identity, routine });
+      },
+      () => undefined,
+    );
+    // The key says what it reads; `env` and the rest are new each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readKey]);
+  const shown = read?.identity === identity ? read : null;
+  const routine = shown?.routine ?? null;
   const change = routine !== null;
 
   if (closed)
@@ -196,8 +218,18 @@ function ProposalHere({
         </Said>
       </Wrap>
     );
+  // An engine from before receipts would take a press and leave the card without one: none here.
+  if (env.connection.proposalReceipts !== true)
+    return (
+      <Wrap>
+        <Said id="proposal-older">{`${name} proposed ${proposedWords(line)}.`}</Said>
+        <Said id="proposal-update">Update the engine to turn this on from chat.</Said>
+      </Wrap>
+    );
+  // Nothing is drawn until a read says which brief this chat has: the card starts from it.
+  if (shown === null) return null;
   // A change to a routine its own read says is gone, or to one whose schedule the card can't hold.
-  if (checkId !== null && checked.status === "ready" && found === null)
+  if (named !== null && routine === null)
     return (
       <Wrap>
         <Said id="proposal-gone">The brief this changes was deleted.</Said>
@@ -284,9 +316,11 @@ function ProposalHere({
       delete entry.running;
       // A lost answer keeps its command id, so a press again is the same create.
       if (!("retry" in answer && answer.retry && entry.commandId)) chat.bots.delete(line.botId);
-      // Made: its receipt is on this card. Another brief already here: the card is a change to it.
+      // Made: its receipt is on this card. Another brief already here: read again, the card is a
+      // change to it.
       if ("made" in answer) setTaken(true);
       else if ("error" in answer) setNote(answer.error);
+      setAnswered((count) => count + 1);
     } finally {
       letGo();
     }
@@ -313,8 +347,8 @@ function ProposalHere({
     }
     if (result.status === "saved") return setTaken(true);
     setNote(writeNote("save", result));
-    // Unanswered or refused, the list says what the routine is now.
-    await env.invoke({ type: "refreshRoutines" }).catch(() => undefined);
+    // Unanswered or refused: read again what the routine is now.
+    setAnswered((count) => count + 1);
   };
 
   const proposedChoice: Choice = {
@@ -351,9 +385,9 @@ function ProposalHere({
         routines={routines}
         ownChat
         now={now}
-        busy={busy || taken || checking}
-        checking={checking}
-        held={busy || taken}
+        busy={busy || pressTaken}
+        checking={false}
+        held={busy || pressTaken}
         note={note}
         onClose={() => undefined}
         onTurnOn={(choice) => void turnOn(choice)}
@@ -366,7 +400,11 @@ function ProposalHere({
             ? {
                 lead: (
                   <div className="rproposal-now" data-testid="proposal-now">
-                    <OnLine routine={routine} bot={name} now={now} />
+                    {routine.enabled ? (
+                      <OnLine routine={routine} bot={name} now={now} />
+                    ) : (
+                      <p>{pausedLine(name)}</p>
+                    )}
                   </div>
                 ),
               }

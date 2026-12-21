@@ -160,6 +160,12 @@ export type ConnectionState = {
    * brief's phone setting: nothing may rely on turning the phone off there.
    */
   briefRoutines?: boolean;
+  /**
+   * The engine writes a proposed brief's receipt with the press on its card, or refuses the press
+   * (its welcome's `proposalReceipts`). False on an engine from before, which would make the routine
+   * and leave the card without one: the card offers no press there.
+   */
+  proposalReceipts?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */

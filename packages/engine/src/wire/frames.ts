@@ -2260,6 +2260,12 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /**
+       * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
+       * were pressed on, and write its receipt on its line or refuse whole. An engine without it
+       * ignores one, so an app offers a proposal's Turn on and Save change only after this.
+       */
+      proposalReceipts?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** A paired manager can watch this Mac and manage its computer use. */

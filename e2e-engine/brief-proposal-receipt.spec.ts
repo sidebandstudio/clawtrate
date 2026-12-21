@@ -2,8 +2,9 @@
 // the engine kept on the card's line from that press and its answer, never what the routines say
 // now. A card no press was taken on stays a card to check and change; a card with a receipt stays
 // one under a later proposal; and a routine is called deleted only once its own read says so,
-// never because a list left it out. The page is a viewer of a web host on an engine of this file's
-// own (own-engine.ts), whose scripted agent proposes when asked.
+// never because a list left it out. A paused brief is said paused, and an engine from before
+// receipts is offered no press at all. The page is a viewer of a web host on an engine of this
+// file's own (own-engine.ts), whose scripted agent proposes when asked.
 
 import { expect, test, type Page } from "@playwright/test";
 import { PROPOSE_AGAIN, PROPOSE_ASK } from "../apps/desktop/src/engine/scripted-agents.ts";
@@ -33,7 +34,12 @@ async function send(page: Page, words: string) {
 }
 
 /** A brief routine in the chat, made as another app's Turn on makes one, weekdays at `expr`. */
-async function briefIn(botId: string, taskId: string, expr = "0 8 * * 1-5"): Promise<Routine> {
+async function briefIn(
+  botId: string,
+  taskId: string,
+  expr = "0 8 * * 1-5",
+  tz = NY,
+): Promise<Routine> {
   const made = await seedCommand<RoutineWrite>(url(), (stamp) => ({
     type: "createBriefRoutine",
     stamp,
@@ -42,7 +48,7 @@ async function briefIn(botId: string, taskId: string, expr = "0 8 * * 1-5"): Pro
       taskId,
       name: "Weekday brief",
       text: "Write my brief.",
-      schedule: { kind: "cron", expr, tz: NY, everyMs: null, at: null, name: null },
+      schedule: { kind: "cron", expr, tz, everyMs: null, at: null, name: null },
       target: "other",
       reads: [{ kind: "tasks" }],
       deliver: { chat: true, phone: false },
@@ -260,4 +266,86 @@ test("#3807: a brief deleted since its change was proposed is said deleted, once
   await expect(proposal.getByTestId("proposal-gone")).toHaveText(
     "The brief this changes was deleted.",
   );
+});
+
+test("#3890: a save in a time zone chosen by another of its names leaves its receipt", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Sandwort");
+  const chat = await seedTask(url(), botId, "Mornings");
+  const routine = await briefIn(botId, chat, "0 8 * * 1-5", "US/Eastern");
+  await openTask(page, url(), "Sandwort", "Mornings");
+  await send(page, PROPOSE_AGAIN);
+  const proposal = page.getByTestId("transcript").getByTestId("proposal");
+  const card = proposal.getByTestId("repeat-card");
+  await card.getByLabel("Time zone").selectOption("US/Eastern");
+  await card.getByRole("button", { name: "Save change" }).click();
+  await expect(proposal.getByTestId("proposal-changed")).toHaveText(
+    /^Changed to weekdays at 8:30 AM \S.*\.$/,
+  );
+  expect(await routinesOf(botId)).toMatchObject([
+    { id: routine.id, schedule: { expr: "30 8 * * 1-5", tz: "US/Eastern" } },
+  ]);
+});
+
+test("#3890: a change proposed to a paused brief says it is paused, and saving it keeps it paused", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Eelgrass");
+  const chat = await seedTask(url(), botId, "Mornings");
+  const routine = await briefIn(botId, chat);
+  const paused = await seedCommand<RoutineWrite>(url(), (stamp, state) => ({
+    type: "setRoutineEnabled",
+    id: routine.id,
+    enabled: false,
+    stamp,
+    listedOn: state.connection.hello,
+  }));
+  expect(paused.status).toBe("saved");
+  await openTask(page, url(), "Eelgrass", "Mornings");
+  await send(page, PROPOSE_AGAIN);
+  const proposal = page.getByTestId("transcript").getByTestId("proposal");
+  const card = proposal.getByTestId("repeat-card");
+  await expect(card.getByRole("heading", { name: "Change this brief" })).toBeVisible();
+  await expect(card.getByTestId("proposal-now")).toHaveText("Eelgrass's brief is paused.");
+  await card.getByRole("button", { name: "Save change" }).click();
+  await expect(proposal.getByTestId("proposal-changed")).toHaveText(
+    "Changed to weekdays at 8:30 AM New York.",
+  );
+  expect(await routinesOf(botId)).toMatchObject([
+    { id: routine.id, enabled: false, schedule: { expr: "30 8 * * 1-5" } },
+  ]);
+});
+
+test("#3890: on an engine from before receipts, a proposal offers no press and asks for the update", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Seablite");
+  await seedTask(url(), botId, "Mornings");
+  // The page is told the engine's welcome as one from before receipts says it: without them.
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      const data = JSON.parse(String(message)) as BridgeServerMessage;
+      const connection =
+        data.type === "patch"
+          ? data.patch.set?.connection
+          : data.type === "hello" || data.type === "state"
+            ? data.state.connection
+            : undefined;
+      if (connection) delete connection.proposalReceipts;
+      ws.send(JSON.stringify(data));
+    });
+  });
+  await openTask(page, url(), "Seablite", "Mornings");
+  await send(page, PROPOSE_ASK);
+  const proposal = page.getByTestId("transcript").getByTestId("proposal");
+  await expect(proposal.getByTestId("proposal-update")).toHaveText(
+    "Update the engine to turn this on from chat.",
+  );
+  await expect(proposal).toHaveText(
+    "Seablite proposed weekdays at 8:00 AM New York.Update the engine to turn this on from chat.",
+  );
+  await expect(proposal.getByRole("button")).toHaveCount(0);
+  expect(await routinesOf(botId)).toEqual([]);
 });

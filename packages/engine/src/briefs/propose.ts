@@ -2,7 +2,7 @@
 // app draws as a card to check, change and turn on. Nothing is scheduled here. The person turns it
 // on, or changes the task's brief routine, with the same routine commands Routines uses.
 import type { CheckIn } from "../checkins/state.ts";
-import { nextRun, type Schedule } from "../checkins/schedule.ts";
+import type { Schedule } from "../checkins/schedule.ts";
 import { usableTimeZone } from "../situation.ts";
 import type { Command, Decider, NewEvent, Payload, Projector, StateView } from "../types.ts";
 
@@ -83,60 +83,81 @@ export const PROPOSE_DECIDERS: Record<string, Decider> = {
 /** What a press on a proposal's card wrote, as its line keeps it. */
 type Receipt = { did: "turned-on" | "changed"; days: number[]; time: string; timeZone: string };
 
-/** Runs compared to tell two weekly schedules apart: more than a week of any days. */
-const RUNS_COMPARED = 8;
+/** A press whose card isn't a proposal this write can take: nothing is written. */
+export const PROPOSAL_REFUSED = "Nothing changed. That proposal isn't one for this brief.";
+/** A press whose write leaves a schedule the card can't say: nothing is written. */
+export const PROPOSAL_UNSAID = "Nothing changed. That schedule can't be shown on the card.";
+
+/** Cron's names for the days, Sunday first. */
+const DAY_WORDS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
 /**
- * Whether `schedule` runs as the brief `receipt` says, on its days at its time in its zone: the
- * same next runs from `at`, however the schedule's days are written.
+ * The days, time and zone a weekly `schedule` runs on, as a card says them, or undefined for one
+ * that isn't a time on days of the week: `M H * * days`, the days `*`, a range or a list.
  */
-function writes(schedule: Schedule, receipt: Receipt, at: number): boolean {
-  if (schedule.kind !== "cron" || schedule.timeZone !== receipt.timeZone) return false;
-  const [hour, minute] = receipt.time.split(":").map(Number);
-  const expression = `${minute} ${hour} * * ${receipt.days.join(",")}`;
-  const pressed: Schedule = { kind: "cron", expression, timeZone: receipt.timeZone };
-  let from = at;
-  for (let run = 0; run < RUNS_COMPARED; run += 1) {
-    const next = nextRun(schedule, from);
-    if (next === null || next !== nextRun(pressed, from)) return false;
-    from = next;
+export function weeklyOf(schedule: Schedule): Omit<Receipt, "did"> | undefined {
+  if (schedule.kind !== "cron") return undefined;
+  const parts = schedule.expression.trim().split(/\s+/u);
+  if (parts.length !== 5 || parts[2] !== "*" || parts[3] !== "*") return undefined;
+  const [minute, hour] = parts
+    .slice(0, 2)
+    .map((part) => (/^\d{1,2}$/u.test(part) ? Number(part) : NaN));
+  if (!(minute! >= 0 && minute! <= 59 && hour! >= 0 && hour! <= 23)) return undefined;
+  const days = new Set<number>();
+  const day = (word: string) => {
+    const at = DAY_WORDS.indexOf(word.toUpperCase());
+    return at === -1 ? Number(word) : at;
+  };
+  for (const token of parts[4] === "*" ? ["0-6"] : parts[4]!.split(",")) {
+    const range = /^([0-7]|[A-Za-z]{3})(?:-([0-7]|[A-Za-z]{3}))?$/u.exec(token);
+    if (!range) return undefined;
+    const from = day(range[1]!);
+    const to = range[2] === undefined ? from : day(range[2]);
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from > 7 || to > 7) return undefined;
+    if (to < from) return undefined;
+    for (let day = from; day <= to; day += 1) days.add(day % 7);
   }
-  return true;
+  const time = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return { days: [...days].sort((a, b) => a - b), time, timeZone: schedule.timeZone };
 }
 
 /**
- * The receipt a person's press on a proposal's card leaves on the card's line, in the write it came
- * with (`checkin.create` turning it on, `checkin.update` changing the chat's brief), or undefined.
- * The command's `proposal`, `{ messageId, proposalId, days, time, timeZone }`, is what the card
- * showed. It is written only once, only on a proposal in the routine's own chat by its bot (a new
- * one only by turning it on), and only when `routine`, as this write leaves it, runs as pressed.
+ * What a press on a proposal's card (`checkin.create` turning it on, `checkin.update` changing the
+ * chat's brief) adds to its write. With no `proposal`, nothing. With one, `{ messageId,
+ * proposalId }` among what the card showed, the receipt that write leaves on the card's line, in
+ * the same commit: what it did, and the days, time and zone of `routine` as this write leaves it.
+ * A press the receipt can't be written for is refused whole: a proposal in another chat, from
+ * another bot, already answered, not a proposal at all, or a write that leaves a schedule the card
+ * can't say.
  */
 export function proposalReceipt(
   state: StateView,
   command: Command,
   did: Receipt["did"],
   routine: Pick<CheckIn, "botId" | "taskId" | "schedule">,
-): NewEvent | undefined {
+): { event: NewEvent } | { refused: string } | undefined {
+  if (!("proposal" in command.payload)) return undefined;
   const pressed = command.payload.proposal;
-  if (typeof pressed !== "object" || pressed === null) return undefined;
-  const { messageId, proposalId, time, timeZone } = pressed as Payload;
-  if (typeof messageId !== "string") return undefined;
+  if (typeof pressed !== "object" || pressed === null) return { refused: PROPOSAL_REFUSED };
+  const { messageId, proposalId } = pressed as Payload;
+  if (typeof messageId !== "string") return { refused: PROPOSAL_REFUSED };
   const message = state.message(messageId);
   const line = message?.line;
   if (message === undefined || line?.kind !== "brief-proposed" || line.proposalId !== proposalId)
-    return undefined;
-  if ((line.receipt ?? null) !== null) return undefined;
-  if (message.taskId !== routine.taskId || line.botId !== routine.botId) return undefined;
-  if (did === "turned-on" && line.routineId !== null) return undefined;
-  const days = daysOf((pressed as Payload).days);
-  if (days === undefined || typeof time !== "string" || !TIME.test(time)) return undefined;
-  if (typeof timeZone !== "string" || usableTimeZone(timeZone) !== timeZone) return undefined;
-  const receipt: Receipt = { did, days, time, timeZone };
-  if (!writes(routine.schedule, receipt, command.at)) return undefined;
+    return { refused: PROPOSAL_REFUSED };
+  if ((line.receipt ?? null) !== null) return { refused: PROPOSAL_REFUSED };
+  if (message.taskId !== routine.taskId || line.botId !== routine.botId)
+    return { refused: PROPOSAL_REFUSED };
+  if (did === "turned-on" && line.routineId !== null) return { refused: PROPOSAL_REFUSED };
+  const written = weeklyOf(routine.schedule);
+  if (written === undefined) return { refused: PROPOSAL_UNSAID };
+  const receipt: Receipt = { did, ...written };
   return {
-    kind: "brief.proposal.receipt",
-    taskId: message.taskId,
-    payload: { messageId, proposalId, receipt },
+    event: {
+      kind: "brief.proposal.receipt",
+      taskId: message.taskId,
+      payload: { messageId, proposalId, receipt },
+    },
   };
 }
 

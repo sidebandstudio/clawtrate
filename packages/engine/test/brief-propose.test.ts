@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { EngineRecord } from "../src/index.ts";
 import {
+  PROPOSAL_REFUSED,
   PROPOSE_BAD_TIME,
   PROPOSE_BAD_ZONE,
   PROPOSE_NO_DAYS,
   PROPOSE_NOT_HERE,
+  weeklyOf,
 } from "../src/briefs/propose.ts";
-import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+import { DatabaseSync } from "node:sqlite";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 
 const NY = "America/New_York";
 let next = 0;
@@ -203,28 +206,162 @@ describe("a press on a proposal's card", () => {
     expect(lineOf(record, taskId).line.receipt).toEqual(receipt);
   });
 
-  it("#3807: no receipt for a write that isn't the one the card showed, or isn't this card's", () => {
+  it("#3890 review: a press whose proposal isn't one for this brief is refused whole, and nothing is written", () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record));
     propose(record, proposal(taskId, { days: [1, 2, 3, 4, 5] }));
-    // Another time than the card showed, another proposal's id, another chat's card.
-    const kinds = (result: { events: { kind: string }[] }) =>
-      result.events.map((each) => each.kind);
-    expect(kinds(create(record, taskId, press(record, taskId, { time: "09:00" })))).toEqual([
-      "checkin.created",
+    // Another chat's proposal, and an ordinary message of this one.
+    const otherTask = taskIdOf(createTask(record, "create-other"));
+    propose(record, proposal(otherTask));
+    record.commit({
+      id: `said-${++next}`,
+      kind: "message.send",
+      payload: { taskId, text: "Hello" },
+      at: 5500,
+    });
+    const said = record
+      .view((state) => state.messages(taskId))
+      .find((each) => each.line === undefined || each.line === null)!;
+    const presses = [
+      press(record, taskId, { proposalId: "not-this-card" }),
+      { messageId: said.id, proposalId: "none" },
+      "not a press",
+    ];
+    for (const pressed of [...presses, press(record, otherTask)]) {
+      const made = create(record, taskId, pressed);
+      expect(made.receipt).toMatchObject({ status: "refused", error: PROPOSAL_REFUSED });
+      expect(made.events).toEqual([]);
+    }
+    expect(record.view((state) => state.briefOfTask(taskId))).toBeUndefined();
+    expect(lineOf(record, taskId).line.receipt).toBeNull();
+    // A guarded save naming any of them changes nothing either: not its name, not its schedule.
+    const id = briefRoutine(record, otherTask);
+    const before = record.view((state) => state.checkIn(id));
+    const change = record.view((state) => state.changeOf(id));
+    for (const pressed of [press(record, taskId), ...presses]) {
+      const saved = update(record, {
+        checkInId: id,
+        name: "Renamed",
+        ifChange: change,
+        proposal: pressed,
+      });
+      expect(saved.receipt).toMatchObject({ status: "refused", error: PROPOSAL_REFUSED });
+    }
+    expect(record.view((state) => state.checkIn(id))).toEqual(before);
+    expect(record.view((state) => state.changeOf(id))).toBe(change);
+  });
+
+  it("#3890 review: a save naming another bot's proposal is refused whole, and the routine is as it was", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    try {
+      db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+               VALUES ('bot-2', 'Other', 'null', 'codex', 'full', 0, 'ready')`);
+    } finally {
+      db.close();
+    }
+    const theirs = taskIdOf(
+      record.commit({
+        id: "their-chat",
+        kind: "task.create",
+        payload: { botId: "bot-2", title: "Their chat" },
+        at: 1000,
+      }),
+    );
+    expect(propose(record, proposal(theirs, { botId: "bot-2" })).receipt.status).toBe("accepted");
+    const taskId = taskIdOf(createTask(record));
+    const id = briefRoutine(record, taskId);
+    const before = record.view((state) => state.checkIn(id));
+    const change = record.view((state) => state.changeOf(id));
+    const saved = update(record, {
+      checkInId: id,
+      name: "Renamed",
+      ifChange: change,
+      proposal: press(record, theirs),
+    });
+    expect(saved.receipt).toMatchObject({ status: "refused", error: PROPOSAL_REFUSED });
+    expect(saved.events).toEqual([]);
+    expect(record.view((state) => state.checkIn(id))).toEqual(before);
+    expect(record.view((state) => state.changeOf(id))).toBe(change);
+    expect(lineOf(record, theirs).line.receipt).toBeNull();
+  });
+
+  it.each([
+    ["2026-03-07T22:00:00Z", NY, "02:30"],
+    ["2026-10-31T22:00:00Z", NY, "01:30"],
+    ["2026-03-28T22:00:00Z", "Europe/London", "01:30"],
+  ])(
+    "#3890 review: a Turn on the night the clocks change at %s keeps its receipt",
+    (now, zone, time) => {
+      const record = testRecord();
+      const taskId = taskIdOf(createTask(record));
+      propose(record, proposal(taskId, { days: [0, 1, 2, 3, 4, 5, 6], time, timeZone: zone }));
+      const [hour, minute] = time.split(":").map(Number);
+      const made = record.commit({
+        id: `clock-${++next}`,
+        kind: "checkin.create",
+        at: Date.parse(now),
+        payload: {
+          botId: "bot-1",
+          taskId,
+          name: "Bot's brief",
+          text: "Write my brief.",
+          schedule: { kind: "cron", expression: `${minute} ${hour} * * *`, timeZone: zone },
+          target: "one-task",
+          purpose: "brief",
+          reads: [{ kind: "tasks" }],
+          deliver: { chat: true, phone: false },
+          proposal: press(record, taskId),
+        },
+      });
+      expect(made.events.map((event) => event.kind)).toEqual([
+        "checkin.created",
+        "brief.proposal.receipt",
+      ]);
+      expect(lineOf(record, taskId).line.receipt).toEqual({
+        did: "turned-on",
+        days: [0, 1, 2, 3, 4, 5, 6],
+        time,
+        timeZone: zone,
+      });
+    },
+  );
+
+  it("#3890 review: the receipt says what the write left, a time zone chosen by another of its names included", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    const id = briefRoutine(record, taskId);
+    propose(record, proposal(taskId, { days: [1, 2, 3, 4, 5], time: "08:30" }));
+    const saved = update(record, {
+      checkInId: id,
+      schedule: { kind: "cron", expression: "30 8 * * 1-5", timeZone: "US/Eastern" },
+      ifChange: record.view((state) => state.changeOf(id)),
+      proposal: press(record, taskId, { time: "08:30", timeZone: "US/Eastern" }),
+    });
+    expect(saved.events.map((event) => event.kind)).toEqual([
+      "checkin.changed",
+      "brief.proposal.receipt",
     ]);
-    const other = testRecord();
-    const otherTask = taskIdOf(createTask(other));
-    propose(other, proposal(otherTask));
-    expect(
-      kinds(create(other, otherTask, press(other, otherTask, { proposalId: "else" }))),
-    ).toEqual(["checkin.created"]);
-    expect(lineOf(record, taskId).line.receipt).toBeNull();
-    expect(lineOf(other, otherTask).line.receipt).toBeNull();
-    // A create refused, the chat having a brief already: nothing on the card either.
-    const refused = create(record, taskId, press(record, taskId));
-    expect(refused.receipt.status).toBe("refused");
-    expect(lineOf(record, taskId).line.receipt).toBeNull();
+    expect(lineOf(record, taskId).line.receipt).toEqual({
+      did: "changed",
+      days: [1, 2, 3, 4, 5],
+      time: "08:30",
+      timeZone: "US/Eastern",
+    });
+  });
+
+  it("#3890 review: reads a weekly schedule however its days are written, and no other", () => {
+    const weekly = (expression: string) => weeklyOf({ kind: "cron", expression, timeZone: NY });
+    const weekdays = { days: [1, 2, 3, 4, 5], time: "08:30", timeZone: NY };
+    expect(weekly("30 8 * * 1-5")).toEqual(weekdays);
+    expect(weekly("30 8 * * MON-FRI")).toEqual(weekdays);
+    expect(weekly("30 8 * * 1,2,3,4,5")).toEqual(weekdays);
+    expect(weekly("0 7 * * *")?.days).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(weekly("0 7 * * 7")?.days).toEqual([0]);
+    for (const other of ["*/5 * * * *", "0 7 1 * *", "0 7 * 2 *", "0 25 * * 1", "0 7 * * 5-1"])
+      expect(weekly(other)).toBeUndefined();
+    expect(weeklyOf({ kind: "once", at: 1 })).toBeUndefined();
   });
 
   it("#3807: Save change keeps a changed receipt, also for a change of the phone alone on days written another way", () => {
@@ -248,13 +385,14 @@ describe("a press on a proposal's card", () => {
       time: "08:30",
       timeZone: NY,
     });
-    // A second save from that card writes no second receipt.
+    // A second save from that card, already answered, is refused whole.
     const later = update(record, {
       checkInId: id,
       deliver: { chat: true, phone: false },
       proposal: press(record, taskId, { time: "08:30" }),
     });
-    expect(later.events.map((event) => event.kind)).toEqual(["checkin.changed"]);
+    expect(later.receipt).toMatchObject({ status: "refused", error: PROPOSAL_REFUSED });
+    expect(record.view((state) => state.checkIn(id))?.deliver).toEqual({ chat: true, phone: true });
     // A new proposal, the brief's days written as a list: its phone alone changed is its receipt.
     update(record, {
       checkInId: id,

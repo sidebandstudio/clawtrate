@@ -702,6 +702,9 @@ export const ROUTINE_COMMANDS = {
     briefing(client);
     const held = notSent(client, command.stamp, "canAdmin");
     if (held !== null) return held;
+    // A press on a proposal's card goes only to an engine that writes its receipt with it.
+    if (command.proposal !== undefined && client.state.connection.proposalReceipts !== true)
+      return { status: "not-sent", reason: "gateway" };
     let made: string;
     try {
       const { botId, reads, deliver, taskId, ...input } = command.input;
@@ -731,6 +734,9 @@ export const ROUTINE_COMMANDS = {
     briefing(client);
     const held = notSent(client, command.stamp, "canAdmin");
     if (held !== null) return held;
+    // A press on a proposal's card goes only to an engine that writes its receipt with it.
+    if (command.proposal !== undefined && client.state.connection.proposalReceipts !== true)
+      return { status: "not-sent", reason: "gateway" };
     const { ifChange } = command;
     if (ifChange !== undefined && client.state.connection.routineGuards !== true)
       return { status: "not-sent", reason: "changed" };

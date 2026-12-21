@@ -499,10 +499,14 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     }
     const decided = createCheckIn(state, command, newId, "person");
     if (!("events" in decided)) return decided;
-    // Turned on from a proposal's card: its receipt, in the same write.
+    // Turned on from a proposal's card: its receipt, in the same write, or nothing at all.
     const made = decided.events[0]?.payload.checkIn as CheckIn | undefined;
-    const receipt = made && proposalReceipt(state, command, "turned-on", made);
-    return receipt === undefined ? decided : { ...decided, events: [...decided.events, receipt] };
+    // An import's repeat makes nothing, and takes no press.
+    if (made === undefined) return decided;
+    const receipt = proposalReceipt(state, command, "turned-on", made);
+    if (receipt === undefined) return decided;
+    if ("refused" in receipt) return receipt;
+    return { ...decided, events: [...decided.events, receipt.event] };
   },
 
   /** Changes only the fields given. */
@@ -547,7 +551,11 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       ...(fieldsGiven.schedule ? { schedule: fieldsGiven.schedule } : {}),
     };
     const receipt = proposalReceipt(state, command, "changed", after);
-    return { events: [changed(checkIn, fields), ...(receipt ? [receipt] : [])], effects: [] };
+    if (receipt !== undefined && "refused" in receipt) return receipt;
+    return {
+      events: [changed(checkIn, fields), ...(receipt ? [receipt.event] : [])],
+      effects: [],
+    };
   },
 
   /**

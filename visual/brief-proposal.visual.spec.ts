@@ -1,8 +1,9 @@
 // A brief on a schedule a bot proposed in chat (#3807), on the fixture's briefs (`briefs=on`): the
 // card that previews it, the card changed, the receipt once it is on, a change the bot proposed to
 // the brief routine and its receipt once saved, an earlier card's receipt under a later proposal, a
-// card for a new brief once the chat has one made elsewhere, and the brief's two kinds of day
-// after: one with nothing new, and one whose run couldn't start. Each state is put in Marlow's chat by the fixture's
+// card for a new brief once the chat has one made elsewhere, a change to a paused brief, the line
+// an engine from before receipts shows, a receipt saved in a time zone named another way, and the
+// brief's two kinds of day after: one with nothing new, and one whose run couldn't start. Each state is put in Marlow's chat by the fixture's
 // state, after its last brief. While a new brief stands proposed, the offer to repeat the brief
 // above it stands aside. At phone width the card ends above the message box with the gap any last
 // message has, at rest and while editing. The page clock is held before every load.
@@ -34,6 +35,9 @@ const STATES = [
   "quiet",
   "earlier",
   "raced",
+  "paused",
+  "update",
+  "alias",
 ] as const;
 type State = (typeof STATES)[number];
 
@@ -80,18 +84,23 @@ async function arrived(page: Page) {
 /** The person's ask and the bot's proposal, after the chat's last brief, as `state` has them. */
 async function put(page: Page, state: State) {
   await page.evaluate(
-    ({ state, now, NY }) => {
+    ({ state, now, NY, ALIAS }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       const chat = "agent:marlow:main";
       const MINUTE = 60_000;
-      const change = state === "change" || state === "changed";
+      const change = ["change", "changed", "paused", "alias"].includes(state);
       // What a press on the card wrote, as the engine keeps it on the card's line.
       const receipt =
         state === "changed"
           ? { did: "changed" as const, days: [1, 2, 3, 4, 5], time: "08:30", timeZone: NY }
-          : state === "confirmed" || state === "failed" || state === "quiet" || state === "earlier"
-            ? { did: "turned-on" as const, days: [1, 2, 3, 4, 5], time: "08:00", timeZone: NY }
-            : null;
+          : state === "alias"
+            ? { did: "changed" as const, days: [1, 2, 3, 4, 5], time: "08:30", timeZone: ALIAS }
+            : state === "confirmed" ||
+                state === "failed" ||
+                state === "quiet" ||
+                state === "earlier"
+              ? { did: "turned-on" as const, days: [1, 2, 3, 4, 5], time: "08:00", timeZone: NY }
+              : null;
       const ask: TranscriptItem = {
         id: "ask",
         messageId: "ask",
@@ -188,10 +197,22 @@ async function put(page: Page, state: State) {
       clawtrateFixture.setState((current) => {
         const routines = current.routines.routines.flatMap((each): Routine[] => {
           if (each.id !== "routine-brief") return [each];
-          if (state === "preview" || state === "editing") return [];
+          if (state === "preview" || state === "editing" || state === "update") return [];
           const at = { ...each, schedule: { ...each.schedule, expr: "0 8 * * 1-5" } };
           if (state === "change") return [{ ...each, change: "routine-brief" }];
           if (state === "earlier") return [{ ...at, change: "routine-brief" }];
+          // Paused from under its brief: a change proposed to it says so.
+          if (state === "paused")
+            return [{ ...at, change: "routine-brief", enabled: false, nextRunAt: null }];
+          // Saved from the card in a zone named another way.
+          if (state === "alias")
+            return [
+              {
+                ...each,
+                schedule: { ...each.schedule, expr: "30 8 * * 1-5", tz: ALIAS },
+                change: "edit-1",
+              },
+            ];
           // Made elsewhere for 10:00 while this card's Turn on went: the card is a change to it.
           if (state === "raced")
             return [
@@ -227,6 +248,10 @@ async function put(page: Page, state: State) {
         const open = current.transcripts[chat]!;
         return {
           ...current,
+          // An engine from before receipts: its welcome doesn't say it writes them.
+          ...(state === "update"
+            ? { connection: { ...current.connection, proposalReceipts: false } }
+            : {}),
           routines: { ...current.routines, routines },
           transcripts: {
             ...current.transcripts,
@@ -244,10 +269,12 @@ async function put(page: Page, state: State) {
         };
       });
     },
-    { state, now: NOW.getTime(), NY: "America/New_York" },
+    { state, now: NOW.getTime(), NY: "America/New_York", ALIAS: "US/Eastern" },
   );
   await run(page, 400);
   await expect(page.getByTestId("proposal").last()).toBeVisible();
+  // The card is drawn once the read of its brief answers: its arrival may start after that.
+  await run(page, 400);
   await arrived(page);
 }
 
@@ -293,6 +320,7 @@ function recorded(page: Page, state: State): Locator {
 async function still(page: Page, name: string) {
   if (!OUT) return;
   await page.mouse.move(0, 0);
+  await arrived(page);
   await settle(page);
   await page.screenshot({ path: join(OUT, `${name}.png`), animations: "disabled" });
 }

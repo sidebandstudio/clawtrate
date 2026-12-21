@@ -350,6 +350,7 @@ export function withBriefs(state: ClawtrateState, now: number): ClawtrateState {
       briefRoutines: true,
       routineGuards: true,
       routineRestore: true,
+      proposalReceipts: true,
     },
     routines: {
       ...state.routines,
