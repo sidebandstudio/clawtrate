@@ -1172,7 +1172,8 @@ describe("ci.yml", () => {
     expect(unit("packages/agents/test/engine-tools.test.ts")).toBe(false);
     const selected = [1, 2, 3, 4, 5, 6].filter((i) => needsChrome("engine", `${i}/6`, ""));
     expect(selected).toHaveLength(1);
-    expect(needsChrome("engine", "1/1", "e2e-engine/page-runtime.spec.ts")).toBe(true);
+    expect(needsChrome("engine", "1/1", "e2e-engine/system-preview.spec.ts")).toBe(true);
+    expect(needsChrome("engine", "1/1", "e2e-engine/page-runtime.spec.ts")).toBe(false);
     expect(needsChrome("engine", "1/1", "e2e-engine/tasks.spec.ts")).toBe(false);
 
     const prepare = "node .github/scripts/warm-preview.ts";
