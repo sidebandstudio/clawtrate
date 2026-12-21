@@ -175,6 +175,7 @@ import {
   PAGE_TITLE,
   ENGINE_LINKED,
   ENGINE_LINKER,
+  ENGINE_LINK_UPDATE,
   ENGINE_NOTER,
   ENGINE_PONDERER,
   ENGINE_READER,
@@ -2468,7 +2469,7 @@ describe("the iOS app", () => {
       ]);
       await shoot("reply-file-link-open");
       await steps("reply-file-link-closed", [tap(close), waitFor(link, 30_000)]);
-      await engineSend(engine.url, engine.credential, key, "Update the review");
+      await engineSend(engine.url, engine.credential, key, ENGINE_LINK_UPDATE);
       await steps("reply-file-updated", [
         waitFor({ id: "bot-file-info", text: "reviews-draft\\.pdf, Updated, .*" }, 60_000),
       ]);
