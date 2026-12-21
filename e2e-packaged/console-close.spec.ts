@@ -242,10 +242,10 @@ const launches: Started[] = [];
  * first line waits on PowerShell compiling its helper, which can take tens of seconds on a runner's
  * first compile while the antivirus looks at it.
  */
-async function next<T>(launch: Pick<Launch, "said">, ms: number): Promise<T> {
+async function next<T>(launch: Pick<Launch, "said">, ms: number, stage: string): Promise<T> {
   const line = await Promise.race([launch.said.next(), sleep(ms).then(() => null)]);
-  if (line === null) throw new Error(`the helper said nothing for ${ms / 1000} seconds`);
-  if (line.done) throw new Error("the helper said nothing more");
+  if (line === null) throw new Error(`no reply during ${stage} after ${ms / 1000} seconds`);
+  if (line.done) throw new Error(`the helper stopped replying during ${stage}`);
   const value = JSON.parse(line.value) as T | Refused;
   if (typeof value === "object" && value !== null && "refused" in value)
     throw new Error(`the helper refused: ${value.refused}`);
@@ -303,7 +303,7 @@ async function launchFromConsole(
   const started: Started = { dir, userData, record, exe, helper, said };
   launches.push(started);
   return Object.assign(started, {
-    console: await next<Console>(started, 120_000),
+    console: await next<Console>(started, 120_000, "Windows launcher startup"),
     port: await debuggingPort(userData),
   });
 }
@@ -311,7 +311,7 @@ async function launchFromConsole(
 /** The processes on the launch's console now, the launcher's own included. */
 async function lookAt(launch: Launch): Promise<number[]> {
   launch.helper.stdin.write("look\n");
-  return (await next<Console>(launch, 60_000)).list;
+  return (await next<Console>(launch, 60_000, "console inspection")).list;
 }
 
 /**
@@ -438,7 +438,7 @@ test("#312: started from a console, the app keeps running with its engine after 
   expect(await answers(connection.gatewayUrl!), "the engine answers before the close").toBe(true);
 
   first.helper.stdin.write("close\n");
-  const closed = await next<Closed>(first, 60_000);
+  const closed = await next<Closed>(first, 60_000, "console close");
   // The console really closed: its launcher got the close event, and its host is gone.
   const { held, ...ended } = closed;
   expect(ended, `the console ${first.console.window}, which held ${held.join(", ")}`).toEqual({
